@@ -147,6 +147,18 @@ export interface KbStartupRunnerOptions {
    * branch is checked out to be read, as before.
    */
   startupFs?: StartupFs;
+  /**
+   * What the one-time removal of draft checkouts asks of the rest of the
+   * process (see `removeDraftCheckouts`): whether anything is still queued or
+   * locked on a working copy, and the workspace service's word that a copy
+   * went. Absent, no checkout is ever removed.
+   */
+  draftCheckouts?: {
+    /** True while a commit is queued for the working copy (held ones included) or a lock in it is live. */
+    inUse(workspaceId: string): Promise<boolean>;
+    /** The copy is gone: the workspace service makes a fresh one on the next open. */
+    forget(workspaceId: string): void;
+  };
 }
 
 const UNFINISHED_CLONE_QUIET_MS = 60_000;
@@ -487,6 +499,9 @@ export class KbStartupRunner {
       // one repository — after the address check, so a clone of another
       // repository is set aside rather than imported.
       await this.convertLegacyClones();
+      // Asked for by the operator, once: drafts whose checkouts can go are
+      // read from the repository from here on, this run included.
+      if (process.env.KB_REMOVE_DRAFT_CHECKOUTS === '1') await this.removeDraftCheckouts(heads);
       const ctx = this.buildContext(heads, handles, objects);
 
       for (const step of this.opts.steps) {
@@ -713,6 +728,86 @@ export class KbStartupRunner {
         return out;
       },
     };
+  }
+
+  /**
+   * Remove the checkout of every draft that holds nothing the repository does
+   * not: asked for once, by setting `KB_REMOVE_DRAFT_CHECKOUTS=1` for one
+   * start, to give back the disk drafts' checkouts take. The draft itself is
+   * untouched, and the workspace service makes its checkout again the first
+   * time it is opened. With `startupFs` given, this boot reads it from the
+   * repository already.
+   *
+   * A checkout goes only when ALL of these hold, read just before it goes:
+   *  - it is a worktree of the repository (a full clone, a broken worktree or
+   *    anything else at the path is left for the paths that know it);
+   *  - its branch is on the remote, and its tip is there (equal to or behind
+   *    the remote-tracking tip): no commit of it exists only here;
+   *  - git sees no change in it, untracked and ignored files included: no
+   *    file saved to it waits for a commit;
+   *  - nothing is queued for it (held commits included, whose bytes are in
+   *    it) and no lock in it is live (`draftCheckouts.inUse`).
+   * Anything else keeps the checkout, and the boot goes on. Protected
+   * branches are never touched.
+   */
+  private async removeDraftCheckouts(heads: Set<string>): Promise<void> {
+    const draftCheckouts = this.opts.draftCheckouts;
+    if (!draftCheckouts) {
+      startupLog.warn('KB_REMOVE_DRAFT_CHECKOUTS=1, but this deployment cannot tell whether a checkout is in use: none is removed.');
+      return;
+    }
+    if (!(await this.repository.fetch(this.fetchWindow()))) {
+      startupLog.warn('KB_REMOVE_DRAFT_CHECKOUTS=1, but the repository could not be fetched: no checkout is removed this start.');
+      return;
+    }
+    const protectedSet = new Set(this.opts.protectedBranches());
+    const entries = await fs.readdir(this.opts.workspacesRoot, { withFileTypes: true }).catch(() => []);
+    let removed = 0;
+    const kept: string[] = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const branch = branchForWorkspaceId(entry.name);
+      if (protectedSet.has(branch)) continue;
+      const checkout = path.join(this.opts.workspacesRoot, entry.name, this.opts.kbDirName);
+      if ((await workingCopyShape(checkout)) !== 'worktree') continue;
+      const why = await this.whyCheckoutStays(branch, entry.name, checkout, heads, draftCheckouts);
+      if (why) {
+        kept.push(`${branch} (${why})`);
+        continue;
+      }
+      try {
+        await this.repository.removeWorktree(checkout, branch);
+        draftCheckouts.forget(entry.name);
+        removed++;
+      } catch (err) {
+        kept.push(`${branch} (could not be removed: ${this.redact(err instanceof Error ? err.message : String(err))})`);
+      }
+    }
+    startupLog.info(`removed ${removed} draft checkout(s); they are read from the repository and made again when opened.`);
+    if (kept.length > 0) startupLog.info(`kept ${kept.length} draft checkout(s): ${kept.join('; ')}`);
+  }
+
+  /** Why the checkout of `branch` must stay, or null when nothing in it is missing from the repository. */
+  private async whyCheckoutStays(
+    branch: string,
+    workspaceId: string,
+    checkout: string,
+    heads: Set<string>,
+    draftCheckouts: NonNullable<KbStartupRunnerOptions['draftCheckouts']>,
+  ): Promise<string | null> {
+    if (!heads.has(branch) || !(await this.hasRemoteBranch(this.repository.dir, branch))) return 'not on the remote';
+    const runner = this.opts.gitRunner;
+    const local = (await git(runner, checkout, ['rev-parse', 'HEAD'])).trim();
+    const remote = (await git(runner, checkout, ['rev-parse', `refs/remotes/origin/${branch}`])).trim();
+    if (local !== remote) {
+      const behind = await git(runner, checkout, ['merge-base', '--is-ancestor', local, remote]).then(() => true, () => false);
+      if (!behind) return 'commits not on the remote';
+    }
+    if ((await git(runner, checkout, ['status', '--porcelain=v1', '--untracked-files=all', '--ignored'])).trim() !== '') {
+      return 'files not committed';
+    }
+    if (await draftCheckouts.inUse(workspaceId)) return 'queued commits or live locks';
+    return null;
   }
 
   /**

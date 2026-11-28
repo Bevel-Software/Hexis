@@ -810,6 +810,15 @@ export async function createCoreServices(
     // instance the workspace service holds (see `kbRepository` above).
     repository: kbRepository,
     startupFs,
+    // For the one-time removal of draft checkouts (`KB_REMOVE_DRAFT_CHECKOUTS`):
+    // a checkout with anything queued or locked in it stays, and one that went
+    // leaves the workspace service's cache. Reaches FORWARD to the services,
+    // like `onCloneDiscarded` below.
+    draftCheckouts: {
+      inUse: async (workspaceId) =>
+        (await pendingCommitsService.hasAnyForWorkspace(workspaceId)) || (await fileLockService.hasAnyActive(workspaceId)),
+      forget: (workspaceId) => workspaceService.forgetClone(workspaceId),
+    },
     kbDirName,
     templateDir: config.kbTemplateDir,
     defaultBranch: () => kb.defaultBranch,

@@ -112,7 +112,12 @@ function coreSteps(disk: ReturnType<typeof realDisk> | StartupFs): OnServerStart
   ];
 }
 
-function makeRunner(upstream: string, workspacesRoot: string, steps: OnServerStart[], extra: { startupFs?: StartupFs; gitRunner?: IGitRunner } = {}) {
+function makeRunner(
+  upstream: string,
+  workspacesRoot: string,
+  steps: OnServerStart[],
+  extra: { startupFs?: StartupFs; gitRunner?: IGitRunner; draftCheckouts?: { inUse(id: string): Promise<boolean>; forget(id: string): void } } = {},
+) {
   return newKbStartupRunner({
     gitRunner: extra.gitRunner ?? new NodeGitRunner(undefined, credentials),
     kbRepoUrl: () => upstream,
@@ -127,6 +132,7 @@ function makeRunner(upstream: string, workspacesRoot: string, steps: OnServerSta
     steps,
     buildSeedTree: async () => [],
     ...(extra.startupFs ? { startupFs: extra.startupFs } : {}),
+    ...(extra.draftCheckouts ? { draftCheckouts: extra.draftCheckouts } : {}),
   });
 }
 
@@ -281,3 +287,96 @@ describe('the startup phase, a draft with no working copy', () => {
   }, 240_000);
 });
 
+describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)', () => {
+  const openAll = step('open-all', async (ctx) => {
+    for (const h of await ctx.allBranches()) await h.repoDir();
+    return { outcome: 'ok' };
+  });
+
+  /**
+   * A remote with a draft for every reason a checkout must stay, and one that
+   * may go; every branch checked out by a boot of the release before.
+   */
+  async function deploymentWithCheckouts() {
+    const { upstream, seed } = await seedRemote('removal');
+    const extra = ['dan/ahead', 'eve/queued', 'fay/ignored', 'gil/untracked'];
+    for (const draft of extra) {
+      await git(seed, ['checkout', '-q', '-b', draft, DEFAULT_BRANCH]);
+      if (draft === 'fay/ignored') {
+        await fs.writeFile(path.join(seed, '.gitignore'), '*.log\n');
+        await git(seed, ['add', '-A']);
+        await git(seed, ['commit', '-qm', 'ignore logs']);
+      }
+    }
+    await git(seed, ['checkout', '-q', DEFAULT_BRANCH]);
+    await git(seed, ['push', '-q', 'origin', ...extra]);
+    const workspacesRoot = path.join(root, 'ws');
+    await makeRunner(upstream, workspacesRoot, [openAll]).runAll();
+    const co = (b: string) => checkoutOf(workspacesRoot, b);
+    // bob: a file saved and not committed.
+    await fs.writeFile(path.join(co('bob/current'), 'Knowledge/page.md'), 'edited, not committed');
+    // dan: a commit only this checkout holds.
+    await fs.writeFile(path.join(co('dan/ahead'), 'local.md'), 'local');
+    await git(co('dan/ahead'), ['add', '-A']);
+    await git(co('dan/ahead'), ['commit', '-qm', 'local only']);
+    // fay: a file git ignores; gil: one it does not know.
+    await fs.writeFile(path.join(co('fay/ignored'), 'run.log'), 'a log');
+    await fs.writeFile(path.join(co('gil/untracked'), 'new.md'), 'new');
+    return { upstream, workspacesRoot, co };
+  }
+
+  const withFlag = async (run: () => Promise<void>) => {
+    process.env.KB_REMOVE_DRAFT_CHECKOUTS = '1';
+    try {
+      await run();
+    } finally {
+      delete process.env.KB_REMOVE_DRAFT_CHECKOUTS;
+    }
+  };
+
+  it('removes the checkout of a draft that holds nothing the repository does not, and keeps every other', async () => {
+    const { upstream, workspacesRoot, co } = await deploymentWithCheckouts();
+    const tips = Object.fromEntries(await Promise.all(['alice/legacy', 'bob/current', 'dan/ahead', 'eve/queued', 'fay/ignored', 'gil/untracked'].map(async (b) => [b, await tip(upstream, b)] as const)));
+    const forgotten: string[] = [];
+    const startupFs = new StartupFs(realDisk());
+    const seen: Record<string, string> = {};
+    const reader = step('read', async (ctx) => {
+      for (const h of await ctx.allBranches()) seen[h.name] = await startupFs.readTextFile(path.join(await h.repoDir(), 'marker.txt'));
+      return { outcome: 'ok' };
+    });
+    await withFlag(() =>
+      makeRunner(upstream, workspacesRoot, [reader], {
+        startupFs,
+        draftCheckouts: { inUse: async (id) => id === encodeURIComponent('eve/queued'), forget: (id) => void forgotten.push(id) },
+      }).runAll(),
+    );
+
+    expect(await exists(co('alice/legacy'))).toBe(false);
+    expect(forgotten).toEqual([encodeURIComponent('alice/legacy')]);
+    // Each reason to stay keeps its checkout, with what it held.
+    expect(await fs.readFile(path.join(co('bob/current'), 'Knowledge/page.md'), 'utf8')).toBe('edited, not committed');
+    expect((await git(co('dan/ahead'), ['log', '-1', '--format=%s'])).trim()).toBe('local only');
+    expect(await exists(co('eve/queued'))).toBe(true);
+    expect(await fs.readFile(path.join(co('fay/ignored'), 'run.log'), 'utf8')).toBe('a log');
+    expect(await fs.readFile(path.join(co('gil/untracked'), 'new.md'), 'utf8')).toBe('new');
+    for (const branch of PROTECTED) expect(await exists(co(branch)), branch).toBe(true);
+    // The removed draft was read from the repository in the same start, as every other draft was read.
+    expect(seen['alice/legacy']).toBe('seeded');
+    // Nothing on the remote moved.
+    for (const [b, t] of Object.entries(tips)) expect(await tip(upstream, b), b).toBe(t);
+
+    // A later start of the release before opens the draft again: its checkout is made at its tip.
+    await makeRunner(upstream, workspacesRoot, [openAll]).runAll();
+    expect((await git(co('alice/legacy'), ['rev-parse', 'HEAD'])).trim()).toBe(tips['alice/legacy']);
+  }, 240_000);
+
+  it('removes nothing without the setting, and nothing when it cannot tell whether a checkout is in use', async () => {
+    const { upstream, workspacesRoot, co } = await deploymentWithCheckouts();
+    const startupFs = new StartupFs(realDisk());
+    const inUse = { inUse: async () => false, forget: () => undefined };
+    await makeRunner(upstream, workspacesRoot, [openAll], { startupFs, draftCheckouts: inUse }).runAll();
+    expect(await exists(co('alice/legacy'))).toBe(true);
+    await withFlag(() => makeRunner(upstream, workspacesRoot, [openAll], { startupFs }).runAll());
+    expect(await exists(co('alice/legacy'))).toBe(true);
+  }, 240_000);
+});
