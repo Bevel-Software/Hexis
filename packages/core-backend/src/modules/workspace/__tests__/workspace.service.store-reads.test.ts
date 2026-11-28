@@ -152,6 +152,28 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(fromStore.folder).toEqual({ err: 'Error: EISDIR' });
   }, 120_000);
 
+  it('answers the same with nothing of the workspace on disk at all, as after the clean-up', async () => {
+    const svc = service();
+    expect(await exists(path.join(root, 'workspaces', WS))).toBe(false);
+    const fromStore = await everyRead(svc);
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(JSON.stringify(fromStore.tree)).toContain('Guide.md');
+    await svc.getOrCreateForBranch(DRAFT);
+    expect(fromStore).toEqual(await everyRead(svc));
+  }, 120_000);
+
+  it('gives the git-folder guard no folder to follow for a draft with no checkout, and the checkout once there is one', async () => {
+    const svc = service();
+    expect(await svc.checkoutDirToGuard(WS)).toBeNull();
+    expect(await exists(checkoutDir())).toBe(false);
+    await svc.getOrCreateForBranch(DRAFT);
+    expect(await svc.checkoutDirToGuard(WS)).toBe(await svc.getWorkspacePath(WS));
+    // Off: the guard's folder is the checkout, made as before.
+    await fs.rm(path.join(root, 'workspaces'), { recursive: true, force: true });
+    expect(await service(false).checkoutDirToGuard(WS)).toBe(path.join(root, 'workspaces', WS));
+    expect(await exists(checkoutDir())).toBe(true);
+  }, 120_000);
+
   it('makes the checkout for a write, and reads from it from then on', async () => {
     const svc = service();
     expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
@@ -183,6 +205,24 @@ describe('the workspace service reads a draft with no checkout from the reposito
     await expect(svc.readFile(WS, 'kb-link')).rejects.toMatchObject({ name: 'PathTraversalError' });
     await expect(svc.listFilesUnder(WS, 'kb-link')).rejects.toMatchObject({ name: 'PathTraversalError' });
     expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  it('opens a draft to read it with no checkout made, and answers everything else as getOrCreateForBranch does', async () => {
+    const svc = service();
+    const opened = await svc.openForReading(DRAFT);
+    expect(opened).toMatchObject({ id: WS, name: DRAFT, kbDirName: 'knowledge-base' });
+    expect(await exists(checkoutDir())).toBe(false);
+    // The same record a checkout's opening gives.
+    const checkedOut = await service().getOrCreateForBranch(DRAFT);
+    expect(opened).toEqual(checkedOut);
+    // A branch the remote does not have: the same refusal.
+    const why = (p: Promise<unknown>) => p.then(() => 'opened', (e: Error) => `${e.name}: ${e.message}`);
+    expect(await why(service().openForReading('nobody/missing'))).toBe(await why(service().getOrCreateForBranch('nobody/missing')));
+    // Off: opening checks the draft out, as before.
+    await fs.rm(path.join(root, 'workspaces'), { recursive: true, force: true });
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(await service(false).openForReading(DRAFT)).toEqual(checkedOut);
+    expect(await exists(checkoutDir())).toBe(true);
   }, 120_000);
 
   it('answers a branch the remote does not have as it always has, and reads nothing from the repository when it is off', async () => {

@@ -41,6 +41,11 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker {
     return this.tree.holds(p) ? this.tree : this.disk;
   }
 
+  /** The commit the repository folder is read at. */
+  get commit(): string | null {
+    return this.tree.commit;
+  }
+
   /** The bytes of a file below the repository folder, as the repository holds them. */
   readBytes(p: string): Promise<Buffer> {
     return this.tree.readBytes(p);

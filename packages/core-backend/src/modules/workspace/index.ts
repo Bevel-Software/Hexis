@@ -69,6 +69,6 @@ export { assertRipgrep } from './ripgrep-version.js';
 export { isTextBytes } from './file-readers/text-reader.js';
 export { isUntouchedStarterPage, knowledgeFolderIsNew } from './first-run.js';
 export type { FirstRunStarter, FirstRunStarterSource, MayRead } from './first-run.js';
-export type { WorkspaceService } from './workspace.service.js';
+export type { StoreReadFiles, WorkspaceReadPlace, WorkspaceService } from './workspace.service.js';
 export { sessionIdInputOf } from './workspace.tools.js';
 export type { ReadForTool } from './workspace.tools.js';

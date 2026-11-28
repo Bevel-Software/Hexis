@@ -370,6 +370,22 @@ async function assertConditionalWriteMatches(
  */
 export type ReadTreeFilter = (wsRelPaths: string[]) => Promise<Map<string, boolean>>;
 
+/** What a branch with no checkout is read from (`WorkspaceService.readPlaceOf`). */
+export interface StoreReadFiles extends IFsProbe, ITreeWalker {
+  /** The bytes of a file below the repository folder. */
+  readBytes(p: string): Promise<Buffer>;
+}
+
+/** Where a workspace is read by a reader that runs git itself (`WorkspaceService.readPlaceOf`). */
+export interface WorkspaceReadPlace {
+  /** The repository folder of the workspace: its checkout's path, whether or not a checkout is there. */
+  readonly repoDir: string;
+  /** Where git runs for it: the checkout, or the shared repository when there is none. */
+  readonly gitDir: string;
+  /** For a branch with no checkout: the commit it is read at, and its files. Null when the checkout is read. */
+  readonly store: { readonly commit: string; readonly files: StoreReadFiles } | null;
+}
+
 export class WorkspaceService implements IWorkspaceService {
   /** Maps branch → absolute directory path. Lazily populated. */
   private readonly branchDirs = new Map<string, string>();
@@ -522,6 +538,34 @@ export class WorkspaceService implements IWorkspaceService {
     const view = this.storeObjects ? await this.storeViewOf(workspaceId).catch(() => null) : null;
     if (view) return view;
     return { workspaceDir: await this.resolveWorkspaceDir(workspaceId), view: null };
+  }
+
+  /**
+   * Where a reader that runs git itself (the access check) reads a workspace:
+   * its checkout, made if it is missing, or, when reads of checkout-less
+   * branches are on and the branch has none, the repository at the branch's
+   * remote-tracking tip. `repoDir` is the checkout's path either way, so a
+   * path under it names the same file. For a branch with no checkout, git runs
+   * in the repository (`gitDir`) and `store` holds the commit and the files:
+   * never the repository's `HEAD`, which is the default branch's.
+   */
+  async readPlaceOf(workspaceId: string): Promise<WorkspaceReadPlace> {
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
+    const commit = view?.commit;
+    if (view && commit) return { repoDir: this.repoRoot(workspaceDir), gitDir: this.repository.dir, store: { commit, files: view } };
+    const checkoutDir = this.repoRoot(view ? await this.resolveWorkspaceDir(workspaceId) : workspaceDir);
+    return { repoDir: checkoutDir, gitDir: checkoutDir, store: null };
+  }
+
+  /**
+   * The workspace folder the git-folder guard follows links in
+   * (`createGitInternalsRouteGuard`), or null for a branch read from the
+   * repository with no checkout, which has none on disk. Anything else is
+   * `getWorkspacePath`, which makes a missing checkout.
+   */
+  async checkoutDirToGuard(workspaceId: string): Promise<string | null> {
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
+    return view ? null : workspaceDir;
   }
 
   /** The repository's answer for a branch with no checkout, or null when the checkout path must decide. */
@@ -1099,6 +1143,19 @@ export class WorkspaceService implements IWorkspaceService {
    */
   async getOrCreateForUser(_user: AuthUser, branch?: string): Promise<WorkspaceInfo> {
     return this.getOrCreateForBranch(branch ?? this.kb.defaultBranch);
+  }
+
+  /**
+   * The workspace of `branch`, for a caller that only reads it (opening a
+   * branch to look at it): a branch read from the repository
+   * (`readCheckoutlessFromStore`) is answered with no checkout made. Anything
+   * else is `getOrCreateForBranch`, with its answers and its errors.
+   */
+  async openForReading(branch: string): Promise<WorkspaceInfo> {
+    assertValidBranchName(branch);
+    const read = this.storeObjects ? await this.storeViewOf(workspaceIdForBranch(branch)).catch(() => null) : null;
+    if (read) return this.buildWorkspaceInfo(branch, read.workspaceDir);
+    return this.getOrCreateForBranch(branch);
   }
 
   private buildWorkspaceInfo(branch: string, workspaceDir: string): WorkspaceInfo {
@@ -2045,9 +2102,11 @@ export class WorkspaceService implements IWorkspaceService {
     workspaceId: string,
     opts: { strict?: boolean; force?: boolean } = {},
   ): Promise<void> {
-    const workspaceDir = await this.resolveWorkspaceDir(workspaceId);
+    // A branch read from the repository has its refs there: the repository's
+    // fetch, as for a worktree, and no checkout made to ask.
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
     const repoDir = path.join(workspaceDir, this.kbDirName);
-    if (await this.isWorktree(repoDir)) {
+    if (view || (await this.isWorktree(repoDir))) {
       // ONE fetch for every workspace: the repository's, throttled and joined
       // there.
       const ok = await this.repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS, force: opts.force });

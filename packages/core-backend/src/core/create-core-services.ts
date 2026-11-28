@@ -938,6 +938,8 @@ export async function createCoreServices(
       Date.now,
     ),
   );
+  // And checked where it is read: at its commit, with no checkout made to check it.
+  accessControl.readCheckoutlessFromStore();
   // Creator read-grant on creation: read is default-deny and the roots grant
   // it to nobody, so every surface that starts a new folder at a root (human
   // routes, agent tools, upload apply) consults this planner to keep the new

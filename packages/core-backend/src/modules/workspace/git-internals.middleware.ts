@@ -56,6 +56,14 @@ export function gitGuardedInputs(req: express.Request): string[] {
  */
 export function createGitInternalsRouteGuard(workspaceService: {
   getWorkspacePath(workspaceId: string): Promise<string>;
+  /**
+   * The workspace folder whose links the resolved check follows, or null for
+   * a branch read from the repository with no checkout: nothing of it is on
+   * disk to follow, and its reads refuse any link along a path the
+   * repository holds. Without it, `getWorkspacePath` (which makes a missing
+   * checkout).
+   */
+  checkoutDirToGuard?(workspaceId: string): Promise<string | null>;
 }): express.RequestHandler {
   return async (req, res, next) => {
     const inputs = gitGuardedInputs(req);
@@ -68,13 +76,20 @@ export function createGitInternalsRouteGuard(workspaceService: {
     // unauthenticated request must not make the server do; its route answers
     // that request with its own 401.
     if (!req.userId) return next();
-    let workspaceDir: string;
+    let workspaceDir: string | null;
     try {
-      workspaceDir = await workspaceService.getWorkspacePath(req.params.id as string);
+      const id = req.params.id as string;
+      workspaceDir = workspaceService.checkoutDirToGuard
+        ? await workspaceService.checkoutDirToGuard(id)
+        : await workspaceService.getWorkspacePath(id);
     } catch {
       // The route resolves the workspace again and reports its own failure.
       return next();
     }
+    // No checkout: the lexical rule above is the whole check here, and the
+    // repository's reads refuse a path through a link (`StoreTree.linkAlong`).
+    // A write makes the checkout, and the services refuse again on their own.
+    if (workspaceDir === null) return next();
     try {
       for (const input of inputs) await assertNotGitInternals(workspaceDir, input);
     } catch (err) {

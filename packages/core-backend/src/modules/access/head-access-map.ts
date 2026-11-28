@@ -126,8 +126,11 @@ export interface IHeadMaps<M> {
    * The map of `commit`, which the checkout at `repoDir` stands on, its
    * model read through `source` when it is not held. Null when there is none
    * to answer from right now: the caller answers from the checkout.
+   * `worktree` false: `repoDir` is a repository with no working tree (a
+   * branch read with no checkout), and every file version is read through
+   * git.
    */
-  at(repoDir: string, commit: string, source: HeadModelSource<M>): Promise<HeadMap<M> | null>;
+  at(repoDir: string, commit: string, source: HeadModelSource<M>, worktree?: boolean): Promise<HeadMap<M> | null>;
 }
 
 interface Held<M> {
@@ -239,7 +242,7 @@ export class HeadMaps<M> implements IHeadMaps<M> {
     return typeof head === 'string' ? null : head.sha;
   }
 
-  async at(repoDir: string, commit: string, source: HeadModelSource<M>): Promise<HeadMap<M> | null> {
+  async at(repoDir: string, commit: string, source: HeadModelSource<M>, worktree = true): Promise<HeadMap<M> | null> {
     const held = this.heads.get(commit);
     if (held) {
       this.heads.delete(commit);
@@ -254,7 +257,7 @@ export class HeadMaps<M> implements IHeadMaps<M> {
     if (this.warming.has(commit)) return null;
     let pending = this.building.get(commit);
     if (!pending) {
-      pending = this.build(repoDir, commit, source).finally(() => {
+      pending = this.build(repoDir, commit, source, worktree).finally(() => {
         if (this.building.get(commit) === pending) this.building.delete(commit);
       });
       this.building.set(commit, pending);
@@ -262,7 +265,7 @@ export class HeadMaps<M> implements IHeadMaps<M> {
     return pending;
   }
 
-  private async build(repoDir: string, commit: string, source: HeadModelSource<M>): Promise<HeadMap<M> | null> {
+  private async build(repoDir: string, commit: string, source: HeadModelSource<M>, worktree: boolean): Promise<HeadMap<M> | null> {
     const paths: string[] = [];
     const own = new Map<string, OwnEntries>();
     const unseen = new Map<string, Unseen>();
@@ -306,7 +309,9 @@ export class HeadMaps<M> implements IHeadMaps<M> {
     }
     const finish = async (): Promise<HeadMap<M> | null> => {
       try {
-        await this.readAtCheckout(repoDir, commit, [...unseen.values()], own);
+        // With no working tree there is no copy to read: every version through git.
+        if (worktree) await this.readAtCheckout(repoDir, commit, [...unseen.values()], own);
+        else await this.read(repoDir, [...unseen.values()], own);
       } catch (err) {
         built.release();
         this.rememberWithout(commit, this.now() + HeadMaps.RETRY_MS);
