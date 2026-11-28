@@ -57,18 +57,34 @@ export interface StoreObjects {
   blob(id: string): Promise<Buffer>;
 }
 
-/** {@link StoreObjects} over the knowledge base's repository, each object read once. */
+/**
+ * {@link StoreObjects} over the knowledge base's repository. Objects never
+ * change, so each is read once and remembered; `limits` bound what is
+ * remembered (the least recently read goes first), for a process that reads
+ * for as long as it runs. A boot's phase keeps everything it reads.
+ */
 export class GitStoreObjects implements StoreObjects {
   private readonly trees = new Map<string, Promise<ReadonlyMap<string, TreeEntry>>>();
   private readonly blobs = new Map<string, Promise<Buffer>>();
+  /** The bytes the remembered blobs hold, against `limits.blobBytes`. */
+  private blobBytes = 0;
+  private readonly blobSize = new Map<string, number>();
 
   constructor(
     private readonly runner: IGitRunner,
     private readonly repoDir: string,
+    private readonly limits: { trees: number; blobBytes: number } = { trees: Infinity, blobBytes: Infinity },
   ) {}
+
+  /** Read again: moved to the newest end, so the least recently read is the first to go. */
+  private touch<T>(cache: Map<string, T>, id: string, value: T): void {
+    cache.delete(id);
+    cache.set(id, value);
+  }
 
   tree(id: string): Promise<ReadonlyMap<string, TreeEntry>> {
     let found = this.trees.get(id);
+    if (found) this.touch(this.trees, id, found);
     if (!found) {
       found = git(this.runner, this.repoDir, ['ls-tree', '-z', id]).then((out) => {
         const entries = new Map<string, TreeEntry>();
@@ -78,6 +94,7 @@ export class GitStoreObjects implements StoreObjects {
       // A read that failed is not remembered: the next asks git again.
       found.catch(() => this.trees.delete(id));
       this.trees.set(id, found);
+      while (this.trees.size > this.limits.trees) this.trees.delete(this.trees.keys().next().value!);
     }
     return found;
   }
@@ -89,15 +106,34 @@ export class GitStoreObjects implements StoreObjects {
 
   blob(id: string): Promise<Buffer> {
     let found = this.blobs.get(id);
+    if (found) this.touch(this.blobs, id, found);
     if (!found) {
       found = catFileBatchBytes(this.runner, this.repoDir, [id]).then(([read]) => {
         if (read?.kind !== 'blob') throw new Error(`object ${id} is not a file in the repository`);
         return read.bytes;
       });
-      found.catch(() => this.blobs.delete(id));
+      found.then(
+        (bytes) => {
+          if (!this.blobs.has(id)) return;
+          this.blobSize.set(id, bytes.length);
+          this.blobBytes += bytes.length;
+          // The oldest go until what is remembered fits; the one just read stays, however large.
+          for (const old of this.blobs.keys()) {
+            if (this.blobBytes <= this.limits.blobBytes || old === id) break;
+            this.forgetBlob(old);
+          }
+        },
+        () => this.forgetBlob(id),
+      );
       this.blobs.set(id, found);
     }
     return found;
+  }
+
+  private forgetBlob(id: string): void {
+    this.blobs.delete(id);
+    this.blobBytes -= this.blobSize.get(id) ?? 0;
+    this.blobSize.delete(id);
   }
 }
 
@@ -173,6 +209,24 @@ export class StoreTree implements IFsProbe, ITreeWalker {
   /** Whether `abs` is the root or under it: the paths this tree answers. */
   holds(abs: string): boolean {
     return this.rel(abs) !== null;
+  }
+
+  /** The bytes of the file at `p`, following a link as a read on disk does. */
+  readBytes(p: string): Promise<Buffer> {
+    return this.readFile(p);
+  }
+
+  /** Whether any component of `p` below the root, `p` itself included, is a link. */
+  async linkAlong(p: string): Promise<boolean> {
+    const rel = this.rel(p);
+    if (rel === null || rel === '') return false;
+    const parts = rel.split('/');
+    for (let i = 1; i <= parts.length; i++) {
+      const kind = await this.kind(parts.slice(0, i).join('/'));
+      if (kind === 'link') return true;
+      if (kind === null) return false;
+    }
+    return false;
   }
 
   // ── IFsProbe ──────────────────────────────────────────────────────────────

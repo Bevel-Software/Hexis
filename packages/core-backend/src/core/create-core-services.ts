@@ -765,6 +765,10 @@ export async function createCoreServices(
       }),
     kbRepository,
   );
+  // A draft with no checkout (one the boot never made, one removed with
+  // KB_REMOVE_DRAFT_CHECKOUTS) is read from the repository: reading it no
+  // longer checks it out. Writing to it still does.
+  workspaceService.readCheckoutlessFromStore(disk);
   // The KB startup phase: every seeding, scaffolding and migration concern,
   // run through one runner at the deployment's quiet moments (boot + setup
   // completion) instead of lazily on branch loads. Root folders this

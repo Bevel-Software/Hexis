@@ -1,0 +1,196 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { NodeFs } from '../../kb-fs/node-fs.js';
+import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
+import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import type { WorkspaceService } from '../workspace.service.js';
+
+/**
+ * A draft with no checkout, read through the workspace service: every read
+ * answers exactly what the same read answers once the draft's checkout is
+ * there, and no read makes the checkout. A write still does. Real git.
+ */
+
+const execFileAsync = promisify(execFile);
+const KB = { kbDirName: 'knowledge-base', defaultBranch: 'main' };
+const DRAFT = 'ann/draft';
+const WS = encodeURIComponent(DRAFT);
+
+async function git(cwd: string, args: string[], input?: string): Promise<string> {
+  const p = execFileAsync('git', args, {
+    cwd,
+    env: { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' },
+  });
+  if (input !== undefined) p.child.stdin!.end(input);
+  return (await p).stdout.toString();
+}
+
+const FILES: Record<string, string> = {
+  'roles.yaml': 'roles: {}\n',
+  'KnowledgeBase/Guide.md': '# Guide\n',
+  'KnowledgeBase/Team/Alpha.md': '# Alpha\n',
+  'KnowledgeBase/Team/beta.md': '# beta\n',
+  'KnowledgeBase/Team/.gitkeep': '',
+  'KnowledgeBase/.bevelignore': 'drafts/\n',
+  'KnowledgeBase/drafts/hidden.md': 'hidden by the ignore file',
+  'Plugins/GTM/plugin.json': '{"name":"gtm"}',
+  'Plugins/GTM/skills/one/SKILL.md': '---\nname: one\n---\n',
+};
+const BINARY = Buffer.from([0, 1, 2, 255, 254, 10, 13, 0]);
+
+let root: string;
+let upstream: string;
+const savedEnv: Record<string, string | undefined> = {};
+
+beforeAll(() => {
+  // A deployment's checkout converts no line endings; this machine's git might.
+  for (const [k, v] of Object.entries({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'false' })) {
+    savedEnv[k] = process.env[k];
+    process.env[k] = v;
+  }
+});
+afterAll(() => {
+  for (const [k, v] of Object.entries(savedEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'ws-store-reads-'));
+  upstream = path.join(root, 'upstream.git');
+  await git(root, ['init', '-q', '--bare', '-b', 'main', upstream]);
+  const seed = path.join(root, 'seed');
+  await fs.mkdir(seed);
+  await git(seed, ['init', '-q', '-b', 'main']);
+  await fs.writeFile(path.join(seed, 'roles.yaml'), 'roles: {}\n');
+  await git(seed, ['add', '-A']);
+  await git(seed, ['commit', '-qm', 'main']);
+  await git(seed, ['checkout', '-q', '-b', DRAFT]);
+  for (const [rel, content] of Object.entries(FILES)) {
+    await fs.mkdir(path.dirname(path.join(seed, rel)), { recursive: true });
+    await fs.writeFile(path.join(seed, rel), content);
+  }
+  await fs.writeFile(path.join(seed, 'KnowledgeBase', 'blob.bin'), BINARY);
+  await git(seed, ['add', '-A']);
+  await git(seed, ['commit', '-qm', 'draft']);
+  await git(seed, ['remote', 'add', 'origin', upstream]);
+  await git(seed, ['push', '-q', 'origin', 'main', DRAFT]);
+});
+
+afterEach(async () => {
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+function service(storeReads = true): WorkspaceService {
+  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, new NodeFs(), new NodeGitRunner());
+  if (storeReads) svc.readCheckoutlessFromStore(new NodeFs());
+  return svc;
+}
+
+const checkoutDir = () => path.join(root, 'workspaces', WS, 'knowledge-base');
+const exists = (p: string) => fs.access(p).then(() => true, () => false);
+/** Hides every path under `KnowledgeBase/Team/beta.md` from the caller: a read filter, as the routes pass one. */
+const denyBeta = async (rels: string[]) => new Map(rels.map((r) => [r, !r.endsWith('beta.md')]));
+
+/** Every read the service answers for a draft, in one record, so two ways of reading compare whole. */
+async function everyRead(svc: WorkspaceService) {
+  // What a caller acts on: the error's type, and its code when the filesystem gave one. Callers never read
+  // the wording, which is the disk's own for a checkout (with the absolute path in it) and plainer for the repository.
+  const settle = async <T>(p: Promise<T>) =>
+    p.then((v) => ({ ok: v }), (e: Error & { code?: string }) => ({ err: e.code ? `${e.name}: ${e.code}` : `${e.name}: ${e.message}` }));
+  return {
+    tree: await svc.listFiles(WS),
+    filtered: await svc.listFiles(WS, denyBeta),
+    under: await svc.listFilesUnder(WS, 'knowledge-base/KnowledgeBase'),
+    underFiltered: await svc.listFilesUnder(WS, 'KnowledgeBase/Team', { readFilter: denyBeta }),
+    underFile: await svc.listFilesUnder(WS, 'KnowledgeBase/Guide.md'),
+    underIgnored: await svc.listFilesUnder(WS, 'KnowledgeBase/drafts'),
+    underNothing: await svc.listFilesUnder(WS, 'KnowledgeBase/Nope'),
+    guide: await svc.readFile(WS, 'KnowledgeBase/Guide.md'),
+    prefixed: await svc.readFile(WS, 'knowledge-base/Plugins/GTM/plugin.json'),
+    binary: (await svc.readFileBinary(WS, 'KnowledgeBase/blob.bin')).toString('hex'),
+    isFile: [await svc.isFile(WS, 'KnowledgeBase/Guide.md'), await svc.isFile(WS, 'KnowledgeBase/Team'), await svc.isFile(WS, 'KnowledgeBase/Nope.md')],
+    all: await svc.readAllKbFiles(WS),
+    missing: await settle(svc.readFile(WS, 'KnowledgeBase/Nope.md')),
+    folder: await settle(svc.readFile(WS, 'KnowledgeBase/Team')),
+    gitPath: await settle(svc.readFile(WS, '.git/config')),
+    escape: await settle(svc.readFile(WS, '../../etc/passwd')),
+  };
+}
+
+describe('the workspace service reads a draft with no checkout from the repository', () => {
+  it('answers every read exactly as the checkout answers it, and makes no checkout', async () => {
+    const svc = service();
+    // A file staged beside the checkout, in the workspace's tmp/, as the chat stages one.
+    await fs.mkdir(path.join(root, 'workspaces', WS, 'tmp', 'owner-1'), { recursive: true });
+    await fs.writeFile(path.join(root, 'workspaces', WS, 'tmp', 'owner-1', 'staged.txt'), 'staged');
+
+    const fromStore = await everyRead(svc);
+    expect(await exists(checkoutDir())).toBe(false);
+
+    // The same draft, checked out as a write would check it out: every read the same.
+    await svc.getOrCreateForBranch(DRAFT);
+    expect(await exists(checkoutDir())).toBe(true);
+    const fromCheckout = await everyRead(svc);
+    expect(fromStore).toEqual(fromCheckout);
+
+    // And what the record holds is what a reader expects, not two equally wrong answers.
+    expect(fromStore.guide).toBe('# Guide\n');
+    expect(fromStore.binary).toBe(BINARY.toString('hex'));
+    expect(fromStore.isFile).toEqual([true, false, false]);
+    expect(Object.keys(fromStore.all).sort()).toEqual(['KnowledgeBase/Guide.md', 'KnowledgeBase/Team/Alpha.md', 'KnowledgeBase/Team/beta.md', 'Plugins/GTM/skills/one/SKILL.md']);
+    expect(fromStore.underIgnored).toBeNull();
+    expect(fromStore.underNothing).toBeNull();
+    expect(JSON.stringify(fromStore.filtered)).not.toContain('beta.md');
+    expect(JSON.stringify(fromStore.tree)).toContain('staged.txt');
+    expect(fromStore.missing).toEqual({ err: 'Error: ENOENT' });
+    expect(fromStore.folder).toEqual({ err: 'Error: EISDIR' });
+  }, 120_000);
+
+  it('makes the checkout for a write, and reads from it from then on', async () => {
+    const svc = service();
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+    expect(await exists(checkoutDir())).toBe(false);
+    await svc.writeFile(WS, 'KnowledgeBase/Guide.md', '# Guide, edited\n');
+    expect(await exists(checkoutDir())).toBe(true);
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide, edited\n');
+  }, 120_000);
+
+  it('reads what the remote holds now: a later service, after a push, reads the new commit', async () => {
+    expect(await service().readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+    const seed = path.join(root, 'seed');
+    await fs.writeFile(path.join(seed, 'KnowledgeBase/Guide.md'), '# Guide, pushed\n');
+    await git(seed, ['commit', '-qam', 'pushed']);
+    await git(seed, ['push', '-q', 'origin', DRAFT]);
+    expect(await service().readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide, pushed\n');
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  it('refuses a read through a link the repository holds, as a checkout refuses one', async () => {
+    // A link committed to the draft, made with plumbing so the test needs no filesystem that holds one.
+    const seed = path.join(root, 'seed');
+    const target = (await git(seed, ['hash-object', '-w', '--stdin'], 'KnowledgeBase')).trim();
+    await git(seed, ['update-index', '--add', '--cacheinfo', `120000,${target},kb-link`]);
+    await git(seed, ['commit', '-qm', 'a link']);
+    await git(seed, ['push', '-q', 'origin', DRAFT]);
+    const svc = service();
+    await expect(svc.readFile(WS, 'kb-link/Guide.md')).rejects.toMatchObject({ name: 'PathTraversalError' });
+    await expect(svc.readFile(WS, 'kb-link')).rejects.toMatchObject({ name: 'PathTraversalError' });
+    await expect(svc.listFilesUnder(WS, 'kb-link')).rejects.toMatchObject({ name: 'PathTraversalError' });
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  it('answers a branch the remote does not have as it always has, and reads nothing from the repository when it is off', async () => {
+    const withStore = await service().readFile(encodeURIComponent('nobody/missing'), 'roles.yaml').then(() => 'read', (e: Error) => e.message);
+    const without = await service(false).readFile(encodeURIComponent('nobody/missing'), 'roles.yaml').then(() => 'read', (e: Error) => e.message);
+    expect(withStore).toBe(without);
+    // Off: the read checks the draft out, as before.
+    expect(await service(false).readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+    expect(await exists(checkoutDir())).toBe(true);
+  }, 120_000);
+});
