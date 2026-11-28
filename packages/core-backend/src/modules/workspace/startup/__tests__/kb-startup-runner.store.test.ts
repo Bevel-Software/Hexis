@@ -322,6 +322,9 @@ describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)'
     // fay: a file git ignores; gil: one it does not know.
     await fs.writeFile(path.join(co('fay/ignored'), 'run.log'), 'a log');
     await fs.writeFile(path.join(co('gil/untracked'), 'new.md'), 'new');
+    // A file staged beside gil's checkout, in its workspace's `tmp/`.
+    await fs.mkdir(path.join(path.dirname(co('gil/untracked')), 'tmp'), { recursive: true });
+    await fs.writeFile(path.join(path.dirname(co('gil/untracked')), 'tmp', 'staged.txt'), 'staged');
     return { upstream, workspacesRoot, co };
   }
 
@@ -352,6 +355,9 @@ describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)'
     );
 
     expect(await exists(co('alice/legacy'))).toBe(false);
+    // Its workspace's folder went with it, holding nothing else; one holding staged files keeps them.
+    expect(await exists(path.dirname(co('alice/legacy')))).toBe(false);
+    expect(await fs.readFile(path.join(path.dirname(co('gil/untracked')), 'tmp', 'staged.txt'), 'utf8')).toBe('staged');
     expect(forgotten).toEqual([encodeURIComponent('alice/legacy')]);
     // Each reason to stay keeps its checkout, with what it held.
     expect(await fs.readFile(path.join(co('bob/current'), 'Knowledge/page.md'), 'utf8')).toBe('edited, not committed');

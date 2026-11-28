@@ -779,6 +779,9 @@ export class KbStartupRunner {
         await this.repository.removeWorktree(checkout, branch);
         draftCheckouts.forget(entry.name);
         removed++;
+        // The workspace's folder too, when the checkout was all it held: one
+        // that still holds staged files (its `tmp/`) keeps them, and itself.
+        await fs.rmdir(path.join(this.opts.workspacesRoot, entry.name)).catch(() => undefined);
       } catch (err) {
         kept.push(`${branch} (could not be removed: ${this.redact(err instanceof Error ? err.message : String(err))})`);
       }
