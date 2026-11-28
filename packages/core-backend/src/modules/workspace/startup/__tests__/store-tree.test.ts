@@ -1,0 +1,286 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { NodeFs } from '../../../kb-fs/node-fs.js';
+import { NodeGitRunner } from '../../../version-control/git/node-git-runner.js';
+import { gitCredentials } from '../../../../shared/git.contract.js';
+import type { WalkedEntry } from '../../../../shared/fs.contract.js';
+import { GitStoreObjects, StoreTree } from '../store-tree.js';
+import { StartupFs } from '../startup-fs.js';
+
+/**
+ * A branch read from the repository answers as the disk answers for a
+ * checkout of the same commit: the same folders in the same order, the same
+ * files and bytes, the same walks, the same failures. And the ops a step
+ * declares behave on it as they do on a checkout. Real git; the checkout to
+ * compare with is a plain clone of the same commit.
+ */
+
+const execFileAsync = promisify(execFile);
+
+async function git(cwd: string, args: string[], input?: string): Promise<string> {
+  const child = execFileAsync('git', args, {
+    cwd,
+    env: { ...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 't@x.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 't@x.com' },
+  });
+  if (input !== undefined) {
+    child.child.stdin!.end(input);
+  }
+  return (await child).stdout.toString();
+}
+
+let root: string;
+let repo: string;
+let checkout: string;
+let commit: string;
+let rootTree: string;
+const runner = new NodeGitRunner(undefined, gitCredentials('x-access-token', () => null));
+
+/** The files of the commit both sides read. Names chosen so their order is not plain code-point order. */
+const FILES: Record<string, string> = {
+  'README.md': '# Readme\n',
+  'Plugins/alpha/plugin.json': '{"name":"alpha","displayName":"Alpha"}',
+  'Plugins/alpha/skills/one/SKILL.md': '---\nname: one\n---\n',
+  'Plugins/alpha/notes.md': 'notes',
+  'Plugins/Beta/plugin.json': '[1, 2]',
+  'Plugins/beta-two/access.md': 'read:\n  - everyone\n',
+  'Plugins/beta-two/broken.json': '{not json',
+  'Plugins/node_modules/dep/index.js': 'module.exports = 1;',
+  'Plugins/.hidden/x.md': 'hidden',
+  'Knowledge/a b/c.md': 'spaces',
+  'Knowledge/a-b/d.md': 'dash',
+  'Knowledge/a.b/e.md': 'dot',
+  'Knowledge/.bevelignore': 'drafts/\n*.tmp\n',
+  'Knowledge/drafts/x.md': 'ignored',
+  'Knowledge/keep.tmp': 'ignored too',
+  'Knowledge/kept.md': 'kept',
+  'tools/run.sh': '#!/bin/sh\necho hi\n',
+};
+
+beforeAll(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'store-tree-'));
+  const seed = path.join(root, 'seed');
+  await fs.mkdir(seed);
+  await git(seed, ['init', '-q', '-b', 'main']);
+  for (const [rel, content] of Object.entries(FILES)) {
+    await fs.mkdir(path.dirname(path.join(seed, rel)), { recursive: true });
+    await fs.writeFile(path.join(seed, rel), content);
+  }
+  await git(seed, ['add', '-A']);
+  // Executable, whatever the platform's filesystem can say about it.
+  await git(seed, ['update-index', '--chmod=+x', 'tools/run.sh']);
+  await git(seed, ['commit', '-qm', 'files']);
+  repo = path.join(root, 'repo.git');
+  await git(root, ['clone', '-q', '--bare', seed, repo]);
+  commit = (await git(repo, ['rev-parse', 'main^{commit}'])).trim();
+  rootTree = (await git(repo, ['rev-parse', 'main^{tree}'])).trim();
+  checkout = path.join(root, 'checkout');
+  // As a deployment's checkout is: no line-ending conversion (the host's `core.autocrlf` is not the repository's).
+  await git(root, ['clone', '-q', '-c', 'core.autocrlf=false', repo, checkout]);
+  await fs.rm(path.join(checkout, '.git'), { recursive: true, force: true });
+});
+
+afterAll(async () => {
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+const storeRoot = () => path.join(root, '.kb-startup-store', 'main', 'kb');
+const newTree = () => new StoreTree(storeRoot(), commit, rootTree, new GitStoreObjects(runner, repo));
+const disk = new NodeFs();
+const shape = (entries: WalkedEntry[] | null) => entries?.map((e) => `${e.name}:${e.isDirectory() ? 'd' : e.isFile() ? 'f' : 'l'}`) ?? null;
+
+/** Every folder of a walk, with what it listed and what it visits: the whole of what a step sees. */
+async function walkOf(tree: { walkKb: NodeFs['walkKb']; walk: NodeFs['walk'] }, at: string, ignore: boolean): Promise<string[]> {
+  const seen: string[] = [];
+  const listener = {
+    onDir: (rel: string, entries: readonly WalkedEntry[]) => void seen.push(`${rel}/ ${shape([...entries])!.join(',')}`),
+    onFile: (dir: string, name: string) => void seen.push(`${dir}/${name}`),
+  };
+  if (ignore) await tree.walk(at, { ignore: true }, [listener]);
+  else await tree.walkKb(at, [listener]);
+  return seen;
+}
+
+describe('StoreTree reads as the disk reads a checkout of the same commit', () => {
+  it('lists every folder in the same order, with the same kinds', async () => {
+    const tree = newTree();
+    for (const rel of ['', 'Plugins', 'Plugins/alpha', 'Plugins/alpha/skills/one', 'Knowledge', 'tools']) {
+      expect(shape(await tree.listDir(path.join(storeRoot(), rel))), rel).toEqual(shape(await disk.listDir(path.join(checkout, rel))));
+    }
+    // A file is no folder, and nothing is nothing: both null, as the disk says.
+    expect(await tree.listDir(path.join(storeRoot(), 'README.md'))).toBeNull();
+    expect(await tree.listDir(path.join(storeRoot(), 'Nope'))).toBeNull();
+  });
+
+  it('answers the probes the same', async () => {
+    const tree = newTree();
+    for (const rel of ['README.md', 'Plugins', 'Plugins/alpha/plugin.json', 'Nope', 'README.md/below', 'Knowledge/a b/c.md']) {
+      const store = path.join(storeRoot(), rel);
+      const real = path.join(checkout, rel);
+      expect(await tree.exists(store), rel).toBe(await disk.exists(real));
+      expect(await tree.isDirectory(store), rel).toBe(await disk.isDirectory(real));
+      const [s, d] = [await tree.lstatOrNull(store), await disk.lstatOrNull(real)];
+      expect(s === null ? null : [s.isFile(), s.isDirectory(), s.isSymbolicLink()], rel).toEqual(d === null ? null : [d.isFile(), d.isDirectory(), d.isSymbolicLink()]);
+    }
+    expect(await tree.freeBytes()).toBeNull();
+  });
+
+  it('reads the same bytes, the same JSON, and fails the same way', async () => {
+    const tree = newTree();
+    for (const rel of Object.keys(FILES)) {
+      expect(await tree.readTextFile(path.join(storeRoot(), rel)), rel).toBe(await disk.readTextFile(path.join(checkout, rel)));
+    }
+    for (const rel of ['Plugins/alpha/plugin.json', 'Plugins/Beta/plugin.json', 'Plugins/beta-two/broken.json', 'Plugins/none.json']) {
+      expect(await tree.readJsonObject(path.join(storeRoot(), rel)), rel).toEqual(await disk.readJsonObject(path.join(checkout, rel)));
+    }
+    await expect(tree.readTextFile(path.join(storeRoot(), 'Nope.md'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(tree.readTextFile(path.join(storeRoot(), 'Plugins'))).rejects.toMatchObject({ code: 'EISDIR' });
+  });
+
+  it('walks the same, with and without the ignore files, and finds the same files', async () => {
+    const tree = newTree();
+    expect(await walkOf(tree, storeRoot(), false)).toEqual(await walkOf(disk, checkout, false));
+    // `.bevelignore` is read from the tree: the same folders and files are hidden.
+    expect(await walkOf(tree, storeRoot(), true)).toEqual(await walkOf(disk, checkout, true));
+    expect(await walkOf(tree, path.join(storeRoot(), 'Plugins'), false)).toEqual(await walkOf(disk, path.join(checkout, 'Plugins'), false));
+    expect(await tree.walkFiles(storeRoot(), (n) => n.endsWith('.json'))).toEqual(await disk.walkFiles(checkout, (n) => n.endsWith('.json')));
+    // A root that is not there is an empty walk, as on disk.
+    expect(await walkOf(tree, path.join(storeRoot(), 'Nope'), false)).toEqual([]);
+  });
+
+  it('answers nothing outside its root, and a branch with no commit is an empty folder', async () => {
+    const tree = newTree();
+    expect(tree.holds(storeRoot())).toBe(true);
+    expect(tree.holds(path.join(storeRoot(), 'README.md'))).toBe(true);
+    expect(tree.holds(path.join(storeRoot(), '..', 'other', 'README.md'))).toBe(false);
+    expect(tree.holds(`${storeRoot()}-sibling`)).toBe(false);
+    const empty = new StoreTree(storeRoot(), null, null, new GitStoreObjects(runner, repo));
+    expect(await empty.listDir(storeRoot())).toEqual([]);
+    expect(await empty.exists(path.join(storeRoot(), 'README.md'))).toBe(false);
+    expect(await empty.changes()).toEqual([]);
+  });
+});
+
+describe('StoreTree applies a step\'s ops as a checkout takes them', () => {
+  it('writes, moves files and folders, and removes; the next read sees the change; the changes are what moved', async () => {
+    const tree = newTree();
+    const at = (rel: string) => path.join(storeRoot(), rel);
+    await tree.write('Plugins/alpha/new.md', 'new');
+    await tree.write('Plugins/alpha/notes.md', 'rewritten');
+    await tree.write('tools/run.sh', '#!/bin/sh\necho bye\n');
+    await tree.move('Plugins/beta-two', 'Plugins/gamma');
+    await tree.move('README.md', 'Docs/README.md');
+    await tree.remove('Knowledge/kept.md');
+    // Removing what is not there is nothing, as `rm --force` on disk.
+    await tree.remove('Knowledge/never.md');
+    expect(await tree.readTextFile(at('Plugins/alpha/new.md'))).toBe('new');
+    expect(await tree.readTextFile(at('Plugins/alpha/notes.md'))).toBe('rewritten');
+    expect(await tree.listDir(at('Plugins/beta-two'))).toBeNull();
+    expect(shape(await tree.listDir(at('Plugins/gamma')))).toEqual(['access.md:f', 'broken.json:f']);
+    expect(await tree.exists(at('README.md'))).toBe(false);
+    expect(await tree.readTextFile(at('Docs/README.md'))).toBe('# Readme\n');
+    expect(await tree.exists(at('Knowledge/kept.md'))).toBe(false);
+    expect(shape(await tree.listDir(storeRoot()))).toEqual(['Docs:d', 'Knowledge:d', 'Plugins:d', 'tools:d']);
+
+    const byPath = new Map((await tree.changes()).map((c) => [c.path, c]));
+    expect([...byPath.keys()].sort()).toEqual(
+      ['Docs/README.md', 'Knowledge/kept.md', 'Plugins/alpha/new.md', 'Plugins/alpha/notes.md', 'Plugins/beta-two/access.md', 'Plugins/beta-two/broken.json', 'Plugins/gamma/access.md', 'Plugins/gamma/broken.json', 'README.md', 'tools/run.sh'].sort(),
+    );
+    expect(byPath.get('Knowledge/kept.md')).toMatchObject({ deleted: true });
+    expect(byPath.get('README.md')).toMatchObject({ deleted: true });
+    // A moved file is the same object at its new path; a written one carries its bytes.
+    expect(byPath.get('Docs/README.md')).toMatchObject({ mode: '100644', content: null, before: null });
+    expect((byPath.get('Docs/README.md') as { id: string }).id).toMatch(/^[0-9a-f]{40,64}$/);
+    expect(byPath.get('Plugins/alpha/new.md')).toMatchObject({ mode: '100644', id: null, before: null });
+    // A file that was executable stays so when it is written over.
+    expect(byPath.get('tools/run.sh')).toMatchObject({ mode: '100755' });
+  });
+
+  it('counts a file moved away and back, or a removal of nothing, as no change', async () => {
+    const tree = newTree();
+    await tree.move('README.md', 'Elsewhere.md');
+    await tree.move('Elsewhere.md', 'README.md');
+    await tree.remove('Nothing/here.md');
+    expect(await tree.changes()).toEqual([]);
+  });
+
+  it('refuses what the disk refuses, and what the write layer refuses', async () => {
+    const tree = newTree();
+    await expect(tree.write('README.md/below.md', 'x')).rejects.toMatchObject({ code: 'ENOTDIR' });
+    await expect(tree.write('Plugins', 'x')).rejects.toMatchObject({ code: 'EISDIR' });
+    await expect(tree.move('Nope.md', 'Other.md')).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(tree.move('Plugins/alpha', 'Plugins/Beta')).rejects.toMatchObject({ code: 'ENOTEMPTY' });
+    await expect(tree.move('Plugins/alpha', 'README.md')).rejects.toMatchObject({ code: 'ENOTDIR' });
+    await expect(tree.move('Plugins', 'Plugins/inner')).rejects.toMatchObject({ code: 'EINVAL' });
+    await expect(tree.move('README.md', 'Plugins')).rejects.toMatchObject({ code: 'EISDIR' });
+    await expect(tree.remove('Plugins')).rejects.toMatchObject({ code: 'EISDIR' });
+    await expect(tree.write('../outside.md', 'x')).rejects.toThrow('escapes the repository');
+    await expect(tree.write('.git/config', 'x')).rejects.toThrow('targets .git');
+    await expect(tree.write('', 'x')).rejects.toThrow('non-empty repo-relative path');
+    await expect(tree.write(path.resolve(root, 'abs.md'), 'x')).rejects.toThrow('non-empty repo-relative path');
+    // None of the refusals changed anything.
+    expect(await tree.changes()).toEqual([]);
+  });
+});
+
+describe('StoreTree and links', () => {
+  let linked: StoreTree;
+  beforeAll(async () => {
+    // A commit with links in it, made with plumbing so it needs no filesystem that can hold one.
+    const index = path.join(root, 'link-index');
+    const env = { ...process.env, GIT_INDEX_FILE: index, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
+    const run = (args: string[], input?: string) => {
+      const p = execFileAsync('git', args, { cwd: repo, env });
+      if (input !== undefined) p.child.stdin!.end(input);
+      return p.then((r) => r.stdout.toString().trim());
+    };
+    await run(['read-tree', commit]);
+    const toReadme = await run(['hash-object', '-w', '--stdin'], 'README.md');
+    const toPlugins = await run(['hash-object', '-w', '--stdin'], 'Plugins');
+    const outside = await run(['hash-object', '-w', '--stdin'], '../../outside');
+    await run(['update-index', '--add', '--cacheinfo', `120000,${toReadme},readme-link`]);
+    await run(['update-index', '--add', '--cacheinfo', `120000,${toPlugins},plugins-link`]);
+    await run(['update-index', '--add', '--cacheinfo', `120000,${outside},Knowledge/out-link`]);
+    const tree = await run(['write-tree']);
+    const linkCommit = await run(['commit-tree', tree, '-p', commit, '-m', 'links']);
+    linked = new StoreTree(storeRoot(), linkCommit, tree, new GitStoreObjects(runner, repo));
+  });
+
+  it('is a link to lstat, its target to stat and to a read; a link leading out of the tree leads nowhere', async () => {
+    const at = (rel: string) => path.join(storeRoot(), rel);
+    expect((await linked.lstatOrNull(at('readme-link')))?.isSymbolicLink()).toBe(true);
+    expect((await linked.statOrNull(at('readme-link')))?.isFile()).toBe(true);
+    expect((await linked.statOrNull(at('plugins-link')))?.isDirectory()).toBe(true);
+    expect(await linked.readTextFile(at('readme-link'))).toBe('# Readme\n');
+    expect(await linked.statOrNull(at('Knowledge/out-link'))).toBeNull();
+    await expect(linked.readTextFile(at('Knowledge/out-link'))).rejects.toMatchObject({ code: 'ENOENT' });
+    // A walk lists a link as neither file nor folder, as the disk does.
+    expect(shape(await linked.listDir(storeRoot()))).toContain('readme-link:l');
+  });
+
+  it('refuses an op through a link, as the write layer does on disk', async () => {
+    await expect(linked.write('plugins-link/x.md', 'x')).rejects.toThrow('traverses a symlink at "plugins-link"');
+    await expect(linked.write('readme-link', 'x')).rejects.toThrow('traverses a symlink at "readme-link"');
+    expect(await linked.changes()).toEqual([]);
+  });
+});
+
+describe('StartupFs', () => {
+  it('answers a served root from its tree and every other path from the disk, until the tree is released', async () => {
+    const fsys = new StartupFs(disk);
+    const tree = newTree();
+    const inTree = path.join(storeRoot(), 'README.md');
+    expect(await fsys.exists(inTree)).toBe(false);
+    fsys.serve(tree);
+    expect(await fsys.readTextFile(inTree)).toBe('# Readme\n');
+    expect(shape(await fsys.listDir(path.join(storeRoot(), 'tools')))).toEqual(['run.sh:f']);
+    expect(await fsys.walkFiles(storeRoot(), (n) => n === 'SKILL.md')).toEqual(['Plugins/alpha/skills/one/SKILL.md']);
+    // The checkout is the disk's, served or not.
+    expect(await fsys.readTextFile(path.join(checkout, 'README.md'))).toBe('# Readme\n');
+    fsys.release(tree);
+    expect(await fsys.exists(inTree)).toBe(false);
+  });
+});

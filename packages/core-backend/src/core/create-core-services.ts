@@ -27,6 +27,7 @@ import { McpAppService, type IMcpAppService } from '../modules/embed/mcp-app.js'
 import { createFileReaderRegistry } from '../modules/workspace/file-readers/file-reader.registry.js';
 import { RoutineWritePolicyService } from '../modules/workspace/routine-write-policy.js';
 import { KbStartupRunner } from '../modules/workspace/startup/kb-startup-runner.js';
+import { StartupFs } from '../modules/workspace/startup/startup-fs.js';
 import { GroupsToPluginsStep } from '../modules/workspace/startup/steps/groups-to-plugins.step.js';
 import { PluginDisplayNamesStep } from '../modules/workspace/startup/steps/plugin-display-names.step.js';
 import { PluginManifestsStep } from '../modules/workspace/startup/steps/plugin-manifests.step.js';
@@ -774,19 +775,24 @@ export async function createCoreServices(
   // Core's steps first, in dependency order — the Groups→Plugins migration
   // reshapes trees the template top-up would otherwise re-scaffold — then
   // whatever the distribution appends.
+  // The disk the steps that visit every branch read through: a draft with no
+  // working copy is read from the repository, so a boot makes no checkout of
+  // it (see `startup-fs.ts`). The steps that visit only protected branches,
+  // which keep their checkouts, read the plain disk.
+  const startupFs = new StartupFs(disk);
   const kbStartupSteps = [
     // (The note about anything sitting BESIDE a checkout is not a step: it is
     // read-only, needs no remote, and must be said even on a deployment whose
     // setup never finished — so `noteBesideCheckout` runs once from the server
     // builder, ahead of this gated phase.)
-    new GroupsToPluginsStep(disk, kb),
-    new PluginManifestsStep(disk, kb),
+    new GroupsToPluginsStep(startupFs, kb),
+    new PluginManifestsStep(startupFs, kb),
     // After the manifests step: a folder that only just got its manifest got
     // one the renderer wrote, which already carries the display name — the
     // backfill then has nothing to do for it. Ordered the other way, the
     // backfill would walk a tree still missing those manifests.
-    new PluginDisplayNamesStep(disk, kb),
-    new PersonalSpacesStep(disk, kb),
+    new PluginDisplayNamesStep(startupFs, kb),
+    new PersonalSpacesStep(startupFs, kb),
     new TemplateFilesStep(disk, kb, extraDirs),
     new RolesYamlStep(disk, [config.adminEmail]),
     ...(ports.kbStartupSteps ?? []),
@@ -803,6 +809,7 @@ export async function createCoreServices(
     // The one repository every branch workspace is a worktree of — the same
     // instance the workspace service holds (see `kbRepository` above).
     repository: kbRepository,
+    startupFs,
     kbDirName,
     templateDir: config.kbTemplateDir,
     defaultBranch: () => kb.defaultBranch,

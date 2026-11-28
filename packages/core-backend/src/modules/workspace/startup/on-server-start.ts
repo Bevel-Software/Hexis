@@ -79,6 +79,11 @@ export interface KbBranch {
    * violation by the step — steps are first-party trusted code, and the
    * buffered-ops contract is a convention the runner enforces structurally,
    * not a sandbox it defends.
+   *
+   * A draft with no working copy is not checked out: the path names no folder
+   * on disk, and the disk the step was given answers reads below it from the
+   * repository (`StartupFs`). So a step reads every branch through that disk
+   * and nothing else: node's `fs` below this path finds nothing there.
    */
   repoDir(): Promise<string>;
   /** Declare a file's full content at a repo-relative path. */

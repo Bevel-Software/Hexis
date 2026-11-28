@@ -1,0 +1,485 @@
+import path from 'node:path';
+import {
+  isAbsence,
+  isSkippedEntry,
+  type EntryStat,
+  type IFsProbe,
+  type ITreeWalker,
+  type TreeWalkOptions,
+  type WalkListener,
+  type WalkResult,
+  type WalkedEntry,
+} from '../../../shared/fs.contract.js';
+import { comparePathComponents } from '../../../shared/path-order.js';
+import { catFileBatchBytes } from '../../../shared/cat-file-batch.js';
+import type { IGitRunner } from '../../../shared/git.contract.js';
+import { BevelIgnoreStack, walkFiles, walkTree } from '../../kb-fs/index.js';
+import { git } from './kb-git.js';
+
+/**
+ * A branch read from the repository instead of a checkout: the startup phase
+ * serves a draft that has no working copy this way, so a boot no longer makes
+ * a folder of every file for every draft only to read a few of them.
+ *
+ * It answers the same questions the disk answers (`IFsProbe`, `ITreeWalker`),
+ * for absolute paths under a root that names no folder on disk, as the disk
+ * answers them for a checkout of the same commit: folders are listed in the
+ * same order, a link is a link, a submodule is an empty folder, and an absent
+ * path fails with `ENOENT`. The steps that read through it cannot tell the
+ * difference, which is the point.
+ *
+ * The ops a step declares are applied to it in memory (`write`, `move`,
+ * `remove`), with the write layer's containment rules, so the next step reads
+ * the tree as it now stands; the runner builds one commit of them at the end
+ * (`changes`). Until the first op, the tree is the commit's own and is read
+ * from folders shared by every branch that holds them (a draft is mostly
+ * `main`); the first op gives it a list of every file of its own.
+ */
+
+/** One entry of a folder, as git's tree holds it. */
+export interface TreeEntry {
+  /** `100644`, `100755`, `120000` (a link), `160000` (a submodule), `040000` (a folder). */
+  mode: string;
+  type: 'blob' | 'tree' | 'commit';
+  id: string;
+}
+
+/**
+ * The repository's objects, as the trees of one phase read them: shared, so a
+ * folder or a file that many drafts hold unchanged is read from git once.
+ */
+export interface StoreObjects {
+  /** One folder, by its tree's object id: its entries by name. */
+  tree(id: string): Promise<ReadonlyMap<string, TreeEntry>>;
+  /** Every file of a commit (blobs and submodules), by repo-relative path. */
+  files(commit: string): Promise<Map<string, TreeEntry>>;
+  /** A blob's bytes. */
+  blob(id: string): Promise<Buffer>;
+}
+
+/** {@link StoreObjects} over the knowledge base's repository, each object read once. */
+export class GitStoreObjects implements StoreObjects {
+  private readonly trees = new Map<string, Promise<ReadonlyMap<string, TreeEntry>>>();
+  private readonly blobs = new Map<string, Promise<Buffer>>();
+
+  constructor(
+    private readonly runner: IGitRunner,
+    private readonly repoDir: string,
+  ) {}
+
+  tree(id: string): Promise<ReadonlyMap<string, TreeEntry>> {
+    let found = this.trees.get(id);
+    if (!found) {
+      found = git(this.runner, this.repoDir, ['ls-tree', '-z', id]).then((out) => {
+        const entries = new Map<string, TreeEntry>();
+        for (const [name, entry] of parseLsTree(out)) entries.set(name, entry);
+        return entries;
+      });
+      // A read that failed is not remembered: the next asks git again.
+      found.catch(() => this.trees.delete(id));
+      this.trees.set(id, found);
+    }
+    return found;
+  }
+
+  async files(commit: string): Promise<Map<string, TreeEntry>> {
+    const out = await git(this.runner, this.repoDir, ['ls-tree', '-r', '-z', '--full-tree', commit]);
+    return new Map(parseLsTree(out));
+  }
+
+  blob(id: string): Promise<Buffer> {
+    let found = this.blobs.get(id);
+    if (!found) {
+      found = catFileBatchBytes(this.runner, this.repoDir, [id]).then(([read]) => {
+        if (read?.kind !== 'blob') throw new Error(`object ${id} is not a file in the repository`);
+        return read.bytes;
+      });
+      found.catch(() => this.blobs.delete(id));
+      this.blobs.set(id, found);
+    }
+    return found;
+  }
+}
+
+/** `ls-tree -z` output: `<mode> <type> <id>\t<path>`, each record ended by a NUL. */
+function parseLsTree(out: string): Array<[string, TreeEntry]> {
+  const entries: Array<[string, TreeEntry]> = [];
+  for (const record of out.split('\0')) {
+    if (record === '') continue;
+    const tab = record.indexOf('\t');
+    const [mode, type, id] = record.slice(0, tab).split(' ');
+    if (tab < 0 || !mode || !id || (type !== 'blob' && type !== 'tree' && type !== 'commit')) {
+      throw new Error(`unexpected git ls-tree output: ${record}`);
+    }
+    entries.push([record.slice(tab + 1), { mode, type, id }]);
+  }
+  return entries;
+}
+
+type Kind = 'file' | 'dir' | 'link';
+
+/** A file of a tree an op has changed: the object it still is, or the bytes an op wrote. */
+interface OwnFile {
+  mode: string;
+  id: string | null;
+  content: Buffer | null;
+}
+
+/** A file an op left changed, against the commit the tree was read from. */
+export type TreeChange =
+  | { path: string; mode: string; id: string | null; content: Buffer | null; before: TreeEntry | null }
+  | { path: string; deleted: true; before: TreeEntry | null };
+
+const LINK_MODE = '120000';
+const SUBMODULE_MODE = '160000';
+const EXECUTABLE_MODE = '100755';
+const FILE_MODE = '100644';
+/** How many links a read follows before it gives up, as the disk does (`ELOOP`). */
+const MAX_LINK_HOPS = 16;
+
+function kindOfMode(mode: string): Kind {
+  if (mode === LINK_MODE) return 'link';
+  return mode === SUBMODULE_MODE ? 'dir' : 'file';
+}
+
+function stat(kind: Kind): EntryStat {
+  return { isFile: () => kind === 'file', isDirectory: () => kind === 'dir', isSymbolicLink: () => kind === 'link' };
+}
+
+function failure(code: string, message: string): Error {
+  return Object.assign(new Error(`${code}: ${message}`), { code });
+}
+
+export class StoreTree implements IFsProbe, ITreeWalker {
+  /** Null while the tree is the commit's, untouched. Every file, once an op changed something. */
+  private own: Map<string, OwnFile> | null = null;
+  /** The folders of `own`: each folder's entries, by name. */
+  private ownFolders = new Map<string, Map<string, Kind>>();
+  /** Every path an op touched, sources and targets: what the commit is built from. */
+  private readonly touched = new Set<string>();
+
+  /**
+   * @param root the absolute path the tree answers under; no folder is there
+   * @param commit the commit read, or null for a branch that has none (it went from the remote)
+   * @param rootTree that commit's tree
+   */
+  constructor(
+    readonly root: string,
+    readonly commit: string | null,
+    private readonly rootTree: string | null,
+    private readonly objects: StoreObjects,
+  ) {}
+
+  /** Whether `abs` is the root or under it: the paths this tree answers. */
+  holds(abs: string): boolean {
+    return this.rel(abs) !== null;
+  }
+
+  // ── IFsProbe ──────────────────────────────────────────────────────────────
+
+  async exists(p: string): Promise<boolean> {
+    return (await this.lstatOrNull(p)) !== null;
+  }
+
+  async lstatOrNull(p: string): Promise<EntryStat | null> {
+    const rel = this.rel(p);
+    const kind = rel === null ? null : await this.kind(rel);
+    return kind === null ? null : stat(kind);
+  }
+
+  async statOrNull(p: string): Promise<EntryStat | null> {
+    const rel = this.rel(p);
+    const target = rel === null ? null : await this.followLinks(rel);
+    const kind = target === null ? null : await this.kind(target);
+    return kind === null ? null : stat(kind);
+  }
+
+  async isDirectory(p: string): Promise<boolean> {
+    return (await this.lstatOrNull(p))?.isDirectory() ?? false;
+  }
+
+  async listDir(p: string): Promise<WalkedEntry[] | null> {
+    const rel = this.rel(p);
+    if (rel === null || (await this.kind(rel)) !== 'dir') return null;
+    const children = await this.children(rel);
+    return [...children]
+      .sort(([a], [b]) => comparePathComponents(a, b))
+      .map(([name, kind]) => ({ name, ...stat(kind) }));
+  }
+
+  async readTextFile(p: string): Promise<string> {
+    return (await this.readFile(p)).toString('utf-8');
+  }
+
+  async readJsonObject(p: string): Promise<Record<string, unknown> | null> {
+    let text: string;
+    try {
+      text = await this.readTextFile(p);
+    } catch (err) {
+      if (isAbsence(err)) return null;
+      throw err;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return null;
+    }
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  }
+
+  /** No disk holds this tree: the contract's "cannot say". */
+  async freeBytes(): Promise<number | null> {
+    return null;
+  }
+
+  // ── ITreeWalker ───────────────────────────────────────────────────────────
+
+  walk(root: string, options: TreeWalkOptions, listeners: readonly WalkListener[]): Promise<WalkResult> {
+    // A `.bevelignore` is read from this tree, as the disk's walk reads it from the checkout.
+    return walkTree(this, BevelIgnoreStack.empty((file) => this.readTextFile(file)), root, options, listeners);
+  }
+
+  walkKb(root: string, listeners: readonly WalkListener[], options: Omit<TreeWalkOptions, 'skip'> = {}): Promise<WalkResult> {
+    return this.walk(root, { ...options, skip: (e) => isSkippedEntry(e.name) }, listeners);
+  }
+
+  walkFiles(root: string, match: (basename: string) => boolean, opts: { strict?: boolean } = {}): Promise<string[]> {
+    return walkFiles(this, root, match, opts);
+  }
+
+  // ── The ops a step declares, applied in memory ────────────────────────────
+
+  /** A file's full content at a repo-relative path, as the runner writes one into a checkout. */
+  async write(rel: string, content: string | Uint8Array): Promise<void> {
+    const at = await this.contained(rel);
+    await this.makeOwn();
+    await this.refuseFileAbove(at, rel);
+    if ((await this.kind(at)) === 'dir') throw failure('EISDIR', `op path "${rel}" is a folder`);
+    // A file that was executable stays so, as a write over it on disk keeps its mode.
+    const mode = this.own!.get(at)?.mode === EXECUTABLE_MODE ? EXECUTABLE_MODE : FILE_MODE;
+    this.own!.set(at, { mode, id: null, content: typeof content === 'string' ? Buffer.from(content, 'utf-8') : Buffer.from(content) });
+    this.touched.add(at);
+    this.indexFolders();
+  }
+
+  /** A relocation, file or whole folder, as `rename` makes one in a checkout. */
+  async move(fromRel: string, toRel: string): Promise<void> {
+    const from = await this.contained(fromRel);
+    const to = await this.contained(toRel);
+    const fromKind = await this.kind(from);
+    if (fromKind === null) throw failure('ENOENT', `cannot move "${fromRel}": nothing is there`);
+    await this.makeOwn();
+    const own = this.own!;
+    const toKind = await this.kind(to);
+    await this.refuseFileAbove(to, toRel);
+    const entry = own.get(from);
+    if (entry) {
+      // A file, a link or a submodule: one entry.
+      if (toKind === 'dir') throw failure('EISDIR', `cannot move "${fromRel}" onto the folder "${toRel}"`);
+      own.delete(from);
+      own.set(to, entry);
+      this.touched.add(from).add(to);
+    } else {
+      if (to === from || to.startsWith(`${from}/`)) throw failure('EINVAL', `cannot move "${fromRel}" into itself`);
+      if (toKind === 'file' || toKind === 'link') throw failure('ENOTDIR', `cannot move the folder "${fromRel}" onto the file "${toRel}"`);
+      // Git keeps no empty folder: one that is there holds something.
+      if (toKind === 'dir') throw failure('ENOTEMPTY', `cannot move "${fromRel}" onto "${toRel}": it is not empty`);
+      for (const [p, file] of [...own]) {
+        if (!p.startsWith(`${from}/`)) continue;
+        const moved = to + p.slice(from.length);
+        own.delete(p);
+        own.set(moved, file);
+        this.touched.add(p).add(moved);
+      }
+    }
+    this.indexFolders();
+  }
+
+  /** A file's removal; nothing there is nothing to do, and a folder is refused, as `rm` without `recursive` refuses it. */
+  async remove(rel: string): Promise<void> {
+    const at = await this.contained(rel);
+    const kind = await this.kind(at);
+    if (kind === null) return;
+    await this.makeOwn();
+    if (!this.own!.has(at)) throw failure('EISDIR', `cannot remove "${rel}": it is a folder`);
+    this.own!.delete(at);
+    this.touched.add(at);
+    this.indexFolders();
+  }
+
+  /**
+   * Every file the ops left different from the commit: what the runner's one
+   * commit is built from. A path touched and put back as it was, or removed
+   * where nothing was, is no change. Written content is compared by the
+   * runner, which hashes it: here it is a change unless it is the object
+   * that was there.
+   */
+  async changes(): Promise<TreeChange[]> {
+    const out: TreeChange[] = [];
+    for (const p of [...this.touched].sort(comparePathComponents)) {
+      const now = this.own?.get(p) ?? null;
+      const found = await this.baseEntry(p);
+      const before = found !== null && found !== 'root' && found.type !== 'tree' ? found : null;
+      if (now === null) {
+        if (before !== null) out.push({ path: p, deleted: true, before });
+        continue;
+      }
+      if (before !== null && now.id !== null && now.id === before.id && now.mode === before.mode) continue;
+      out.push({ path: p, mode: now.mode, id: now.id, content: now.content, before });
+    }
+    return out;
+  }
+
+  // ── Reading the tree ──────────────────────────────────────────────────────
+
+  /** The repo-relative path of `abs` in `/` form, `''` for the root, or null when it is not under the root. */
+  private rel(abs: string): string | null {
+    const r = path.relative(this.root, abs);
+    if (r === '') return '';
+    if (r === '..' || r.startsWith(`..${path.sep}`) || path.isAbsolute(r)) return null;
+    return r.split(path.sep).join('/');
+  }
+
+  /** The commit's entry at `rel`, `'root'` for the root, null when the commit has nothing there. */
+  private async baseEntry(rel: string): Promise<TreeEntry | 'root' | null> {
+    if (rel === '') return 'root';
+    if (this.rootTree === null) return null;
+    let folder = await this.objects.tree(this.rootTree);
+    const parts = rel.split('/');
+    for (let i = 0; i < parts.length; i++) {
+      const entry = folder.get(parts[i]!);
+      if (!entry) return null;
+      if (i === parts.length - 1) return entry;
+      if (entry.type !== 'tree') return null;
+      folder = await this.objects.tree(entry.id);
+    }
+    return null;
+  }
+
+  private async kind(rel: string): Promise<Kind | null> {
+    if (rel === '') return 'dir';
+    if (this.own) {
+      const file = this.own.get(rel);
+      if (file) return kindOfMode(file.mode);
+      return this.ownFolders.has(rel) ? 'dir' : null;
+    }
+    const entry = await this.baseEntry(rel);
+    if (entry === null || entry === 'root') return entry === 'root' ? 'dir' : null;
+    return entry.type === 'blob' ? kindOfMode(entry.mode) : 'dir';
+  }
+
+  /** A folder's entries; only asked of a path `kind` called a folder. */
+  private async children(rel: string): Promise<Map<string, Kind>> {
+    if (this.own) return this.ownFolders.get(rel) ?? new Map();
+    const entry = await this.baseEntry(rel);
+    let folder: ReadonlyMap<string, TreeEntry>;
+    if (entry === 'root') folder = this.rootTree === null ? new Map() : await this.objects.tree(this.rootTree);
+    else if (entry?.type === 'tree') folder = await this.objects.tree(entry.id);
+    else return new Map();
+    const out = new Map<string, Kind>();
+    for (const [name, e] of folder) out.set(name, e.type === 'blob' ? kindOfMode(e.mode) : 'dir');
+    return out;
+  }
+
+  /** The bytes of the file at `p`, following links as a read on disk does. */
+  private async readFile(p: string): Promise<Buffer> {
+    const rel = this.rel(p);
+    if (rel === null) throw failure('ENOENT', `${p} is not in this tree`);
+    const target = await this.followLinks(rel);
+    const kind = target === null ? null : await this.kind(target);
+    if (target === null || kind === null) throw failure('ENOENT', `no such file: ${rel}`);
+    if (kind === 'dir') throw failure('EISDIR', `${rel} is a folder`);
+    return this.bytes(target);
+  }
+
+  /** The bytes a file or a link holds (a link holds its target). */
+  private async bytes(rel: string): Promise<Buffer> {
+    if (this.own) {
+      const file = this.own.get(rel)!;
+      return file.content ?? this.objects.blob(file.id!);
+    }
+    const entry = (await this.baseEntry(rel)) as TreeEntry;
+    return this.objects.blob(entry.id);
+  }
+
+  /**
+   * Where `rel` leads once its links are followed, or null when a link points
+   * outside the tree, nowhere, or round in a loop. Only the last component is
+   * followed: a link above a path is refused by every writer, and the steps
+   * read below roots they checked.
+   */
+  private async followLinks(rel: string): Promise<string | null> {
+    let at = rel;
+    for (let hop = 0; hop < MAX_LINK_HOPS; hop++) {
+      if ((await this.kind(at)) !== 'link') return at;
+      const target = (await this.bytes(at)).toString('utf-8');
+      if (path.posix.isAbsolute(target)) return null;
+      const next = path.posix.normalize(path.posix.join(path.posix.dirname(at), target));
+      if (next === '..' || next.startsWith('../')) return null;
+      at = next === '.' ? '' : next;
+    }
+    return null;
+  }
+
+  // ── Changing the tree ─────────────────────────────────────────────────────
+
+  /**
+   * The write layer's containment rules, as the runner applies them to a
+   * checkout: a non-empty repo-relative path, no escape, nothing under
+   * `.git`, and no link anywhere along it. Answers the path in its one form.
+   */
+  private async contained(rel: string): Promise<string> {
+    if (!rel || path.isAbsolute(rel) || path.posix.isAbsolute(rel)) {
+      throw new Error(`op path "${rel}" must be a non-empty repo-relative path`);
+    }
+    const at = path.posix.normalize(rel.replace(/\\/g, '/')).replace(/\/+$/, '');
+    if (at === '.' || at === '') throw new Error(`op path "${rel}" must be a non-empty repo-relative path`);
+    if (at === '..' || at.startsWith('../')) throw new Error(`op path "${rel}" escapes the repository`);
+    if (at === '.git' || at.startsWith('.git/')) throw new Error(`op path "${rel}" targets .git`);
+    const parts = at.split('/');
+    for (let i = 1; i <= parts.length; i++) {
+      const prefix = parts.slice(0, i).join('/');
+      const kind = await this.kind(prefix);
+      if (kind === 'link') throw new Error(`op path "${rel}" traverses a symlink at "${prefix}"`);
+      if (kind === null) break;
+    }
+    return at;
+  }
+
+  /** A file where a folder above `at` would have to be: refused, as making that folder on disk is. */
+  private async refuseFileAbove(at: string, rel: string): Promise<void> {
+    const parts = at.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const prefix = parts.slice(0, i).join('/');
+      const kind = await this.kind(prefix);
+      if (kind === 'file' || kind === 'link') throw failure('ENOTDIR', `op path "${rel}": "${prefix}" is a file`);
+    }
+  }
+
+  /** The tree's first change: every file of the commit, its own from here on. */
+  private async makeOwn(): Promise<void> {
+    if (this.own) return;
+    const own = new Map<string, OwnFile>();
+    if (this.commit !== null) {
+      for (const [p, e] of await this.objects.files(this.commit)) own.set(p, { mode: e.mode, id: e.id, content: null });
+    }
+    this.own = own;
+    this.indexFolders();
+  }
+
+  /** The folders of `own`, each with its entries: what `kind` and `children` answer from once the tree is its own. */
+  private indexFolders(): void {
+    const folders = new Map<string, Map<string, Kind>>([['', new Map()]]);
+    for (const [p, file] of this.own ?? []) {
+      const parts = p.split('/');
+      for (let i = 0; i < parts.length; i++) {
+        const dir = parts.slice(0, i).join('/');
+        let entries = folders.get(dir);
+        if (!entries) folders.set(dir, (entries = new Map()));
+        entries.set(parts[i]!, i === parts.length - 1 ? kindOfMode(file.mode) : 'dir');
+      }
+    }
+    this.ownFolders = folders;
+  }
+}

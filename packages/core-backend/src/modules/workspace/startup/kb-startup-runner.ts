@@ -8,7 +8,9 @@ import { logger } from '../../../shared/logging.js';
 const startupLog = logger('kb-startup');
 import { branchForWorkspaceId, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { KbBranch, OnServerStart, ServerStartContext } from './on-server-start.js';
-import { git, lsRemoteHeads, stampIdentity, withTempDir } from './kb-git.js';
+import { BOT_EMAIL, BOT_NAME, git, lsRemoteHeads, stampIdentity, withTempDir } from './kb-git.js';
+import { GitStoreObjects, StoreTree, type StoreObjects } from './store-tree.js';
+import type { StartupFs } from './startup-fs.js';
 import { GitRunError, type IGitRunner } from '../../../shared/git.contract.js';
 import {
   ClassifiedFailure,
@@ -138,6 +140,13 @@ export interface KbStartupRunnerOptions {
    * `kb-repository.ts`). Built by the composition root, never here.
    */
   repository: IKbRepository;
+  /**
+   * The disk the steps were given (see `startup-fs.ts`). Given, a draft that
+   * has no working copy is read from the repository and its changes are
+   * committed from there: the phase makes no checkout for it. Absent, every
+   * branch is checked out to be read, as before.
+   */
+  startupFs?: StartupFs;
 }
 
 const UNFINISHED_CLONE_QUIET_MS = 60_000;
@@ -443,7 +452,9 @@ export class KbStartupRunner {
     }
 
     const phaseStart = Date.now();
-    const handles = new Map<string, BranchHandle>();
+    const handles = new Map<string, PhaseBranch>();
+    // The repository's objects, read once for every draft this run serves from it.
+    const objects = new GitStoreObjects(this.opts.gitRunner, this.repository.dir);
     // ONE safe-boot boundary around the whole phase — remote preparation, the
     // step loop, AND the finalize commits. Rescue mode must be able to reset
     // and boot whichever of them fails; a boundary around the step loop alone
@@ -476,7 +487,7 @@ export class KbStartupRunner {
       // one repository — after the address check, so a clone of another
       // repository is set aside rather than imported.
       await this.convertLegacyClones();
-      const ctx = this.buildContext(heads, handles);
+      const ctx = this.buildContext(heads, handles, objects);
 
       for (const step of this.opts.steps) {
         const started = Date.now();
@@ -554,6 +565,10 @@ export class KbStartupRunner {
       // even a created-but-unpushed finalize commit is rolled back.
       for (const h of handles.values()) await h.resetUncommitted().catch(() => {});
       return;
+    } finally {
+      // The drafts served from the repository are read through the steps'
+      // disk no more: a later run reads them afresh.
+      for (const h of handles.values()) if (h instanceof StoreBranchHandle) h.release();
     }
     startupLog.info(`phase complete (${((Date.now() - phaseStart) / 1000).toFixed(1)}s).`);
   }
@@ -658,9 +673,9 @@ export class KbStartupRunner {
     return heads;
   }
 
-  private buildContext(heads: Set<string>, handles: Map<string, BranchHandle>): ServerStartContext {
+  private buildContext(heads: Set<string>, handles: Map<string, PhaseBranch>, objects: StoreObjects): ServerStartContext {
     const protectedSet = new Set(this.opts.protectedBranches());
-    const handleFor = (branch: string): BranchHandle => {
+    const handleFor = (branch: string): PhaseBranch => {
       let h = handles.get(branch);
       if (!h) {
         h = new BranchHandle(
@@ -673,12 +688,59 @@ export class KbStartupRunner {
       }
       return h;
     };
+    // A draft with no working copy is served from the repository (see
+    // `startupFs`): a boot reads it there instead of checking it out. A draft
+    // that has one is read from it, as before, so work queued against it and
+    // commits it holds unpushed stay exactly as they were. Protected branches
+    // keep their checkouts: they are the ones a running server works in.
+    const draftFor = async (branch: string): Promise<PhaseBranch> => {
+      const known = handles.get(branch);
+      if (known) return known;
+      const startupFs = this.opts.startupFs;
+      const checkout = path.join(this.opts.workspacesRoot, workspaceIdForBranch(branch), this.opts.kbDirName);
+      if (!startupFs || (await workingCopyShape(checkout)) !== 'none') return handleFor(branch);
+      const h = new StoreBranchHandle(branch, startupFs, () => this.openStoreTree(branch, objects));
+      handles.set(branch, h);
+      return h;
+    };
     return {
       templateDir: this.opts.templateDir,
       defaultBranch: async () => handleFor(this.opts.defaultBranch()),
       protectedBranches: async () => this.opts.protectedBranches().map(handleFor),
-      allBranches: async () => [...heads].sort().map(handleFor),
+      allBranches: async () => {
+        const out: PhaseBranch[] = [];
+        for (const branch of [...heads].sort()) out.push(protectedSet.has(branch) ? handleFor(branch) : await draftFor(branch));
+        return out;
+      },
     };
+  }
+
+  /**
+   * A draft as the repository holds it, at its remote-tracking tip after the
+   * phase's one fetch: what the draft's checkout would have been made at. A
+   * draft deleted on the remote since it was listed has no tip, and is served
+   * empty, its changes never committed (as a checkout of one is left alone).
+   */
+  private async openStoreTree(branch: string, objects: StoreObjects): Promise<StoreTree> {
+    const repoDir = this.repository.dir;
+    const root = path.join(this.opts.workspacesRoot, STORE_ROOT_NAME, workspaceIdForBranch(branch), this.opts.kbDirName);
+    if (!(await this.repository.fetch(this.fetchWindow()))) {
+      const raw = `git fetch origin failed: ${String(this.repository.lastFetchFailure() ?? 'unknown failure')}`;
+      throw new ClassifiedFailure(this.redact(raw), classifyGitFailure(raw));
+    }
+    if (!(await this.hasRemoteBranch(repoDir, branch))) {
+      this.goneFromRemote.add(branch);
+      startupLog.warn(`branch "${branch}" was deleted on the remote during this start: nothing is changed on it`);
+      return new StoreTree(root, null, null, objects);
+    }
+    this.goneFromRemote.delete(branch);
+    const [commit, tree] = (
+      await git(this.opts.gitRunner, repoDir, ['rev-parse', `refs/remotes/origin/${branch}^{commit}`, `refs/remotes/origin/${branch}^{tree}`])
+    )
+      .trim()
+      .split('\n')
+      .map((line) => line.trim());
+    return new StoreTree(root, commit!, tree!, objects);
   }
 
   /**
@@ -1359,7 +1421,8 @@ export class KbStartupRunner {
   }
 
   /** One commit per dirty branch; push; the replica carve-out on rejection. */
-  private async finalize(h: BranchHandle): Promise<void> {
+  private async finalize(h: PhaseBranch): Promise<void> {
+    if (h instanceof StoreBranchHandle) return this.finalizeFromStore(h);
     if (!h.dirty) return;
     if (this.goneFromRemote.has(h.name)) {
       startupLog.warn(`${h.name}: deleted on the remote during this start; the phase's changes are not committed or pushed`);
@@ -1447,7 +1510,92 @@ export class KbStartupRunner {
       await git(this.opts.gitRunner, repoDir, ['reset', '--hard', preCommit]).catch(() => {});
     }
   }
+
+  /**
+   * The commit of a draft served from the repository, made with no checkout:
+   * the changed files go into the repository as objects, a scratch index is
+   * the draft's tip with them laid over it, and the commit of that index,
+   * whose parent is the tip, is pushed to the draft. Nothing local moves
+   * before the push lands, so a push the remote refuses leaves nothing to
+   * roll back. Same message, committer and refusal rules as a checkout's
+   * commit.
+   */
+  private async finalizeFromStore(h: StoreBranchHandle): Promise<void> {
+    if (!h.dirty) return;
+    if (this.goneFromRemote.has(h.name)) {
+      startupLog.warn(`${h.name}: deleted on the remote during this start; the phase's changes are not committed or pushed`);
+      return;
+    }
+    const tree = await h.tree();
+    const base = tree.commit;
+    if (base === null) return;
+    const repoDir = this.repository.dir;
+    const runner = this.opts.gitRunner;
+    const changes = await tree.changes();
+    if (changes.length === 0) return;
+    await withTempDir(async (dir) => {
+      // The bytes the ops wrote, as objects of the repository: hashed from
+      // files, so content that is not text goes in exactly as it was.
+      const written = changes.filter((c): c is Extract<typeof c, { content: Buffer | null }> => !('deleted' in c) && c.content !== null);
+      const paths = written.map((_, i) => path.join(dir, `written-${i}`));
+      for (let i = 0; i < written.length; i++) await fs.writeFile(paths[i]!, written[i]!.content!);
+      const ids =
+        written.length === 0
+          ? []
+          : (await git(runner, repoDir, ['hash-object', '-w', '--stdin-paths'], { input: `${paths.join('\n')}\n` })).trim().split('\n');
+      const objectOf = new Map(written.map((c, i) => [c.path, ids[i]!.trim()]));
+      // A path written back to the bytes it held changed nothing.
+      const lines: string[] = [];
+      const none = '0'.repeat(base.length);
+      for (const c of changes) {
+        if ('deleted' in c) {
+          lines.push(`0 ${none}\t${c.path}`);
+          continue;
+        }
+        const id = c.id ?? objectOf.get(c.path)!;
+        if (c.before && c.before.id === id && c.before.mode === c.mode) continue;
+        lines.push(`${c.mode} ${id}\t${c.path}`);
+      }
+      if (lines.length === 0) return;
+      const env = {
+        GIT_INDEX_FILE: path.join(dir, 'index'),
+        GIT_AUTHOR_NAME: BOT_NAME,
+        GIT_AUTHOR_EMAIL: BOT_EMAIL,
+        GIT_COMMITTER_NAME: BOT_NAME,
+        GIT_COMMITTER_EMAIL: BOT_EMAIL,
+      };
+      await git(runner, repoDir, ['read-tree', base], { env });
+      await git(runner, repoDir, ['update-index', '-z', '--index-info'], { env, input: `${lines.join('\0')}\0` });
+      const newTree = (await git(runner, repoDir, ['write-tree'], { env })).trim();
+      // Tidied as `git commit -m` tidies a message (`stripspace`), so the commit says what a checkout's would.
+      const message = await git(runner, repoDir, ['stripspace'], { input: h.commitMessage() });
+      const commit = (await git(runner, repoDir, ['commit-tree', newTree, '-p', base, '-F', '-'], { env, input: message })).trim();
+      try {
+        await git(runner, repoDir, ['push', 'origin', `${commit}:refs/heads/${h.name}`]);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        // The carve-out a checkout's commit has, for the same reason: a
+        // concurrent replica won the race with the same idempotent changes.
+        if (!/non-fast-forward|fetch first/i.test(msg)) throw err;
+        startupLog.warn(`${h.name}: push rejected (concurrent replica?) — the phase's commit is dropped.`, { detail: this.redact(msg) });
+        return;
+      }
+      startupLog.info(`${h.name}: ${h.commitSubject()}`);
+      h.dirty = false;
+      // What the remote now holds, so a checkout made of the draft later in
+      // this process starts at it. The next fetch says the same; failing to
+      // say it now loses nothing.
+      await git(runner, repoDir, ['update-ref', `refs/remotes/origin/${h.name}`, commit, base]).catch(() => undefined);
+    });
+  }
 }
+
+/**
+ * The folder no draft served from the repository is ever at: the root its
+ * paths are named under, below the workspaces root, so a step's paths look as
+ * they always have. It starts with a dot, which no branch's workspace id can.
+ */
+const STORE_ROOT_NAME = '.kb-startup-store';
 
 type BufferedOp =
   | { kind: 'write'; path: string; content: string | Uint8Array }
@@ -1455,56 +1603,34 @@ type BufferedOp =
   | { kind: 'remove'; path: string };
 
 /**
- * The {@link KbBranch} implementation: a lazy clone plus an op buffer. Ops AND
- * notes accumulate while a step runs; the RUNNER applies both (`applyBuffer`)
- * on `ok`/`partial` and drops both (`discardBuffer`) on `skipped` — a skipped
- * step's notes must never decorate a commit made of other steps' changes.
- * Applied ops mark the handle dirty; kept notes accumulate across steps into
- * one commit.
+ * What every {@link KbBranch} the phase hands out keeps: the op buffer and the
+ * notes. Ops AND notes accumulate while a step runs; the RUNNER applies both
+ * (`applyBuffer`) on `ok`/`partial` and drops both (`discardBuffer`) on
+ * `skipped` — a skipped step's notes must never decorate a commit made of
+ * other steps' changes. Applied ops mark the handle dirty; kept notes
+ * accumulate across steps into one commit. Where the ops land is the
+ * subclass's: a checkout (`BranchHandle`) or a tree read from the repository
+ * (`StoreBranchHandle`).
  */
-class BranchHandle implements KbBranch {
+abstract class BufferedBranch implements KbBranch {
   constructor(
     readonly name: string,
     readonly isProtected: boolean,
-    cloneOnce: () => Promise<string>,
-    private readonly gitRunner: IGitRunner,
-  ) {
-    this.clone = lazyOnce(async () => {
-      const dir = await cloneOnce();
-      // The rollback anchor, recorded ONCE as the clone materializes: a fresh
-      // clone's HEAD, or a surviving clone's pre-phase state (post the
-      // fast-forward ensureClone may have applied). For the empty-remote seed
-      // the handle clones AFTER seeding, so HEAD is the seed commit — correct.
-      // resetUncommitted resets to THIS sha rather than HEAD, so a finalize
-      // commit that was created but failed to push rolls back too instead of
-      // surviving as a stranded local commit no later boot would ever push.
-      this.prePhaseSha = (await git(this.gitRunner, dir, ['rev-parse', 'HEAD'])).trim();
-      return dir;
-    });
-  }
+  ) {}
 
-  private readonly clone: () => Promise<string>;
-  /** HEAD as of clone time — the safe-boot rollback's anchor (see the constructor). */
-  private prePhaseSha: string | null = null;
-  private buffer: BufferedOp[] = [];
+  protected buffer: BufferedOp[] = [];
   /** The CURRENT step's notes — kept or discarded with its ops. */
   private noteBuffer: string[] = [];
   /** Notes of applied steps, in order — the commit message's material. */
   private notes: string[] = [];
-  /**
-   * Repo-relative paths the ops touched — SOURCES and TARGETS both: writes
-   * recorded BEFORE executing (a failed write can leave a partial file the
-   * rollback must clean), move destinations AFTER (a failed rename leaves its
-   * target untouched — see the note at the rename), and a move's `from` and a
-   * remove's path unconditionally at apply time — finalize stages exactly
-   * this set, and staging a deletion is what `add -A -- <path>` does.
-   */
-  private readonly applied = new Set<string>();
   dirty = false;
 
-  repoDir(): Promise<string> {
-    return this.clone();
-  }
+  abstract repoDir(): Promise<string>;
+  /** Apply a step's ops, in declaration order. */
+  protected abstract applyOps(ops: BufferedOp[]): Promise<void>;
+  /** Discard everything the phase did to the branch (safe boot's abandonment). */
+  abstract resetUncommitted(): Promise<void>;
+
   write(p: string, content: string | Uint8Array): void {
     this.buffer.push({ kind: 'write', path: p, content });
   }
@@ -1523,7 +1649,6 @@ class BranchHandle implements KbBranch {
     this.noteBuffer = [];
   }
 
-  /** Apply buffered ops in declaration order, each path contained to the clone. */
   async applyBuffer(): Promise<void> {
     // The step's notes are kept even when it declared no ops — an advisory
     // note (e.g. "both roots exist, merge by hand") surfaces in a commit only
@@ -1533,12 +1658,71 @@ class BranchHandle implements KbBranch {
       this.noteBuffer = [];
     }
     if (this.buffer.length === 0) return;
+    const ops = this.buffer;
+    this.buffer = [];
+    await this.applyOps(ops);
+  }
+
+  /** Ops declared by the current step and not yet applied — log material. */
+  pendingOpCount(): number {
+    return this.buffer.length;
+  }
+
+  commitSubject(): string {
+    return this.notes[0] ?? "Bring the knowledge base up to this build's expectations";
+  }
+  commitMessage(): string {
+    if (this.notes.length <= 1) return this.commitSubject();
+    return `${this.commitSubject()}\n\n${this.notes.slice(1).map((n) => `- ${n}`).join('\n')}`;
+  }
+}
+
+/** The {@link KbBranch} of a branch read from its checkout: a lazy clone the ops are applied to. */
+class BranchHandle extends BufferedBranch {
+  constructor(
+    name: string,
+    isProtected: boolean,
+    cloneOnce: () => Promise<string>,
+    private readonly gitRunner: IGitRunner,
+  ) {
+    super(name, isProtected);
+    this.clone = lazyOnce(async () => {
+      const dir = await cloneOnce();
+      // The rollback anchor, recorded ONCE as the clone materializes: a fresh
+      // clone's HEAD, or a surviving clone's pre-phase state (post the
+      // fast-forward ensureClone may have applied). For the empty-remote seed
+      // the handle clones AFTER seeding, so HEAD is the seed commit — correct.
+      // resetUncommitted resets to THIS sha rather than HEAD, so a finalize
+      // commit that was created but failed to push rolls back too instead of
+      // surviving as a stranded local commit no later boot would ever push.
+      this.prePhaseSha = (await git(this.gitRunner, dir, ['rev-parse', 'HEAD'])).trim();
+      return dir;
+    });
+  }
+
+  private readonly clone: () => Promise<string>;
+  /** HEAD as of clone time — the safe-boot rollback's anchor (see the constructor). */
+  private prePhaseSha: string | null = null;
+  /**
+   * Repo-relative paths the ops touched — SOURCES and TARGETS both: writes
+   * recorded BEFORE executing (a failed write can leave a partial file the
+   * rollback must clean), move destinations AFTER (a failed rename leaves its
+   * target untouched — see the note at the rename), and a move's `from` and a
+   * remove's path unconditionally at apply time — finalize stages exactly
+   * this set, and staging a deletion is what `add -A -- <path>` does.
+   */
+  private readonly applied = new Set<string>();
+
+  repoDir(): Promise<string> {
+    return this.clone();
+  }
+
+  /** Apply buffered ops in declaration order, each path contained to the clone. */
+  protected async applyOps(ops: BufferedOp[]): Promise<void> {
     const repoDir = await this.repoDir();
     // Dirty from the FIRST op, not the last: a mid-apply failure must leave
     // the handle marked so the safe-boot rollback sweeps its partial writes.
     this.dirty = true;
-    const ops = this.buffer;
-    this.buffer = [];
     for (const op of ops) {
       if (op.kind === 'write') {
         this.applied.add(op.path);
@@ -1567,11 +1751,6 @@ class BranchHandle implements KbBranch {
         await fs.rm(abs, { force: true });
       }
     }
-  }
-
-  /** Ops declared by the current step and not yet applied — log material. */
-  pendingOpCount(): number {
-    return this.buffer.length;
   }
 
   /**
@@ -1613,15 +1792,62 @@ class BranchHandle implements KbBranch {
       ]).catch(() => {});
     }
   }
+}
 
-  commitSubject(): string {
-    return this.notes[0] ?? "Bring the knowledge base up to this build's expectations";
+/**
+ * The {@link KbBranch} of a draft read from the repository (see
+ * `store-tree.ts`): `repoDir()` names a root no folder is at, reads below it
+ * are answered from the tree through the steps' disk, and the ops are applied
+ * to the tree in memory. Nothing is on disk, so there is nothing to roll back.
+ */
+class StoreBranchHandle extends BufferedBranch {
+  private readonly opened: () => Promise<StoreTree>;
+  private served: StoreTree | null = null;
+
+  constructor(
+    name: string,
+    private readonly startupFs: StartupFs,
+    open: () => Promise<StoreTree>,
+  ) {
+    super(name, false);
+    this.opened = lazyOnce(async () => {
+      const tree = await open();
+      this.startupFs.serve(tree);
+      this.served = tree;
+      return tree;
+    });
   }
-  commitMessage(): string {
-    if (this.notes.length <= 1) return this.commitSubject();
-    return `${this.commitSubject()}\n\n${this.notes.slice(1).map((n) => `- ${n}`).join('\n')}`;
+
+  tree(): Promise<StoreTree> {
+    return this.opened();
+  }
+
+  async repoDir(): Promise<string> {
+    return (await this.tree()).root;
+  }
+
+  protected async applyOps(ops: BufferedOp[]): Promise<void> {
+    const tree = await this.tree();
+    this.dirty = true;
+    for (const op of ops) {
+      if (op.kind === 'write') await tree.write(op.path, op.content);
+      else if (op.kind === 'move') await tree.move(op.from, op.to);
+      else await tree.remove(op.path);
+    }
+  }
+
+  /** The ops never left memory: the phase's commit was not made, and nothing is left to undo. */
+  async resetUncommitted(): Promise<void> {}
+
+  /** Reads below the tree's root are the disk's again. */
+  release(): void {
+    if (this.served) this.startupFs.release(this.served);
+    this.served = null;
   }
 }
+
+/** A branch as the phase holds it: checked out, or read from the repository. */
+type PhaseBranch = BranchHandle | StoreBranchHandle;
 
 function lazyOnce<T>(fn: () => Promise<T>): () => Promise<T> {
   let p: Promise<T> | undefined;
