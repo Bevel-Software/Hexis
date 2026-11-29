@@ -4,7 +4,7 @@ import { keyedLockContract, sharedStateContract } from '../../__tests__/state-co
 import type { AskTopic, SignalTopic } from '../../contracts/state/index.js';
 import type { Database } from '../../modules/database/index.js';
 import { MemoryKeyedLock, MemorySignal } from '../../state-memory/index.js';
-import { PgKeyedLock, PgSharedState, PgSignal, PgStateSession } from '../index.js';
+import { PgKeyedLock, PgSharedState, PgSignal, PgStateSession, type StatePool } from '../index.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -98,6 +98,49 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
      * of its work holds it.
      */
     /**
+     * The sweep of expired rows takes no key's lock. A record an `update`
+     * read as live may run out, and be swept, before the update writes: with
+     * the row gone, a write that looked to the row for the lifetime to keep
+     * would put the record back with none, to stay for ever.
+     */
+    it('an update whose record ran out and was swept before its write does not bring it back without an end', async () => {
+      const pool = db.$client;
+      // The same pool, with the sweep run just before the update's write.
+      let before: (() => Promise<void>) | undefined;
+      const interrupted = {
+        query: (text: string, values?: unknown[]) => pool.query(text, values),
+        connect: async () => {
+          const client = await pool.connect();
+          return {
+            query: async (text: string, values?: unknown[]) => {
+              if (before && text.trimStart().startsWith('insert into shared_state')) {
+                const run = before;
+                before = undefined;
+                await run();
+              }
+              return client.query(text, values);
+            },
+            release: (err?: Error | boolean) => client.release(err),
+          };
+        },
+      } as unknown as StatePool;
+      const store = new PgSharedState(interrupted).store<{ n: number }>({ name: 'test-swept-mid-update' });
+      await store.set('k', { n: 1 }, { ttlMs: 150 });
+      before = async () => {
+        await sleep(300);
+        expect(await new PgSharedState(pool).sweepExpired()).toBeGreaterThanOrEqual(1);
+      };
+
+      await store.update('k', (current) => ({ n: (current?.n ?? 0) + 1 }));
+
+      expect(await store.get('k')).toBeUndefined();
+      const { rows } = await pool.query(
+        "select expires_at is null as endless from shared_state where store = 'test-swept-mid-update' and key = 'k'",
+      );
+      expect(rows.map((row) => row.endless)).toEqual([false]);
+    });
+
+    /**
      * A write begins its transaction and then waits for the key's lock. The
      * record it is about may run out during that wait. Judged by the moment
      * the transaction began, it would still be taken as there.
@@ -147,7 +190,9 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
       // Still a record with an end: the one it had.
       expect(rows[0]?.ends).toBe(true);
 
-      // And the edge itself: live at the read, run out by the write.
+      // And the edge itself: live at the read, run out by the write. Time
+      // really passes between the two, on a record with a short life.
+      await store.set('k', { n: 1 }, { ttlMs: 150 });
       const pool = db.$client;
       const raced = {
         query: pool.query.bind(pool),
@@ -157,9 +202,9 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
           return {
             query: async (text: string, values?: unknown[]) => {
               const result = await client.query(text, values as never[]);
-              if (!read && /^select value from shared_state/.test(text)) {
+              if (!read && /^select value, expires_at/.test(text)) {
                 read = true;
-                await client.query("update shared_state set expires_at = clock_timestamp() - interval '1 second' where store = 'test-update-expiry' and key = 'k'");
+                await sleep(300);
               }
               return result;
             },
@@ -167,7 +212,13 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
           };
         },
       } as unknown as ConstructorParameters<typeof PgSharedState>[0];
-      await new PgSharedState(raced).store<{ n: number }>({ name: 'test-update-expiry' }).update('k', () => ({ n: 3 }));
+      let seen: { n: number } | undefined;
+      await new PgSharedState(raced).store<{ n: number }>({ name: 'test-update-expiry' }).update('k', (current) => {
+        seen = current;
+        return { n: 3 };
+      });
+      // Changed as a live record, and gone at the end it had.
+      expect(seen).toEqual({ n: 1 });
       expect(await store.get('k')).toBeUndefined();
     });
 

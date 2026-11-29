@@ -202,10 +202,12 @@ class PgStore<V> implements ISharedStore<V> {
 
   async update(key: string, change: (current: V | undefined) => V | undefined, opts?: StoreWriteOptions): Promise<V | undefined> {
     return this.writing(key, async (client) => {
-      const { rows } = await client.query(`select value from shared_state where store = $1 and key = $2 and ${LIVE}`, [
-        this.store,
-        key,
-      ]);
+      // The end the record has is read WITH it, as text so that it goes back
+      // exactly as it was.
+      const { rows } = await client.query(
+        `select value, expires_at::text as ends from shared_state where store = $1 and key = $2 and ${LIVE}`,
+        [this.store, key],
+      );
       const wasThere = rows.length > 0;
       const next = change(rows[0]?.value as V | undefined);
       if (next === undefined) {
@@ -213,20 +215,23 @@ class PgStore<V> implements ISharedStore<V> {
       } else {
         // A record that was there keeps the lifetime it had unless a new one
         // is given; an expired row is absent, so what replaces it starts
-        // afresh. "Was there" is what the read above saw, and is not asked
-        // again here: a record that ran out between that read and this write
-        // was changed as a live one, and must not come back without an end
-        // (it keeps the end it had, which has passed, and so is gone).
+        // afresh. Both "was there" and "the lifetime it had" are what the
+        // read above saw, and neither is asked of the row again here. The
+        // key's lock keeps other WRITERS of the key out, but the row itself
+        // can go meanwhile: it may run out between the read and this write,
+        // and the sweep of expired rows (which takes no key's lock) may then
+        // delete it. Written with the end it was read with, the record comes
+        // back as what it is, one whose time has passed, and never as one
+        // with no end.
         await client.query(
-          `insert into shared_state (store, key, value, expires_at) values ($1, $2, $3::jsonb, ${expiry(4)})
+          `insert into shared_state (store, key, value, expires_at)
+           values ($1, $2, $3::jsonb,
+             case when $4::bigint is null and $5::boolean then $6::timestamptz else ${expiry(4)} end)
            on conflict (store, key) do update set
              value = excluded.value,
-             expires_at = case
-               when $4::bigint is null and $5::boolean then shared_state.expires_at
-               else excluded.expires_at
-             end,
+             expires_at = excluded.expires_at,
              updated_at = now()`,
-          [this.store, key, JSON.stringify(next), opts?.ttlMs ?? null, wasThere],
+          [this.store, key, JSON.stringify(next), opts?.ttlMs ?? null, wasThere, (rows[0]?.ends as string | undefined) ?? null],
         );
       }
       return next;
