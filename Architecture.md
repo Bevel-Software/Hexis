@@ -132,7 +132,7 @@ The rule does not see a variable that a factory function keeps alive in its clos
 
 ### Testing it
 
-- The shared store, the counter and the keyed lock each have one suite (`src/__tests__/state-contract-suites.ts`) that both implementations pass. The signal, the caches, the jobs and the lease are tested per implementation (`state-memory/__tests__`, `state-postgres/__tests__`).
+- The shared store, the counter and the keyed lock each have one suite (`src/__tests__/state-contract-suites.ts`) that both implementations pass. The signal, the jobs and the lease are tested per implementation (`state-memory/__tests__`, `state-postgres/__tests__`).
 - Behaviour across workers at unit level: two services on one `MemorySignalHub`.
 - The wiring: `core/__tests__/two-server-workers.pg.test.ts` builds two whole graphs on one Postgres.
 - Real processes: `apps/server/src/__tests__/server-workers.pg.test.ts` runs the supervisor with three workers against Postgres.

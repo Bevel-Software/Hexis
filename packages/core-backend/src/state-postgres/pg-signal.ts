@@ -1,8 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { crc32 } from 'node:zlib';
 import type { ISharedStore, ISignal } from '../contracts/state/index.js';
 import { logger } from '../shared/logging.js';
-import type { PgStateSession } from './pg-state-session.js';
+import { tenantChannel, type PgStateSession } from './pg-state-session.js';
 
 const log = logger('signal');
 
@@ -39,9 +38,12 @@ type Envelope =
   /** An answer, for worker `to`. */
   | { w: string; re: string; to: string; a: unknown };
 
-/** The channel one knowledge base's workers talk on. `tenantKey` is empty for a single-tenant deployment. */
+/**
+ * The channel one knowledge base's workers talk on. Everything heard on it
+ * is delivered, so it must be this knowledge base's alone: see `tenantChannel`.
+ */
 export function signalChannel(tenantKey: string): string {
-  return tenantKey ? `hexis_signal_${(crc32(tenantKey) >>> 0).toString(16)}` : 'hexis_signal';
+  return tenantChannel('hexis_signal', tenantKey);
 }
 
 export interface PgSignalOptions {

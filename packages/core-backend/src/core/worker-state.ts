@@ -3,14 +3,7 @@ import type { StateBackend } from '../core-config.js';
 import type { Database } from '../modules/database/connection.js';
 import { InProcessKeyedLock } from '../shared/in-process-keyed-lock.js';
 import { logger } from '../shared/logging.js';
-import {
-  InFlightGuards,
-  JobRunner,
-  MemorySharedState,
-  MemorySignal,
-  WorkerCaches,
-  newWorkerId,
-} from '../state-memory/index.js';
+import { JobRunner, MemorySharedState, MemorySignal, newWorkerId } from '../state-memory/index.js';
 import { PgKeyedLock, PgSharedState, PgSignal, PgStateSession } from '../state-postgres/index.js';
 
 const log = logger('worker-state');
@@ -81,10 +74,8 @@ export interface WorkerState extends StateServices {
 /** Everything a graph declared through the state contracts. Sorted, so it can be compared. */
 export interface StateRegister {
   backend: StateBackend;
-  caches: ReadonlyArray<{ name: string; ttlMs?: number; maxEntries?: number; dropOn: readonly string[] }>;
   stores: readonly string[];
   jobs: ReadonlyArray<{ name: string; runs: 'once' | 'every-worker'; everyMs?: number }>;
-  inFlightGuards: readonly string[];
   signals: ReadonlyArray<{ topic: string; audience: 'every-worker' | 'origin-worker'; listeners: number }>;
 }
 
@@ -106,7 +97,6 @@ export function createWorkerState(opts: WorkerStateOptions): WorkerState {
   const workerId = newWorkerId(opts.workerSlot);
   const lease = new RelayedLease();
   const jobs = new JobRunner(lease);
-  const inFlight = new InFlightGuards();
   // Under test a payload that would not survive the trip to another worker
   // is refused where it is published, whichever backend the suite runs on.
   const verifyPayloads = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
@@ -114,7 +104,6 @@ export function createWorkerState(opts: WorkerStateOptions): WorkerState {
   if (opts.backend === 'memory') {
     const signal = new MemorySignal({ workerId, verifyPayloads });
     const shared = new MemorySharedState();
-    const caches = new WorkerCaches(signal);
     jobs.register({
       name: 'shared-state-sweep',
       runs: 'once',
@@ -130,16 +119,12 @@ export function createWorkerState(opts: WorkerStateOptions): WorkerState {
       shared,
       lease,
       jobs,
-      caches,
-      inFlight,
       start: async () => undefined,
       stop: () => jobs.stop(),
       describe: () => ({
         backend: 'memory',
-        caches: caches.declared(),
         stores: shared.declared(),
         jobs: jobs.declared(),
-        inFlightGuards: inFlight.declared(),
         signals: signal.listening(),
       }),
     };
@@ -162,7 +147,6 @@ export function createWorkerState(opts: WorkerStateOptions): WorkerState {
   const transport = new PgSignal(signal, session, pool, { tenantKey, parked: shared.store(PARKED_SIGNAL_PAYLOADS) });
   wire.transport = transport;
   const locks = new PgKeyedLock(new InProcessKeyedLock(), session, { tenantKey, workerId, notify: pool });
-  const caches = new WorkerCaches(signal);
   jobs.register({
     name: 'shared-state-sweep',
     runs: 'once',
@@ -182,8 +166,6 @@ export function createWorkerState(opts: WorkerStateOptions): WorkerState {
     shared,
     lease,
     jobs,
-    caches,
-    inFlight,
     start: async () => {
       await session.start();
       await transport.start();
@@ -201,10 +183,8 @@ export function createWorkerState(opts: WorkerStateOptions): WorkerState {
     },
     describe: () => ({
       backend: 'postgres',
-      caches: caches.declared(),
       stores: shared.declared(),
       jobs: jobs.declared(),
-      inFlightGuards: inFlight.declared(),
       signals: signal.listening(),
     }),
   };

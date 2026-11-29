@@ -2403,6 +2403,44 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   /**
+   * {@link withPathTurn} for SEVERAL files at once: `op` runs holding the turn
+   * of every one of them, taken together in one step.
+   *
+   * For a sequence that is one decision over more than one file: a save that
+   * starts a new folder writes the folder's `access.md` and then the file,
+   * and no other save may come between them. Taking the second file's turn
+   * INSIDE the first's would be holding one lock and asking for another of
+   * the same kind, which is how two such sequences end up each waiting for
+   * the other; the lock refuses it. Taken in one step, nothing is held while
+   * anything is waited for. A write to any of these files inside `op` takes
+   * its turn re-entrantly, as inside a single file's turn.
+   *
+   * Not to be called while a turn is already held.
+   */
+  async withPathTurns<T>(workspaceId: string, wsPaths: readonly string[], op: () => Promise<T>): Promise<T> {
+    if (this.heldTurns.getStore()?.size) {
+      throw new Error('Several file turns are taken together at the top of a sequence, not inside another turn.');
+    }
+    const resolved = await Promise.all(wsPaths.map((wsPath) => this.resolveInsideRepo(workspaceId, wsPath)));
+    for (const { relativePath } of resolved) {
+      assertNoGitInternalsSegment(relativePath);
+      assertValidPath(relativePath);
+    }
+    const run = (): Promise<T> =>
+      this.heldTurns.run(new Map(resolved.map(({ absolutePath }) => [absolutePath, { tail: Promise.resolve() }])), async () => {
+        // Inside the turns, as for one file: the resolved check reads the disk.
+        for (const { workspaceDir, relativePath, absolutePath } of resolved) {
+          await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
+        }
+        return op();
+      });
+    return this.fileTurns.runAll(
+      resolved.map(({ absolutePath }) => absolutePath),
+      run,
+    );
+  }
+
+  /**
    * One folder structure change at a time per SUBTREE: an explicit folder
    * delete and the placeholder that keeps an emptied folder. Two turns wait
    * for each other when one folder is, or sits inside, the other, so keeping
@@ -2501,11 +2539,10 @@ export class WorkspaceService implements IWorkspaceService {
    * left unhandled; the entry is dropped once it is still the tail, so the
    * map does not grow by an entry per file ever touched.
    *
-   * Nesting a DIFFERENT file's turn inside one is safe here because the only
-   * caller that does it is `PUT /file`, and the grant it seeds is always an
-   * `access.md` at or above its target: two such sequences cannot each hold
-   * what the other wants, since that would need each target to sit above the
-   * other. Every other holder takes one turn and nests nothing.
+   * A DIFFERENT file's turn is never taken inside one: the lock refuses a
+   * second key of its kind while one is held. A sequence over two files
+   * (`PUT /file` seeding the new folder's `access.md` before the file) takes
+   * both at its top, with {@link withPathTurns}.
    */
   private async withResolvedPathTurn<T>(absolutePath: string, op: () => Promise<T>): Promise<T> {
     const held = this.heldTurns.getStore();

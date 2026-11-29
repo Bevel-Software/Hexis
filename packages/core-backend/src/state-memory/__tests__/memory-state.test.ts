@@ -1,15 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { keyedLockContract, sharedStateContract } from '../../__tests__/state-contract-suites.js';
 import type { AskTopic, ILease, SignalTopic } from '../../contracts/state/index.js';
-import {
-  InFlightGuards,
-  JobRunner,
-  MemoryKeyedLock,
-  MemorySharedState,
-  MemorySignal,
-  MemorySignalHub,
-  WorkerCaches,
-} from '../index.js';
+import { JobRunner, MemoryKeyedLock, MemorySharedState, MemorySignal, MemorySignalHub } from '../index.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -51,12 +43,16 @@ describe('keyed lock in memory', () => {
     return { a: lock, b: lock };
   });
 
-  it('holds no key once everything has finished', async () => {
+  it('leaves every key free once everything has finished', async () => {
     const lock = new MemoryKeyedLock();
     const kind = { name: 'k', rank: 1 };
     await Promise.all([lock.run(kind, ['a', 'b'], async () => 1), lock.tryShared(kind, 'c', async () => 2)]);
-    await sleep(0);
-    expect(lock.activeKeys).toBe(0);
+    // A shared hold is refused while a key is held for one caller alone.
+    expect(await Promise.all(['a', 'b', 'c'].map((key) => lock.tryShared(kind, key, async () => key)))).toEqual([
+      'a',
+      'b',
+      'c',
+    ]);
   });
 
   it('reports an out-of-order request without refusing it when told to log', async () => {
@@ -185,132 +181,6 @@ describe('signal in memory', () => {
     signal.publish(CHANGED, { paths: [] });
     expect(heard).toEqual([1]);
     expect(signal.listening()).toEqual([]);
-  });
-});
-
-describe('a worker\'s caches', () => {
-  const TREE: SignalTopic<{ paths: string[] }> = { name: 'test-tree' };
-  const SETTINGS: SignalTopic<null> = { name: 'test-settings' };
-
-  it('drops the keys a signal names on every worker, and everything on a gap', async () => {
-    const hub = new MemorySignalHub();
-    const a = hub.join();
-    const b = hub.join();
-    const make = (signal: MemorySignal) =>
-      new WorkerCaches(signal).create<string>({
-        name: 'by-path',
-        dropOn: [{ topic: TREE, keys: (p: { paths: string[] }) => p.paths }, { topic: SETTINGS }],
-      });
-    const cacheA = make(a);
-    const cacheB = make(b);
-    for (const cache of [cacheA, cacheB]) {
-      cache.set('x.md', 'x', cache.begin());
-      cache.set('y.md', 'y', cache.begin());
-    }
-    a.publish(TREE, { paths: ['x.md'] });
-    expect(cacheA.get('x.md')).toBeUndefined();
-    expect(cacheB.get('x.md')).toBe('x');
-    await hub.settled();
-    expect(cacheB.get('x.md')).toBeUndefined();
-    expect(cacheB.get('y.md')).toBe('y');
-    b.publish(SETTINGS, null);
-    await hub.settled();
-    expect(cacheA.size + cacheB.size).toBe(0);
-    cacheA.set('z', 'z', cacheA.begin());
-    hub.gapAll();
-    expect(cacheA.get('z')).toBeUndefined();
-  });
-
-  it('does not store a value fetched across a drop, and shares one load between callers', async () => {
-    const signal = new MemorySignal();
-    const cache = new WorkerCaches(signal).create<string>({ name: 'loads', dropOn: [{ topic: TREE }] });
-    let loads = 0;
-    let release!: () => void;
-    const load = (): Promise<string> =>
-      new Promise((resolve) => {
-        loads++;
-        release = () => resolve('old tree');
-      });
-    const first = cache.getOrLoad('k', load);
-    const second = cache.getOrLoad('k', load);
-    expect(loads).toBe(1);
-    signal.publish(TREE, { paths: [] });
-    release();
-    expect(await first).toBe('old tree');
-    expect(await second).toBe('old tree');
-    expect(cache.get('k')).toBeUndefined();
-    expect(await cache.getOrLoad('k', async () => 'new tree')).toBe('new tree');
-    expect(cache.get('k')).toBe('new tree');
-  });
-
-  /**
-   * A drop of ONE key moves the generation, so no load in flight will be
-   * kept, whichever key it is for (it may have read what the drop is about).
-   * A caller who arrives after the drop must not be handed such a load to
-   * wait on: it would get a value read before the change it came after.
-   */
-  it('a caller arriving after a drop of another key does not join a load that started before it', async () => {
-    const signal = new MemorySignal();
-    const cache = new WorkerCaches(signal).create<string>({
-      name: 'by-key',
-      dropOn: [{ topic: TREE, keys: (p: { paths: string[] }) => p.paths }],
-    });
-    let release!: () => void;
-    const before = cache.getOrLoad(
-      'a.md',
-      () =>
-        new Promise<string>((resolve) => {
-          release = () => resolve('read before the change');
-        }),
-    );
-    signal.publish(TREE, { paths: ['b.md'] });
-    const after = cache.getOrLoad('a.md', async () => 'read after the change');
-    release();
-    expect(await before).toBe('read before the change');
-    expect(await after).toBe('read after the change');
-    expect(cache.get('a.md')).toBe('read after the change');
-  });
-
-  it('honours a lifetime and a size bound', () => {
-    let now = 0;
-    const cache = new WorkerCaches(new MemorySignal(), () => now).create<number>({
-      name: 'bounded',
-      ttlMs: 100,
-      maxEntries: 2,
-      dropOn: [],
-    });
-    cache.set('a', 1, cache.begin());
-    cache.set('b', 2, cache.begin());
-    expect(cache.get('a')).toBe(1);
-    cache.set('c', 3, cache.begin());
-    expect(cache.get('b')).toBeUndefined();
-    expect(cache.get('a')).toBe(1);
-    now = 150;
-    expect(cache.get('a')).toBeUndefined();
-  });
-
-  it('refuses two caches of one name and lists what was declared', () => {
-    const caches = new WorkerCaches(new MemorySignal());
-    caches.create({ name: 'one', ttlMs: 5, dropOn: [{ topic: TREE }] });
-    expect(() => caches.create({ name: 'one', dropOn: [] })).toThrow(/unique/);
-    expect(caches.declared()).toEqual([{ name: 'one', ttlMs: 5, dropOn: ['test-tree'] }]);
-  });
-});
-
-describe('in-flight guards', () => {
-  it('callers asking at once share one run, and a later caller starts a new one', async () => {
-    const guard = new InFlightGuards().create('fetch');
-    let runs = 0;
-    const work = async (): Promise<number> => {
-      runs++;
-      await sleep(10);
-      return runs;
-    };
-    expect(await Promise.all([guard.run('k', work), guard.run('k', work)])).toEqual([1, 1]);
-    expect(guard.has('k')).toBe(false);
-    expect(await guard.run('k', work)).toBe(2);
-    await expect(guard.run('bad', () => Promise.reject(new Error('x')))).rejects.toThrow('x');
-    expect(guard.has('bad')).toBe(false);
   });
 });
 

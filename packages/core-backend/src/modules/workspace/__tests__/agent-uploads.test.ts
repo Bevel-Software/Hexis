@@ -32,7 +32,10 @@ import { createAgentUploadRoutes, isAgentUploadRawBodyPath } from '../agent-uplo
 import { MAX_UPLOAD_BYTES } from '../upload-limits.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { sharedFileRules } from '../../agent-instructions/index.js';
-import { AlwaysHeldLease, JobRunner, MemoryKeyedLock, MemorySharedState } from '../../../state-memory/index.js';
+import { JobRunner, MemoryKeyedLock, MemorySharedState } from '../../../state-memory/index.js';
+import { AlwaysHeldLease } from '../../../__tests__/always-held-lease.js';
+import { interruptingSharedState } from '../../../__tests__/interrupting-shared-state.js';
+import { agentTransferErasure } from '../agent-transfer-erasure.js';
 
 /**
  * The upload route an agent lands files by, end to end: a token, bytes sent to
@@ -1781,6 +1784,38 @@ describe('the sweep', () => {
     expect(await readdir(uploadsDir)).toEqual([]);
   });
 
+  it('deletes nothing after a stop that lands while it is judging a record', async () => {
+    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-stop-'));
+    const stop = new AbortController();
+    let sweeping = false;
+    const store = new AgentUploadStore({
+      // The stop arrives while the sweep waits for the record store.
+      shared: interruptingSharedState('update', () => {
+        if (sweeping) stop.abort();
+      }),
+      locks: new MemoryKeyedLock(),
+      root: uploadsDir,
+      publicBaseUrl: PUBLIC_BASE,
+      tokenPrefix: 'bevel-up_',
+      ttlMs: 30,
+    });
+    const { token } = await store.issue({ id: 'u' });
+    await store.receive(
+      token,
+      'a.md',
+      (async function* () {
+        yield Buffer.from('bytes');
+      })(),
+    );
+    await new Promise((r) => setTimeout(r, 60));
+
+    sweeping = true;
+    await store.sweepNow(stop.signal);
+
+    expect(stop.signal.aborted).toBe(true);
+    expect(await readdir(uploadsDir)).toHaveLength(1);
+  });
+
   it('declares its sweep as a job that runs once across the deployment', async () => {
     await start();
     expect(uploads.jobs().map(({ name, runs, everyMs }) => ({ name, runs, everyMs }))).toEqual([
@@ -1833,6 +1868,26 @@ describe('with several server-workers', () => {
     await b.consume(token);
     expect(await readdir(uploadsDir)).toEqual([]);
     await expect(a.claim(token, 'u')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+  });
+
+  it('erasing an account removes its uploads on every worker, bytes included, and nobody else\'s', async () => {
+    const { a, b } = await twoWorkers();
+    const erased = await a.issue({ id: 'erased' });
+    const kept = await a.issue({ id: 'kept' });
+    await a.receive(erased.token, 'payslip.pdf', bytes('theirs'));
+    await b.receive(kept.token, 'notes.md', bytes('mine'));
+
+    // Asked of the worker that issued neither's bytes: the records are shared.
+    await agentTransferErasure([b]).before({ userId: 'erased' });
+
+    await expect(a.claim(erased.token, 'erased')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+    expect(await readdir(uploadsDir)).toHaveLength(1);
+    expect(await readFile((await a.claim(kept.token, 'kept')).absolutePath, 'utf8')).toBe('mine');
+    // And once more after the account is gone, for what landed meanwhile.
+    const late = await a.issue({ id: 'erased' });
+    const after = await agentTransferErasure([b]).inTransaction(undefined, { userId: 'erased' });
+    await after();
+    await expect(a.assertOpen(late.token)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
   });
 
   it('of two applies arriving on two workers at once, one holds the token', async () => {

@@ -3,7 +3,7 @@ import { dropScratchDatabases, openMigratedScratchDb, PG_ADMIN_URL, PG_TEST_TIME
 import { keyedLockContract, sharedStateContract } from '../../__tests__/state-contract-suites.js';
 import type { AskTopic, SignalTopic } from '../../contracts/state/index.js';
 import type { Database } from '../../modules/database/index.js';
-import { MemoryKeyedLock, MemorySignal, WorkerCaches } from '../../state-memory/index.js';
+import { MemoryKeyedLock, MemorySignal } from '../../state-memory/index.js';
 import { PgKeyedLock, PgSharedState, PgSignal, PgStateSession } from '../index.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -35,7 +35,7 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
   let closeDb: (() => Promise<void>) | undefined;
   let workers: Worker[] = [];
 
-  async function startWorker(id: string): Promise<Worker> {
+  async function startWorker(id: string, tenantKey = ''): Promise<Worker> {
     const pool = db.$client;
     const session = new PgStateSession({ connectionString: pool.options.connectionString, heartbeatMs: 0 });
     const shared = new PgSharedState(pool);
@@ -47,9 +47,12 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
       relay: (outgoing) => wire.transport!.relay(outgoing),
       askOthers: (topic, question, timeoutMs) => wire.transport!.askOthers(topic, question, timeoutMs),
     });
-    const transport = new PgSignal(signal, session, pool, { parked: shared.store({ name: 'signal-payloads' }) });
+    const transport = new PgSignal(signal, session, pool, {
+      tenantKey,
+      parked: shared.store({ name: 'signal-payloads' }),
+    });
     wire.transport = transport;
-    const locks = new PgKeyedLock(new MemoryKeyedLock(), session, { workerId: id, notify: pool });
+    const locks = new PgKeyedLock(new MemoryKeyedLock(), session, { tenantKey, workerId: id, notify: pool });
     await session.start();
     await transport.start();
     await locks.start();
@@ -334,11 +337,26 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
       expect(await a.signal.ask(WHO, { id: 'nobody' }, { timeoutMs: 150 })).toBeUndefined();
     });
 
+    it('never reaches the workers of another knowledge base in the same database', async () => {
+      // `plumless` and `buckeroo` have the same CRC-32: a channel named by a
+      // short checksum of the knowledge base would be one channel for both.
+      const mine = await startWorker('a', 'plumless');
+      const sameKb = await startWorker('b', 'plumless');
+      const otherKb = await startWorker('c', 'buckeroo');
+      const heard: string[] = [];
+      sameKb.signal.on(CHANGED, 'every-worker', () => void heard.push('same'));
+      otherKb.signal.on(CHANGED, 'every-worker', () => void heard.push('other'));
+      otherKb.signal.answer(WHO, () => ({ owner: 'other' }));
+
+      mine.signal.publish(CHANGED, { paths: ['x.md'] });
+      await eventually(() => heard.includes('same'));
+      expect(await mine.signal.ask(WHO, { id: 'anyone' }, { timeoutMs: 300 })).toBeUndefined();
+      expect(heard).toEqual(['same']);
+    });
+
     it('a worker whose connection dropped and came back treats what it holds as stale', async () => {
       const a = await startWorker('a');
       const b = await startWorker('b');
-      const cache = new WorkerCaches(b.signal).create<string>({ name: 'tree', dropOn: [{ topic: CHANGED }] });
-      cache.set('k', 'before', cache.begin());
       let gaps = 0;
       b.signal.onGap(() => gaps++);
       // The server ends the state connections of THIS scratch database, as a
@@ -348,7 +366,6 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
         "select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and application_name = 'hexis-state' and pid <> pg_backend_pid() and query ilike '%listen%'",
       );
       await eventually(() => gaps >= 1, 10_000);
-      expect(cache.get('k')).toBeUndefined();
       // And it hears the others again afterwards.
       const heard: string[] = [];
       b.signal.on(CHANGED, 'every-worker', (p) => void heard.push(p.paths[0]!));

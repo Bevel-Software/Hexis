@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { crc32 } from 'node:zlib';
 import {
   LOCK_REFUSED,
   LockWaitTimeoutError,
@@ -9,7 +8,7 @@ import {
   type LockRefused,
 } from '../contracts/state/index.js';
 import { logger } from '../shared/logging.js';
-import type { PgStateSession } from './pg-state-session.js';
+import { tenantChannel, type PgStateSession } from './pg-state-session.js';
 
 const log = logger('lock');
 
@@ -26,7 +25,7 @@ const YIELD_MS = 30;
 
 /** The channel one knowledge base's workers announce lock waits and releases on. */
 export function lockChannel(tenantKey: string): string {
-  return tenantKey ? `hexis_lock_${(crc32(tenantKey) >>> 0).toString(16)}` : 'hexis_lock';
+  return tenantChannel('hexis_lock', tenantKey);
 }
 
 /**

@@ -176,6 +176,8 @@ export interface IAgentDownloadStore {
   finish(token: string): Promise<void>;
   /** How many requests `userId` holds open. */
   openRequestsOf(userId: string): Promise<number>;
+  /** Delete every request of `userId`, with its links and bytes. For account erasure. */
+  forgetUser(userId: string): Promise<void>;
   /** Delete every expired request and every orphaned directory, once. */
   sweepNow(signal?: AbortSignal): Promise<void>;
   /** The work the store wants done on a timer, for the server-worker to run. */
@@ -458,6 +460,17 @@ export class AgentDownloadStore implements IAgentDownloadStore {
   }
 
   /**
+   * Delete everything `userId` has here: every request, its links and its
+   * bytes. For account erasure: a request names the account, and each link
+   * the file it serves. Idempotent.
+   */
+  async forgetUser(userId: string): Promise<void> {
+    for (const [, request] of await this.requests.entries()) {
+      if (request.userId === userId) await this.dropRequest(request);
+    }
+  }
+
+  /**
    * Delete every request whose links have expired, with its bytes — then any
    * directory in the root that no live request names and that has outlived
    * every link that could name it (a process killed between issue and fetch
@@ -476,8 +489,12 @@ export class AgentDownloadStore implements IAgentDownloadStore {
       // A reserved slot past its time was abandoned by a server-worker that
       // died while building: the slot goes, and what it wrote with it.
       if (request.state === 'issued' && (await this.sending(request, now))) continue;
-      await this.dropRequest(request);
+      // Asked again after every wait, before every delete. A request dropped
+      // half way (its links gone, its record or bytes still there) is past
+      // its time all the same, and the next sweep finishes it.
+      if (!(await this.dropRequest(request, signal))) return;
     }
+    if (signal?.aborted) return;
     let names: string[];
     try {
       names = await fs.readdir(this.root);
@@ -489,7 +506,9 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     for (const name of names) {
       if (signal?.aborted) return;
       if (live.has(name)) continue;
-      if (await this.outlivedEveryLink(name, now)) await this.removeDir(name);
+      if (!(await this.outlivedEveryLink(name, now))) continue;
+      if (signal?.aborted) return;
+      await this.removeDir(name);
     }
   }
 
@@ -528,10 +547,21 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     }
   }
 
-  private async dropRequest(request: RequestRecord): Promise<void> {
-    for (const key of request.pending) await this.artifacts.delete(key);
+  /**
+   * Delete one request: its links, its record, its bytes. With a `signal`,
+   * it is asked before each of those, and the answer is false when the drop
+   * stopped short because the signal had aborted.
+   */
+  private async dropRequest(request: RequestRecord, signal?: AbortSignal): Promise<boolean> {
+    for (const key of request.pending) {
+      if (signal?.aborted) return false;
+      await this.artifacts.delete(key);
+    }
+    if (signal?.aborted) return false;
     await this.requests.delete(request.id);
+    if (signal?.aborted) return false;
     await this.removeDir(request.id);
+    return true;
   }
 
   private async outlivedEveryLink(name: string, now: number): Promise<boolean> {

@@ -84,6 +84,7 @@ function parseDomainList(raw: string): string[] {
 import { SpillStore } from '../modules/workspace/spill-store.js';
 import { AgentUploadStore, assertUploadsRootOutsideWorkspaces } from '../modules/workspace/agent-upload.store.js';
 import { AgentDownloadStore, type IAgentDownloadStore } from '../modules/workspace/agent-download.store.js';
+import { agentTransferErasure } from '../modules/workspace/agent-transfer-erasure.js';
 import { createDownloadFetcherIdentifier } from '../modules/workspace/agent-download.routes.js';
 import type { Request } from 'express';
 import {
@@ -1594,6 +1595,8 @@ async function buildCoreServices(
   // every past graph's vault slice): core's own slices travel beside it.
   const accountErasureService = new AccountErasureService(db, changeRequestReviewService, ports.erasureParticipants ?? [], [
     managedSignInErasure(secretsVaultService),
+    // Files in transit: their records are in the shared state and name the account.
+    agentTransferErasure([agentUploadStore, agentDownloadStore]),
   ]);
 
   // MCP (remote agent access). ExternalApiKeyService handles connection-key

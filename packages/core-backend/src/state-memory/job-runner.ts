@@ -141,16 +141,3 @@ export class JobRunner implements IJobRunner {
     }, afterMs);
   }
 }
-
-/** The lease of a deployment with one worker: always held, never lost. */
-export class AlwaysHeldLease implements ILease {
-  readonly held = true;
-  onGained(listener: () => void): () => void {
-    void listener;
-    return () => undefined;
-  }
-  onLost(listener: () => void): () => void {
-    void listener;
-    return () => undefined;
-  }
-}

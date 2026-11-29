@@ -2,17 +2,15 @@
  * The state contracts implemented inside ONE process: what every unit test
  * builds on, and what a deployment that runs a single server-worker uses.
  *
- * Imports the contracts and nothing of the application. The caches, the
- * in-flight guards and the job runner here are also what a deployment of
- * several workers uses: they are a worker's own by nature, and become
- * correct across workers through the signal and the lease they are given.
+ * Imports the contracts and nothing of the application. The job runner here
+ * is also what a deployment of several workers uses: it is a worker's own by
+ * nature, and becomes correct across workers through the lease it is given.
  *
  * The pieces only: putting them together into one worker's state is done in
  * one place, `core/worker-state.ts`, for this implementation as for the
  * Postgres one.
  */
-export { InFlightGuards } from './in-flight-guards.js';
-export { AlwaysHeldLease, JobRunner, type JobRunnerOptions } from './job-runner.js';
+export { JobRunner, type JobRunnerOptions } from './job-runner.js';
 // The lock inside one process is plain queueing with no I/O, so it lives with
 // the shared utilities, where a module's own default can reach it too.
 export {
@@ -28,4 +26,3 @@ export {
   type MemorySignalOptions,
   type OutgoingSignal,
 } from './memory-signal.js';
-export { WorkerCaches } from './worker-caches.js';

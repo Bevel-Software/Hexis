@@ -57,6 +57,12 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
     await git(['-c', 'user.name=Test', '-c', 'user.email=admin@example.com', 'commit', '-qm', 'Seed']);
 
     const databaseUrl = await scratchDatabaseUrl('hexis_two_workers');
+    // The same database under a second spelling of its address: one more
+    // parameter, added as a parameter, whatever the address already carries
+    // (a server that wants TLS has some).
+    const second = new URL(databaseUrl);
+    second.searchParams.set('client_encoding', 'UTF8');
+    const secondAddress = second.toString();
     const secretsEncKey = randomBytes(32).toString('base64');
     const config = (slot: string): TenantConfig => ({
       // A pool of its own for each, as two processes have. A pool is kept per
@@ -65,7 +71,7 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
       // does not end the other's connections. Not the application name: each
       // kind of connection names itself, and a test below finds the state
       // connections by theirs.
-      port: 0, databaseUrl: slot === '1' ? databaseUrl : `${databaseUrl}?client_encoding=UTF8`, dbSchema: 'public', nodeEnv: 'test',
+      port: 0, databaseUrl: slot === '1' ? databaseUrl : secondAddress, dbSchema: 'public', nodeEnv: 'test',
       tenantId: 'bevel', externalApiKeyPrefix: 'bevel_', internalTokenPrefix: 'bevel-internal_',
       uploadTokenPrefix: 'bevel-upload_', mcpOAuthTokenPrefix: 'bevel-mcp_',
       workspacesRoot: join(root, 'workspaces'), backupsRoot: join(root, 'backups'),

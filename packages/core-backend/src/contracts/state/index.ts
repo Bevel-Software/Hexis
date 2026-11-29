@@ -10,13 +10,14 @@
  *
  * | The state is…                                             | Ask for            |
  * |-----------------------------------------------------------|--------------------|
- * | remembered to avoid reading something again               | a cache            |
  * | left by one request for a later one                       | a shared store     |
  * | a count per key over a time window                        | a shared counter   |
  * | "only one of these at a time"                             | a keyed lock       |
- * | "callers asking at the same moment share one run"         | an in-flight guard |
  * | work on a timer or at start                               | a job              |
  * | something other workers must hear about                   | a signal           |
+ *
+ * A copy kept for speed stays the worker's own, and is dropped by a signal:
+ * it listens as `every-worker` and treats a gap as "everything is stale".
  *
  * This folder holds interfaces and data only. `state-memory/` implements
  * them inside one process (tests, and a deployment that runs one worker);
@@ -50,11 +51,7 @@ export type {
 } from './shared-store.contract.js';
 export type { ILease } from './lease.contract.js';
 export type { IJobRunner, JobDeclaration } from './job.contract.js';
-export type { CacheDeclaration, CacheDropRule, CacheToken, ICaches, IWorkerCache } from './cache.contract.js';
-export type { IInFlight, IInFlightGuards } from './in-flight.contract.js';
 
-import type { ICaches } from './cache.contract.js';
-import type { IInFlightGuards } from './in-flight.contract.js';
 import type { IJobRunner } from './job.contract.js';
 import type { IKeyedLock } from './keyed-lock.contract.js';
 import type { ILease } from './lease.contract.js';
@@ -68,6 +65,4 @@ export interface StateServices {
   readonly shared: ISharedState;
   readonly lease: ILease;
   readonly jobs: IJobRunner;
-  readonly caches: ICaches;
-  readonly inFlight: IInFlightGuards;
 }

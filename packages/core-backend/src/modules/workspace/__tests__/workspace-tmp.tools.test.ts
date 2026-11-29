@@ -28,7 +28,8 @@ import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import type { WorkspaceService } from '../workspace.service.js';
 import { TMP_MAX_AGE_MS } from '../workspace-tmp.js';
-import { AlwaysHeldLease, JobRunner } from '../../../state-memory/index.js';
+import { JobRunner } from '../../../state-memory/index.js';
+import { AlwaysHeldLease } from '../../../__tests__/always-held-lease.js';
 
 /**
  * The reserved `__tmp__/` ref, end to end: the REAL tool routes, the REAL

@@ -149,11 +149,6 @@ export class InProcessKeyedLock implements IKeyedLock {
     }
   }
 
-  /** How many keys are held or waited for right now. For tests and diagnostics. */
-  get activeKeys(): number {
-    return this.keys.size;
-  }
-
   private stateOf(name: string): KeyState {
     let state = this.keys.get(name);
     if (!state) {

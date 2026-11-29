@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import pg from 'pg';
 import { logger } from '../shared/logging.js';
 
@@ -237,6 +238,23 @@ export class PgStateSession {
     await client.connect();
     return client as unknown as SessionClient;
   };
+}
+
+/**
+ * The channel of one knowledge base, for one purpose. `tenantKey` is empty
+ * for a single-tenant deployment, whose channel is the bare prefix.
+ *
+ * A channel name is an identifier of at most 63 characters, so the key
+ * cannot go into it whole. What goes in is 160 bits of its SHA-256: two
+ * knowledge bases in one database share a channel only if those collide,
+ * which a short checksum would let happen by chance and this does not.
+ */
+export function tenantChannel(prefix: string, tenantKey: string): string {
+  const channel = tenantKey
+    ? `${prefix}_${createHash('sha256').update(tenantKey).digest('hex').slice(0, 40)}`
+    : prefix;
+  assertChannel(channel);
+  return channel;
 }
 
 /** A channel name goes into `LISTEN` unquoted, so it is held to a plain identifier. */

@@ -32,13 +32,12 @@ const COLLECTIONS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet']);
 
 const CHOICES =
   'Ask for the state contract that matches what this is (contracts/state): ' +
-  'remembered to avoid reading something again: a cache (`caches.create`), which names the signals that drop it; ' +
   'left by one request for a later one: a shared store; ' +
   'a count per key over a time window: a shared counter; ' +
   '"only one of these at a time": a keyed lock; ' +
-  '"callers asking at the same moment share one run": an in-flight guard; ' +
   'something other workers must hear about: a signal. ' +
-  'If it truly belongs to this worker (a socket it holds, a child process it started), keep it and say why: ' +
+  'If it truly belongs to this worker (a socket it holds, a child process it started, ' +
+  'a copy kept for speed that a signal drops on every worker), keep it and say why: ' +
   '`// eslint-disable-next-line bevel/no-worker-local-state -- <why this is one worker\'s own>`.';
 
 /** Whether `node` is `new Map()` and the like, with no contents given. */

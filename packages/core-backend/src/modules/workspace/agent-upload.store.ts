@@ -565,6 +565,21 @@ export class AgentUploadStore {
   }
 
   /**
+   * Delete everything `userId` has here: every record, and the bytes each was
+   * holding. For account erasure: a record names the account and the file as
+   * its sender named it. Idempotent.
+   */
+  async forgetUser(userId: string): Promise<void> {
+    for (const [key, record] of await this.records.entries()) {
+      if (record.userId !== userId) continue;
+      // Taken, not deleted by what was listed: of this and a sweep or an
+      // apply's `consume` reaching the record at once, one removes the bytes.
+      const taken = await this.records.take(key);
+      if (taken) await this.remove(taken.id);
+    }
+  }
+
+  /**
    * Delete every record whose token has expired, with the bytes it was
    * holding — then delete any file in the root that no LIVE record claims and
    * that has outlived every token that could name it.
@@ -599,8 +614,14 @@ export class AgentUploadStore {
         return undefined;
       });
       const gone = swept as UploadRecord | undefined;
+      // Asked again after every wait, before every delete: a stop that landed
+      // while the record was being judged ends the sweep here. The bytes of a
+      // record already removed are then nobody's, and go by age in a later
+      // sweep (below).
+      if (signal?.aborted) return;
       if (gone) await this.remove(gone.id);
     }
+    if (signal?.aborted) return;
     let names: string[];
     try {
       names = await this.listRoot(this.root);
@@ -624,13 +645,16 @@ export class AgentUploadStore {
       // the directory must not go on to delete anything.
       if (signal?.aborted) return;
       if (live.has(name)) continue;
+      if (!(await this.outlivedEveryToken(name, now))) continue;
+      // And once more after looking at the file, which is a wait too.
+      if (signal?.aborted) return;
       // A file no record names is not necessarily nobody's: a release from
       // before the records were shared kept them in one process's memory, and
       // during an upgrade such a process may still be running beside this
       // one, its uploads named by no record here. So such a file goes only
       // once it is older than any token could still be good for — its TTL,
       // and the grace an apply holding it is given.
-      if (await this.outlivedEveryToken(name, now)) await this.remove(name);
+      await this.remove(name);
     }
   }
 

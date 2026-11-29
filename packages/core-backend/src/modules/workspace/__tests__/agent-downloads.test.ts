@@ -30,6 +30,8 @@ import { buildDownload, DOWNLOAD_PERMISSION_REQUIRED, NOT_FOUND } from '../agent
 import { sharedFileRules } from '../../agent-instructions/index.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { MemoryKeyedLock, MemorySharedState } from '../../../state-memory/index.js';
+import { interruptingSharedState } from '../../../__tests__/interrupting-shared-state.js';
+import { agentTransferErasure } from '../agent-transfer-erasure.js';
 
 /**
  * `request_file_download` end to end, over the REAL access resolver on a
@@ -539,6 +541,36 @@ describe('a download link answers once', () => {
     expect((await readdir(h.downloadsRoot)).length).toBe(1);
   });
 
+  it('deletes nothing after a stop that lands while it is judging a request', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agent-dl-stop-'));
+    dirs.push(root);
+    const stop = new AbortController();
+    let sweeping = false;
+    const store = new AgentDownloadStore({
+      // The stop arrives while the sweep asks whether a fetch is still sending.
+      shared: interruptingSharedState('get', () => {
+        if (sweeping) stop.abort();
+      }),
+      locks: new MemoryKeyedLock(),
+      root,
+      publicBaseUrl: PUBLIC_BASE,
+      ttlMs: 30,
+    });
+    const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'x.txt' };
+    await store.withRequestSlot(ANA, (issue) => issue([artifact]));
+    await new Promise((r) => setTimeout(r, 60));
+
+    sweeping = true;
+    await store.sweepNow(stop.signal);
+    sweeping = false;
+
+    expect(stop.signal.aborted).toBe(true);
+    expect(await readdir(root)).toHaveLength(1);
+    // Nothing was half removed: the same sweep, not stopped, takes all of it.
+    await store.sweepNow();
+    expect(await readdir(root)).toEqual([]);
+  });
+
   it('declares its sweep as a job that runs once across the deployment', async () => {
     const h = await start();
     expect(h.store.jobs().map(({ name, runs, everyMs }) => ({ name, runs, everyMs }))).toEqual([
@@ -761,6 +793,29 @@ describe('limits', () => {
     await b.finish(tokens[0]!);
     expect(await readdir(root)).toEqual([]);
     expect(await a.openRequestsOf(ANA.id)).toBe(0);
+  });
+
+  it('erasing an account removes its requests on every worker, links and bytes included, and nobody else\'s', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agent-dl-erase-'));
+    dirs.push(root);
+    const shared = new MemorySharedState();
+    const locks = new MemoryKeyedLock();
+    const make = (): AgentDownloadStore => new AgentDownloadStore({ shared, locks, root, publicBaseUrl: PUBLIC_BASE });
+    const a = make();
+    const b = make();
+    const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'payslip.txt' };
+    const other = { id: 'user-other' };
+    const theirs = await a.withRequestSlot(ANA, (issue) => issue([artifact]));
+    const kept = await a.withRequestSlot(other, (issue) => issue([artifact]));
+    const tokenOf = (url: string): string => decodeURIComponent(url.split('/').at(-1)!);
+
+    // Asked of the worker that issued nothing: the records are shared.
+    await agentTransferErasure([b]).before({ userId: ANA.id });
+
+    await expect(a.claim(tokenOf(theirs.downloadUrls[0]!))).rejects.toThrow(DOWNLOAD_TOKEN_REFUSAL);
+    expect(await a.openRequestsOf(ANA.id)).toBe(0);
+    expect(await readdir(root)).toHaveLength(1);
+    expect(await a.claim(tokenOf(kept.downloadUrls[0]!))).toMatchObject({ filename: 'payslip.txt' });
   });
 
   it('counts a user\'s open requests across server-workers, calls still building included', async () => {
