@@ -143,8 +143,17 @@ set of volumes, one address.
 SERVER_WORKERS=4
 ```
 
-Pick the number of CPU cores the container may use, less one for git and the
-database when they share the machine. Allow about 1 GB of memory per worker.
+Start with **one worker for every three CPU threads** the container may use,
+and allow about 1 GB of memory per worker. The rest of the CPU is not idle:
+every worker starts `git` and search processes, and they need cores too. More
+workers than that made things slower in our tests, not faster. On a machine
+with 12 threads, four workers served 750 simulated agents (155 tool calls a
+second) with one call in ten thousand failing, where one worker reached its
+limit near 200 agents; six and eight workers on the same machine did worse.
+
+After a start, each worker builds its own caches. For the first minute or two
+under heavy use, calls are slower than they will be; the more workers, the
+longer this takes.
 
 What to know:
 
