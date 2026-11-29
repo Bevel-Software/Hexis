@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { logger } from '../shared/logging.js';
 import type { AuthProviderPlugin } from '../modules/auth/auth.routes.js';
-import type { AuthUser } from '@bevel-software/platform-shared';
+import type { AuthUser, KbLayout } from '@bevel-software/platform-shared';
+import type { SignalTopic } from '../contracts/state/index.js';
 // The browser-side live bindings, imported here and nowhere else in this
 // package: `mirrorSharedBindings` below keeps them in step with `kb` for an
 // overlay that still reads them. Core's own modules read only `KbContext`.
@@ -47,6 +48,15 @@ import { RepositorySource } from '../modules/settings/repository-source.js';
 import { GitHubAppConnection } from '../modules/github-app/index.js';
 import { AdvisoryLease, AdvisoryLock } from '../modules/database/advisory-lock.js';
 import { holdCommitWorkerLease, holdable, withStartupTask, type LeaseLoopHandle } from './lifecycle.js';
+
+/** A branch model was applied to one server-worker's graph (the save that completes setup): the others apply it to theirs. */
+const BRANCH_MODEL_APPLIED: SignalTopic<{ defaultBranch: string; protectedBranches: string[] }> = {
+  name: 'kb-branch-model-applied',
+};
+/** The same for the knowledge base's folder names. */
+const KB_LAYOUT_APPLIED: SignalTopic<Required<KbLayout>> = { name: 'kb-layout-applied' };
+/** A stored secret changed: one person's (`userId`), or a shared one (null, which concerns everyone). */
+const SECRETS_CHANGED: SignalTopic<{ userId: string | null }> = { name: 'secrets-changed' };
 
 /** The hosted MCP endpoint at a deployment address, with any userinfo stripped. */
 function mcpEndpointUrl(publicBackendUrl: string): string {
@@ -586,7 +596,11 @@ async function buildCoreServices(
   // is resolved through them, and a fresh install has none of it in the
   // environment. `load()` is env-first, so an existing deployment sees exactly
   // what it saw before — a stored row only answers where a variable is silent.
-  const settings = new DeploymentSettingsService(db, config.secretsEncKey, undefined, { env: config.settingsEnv });
+  const settings = new DeploymentSettingsService(db, config.secretsEncKey, undefined, {
+    env: config.settingsEnv,
+    // A save through one server-worker makes the others read the rows again.
+    signal: state.signal,
+  });
   await settings.load();
 
   // The layout variables that were retired this release, folded into their
@@ -648,6 +662,39 @@ async function buildCoreServices(
     kb.onBranchModelApplied(mirrorBranchModel);
     kb.onLayoutApplied(mirrorLayout);
   }
+  // The save that completes setup applies a branch model and a layout to the
+  // graph of the server-worker that serves it (`setup.routes.ts`). Each of
+  // the others has a `kb` of its own, still unconfigured: what was applied
+  // there is told to them, and applied to theirs. The flag keeps a worker
+  // that is applying what it was told from telling it back.
+  let applyingFromAnotherWorker = false;
+  kb.onBranchModelApplied(() => {
+    if (applyingFromAnotherWorker) return;
+    state.signal.publish(BRANCH_MODEL_APPLIED, {
+      defaultBranch: kb.defaultBranch,
+      protectedBranches: [...kb.protectedBranches],
+    });
+  });
+  kb.onLayoutApplied(() => {
+    if (applyingFromAnotherWorker) return;
+    state.signal.publish(KB_LAYOUT_APPLIED, { ...kb.layout });
+  });
+  const applyFromAnotherWorker = (apply: () => void, what: string): void => {
+    applyingFromAnotherWorker = true;
+    try {
+      apply();
+    } catch (err) {
+      logger('setup').error(`could not apply the ${what} another server-worker applied:`, { err });
+    } finally {
+      applyingFromAnotherWorker = false;
+    }
+  };
+  state.signal.on(BRANCH_MODEL_APPLIED, 'every-worker', (model, origin) => {
+    if (!origin.local) applyFromAnotherWorker(() => kb.applyBranchModel(model), 'branch model');
+  });
+  state.signal.on(KB_LAYOUT_APPLIED, 'every-worker', (layout, origin) => {
+    if (!origin.local) applyFromAnotherWorker(() => kb.applyLayout(layout), 'folder names');
+  });
   // The disk: one walk, one probe, for every reader below.
   const disk = new NodeFs();
   // What git authenticates with, read on every call: the username and token
@@ -666,6 +713,9 @@ async function buildCoreServices(
     read: (key) => settings.resolve(key),
     sourceOf: (key) => settings.sourceOf(key),
   });
+  // A token in hand may be for an installation another server-worker has
+  // just replaced in the settings: let go of it when they are read again.
+  settings.onReloaded(() => githubApp.forget());
   const repositorySource = new RepositorySource({
     read: (key) => settings.resolve(key),
     fallback: { username: config.gitUsername, token: config.gitToken },
@@ -736,6 +786,7 @@ async function buildCoreServices(
     gitRunner,
     locks: state.locks,
     shared: state.shared,
+    signal: state.signal,
   });
   const replacedWorkingCopiesRoot = path.join(config.backupsRoot, 'replaced-working-copies');
   /**
@@ -804,7 +855,7 @@ async function buildCoreServices(
       }),
     kbRepository,
     // What it keeps beyond a request, shared with the other server-workers.
-    { locks: state.locks },
+    { locks: state.locks, signal: state.signal },
   );
   // The KB startup phase: every seeding, scaffolding and migration concern,
   // run through one runner at the deployment's quiet moments (boot + setup
@@ -962,6 +1013,8 @@ async function buildCoreServices(
       new DbHeadSeedStore(db, { reading: ACCESS_READING_VERSION, sha: GIT_SHA }),
       Date.now,
     ),
+    // So a checkout reported changed to this server-worker is reported to the others.
+    state.signal,
   );
   // Creator read-grant on creation: read is default-deny and the roots grant
   // it to nobody, so every surface that starts a new folder at a root (human
@@ -979,7 +1032,9 @@ async function buildCoreServices(
   // for one run.
   const routineWritePolicy = new RoutineWritePolicyService();
   // Skills: discovered from the default-branch workspace only (global catalog).
-  const skillService = new SkillService(workspaceService, accessControl, kb, disk);
+  // (Each of the four catalogs below is given the signal, so a drop made on
+  // one server-worker reaches the copy every other worker keeps.)
+  const skillService = new SkillService(workspaceService, accessControl, kb, disk, Date.now, state.signal);
   // Tool manuals: user-authored `*.tool` files under `Plugins/` in the default
   // branch — access-controlled like Skills, served to external agents via
   // `GET /api/agent/all-tools` and registered on the MCP proxy's UTCP client.
@@ -987,14 +1042,30 @@ async function buildCoreServices(
   // plugin folder in whichever file shape it carries (see
   // modules/plugins/discovery). Nothing to configure, nothing to document.
   const pluginSource = new KbPluginSource(disk, kb);
-  const toolManualService = new ToolManualService(workspaceService, accessControl, kb, disk, pluginSource);
+  const toolManualService = new ToolManualService(
+    workspaceService,
+    accessControl,
+    kb,
+    disk,
+    pluginSource,
+    Date.now,
+    state.signal,
+  );
   // Plugins: the folders under `Plugins/` that carry a
   // team's skills AND the tools they need. Enumerated for EVERY authenticated
   // caller — a plugin they cannot read still exists for them, as a locked one —
   // with the counts read off the two catalogs above rather than a second scan.
   // The link index resolves manifests against the released catalog, and the
   // plugin index counts through it (inline + linked), so it comes first.
-  const pluginLinkIndex = new PluginLinkIndex(workspaceService, skillService, accessControl, kb, pluginSource);
+  const pluginLinkIndex = new PluginLinkIndex(
+    workspaceService,
+    skillService,
+    accessControl,
+    kb,
+    pluginSource,
+    Date.now,
+    state.signal,
+  );
   // What "Connect as" offers and what a connection made as an agent loads:
   // the distribution's resolver (`CorePorts.agentScope`), made HERE with the
   // core services it reads through — its configurations behind the person's
@@ -1015,6 +1086,7 @@ async function buildCoreServices(
     pluginSource,
     Date.now,
     pluginLinkIndex,
+    state.signal,
   );
   // Auth service — resolves identities for login, PR author attribution, and
   // access lookups. (Change requests now store the author email directly, so
@@ -1073,6 +1145,8 @@ async function buildCoreServices(
     accessControl,
     gitService,
     config.configuredPublicFrontendUrl,
+    // So a change made through one server-worker drops the others' cached requests.
+    state.signal,
   );
   const diffService = new DiffService(
     workspaceService,
@@ -1667,7 +1741,12 @@ async function buildCoreServices(
   // that user (null = shared secret → everyone): remembered manual failures,
   // so a just-repaired credential is retried on the very next request instead
   // of waiting out the failure memo's TTL, and pooled downstream connections.
-  secretsVaultService.onMutation((changedUserId) => mcpService.onSecretsChanged(changedUserId));
+  //
+  // Each server-worker has its own memos and pooled connections, so the
+  // change is told to all of them: the worker that stored the secret drops
+  // its own before the signal returns, the others on hearing it.
+  secretsVaultService.onMutation((changedUserId) => state.signal.publish(SECRETS_CHANGED, { userId: changedUserId }));
+  state.signal.on(SECRETS_CHANGED, 'every-worker', ({ userId }) => mcpService.onSecretsChanged(userId));
   // The proxy is the one place a connected server's tools are loaded, so it is
   // the one place their schemas are checked — and the tool catalog is where the
   // people who manage a server read what it found. Setter injection, like the

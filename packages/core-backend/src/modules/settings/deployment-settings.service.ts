@@ -13,6 +13,7 @@ import {
 } from '@bevel-software/platform-shared';
 import { createHmac } from 'node:crypto';
 import { TokenCrypto } from '../../shared/token-crypto.js';
+import type { ISignal, SignalTopic } from '../../contracts/state/index.js';
 import { assertKbDirNameFree, hasControlCharacter } from '../kb-fs/index.js';
 import { parseRetentionWindow } from '../audit/index.js';
 import { normalizeIssuerUrl } from './oidc-check.js';
@@ -557,23 +558,19 @@ export interface ResolvedSetting {
  * and every git call, and a database round-trip there would be a tax on the
  * hot path for data that changes about twice in a deployment's life.
  *
- * WHICH MAKES THE CACHE PER-PROCESS, and that is a real constraint rather than
- * an oversight: a second replica keeps serving what it read at boot until it
- * restarts. It is acceptable here only because of what these settings are —
- * the knowledge-base connection, written once during first-run setup, on a
- * deployment that has nothing to serve until it is. Nobody is mid-session on a
- * second replica at that moment.
- *
- * The single sign-on settings are the first to bend that: they apply live, so
- * on a multi-replica deployment an OIDC change reaches only the replica that
- * served the save until the others restart.
- *
- * It stops being acceptable the moment a setting is something an operator
- * changes on a live multi-replica deployment. Adding one means adding
- * invalidation with it — the event bus already carries user-scoped and
- * broadcast messages, so a `settings-changed` event that triggers `load()` is
- * the natural shape.
+ * WHICH MAKES THE CACHE PER SERVER-WORKER: each worker of a deployment holds
+ * its own copy of the rows. So every write here is told to the others
+ * through the deployment's signal ({@link SETTINGS_CHANGED}), and each reads
+ * the rows again and tells whoever applies a setting to the running graph
+ * ({@link DeploymentSettingsService.onReloaded}). A save is in effect on the
+ * worker that served it when it returns, and on the others a moment later.
+ * A process outside that signal (the outgoing container of a redeploy, for
+ * the seconds the two overlap) keeps what it read until it stops.
  */
+
+/** A stored setting was written on some server-worker; the others read the rows again. Carries nothing: the rows are the message. */
+export const SETTINGS_CHANGED: SignalTopic<null> = { name: 'deployment-settings-changed' };
+
 export class DeploymentSettingsService {
   private readonly defs = new Map<string, SettingDef>();
   private stored = new Map<string, string>();
@@ -589,17 +586,91 @@ export class DeploymentSettingsService {
    */
   private readonly env: NodeJS.ProcessEnv;
 
+  /** The deployment's signal: a save on one server-worker is told to the others, which read the rows again. */
+  private readonly signal: ISignal | undefined;
+  private readonly reloadListeners = new Set<() => void>();
+  /** The reload in flight after another worker's save, and whether a further save arrived while it ran. */
+  private reloading: Promise<void> | null = null;
+  private reloadAgain = false;
+
   constructor(
     private readonly db: Database,
     private readonly secretsEncKey: string,
     defs: SettingDef[] = CORE_SETTINGS,
-    options: { env?: NodeJS.ProcessEnv } = {},
+    options: {
+      env?: NodeJS.ProcessEnv;
+      /**
+       * The deployment's signal (`contracts/state`). With several
+       * server-workers each holds its own copy of the stored rows; with the
+       * signal, a write through one makes the others read them again, so a
+       * setting saved on the Deployment page is in effect on every worker
+       * and not only on the one that served the save. Absent (a suite, a
+       * single worker), a write stays in this object.
+       */
+      signal?: ISignal;
+    } = {},
   ) {
     this.env = options.env ?? process.env;
+    this.signal = options.signal;
     for (const def of defs) this.defs.set(def.key, def);
     // No key configured means secrets cannot be stored — surfaced when someone
     // tries, rather than pretended away by writing plaintext.
     this.crypto = secretsEncKey ? new TokenCrypto(secretsEncKey) : null;
+    this.signal?.on(SETTINGS_CHANGED, 'every-worker', (_nothing, origin) => {
+      // The worker that wrote has the value already.
+      if (!origin.local) this.reloadAfterAnotherWorkersWrite();
+    });
+    // A save elsewhere may have been missed: read the rows again.
+    this.signal?.onGap(() => this.reloadAfterAnotherWorkersWrite());
+  }
+
+  /**
+   * Be told after this server-worker has read the stored rows again because
+   * ANOTHER worker wrote one. For whoever applied a setting to the running
+   * graph when it was saved here (the branch model, the folder names): the
+   * same must be applied on the workers that did not serve the save.
+   */
+  onReloaded(listener: () => void): () => void {
+    this.reloadListeners.add(listener);
+    return () => this.reloadListeners.delete(listener);
+  }
+
+  /** Resolves once no reload after another worker's write is running. For tests and shutdown. */
+  async reloaded(): Promise<void> {
+    while (this.reloading) await this.reloading;
+  }
+
+  /** Tell the other server-workers that a stored row changed. */
+  private announceChange(): void {
+    this.signal?.publish(SETTINGS_CHANGED, null);
+  }
+
+  /** Read the rows again, once per burst of announcements, then tell the listeners. */
+  private reloadAfterAnotherWorkersWrite(): void {
+    if (this.reloading) {
+      this.reloadAgain = true;
+      return;
+    }
+    this.reloading = (async () => {
+      do {
+        this.reloadAgain = false;
+        try {
+          await this.load();
+        } catch (err) {
+          log.warn('could not read the deployment settings again after another server-worker changed them:', { err });
+          return;
+        }
+        for (const listener of [...this.reloadListeners]) {
+          try {
+            listener();
+          } catch (err) {
+            log.error('a deployment-settings reload listener failed:', { err });
+          }
+        }
+      } while (this.reloadAgain);
+    })().finally(() => {
+      this.reloading = null;
+    });
   }
 
   get definitions(): SettingDef[] {
@@ -789,6 +860,8 @@ export class DeploymentSettingsService {
         });
       this.stored.set(key, value);
     }
+    // In effect on this server-worker now; the others read the rows again.
+    if (toWrite.length > 0) this.announceChange();
 
     // A token saved here is in effect at once: the git runner's credentials
     // read `resolve('gitToken')` on every call, so nothing is published to
@@ -840,6 +913,7 @@ export class DeploymentSettingsService {
       .returning({ key: deploymentSettings.key });
     if (inserted.length === 0) return false;
     this.stored.set(key, write.value);
+    this.announceChange();
     return true;
   }
 
@@ -861,6 +935,7 @@ export class DeploymentSettingsService {
       const gone = await this.db.delete(deploymentSettings).where(same).returning({ key: deploymentSettings.key });
       if (gone.length === 0) return false;
       this.stored.delete(key);
+      this.announceChange();
       return true;
     }
     const write = this.plan({ [key]: next }, 'deployment').toWrite.find((w) => w.key === key);
@@ -872,6 +947,7 @@ export class DeploymentSettingsService {
       .returning({ key: deploymentSettings.key });
     if (swapped.length === 0) return false;
     this.stored.set(key, write.value);
+    this.announceChange();
     return true;
   }
 
@@ -1126,6 +1202,7 @@ export class DeploymentSettingsService {
   async clear(key: string): Promise<void> {
     await this.db.delete(deploymentSettings).where(eq(deploymentSettings.key, key));
     this.stored.delete(key);
+    this.announceChange();
   }
 }
 

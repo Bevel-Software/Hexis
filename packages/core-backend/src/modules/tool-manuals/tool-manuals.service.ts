@@ -36,6 +36,8 @@ import { RESERVED_VARIABLE_NAMES, findReservedVariableRef } from '../../shared/v
 import { extractFrontmatter, resolveDeclaredId, isValidId, dedupeById } from '../../shared/frontmatter-id.js';
 import type { ITreeWalker } from '../../shared/fs.contract.js';
 import { TtlCache } from '../../shared/ttl-cache.js';
+import { InvalidationRelay } from '../../shared/invalidation-relay.js';
+import type { ISignal } from '../../contracts/state/index.js';
 import type { HiddenToolSource } from '../../shared/hidden-tools.js';
 import {
   utcpNamespacePrefix,
@@ -292,9 +294,20 @@ export class ToolManualService implements IToolManualService {
     /** Where plugins (and their MCP servers) come from — the one discovery every catalog shares. */
     private readonly source: PluginSource,
     now: () => number = Date.now,
+    /** The deployment's signal, so a drop made on one server-worker reaches the others' copies. Absent: this copy only. */
+    signal?: ISignal,
   ) {
     this.cache = new TtlCache(CACHE_TTL_MS, now);
+    this.dropped = new InvalidationRelay<null>(
+      signal,
+      { name: 'tool-catalog-dropped' },
+      () => this.invalidateLocal(),
+      () => this.invalidateLocal(),
+    );
   }
+
+  /** Tells the other server-workers when this one drops the catalog. */
+  private readonly dropped: InvalidationRelay<null>;
 
   private get kbDirName(): string {
     return this.kb.kbDirName;
@@ -314,7 +327,14 @@ export class ToolManualService implements IToolManualService {
     this.hiddenTools = source;
   }
 
+  /** Drop the catalog, on this server-worker and on every other. For the code that made it stale. */
   invalidate(): void {
+    this.invalidateLocal();
+    this.dropped.announce(null);
+  }
+
+  /** Drop this server-worker's copy only. For a listener that already runs on every worker. */
+  invalidateLocal(): void {
     this.cache.invalidate();
     this.inFlightScan = null;
   }

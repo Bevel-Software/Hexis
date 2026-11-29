@@ -9,7 +9,12 @@ import type { KbContext } from '../shared/kb-context.js';
  * so they go stale together and are dropped together.
  */
 export interface InvalidatableCatalog {
-  invalidate(): void;
+  /**
+   * Drop this server-worker's copy. The listeners below run on EVERY worker
+   * for each change, so each drops its own and none tells the others (the
+   * catalog's `invalidate` does that, for the code that changes something).
+   */
+  invalidateLocal(): void;
 }
 
 /**
@@ -45,15 +50,18 @@ export function registerCatalogCacheInvalidation(deps: {
    * the pair disagrees, which is exactly what `getSkill` and `list_skills`
    * were unified to prevent.
    */
-  accessControl: { invalidate(workspaceId: string): void };
+  accessControl: { invalidateLocal(workspaceId: string): void };
 }): () => void {
   const { eventBus, fileChangeNotifier, kb, catalogs, accessControl } = deps;
+  // Both listeners below have the `every-worker` audience: each server-worker
+  // hears every change and drops ITS OWN copies here. Announcing the drop as
+  // well would have every worker tell every other to drop again.
   const invalidateAll = () => {
-    for (const c of catalogs) c.invalidate();
+    for (const c of catalogs) c.invalidateLocal();
     // Scoped to the branch the catalogs read, and no wider: a drop here costs
     // the next reader one model load, so it must not reach workspaces this
     // event says nothing about.
-    accessControl.invalidate(kb.defaultWorkspaceId());
+    accessControl.invalidateLocal(kb.defaultWorkspaceId());
   };
 
   // Subscriber A — COMMIT-time freshness: a committed change drops the affected

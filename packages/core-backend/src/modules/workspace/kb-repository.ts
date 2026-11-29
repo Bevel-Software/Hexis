@@ -8,7 +8,8 @@ import { redactSecret, urlQuerySecrets } from '../../shared/redact-secret.js';
 import type { AddWorktreeOptions, FetchOptions, IKbRepository } from './kb-repository.contract.js';
 import { fetchInstant } from './fetch-instant.js';
 import { readGitfile, WorkspaceMutex } from '../kb-fs/index.js';
-import type { IKeyedLock, ISharedState, ISharedStore, StoreDeclaration } from '../../contracts/state/index.js';
+import type { IKeyedLock, ISharedState, ISharedStore, ISignal, StoreDeclaration } from '../../contracts/state/index.js';
+import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import { LOCKS } from '../../contracts/locks.js';
 import {
   cloneCredentialConfigArgs,
@@ -161,6 +162,8 @@ export interface KbRepositoryOptions {
   locks?: IKeyedLock;
   /** The deployment's shared stores, so a fetch by one server-worker spares the others theirs. Default: none. */
   shared?: ISharedState;
+  /** The deployment's signal, so a repository set aside by one server-worker is forgotten by the others. Default: none. */
+  signal?: ISignal;
 }
 
 /** A fetch of the repository that some server-worker finished: when it started, and that it worked. */
@@ -222,7 +225,18 @@ export class KbRepository implements IKbRepository {
     this.admin = new WorkspaceMutex(LOCKS.repository, opts.locks);
     this.fetching = new WorkspaceMutex(LOCKS.repositoryFetch, opts.locks);
     this.fetchStamps = opts.shared?.store(REPOSITORY_FETCH_STAMPS) ?? null;
+    this.setAside = new InvalidationRelay<null>(
+      opts.signal,
+      { name: 'kb-repository-set-aside' },
+      () => this.forgetLocal(),
+      // Word that it was set aside may have been missed: nothing remembered
+      // about it is trusted, and the next use looks again.
+      () => this.forgetLocal(),
+    );
   }
+
+  /** Tells the other server-workers when the repository is set aside. */
+  private readonly setAside: InvalidationRelay<null>;
 
   /** The last fetch any server-worker recorded; null when none, or when it cannot be read. */
   private async sharedFetchStamp(): Promise<FetchStamp | null> {
@@ -558,10 +572,21 @@ export class KbRepository implements IKbRepository {
   }
 
   /**
-   * Forget what this process knows about the repository — it was set aside,
-   * and the next use makes a fresh one.
+   * Forget what is known about the repository — it was set aside, and the
+   * next use makes a fresh one. Every server-worker keeps its own record of
+   * it (when it was fetched, whether its configuration was stamped), so the
+   * others are told and forget theirs.
    */
   forget(): void {
+    this.forgetLocal();
+    // The shared record of the last fetch was of the repository that went:
+    // without this the next caller, on any worker, would take it for fresh.
+    void this.fetchStamps?.delete(this.dir).catch(() => undefined);
+    this.setAside.announce(null);
+  }
+
+  /** {@link forget} for THIS server-worker's record. */
+  private forgetLocal(): void {
     this.generation++;
     this.lastSuccessAt = 0;
     this.lastFailureAt = 0;
@@ -569,9 +594,6 @@ export class KbRepository implements IKbRepository {
     this.inFlightFetch = null;
     this.configStamped = false;
     this.stampedCredentials = null;
-    // The other server-workers' record of a fetch is of the repository that
-    // went, too: without this the next caller would take it for fresh.
-    void this.fetchStamps?.delete(this.dir).catch(() => undefined);
   }
 
   private async revParse(ref: string): Promise<string | null> {

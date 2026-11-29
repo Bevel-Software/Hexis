@@ -16,7 +16,8 @@ import {
 } from '@bevel-software/platform-shared';
 import { isAbsence, type IgnoreRules, type ITreeWalker, type TreeWalkOptions } from '../../shared/fs.contract.js';
 import { BevelIgnoreStack, PathHeldError, WorkspaceMutex, assertRepoRootNameFree, normalizeWorkspacePath, assertValidBranchName, normalizeRepositoryAddress, sameRepository } from '../kb-fs/index.js';
-import type { IKeyedLock, JobDeclaration } from '../../contracts/state/index.js';
+import type { IKeyedLock, ISignal, JobDeclaration, SignalTopic } from '../../contracts/state/index.js';
+import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import { LOCKS } from '../../contracts/locks.js';
 import {
   DestinationTakenError,
@@ -378,10 +379,15 @@ async function assertConditionalWriteMatches(
  */
 export type ReadTreeFilter = (wsRelPaths: string[]) => Promise<Map<string, boolean>>;
 
+/** Branch names one server-worker has just been shown to be real; the others record them too. */
+const BRANCHES_HEARD_OF: SignalTopic<string[]> = { name: 'workspace-branches-heard-of' };
+
 /** The state contracts the workspace service is handed (see `contracts/state`). */
 export interface WorkspaceState {
   /** The deployment's lock: checkout setup, per-file writes and folder structure changes. */
   locks?: IKeyedLock;
+  /** The deployment's signal: a working copy taken away on one server-worker is forgotten by the others. */
+  signal?: ISignal;
 }
 
 export class WorkspaceService implements IWorkspaceService {
@@ -504,7 +510,25 @@ export class WorkspaceService implements IWorkspaceService {
     this.checkoutSetup = new WorkspaceMutex(LOCKS.checkoutSetup, state.locks);
     this.fileTurns = new WorkspaceMutex(LOCKS.filePath, state.locks);
     this.folderStructure = new WorkspaceMutex(LOCKS.folderStructure, state.locks);
+    this.signal = state.signal;
+    state.signal?.on(BRANCHES_HEARD_OF, 'every-worker', (names, origin) => {
+      if (!origin.local) for (const name of names) this.branchesEverHeardOf.add(name);
+    });
+    this.checkoutGone = new InvalidationRelay<string>(
+      state.signal,
+      { name: 'workspace-checkout-gone' },
+      (workspaceId) => this.forgetCloneLocal(workspaceId),
+      // Word of a checkout that went may have been missed: forget every one,
+      // and find each again on the disk when it is next asked for.
+      () => {
+        for (const branch of [...this.branchDirs.keys()]) this.forgetCloneLocal(workspaceIdForBranch(branch));
+      },
+    );
   }
+
+  /** Tells the other server-workers when a working copy this one knew is taken away. */
+  private readonly checkoutGone: InvalidationRelay<string>;
+  private readonly signal: ISignal | undefined;
 
   /**
    * The work this service wants done on a timer, for the server-worker to
@@ -636,7 +660,13 @@ export class WorkspaceService implements IWorkspaceService {
    * place the platform ever sees origin's set of branches.
    */
   noteBranchesListed(names: readonly string[]): void {
-    for (const name of names) this.branchesEverHeardOf.add(name);
+    const fresh = names.filter((name) => !this.branchesEverHeardOf.has(name));
+    for (const name of fresh) this.branchesEverHeardOf.add(name);
+    // What this server-worker has just learned, the others learn too: which
+    // names are known must not depend on which worker a listing happened to
+    // reach, or one link would read "deleted" on one and "never existed" on
+    // another.
+    if (fresh.length > 0) this.signal?.publish(BRANCHES_HEARD_OF, fresh);
   }
 
   /**
@@ -649,7 +679,8 @@ export class WorkspaceService implements IWorkspaceService {
    */
   private registerBranchDir(branch: string, workspaceDir: string): void {
     this.branchDirs.set(branch, workspaceDir);
-    this.branchesEverHeardOf.add(branch);
+    // Recorded here and, through the signal, on every other server-worker.
+    this.noteBranchesListed([branch]);
   }
 
   /**
@@ -1267,8 +1298,17 @@ export class WorkspaceService implements IWorkspaceService {
    * would ever re-clone it. The branch NAME is deliberately left in
    * `branchesEverHeardOf` — the branch was real, and that record outlives
    * its clone.
+   *
+   * The working copy is on the disk every server-worker shares, and each
+   * worker remembers it on its own: the others are told, and forget theirs.
    */
   forgetClone(workspaceId: string): void {
+    this.forgetCloneLocal(workspaceId);
+    this.checkoutGone.announce(workspaceId);
+  }
+
+  /** {@link forgetClone} for what THIS server-worker remembers of the working copy. */
+  private forgetCloneLocal(workspaceId: string): void {
     const branch = branchForWorkspaceId(workspaceId);
     const workspaceDir = path.join(this.workspacesRoot, workspaceId);
     const repoDir = path.join(workspaceDir, this.kbDirName);
@@ -1582,7 +1622,11 @@ export class WorkspaceService implements IWorkspaceService {
       if (await this.isWorktree(repoDir)) await this.repository.removeWorktree(repoDir, branch);
       await fs.rm(workspaceDir, { recursive: true, force: true });
     });
-    this.branchDirs.delete(branch);
+    // Forgotten here and, told through the signal, on every other
+    // server-worker: one that kept the path would hand out a folder that is
+    // gone, and a branch made again under the same name would never be
+    // opened afresh there.
+    this.forgetClone(workspaceId);
   }
 
   async listFiles(workspaceId: string, readFilter?: ReadTreeFilter): Promise<FileTreeEntry> {
@@ -3023,7 +3067,8 @@ export class WorkspaceService implements IWorkspaceService {
       const dir = path.join(this.workspacesRoot, entry.name);
       try {
         await fs.rm(dir, { recursive: true, force: true });
-        this.branchDirs.delete(branchForWorkspaceId(entry.name));
+        // Here and on every other server-worker, as for a deleted workspace.
+        this.forgetClone(entry.name);
         removed.push(entry.name);
       } catch (err) {
         log.warn(`sweep failed for ${entry.name}:`, { err });
