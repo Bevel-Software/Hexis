@@ -376,10 +376,13 @@ export class AgentDownloadStore implements IAgentDownloadStore {
       // The request's record last: until it says `issued`, no link answers
       // (a claim reads it), so a request is never half usable.
       //
-      // Only OVER the slot this call reserved. A slot that is gone was taken
-      // away while the bytes were being built (the account was erased, see
-      // `forgetUser`), and writing the record anyway would bring the request
-      // back after the erasure that removed it. Nothing is issued then; the
+      // Only OVER the slot this call reserved. A slot can be gone by now for
+      // two reasons: the account was erased while the bytes were being built
+      // (`forgetUser`), or the build outlasted its reservation
+      // (`RESERVATION_TTL_MS`), after which the record reads as absent and
+      // the sweep may already have dropped it with its directory. Writing the
+      // record anyway would bring back a request that was removed, or issue
+      // links to bytes the sweep took. Nothing is issued in either case; the
       // links and bytes written so far go in the `catch` below.
       let published = false;
       await this.requests.update(
