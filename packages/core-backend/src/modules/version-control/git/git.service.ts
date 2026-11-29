@@ -3296,7 +3296,7 @@ export class GitService implements IGitService {
     const max = Math.max(1, Math.min(limit, 100));
     const repoRelativePath = this.stripRepoPrefix(relativePath);
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
+      const { cwd, head } = await this.historyPlace(workspaceId);
       // Same per-file rule as the diff endpoints: `git log -- <dir>` lists
       // every child's commits, and even metadata (subjects, authors, when)
       // is history the per-file gate never authorized for the children. A
@@ -3305,12 +3305,14 @@ export class GitService implements IGitService {
       // what the log itself TOUCHED: `--name-only` lists the paths behind
       // each listed commit, and any name that is not exactly the requested
       // path means the pathspec matched a tree somewhere in the range.
-      await this.assertNotTreeAtRef(cwd, 'HEAD', repoRelativePath, relativePath);
+      await this.assertNotTreeAtRef(cwd, head, repoRelativePath, relativePath);
       const { stdout } = await this.git(cwd, [
         'log',
         `--max-count=${max}`,
         '--name-only',
         '--pretty=format:%x01%H%x00%an%x00%ae%x00%s%x00%aI',
+        // A branch read from the repository: its own commit, never the repository's HEAD.
+        ...(head === 'HEAD' ? [] : [head]),
         '--',
         repoRelativePath,
       ]);
@@ -3361,11 +3363,11 @@ export class GitService implements IGitService {
     }
     const repoRelativePath = this.stripRepoPrefix(relativePath);
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
+      const { cwd, head } = await this.historyPlace(workspaceId);
       // Branch-scoped, like the bytes route: a patch is a past version too,
       // and leaving this route open would let a sha refused there be read
       // here instead.
-      await this.assertOnBranchHistory(cwd, sha);
+      await this.assertOnBranchHistory(cwd, sha, head);
       // BOTH sides: at a commit that DELETES a directory the path is absent
       // at `sha` but a tree at `sha^` — and the diff of that deletion is
       // every child's content, exactly what the per-file gate never checked.
@@ -3416,17 +3418,17 @@ export class GitService implements IGitService {
     }
     const repoRelativePath = this.stripRepoPrefix(relativePath);
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
+      const { cwd, head } = await this.historyPlace(workspaceId);
       // Same branch rule as the patch and the bytes: this route serves the
       // FULL text of both sides, so it is the most generous of the three and
       // the least safe one to leave ungated.
-      await this.assertOnBranchHistory(cwd, sha);
+      await this.assertOnBranchHistory(cwd, sha, head);
       await this.assertNotTreeAtRef(cwd, sha, repoRelativePath, relativePath);
       await this.assertNotTreeAtRef(cwd, `${sha}^`, repoRelativePath, relativePath);
-      const current = await this.readFileAtRef(workspaceId, sha, repoRelativePath);
+      const current = await this.showAtRefIn(cwd, sha, repoRelativePath);
       let baseline: string | null;
       try {
-        baseline = await this.readFileAtRef(workspaceId, `${sha}^`, repoRelativePath);
+        baseline = await this.showAtRefIn(cwd, `${sha}^`, repoRelativePath);
       } catch (err) {
         // `readFileAtRef` maps "path absent at ref" to null but propagates an
         // unresolvable ref. `<sha>^` on a root commit is exactly that (git
@@ -4505,6 +4507,19 @@ export class GitService implements IGitService {
     return place.store ? { branch: branchForWorkspaceId(workspaceId), gitDir: place.gitDir, fetch: place.store.fetch } : null;
   }
 
+  /**
+   * Where a file's history is read: the checkout at its `HEAD`, or, for a
+   * branch read from the repository, the repository at the branch's commit
+   * (the repository's own `HEAD` is the default branch's).
+   */
+  private async historyPlace(workspaceId: string): Promise<{ cwd: string; head: string }> {
+    if (this.readsFromStore) {
+      const place = await this.workspaceService.readPlaceOf(workspaceId);
+      if (place.store) return { cwd: place.gitDir, head: place.store.commit };
+    }
+    return { cwd: await this.repoDir(workspaceId), head: 'HEAD' };
+  }
+
   private async statusInternal(workspaceId: string): Promise<WorkingTreeStatus> {
     // A branch read from the repository is read at its remote-tracking tip: a
     // checkout made now would stand there, clean, with origin no further on.
@@ -4674,7 +4689,11 @@ export class GitService implements IGitService {
     ref: string,
     repoRelativePath: string,
   ): Promise<string | null> {
-    const cwd = await this.repoDir(workspaceId);
+    return this.showAtRefIn(await this.repoDir(workspaceId), ref, repoRelativePath);
+  }
+
+  /** {@link readFileAtRef}, in a given repository folder (a checkout, or the repository for a branch with none). */
+  private async showAtRefIn(cwd: string, ref: string, repoRelativePath: string): Promise<string | null> {
     try {
       const { stdout } = await this.git(cwd, ['show', `${ref}:${repoRelativePath}`]);
       return stdout;
@@ -4751,9 +4770,9 @@ export class GitService implements IGitService {
    * not a guard, and one that reports them as a refusal is worse than no
    * message at all.
    */
-  private async assertOnBranchHistory(cwd: string, sha: string): Promise<void> {
+  private async assertOnBranchHistory(cwd: string, sha: string, head = 'HEAD'): Promise<void> {
     try {
-      await this.git(cwd, ['merge-base', '--is-ancestor', sha, 'HEAD']);
+      await this.git(cwd, ['merge-base', '--is-ancestor', sha, head]);
     } catch (err) {
       if (err instanceof GitRunError && !err.timedOut) {
         if (err.exitCode === 1) throw new VersionNotOnBranchError();

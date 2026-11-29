@@ -80,6 +80,50 @@ function services() {
 const checkoutDir = () => path.join(root, 'workspaces', WS, KB_DIR);
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 
+describe('a file\'s history on a draft with no checkout', () => {
+  it('answers as on its checkout, from the draft\'s commit and never the repository\'s HEAD, and makes no checkout', async () => {
+    const seed = path.join(root, 'seed');
+    // Two more saves of one file on the draft, and one on main the draft does not have.
+    await git(seed, ['checkout', '-q', DRAFT]);
+    for (const text of ['# v2\n', '# v3\n']) {
+      await fs.writeFile(path.join(seed, 'Page.md'), text);
+      await git(seed, ['add', '-A']);
+      await git(seed, ['commit', '-qm', `page ${text.trim()}`]);
+    }
+    await git(seed, ['checkout', '-q', 'main']);
+    await fs.writeFile(path.join(seed, 'Page.md'), '# only on main\n');
+    await git(seed, ['add', '-A']);
+    await git(seed, ['commit', '-qm', 'main page']);
+    const mainOnly = (await git(seed, ['rev-parse', 'HEAD'])).trim();
+    await git(seed, ['push', '-q', 'origin', 'main', DRAFT]);
+    const draftShas = (await git(seed, ['log', '--format=%H', DRAFT, '--', 'Page.md'])).trim().split('\n');
+
+    const { ws, gitService } = services();
+    await ws.getOrCreateForBranch('main');
+    // Where git's default branch is `main`, the repository's HEAD names it: an answer read from HEAD is main's.
+    await git(root, ['-C', path.join(root, 'workspaces.repository', 'knowledge-base.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+
+    const history = async () => {
+      const settle = <T>(p: Promise<T>) => p.then((v) => ({ ok: v }), (e: Error) => ({ err: e.name }));
+      return {
+        log: await gitService.logForFile(WS, `${KB_DIR}/Page.md`),
+        at: await gitService.fileContentsAtCommit(WS, `${KB_DIR}/Page.md`, draftShas[0]!),
+        patch: await gitService.diffFileAtCommit(WS, `${KB_DIR}/Page.md`, draftShas[1]!),
+        offBranch: await settle(gitService.fileContentsAtCommit(WS, `${KB_DIR}/Page.md`, mainOnly)),
+      };
+    };
+    const fromStore = await history();
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(fromStore.log.map((c) => c.sha)).toEqual(draftShas);
+    expect(fromStore.at).toEqual({ baseline: '# v2\n', current: '# v3\n' });
+    expect(fromStore.offBranch).toEqual({ err: 'VersionNotOnBranchError' });
+
+    await ws.getOrCreateForBranch(DRAFT);
+    expect(await exists(checkoutDir())).toBe(true);
+    expect(fromStore).toEqual(await history());
+  }, 120_000);
+});
+
 describe('branch status and branch list of a draft with no checkout', () => {
   it('answer as its checkout answers, and make no checkout', async () => {
     const { ws, gitService } = services();
