@@ -8,7 +8,9 @@ import { KbRepository, repositoryDirFor } from '../kb-repository.js';
 import { fetchInstant } from '../fetch-instant.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import type { IGitRunner } from '../../../shared/git.contract.js';
-import { MemoryKeyedLock, MemorySharedState, MemorySignalHub } from '../../../state-memory/index.js';
+import { MemorySharedState } from '../../../state-memory/index.js';
+import { InProcessKeyedLock as MemoryKeyedLock } from '../../../shared/in-process-keyed-lock.js';
+import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
 
 /**
  * The repository's own contracts, over real git: a fetch from before a

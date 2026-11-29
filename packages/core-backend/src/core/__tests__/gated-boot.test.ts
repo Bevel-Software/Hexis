@@ -3,7 +3,9 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startCore, type BootableCore } from '../lifecycle.js';
-import { MemoryKeyedLock, MemorySharedState, MemorySignalHub } from '../../state-memory/index.js';
+import { MemorySharedState } from '../../state-memory/index.js';
+import { InProcessKeyedLock as MemoryKeyedLock } from '../../shared/in-process-keyed-lock.js';
+import { MemorySignalHub } from '../../__tests__/memory-signal-hub.js';
 import { ClassifiedFailure, failureOf, gitFailure } from '../../shared/git-failure.js';
 import { SharedStartupPhase } from '../../modules/workspace/startup/shared-startup-phase.js';
 import {

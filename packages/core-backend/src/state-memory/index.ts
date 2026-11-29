@@ -8,21 +8,10 @@
  *
  * The pieces only: putting them together into one worker's state is done in
  * one place, `core/worker-state.ts`, for this implementation as for the
- * Postgres one.
+ * Postgres one. The lock inside one process is plain queueing with no I/O,
+ * so it lives with the shared utilities (`shared/in-process-keyed-lock.ts`),
+ * where a module's own default can reach it too.
  */
-export { JobRunner, type JobRunnerOptions } from './job-runner.js';
-// The lock inside one process is plain queueing with no I/O, so it lives with
-// the shared utilities, where a module's own default can reach it too.
-export {
-  DEFAULT_LOCK_WAIT_MS,
-  InProcessKeyedLock as MemoryKeyedLock,
-  type InProcessKeyedLockOptions as MemoryKeyedLockOptions,
-} from '../shared/in-process-keyed-lock.js';
+export { JobRunner } from './job-runner.js';
 export { MemorySharedState } from './memory-shared-state.js';
-export {
-  MemorySignal,
-  MemorySignalHub,
-  newWorkerId,
-  type MemorySignalOptions,
-  type OutgoingSignal,
-} from './memory-signal.js';
+export { MemorySignal, newWorkerId } from './memory-signal.js';

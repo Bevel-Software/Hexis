@@ -50,7 +50,7 @@ export interface WorkerSizing {
  * holds it). So with several workers the pool defaults to an equal share of
  * 96 connections less those two, never over the 10 a single process has
  * always had and never under 4: 10 each up to eight workers, 6 each at
- * twelve, 4 each from sixteen. Up to sixteen workers that fits a default
+ * twelve, 4 each from fourteen. Up to sixteen workers that fits a default
  * database; past sixteen `max_connections` has to be raised. `DB_POOL_MAX`
  * sets the pool outright, per worker, for a database with a higher limit.
  *

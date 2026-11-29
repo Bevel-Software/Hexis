@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { VersionControlEvent } from '@bevel-software/platform-shared';
 import { VersionControlEventBus } from '../index.js';
-import { MemorySignalHub } from '../../../state-memory/index.js';
+import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
 
 /**
  * Make a `Subscriber`-compatible spy. Returns the spy + a getter for

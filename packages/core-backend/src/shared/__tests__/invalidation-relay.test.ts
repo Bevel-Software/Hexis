@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MemorySignalHub } from '../../state-memory/index.js';
+import { MemorySignalHub } from '../../__tests__/memory-signal-hub.js';
 import { InvalidationRelay } from '../invalidation-relay.js';
 
 /** One server-worker's copy of some memory, with the relay a service would give it. */

@@ -2411,9 +2411,11 @@ export class WorkspaceService implements IWorkspaceService {
    * and no other save may come between them. Taking the second file's turn
    * INSIDE the first's would be holding one lock and asking for another of
    * the same kind, which is how two such sequences end up each waiting for
-   * the other; the lock refuses it. Taken in one step, nothing is held while
-   * anything is waited for. A write to any of these files inside `op` takes
-   * its turn re-entrantly, as inside a single file's turn.
+   * the other; the lock refuses it. Asked for as one set, the lock takes the
+   * files in an order that is the same for every caller on every
+   * server-worker, so two such sequences cannot each hold what the other
+   * wants. A write to any of these files inside `op` takes its turn
+   * re-entrantly, as inside a single file's turn.
    *
    * Not to be called while a turn is already held.
    */

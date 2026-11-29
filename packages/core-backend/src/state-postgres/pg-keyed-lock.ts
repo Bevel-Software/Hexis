@@ -132,11 +132,26 @@ export class PgKeyedLock implements IKeyedLock {
           .sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : BigInt(a.id) > BigInt(b.id) ? 1 : 0));
         const taken: string[] = [];
         const deadline = this.now() + waitMs;
+        const timeout = (): Error => new LockWaitTimeoutError(kind.name, keys, waitMs);
         try {
-          for (const { name, id } of wanted) {
-            if (taken.includes(id)) continue;
-            await this.acquire(id, name, deadline, () => new LockWaitTimeoutError(kind.name, keys, waitMs));
-            taken.push(id);
+          for (;;) {
+            // Every key of the set has to be held on ONE connection. A lock
+            // belongs to the connection it was taken on: if that connection
+            // is lost while the set is being taken, the keys taken so far
+            // went with it, and going on would run `fn` holding only the
+            // later ones. So the set is taken again from the start.
+            const epoch = this.session.connectionEpoch;
+            for (const { name, id } of wanted) {
+              if (taken.includes(id)) continue;
+              await this.acquire(id, name, deadline, timeout);
+              taken.push(id);
+            }
+            if (this.session.connectionEpoch === epoch) break;
+            // Given back on the connection there is now: the ones taken on
+            // it are freed, the ones that went with the old one are not its
+            // to free, which is nothing.
+            for (const id of taken.splice(0).reverse()) await this.release(id, 'exclusive');
+            if (this.now() >= deadline) throw timeout();
           }
           return await fn();
         } finally {

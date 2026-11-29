@@ -32,7 +32,8 @@ import { createAgentUploadRoutes, isAgentUploadRawBodyPath } from '../agent-uplo
 import { MAX_UPLOAD_BYTES } from '../upload-limits.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { sharedFileRules } from '../../agent-instructions/index.js';
-import { JobRunner, MemoryKeyedLock, MemorySharedState } from '../../../state-memory/index.js';
+import { JobRunner, MemorySharedState } from '../../../state-memory/index.js';
+import { InProcessKeyedLock as MemoryKeyedLock } from '../../../shared/in-process-keyed-lock.js';
 import { AlwaysHeldLease } from '../../../__tests__/always-held-lease.js';
 import { interruptingSharedState } from '../../../__tests__/interrupting-shared-state.js';
 import { agentTransferErasure } from '../agent-transfer-erasure.js';

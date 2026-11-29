@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { AuthUser } from '@bevel-software/platform-shared';
 import { FileChangeNotifier, type FilesChange } from '../file-change-notifier.js';
-import { MemorySignalHub } from '../../../state-memory/index.js';
+import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
 
 const USER: AuthUser = { id: 'u1', email: 'alice@example.com', name: 'Alice' };
 

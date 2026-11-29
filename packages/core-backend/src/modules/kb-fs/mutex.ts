@@ -43,9 +43,13 @@ export class WorkspaceMutex {
    * gap is the whole bug: a change request being opened `Y -> X` would hold
    * one branch's key while the other was deleted out from under it.
    *
-   * The lock reserves the set in one step and waits for nothing while
-   * holding part of it, so callers that do not nest need no ordering
-   * discipline and cannot deadlock. NESTING two calls of the same kind is
+   * The lock takes the set as one request, so callers that do not nest need
+   * no ordering discipline and cannot deadlock. Inside one process the whole
+   * set is reserved in one step, and nothing is held while anything is
+   * waited for. Across server-workers a key that another worker holds is
+   * waited for while the keys before it are held; every worker asks for the
+   * keys of a set in the same order, which is what keeps two such requests
+   * from each holding what the other wants. NESTING two calls of the same kind is
    * the one way to reintroduce hold-and-wait, and the lock refuses it
    * (`LockOrderError`): hand the full key set to one `runAll` at the top.
    *

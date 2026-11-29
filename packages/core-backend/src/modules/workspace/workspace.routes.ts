@@ -1431,8 +1431,9 @@ export function createWorkspaceRoutes(
       // inside takes the same turn re-entrantly.
       //
       // The grant is a write to a SECOND file, the new folder's access.md, and
-      // both files' turns are taken together in one step: a turn asked for
-      // while another is held is how two saves end up waiting for each other.
+      // both files' turns are asked for together, as one set the lock takes
+      // in the same order for every caller: a turn asked for on its own while
+      // another is held is how two saves end up waiting for each other.
       // Which access.md that is, is only known from the plan, so the plan is
       // looked at once before the turns (it reads, it writes nothing) and made
       // again inside them, where it is the one acted on.

@@ -7,7 +7,7 @@ import {
   type LeasedWorker,
 } from '../lifecycle.js';
 import type { AdvisoryLease } from '../../modules/database/advisory-lock.js';
-import { MemorySignalHub } from '../../state-memory/index.js';
+import { MemorySignalHub } from '../../__tests__/memory-signal-hub.js';
 
 /**
  * STOPPING EVERY COMMIT, ON WHICHEVER SERVER-WORKER IT WOULD RUN.

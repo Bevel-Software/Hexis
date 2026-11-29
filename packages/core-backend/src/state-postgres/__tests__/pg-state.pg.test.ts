@@ -3,8 +3,10 @@ import { dropScratchDatabases, openMigratedScratchDb, PG_ADMIN_URL, PG_TEST_TIME
 import { keyedLockContract, sharedStateContract } from '../../__tests__/state-contract-suites.js';
 import type { AskTopic, SignalTopic } from '../../contracts/state/index.js';
 import type { Database } from '../../modules/database/index.js';
-import { MemoryKeyedLock, MemorySignal } from '../../state-memory/index.js';
-import { PgKeyedLock, PgSharedState, PgSignal, PgStateSession, type StatePool } from '../index.js';
+import { MemorySignal } from '../../state-memory/index.js';
+import { InProcessKeyedLock as MemoryKeyedLock } from '../../shared/in-process-keyed-lock.js';
+import { PgKeyedLock, PgSharedState, PgSignal, PgStateSession } from '../index.js';
+import type { StatePool } from '../pg-shared-state.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -125,14 +127,22 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
         },
       } as unknown as StatePool;
       const store = new PgSharedState(interrupted).store<{ n: number }>({ name: 'test-swept-mid-update' });
-      await store.set('k', { n: 1 }, { ttlMs: 150 });
+      // A life long enough that the update's read finds the record live on a
+      // slow machine, and a wait before the write that outlasts it.
+      await store.set('k', { n: 1 }, { ttlMs: 1_500 });
       before = async () => {
-        await sleep(300);
+        await sleep(2_000);
         expect(await new PgSharedState(pool).sweepExpired()).toBeGreaterThanOrEqual(1);
       };
 
-      await store.update('k', (current) => ({ n: (current?.n ?? 0) + 1 }));
+      let seen: { n: number } | undefined;
+      await store.update('k', (current) => {
+        seen = current;
+        return { n: (current?.n ?? 0) + 1 };
+      });
 
+      // The edge under test is "live at the read": without it this proves nothing.
+      expect(seen).toEqual({ n: 1 });
       expect(await store.get('k')).toBeUndefined();
       const { rows } = await pool.query(
         "select expires_at is null as endless from shared_state where store = 'test-swept-mid-update' and key = 'k'",
@@ -192,7 +202,7 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
 
       // And the edge itself: live at the read, run out by the write. Time
       // really passes between the two, on a record with a short life.
-      await store.set('k', { n: 1 }, { ttlMs: 150 });
+      await store.set('k', { n: 1 }, { ttlMs: 1_500 });
       const pool = db.$client;
       const raced = {
         query: pool.query.bind(pool),
@@ -204,7 +214,7 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
               const result = await client.query(text, values as never[]);
               if (!read && /^select value, expires_at/.test(text)) {
                 read = true;
-                await sleep(300);
+                await sleep(2_000);
               }
               return result;
             },

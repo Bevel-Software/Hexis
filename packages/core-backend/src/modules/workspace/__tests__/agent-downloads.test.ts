@@ -29,7 +29,8 @@ import jwt from 'jsonwebtoken';
 import { buildDownload, DOWNLOAD_PERMISSION_REQUIRED, NOT_FOUND } from '../agent-download.builder.js';
 import { sharedFileRules } from '../../agent-instructions/index.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
-import { MemoryKeyedLock, MemorySharedState } from '../../../state-memory/index.js';
+import { MemorySharedState } from '../../../state-memory/index.js';
+import { InProcessKeyedLock as MemoryKeyedLock } from '../../../shared/in-process-keyed-lock.js';
 import { interruptingSharedState } from '../../../__tests__/interrupting-shared-state.js';
 import { agentTransferErasure } from '../agent-transfer-erasure.js';
 
@@ -840,6 +841,40 @@ describe('limits', () => {
     expect(await b.openRequestsOf(ANA.id)).toBe(0);
     expect(await shared.store({ name: 'agent-download-artifacts' }).entries()).toEqual([]);
     expect(await shared.store({ name: 'agent-download-requests' }).entries()).toEqual([]);
+  });
+
+  it('a link whose time runs out while its fetch waits to take it is refused, not served', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agent-dl-late-claim-'));
+    dirs.push(root);
+    // The clock moves past the link's end between the fetch's look at the
+    // request and the step that takes the link, as a wait for the database would.
+    let late = 0;
+    const clock = vi.spyOn(Date, 'now');
+    const realNow = clock.getMockImplementation() ?? (() => performance.timeOrigin + performance.now());
+    clock.mockImplementation(() => Math.floor(realNow()) + late);
+    let claiming = false;
+    try {
+      const store = new AgentDownloadStore({
+        shared: interruptingSharedState(
+          'update',
+          () => {
+            if (claiming) late = 20 * 60_000;
+          },
+          'before',
+        ),
+        locks: new MemoryKeyedLock(),
+        root,
+        publicBaseUrl: PUBLIC_BASE,
+      });
+      const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'x.txt' };
+      const issued = await store.withRequestSlot(ANA, (issue) => issue([artifact]));
+      const token = decodeURIComponent(issued.downloadUrls[0]!.split('/').at(-1)!);
+
+      claiming = true;
+      await expect(store.claim(token)).rejects.toThrow(DOWNLOAD_TOKEN_REFUSAL);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('counts a user\'s open requests across server-workers, calls still building included', async () => {

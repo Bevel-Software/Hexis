@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { keyedLockContract, sharedStateContract } from '../../__tests__/state-contract-suites.js';
 import type { AskTopic, ILease, SignalTopic } from '../../contracts/state/index.js';
-import { JobRunner, MemoryKeyedLock, MemorySharedState, MemorySignal, MemorySignalHub } from '../index.js';
+import { JobRunner, MemorySharedState, MemorySignal } from '../index.js';
+import { InProcessKeyedLock as MemoryKeyedLock } from '../../shared/in-process-keyed-lock.js';
+import { MemorySignalHub } from '../../__tests__/memory-signal-hub.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 

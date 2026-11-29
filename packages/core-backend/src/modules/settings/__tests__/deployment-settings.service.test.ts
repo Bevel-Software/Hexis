@@ -11,7 +11,7 @@ import {
   parseToolReadOnlyOverrides,
   SETTINGS_CHANGED,
 } from '../deployment-settings.service.js';
-import { MemorySignalHub } from '../../../state-memory/index.js';
+import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
 import type { Database } from '../../database/index.js';
 import { ToolReadOnlyHints, ToolRegistry } from '../../tool-registry/index.js';
 import { toolDef } from '../../tool-helpers/index.js';

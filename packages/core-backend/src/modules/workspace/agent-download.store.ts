@@ -437,14 +437,25 @@ export class AgentDownloadStore implements IAgentDownloadStore {
       throw refusal();
     }
     if (fetcherIds.some((id) => id !== request.userId)) throw refusal();
-    // Checked again and taken in one step: of two fetches arriving at once, one has the link.
+    // Checked again and taken in one step: of two fetches arriving at once,
+    // one has the link. The expiry is asked again here too, at the moment
+    // the link is taken: this step can wait (for the key, for the database),
+    // and a link whose time ran out during that wait must not be served on
+    // the strength of the look above.
     let taken = false;
+    let expired = false;
     await this.artifacts.update(key, (current) => {
       taken = false;
+      expired = false;
       if (!current || current.claimedAt !== undefined) return current;
+      if (request.expiresAt <= Date.now()) {
+        expired = true;
+        return current;
+      }
       taken = true;
       return { ...current, claimedAt: Date.now() };
     });
+    if (expired) void this.forget(key);
     if (!taken) throw refusal();
     return {
       absolutePath: path.join(this.root, record.requestId, record.file),

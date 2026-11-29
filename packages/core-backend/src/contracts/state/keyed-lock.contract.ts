@@ -61,7 +61,10 @@ export class LockWaitTimeoutError extends Error {
     readonly keys: readonly string[],
     readonly waitedMs: number,
   ) {
-    super(`Timed out after ${waitedMs}ms waiting for the ${kind} lock on ${keys.join(', ')}. Something else is holding it; try again.`);
+    // The keys are NOT in the message: it goes to the caller as the 503's
+    // body, and a key can be a path on the server's disk or another
+    // account's id. They are on the error, for the log.
+    super(`Timed out after ${waitedMs}ms waiting for the ${kind} lock. Something else is holding it; try again.`);
     this.name = 'LockWaitTimeoutError';
   }
 }

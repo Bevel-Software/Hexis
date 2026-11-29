@@ -186,6 +186,12 @@ export class PgStateSession {
     this.client = null;
     clearInterval(this.heartbeat);
     this.epoch++;
+    // Ended here, whatever said it was lost: an `error` does not always mean
+    // the server let the connection go, and a connection that lived on would
+    // keep its advisory locks, held by a session nobody owns any more, while
+    // this worker opens the next one and is refused its own keys for good.
+    // Not waited for: a connection that is already gone has nothing to end.
+    void client.end().catch(() => undefined);
     if (this.closed) return;
     log.error('the state connection was lost: the locks it held are gone and signals may be missed until it is back');
     for (const listener of [...this.lostListeners]) {

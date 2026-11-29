@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createEventsRoutes, VersionControlEventBus, type IEventDelivery } from '../index.js';
-import { MemorySignalHub } from '../../../state-memory/index.js';
+import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
 
 /**
  * THE BROWSER'S EVENT STREAM, WITH SEVERAL SERVER-WORKERS.

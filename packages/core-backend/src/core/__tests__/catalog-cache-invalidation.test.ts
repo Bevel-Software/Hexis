@@ -5,7 +5,7 @@ import { VersionControlEventBus } from '../../modules/version-control/index.js';
 import { registerCatalogCacheInvalidation } from '../catalog-cache-invalidation.js';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { testKbContext } from '../../__tests__/kb-context.js';
-import { MemorySignalHub } from '../../state-memory/index.js';
+import { MemorySignalHub } from '../../__tests__/memory-signal-hub.js';
 
 const KB_DIR = 'knowledge-base';
 
