@@ -302,3 +302,36 @@ describe('what the repository tree refuses', () => {
     await expect(new GitStoreObjects(cut, repo).tree('0123456789abcdef0123456789abcdef01234567')).rejects.toThrow(/incomplete/);
   });
 });
+
+describe('the blob cache when reads finish out of order', () => {
+  it('counts each remembered blob once, when one evicted in flight is read again', async () => {
+    const A = 'a'.repeat(40);
+    const B = 'b'.repeat(40);
+    // A git that answers each `cat-file --batch` only when the test says so.
+    const waiting: Array<{ id: string; answer: (bytes: Buffer) => void }> = [];
+    const slow = {
+      ...runner,
+      run: ((_cwd: string, _args: string[], opts?: { input?: string }) =>
+        new Promise((resolve) => {
+          const id = String(opts?.input ?? '').trim();
+          waiting.push({ id, answer: (bytes) => resolve({ stdout: Buffer.concat([Buffer.from(`${id} blob ${bytes.length}\n`), bytes, Buffer.from('\n')]), stderr: '' }) });
+        })) as unknown as typeof runner.run,
+    };
+    const objects = new GitStoreObjects(slow, repo, { trees: 10, blobBytes: 10 });
+    const held = objects as unknown as { blobBytes: number; blobSize: Map<string, number> };
+    const first = objects.blob(A);
+    const big = objects.blob(B);
+    waiting.find((w) => w.id === B)!.answer(Buffer.alloc(12));
+    await big;
+    // B (over the bound) evicted A, still in flight; A is asked for again.
+    const again = objects.blob(A);
+    waiting.filter((w) => w.id === A)[0]!.answer(Buffer.alloc(4));
+    await first;
+    waiting.filter((w) => w.id === A)[1]!.answer(Buffer.alloc(4));
+    await again;
+    await new Promise((r) => setImmediate(r));
+    const sum = [...held.blobSize.values()].reduce((a, b) => a + b, 0);
+    expect(held.blobBytes).toBe(sum);
+    expect(held.blobBytes).toBeLessThanOrEqual(10);
+  });
+});

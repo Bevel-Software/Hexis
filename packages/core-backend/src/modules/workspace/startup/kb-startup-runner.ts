@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { WORKSPACE_TMP_DIR } from '../workspace-tmp.js';
 import path from 'node:path';
 import { logger } from '../../../shared/logging.js';
 
@@ -788,7 +789,7 @@ export class KbStartupRunner {
         // The tmp sweeper leaves `tmp/` (and its owners' folders) in place
         // when it empties them, so empty folders under it go first.
         const workspaceDir = path.join(this.opts.workspacesRoot, entry.name);
-        await removeEmptyFolders(path.join(workspaceDir, 'tmp'));
+        await removeEmptyFolders(path.join(workspaceDir, WORKSPACE_TMP_DIR));
         await fs.rmdir(workspaceDir).catch(() => undefined);
       } catch (err) {
         kept.push(`${branch} (could not be removed: ${this.redact(err instanceof Error ? err.message : String(err))})`);
@@ -1709,6 +1710,9 @@ const STORE_ROOT_NAME = '.kb-startup-store';
  * nothing is there, or it cannot be listed: nothing is removed.
  */
 async function removeEmptyFolders(dir: string): Promise<void> {
+  // Only a real folder: a link (to a folder elsewhere) is not followed, as the tmp sweeper never follows one.
+  const stat = await fs.lstat(dir).catch(() => null);
+  if (!stat?.isDirectory()) return;
   const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => null);
   if (entries === null) return;
   for (const e of entries) if (e.isDirectory()) await removeEmptyFolders(path.join(dir, e.name));
