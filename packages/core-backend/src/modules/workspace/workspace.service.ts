@@ -578,7 +578,10 @@ export class WorkspaceService implements IWorkspaceService {
     if (this.branchDirs.has(branch)) return null;
     await this.awaitBootstrapOrEvict(branch).catch(() => undefined);
     if (this.branchDirs.has(branch)) return null;
-    const workspaceDir = this.workspaceDirWithinRoot(workspaceId);
+    // The branch's own folder name, whichever spelling of its id arrived (a
+    // route's decoded `alice/feature`, a tool's `alice%2Ffeature`): the one a
+    // checkout of it is made in (`getOrCreateForBranch`).
+    const workspaceDir = this.workspaceDirWithinRoot(workspaceIdForBranch(branch));
     const repoDir = this.repoRoot(workspaceDir);
     if (await fs.lstat(repoDir).then(() => true, () => false)) return null;
     // As fresh as any other read of the remote's refs: one fetch for every
