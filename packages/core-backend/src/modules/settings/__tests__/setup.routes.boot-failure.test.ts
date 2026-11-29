@@ -6,8 +6,8 @@ import { MemoryKeyedLock } from '../../../state-memory/index.js';
 import { LOCKS } from '../../../contracts/locks.js';
 import { createSetupRoutes } from '../setup.routes.js';
 import { DeploymentSettingsService } from '../deployment-settings.service.js';
-import type { Database } from '../../database/connection.js';
-import type { IAdminAccessService } from '../../admin/admin.interface.js';
+import type { Database } from '../../database/index.js';
+import type { IAdminAccessService } from '../../admin/index.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 
 /**

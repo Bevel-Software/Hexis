@@ -18,11 +18,20 @@ export interface StatePool {
 
 const NAME = /^[a-z][a-z0-9-]*$/;
 
-/** `$n` as an expiry: null for no lifetime, else that many milliseconds from the database's now. */
-const expiry = (n: number): string =>
-  `case when $${n}::bigint is null then null else now() + ($${n}::bigint * interval '1 millisecond') end`;
+/**
+ * The database's clock AS IT IS READ, not `now()`. `now()` is the moment the
+ * transaction began, and a write here begins its transaction and THEN waits
+ * for the key's lock: judged by `now()`, a record that ran out while the
+ * write waited would still count as there (taken, kept from being replaced),
+ * and a lifetime would be counted from before the wait.
+ */
+const CLOCK = 'clock_timestamp()';
 
-const LIVE = '(expires_at is null or expires_at > now())';
+/** `$n` as an expiry: null for no lifetime, else that many milliseconds from the database's clock. */
+const expiry = (n: number): string =>
+  `case when $${n}::bigint is null then null else ${CLOCK} + ($${n}::bigint * interval '1 millisecond') end`;
+
+const LIVE = `(expires_at is null or expires_at > ${CLOCK})`;
 
 /**
  * The shared stores in Postgres: one table (`shared_state`) for all of them,
@@ -170,7 +179,7 @@ class PgStore<V> implements ISharedStore<V> {
       client.query(
         `insert into shared_state (store, key, value, expires_at) values ($1, $2, $3::jsonb, ${expiry(4)})
          on conflict (store, key) do update set value = excluded.value, expires_at = excluded.expires_at, updated_at = now()
-           where shared_state.expires_at is not null and shared_state.expires_at <= now()`,
+           where shared_state.expires_at is not null and shared_state.expires_at <= ${CLOCK}`,
         [this.store, key, JSON.stringify(value), opts?.ttlMs ?? null],
       ),
     );
@@ -208,7 +217,7 @@ class PgStore<V> implements ISharedStore<V> {
            on conflict (store, key) do update set
              value = excluded.value,
              expires_at = case
-               when $4::bigint is null and (shared_state.expires_at is null or shared_state.expires_at > now())
+               when $4::bigint is null and (shared_state.expires_at is null or shared_state.expires_at > ${CLOCK})
                  then shared_state.expires_at
                else excluded.expires_at
              end,

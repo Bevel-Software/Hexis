@@ -12,7 +12,7 @@ import {
   SETTINGS_CHANGED,
 } from '../deployment-settings.service.js';
 import { MemorySignalHub } from '../../../state-memory/index.js';
-import type { Database } from '../../database/connection.js';
+import type { Database } from '../../database/index.js';
 import { ToolReadOnlyHints, ToolRegistry } from '../../tool-registry/index.js';
 import { toolDef } from '../../tool-helpers/index.js';
 
@@ -852,21 +852,25 @@ describe('DeploymentSettingsService — with several server-workers', () => {
    * it reads again until it can.
    */
   it('a worker that could not read the rows again tries until it can', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 15 });
-    const select = table.db.select.bind(table.db);
-    let failures = 2;
-    (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
-      if (failures > 0) {
-        failures--;
-        return { from: () => Promise.reject(new Error('connection refused')) };
-      }
-      return (select as (...a: unknown[]) => unknown)(...args);
-    };
-    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
-    await settled();
-    expect(b.resolve('kbRepoUrl')).toBe('');
-    await vi.waitFor(() => expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git'), { timeout: 2000 });
-    vi.restoreAllMocks();
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 15 });
+      const select = table.db.select.bind(table.db);
+      let failures = 2;
+      (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
+        if (failures > 0) {
+          failures--;
+          return { from: () => Promise.reject(new Error('connection refused')) };
+        }
+        return (select as (...a: unknown[]) => unknown)(...args);
+      };
+      await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+      await settled();
+      expect(b.resolve('kbRepoUrl')).toBe('');
+      await vi.waitFor(() => expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git'), { timeout: 2000 });
+    } finally {
+      // Whatever happened above: the next test's warnings are its own to show.
+      quiet.mockRestore();
+    }
   });
 });

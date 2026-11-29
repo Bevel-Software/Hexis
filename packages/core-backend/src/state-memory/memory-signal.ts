@@ -95,31 +95,37 @@ export class MemorySignal implements ISignal {
   }
 
   async ask<Q, A>(topic: AskTopic<Q, A>, question: Q, opts: { timeoutMs?: number } = {}): Promise<A | undefined> {
-    // One time limit for the whole question: this worker's own responders
-    // are under it as the other workers are. A responder here that never
-    // answers would otherwise hold the asker for ever, whatever limit it gave.
+    // ONE time limit for the whole question, kept HERE: this worker's own
+    // responders are under it, and so are the other workers, whatever carries
+    // the question to them. A responder that never answers, here or there,
+    // would otherwise hold the asker for ever, whatever limit it gave.
     const timeoutMs = opts.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS;
-    const startedAt = Date.now();
+    // By a clock that only goes forward: the wall clock can be set back in
+    // the middle of a question, and the time left would then come out longer
+    // than the limit.
+    const startedAt = performance.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const outOfTime = new Promise<typeof OUT_OF_TIME>((resolve) => {
       timer = setTimeout(() => resolve(OUT_OF_TIME), timeoutMs);
     });
-    let local: unknown;
+    const asked = (async (): Promise<unknown> => {
+      const local = await this.answerLocally(topic.name, question);
+      if (local !== undefined || !this.opts.askOthers) return local;
+      // What is left of the limit is all the carrier is told it has.
+      const left = timeoutMs - (performance.now() - startedAt);
+      if (left <= 0) return undefined;
+      try {
+        return await this.opts.askOthers(topic.name, question, left);
+      } catch (err) {
+        log.warn(`asking the other workers "${topic.name}" failed:`, { err });
+        return undefined;
+      }
+    })();
     try {
-      local = await Promise.race([this.answerLocally(topic.name, question), outOfTime]);
+      const answer = await Promise.race([asked, outOfTime]);
+      return answer === OUT_OF_TIME ? undefined : (answer as A | undefined);
     } finally {
       clearTimeout(timer);
-    }
-    if (local === OUT_OF_TIME) return undefined;
-    if (local !== undefined) return local as A;
-    if (!this.opts.askOthers) return undefined;
-    const left = timeoutMs - (Date.now() - startedAt);
-    if (left <= 0) return undefined;
-    try {
-      return (await this.opts.askOthers(topic.name, question, left)) as A | undefined;
-    } catch (err) {
-      log.warn(`asking the other workers "${topic.name}" failed:`, { err });
-      return undefined;
     }
   }
 

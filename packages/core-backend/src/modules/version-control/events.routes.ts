@@ -330,19 +330,18 @@ export function createEventsRoutes(
           // session nobody holds is answered by nobody, and its 404 should
           // not wait the question's full default for that.
           await signal?.ask(SESSION_HELD, { sessionId }, { timeoutMs: SESSION_HELD_ASK_MS });
-    if (!holder) {
-      // 404 is the cleanest signal — the client should open a new SSE
-      // stream and POST focus again on success. (Browser EventSource
+    if (!holder || holder.userId !== userId) {
+      // ONE answer for a session nobody holds and for a session that is
+      // somebody else's. A user must never be able to set the focus of
+      // another user's session (it would mirror that user's events into
+      // their own connection), and must not learn from the refusal that the
+      // session exists either: a 403 here against a 404 there told anyone
+      // who could guess or was shown a session id that its owner is online.
+      //
+      // For the caller whose own session has gone, 404 is the signal to open
+      // a new stream and POST focus again on success. (Browser EventSource
       // auto-reconnects, so this should be rare in practice.)
       res.status(404).json({ error: 'Session not found' });
-      return;
-    }
-    if (holder.userId !== userId) {
-      // Hard 403 — a user must never be able to set focus on another
-      // user's session, which would let them mirror that user's events
-      // into their own connection. Belt-and-braces; cookie auth already
-      // gates which userId reaches this handler.
-      res.status(403).json({ error: 'Session belongs to another user' });
       return;
     }
     const { workspaceId, alsoWatch } = (req.body ?? {}) as {

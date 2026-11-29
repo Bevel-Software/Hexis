@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { dropScratchDatabases, openMigratedScratchDb, PG_ADMIN_URL, PG_TEST_TIMEOUT } from '../../__tests__/pg-scratch.js';
 import { keyedLockContract, sharedStateContract } from '../../__tests__/state-contract-suites.js';
 import type { AskTopic, SignalTopic } from '../../contracts/state/index.js';
-import type { Database } from '../../modules/database/connection.js';
+import type { Database } from '../../modules/database/index.js';
 import { MemoryKeyedLock, MemorySignal, WorkerCaches } from '../../state-memory/index.js';
 import { PgKeyedLock, PgSharedState, PgSignal, PgStateSession } from '../index.js';
 
@@ -94,6 +94,37 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
      * writes too. Here the lock is held by hand, as an update in the middle
      * of its work holds it.
      */
+    /**
+     * A write begins its transaction and then waits for the key's lock. The
+     * record it is about may run out during that wait. Judged by the moment
+     * the transaction began, it would still be taken as there.
+     */
+    it('a record that ran out while a write waited for the key is gone to that write', async () => {
+      const store = new PgSharedState(db.$client).store<{ n: number }>({ name: 'test-expiry-under-lock' });
+      // One key per write, so that neither depends on which is let in first.
+      await store.set('taken', { n: 1 }, { ttlMs: 150 });
+      await store.set('replaced', { n: 1 }, { ttlMs: 150 });
+      const holder = await db.$client.connect();
+      try {
+        await holder.query('begin');
+        for (const key of ['taken', 'replaced']) {
+          await holder.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`shared_state:test-expiry-under-lock:${key}`]);
+        }
+        // Asked while the records are live; answered after they have run out.
+        const taken = store.take('taken');
+        const kept = store.setIfAbsent('replaced', { n: 2 });
+        await sleep(400);
+        await holder.query('commit');
+        expect(await taken).toBeUndefined();
+        // Absent, so the newcomer takes its place.
+        expect(await kept).toBe(true);
+        expect(await store.get('replaced')).toEqual({ n: 2 });
+      } finally {
+        await holder.query('rollback').catch(() => undefined);
+        holder.release();
+      }
+    });
+
     it.each([
       ['set', (store: ReturnType<PgSharedState['store']>) => store.set('k', { n: 2 })],
       ['setIfAbsent', (store: ReturnType<PgSharedState['store']>) => store.setIfAbsent('k', { n: 2 })],
@@ -179,17 +210,21 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
      * published after it would leave this worker.
      */
     it('drops a signal that cannot be written down, and sends the ones behind it', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      const a = await startWorker('a');
-      const b = await startWorker('b');
-      const heard: string[] = [];
-      b.signal.on(CHANGED, 'every-worker', (p) => void heard.push(p.paths[0]!));
-      // Handed to the transport as the signal hands it, past the check a suite's signal makes first.
-      a.transport.relay({ topic: CHANGED.name, payload: { paths: ['never'], n: 1n } });
-      a.signal.publish(CHANGED, { paths: ['after'] });
-      await eventually(() => heard.includes('after'));
-      expect(heard).toEqual(['after']);
-      vi.restoreAllMocks();
+      const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const a = await startWorker('a');
+        const b = await startWorker('b');
+        const heard: string[] = [];
+        b.signal.on(CHANGED, 'every-worker', (p) => void heard.push(p.paths[0]!));
+        // Handed to the transport as the signal hands it, past the check a suite's signal makes first.
+        a.transport.relay({ topic: CHANGED.name, payload: { paths: ['never'], n: 1n } });
+        a.signal.publish(CHANGED, { paths: ['after'] });
+        await eventually(() => heard.includes('after'));
+        expect(heard).toEqual(['after']);
+      } finally {
+        // Whatever happened above: the next test's errors are its own to show.
+        quiet.mockRestore();
+      }
     });
 
     /**

@@ -51,6 +51,8 @@ describe('lint: the layers of the backend', () => {
     ['a longer climb that comes back through src/', '../../../src/state-postgres/pg-signal.js'],
     ["the package's own name", '@bevel-software/platform-core-backend/supervisor'],
     ['the supervisor', '../../supervisor/index.js'],
+    ['the tenancy wiring', '../../tenancy/static-tenant-source.js'],
+    ['the in-process implementation', '../../state-memory/index.js'],
   ])('a domain module may not import an implementation or the wiring: %s', async (_how, spec) => {
     const messages = await lintAs(`${BE}/modules/mcp/__lint_fixture__.ts`, importing(spec), IMPORTS);
     expect(layerHits(messages), spec).toHaveLength(1);
@@ -80,6 +82,13 @@ describe('lint: the layers of the backend', () => {
     ['state-memory/', `${BE}/state-memory/__lint_fixture__.ts`, '../modules/workspace/index.js'],
     ['state-postgres/', `${BE}/state-postgres/__lint_fixture__.ts`, '../state-memory/index.js'],
     ['state-postgres/', `${BE}/state-postgres/__lint_fixture__.ts`, '../core/worker-state.js'],
+    // The tenancy wiring is part of the server-worker, as `core/` is: below it, nothing imports it.
+    ['contracts/', `${BE}/contracts/__lint_fixture__.ts`, '../tenancy/static-tenant-source.js'],
+    ['shared/', `${BE}/shared/__lint_fixture__.ts`, '../tenancy/static-tenant-source.js'],
+    ['state-memory/', `${BE}/state-memory/__lint_fixture__.ts`, '../tenancy/static-tenant-source.js'],
+    ['state-postgres/', `${BE}/state-postgres/__lint_fixture__.ts`, '../tenancy/static-tenant-source.js'],
+    ['contracts/', `${BE}/contracts/__lint_fixture__.ts`, '../supervisor/index.js'],
+    ['shared/', `${BE}/shared/__lint_fixture__.ts`, '../supervisor/index.js'],
   ])('%s may not import %s → %s', async (_layer, at, spec) => {
     expect(layerHits(await lintAs(at, importing(spec), IMPORTS)), `${at} → ${spec}`).toHaveLength(1);
   });

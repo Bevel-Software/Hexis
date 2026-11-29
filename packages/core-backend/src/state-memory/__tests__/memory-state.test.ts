@@ -148,9 +148,32 @@ describe('signal in memory', () => {
     const a = hub.join();
     hub.join();
     a.answer(WHO, () => new Promise<undefined>(() => undefined));
-    const startedAt = Date.now();
+    const startedAt = performance.now();
     expect(await a.ask(WHO, { id: 'anyone' }, { timeoutMs: 60 })).toBeUndefined();
-    expect(Date.now() - startedAt).toBeLessThan(1000);
+    const took = performance.now() - startedAt;
+    // At the limit it was given: not before it, and not at some longer one
+    // (the default is two seconds). The slack is for a busy machine.
+    expect(took).toBeGreaterThanOrEqual(55);
+    expect(took).toBeLessThan(400);
+  });
+
+  it('what is left of the limit after this worker’s responders is all the other workers are given', async () => {
+    const hub = new MemorySignalHub();
+    const a = hub.join();
+    const b = hub.join();
+    // This worker's responder takes most of the limit and has no answer.
+    a.answer(WHO, async () => {
+      await sleep(80);
+      return undefined;
+    });
+    // The other worker's would answer, but only after more than is left.
+    b.answer(WHO, async () => {
+      await sleep(200);
+      return { owner: 'b' };
+    });
+    const startedAt = performance.now();
+    expect(await a.ask(WHO, { id: 'anyone' }, { timeoutMs: 150 })).toBeUndefined();
+    expect(performance.now() - startedAt).toBeLessThan(260);
   });
 
   it('unsubscribing stops delivery', () => {

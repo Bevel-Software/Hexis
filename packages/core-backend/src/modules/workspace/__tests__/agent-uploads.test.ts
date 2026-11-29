@@ -32,7 +32,7 @@ import { createAgentUploadRoutes, isAgentUploadRawBodyPath } from '../agent-uplo
 import { MAX_UPLOAD_BYTES } from '../upload-limits.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { sharedFileRules } from '../../agent-instructions/index.js';
-import { AlwaysHeldLease, JobRunner, MemorySharedState } from '../../../state-memory/index.js';
+import { AlwaysHeldLease, JobRunner, MemoryKeyedLock, MemorySharedState } from '../../../state-memory/index.js';
 
 /**
  * The upload route an agent lands files by, end to end: a token, bytes sent to
@@ -234,6 +234,7 @@ async function start(options: StartOptions = {}): Promise<string> {
     options.store ??
     new AgentUploadStore({
       shared: new MemorySharedState(),
+      locks: new MemoryKeyedLock(),
       root: uploadsDir,
       publicBaseUrl: PUBLIC_BASE,
       tokenPrefix: 'bevel-up_',
@@ -1790,13 +1791,34 @@ describe('the sweep', () => {
 
 describe('with several server-workers', () => {
   /** Two workers' stores: their own objects, over the records and the staging folder they share. */
-  async function twoWorkers(options: { ttlMs?: number } = {}): Promise<{ a: AgentUploadStore; b: AgentUploadStore }> {
+  async function twoWorkers(
+    options: { ttlMs?: number; maxOpenPerUser?: number } = {},
+  ): Promise<{ a: AgentUploadStore; b: AgentUploadStore }> {
     uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-two-'));
     const shared = new MemorySharedState();
+    const locks = new MemoryKeyedLock();
     const make = (): AgentUploadStore =>
-      new AgentUploadStore({ shared, root: uploadsDir, publicBaseUrl: PUBLIC_BASE, tokenPrefix: 'bevel-up_', ...options });
+      new AgentUploadStore({ shared, locks, root: uploadsDir, publicBaseUrl: PUBLIC_BASE, tokenPrefix: 'bevel-up_', ...options });
     return { a: make(), b: make() };
   }
+
+  /**
+   * The limit is one limit for the user. Counting and minting are two steps
+   * over records both workers read; asked of both at the same moment, each
+   * would count before the other had minted and both would let the user past.
+   */
+  it('one user asking both workers at once is held to the limit', async () => {
+    const { a, b } = await twoWorkers({ maxOpenPerUser: 3 });
+    const asked = await Promise.allSettled(
+      Array.from({ length: 12 }, (_, i) => (i % 2 === 0 ? a : b).issue({ id: 'user-1' })),
+    );
+    expect(asked.filter((r) => r.status === 'fulfilled')).toHaveLength(3);
+    const refused = asked.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(refused).toHaveLength(9);
+    expect(refused.every((r) => (r.reason as { status?: number }).status === 429)).toBe(true);
+    // Another user is not counted with them.
+    await expect(a.issue({ id: 'user-2' })).resolves.toMatchObject({ token: expect.any(String) });
+  });
   async function* bytes(text: string): AsyncIterable<Buffer> {
     yield Buffer.from(text);
   }

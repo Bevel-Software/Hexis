@@ -14,6 +14,8 @@ import {
   type TenantConfig,
 } from '../../index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, scratchDatabaseUrl } from '../../__tests__/pg-scratch.js';
+import { eq } from 'drizzle-orm';
+import { changeRequests } from '../../modules/database/index.js';
 import { LOCKS } from '../../contracts/locks.js';
 import { InProcessKeyedLock } from '../../shared/in-process-keyed-lock.js';
 
@@ -218,20 +220,50 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
     await waitFor(() => b.repositorySource.mode() === inEffect, 5000, 'the other worker kept the way it started with');
   });
 
-  it('a change request changed through one is dropped from the lists the other has cached', async () => {
-    const there = b.pullRequestService as unknown as { dropDetailCache: (n: number) => void; dropListCache: () => void };
-    const one = vi.spyOn(there, 'dropDetailCache');
-    const all = vi.spyOn(there, 'dropListCache');
-    try {
-      a.pullRequestService.invalidateDetailCache(7);
-      await waitFor(() => one.mock.calls.length > 0, 5000, 'the other worker kept the request cached');
-      expect(one).toHaveBeenCalledWith(7);
-      a.pullRequestService.invalidateListCache();
-      await waitFor(() => all.mock.calls.length > 0, 5000, 'the other worker kept its lists cached');
-    } finally {
-      one.mockRestore();
-      all.mockRestore();
-    }
+  /**
+   * The list of open change requests is kept for half a minute by the worker
+   * that read it. What changes it on one worker (a request opened, one
+   * closed) is said to the others, which read it again: asked of the other
+   * worker, the list is the list as it is now, not as it was when that
+   * worker last happened to read it.
+   */
+  it('the open change requests one worker lists follow what was changed through the other', async () => {
+    const titles = async (core: CoreServices): Promise<string[]> =>
+      (await core.pullRequestService.listOpenPrs()).map((request) => request.title);
+    const until = async (want: string[], why: string): Promise<void> => {
+      const startedAt = Date.now();
+      for (;;) {
+        const now = await titles(b);
+        if (JSON.stringify(now) === JSON.stringify(want)) return;
+        if (Date.now() - startedAt > 5000) throw new Error(`${why}: lists ${JSON.stringify(now)}`);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    };
+
+    // b reads the list, and keeps what it read.
+    expect(await titles(b)).toEqual([]);
+    const [row] = await a.db
+      .insert(changeRequests)
+      .values({
+        sourceBranch: 'alice/draft',
+        targetBranch: 'main',
+        title: 'Opened through the other worker',
+        authorEmail: 'alice@example.com',
+        authorEmailBidx: 'alice@example.com',
+        authorName: 'Alice',
+      })
+      .returning({ id: changeRequests.id, number: changeRequests.number });
+    // Nothing has told it: b still answers from what it kept.
+    expect(await titles(b)).toEqual([]);
+
+    a.pullRequestService.invalidateListCache();
+    await until(['Opened through the other worker'], 'the other worker kept the list it had');
+
+    // And one request changing: closed, and said by its number.
+    await a.db.update(changeRequests).set({ state: 'closed' }).where(eq(changeRequests.id, row!.id));
+    expect(await titles(b)).toEqual(['Opened through the other worker']);
+    a.pullRequestService.invalidateDetailCache(row!.number!);
+    await until([], 'the other worker kept the closed request listed');
   });
 
   it('an upload address issued by one is accepted by the other, once', async () => {

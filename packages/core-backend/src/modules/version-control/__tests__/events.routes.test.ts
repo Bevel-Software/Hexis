@@ -1,0 +1,242 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createEventsRoutes, VersionControlEventBus, type IEventDelivery } from '../index.js';
+import { MemorySignalHub } from '../../../state-memory/index.js';
+
+/**
+ * THE BROWSER'S EVENT STREAM, WITH SEVERAL SERVER-WORKERS.
+ *
+ * A browser holds one long-lived stream (`GET /events`) and sends its focus
+ * (which workspace it is looking at) as separate requests. With one process
+ * both met the same table of sessions. With several, the stream is held by
+ * the worker that accepted it and every other request may land on any other:
+ * the worker that is asked must reach the worker that holds.
+ *
+ * Two workers here are two routers, each with its own event bus, on one hub.
+ * Everything is asked over HTTP and read off the stream, as a browser does.
+ */
+
+const pass: IEventDelivery = { judge: async (event) => event };
+
+interface Frame {
+  id: string;
+  data: { kind: string; [key: string]: unknown };
+}
+
+const servers: http.Server[] = [];
+const streams: Array<{ close(): void }> = [];
+
+afterEach(async () => {
+  for (const stream of streams.splice(0)) stream.close();
+  await Promise.all(
+    servers.splice(0).map(
+      (server) =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        }),
+    ),
+  );
+});
+
+function deployment() {
+  const hub = new MemorySignalHub();
+  const worker = (name: string) => {
+    const signal = hub.join(name);
+    const bus = new VersionControlEventBus(signal);
+    const app = express();
+    // Who is asking, as the session cookie would say it.
+    const auth: express.RequestHandler = (req, _res, next) => {
+      req.userId = String(req.headers['x-user'] ?? '');
+      req.userEmail = `${req.userId}@example.com`;
+      next();
+    };
+    app.use('/api', createEventsRoutes(bus, auth, pass, signal));
+    const server = app.listen(0);
+    servers.push(server);
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    return { bus, base };
+  };
+  return { a: worker('a'), b: worker('b'), hub };
+}
+
+/** Open the stream as a browser's EventSource does, and collect what arrives. */
+function openStream(base: string, session: string, user: string, lastEventId?: string) {
+  const frames: Frame[] = [];
+  let ended = false;
+  let buffered = '';
+  const opened = new Promise<void>((resolve, reject) => {
+    const req = http.get(
+      `${base}/api/events?session=${encodeURIComponent(session)}`,
+      { headers: { 'x-user': user, ...(lastEventId ? { 'last-event-id': lastEventId } : {}) } },
+      (res) => {
+        resolve();
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => {
+          buffered += chunk;
+          for (;;) {
+            const end = buffered.indexOf('\n\n');
+            if (end === -1) break;
+            const frame = buffered.slice(0, end);
+            buffered = buffered.slice(end + 2);
+            const id = /^id: (.*)$/m.exec(frame)?.[1];
+            const data = /^data: (.*)$/m.exec(frame)?.[1];
+            if (id !== undefined && data !== undefined) frames.push({ id, data: JSON.parse(data) as Frame['data'] });
+          }
+        });
+        res.on('end', () => (ended = true));
+        res.on('close', () => (ended = true));
+        res.on('error', () => (ended = true));
+      },
+    );
+    req.on('error', (err) => {
+      ended = true;
+      reject(err);
+    });
+    streams.push({ close: () => req.destroy() });
+  });
+  return { frames, opened, ended: () => ended, kinds: () => frames.map((f) => f.data.kind) };
+}
+
+const focus = (base: string, session: string, user: string, workspaceId: string) =>
+  fetch(`${base}/api/events/${encodeURIComponent(session)}/focus`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-user': user },
+    body: JSON.stringify({ workspaceId }),
+  });
+
+async function until(what: () => boolean, why: string, ms = 3000): Promise<void> {
+  const startedAt = Date.now();
+  while (!what()) {
+    if (Date.now() - startedAt > ms) throw new Error(why);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+const aMoment = () => new Promise<void>((resolve) => setTimeout(resolve, 80));
+
+describe('the event stream, with several server-workers', () => {
+  it('a focus sent to one worker reaches the stream another worker holds', async () => {
+    const { a, b } = deployment();
+    const stream = openStream(a.base, 's1', 'alice');
+    await stream.opened;
+    await until(() => a.bus.size() === 1, 'the stream was never registered');
+
+    // Not looking at this workspace yet: its events are not this stream's.
+    a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
+    await aMoment();
+    expect(stream.kinds()).toEqual([]);
+
+    // The focus request lands on the OTHER worker.
+    const answered = await focus(b.base, 's1', 'alice', 'w1');
+    expect(answered.status).toBe(200);
+    expect(await answered.json()).toMatchObject({ status: 'ok', focusedWorkspaceId: 'w1' });
+
+    await until(() => {
+      a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
+      return stream.frames.length > 0;
+    }, 'the worker holding the stream never learned the focus');
+    expect(stream.frames[0]!.data).toMatchObject({ kind: 'fs-tree-changed', workspaceId: 'w1' });
+  });
+
+  it('an event raised on one worker is written to the stream another worker holds', async () => {
+    const { a, b } = deployment();
+    const stream = openStream(a.base, 's1', 'alice');
+    await stream.opened;
+    await until(() => a.bus.size() === 1, 'the stream was never registered');
+    expect((await focus(a.base, 's1', 'alice', 'w1')).status).toBe(200);
+
+    b.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
+    await until(() => stream.frames.length > 0, 'an event raised on the other worker never reached the stream');
+    expect(stream.frames[0]!.data).toMatchObject({ kind: 'fs-tree-changed', workspaceId: 'w1' });
+    // Numbered by the worker that WROTE it: the id a browser sends back is this worker's.
+    expect(stream.frames[0]!.id.startsWith(`${a.bus.mark}:`)).toBe(true);
+  });
+
+  /**
+   * Setting the focus of somebody else's session would mirror their events
+   * into one's own connection, so it is refused. And refused in the same
+   * words as for a session that does not exist: a different answer would
+   * tell whoever holds a session id that its owner is connected.
+   */
+  it('refuses a session that is another user’s exactly as it refuses one that does not exist, on either worker', async () => {
+    const { a, b } = deployment();
+    const stream = openStream(a.base, 's1', 'alice');
+    await stream.opened;
+    await until(() => a.bus.size() === 1, 'the stream was never registered');
+
+    const answers = [];
+    for (const base of [a.base, b.base]) {
+      const foreign = await focus(base, 's1', 'mallory', 'w1');
+      const absent = await focus(base, 'no-such-session', 'mallory', 'w1');
+      answers.push({ status: foreign.status, body: await foreign.json() }, { status: absent.status, body: await absent.json() });
+    }
+    expect(answers).toEqual(Array(4).fill({ status: 404, body: { error: 'Session not found' } }));
+
+    // And nothing was set: the stream is still looking at nothing.
+    a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
+    await aMoment();
+    expect(stream.kinds()).toEqual([]);
+    // Its owner is still answered.
+    expect((await focus(b.base, 's1', 'alice', 'w1')).status).toBe(200);
+  });
+
+  /**
+   * A browser that reconnects (a refresh, a network blip) may reach another
+   * worker with the session id it had. Two streams for one session would
+   * write every event twice; the old one is ended by the worker that holds it.
+   */
+  it('a stream reopened on another worker ends the one the first worker held', async () => {
+    const { a, b } = deployment();
+    const first = openStream(a.base, 's1', 'alice');
+    await first.opened;
+    await until(() => a.bus.size() === 1, 'the first stream was never registered');
+
+    const second = openStream(b.base, 's1', 'alice');
+    await second.opened;
+    await until(() => first.ended(), 'the first stream was left open beside the second');
+    await until(() => a.bus.size() === 0 && b.bus.size() === 1, 'the old subscription was left behind');
+
+    // The new stream is the session now: a focus sent to the worker that
+    // held the old one reaches it, and events arrive once.
+    expect((await focus(a.base, 's1', 'alice', 'w1')).status).toBe(200);
+    await until(() => {
+      a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
+      return second.frames.length > 0;
+    }, 'the reopened stream never received an event');
+    expect(first.kinds()).toEqual([]);
+  });
+
+  /**
+   * `Last-Event-ID` is a number in ONE worker's count. Brought to another
+   * worker it means nothing there, and replaying "everything after it" would
+   * skip or repeat events. That worker says so, and the browser refetches.
+   */
+  it('a reconnect that lands on another worker is told to refetch, and one that lands on the same worker is replayed', async () => {
+    const { a, b } = deployment();
+    const first = openStream(a.base, 's1', 'alice');
+    await first.opened;
+    await until(() => a.bus.size() === 1, 'the stream was never registered');
+    expect((await focus(a.base, 's1', 'alice', 'w1')).status).toBe(200);
+    a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
+    await until(() => first.frames.length === 1, 'the first event never arrived');
+    const lastSeen = first.frames[0]!.id;
+
+    // Missed while away, on the worker that numbered what it saw.
+    a.bus.emit({ kind: 'git-sync-recovered', workspaceId: 'w1', branch: 'draft' });
+
+    // The other worker: the id is not its own.
+    const elsewhere = openStream(b.base, 's2', 'alice', lastSeen);
+    await elsewhere.opened;
+    await until(() => elsewhere.frames.length > 0, 'a reconnect on another worker was told nothing');
+    expect(elsewhere.frames[0]!.data).toMatchObject({ kind: 'resync' });
+    expect(String(elsewhere.frames[0]!.data.reason)).toContain('another server process');
+
+    // The same worker: the id is its own, and what came after it is replayed.
+    const back = openStream(a.base, 's3', 'alice', lastSeen);
+    await back.opened;
+    await aMoment();
+    expect(back.kinds()).not.toContain('resync');
+  });
+});

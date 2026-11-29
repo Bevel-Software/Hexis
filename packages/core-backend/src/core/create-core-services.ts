@@ -1796,6 +1796,12 @@ async function buildCoreServices(
   // its own before the signal returns, the others on hearing it.
   secretsVaultService.onMutation((changedUserId) => state.signal.publish(SECRETS_CHANGED, { userId: changedUserId }));
   state.signal.on(SECRETS_CHANGED, 'every-worker', ({ userId }) => mcpService.onSecretsChanged(userId));
+  // A change of somebody's secrets may have been announced while this worker
+  // could not hear: it cannot know whose. Everything it holds that was made
+  // from a secret (pooled downstream connections, built tool surfaces) is let
+  // go, for every user, and made again from the vault as it is now. Kept, a
+  // rotated or removed credential would go on being used here.
+  state.signal.onGap(() => mcpService.onSecretsChanged(null));
   // The proxy is the one place a connected server's tools are loaded, so it is
   // the one place their schemas are checked — and the tool catalog is where the
   // people who manage a server read what it found. Setter injection, like the

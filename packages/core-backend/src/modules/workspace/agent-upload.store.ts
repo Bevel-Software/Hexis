@@ -157,10 +157,11 @@ export interface AgentUploadStoreOptions {
   shared: ISharedState;
   /**
    * The deployment's lock, under which one user's open tokens are counted and
-   * the next one minted. Absent (a suite of one store), the count is ordered
-   * within this object alone.
+   * the next one minted. Required, like `shared` and for the same reason: a
+   * store that ordered the count within itself would let one user past the
+   * limit once per server-worker, and say nothing.
    */
-  locks?: IKeyedLock;
+  locks: IKeyedLock;
   /** Directory the bytes are written to. A sibling of `workspacesRoot`, never inside one. */
   root: string;
   /** Absolute base URL of this deployment's API, e.g. `https://core.example.com`. */
