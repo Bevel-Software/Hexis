@@ -28,9 +28,11 @@ function fakeCore(): ShellGraph & { order: string[] } {
       stopSweeping: () => void order.push('jobs.stopSweeping'),
       drain: async () => void order.push('jobs.drain'),
     },
-    tmpSweeper: {
-      stopSweeping: () => void order.push('tmp.stopSweeping'),
-      drainSweep: async () => void order.push('tmp.drain'),
+    // The server-worker's state services: the declared jobs (the sweeps
+    // among them) and the connection its locks are held through.
+    state: {
+      jobs: { stop: async () => void order.push('state.jobs.stop') },
+      stop: async () => void order.push('state.stop'),
     },
     versionControlService: {
       stopTidying: () => void order.push('versionControl.stopTidying'),
@@ -44,14 +46,14 @@ function fakeCore(): ShellGraph & { order: string[] } {
 /** The stop sequence's order for `fakeCore`, after the server (when one listens). */
 const RELEASE_ORDER = [
   'jobs.stopSweeping',
-  'tmp.stopSweeping',
   'versionControl.stopTidying',
   'jobs.drain',
-  'tmp.drain',
+  'state.jobs.stop',
   'versionControl.drainTidy',
   'matcher.close',
   'extractor.close',
   'commitWorker.stop',
+  'state.stop',
   'db.end',
 ];
 

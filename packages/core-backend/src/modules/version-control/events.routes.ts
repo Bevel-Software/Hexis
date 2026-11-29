@@ -129,8 +129,10 @@ export function createEventsRoutes(
    * The sessions whose streams THIS server-worker holds. The same map
    * services the SSE open (creates the entry) and the focus POST (mutates
    * `focusedWorkspaceIds`). Entries clear when the SSE connection closes.
+   * They are the response streams themselves, which cannot live anywhere but
+   * the worker holding the sockets; the other workers reach them through the
+   * signal below.
    */
-  // eslint-disable-next-line bevel/no-worker-local-state -- the response streams themselves: they cannot live anywhere but the worker holding the sockets; other workers reach them through the signal below
   const sessions = new Map<string, ActiveSession>();
 
   /**
@@ -282,6 +284,7 @@ export function createEventsRoutes(
       }
     }
 
+    // eslint-disable-next-line bevel/no-worker-local-state -- the keep-alive of one open connection, which this worker holds; it ends with the connection
     const heartbeat = setInterval(() => {
       if (session.closed) return;
       // SSE comments start with `:` and are ignored by the EventSource
