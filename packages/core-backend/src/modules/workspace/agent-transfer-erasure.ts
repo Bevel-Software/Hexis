@@ -19,8 +19,14 @@ export function agentTransferErasure(stores: ReadonlyArray<{ forgetUser(userId: 
   before(target: { userId: string }): Promise<void>;
   inTransaction(tx: unknown, target: { userId: string }): Promise<() => Promise<void>>;
 } {
+  // Every store is asked, whatever an earlier one answered: the second pass
+  // runs after the account is gone, where a retry of the erasure finds no
+  // account and would never reach a store this one skipped. The first failure
+  // is still the erasure's to report.
   const forget = async (userId: string): Promise<void> => {
-    for (const store of stores) await store.forgetUser(userId);
+    const outcomes = await Promise.allSettled(stores.map((store) => store.forgetUser(userId)));
+    const failed = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
+    if (failed) throw failed.reason;
   };
   return {
     before: (target) => forget(target.userId),

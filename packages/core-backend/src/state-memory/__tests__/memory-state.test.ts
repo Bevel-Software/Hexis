@@ -232,6 +232,38 @@ describe('the job runner', () => {
     expect(ran.length).toBe(stopped);
   });
 
+  it('says when the once runs have ended, without waiting for a job every worker runs', async () => {
+    const lease = new HandLease();
+    lease.held = true;
+    const runner = new JobRunner(lease);
+    let endOnce: () => void = () => undefined;
+    let onceRunning = false;
+    runner.register({
+      name: 'sweep',
+      runs: 'once',
+      run: () =>
+        new Promise<void>((resolve) => {
+          onceRunning = true;
+          endOnce = resolve;
+        }),
+    });
+    // Never ends: a job of the worker's own is not what the lease waits for.
+    runner.register({ name: 'trim', runs: 'every-worker', run: () => new Promise<void>(() => undefined) });
+    runner.start();
+    await sleep(10);
+    expect(onceRunning).toBe(true);
+
+    lease.lose();
+    let ended = false;
+    const waiting = runner.onceRunsEnded().then(() => (ended = true));
+    await sleep(20);
+    // Told to stop is not stopped: the run is still inside.
+    expect(ended).toBe(false);
+    endOnce();
+    await waiting;
+    expect(ended).toBe(true);
+  });
+
   it('tells a run in flight to stop when the lease goes, never overlaps a job with itself, and survives a failing job', async () => {
     const lease = new HandLease();
     lease.held = true;

@@ -167,6 +167,45 @@ describe('holdCommitWorkerLease', () => {
   });
 
   /**
+   * The jobs declared `once` follow this lease. Told it is going, a run in
+   * flight is asked to stop, which is not the same as having stopped: a
+   * lease released then would let the next holder start the same job while
+   * this process is still inside it.
+   */
+  it('gives the lease to another process only once what ran under it has ended', async () => {
+    const { lease, record } = fakeLease([true]);
+    const order: string[] = [];
+    const worker: LeasedWorker = { start: () => undefined, stop: async () => void order.push('worker stopped') };
+    const clock = manualSleep();
+    // One run in flight, which ends when the test says so.
+    let jobEnded: () => void = () => undefined;
+    const run = new Promise<void>((resolve) => {
+      jobEnded = () => {
+        order.push('jobs ended');
+        resolve();
+      };
+    });
+    const handle = holdCommitWorkerLease(lease, worker, {
+      sleep: clock.sleep,
+      log: () => undefined,
+      followersEnded: () => run,
+    });
+    handle.onLost(() => void order.push('followers told'));
+    await settle();
+
+    const yielded = handle.yieldFor(60_000);
+    await settle();
+    expect(order).toEqual(['followers told', 'worker stopped']);
+    expect(record.released).toBe(0);
+
+    jobEnded();
+    await yielded;
+    expect(order).toEqual(['followers told', 'worker stopped', 'jobs ended']);
+    expect(record.released).toBe(1);
+    await handle.stop();
+  });
+
+  /**
    * A process that never held the lease never ran the worker, and can still
    * be in the middle of a hold on it: a repository move, using the database.
    * Shutdown ends the pool after this stop, so this stop is what waits.

@@ -48,6 +48,15 @@ export interface LeaseLoopOptions {
   now?: () => number;
   /** How often {@link LeaseLoopHandle.take} asks while it waits. Default 200ms. */
   takeRetryMs?: number;
+  /**
+   * Resolves once nothing the followers ran under the lease is still running
+   * (the jobs declared `once`). The followers are TOLD the lease is going
+   * (`onLost`), which stops them starting anything and tells a run in flight
+   * to stop; this is what waits for that run to end. Awaited before every
+   * release this process makes on purpose, so the next holder never starts a
+   * job this one is still inside. Never rejects.
+   */
+  followersEnded?: () => Promise<void>;
 }
 
 /**
@@ -128,6 +137,9 @@ export function holdCommitWorkerLease(
 
   const now = opts.now ?? Date.now;
   const takeRetryMs = opts.takeRetryMs ?? 200;
+  const followersEnded = async (): Promise<void> => {
+    await opts.followersEnded?.().catch((err: unknown) => log(`waiting for the leased jobs to end failed: ${String(err)}`));
+  };
 
   let running = true;
   let workerRunning = false;
@@ -212,9 +224,10 @@ export function holdCommitWorkerLease(
       yielding ??= (async () => {
         log('giving the commit-worker lease to another process that asked for it');
         // The followers first, as on a stop: what they run under the lease
-        // is told to stop before another process is given it.
+        // is told to stop, and has ended, before another process is given it.
         announce(false);
         await stopWorker();
+        await followersEnded();
         await lease.release();
       })().finally(() => {
         yielding = null;
@@ -262,6 +275,7 @@ export function holdCommitWorkerLease(
         const idle = !workerRunning && !stopping;
         await stopWorker();
         if (idle) await worker.stop().catch((err: unknown) => log(`commit worker stop failed: ${String(err)}`));
+        await followersEnded();
         await lease.release();
       })();
       return stopped;

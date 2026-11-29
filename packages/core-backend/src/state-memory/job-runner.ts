@@ -81,6 +81,20 @@ export class JobRunner implements IJobRunner {
     await Promise.allSettled(inFlight);
   }
 
+  /**
+   * Resolves once no run of a `once` job is in flight on this worker. For
+   * the holder of the lease, which gives it up only after this: the runs
+   * were told to stop when the lease was announced as going, and the next
+   * holder must not start a job this worker is still inside. Never rejects.
+   */
+  async onceRunsEnded(): Promise<void> {
+    const inFlight: Array<Promise<void>> = [];
+    for (const running of this.jobs.values()) {
+      if (running.job.runs === 'once' && running.inFlight) inFlight.push(running.inFlight);
+    }
+    await Promise.allSettled(inFlight);
+  }
+
   private mayRun(job: JobDeclaration): boolean {
     return job.runs === 'every-worker' || this.lease.held;
   }

@@ -1890,6 +1890,38 @@ describe('with several server-workers', () => {
     await expect(a.assertOpen(late.token)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
   });
 
+  it('an erasure asks every store, and reports the first that failed', async () => {
+    const asked: string[] = [];
+    const slice = agentTransferErasure([
+      {
+        forgetUser: async () => {
+          asked.push('uploads');
+          throw new Error('uploads unreachable');
+        },
+      },
+      {
+        forgetUser: async () => {
+          asked.push('downloads');
+        },
+      },
+    ]);
+    await expect(slice.before({ userId: 'u' })).rejects.toThrow('uploads unreachable');
+    expect(asked).toEqual(['uploads', 'downloads']);
+  });
+
+  it('bytes still arriving when their account is erased are refused and removed', async () => {
+    const { a, b } = await twoWorkers();
+    const { token } = await a.issue({ id: 'erased' });
+    const slow = (async function* (): AsyncIterable<Buffer> {
+      yield Buffer.from('first half');
+      // The erasure lands on another worker while the upload is still arriving.
+      await b.forgetUser('erased');
+      yield Buffer.from('second half');
+    })();
+    await expect(a.receive(token, 'payslip.pdf', slow)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+    expect(await readdir(uploadsDir)).toEqual([]);
+  });
+
   it('of two applies arriving on two workers at once, one holds the token', async () => {
     const { a, b } = await twoWorkers();
     const { token } = await a.issue({ id: 'u' });

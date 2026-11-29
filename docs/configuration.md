@@ -152,8 +152,11 @@ second) with one call in ten thousand failing, where one worker reached its
 limit near 200 agents; six and eight workers on the same machine did worse.
 
 After a start, each worker builds its own caches. For the first minute or two
-under heavy use, calls are slower than they will be; the more workers, the
-longer this takes.
+under heavy use, calls are slower than they will be and some can time out; the
+more workers, the longer this takes. Expect it after every start and after a
+rolling restart. In our tests, eight workers started cold under 750 simulated
+agents failed a third of their calls in the first two minutes; the same
+workers, once warm, did not.
 
 What to know:
 

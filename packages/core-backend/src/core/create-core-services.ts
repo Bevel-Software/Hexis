@@ -2064,7 +2064,11 @@ async function buildCoreServices(
   // drain until that one exits; then it takes the lease and starts. Two
   // processes draining one shared clone volume is the failure this prevents
   // — see `core/lifecycle.ts`.
-  const commitWorker = holdCommitWorkerLease(new AdvisoryLease(db, AdvisoryLock.CommitWorker, { tenantKey }), leased);
+  const commitWorker = holdCommitWorkerLease(new AdvisoryLease(db, AdvisoryLock.CommitWorker, { tenantKey }), leased, {
+    // The lease is given up only once the `once` jobs this worker was
+    // running under it have ended: the next holder starts them at once.
+    followersEnded: () => state.jobs.onceRunsEnded(),
+  });
   // The same lease decides which server-worker runs the jobs declared `once`.
   state.lease.attach(commitWorker);
 

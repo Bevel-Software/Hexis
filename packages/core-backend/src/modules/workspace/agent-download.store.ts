@@ -375,11 +375,26 @@ export class AgentDownloadStore implements IAgentDownloadStore {
       for (const { key, record } of minted) await this.artifacts.set(key, record, { ttlMs: this.recordLifetimeMs });
       // The request's record last: until it says `issued`, no link answers
       // (a claim reads it), so a request is never half usable.
-      await this.requests.set(
+      //
+      // Only OVER the slot this call reserved. A slot that is gone was taken
+      // away while the bytes were being built (the account was erased, see
+      // `forgetUser`), and writing the record anyway would bring the request
+      // back after the erasure that removed it. Nothing is issued then; the
+      // links and bytes written so far go in the `catch` below.
+      let published = false;
+      await this.requests.update(
         requestId,
-        { id: requestId, userId: user.id, state: 'issued', expiresAt, pending: minted.map((m) => m.key) },
+        (current) => {
+          published = false;
+          if (!current) return current;
+          published = true;
+          return { id: requestId, userId: user.id, state: 'issued', expiresAt, pending: minted.map((m) => m.key) };
+        },
         { ttlMs: this.recordLifetimeMs },
       );
+      if (!published) {
+        throw new DownloadTokenError('This download request was withdrawn before its files were ready. Ask again.', 409);
+      }
       return {
         downloadUrls: minted.map((m) => this.downloadUrlFor(m.token)),
         expiresAt: new Date(expiresAt).toISOString(),
@@ -463,6 +478,9 @@ export class AgentDownloadStore implements IAgentDownloadStore {
    * Delete everything `userId` has here: every request, its links and its
    * bytes. For account erasure: a request names the account, and each link
    * the file it serves. Idempotent.
+   *
+   * A request of theirs still being built loses its slot here, and `write`
+   * issues nothing over a slot that is gone: it does not come back.
    */
   async forgetUser(userId: string): Promise<void> {
     for (const [, request] of await this.requests.entries()) {

@@ -818,6 +818,30 @@ describe('limits', () => {
     expect(await a.claim(tokenOf(kept.downloadUrls[0]!))).toMatchObject({ filename: 'payslip.txt' });
   });
 
+  it('a request still being built when its account is erased issues nothing and leaves nothing', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agent-dl-erase-building-'));
+    dirs.push(root);
+    const shared = new MemorySharedState();
+    const locks = new MemoryKeyedLock();
+    const make = (): AgentDownloadStore => new AgentDownloadStore({ shared, locks, root, publicBaseUrl: PUBLIC_BASE });
+    const a = make();
+    const b = make();
+    const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'payslip.txt' };
+
+    await expect(
+      a.withRequestSlot(ANA, async (issue) => {
+        // The erasure lands on another worker while this one is still building.
+        await b.forgetUser(ANA.id);
+        return issue([artifact]);
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    expect(await readdir(root)).toEqual([]);
+    expect(await b.openRequestsOf(ANA.id)).toBe(0);
+    expect(await shared.store({ name: 'agent-download-artifacts' }).entries()).toEqual([]);
+    expect(await shared.store({ name: 'agent-download-requests' }).entries()).toEqual([]);
+  });
+
   it('counts a user\'s open requests across server-workers, calls still building included', async () => {
     const root = await mkdtemp(join(tmpdir(), 'agent-dl-cap-'));
     dirs.push(root);
