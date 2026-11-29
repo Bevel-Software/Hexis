@@ -306,7 +306,8 @@ export function createVersionControlRoutes(
       // "ambiguous argument 'HEAD'" against a half-initialised .git directory.
       // The call is idempotent and ~free in the warm case (Map lookup), so it
       // costs nothing once the workspace is already on disk.
-      await workspaceService.getOrCreateForBranch(branchForWorkspaceId(req.params.id));
+      // A draft read from the repository is opened to be read, with no checkout made (`openForReading`).
+      await workspaceService.openForReading(branchForWorkspaceId(req.params.id));
       res.json(await versionControl.branchStatus(req.params.id));
     } catch (err) {
       const { status, body } = toHttpError(err);

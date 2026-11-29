@@ -22,7 +22,7 @@ import type {
 } from '@bevel-software/platform-shared';
 import { isFolderPlaceholder, isOwnBranch } from '@bevel-software/platform-shared';
 import { mergeCommitMessageNames } from './merge-commit.js';
-import type { WorkspaceService } from '../../workspace/index.js';
+import type { FetchOptions, WorkspaceService } from '../../workspace/index.js';
 import type { VersionControlHooks, CommitValidationContext } from '../version-control-hooks.js';
 import { SourceHeadMovedError } from '../source-head-moved-error.js';
 import { frontmatterHead, frontmatterHeadOfBytes, type IAccessControl } from '../../access/index.js';
@@ -594,7 +594,10 @@ export class GitService implements IGitService {
     workspaceId: string,
     opts: { freshFetch?: boolean; strictFetch?: boolean } = {},
   ): Promise<BranchInfo[]> {
-    const cwd = await this.repoDir(workspaceId);
+    // A branch read from the repository: the listing is the repository's
+    // refs, as a worktree's are, and its own branch is named by the workspace.
+    const store = await this.storePlaceOf(workspaceId);
+    const cwd = store ? store.gitDir : await this.repoDir(workspaceId);
     // Run the fetch BEFORE entering the mutex so a slow origin can't block
     // local-only git ops (checkout/status) on this workspace. The fetch has
     // its own per-workspace lock + TTL, so concurrent listBranches callers
@@ -602,7 +605,13 @@ export class GitService implements IGitService {
     // bypasses the TTL — used for user-initiated refreshes (opening the branch
     // selector) so a draft another workspace just deleted is pruned right away
     // instead of lingering up to one TTL window.
-    const fresh = await this.fetchOriginIfStale(cwd, workspaceId, opts.freshFetch);
+    const fresh = store
+      ? await store.fetch({
+          maxAgeMs: GitService.IMPLICIT_FETCH_TTL_MS,
+          failureBackoffMs: GitService.IMPLICIT_FETCH_TTL_MS,
+          force: opts.freshFetch,
+        })
+      : await this.fetchOriginIfStale(cwd, workspaceId, opts.freshFetch);
     // `strictFetch` is for callers that USE the list to prove absence — the
     // deleted-branch sweep closes change requests on it. The degrade-to-stale
     // behaviour below is right for a UI listing (stale branches beat a 500),
@@ -633,12 +642,14 @@ export class GitService implements IGitService {
         'refs/heads',
         'refs/remotes/origin',
       ]);
-      const ownBranch = (
-        await this.git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']).then(
-          (r) => r.stdout,
-          () => '',
-        )
-      ).trim();
+      const ownBranch = store
+        ? store.branch
+        : (
+            await this.git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']).then(
+              (r) => r.stdout,
+              () => '',
+            )
+          ).trim();
 
       type Row = { shortName: string; hasLocal: boolean; hasRemote: boolean };
       const buckets = new Map<string, Row>();
@@ -680,6 +691,10 @@ export class GitService implements IGitService {
         }
       }
 
+      // A branch read from the repository has no local head yet; its checkout
+      // would have one, and the listing puts local heads first.
+      const own = store ? buckets.get(store.branch) : undefined;
+      if (own) own.hasLocal = true;
       const rows = Array.from(buckets.values()).sort((a, b) => {
         if (a.hasLocal !== b.hasLocal) return a.hasLocal ? -1 : 1;
         return a.shortName.localeCompare(b.shortName);
@@ -4465,7 +4480,36 @@ export class GitService implements IGitService {
 
   // ── internals ──────────────────────────────────────────────────────────
 
+  private readsFromStore = false;
+
+  /**
+   * From here on, the status and the branch list of a branch read from the
+   * repository with no checkout (`WorkspaceService.readPlaceOf`, which must
+   * be on too) are answered with no checkout made. Off, both make it, as
+   * before.
+   */
+  readCheckoutlessFromStore(): void {
+    this.readsFromStore = true;
+  }
+
+  /**
+   * For a branch read from the repository with no checkout: its name, where
+   * git runs for it (the repository, whose `HEAD` is never read for it) and
+   * the repository's fetch. Null when its checkout is read.
+   */
+  private async storePlaceOf(
+    workspaceId: string,
+  ): Promise<{ branch: string; gitDir: string; fetch: (opts: FetchOptions) => Promise<boolean> } | null> {
+    if (!this.readsFromStore) return null;
+    const place = await this.workspaceService.readPlaceOf(workspaceId);
+    return place.store ? { branch: branchForWorkspaceId(workspaceId), gitDir: place.gitDir, fetch: place.store.fetch } : null;
+  }
+
   private async statusInternal(workspaceId: string): Promise<WorkingTreeStatus> {
+    // A branch read from the repository is read at its remote-tracking tip: a
+    // checkout made now would stand there, clean, with origin no further on.
+    const store = await this.storePlaceOf(workspaceId);
+    if (store) return { branch: store.branch, hasUpstream: true, unmergedFromUpstream: false };
     const cwd = await this.repoDir(workspaceId);
     const branch = await this.currentBranch(cwd);
     // Defensive sanity check. Under save=share a dirty working tree has two

@@ -1,0 +1,99 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { NodeFs } from '../../../kb-fs/node-fs.js';
+import { NodeGitRunner } from '../node-git-runner.js';
+import { newWorkspaceService } from '../../../../__tests__/workspace-service.js';
+import { realGitService, realVersionControlHooks } from '../../../../__tests__/real-version-control.js';
+import { testKbContext } from '../../../../__tests__/kb-context.js';
+import type { WorkspaceService } from '../../../workspace/index.js';
+
+/**
+ * A draft page's branch status and branch list, for a draft with no checkout:
+ * the answers its checkout gives, with no checkout made. Other drafts, one
+ * of them checked out, are in the list too. Real git.
+ */
+
+const execFileAsync = promisify(execFile);
+const KB_DIR = 'knowledge-base';
+// Sorts between the other branches, so the listing's order (its own branch first) is seen.
+const DRAFT = 'nina/draft';
+const WS = encodeURIComponent(DRAFT);
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
+  return (await execFileAsync('git', args, { cwd, env })).stdout.toString();
+}
+
+let root: string;
+let upstream: string;
+const savedEnv: Record<string, string | undefined> = {};
+
+beforeAll(() => {
+  for (const [k, v] of Object.entries({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'false' })) {
+    savedEnv[k] = process.env[k];
+    process.env[k] = v;
+  }
+});
+afterAll(() => {
+  for (const [k, v] of Object.entries(savedEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'git-store-reads-'));
+  upstream = path.join(root, 'upstream.git');
+  await git(root, ['init', '-q', '--bare', '-b', 'main', upstream]);
+  const seed = path.join(root, 'seed');
+  await fs.mkdir(seed);
+  await git(seed, ['init', '-q', '-b', 'main']);
+  await fs.writeFile(path.join(seed, 'roles.yaml'), 'roles: {}\n');
+  await git(seed, ['add', '-A']);
+  await git(seed, ['commit', '-qm', 'main']);
+  for (const branch of [DRAFT, 'bob/other', 'zed/last']) {
+    await git(seed, ['checkout', '-q', '-b', branch, 'main']);
+    await fs.writeFile(path.join(seed, `${branch.replace('/', '-')}.md`), `# ${branch}\n`);
+    await git(seed, ['add', '-A']);
+    await git(seed, ['commit', '-qm', branch]);
+  }
+  await git(seed, ['remote', 'add', 'origin', upstream]);
+  await git(seed, ['push', '-q', 'origin', 'main', DRAFT, 'bob/other', 'zed/last']);
+});
+
+afterEach(async () => {
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+function services() {
+  const ws: WorkspaceService = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, new NodeFs(), new NodeGitRunner());
+  ws.readCheckoutlessFromStore(new NodeFs());
+  const gitService = realGitService(ws, realVersionControlHooks(), testKbContext({ kbDirName: KB_DIR }));
+  gitService.readCheckoutlessFromStore();
+  return { ws, gitService };
+}
+
+const checkoutDir = () => path.join(root, 'workspaces', WS, KB_DIR);
+const exists = (p: string) => fs.access(p).then(() => true, () => false);
+
+describe('branch status and branch list of a draft with no checkout', () => {
+  it('answer as its checkout answers, and make no checkout', async () => {
+    const { ws, gitService } = services();
+    // As on a deployment: the default branch and another draft have checkouts.
+    await ws.getOrCreateForBranch('main');
+    await ws.getOrCreateForBranch('bob/other');
+
+    const fromStore = { status: await gitService.status(WS), branches: await gitService.listBranches(WS) };
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(fromStore.status).toEqual({ branch: DRAFT, hasUpstream: true, unmergedFromUpstream: false });
+    expect(fromStore.branches.map((b) => b.name)).toEqual(expect.arrayContaining(['main', DRAFT, 'bob/other', 'zed/last']));
+
+    await ws.getOrCreateForBranch(DRAFT);
+    expect(await exists(checkoutDir())).toBe(true);
+    expect(fromStore).toEqual({ status: await gitService.status(WS), branches: await gitService.listBranches(WS) });
+  }, 120_000);
+});

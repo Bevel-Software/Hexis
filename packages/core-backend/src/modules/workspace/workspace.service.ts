@@ -51,7 +51,7 @@ import { redactSecret, urlQuerySecrets } from '../../shared/redact-secret.js';
 import { setAsideClone, setAsideRepository, setAsideRootFor, setAsideStamp } from './set-aside-clone.js';
 import { workingCopyShape } from './kb-repository.js';
 import { readTmpRef, stageTmpRef, statTmpRef, sweepTmpFolder, TMP_MAX_AGE_MS, type TmpFileStat } from './workspace-tmp.js';
-import type { IKbRepository } from './kb-repository.contract.js';
+import type { FetchOptions, IKbRepository } from './kb-repository.contract.js';
 import {
   cloneCredentialConfigArgs,
   credentialHelperValue,
@@ -384,8 +384,16 @@ export interface WorkspaceReadPlace {
   readonly repoDir: string;
   /** Where git runs for it: the checkout, or the shared repository when there is none. */
   readonly gitDir: string;
-  /** For a branch with no checkout: the commit it is read at, and its files. Null when the checkout is read. */
-  readonly store: { readonly commit: string; readonly files: StoreReadFiles } | null;
+  /**
+   * For a branch with no checkout: the commit it is read at, its files, and
+   * the repository's fetch (its remote-tracking refs are the repository's).
+   * Null when the checkout is read.
+   */
+  readonly store: {
+    readonly commit: string;
+    readonly files: StoreReadFiles;
+    fetch(opts: FetchOptions): Promise<boolean>;
+  } | null;
 }
 
 export class WorkspaceService implements IWorkspaceService {
@@ -554,7 +562,10 @@ export class WorkspaceService implements IWorkspaceService {
   async readPlaceOf(workspaceId: string): Promise<WorkspaceReadPlace> {
     const { workspaceDir, view } = await this.readPlace(workspaceId);
     const commit = view?.commit;
-    if (view && commit) return { repoDir: this.repoRoot(workspaceDir), gitDir: this.repository.dir, store: { commit, files: view } };
+    if (view && commit) {
+      const repository = this.repository;
+      return { repoDir: this.repoRoot(workspaceDir), gitDir: repository.dir, store: { commit, files: view, fetch: (opts) => repository.fetch(opts) } };
+    }
     const checkoutDir = this.repoRoot(view ? await this.resolveWorkspaceDir(workspaceId) : workspaceDir);
     return { repoDir: checkoutDir, gitDir: checkoutDir, store: null };
   }

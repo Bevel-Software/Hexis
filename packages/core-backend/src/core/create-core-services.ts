@@ -1033,6 +1033,8 @@ export async function createCoreServices(
     // which accounts are live.
     authService,
   );
+  // A draft page's branch status and branch list, for a draft with no checkout, make none.
+  gitService.readCheckoutlessFromStore();
   // `get_skill` with a `version` reads the skill out of the default branch's
   // history; the skill service is built before git exists, so git is handed
   // to it here.
