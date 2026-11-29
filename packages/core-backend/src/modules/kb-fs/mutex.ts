@@ -50,8 +50,10 @@ export class WorkspaceMutex {
    * waited for while the keys before it are held; every worker asks for the
    * keys of a set in the same order, which is what keeps two such requests
    * from each holding what the other wants. NESTING two calls of the same kind is
-   * the one way to reintroduce hold-and-wait, and the lock refuses it
-   * (`LockOrderError`): hand the full key set to one `runAll` at the top.
+   * the one way to reintroduce hold-and-wait. Under test the lock refuses it
+   * (`LockOrderError`); in a deployment it reports it in the log and lets
+   * the call through, so it is a fault to fix and not a guarantee to lean
+   * on: hand the full key set to one `runAll` at the top.
    *
    * Duplicate keys collapse; the operation waits on each distinct key once.
    */

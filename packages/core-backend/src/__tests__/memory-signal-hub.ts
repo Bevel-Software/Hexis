@@ -26,14 +26,25 @@ export class MemorySignalHub {
           for (const other of this.workers) other.receive(topic, JSON.parse(wire), worker.workerId);
         });
       },
-      askOthers: async (topic, question) => {
+      // Every other worker is asked at once and the first answer is taken,
+      // as over the real carrier: one that never answers does not keep the
+      // question from the one that can.
+      askOthers: (topic, question) => {
         const wire = JSON.stringify(question ?? null);
-        for (const other of this.workers) {
-          if (other === worker) continue;
-          const answer = await other.answerLocally(topic, JSON.parse(wire));
-          if (answer !== undefined) return JSON.parse(JSON.stringify(answer));
-        }
-        return undefined;
+        const others = this.workers.filter((other) => other !== worker);
+        return new Promise<unknown>((resolve) => {
+          let left = others.length;
+          if (left === 0) resolve(undefined);
+          for (const other of others) {
+            void other
+              .answerLocally(topic, JSON.parse(wire))
+              .catch(() => undefined)
+              .then((answer) => {
+                if (answer !== undefined) resolve(JSON.parse(JSON.stringify(answer)));
+                else if (--left === 0) resolve(undefined);
+              });
+          }
+        });
       },
     });
     this.workers.push(worker);

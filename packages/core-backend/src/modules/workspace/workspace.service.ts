@@ -2411,7 +2411,8 @@ export class WorkspaceService implements IWorkspaceService {
    * and no other save may come between them. Taking the second file's turn
    * INSIDE the first's would be holding one lock and asking for another of
    * the same kind, which is how two such sequences end up each waiting for
-   * the other; the lock refuses it. Asked for as one set, the lock takes the
+   * the other; the lock refuses it under test and reports it in a
+   * deployment. Asked for as one set, the lock takes the
    * files in an order that is the same for every caller on every
    * server-worker, so two such sequences cannot each hold what the other
    * wants. A write to any of these files inside `op` takes its turn
@@ -2541,8 +2542,9 @@ export class WorkspaceService implements IWorkspaceService {
    * left unhandled; the entry is dropped once it is still the tail, so the
    * map does not grow by an entry per file ever touched.
    *
-   * A DIFFERENT file's turn is never taken inside one: the lock refuses a
-   * second key of its kind while one is held. A sequence over two files
+   * A DIFFERENT file's turn is not to be taken inside one: a second key of
+   * its kind asked for while one is held is refused under test and reported
+   * in a deployment. A sequence over two files
    * (`PUT /file` seeding the new folder's `access.md` before the file) takes
    * both at its top, with {@link withPathTurns}.
    */

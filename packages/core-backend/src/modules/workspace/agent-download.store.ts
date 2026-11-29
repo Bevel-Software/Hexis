@@ -433,7 +433,7 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     const request = await this.requests.get(record.requestId);
     if (!request || request.state !== 'issued') throw refusal();
     if (request.expiresAt <= Date.now()) {
-      void this.forget(key);
+      this.forgetLater(key);
       throw refusal();
     }
     if (fetcherIds.some((id) => id !== request.userId)) throw refusal();
@@ -455,7 +455,7 @@ export class AgentDownloadStore implements IAgentDownloadStore {
       taken = true;
       return { ...current, claimedAt: Date.now() };
     });
-    if (expired) void this.forget(key);
+    if (expired) this.forgetLater(key);
     if (!taken) throw refusal();
     return {
       absolutePath: path.join(this.root, record.requestId, record.file),
@@ -551,6 +551,15 @@ export class AgentDownloadStore implements IAgentDownloadStore {
       if (claimedAt !== undefined && now - claimedAt < SEND_GRACE_MS) return true;
     }
     return false;
+  }
+
+  /**
+   * {@link forget} for a caller that does not wait for it: a refusal is
+   * answered at once and the tidying follows. A store that cannot be
+   * reached then is logged, and the sweep takes what was left.
+   */
+  private forgetLater(key: string): void {
+    void this.forget(key).catch((err: unknown) => log.warn('could not remove an expired download link; the sweep will:', { err }));
   }
 
   /** Drop one artifact's link and bytes; the request goes with its last one. */

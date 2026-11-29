@@ -130,32 +130,40 @@ export class PgKeyedLock implements IKeyedLock {
         const wanted = [...new Set(keys)]
           .map((key) => ({ name: `${kind.name}:${key}`, id: lockId(this.tenantKey, `${kind.name}:${key}`) }))
           .sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : BigInt(a.id) > BigInt(b.id) ? 1 : 0));
-        const taken: string[] = [];
+        // Each key with the connection it was taken on (the session's count
+        // of connections lost so far): a lock belongs to that connection.
+        const taken: Array<{ id: string; on: number }> = [];
+        // Given back only where it is held: a key taken on a connection that
+        // has since been lost went with it, and unlocking it on the next one
+        // would be an unlock of a lock this session does not hold, announced
+        // to the other workers as a release that never happened.
+        const giveBack = async (): Promise<void> => {
+          for (const { id, on } of taken.splice(0).reverse()) {
+            if (on === this.session.connectionEpoch) await this.release(id, 'exclusive');
+            else this.holding.delete(id);
+          }
+        };
         const deadline = this.now() + waitMs;
         const timeout = (): Error => new LockWaitTimeoutError(kind.name, keys, waitMs);
         try {
           for (;;) {
-            // Every key of the set has to be held on ONE connection. A lock
-            // belongs to the connection it was taken on: if that connection
-            // is lost while the set is being taken, the keys taken so far
-            // went with it, and going on would run `fn` holding only the
-            // later ones. So the set is taken again from the start.
+            // Every key of the set has to be held on ONE connection. If the
+            // connection is lost while the set is being taken, the keys
+            // taken so far went with it, and going on would run `fn` holding
+            // only the later ones. So the set is taken again from the start.
             const epoch = this.session.connectionEpoch;
             for (const { name, id } of wanted) {
-              if (taken.includes(id)) continue;
+              if (taken.some((t) => t.id === id)) continue;
               await this.acquire(id, name, deadline, timeout);
-              taken.push(id);
+              taken.push({ id, on: this.session.connectionEpoch });
             }
             if (this.session.connectionEpoch === epoch) break;
-            // Given back on the connection there is now: the ones taken on
-            // it are freed, the ones that went with the old one are not its
-            // to free, which is nothing.
-            for (const id of taken.splice(0).reverse()) await this.release(id, 'exclusive');
+            await giveBack();
             if (this.now() >= deadline) throw timeout();
           }
           return await fn();
         } finally {
-          for (const id of taken.reverse()) await this.release(id, 'exclusive');
+          await giveBack();
         }
       },
       opts,

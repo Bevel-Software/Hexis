@@ -28,6 +28,8 @@ export interface PgStateSessionOptions {
    * worker deaf meanwhile. Default 15 s; 0 turns it off.
    */
   heartbeatMs?: number;
+  /** How long a lost connection is given to end before the next is opened regardless. Default 2 s. */
+  endWaitMs?: number;
   /** Test seam. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -55,6 +57,8 @@ export class PgStateSession {
   /** Bumped on every loss, so work begun on a connection can tell it is gone. */
   private epoch = 0;
   private heartbeat: NodeJS.Timeout | undefined;
+  /** Resolves once the connection that was last lost has ended, or after a moment. */
+  private lostEnded: Promise<void> = Promise.resolve();
   private readonly channels = new Map<string, Set<(payload: string) => void>>();
   private readonly lostListeners = new Set<() => void>();
   private readonly restoredListeners = new Set<() => void>();
@@ -141,6 +145,10 @@ export class PgStateSession {
   }
 
   private async open(): Promise<SessionClient> {
+    // After the connection that was lost has ended: while it lives on at the
+    // server it holds this worker's locks, and the new one would be refused
+    // its own keys.
+    await this.lostEnded;
     const client = await (this.opts.connect ?? this.defaultConnect)();
     const lost = () => this.markLost(client);
     client.on('error', lost);
@@ -190,8 +198,19 @@ export class PgStateSession {
     // the server let the connection go, and a connection that lived on would
     // keep its advisory locks, held by a session nobody owns any more, while
     // this worker opens the next one and is refused its own keys for good.
-    // Not waited for: a connection that is already gone has nothing to end.
-    void client.end().catch(() => undefined);
+    // The next connection is opened only once this one has ended (see
+    // `open`), or after a moment if it never says so: a connection that is
+    // already gone has nothing left to end.
+    const ended = client.end().catch(() => undefined);
+    const waited = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, this.opts.endWaitMs ?? 2_000);
+      timer.unref?.();
+      void ended.then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    this.lostEnded = waited;
     if (this.closed) return;
     log.error('the state connection was lost: the locks it held are gone and signals may be missed until it is back');
     for (const listener of [...this.lostListeners]) {
