@@ -185,6 +185,19 @@ export async function createCoreServer(
 ): Promise<ExpressApp> {
   const app = express();
 
+  // One of several server-workers says which one answered, on every
+  // response: the supervisor's number for it, nothing about the host. What a
+  // person reading a trace needs to tell "this worker answers differently"
+  // from "the answer changed", and what a test of several workers checks its
+  // requests were spread by. A deployment of one worker sends no such header.
+  const workerSlot = core.config.workerSlot;
+  if (workerSlot) {
+    app.use((_req, res, next) => {
+      res.setHeader('X-Server-Worker', workerSlot);
+      next();
+    });
+  }
+
   // Honor forwarded client addresses ONLY when the deployment declares its
   // proxy topology (TRUST_PROXY = hop count or CIDR list — see CoreConfig).
   // Without it, `req.ip` is the socket peer: safe when directly exposed, but

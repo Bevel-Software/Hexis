@@ -118,7 +118,7 @@ function makeSvc(
 
   const merge = () => svc.mergeChangeRequest(1, USER, 'sha', [], 'open', 'T', base, 'w1', { bypass: false });
   const treeEvents = () => events.filter((e) => e.kind === 'fs-tree-changed');
-  return { svc, merge, events, treeEvents, git, bus };
+  return { svc, merge, events, treeEvents, git, bus, prs };
 }
 
 describe('applying a change request announces the tree it rewrote', () => {
@@ -156,6 +156,32 @@ describe('applying a change request announces the tree it rewrote', () => {
     expect(treeEvents()).toEqual([
       { kind: 'fs-tree-changed', workspaceId: encodeURIComponent(TRUNK), branch: TRUNK },
     ]);
+  });
+
+  /**
+   * The request's row says `merged` as soon as `mergePr` answers, and the pull
+   * that follows is git IO that can take seconds. A server-worker holding a
+   * cached list of open requests kept serving this one as open for that long,
+   * while a worker without a cached list already read it as merged: two
+   * answers to one question, seen with eight workers. So the cached lists are
+   * dropped (here and, through the drop's announcement, on every worker)
+   * before the pull starts, not only after it.
+   */
+  it('drops the cached change-request lists before the post-merge pull, not only after it', async () => {
+    const { merge, git, prs } = makeSvc();
+    let droppedWhenThePullStarted = -1;
+    vi.mocked(git.pull).mockImplementation(async () => {
+      droppedWhenThePullStarted = vi.mocked(prs.invalidateDetailCache).mock.calls.length;
+      return { treeChanged: false } as Awaited<ReturnType<GitService['pull']>>;
+    });
+
+    await merge();
+
+    expect(droppedWhenThePullStarted).toBe(1);
+    // And once more when the pull is over: a list read in between resolved its
+    // touched paths against the tree as it was before the merge reached it.
+    expect(prs.invalidateDetailCache).toHaveBeenCalledTimes(2);
+    expect(prs.invalidateDetailCache).toHaveBeenCalledWith(1);
   });
 
   /**

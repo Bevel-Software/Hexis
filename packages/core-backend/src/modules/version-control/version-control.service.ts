@@ -4596,7 +4596,15 @@ export class VersionControlService implements IVersionControlService {
       throw err;
     }
     this.owedApprovalCarries.delete(number);
+    // The row says `merged` from here, so the cached lists are wrong from
+    // here: drop them now, on every server-worker, not after the pull below.
+    // The pull is git IO that can take seconds, and for that long a worker
+    // holding a cached list would keep serving the request as open while a
+    // worker without one already reads it as merged.
+    this.prs.invalidateDetailCache(number);
     await this.pullMergeTarget(baseBranch, user);
+    // Again after the pull: a list read in between resolved its touched paths
+    // against the tree as it was before the merge arrived in it.
     this.prs.invalidateDetailCache(number);
     this.events?.emit({ kind: 'change-request-merged', number });
     // AFTER the event: the applying UI is waiting on `change-request-merged`,
