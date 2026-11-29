@@ -22,7 +22,21 @@ export function envWithFile(file: string, env: NodeJS.ProcessEnv = process.env):
   } catch {
     return env;
   }
-  return { ...parseEnv(text), ...env };
+  // Without a byte-order mark: an editor that saves one puts it in front of
+  // the first name, and `SERVER_WORKERS` on the first line would be read as
+  // another variable.
+  const BYTE_ORDER_MARK = 0xfeff;
+  return { ...parseEnv(text.charCodeAt(0) === BYTE_ORDER_MARK ? text.slice(1) : text), ...env };
+}
+
+/**
+ * Who accepts a connection among the workers (`NODE_CLUSTER_SCHED_POLICY`):
+ * `rr` for the parent handing each to the next worker in turn, anything else
+ * for whichever worker is free. See the entry (`apps/server/src/main.ts`)
+ * for why a free worker is the default.
+ */
+export function schedulingPolicyFromEnv(env: NodeJS.ProcessEnv = process.env): 'rr' | 'none' {
+  return (env.NODE_CLUSTER_SCHED_POLICY ?? '').trim().toLowerCase() === 'rr' ? 'rr' : 'none';
 }
 
 /**

@@ -2,7 +2,15 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { envWithFile, runSupervisor, workerSizingFromEnv, workersFromEnv, type ClusterLike, type WorkerLike } from '../index.js';
+import {
+  envWithFile,
+  runSupervisor,
+  schedulingPolicyFromEnv,
+  workerSizingFromEnv,
+  workersFromEnv,
+  type ClusterLike,
+  type WorkerLike,
+} from '../index.js';
 
 /** A stand-in for `node:cluster`: workers are records, and the test decides when one listens or exits. */
 class FakeCluster implements ClusterLike {
@@ -332,6 +340,20 @@ describe('envWithFile', () => {
     const file = join(dir, '.env');
     await writeFile(file, 'SERVER_WORKERS=4\n');
     expect(workersFromEnv(envWithFile(file, { SERVER_WORKERS: '2' })).workers).toBe(2);
+  });
+
+  it('reads a file an editor saved with a byte-order mark as the same file', async () => {
+    const file = join(dir, '.env');
+    await writeFile(file, `${String.fromCharCode(0xfeff)}SERVER_WORKERS=4\n`);
+    expect(workersFromEnv(envWithFile(file, {})).workers).toBe(4);
+  });
+
+  it('carries who accepts a connection too, when the file names it', async () => {
+    const file = join(dir, '.env');
+    await writeFile(file, 'NODE_CLUSTER_SCHED_POLICY=rr\n');
+    expect(schedulingPolicyFromEnv(envWithFile(file, {}))).toBe('rr');
+    expect(schedulingPolicyFromEnv(envWithFile(join(dir, 'absent.env'), {}))).toBe('none');
+    expect(schedulingPolicyFromEnv({ NODE_CLUSTER_SCHED_POLICY: 'none' })).toBe('none');
   });
 
   it('writes nothing to the environment it is given, and a missing file changes nothing', async () => {
