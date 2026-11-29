@@ -260,6 +260,33 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
     await expect(a.agentUploadStore.claim(issued.token, 'user-1')).rejects.toThrow();
   });
 
+  it('a download link issued by one is fetched through the other, once, and counted by both', async () => {
+    const user = { id: 'user-2' };
+    const artifact = { data: Buffer.from('bytes for the other worker\n'), contentType: 'text/plain', filename: 'note.txt' };
+    const issued = await a.agentDownloadStore.withRequestSlot(user, (issue) => issue([artifact]));
+    const token = decodeURIComponent(issued.downloadUrls[0]!.split('/').at(-1)!);
+    // The request is one request: the worker that did not issue it counts it.
+    expect(await b.agentDownloadStore.openRequestsOf(user.id)).toBe(1);
+    const claimed = await b.agentDownloadStore.claim(token);
+    expect(claimed).toMatchObject({ filename: 'note.txt', bytes: artifact.data.byteLength });
+    // A link answers once, whichever worker is asked the second time.
+    await expect(a.agentDownloadStore.claim(token)).rejects.toThrow();
+    await a.agentDownloadStore.finish(token);
+    expect(await b.agentDownloadStore.openRequestsOf(user.id)).toBe(0);
+  });
+
+  it('a record one worker leaves in a shared store is read, changed and removed through the other', async () => {
+    // The stores the modules declare are one set of records for the
+    // deployment: whatever a module of one worker leaves, the other finds.
+    const left = a.state.shared.store<{ n: number }>({ name: 'test-two-workers' });
+    const found = b.state.shared.store<{ n: number }>({ name: 'test-two-workers' });
+    await left.set('k', { n: 1 });
+    expect(await found.get('k')).toEqual({ n: 1 });
+    await found.update('k', (current) => ({ n: (current?.n ?? 0) + 1 }));
+    expect(await left.take('k')).toEqual({ n: 2 });
+    expect(await found.get('k')).toBeUndefined();
+  });
+
   /**
    * A worker's connection to the others drops (the database fails over, the
    * network blinks) and comes back. Whatever was announced meanwhile, it did

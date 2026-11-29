@@ -5,6 +5,7 @@ import { declaresWrite, type IToolRegistry, type ToolManualContext, type UtcpToo
 import { createCallerScope, requireInternalSource, type ReadCaller } from '../tool-auth/index.js';
 import type { IAgentScopeResolver } from '../agent-scope/index.js';
 import type { IToolReadOnlyHints } from './read-only-hints.contract.js';
+import { deepFreeze } from '../../shared/deep-freeze.js';
 
 /** Resolve a connection-key/internal-token user id to its email (for per-caller provider defs). */
 export type ResolveUserEmail = (userId: string) => Promise<string | undefined>;
@@ -65,13 +66,6 @@ function validatedManuals(maxEntries = VALIDATED_MANUALS_KEPT): (tools: UtcpTool
     byContent.set(key, manual);
     return manual;
   };
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value;
-  Object.freeze(value);
-  for (const inner of Object.values(value as Record<string, unknown>)) deepFreeze(inner);
-  return value;
 }
 
 /**

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { logger } from '../../shared/logging.js';
+import { deepFreeze } from '../../shared/deep-freeze.js';
 
 const log = logger('tool-manuals');
 import fs from 'node:fs/promises';
@@ -581,11 +582,14 @@ export class ToolManualService implements IToolManualService {
     if (this.inlineManuals.has(found)) return this.inlineManuals.get(found) ?? null;
     let manual: UtcpManualDict | null;
     try {
-      manual = manualSerializer.validateDict({
-        utcp_version: '1.1.0',
-        manual_version: '1.0.0',
-        tools: found.tools ?? [],
-      }) as unknown as UtcpManualDict;
+      // Frozen: it is handed to every reader of this scan.
+      manual = deepFreeze(
+        manualSerializer.validateDict({
+          utcp_version: '1.1.0',
+          manual_version: '1.0.0',
+          tools: found.tools ?? [],
+        }) as unknown as UtcpManualDict,
+      );
     } catch {
       manual = null;
     }
