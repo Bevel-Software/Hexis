@@ -123,12 +123,13 @@ export interface IHeadMaps<M> {
   /** The commit the checkout at `repoDir` stands on, read from the ref files; null when they do not say. */
   headOf(repoDir: string): Promise<string | null>;
   /**
-   * The map of `commit`, which the checkout at `repoDir` stands on, its
-   * model read through `source` when it is not held. Null when there is none
-   * to answer from right now: the caller answers from the checkout.
-   * `worktree` false: `repoDir` is a repository with no working tree (a
-   * branch read with no checkout), and every file version is read through
-   * git.
+   * The map of `commit`, its model read through `source` when it is not
+   * held. With `worktree` (the default), `commit` is the one the checkout at
+   * `repoDir` stands on, and a file version is read from that checkout where
+   * its copy is the version's own bytes. With `worktree` false, `repoDir` is
+   * a repository with no working tree (a branch read with no checkout), and
+   * every file version is read through git. Null when there is none to
+   * answer from right now: the caller reads the branch itself.
    */
   at(repoDir: string, commit: string, source: HeadModelSource<M>, worktree?: boolean): Promise<HeadMap<M> | null>;
 }

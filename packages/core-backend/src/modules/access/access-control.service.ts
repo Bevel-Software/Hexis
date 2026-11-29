@@ -1923,11 +1923,11 @@ export class AccessControlService implements IAccessControl {
     needsPaths: (model: AccessModel) => boolean = () => true,
     /** Read the checkout's own entries fresh, past the memo (a single-file gate's reading: `rulesOf`). */
     fresh = false,
-  ): Promise<{ model: AccessModel; owns: (OwnEntries | null)[]; head: HeadMap<AccessModel> | null }> {
+  ): Promise<{ model: AccessModel; owns: (OwnEntries | null)[]; head: HeadMap<AccessModel> | null; place: AccessPlace }> {
     const place = await this.place(workspaceId);
     const head = await this.headMapOf(workspaceId, place);
     const model = head ? head.model : await this.loadCheckoutModel(workspaceId, place);
-    if (!needsPaths(model)) return { model, owns: [], head };
+    if (!needsPaths(model)) return { model, owns: [], head, place };
     // The memo is the checkout's, dropped with it (`invalidate`): a branch
     // read with no checkout reads its commit each time no map answers.
     const memo = fresh || place.commit !== null ? null : this.ownEntriesMemo.open(workspaceId);
@@ -1937,7 +1937,7 @@ export class AccessControlService implements IAccessControl {
       const own = head?.ownEntries(p);
       return own !== undefined ? own : this.cachedOwnEntries(memo, place, p);
     });
-    return { model, owns, head };
+    return { model, owns, head, place };
   }
 
   /**
@@ -1957,9 +1957,9 @@ export class AccessControlService implements IAccessControl {
     workspaceId: string,
     relativePath: string,
     needsOwn = true,
-  ): Promise<{ model: AccessModel; own: OwnEntries | null; fromCommit: boolean }> {
-    const { model, owns, head } = await this.batchRules(workspaceId, [relativePath], () => needsOwn, true);
-    return { model, own: owns[0] ?? null, fromCommit: needsOwn && head?.ownEntries(relativePath) !== undefined };
+  ): Promise<{ model: AccessModel; own: OwnEntries | null; fromCommit: boolean; place: AccessPlace }> {
+    const { model, owns, head, place } = await this.batchRules(workspaceId, [relativePath], () => needsOwn, true);
+    return { model, own: owns[0] ?? null, fromCommit: needsOwn && head?.ownEntries(relativePath) !== undefined, place };
   }
 
   /**
@@ -1987,9 +1987,9 @@ export class AccessControlService implements IAccessControl {
     workspaceId: string,
     relativePath: string,
   ): Promise<{ model: AccessModel; copies: [OwnEntries | null, ...(OwnEntries | null)[]] }> {
-    const { model, own, fromCommit } = await this.rulesOf(workspaceId, relativePath);
+    const { model, own, fromCommit, place } = await this.rulesOf(workspaceId, relativePath);
     if (!fromCommit) return { model, copies: [own] };
-    return { model, copies: [own, await this.readOwnEntries(await this.place(workspaceId), relativePath)] };
+    return { model, copies: [own, await this.readOwnEntries(place, relativePath)] };
   }
 
   /** Whether a single-file gate allows what `allows` asks, under every copy `ownCopiesOf` reads. */
