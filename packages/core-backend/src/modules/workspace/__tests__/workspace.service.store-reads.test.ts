@@ -4,8 +4,9 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { NodeFs } from '../../kb-fs/node-fs.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
+import { GitRunError } from '../../../shared/git.contract.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import type { WorkspaceService } from '../workspace.service.js';
 
@@ -87,8 +88,8 @@ afterEach(async () => {
 });
 
 function service(storeReads = true): WorkspaceService {
-  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, new NodeFs(), new NodeGitRunner());
-  if (storeReads) svc.readCheckoutlessFromStore(new NodeFs());
+  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
+  if (storeReads) svc.readCheckoutlessFromStore(realDisk());
   return svc;
 }
 
@@ -161,6 +162,30 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(JSON.stringify((await svc.listFiles(DRAFT)).children)).toBe(JSON.stringify((await svc.listFiles(WS)).children));
     expect(await exists(checkoutDir())).toBe(false);
     expect(await exists(path.join(root, 'workspaces', 'ann'))).toBe(false);
+  }, 120_000);
+
+  it('stages a file beside the draft under either spelling of its id, where its reads look', async () => {
+    const svc = service();
+    // A route stages under the id as Express decodes it.
+    await svc.stageTmpFile(DRAFT, 'owner-1', 'note.txt', Buffer.from('staged'));
+    expect(await exists(path.join(root, 'workspaces', WS, 'tmp', 'owner-1', 'note.txt'))).toBe(true);
+    expect(await exists(path.join(root, 'workspaces', 'ann'))).toBe(false);
+    expect(JSON.stringify(await svc.listFiles(WS))).toContain('note.txt');
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  it('says a git failure, rather than making a checkout, when the remote branch cannot be read', async () => {
+    const real = new NodeGitRunner();
+    const failing = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
+      run: (async (cwd: string, args: string[], opts?: unknown) => {
+        if (args[0] === 'show-ref') throw new GitRunError('git show-ref failed: the repository is locked', { exitCode: 128, stderr: 'fatal: locked' });
+        return (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as NodeGitRunner['run'],
+    });
+    const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), failing);
+    svc.readCheckoutlessFromStore(realDisk());
+    await expect(svc.readFile(WS, 'KnowledgeBase/Guide.md')).rejects.toThrow(/locked/);
+    expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 
   it('makes the checkout for a write, and reads from it from then on', async () => {

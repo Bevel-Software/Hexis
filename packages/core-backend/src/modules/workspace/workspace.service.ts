@@ -35,7 +35,7 @@ import {
   UnreadableArchiveError,
   VersionControlValidationError,
 } from '../../shared/domain-errors.js';
-import { workspaceIdForBranch, branchForWorkspaceId } from '../../shared/workspace-id.js';
+import { workspaceIdForBranch, branchForWorkspaceId, canonicalWorkspaceId } from '../../shared/workspace-id.js';
 import { GitStoreObjects, StoreTree } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
 import {
@@ -519,9 +519,22 @@ export class WorkspaceService implements IWorkspaceService {
    * being made, one whose link is broken, a clone of an earlier release.
    */
   private async readPlace(workspaceId: string): Promise<{ workspaceDir: string; view: StoreWorkspaceView | null }> {
-    const view = this.storeObjects ? await this.storeViewOf(workspaceId).catch(() => null) : null;
+    // A failure to tell (git, the disk) is the caller's, not a reason to make
+    // a checkout: `storeViewOf` answers null only for what the checkout decides.
+    const view = this.storeObjects ? await this.storeViewOf(workspaceId) : null;
     if (view) return view;
     return { workspaceDir: await this.resolveWorkspaceDir(workspaceId), view: null };
+  }
+
+  /** Whether anything is at `p`: only absence is no; a probe that fails otherwise is said. */
+  private async anythingAt(p: string): Promise<boolean> {
+    try {
+      await fs.lstat(p);
+      return true;
+    } catch (err) {
+      if (isAbsence(err)) return false;
+      throw err;
+    }
   }
 
   /** The repository's answer for a branch with no checkout, or null when the checkout path must decide. */
@@ -539,23 +552,28 @@ export class WorkspaceService implements IWorkspaceService {
     // checkout of it is made in (`getOrCreateForBranch`).
     const workspaceDir = this.workspaceDirWithinRoot(workspaceIdForBranch(branch));
     const repoDir = this.repoRoot(workspaceDir);
-    if (await fs.lstat(repoDir).then(() => true, () => false)) return null;
+    if (await this.anythingAt(repoDir)) return null;
     // As fresh as any other read of the remote's refs: one fetch for every
     // workspace, within the window (a repository not made yet is made by it).
     // One that fails leaves the refs as they were, which is what a checkout
     // made now would be made from too.
     await this.repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS });
     const tip = `refs/remotes/origin/${branch}`;
-    let commit: string;
-    let tree: string;
     try {
-      const out = (await this.gitRunner.run(this.repository.dir, ['rev-parse', `${tip}^{commit}`, `${tip}^{tree}`])).stdout;
-      [commit, tree] = out.trim().split('\n').map((line) => line.trim()) as [string, string];
-    } catch {
-      // Not on the remote: the checkout path answers it, as it always has.
-      return null;
+      await this.gitRunner.run(this.repository.dir, ['show-ref', '--verify', '--quiet', tip]);
+    } catch (err) {
+      // Not on the remote (`show-ref` says so with exit 1 and nothing else):
+      // the checkout path answers it, as it always has. Any other failure is
+      // git's, and is said.
+      if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut) return null;
+      throw err;
     }
-    if (!commit || !tree) return null;
+    const out = (await this.gitRunner.run(this.repository.dir, ['rev-parse', `${tip}^{commit}`, `${tip}^{tree}`])).stdout;
+    const [commit, tree] = out.trim().split('\n').map((line) => line.trim());
+    if (!commit || !tree) throw new Error(`git rev-parse gave no commit and tree for ${tip}`);
+    // A write may have made the checkout while the refs were read: from then
+    // on the checkout answers, as it does for every later read.
+    if (this.branchDirs.has(branch) || (await this.anythingAt(repoDir))) return null;
     let read = this.storeTrees.get(branch);
     if (!read || read.commit !== commit) {
       read = new StoreTree(repoDir, commit, tree, objects);
@@ -2217,7 +2235,10 @@ export class WorkspaceService implements IWorkspaceService {
    * itself, which that rule allows — `<root>/tmp` is no workspace's folder.
    */
   private workspaceDirForTmp(workspaceId: string): string {
-    const dir = this.workspaceDirWithinRoot(workspaceId);
+    // The branch's own folder, whichever spelling of its id arrived (a route's
+    // decoded `alice/feature`, a tool's `alice%2Ffeature`): the one its
+    // checkout is made in and the repository's reads look beside.
+    const dir = this.workspaceDirWithinRoot(canonicalWorkspaceId(workspaceId));
     if (dir === path.resolve(this.workspacesRoot)) {
       throw new Error(`Invalid workspace ID "${workspaceId}": a tmp ref resolves inside one workspace directory.`);
     }
@@ -2237,7 +2258,7 @@ export class WorkspaceService implements IWorkspaceService {
     // Guard against a malicious/odd workspaceId (e.g. "..") escaping the root
     // and force-removing an unintended directory.
     const root = path.resolve(this.workspacesRoot);
-    const tmpDir = path.resolve(root, workspaceId, 'tmp');
+    const tmpDir = path.resolve(root, canonicalWorkspaceId(workspaceId), 'tmp');
     if (!tmpDir.startsWith(root + path.sep)) {
       throw new Error(`clearTmp: refusing to remove a path outside the workspaces root (workspaceId="${workspaceId}").`);
     }

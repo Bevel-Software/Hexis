@@ -119,8 +119,8 @@ export class GitStoreObjects implements StoreObjects {
           this.blobBytes += bytes.length;
           // The oldest go until what is remembered fits; the one just read stays, however large.
           for (const old of this.blobs.keys()) {
-            if (this.blobBytes <= this.limits.blobBytes || old === id) break;
-            this.forgetBlob(old);
+            if (this.blobBytes <= this.limits.blobBytes) break;
+            if (old !== id) this.forgetBlob(old);
           }
         },
         () => this.forgetBlob(id),
