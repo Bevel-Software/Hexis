@@ -26,11 +26,14 @@ export const LOCKS = {
   /**
    * The knowledge-base startup phase: of several server-workers starting
    * together, one at a time looks at whether it still has to be run. One key.
-   * First in the order: the phase does everything else.
+   * Before everything but a setup save, which runs the phase inside itself:
+   * the phase does everything else.
    */
   startupPhase: { name: 'startup-phase', rank: 50 },
   /** Choosing a starter pack: one choice at a time for the deployment. */
   starterPack: { name: 'starter-pack', rank: 100 },
+  /** Counting one user's open upload tokens and minting a new one. Key: the user. Held for a moment, around nothing else. */
+  uploadSlots: { name: 'upload-slots', rank: 130 },
   /** Counting one user's open download requests and taking a slot for a new one. Key: the user. Held for a moment. */
   downloadSlots: { name: 'download-slots', rank: 140 },
   /** Building one download request: one at a time per user, since a build may hold the whole download limit in memory. Key: the user. */

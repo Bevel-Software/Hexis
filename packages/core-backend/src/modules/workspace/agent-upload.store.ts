@@ -3,7 +3,9 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { logger } from '../../shared/logging.js';
-import type { ISharedState, ISharedStore, JobDeclaration, StoreDeclaration } from '../../contracts/state/index.js';
+import type { IKeyedLock, ISharedState, ISharedStore, JobDeclaration, StoreDeclaration } from '../../contracts/state/index.js';
+import { LOCKS } from '../../contracts/locks.js';
+import { WorkspaceMutex } from '../kb-fs/index.js';
 import { MAX_UPLOAD_BYTES } from './upload-limits.js';
 
 const log = logger('agent-uploads');
@@ -153,6 +155,12 @@ export interface AgentUploadStoreOptions {
    * server-worker.
    */
   shared: ISharedState;
+  /**
+   * The deployment's lock, under which one user's open tokens are counted and
+   * the next one minted. Absent (a suite of one store), the count is ordered
+   * within this object alone.
+   */
+  locks?: IKeyedLock;
   /** Directory the bytes are written to. A sibling of `workspacesRoot`, never inside one. */
   root: string;
   /** Absolute base URL of this deployment's API, e.g. `https://core.example.com`. */
@@ -222,8 +230,12 @@ export class AgentUploadStore {
   readonly maxBytes: number;
   private readonly maxOpenPerUser: number;
 
+  /** One user's count-and-mint at a time, across server-workers. Key: the user. */
+  private readonly slots: WorkspaceMutex;
+
   constructor(options: AgentUploadStoreOptions) {
     this.records = options.shared.store(UPLOAD_RECORDS);
+    this.slots = new WorkspaceMutex(LOCKS.uploadSlots, options.locks);
     this.root = options.root;
     this.publicBaseUrl = options.publicBaseUrl.replace(/\/+$/, '');
     this.tokenPrefix = options.tokenPrefix ?? '';
@@ -279,32 +291,40 @@ export class AgentUploadStore {
     // at expiry would let a caller keep ten slow uploads going and ask for ten
     // more. An expired record that is doing nothing is waiting for the sweep,
     // and is not one the user holds.
-    const now = Date.now();
-    let open = 0;
-    for (const [, record] of await this.records.entries()) {
-      if (record.userId !== user.id) continue;
-      if (record.expiresAt > now || this.pinned(record, now)) open += 1;
-    }
-    if (open >= this.maxOpenPerUser) {
-      throw new UploadTokenError(
-        `You already hold ${open} upload tokens, the most one user may have open at once. Apply one of them with ` +
-          '`apply_file_upload`, or wait for one to expire, then ask again. One token carries a zip of any number of files.',
-        429,
-      );
-    }
+    //
+    // Counting and minting are ONE step per user: the count is a read of the
+    // shared records and the mint a write to them, and two requests of one
+    // user (on one server-worker or two) that both counted before either
+    // minted would both be let through at the limit.
     const token = this.tokenPrefix + randomBytes(32).toString('base64url');
-    const expiresAt = Date.now() + this.ttlMs;
-    await this.records.set(
-      hash(token),
-      {
-        id: `upload-${Date.now()}-${randomBytes(8).toString('hex')}`,
-        userId: user.id,
-        expiresAt,
-        attaching: false,
-        claimed: false,
-      },
-      { ttlMs: this.recordLifetimeMs },
-    );
+    const expiresAt = await this.slots.run(user.id, async () => {
+      const now = Date.now();
+      let open = 0;
+      for (const [, record] of await this.records.entries()) {
+        if (record.userId !== user.id) continue;
+        if (record.expiresAt > now || this.pinned(record, now)) open += 1;
+      }
+      if (open >= this.maxOpenPerUser) {
+        throw new UploadTokenError(
+          `You already hold ${open} upload tokens, the most one user may have open at once. Apply one of them with ` +
+            '`apply_file_upload`, or wait for one to expire, then ask again. One token carries a zip of any number of files.',
+          429,
+        );
+      }
+      const until = Date.now() + this.ttlMs;
+      await this.records.set(
+        hash(token),
+        {
+          id: `upload-${Date.now()}-${randomBytes(8).toString('hex')}`,
+          userId: user.id,
+          expiresAt: until,
+          attaching: false,
+          claimed: false,
+        },
+        { ttlMs: this.recordLifetimeMs },
+      );
+      return until;
+    });
     return {
       uploadUrl: this.uploadUrlFor(token),
       token,
@@ -349,8 +369,20 @@ export class AgentUploadStore {
       reserved = { ...current, attaching: true };
       return reserved;
     });
-    // Not open: answered as `assertOpen` answers it, with its tidying of an expired record.
-    const record = reserved ?? (await this.openRecord(token));
+    // Not reserved, so not written to. `openRecord` says why in the words
+    // `assertOpen` uses, and tidies an expired record. If it finds the token
+    // open after all (the upload that held it failed in between), that is
+    // still not a reservation: this call is refused, and the sender's next
+    // one reserves it properly. Going on here would be a second writer to the
+    // one file.
+    if (!reserved) {
+      await this.openRecord(token);
+      throw new UploadTokenError(
+        'Another upload against this token was in progress and has just ended. Send the file again.',
+        409,
+      );
+    }
+    const record: UploadRecord = reserved;
     const stored = path.join(this.root, record.id);
     let bytes = 0;
     const received: ReceivedUpload = { filename, bytes: 0, kind: 'file' };

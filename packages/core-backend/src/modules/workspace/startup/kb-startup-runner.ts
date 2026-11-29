@@ -370,6 +370,11 @@ export class KbStartupRunner {
     return this.phase.runningElsewhere();
   }
 
+  /** See `SharedStartupPhase.expectRunElsewhere`: shut here from now, until the other worker's run has ended. */
+  expectRunElsewhere(): void {
+    this.phase.expectRunElsewhere();
+  }
+
   /**
    * Keep running the phase until it finishes, for a boot that survived an
    * unreachable remote. Safe to run while the process serves, because the

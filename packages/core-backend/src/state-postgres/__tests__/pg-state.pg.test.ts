@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { dropScratchDatabases, openMigratedScratchDb, PG_ADMIN_URL, PG_TEST_TIMEOUT } from '../../__tests__/pg-scratch.js';
 import { keyedLockContract, sharedStateContract } from '../../__tests__/state-contract-suites.js';
 import type { AskTopic, SignalTopic } from '../../contracts/state/index.js';
@@ -30,7 +30,9 @@ interface Worker {
 
 describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
   let db: Database;
-  let closeDb: () => Promise<void>;
+  // Unset when the scratch database could not be made or migrated: the
+  // clean-up below must still run, and say nothing in place of that failure.
+  let closeDb: (() => Promise<void>) | undefined;
   let workers: Worker[] = [];
 
   async function startWorker(id: string): Promise<Worker> {
@@ -78,12 +80,50 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
   });
 
   afterAll(async () => {
-    await closeDb();
+    await closeDb?.();
     await dropScratchDatabases();
   }, PG_TEST_TIMEOUT);
 
   describe('shared state', () => {
     sharedStateContract(async () => ({ a: new PgSharedState(db.$client), b: new PgSharedState(db.$client) }));
+
+    /**
+     * `update` reads, decides and writes. A `take` that slipped in between
+     * would be undone by that write: the record it took, written back. Every
+     * write of a key therefore waits for the key's lock, the one-statement
+     * writes too. Here the lock is held by hand, as an update in the middle
+     * of its work holds it.
+     */
+    it.each([
+      ['set', (store: ReturnType<PgSharedState['store']>) => store.set('k', { n: 2 })],
+      ['setIfAbsent', (store: ReturnType<PgSharedState['store']>) => store.setIfAbsent('k', { n: 2 })],
+      ['delete', (store: ReturnType<PgSharedState['store']>) => store.delete('k')],
+      ['take', (store: ReturnType<PgSharedState['store']>) => store.take('k')],
+      ['update', (store: ReturnType<PgSharedState['store']>) => store.update('k', () => ({ n: 3 }))],
+    ] as const)('%s waits for a write of the same key that is in progress, and not for another key', async (_name, write) => {
+      const store = new PgSharedState(db.$client).store<{ n: number }>({ name: 'test-writes' });
+      await store.set('k', { n: 1 });
+      const holder = await db.$client.connect();
+      try {
+        await holder.query('begin');
+        await holder.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', ['shared_state:test-writes:k']);
+        let done = false;
+        const writing = write(store).then(() => {
+          done = true;
+        });
+        // Another key is written meanwhile.
+        await store.set('other', { n: 9 });
+        expect(await store.get('other')).toEqual({ n: 9 });
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        expect(done).toBe(false);
+        await holder.query('commit');
+        await writing;
+        expect(done).toBe(true);
+      } finally {
+        await holder.query('rollback').catch(() => undefined);
+        holder.release();
+      }
+    });
   });
 
   describe('keyed lock', () => {
@@ -133,6 +173,49 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
     const CHANGED: SignalTopic<{ paths: string[] }> = { name: 'test-changed' };
     const WHO: AskTopic<{ id: string }, { owner: string }> = { name: 'test-who' };
 
+    /**
+     * A payload that cannot be written down can never be sent. Left at the
+     * head of the queue it would be tried again for ever, and nothing
+     * published after it would leave this worker.
+     */
+    it('drops a signal that cannot be written down, and sends the ones behind it', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const a = await startWorker('a');
+      const b = await startWorker('b');
+      const heard: string[] = [];
+      b.signal.on(CHANGED, 'every-worker', (p) => void heard.push(p.paths[0]!));
+      // Handed to the transport as the signal hands it, past the check a suite's signal makes first.
+      a.transport.relay({ topic: CHANGED.name, payload: { paths: ['never'], n: 1n } });
+      a.signal.publish(CHANGED, { paths: ['after'] });
+      await eventually(() => heard.includes('after'));
+      expect(heard).toEqual(['after']);
+      vi.restoreAllMocks();
+    });
+
+    /**
+     * A LISTEN that failed is no LISTEN. With the channel left on the books
+     * as listened to, the next caller would skip its own and hear nothing
+     * until the connection was made again.
+     */
+    it('a channel whose LISTEN failed is listened to again by the next caller', async () => {
+      const a = await startWorker('a');
+      const query = a.session.query.bind(a.session);
+      let fail = true;
+      a.session.query = async (text: string, values?: unknown[]) => {
+        if (fail && /^listen /.test(text)) {
+          fail = false;
+          throw new Error('the connection hiccuped');
+        }
+        return query(text, values);
+      };
+      await expect(a.session.listen('test_channel', () => undefined)).rejects.toThrow('hiccuped');
+      const heard: string[] = [];
+      await a.session.listen('test_channel', (payload) => void heard.push(payload));
+      await db.$client.query("select pg_notify('test_channel', 'hello')");
+      await eventually(() => heard.length > 0);
+      expect(heard).toEqual(['hello']);
+    });
+
     it('reaches every-worker listeners on the other worker, in order, and origin-worker listeners only at home', async () => {
       const a = await startWorker('a');
       const b = await startWorker('b');
@@ -180,9 +263,11 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
       cache.set('k', 'before', cache.begin());
       let gaps = 0;
       b.signal.onGap(() => gaps++);
-      // The server ends b's state connection, as a failover or a network drop would.
+      // The server ends the state connections of THIS scratch database, as a
+      // failover or a network drop would. Only this database's: the server
+      // is shared with the suites running beside this one.
       await db.$client.query(
-        "select pg_terminate_backend(pid) from pg_stat_activity where application_name = 'hexis-state' and pid <> pg_backend_pid() and query ilike '%listen%'",
+        "select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and application_name = 'hexis-state' and pid <> pg_backend_pid() and query ilike '%listen%'",
       );
       await eventually(() => gaps >= 1, 10_000);
       expect(cache.get('k')).toBeUndefined();

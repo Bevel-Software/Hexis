@@ -26,6 +26,25 @@ function gate(): { opened: Promise<void>; open: () => void } {
   return { opened, open };
 }
 
+/**
+ * Work that holds a lock until told to let go, and SAYS when it has it. A
+ * test that needs "the first worker holds the key" waits for `has`, never
+ * for a number of milliseconds: on a slow database the contender could be
+ * the one that got the key, and the test would be about something else.
+ */
+function holder(): { has: Promise<void>; letGo: () => void; work: () => Promise<void> } {
+  const held = gate();
+  const entered = gate();
+  return {
+    has: entered.opened,
+    letGo: held.open,
+    work: async () => {
+      entered.open();
+      await held.opened;
+    },
+  };
+}
+
 const THINGS: StoreDeclaration<{ n: number; tags?: string[] }> = { name: 'test-things' };
 const COUNTS: StoreDeclaration<CounterWindow> = { name: 'test-counts' };
 
@@ -196,11 +215,11 @@ export function keyedLockContract(workers: () => Promise<{ a: IKeyedLock; b: IKe
 
   it('a wait past its limit is refused, and the lock still works afterwards', async () => {
     const { a, b } = await workers();
-    const held = gate();
-    const first = a.run(CHECKOUT, ['slow'], () => held.opened);
-    await sleep(20);
+    const held = holder();
+    const first = a.run(CHECKOUT, ['slow'], held.work);
+    await held.has;
     await expect(b.run(CHECKOUT, ['slow'], async () => 'never', { waitMs: 60 })).rejects.toBeInstanceOf(LockWaitTimeoutError);
-    held.open();
+    held.letGo();
     await first;
     await expect(b.run(CHECKOUT, ['slow'], async () => 'now')).resolves.toBe('now');
   });
@@ -231,7 +250,8 @@ export function keyedLockContract(workers: () => Promise<{ a: IKeyedLock; b: IKe
       return 'in';
     };
     const all = [a.tryShared(BRANCH, 's', work), b.tryShared(BRANCH, 's', work), a.tryShared(BRANCH, 's', work)];
-    await sleep(40);
+    // Until all three are inside at once: they cannot be unless shared holders run together.
+    for (let waited = 0; most < 3 && waited < 5000; waited += 5) await sleep(5);
     expect(most).toBe(3);
     held.open();
     expect(await Promise.all(all)).toEqual(['in', 'in', 'in']);
@@ -239,31 +259,34 @@ export function keyedLockContract(workers: () => Promise<{ a: IKeyedLock; b: IKe
 
   it('a shared request is refused while the key is held exclusively by the other worker', async () => {
     const { a, b } = await workers();
-    const held = gate();
-    const exclusive = a.run(BRANCH, ['d'], () => held.opened);
-    await sleep(30);
+    const held = holder();
+    const exclusive = a.run(BRANCH, ['d'], held.work);
+    await held.has;
     expect(await b.tryShared(BRANCH, 'd', async () => 'in')).toBe(LOCK_REFUSED);
-    held.open();
+    held.letGo();
     await exclusive;
     expect(await b.tryShared(BRANCH, 'd', async () => 'in')).toBe('in');
   });
 
   it('an exclusive caller waits for the shared holders on the other worker, and none is admitted while it waits', async () => {
     const { a, b } = await workers();
-    const held = gate();
+    const held = holder();
     const events: string[] = [];
     const shared = a.tryShared(BRANCH, 'w', async () => {
-      await held.opened;
+      await held.work();
       events.push('shared done');
     });
-    await sleep(30);
+    await held.has;
     const exclusive = b.run(BRANCH, ['w'], async () => {
       events.push('exclusive ran');
     });
+    // A waiter has nothing to say it is waiting. Given time to ask, it has
+    // not run; and the refusal below is what shows it is in the queue (were
+    // it not yet, the late sharer would be let in and the test would fail).
     await sleep(120);
     expect(events).toEqual([]);
     expect(await a.tryShared(BRANCH, 'w', async () => 'late')).toBe(LOCK_REFUSED);
-    held.open();
+    held.letGo();
     await Promise.all([shared, exclusive]);
     expect(events).toEqual(['shared done', 'exclusive ran']);
   });

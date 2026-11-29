@@ -126,11 +126,17 @@ supervisor/       # the parent process that starts the workers; node built-ins o
 | Work on a timer | `JobDeclaration` | Declared `once` (one worker runs it) or `every-worker`. No `setInterval` in a module |
 | A copy kept for speed | a cache, dropped through an `InvalidationRelay` | `invalidate` drops here and tells the others; a worker that may have missed a message drops everything |
 
-A module-level or class-field `Map`/`Set`, a `setInterval` and a lock made by hand are lint errors in `modules/` (`bevel/no-worker-local-state`). Where one is right (a memo of something already on disk, a per-connection table), the disable comment says why it is safe on N workers.
+An **empty** `new Map()`, `Set`, `WeakMap` or `WeakSet` held in a class field or at module level, a `setInterval` and a lock made by hand are lint errors in `modules/` (`bevel/no-worker-local-state`). A collection built with its contents is a lookup table and passes. Where an empty one is right (a memo of something already on disk, a per-connection table), the disable comment says why it is safe on N workers.
+
+The rule does not see a variable that a factory function keeps alive in its closure (`let failure` inside `createXRoutes`). Those are read by hand in review.
 
 ### Testing it
 
-Each contract has one suite (`src/__tests__/state-contract-suites.ts`) that both implementations pass. Behaviour across workers is tested by building two graphs on one `MemorySignalHub`, and `apps/server/src/__tests__/server-workers.pg.test.ts` runs the real supervisor with three workers against Postgres.
+- The shared store, the counter and the keyed lock each have one suite (`src/__tests__/state-contract-suites.ts`) that both implementations pass. The signal, the caches, the jobs and the lease are tested per implementation (`state-memory/__tests__`, `state-postgres/__tests__`).
+- Behaviour across workers at unit level: two services on one `MemorySignalHub`.
+- The wiring: `core/__tests__/two-server-workers.pg.test.ts` builds two whole graphs on one Postgres.
+- Real processes: `apps/server/src/__tests__/server-workers.pg.test.ts` runs the supervisor with three workers against Postgres.
+- The two lint rules: `shared/__tests__/layers.lint.test.ts`.
 
 ## 6. Summary of Non-Negotiables
 

@@ -747,7 +747,16 @@ async function buildCoreServices(
   // and takes what they choose, as a worker started now would.
   repositorySource.onTookEffect((mode) => state.signal.publish(REPOSITORY_MODE_IN_EFFECT, { mode }));
   state.signal.on(REPOSITORY_MODE_IN_EFFECT, 'every-worker', ({ mode }, origin) => {
-    if (!origin.local) repositorySource.putInEffect(mode);
+    if (origin.local) return;
+    // Shut FIRST, then switched. The save that put a mode in effect runs the
+    // startup phase next, which is what makes this worker's working copies
+    // those of the repository the mode names; its own announcement of that
+    // run arrives a moment after this one. Without this, requests here would
+    // read the new repository through the old working copies in between.
+    // (Reaches forward to the runner, which is built further down and long
+    // before any signal can arrive.)
+    kbStartupRunner.expectRunElsewhere();
+    repositorySource.putInEffect(mode);
   });
   state.signal.onGap(() => {
     void settings
@@ -988,6 +997,7 @@ async function buildCoreServices(
   await assertUploadsRootOutsideWorkspaces(config.agentUploadsRoot, config.workspacesRoot);
   const agentUploadStore = new AgentUploadStore({
     shared: state.shared,
+    locks: state.locks,
     root: config.agentUploadsRoot,
     publicBaseUrl: config.publicBackendUrl,
     tokenPrefix: config.uploadTokenPrefix,

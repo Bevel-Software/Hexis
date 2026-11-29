@@ -55,6 +55,8 @@ const SESSION_OPENED: SignalTopic<{ sessionId: string }> = { name: 'event-sessio
 const SESSION_FOCUS: SignalTopic<{ sessionId: string; userId: string; focus: string[] }> = { name: 'event-session-focus' };
 /** Who holds a session's stream answers whose session it is. */
 const SESSION_HELD: AskTopic<{ sessionId: string }, { userId: string }> = { name: 'event-session-held' };
+/** How long the holder of a session is asked for: it answers at once, and nobody answers for a session that is gone. */
+const SESSION_HELD_ASK_MS = 500;
 import '../auth/index.js'; // Express Request augmentation
 
 /** Interval between SSE keep-alive comments (ms). 25 s sits comfortably under
@@ -322,7 +324,12 @@ export function createEventsRoutes(
     // stream, else the answer of the worker that does.
     const local = sessions.get(sessionId);
     const holder =
-      local && !local.closed ? { userId: local.userId } : await signal?.ask(SESSION_HELD, { sessionId });
+      local && !local.closed
+        ? { userId: local.userId }
+        : // The worker that holds the stream answers in milliseconds. A
+          // session nobody holds is answered by nobody, and its 404 should
+          // not wait the question's full default for that.
+          await signal?.ask(SESSION_HELD, { sessionId }, { timeoutMs: SESSION_HELD_ASK_MS });
     if (!holder) {
       // 404 is the cleanest signal — the client should open a new SSE
       // stream and POST focus again on success. (Browser EventSource

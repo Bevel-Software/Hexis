@@ -570,6 +570,8 @@ export interface ResolvedSetting {
 
 /** A stored setting was written on some server-worker; the others read the rows again. Carries nothing: the rows are the message. */
 export const SETTINGS_CHANGED: SignalTopic<null> = { name: 'deployment-settings-changed' };
+/** How soon a worker that could not read the rows again tries once more. */
+const RELOAD_RETRY_MS = 5_000;
 
 export class DeploymentSettingsService {
   // eslint-disable-next-line bevel/no-worker-local-state -- the setting definitions the graph was built with: code, the same on every worker
@@ -590,6 +592,7 @@ export class DeploymentSettingsService {
 
   /** The deployment's signal: a save on one server-worker is told to the others, which read the rows again. */
   private readonly signal: ISignal | undefined;
+  private readonly reloadRetryMs: number;
   // eslint-disable-next-line bevel/no-worker-local-state -- callbacks of this worker's own graph, run when its copy was read again
   private readonly reloadListeners = new Set<() => void>();
   /** The reload in flight after another worker's save, and whether a further save arrived while it ran. */
@@ -611,10 +614,13 @@ export class DeploymentSettingsService {
        * single worker), a write stays in this object.
        */
       signal?: ISignal;
+      /** Test seam: how soon a failed re-read is tried again. Default 5 s. */
+      reloadRetryMs?: number;
     } = {},
   ) {
     this.env = options.env ?? process.env;
     this.signal = options.signal;
+    this.reloadRetryMs = options.reloadRetryMs ?? RELOAD_RETRY_MS;
     for (const def of defs) this.defs.set(def.key, def);
     // No key configured means secrets cannot be stored — surfaced when someone
     // tries, rather than pretended away by writing plaintext.
@@ -660,7 +666,16 @@ export class DeploymentSettingsService {
         try {
           await this.load();
         } catch (err) {
-          log.warn('could not read the deployment settings again after another server-worker changed them:', { err });
+          // This worker's copy is now known to be behind, and nothing else
+          // will say so again: the announcement that started this read has
+          // been spent. So it is read again shortly, and again until it can
+          // be, instead of being left stale for the life of the process.
+          log.warn(
+            `could not read the deployment settings again after another server-worker changed them; trying again in ${this.reloadRetryMs / 1000}s:`,
+            { err },
+          );
+          const retry = setTimeout(() => this.reloadAfterAnotherWorkersWrite(), this.reloadRetryMs);
+          retry.unref?.();
           return;
         }
         for (const listener of [...this.reloadListeners]) {
@@ -844,7 +859,18 @@ export class DeploymentSettingsService {
     const restartKeys: string[] = [];
     // A blanked blank-means-default setting: its row goes, and its readers
     // are back on the default from the next read.
-    for (const key of toClear) await this.clear(key);
+    // Told to the other server-workers ONCE, when the batch is over, and
+    // whether or not it got to its end. Told row by row, a worker reading in
+    // the middle would take half of a save for a configuration (a new
+    // address with the old token). Told only on success, a save that failed
+    // part-way would leave its first rows in the database and in this
+    // worker's copy, and the others never reading them.
+    let changed = false;
+    try {
+    for (const key of toClear) {
+      await this.removeRow(key);
+      changed = true;
+    }
     for (const { key, value, def } of toWrite) {
       // Compared against the EFFECTIVE value: a setting that was unset was
       // already running on whatever its readers make of "unset" — the layout
@@ -862,9 +888,12 @@ export class DeploymentSettingsService {
           set: { value: stored, encrypted, updatedBy, updatedAt: new Date() },
         });
       this.stored.set(key, value);
+      changed = true;
     }
-    // In effect on this server-worker now; the others read the rows again.
-    if (toWrite.length > 0) this.announceChange();
+    } finally {
+      // In effect on this server-worker now; the others read the rows again.
+      if (changed) this.announceChange();
+    }
 
     // A token saved here is in effect at once: the git runner's credentials
     // read `resolve('gitToken')` on every call, so nothing is published to
@@ -1203,9 +1232,14 @@ export class DeploymentSettingsService {
 
   /** Remove one stored row (used by tests and by `prune`). */
   async clear(key: string): Promise<void> {
+    await this.removeRow(key);
+    this.announceChange();
+  }
+
+  /** {@link clear} without telling the other server-workers: for a batch, which tells them once at its end. */
+  private async removeRow(key: string): Promise<void> {
     await this.db.delete(deploymentSettings).where(eq(deploymentSettings.key, key));
     this.stored.delete(key);
-    this.announceChange();
   }
 }
 

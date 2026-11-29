@@ -52,8 +52,9 @@ What to expect at this upgrade:
 - **If you copied a compose file**, add `SERVER_WORKERS` and `DB_POOL_MAX` to
   the app's `environment:` list, or take the release's file: a variable that
   is not listed there does not reach the container.
-- **Rolling back** needs nothing: an older release ignores the new table and
-  the new variables.
+- **Rolling back** is as for any release that ran a migration: restore the
+  database backup you took before upgrading, then start the older release.
+  Unset `SERVER_WORKERS` first; an older release does not know it.
 
 ### A change request's body is its description (0.32+)
 

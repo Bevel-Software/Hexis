@@ -170,7 +170,15 @@ describe('setup routes when the startup phase ran on another server-worker', () 
    */
   it('a save through one worker waits for the save another worker is in the middle of', async () => {
     const locks = new MemoryKeyedLock();
-    const turn = <T,>(work: () => Promise<T>) => locks.run(LOCKS.setupSave, ['deployment'], work);
+    // Who has asked for the deployment's turn, in the order they asked: what
+    // shows that the second save reached the queue, and is not merely late.
+    const asked: string[] = [];
+    const turnOf =
+      (name: string) =>
+      <T,>(work: () => Promise<T>) => {
+        asked.push(name);
+        return locks.run(LOCKS.setupSave, ['deployment'], work);
+      };
     const order: string[] = [];
     let finishFirst: () => void = () => undefined;
     // Each worker's boot met the unreachable host, so each save runs the phase.
@@ -190,7 +198,7 @@ describe('setup routes when the startup phase ran on another server-worker', () 
           },
           lastFailure: () => state.failure,
         },
-        turn,
+        turnOf(name),
       );
     };
     const a = worker('a', true);
@@ -202,7 +210,9 @@ describe('setup routes when the startup phase ran on another server-worker', () 
     const first = post(a.base, '/api/setup/settings', { settings: { gitUsername: 'x-access-token' } });
     await vi.waitFor(() => expect(order).toEqual(['a runs']));
     const second = post(b.base, '/api/setup/settings', { settings: { gitUsername: 'x-access-token' } });
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    // It has asked for the turn, and is given time to be let through wrongly.
+    await vi.waitFor(() => expect(asked).toEqual(['a', 'b']));
+    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(order).toEqual(['a runs']);
 
     finishFirst();

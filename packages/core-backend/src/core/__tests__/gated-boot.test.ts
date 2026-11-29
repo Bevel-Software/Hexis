@@ -131,10 +131,20 @@ describe('startCore with several server-workers', () => {
     const locks = new MemoryKeyedLock();
     const shared = new MemorySharedState();
     const hub = new MemorySignalHub();
-    const worker = (name: string, bootId: string | null = 'boot-1') => {
+    /**
+     * `cutOff`: this worker's connection to the others is down. It shares the
+     * lock and the store (the database is one) and hears nothing, on a hub of
+     * its own, until that hub says announcements may have been missed.
+     */
+    const worker = (
+      name: string,
+      bootId: string | null = 'boot-1',
+      more: { cutOff?: MemorySignalHub; now?: () => number } = {},
+    ) => {
       const phase = new SharedStartupPhase({
-        state: { locks, shared, signal: hub.join(name) },
+        state: { locks, shared, signal: (more.cutOff ?? hub).join(name) },
         ...(bootId === null ? {} : { bootId }),
+        ...(more.now ? { now: more.now } : {}),
         redact: (text) => text,
         classify: failureOf,
         survivable: bootMaySurvive,
@@ -342,18 +352,108 @@ describe('startCore with several server-workers', () => {
     const { worker, hub } = deployment(async () => {
       if (!reachable) throw new ClassifiedFailure('git fetch failed: could not resolve host', gitFailure('unreachable'));
     });
+    // b's connection to the others is down from the start.
+    const bsOwn = new MemorySignalHub();
     const a = worker('a');
-    const b = worker('b');
+    const b = worker('b', 'boot-1', { cutOff: bsOwn });
     await startCore(a.core);
     await startCore(b.core);
     reachable = true;
-    // b's connection to the others is down while a's run succeeds…
-    const heard = b.phase.failure();
     await a.core.kbStartupRunner.runAll();
-    expect(heard).not.toBeNull();
-    // …and when it is back, b asks what it missed.
-    hub.gapAll();
+    await hub.settled();
+    await bsOwn.settled();
+    // a is open; b heard nothing and still stands on the failure.
+    expect(a.phase.failure()).toBeNull();
+    expect(b.phase.failure()).not.toBeNull();
+    // Its connection is back: it asks what it missed.
+    bsOwn.gapAll();
     await vi.waitFor(() => expect(b.phase.failure()).toBeNull());
+  });
+
+  /**
+   * A worker whose connection drops in the middle of its OWN run reads the
+   * record back when it returns, and the record says `running`: its own. Taken
+   * for a run elsewhere, nothing would ever end it (a run's result is
+   * announced to the others, not to the worker that ran it), and that worker
+   * would stay shut after a run that succeeded.
+   */
+  it('a worker that reads its own record back in the middle of its run does not take it for a run elsewhere', async () => {
+    let finish: () => void = () => undefined;
+    const { worker, hub } = deployment(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const a = worker('a');
+    const b = worker('b');
+    const running = a.core.kbStartupRunner.runAll();
+    await vi.waitFor(() => expect(b.phase.runningElsewhere()).toBe(true));
+    hub.gapAll();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(a.phase.runningElsewhere()).toBe(false);
+    finish();
+    await running;
+    expect(a.phase.runningElsewhere()).toBe(false);
+    await vi.waitFor(() => expect(b.phase.runningElsewhere()).toBe(false));
+  });
+
+  /** A token the host rejected is offered once, not once per worker that was waiting to retry. */
+  it('a retry that waited behind a run that has just failed takes that failure over and does not run', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ran: string[] = [];
+    const { worker } = deployment(async (name) => {
+      ran.push(name);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      throw new ClassifiedFailure('git push failed: Authentication failed', gitFailure('credentials-rejected'));
+    });
+    const a = worker('a', null);
+    const b = worker('b', null);
+    const both = await Promise.allSettled([
+      a.core.kbStartupRunner.runAll({ adoptRecent: true }),
+      b.core.kbStartupRunner.runAll({ adoptRecent: true }),
+    ]);
+    expect(both.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+    expect(ran).toHaveLength(1);
+    expect(b.phase.failureKind()).toEqual(gitFailure('credentials-rejected'));
+    expect(a.phase.failureKind()).toEqual(gitFailure('credentials-rejected'));
+  });
+
+  /**
+   * What a worker is told just before another one's run (the repository mode
+   * a save put in effect) reaches it before that run announces itself. It is
+   * shut from the first, and the run's own announcements take over.
+   */
+  it('a worker told that a run is about to start elsewhere is shut at once, until that run has ended', async () => {
+    let finish: () => void = () => undefined;
+    const { worker } = deployment(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const a = worker('a');
+    const b = worker('b');
+    b.phase.expectRunElsewhere();
+    expect(b.phase.runningElsewhere()).toBe(true);
+    const running = a.core.kbStartupRunner.runAll();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(b.phase.runningElsewhere()).toBe(true);
+    finish();
+    await running;
+    await vi.waitFor(() => expect(b.phase.runningElsewhere()).toBe(false));
+  });
+
+  it('and is not kept shut by a run that never comes', () => {
+    let now = 1_000_000;
+    const { worker } = deployment(async () => undefined);
+    const b = worker('b', 'boot-1', { now: () => now });
+    b.phase.expectRunElsewhere();
+    expect(b.phase.runningElsewhere()).toBe(true);
+    now += 29_000;
+    expect(b.phase.runningElsewhere()).toBe(true);
+    now += 2_000;
+    expect(b.phase.runningElsewhere()).toBe(false);
   });
 
   it('without a boot id (a deployment of one worker) the phase runs at every start, as it always did', async () => {

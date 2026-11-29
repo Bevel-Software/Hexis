@@ -126,7 +126,10 @@ class WorkerCache<V> implements IWorkerCache<V> {
     // have read what this drop is about, and one counter cannot tell.
     this.generation++;
     this.entries.delete(key);
-    this.loading.delete(key);
+    // Every load in flight, for the same reason: none of them will be kept
+    // (the generation moved), so none may be joined by a caller who arrives
+    // after this drop and is owed a value read after it.
+    this.loading.clear();
   }
 
   dropAll(): void {

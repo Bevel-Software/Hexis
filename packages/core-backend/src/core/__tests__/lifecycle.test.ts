@@ -385,6 +385,30 @@ describe('createShutdown', () => {
     ]);
   });
 
+  /**
+   * The state services are made first, before any module that declares a
+   * job: a stop that lands mid-boot finds them there with the rest still
+   * missing. They hold a database connection and whatever jobs were already
+   * registered, and are let go of all the same.
+   */
+  it('still stops the state services when the stop lands before the other background jobs were built', async () => {
+    const d = deps();
+    delete (d.deps as { pluginJoinRequestJobs?: unknown }).pluginJoinRequestJobs;
+    const shutdown = createShutdown(d.deps as never);
+    const done = shutdown('SIGTERM');
+    await settle();
+    d.finishClose();
+    await expect(done).resolves.toBeUndefined();
+    expect(d.order).toEqual([
+      'server.close',
+      'server.closeAllConnections',
+      'state.jobs.stop',
+      'commitWorker.stop',
+      'state.stop',
+      'db.end',
+    ]);
+  });
+
   it('does not wait past the budget for jobs that never finish, and still ends the pool', async () => {
     const d = deps();
     d.deps.pluginJoinRequestJobs!.drain = () => {

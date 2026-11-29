@@ -19,7 +19,9 @@ Changed, and to be adapted by an overlay:
 - `FileChangeNotifier.onFilesChanged(listener, audience)` and `VersionControlEventBus.onEmit(listener, audience)` take a required audience: `'every-worker'` for what each worker must do for itself (drop a cache, push to its browser streams), `'origin-worker'` for work that must happen once per change.
 - A service's `invalidate()` now also tells the other workers; a listener that already runs on every worker calls `invalidateLocal()`.
 - `AgentUploadStore` and `AgentDownloadStore` keep their records in shared stores: their methods are async, and their constructors need `shared` (and `locks` for downloads).
-- `FixedWindowRateLimiter` is async and needs a shared counter; `createAuthRoutes` requires `options.shared`.
+- `FixedWindowRateLimiter` is async and needs a shared counter and a secret (stored keys are an HMAC under it, no longer a plain hash); `createAuthRoutes` requires `options.shared` and `options.attemptKeySecret`. An attempt that cannot be counted is answered 503 by the route.
+- `AgentUploadStore` takes `locks` (one user's tokens are counted and minted in one step).
+- The shared store's contract is stricter: every write of a key (`set`, `setIfAbsent`, `delete`, `take`, `update`) takes the key's lock, so an `update` is never interleaved with another write of that key. The counter's window is judged by the database's clock.
 - `CoreServices.tmpSweeper` and `TmpSweeper` are gone: the sweep is a job the workspace service declares. Timed work is declared through `jobs()` and registered on `state.jobs`, not started with `setInterval`.
 - `CoreServices.whileCommitsHeld` stops commits on every worker: the calling worker takes the commit-worker lease over first, and is refused (`CommitsNotHeldError`, 503) if the holder does not hand over within two minutes.
 - `KbStartupRunner.runAll(opts?)` takes `{ bootId, adoptRecent }`, and the runner takes `state` (locks, shared store, signal). A boot whose phase another worker of the same start already ran takes that run's result over, a failure included.

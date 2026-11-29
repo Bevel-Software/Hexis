@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
+import { createHmac } from 'node:crypto';
 import type { Router, RequestHandler } from 'express';
 import { createAuthRoutes } from '../modules/auth/auth.routes.js';
 import { authCookieSecure } from '../modules/auth/auth.middleware.js';
@@ -395,7 +396,13 @@ export async function createCoreServer(
       // The cookie's Secure flag follows the scheme the deployment is reached
       // on, as the SSO providers' does: one rule for every sign-in path. The
       // attempt limits are counted in the deployment's shared state.
-      { cookieSecure: authCookieSecure(core.config.publicBackendUrl), shared: core.state.shared },
+      {
+        cookieSecure: authCookieSecure(core.config.publicBackendUrl),
+        shared: core.state.shared,
+        // A secret of its own, made from the deployment's: the same on every
+        // server-worker, and of no use for forging a session.
+        attemptKeySecret: createHmac('sha256', core.config.jwtSecret).update('sign-in-attempt-keys').digest('hex'),
+      },
     ),
   );
 

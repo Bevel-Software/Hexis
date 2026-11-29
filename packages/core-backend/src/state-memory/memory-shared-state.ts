@@ -108,8 +108,14 @@ class MemoryStore<V> implements ISharedStore<V> {
   }
 
   private write(key: string, value: V, opts: StoreWriteOptions | undefined): void {
+    const json = JSON.stringify(value) as string | undefined;
+    // `undefined`, a function, a symbol: nothing to write down. Refused here,
+    // where it is written, and not at the read that would fail to parse it.
+    if (typeof json !== 'string') {
+      throw new TypeError(`A shared record is plain JSON; "${key}" was given a value that cannot be written (${typeof value}).`);
+    }
     this.rows.set(key, {
-      json: JSON.stringify(value),
+      json,
       expiresAt: opts?.ttlMs === undefined ? null : this.now() + opts.ttlMs,
     });
   }

@@ -159,9 +159,12 @@ What to know:
   workers keep failing right after starting, the container exits so that its
   restart policy and your monitoring see it.
 - **Database connections.** Each worker opens up to `DB_POOL_MAX` connections
-  and two more. Up to sixteen workers this fits a database with the default
-  limit of 100 connections; above that, raise `max_connections`. A connection
-  pooler in front of Postgres must be in session mode.
+  and two more, so the database must allow
+  `SERVER_WORKERS × (DB_POOL_MAX + 2)`. With `DB_POOL_MAX` unset the pool is
+  sized so that up to sixteen workers fit the default limit of 100
+  connections; with more workers, or a `DB_POOL_MAX` of your own, check that
+  sum against `max_connections`. A connection pooler in front of Postgres must
+  be in session mode.
 - **Restarting without a gap.** Sending `SIGHUP` to the container's main
   process replaces the workers one at a time, each new one answering before
   the old one stops: `docker compose kill -s HUP app`.

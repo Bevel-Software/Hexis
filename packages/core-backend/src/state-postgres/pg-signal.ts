@@ -144,7 +144,18 @@ export class PgSignal {
       const batch: string[] = [];
       let bytes = 2;
       while (this.queue.length > 0) {
-        let wire = JSON.stringify(this.queue[0]);
+        let wire: string;
+        try {
+          wire = JSON.stringify(this.queue[0]);
+        } catch (err) {
+          // A payload that cannot be written down (a cycle, a BigInt) can
+          // never be sent. Dropped and said, so that it does not stand at the
+          // head of the queue for ever and hold back every signal behind it.
+          const unsendable = this.queue.shift();
+          const what = unsendable && 't' in unsendable ? unsendable.t : unsendable && 'ask' in unsendable ? unsendable.ask : 'an answer';
+          log.error(`a signal cannot be sent to the other workers and is dropped (${what}):`, { err });
+          continue;
+        }
         if (Buffer.byteLength(wire) > MAX_NOTIFY_BYTES - 2) {
           const parked = await this.park(this.queue[0]!);
           if (parked === null) {

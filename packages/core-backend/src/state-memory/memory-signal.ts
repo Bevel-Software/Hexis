@@ -47,6 +47,8 @@ interface Subscription {
 }
 
 const DEFAULT_ASK_TIMEOUT_MS = 2_000;
+/** What a question's time limit resolves to, told apart from every answer. */
+const OUT_OF_TIME: unique symbol = Symbol('out-of-time');
 
 /**
  * The signal inside one process: listeners run where the signal is
@@ -93,11 +95,28 @@ export class MemorySignal implements ISignal {
   }
 
   async ask<Q, A>(topic: AskTopic<Q, A>, question: Q, opts: { timeoutMs?: number } = {}): Promise<A | undefined> {
-    const local = await this.answerLocally(topic.name, question);
+    // One time limit for the whole question: this worker's own responders
+    // are under it as the other workers are. A responder here that never
+    // answers would otherwise hold the asker for ever, whatever limit it gave.
+    const timeoutMs = opts.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS;
+    const startedAt = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const outOfTime = new Promise<typeof OUT_OF_TIME>((resolve) => {
+      timer = setTimeout(() => resolve(OUT_OF_TIME), timeoutMs);
+    });
+    let local: unknown;
+    try {
+      local = await Promise.race([this.answerLocally(topic.name, question), outOfTime]);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (local === OUT_OF_TIME) return undefined;
     if (local !== undefined) return local as A;
     if (!this.opts.askOthers) return undefined;
+    const left = timeoutMs - (Date.now() - startedAt);
+    if (left <= 0) return undefined;
     try {
-      return (await this.opts.askOthers(topic.name, question, opts.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS)) as A | undefined;
+      return (await this.opts.askOthers(topic.name, question, left)) as A | undefined;
     } catch (err) {
       log.warn(`asking the other workers "${topic.name}" failed:`, { err });
       return undefined;

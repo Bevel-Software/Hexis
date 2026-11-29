@@ -51,7 +51,7 @@ describe.skipIf(!PG_ADMIN_URL)('a password change and the sessions opened before
     auth = new AuthService(db, { jwtSecret: JWT_SECRET, adminEmail: '', adminPassword: '', allowedEmailDomains: [] });
     const app = express();
     app.use(express.json());
-    app.use('/api', createAuthRoutes(auth, createAuthMiddleware(auth), [], true, { shared: new MemorySharedState() }));
+    app.use('/api', createAuthRoutes(auth, createAuthMiddleware(auth), [], true, { shared: new MemorySharedState(), attemptKeySecret: 'a-secret' }));
     await new Promise<void>((resolve) => {
       server = app.listen(0, resolve);
     });

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import type { ISharedCounter } from '../../contracts/state/index.js';
 
 /**
@@ -10,9 +10,11 @@ import type { ISharedCounter } from '../../contracts/state/index.js';
  * would get the limit once per worker, and a limit of ten would be forty.
  *
  * A key is made from an address or an account (an IP, an IP with an email),
- * so it is hashed before it is stored: the counter's rows are not sealed
- * like the personal-data columns, and the limiter only ever needs to find
- * the same key again, never to read it back.
+ * and the counter's rows are not sealed like the personal-data columns. So
+ * what is stored is the key's HMAC under a secret of the deployment's: the
+ * limiter only ever needs to find the same key again, never to read it back,
+ * and without the secret a stored key cannot be turned back into an address
+ * by trying every address (which a plain hash of an IPv4 address allows).
  */
 export class FixedWindowRateLimiter {
   constructor(
@@ -21,14 +23,18 @@ export class FixedWindowRateLimiter {
     private readonly windowMs: number,
     /** Where the counts are kept: a shared counter of this limiter's own. */
     private readonly counter: ISharedCounter,
-  ) {}
+    /** The deployment's secret the stored keys are made under. The same on every server-worker. */
+    private readonly secret: string,
+  ) {
+    if (!secret) throw new Error('The rate limiter needs the secret its stored keys are made under.');
+  }
 
   /**
    * Record one attempt for `key`; answers true when the attempt is ALLOWED
    * (the key is within its budget for the current window).
    */
   async consume(key: string): Promise<boolean> {
-    const window = await this.counter.increment(hashed(key), this.windowMs);
+    const window = await this.counter.increment(this.stored(key), this.windowMs);
     return window.count <= this.max;
   }
 
@@ -37,10 +43,10 @@ export class FixedWindowRateLimiter {
    * users who fumbled a few attempts aren't locked out of their next visit.
    */
   async reset(key: string): Promise<void> {
-    await this.counter.reset(hashed(key));
+    await this.counter.reset(this.stored(key));
   }
-}
 
-function hashed(key: string): string {
-  return createHash('sha256').update(key).digest('hex');
+  private stored(key: string): string {
+    return createHmac('sha256', this.secret).update(key).digest('hex');
+  }
 }

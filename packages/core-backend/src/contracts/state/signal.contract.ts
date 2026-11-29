@@ -60,8 +60,11 @@ export interface ISignal {
   /**
    * Tell every worker. Listeners on this worker have run when this returns
    * (a promise one answers is not awaited); other workers hear it afterwards.
-   * Never throws: a listener that fails, or a database that cannot carry the
-   * signal, is logged.
+   * A listener that fails, or a database that cannot carry the signal, is
+   * logged and never thrown to the publisher. One thing is thrown, and only
+   * under test: a payload that is not plain JSON, which would not arrive at
+   * another worker as it was sent. That is a fault in the publishing code,
+   * and the suite is where it should stop.
    */
   publish<T>(topic: SignalTopic<T>, payload: T): void;
 

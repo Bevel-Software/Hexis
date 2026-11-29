@@ -212,6 +212,14 @@ export class KbRepository implements IKbRepository {
    * in flight for the one that went must not stamp its result on the new one.
    */
   private generation = 0;
+  /**
+   * The instant this worker last learned that the repository is not the one
+   * its fetch records are about (set aside, or pointed at another address),
+   * here or from another worker. A shared record of a fetch from before it
+   * is of the repository that went, whenever it was written and whether or
+   * not it has been removed yet, and answers nobody.
+   */
+  private staleBefore = 0;
 
   /** The credential fingerprint last stamped into the repository's config, this process. */
   private stampedCredentials: string | null = null;
@@ -256,6 +264,9 @@ export class KbRepository implements IKbRepository {
     return (
       stamp !== null &&
       stamp.ok &&
+      // Of the repository as it is now, not of the one that was set aside or
+      // pointed elsewhere since (see `staleBefore`).
+      stamp.at > this.staleBefore &&
       now - stamp.at < opts.maxAgeMs &&
       (opts.fetchedSince === undefined || stamp.at > opts.fetchedSince)
     );
@@ -541,9 +552,13 @@ export class KbRepository implements IKbRepository {
         }
         // Recorded inside the lock, so the worker waiting behind this one
         // reads it. A stamp that cannot be written costs that worker a fetch.
-        await this.fetchStamps
-          ?.set(this.dir, { at: startedAt, ok: true }, { ttlMs: FETCH_STAMP_TTL_MS })
-          .catch(() => undefined);
+        // And only for the repository this fetch was started on: one that was
+        // set aside meanwhile has no fetch to its name.
+        if (generation === this.generation) {
+          await this.fetchStamps
+            ?.set(this.dir, { at: startedAt, ok: true }, { ttlMs: FETCH_STAMP_TTL_MS })
+            .catch(() => undefined);
+        }
       })
       .then(
         () => {
@@ -579,8 +594,12 @@ export class KbRepository implements IKbRepository {
    */
   forget(): void {
     this.forgetLocal();
-    // The shared record of the last fetch was of the repository that went:
-    // without this the next caller, on any worker, would take it for fresh.
+    // The shared record of the last fetch was of the repository that went.
+    // Removing it is tidiness, not what keeps it from being believed: that
+    // is `staleBefore`, set on this worker above and on each of the others
+    // as it hears the announcement, so it does not matter that the removal
+    // has not finished when they hear, nor that a fetch still in flight on
+    // some worker writes its record after it.
     void this.fetchStamps?.delete(this.dir).catch(() => undefined);
     this.setAside.announce(null);
   }
@@ -588,6 +607,7 @@ export class KbRepository implements IKbRepository {
   /** {@link forget} for THIS server-worker's record. */
   private forgetLocal(): void {
     this.generation++;
+    this.staleBefore = fetchInstant();
     this.lastSuccessAt = 0;
     this.lastFailureAt = 0;
     this.lastOk = null;
@@ -937,6 +957,11 @@ export class KbRepository implements IKbRepository {
     await this.exclusive(async () => {
       await this.git(['remote', 'set-url', 'origin', url]);
       this.generation++;
+      // What was fetched was fetched from the old address: no record of it,
+      // this worker's or the one the workers share, answers for the new one.
+      this.staleBefore = fetchInstant();
+      void this.fetchStamps?.delete(this.dir).catch(() => undefined);
+      this.setAside.announce(null);
       this.lastSuccessAt = 0;
       this.lastFailureAt = 0;
       this.lastOk = null;

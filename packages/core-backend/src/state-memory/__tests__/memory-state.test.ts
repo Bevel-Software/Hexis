@@ -23,6 +23,16 @@ describe('shared state in memory', () => {
     expect(() => new MemorySharedState().store({ name: 'Not OK' })).toThrow(/lowercase/);
   });
 
+  /** Refused where it is written, not at the read that could not parse it. */
+  it('refuses a value that cannot be written down, at the write', async () => {
+    const store = new MemorySharedState().store<unknown>({ name: 'unwritable' });
+    await expect(store.set('k', undefined)).rejects.toBeInstanceOf(TypeError);
+    await expect(store.set('k', () => 1)).rejects.toBeInstanceOf(TypeError);
+    expect(await store.get('k')).toBeUndefined();
+    await store.set('k', { fine: true });
+    expect(await store.get('k')).toEqual({ fine: true });
+  });
+
   it('hands back a copy, never the object that was stored', async () => {
     const store = new MemorySharedState().store<{ list: number[] }>({ name: 'copies' });
     const value = { list: [1] };
@@ -128,6 +138,21 @@ describe('signal in memory', () => {
     expect(await b.ask(WHO, { id: 'nobody' })).toBeUndefined();
   });
 
+  /**
+   * The time limit is the asker's, and covers whoever is asked: this
+   * worker's own responder as much as another worker's. One that never
+   * answers would otherwise hold the asker for ever.
+   */
+  it('a question is given up on at its time limit, even when the responder that stalls is this worker’s own', async () => {
+    const hub = new MemorySignalHub();
+    const a = hub.join();
+    hub.join();
+    a.answer(WHO, () => new Promise<undefined>(() => undefined));
+    const startedAt = Date.now();
+    expect(await a.ask(WHO, { id: 'anyone' }, { timeoutMs: 60 })).toBeUndefined();
+    expect(Date.now() - startedAt).toBeLessThan(1000);
+  });
+
   it('unsubscribing stops delivery', () => {
     const signal = new MemorySignal();
     const heard: number[] = [];
@@ -193,6 +218,34 @@ describe('a worker\'s caches', () => {
     expect(cache.get('k')).toBeUndefined();
     expect(await cache.getOrLoad('k', async () => 'new tree')).toBe('new tree');
     expect(cache.get('k')).toBe('new tree');
+  });
+
+  /**
+   * A drop of ONE key moves the generation, so no load in flight will be
+   * kept, whichever key it is for (it may have read what the drop is about).
+   * A caller who arrives after the drop must not be handed such a load to
+   * wait on: it would get a value read before the change it came after.
+   */
+  it('a caller arriving after a drop of another key does not join a load that started before it', async () => {
+    const signal = new MemorySignal();
+    const cache = new WorkerCaches(signal).create<string>({
+      name: 'by-key',
+      dropOn: [{ topic: TREE, keys: (p: { paths: string[] }) => p.paths }],
+    });
+    let release!: () => void;
+    const before = cache.getOrLoad(
+      'a.md',
+      () =>
+        new Promise<string>((resolve) => {
+          release = () => resolve('read before the change');
+        }),
+    );
+    signal.publish(TREE, { paths: ['b.md'] });
+    const after = cache.getOrLoad('a.md', async () => 'read after the change');
+    release();
+    expect(await before).toBe('read before the change');
+    expect(await after).toBe('read after the change');
+    expect(cache.get('a.md')).toBe('read after the change');
   });
 
   it('honours a lifetime and a size bound', () => {
@@ -326,6 +379,43 @@ describe('the job runner', () => {
       { name: 'failing', runs: 'every-worker', everyMs: 5 },
       { name: 'slow', runs: 'once', everyMs: 1 },
     ]);
+  });
+
+  /**
+   * The lease goes and comes back within the length of one run (a database
+   * hiccup). The run that was told to stop is still on its way out when the
+   * lease is held again: the job waits for it, and only then starts.
+   */
+  it('does not start a job again on a lease regained while its last run is still ending', async () => {
+    const lease = new HandLease();
+    lease.held = true;
+    const runner = new JobRunner(lease);
+    let inside = 0;
+    let most = 0;
+    let runs = 0;
+    runner.register({
+      name: 'slow',
+      runs: 'once',
+      run: async () => {
+        runs++;
+        inside++;
+        most = Math.max(most, inside);
+        await sleep(60);
+        inside--;
+      },
+    });
+    runner.start();
+    await sleep(15);
+    expect(inside).toBe(1);
+    lease.lose();
+    lease.take();
+    await sleep(20);
+    // Still the first run, alone.
+    expect(runs).toBe(1);
+    await sleep(120);
+    expect(runs).toBe(2);
+    expect(most).toBe(1);
+    await runner.stop();
   });
 
   it('runs a job without a period once per start', async () => {

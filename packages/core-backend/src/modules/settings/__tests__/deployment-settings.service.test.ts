@@ -9,7 +9,9 @@ import {
   LEGACY_LAYOUT_ENV_VARS,
   retireMergedBranchesOn,
   parseToolReadOnlyOverrides,
+  SETTINGS_CHANGED,
 } from '../deployment-settings.service.js';
+import { MemorySignalHub } from '../../../state-memory/index.js';
 import type { Database } from '../../database/connection.js';
 import { ToolReadOnlyHints, ToolRegistry } from '../../tool-registry/index.js';
 import { toolDef } from '../../tool-helpers/index.js';
@@ -57,6 +59,13 @@ function makeDb() {
     // key AND value, by reading the bound parameters off the drizzle `where`.
     delete: () => ({
       where: (predicate: unknown) => {
+        // `delete … where key = ?` (a clear) removes that key's row. The
+        // conditional swap below binds a value too, and removes in `returning`.
+        const bound = boundParams(predicate);
+        if (bound.length === 1) {
+          const at = rows.findIndex((r) => r.key === bound[0]);
+          if (at !== -1) rows.splice(at, 1);
+        }
         const done = Promise.resolve();
         return Object.assign(done, {
           returning: () => {
@@ -762,5 +771,102 @@ describe('the read-only overrides setting holds only a map of tool names to bool
 
   it.each(['[]', 'true', '{"read_file":"false"}', '{"bad name":true}', 'not json'])('refuses %s', (raw) => {
     expect(parseToolReadOnlyOverrides(raw)).toBeNull();
+  });
+});
+
+/**
+ * Each server-worker keeps its own copy of the rows. A write on one is told
+ * to the others, which read the rows again. Two workers here are two services
+ * over one table and one hub.
+ */
+describe('DeploymentSettingsService — with several server-workers', () => {
+  function twoWorkers(opts: { reloadRetryMs?: number } = {}) {
+    const table = makeDb();
+    const hub = new MemorySignalHub();
+    const signalA = hub.join('a');
+    const announced = { count: 0 };
+    signalA.on(SETTINGS_CHANGED, 'origin-worker', () => void announced.count++);
+    const a = new DeploymentSettingsService(table.db, ENC_KEY, CORE_SETTINGS, { signal: signalA });
+    const b = new DeploymentSettingsService(table.db, ENC_KEY, CORE_SETTINGS, { signal: hub.join('b'), ...opts });
+    const settled = async () => {
+      await hub.settled();
+      await b.reloaded();
+    };
+    return { a, b, table, announced, settled };
+  }
+
+  it('a save through one worker is in effect on the other once it has read the rows again', async () => {
+    const { a, b, settled } = twoWorkers();
+    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+    expect(a.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+    await settled();
+    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+  });
+
+  /**
+   * A worker reading in the middle of a save would take half of it for a
+   * configuration: the new address with the old token. So a save says it
+   * once, at its end, however many rows it wrote and removed.
+   */
+  it('a save of several settings, one of them removed, is told to the others once', async () => {
+    const { a, b, announced, settled } = twoWorkers();
+    await a.save({ auditRetentionDays: '30', kbRepoUrl: 'https://example.com/one.git' }, null);
+    await settled();
+    announced.count = 0;
+    await a.save({ auditRetentionDays: '', kbRepoUrl: 'https://example.com/two.git', gitUsername: 'x-access-token' }, null);
+    expect(announced.count).toBe(1);
+    await settled();
+    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/two.git');
+    expect(b.resolve('auditRetentionDays')).toBe('');
+  });
+
+  /**
+   * The rows a failed save did write are in the database, and in the copy of
+   * the worker that wrote them. Said only on success, the other workers would
+   * never read them and the two would disagree until something else was saved.
+   */
+  it('a save that fails part-way is still told to the others, which read what it did write', async () => {
+    const { a, b, table, announced, settled } = twoWorkers();
+    const insert = table.db.insert.bind(table.db);
+    (table.db as unknown as { insert: unknown }).insert = (...args: unknown[]) => {
+      const builder = (insert as (...a: unknown[]) => { values(v: { key: string }): unknown })(...args);
+      return {
+        values: (v: { key: string }) => {
+          if (v.key === 'gitUsername') throw new Error('the database went away');
+          return builder.values(v);
+        },
+      };
+    };
+    await expect(
+      a.save({ kbRepoUrl: 'https://example.com/one.git', gitUsername: 'x-access-token' }, null),
+    ).rejects.toThrow('the database went away');
+    expect(announced.count).toBe(1);
+    await settled();
+    expect(b.resolve('kbRepoUrl')).toBe(a.resolve('kbRepoUrl'));
+    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+  });
+
+  /**
+   * The announcement is spent by the read it started. A worker whose read
+   * failed knows its copy is behind and that nothing will say so again, so
+   * it reads again until it can.
+   */
+  it('a worker that could not read the rows again tries until it can', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 15 });
+    const select = table.db.select.bind(table.db);
+    let failures = 2;
+    (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
+      if (failures > 0) {
+        failures--;
+        return { from: () => Promise.reject(new Error('connection refused')) };
+      }
+      return (select as (...a: unknown[]) => unknown)(...args);
+    };
+    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+    await settled();
+    expect(b.resolve('kbRepoUrl')).toBe('');
+    await vi.waitFor(() => expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git'), { timeout: 2000 });
+    vi.restoreAllMocks();
   });
 });

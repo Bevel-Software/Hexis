@@ -250,18 +250,18 @@ function assertEditable(state: string): void {
 /** What the access layer answers for the changed paths of a request, or null when it cannot. */
 type EligibleWritersAtRef = Awaited<ReturnType<IAccessControl['eligibleWritersForPathsAtRef']>>;
 
-/**
- * The one question the open asks of accounts: which of these addresses have
- * a live account. `AuthService.findActiveAccountsByEmail` answers it in a
- * single indexed read; the shape is spelled here so the version-control module
- * imports nothing of auth's. Keyed by the canonical address asked for.
- */
 /** The state contracts the version-control service is handed (see `contracts/state`). */
 export interface VersionControlState {
   /** The deployment's lock, for the branch lifecycle. */
   locks?: IKeyedLock;
 }
 
+/**
+ * The one question the open asks of accounts: which of these addresses have
+ * a live account. `AuthService.findActiveAccountsByEmail` answers it in a
+ * single indexed read; the shape is spelled here so the version-control module
+ * imports nothing of auth's. Keyed by the canonical address asked for.
+ */
 export interface ApproverAccounts {
   findActiveAccountsByEmail(
     emails: readonly string[],
@@ -4195,13 +4195,18 @@ export class VersionControlService implements IVersionControlService {
       {
         name: 'change-requests-with-deleted-branches',
         runs: 'once',
-        run: async () => {
+        run: async (signal) => {
+          // Told to stop (this worker no longer holds the lease, or is
+          // shutting down): each step that has not started yet is left to
+          // the worker that runs the job next.
+          if (signal.aborted) return;
           try {
             const n = await this.closeChangeRequestsWithDeletedBranches();
             if (n > 0) crLog.info(`closed ${n} change request${n === 1 ? '' : 's'} with a deleted branch`);
           } catch (err) {
             crLog.warn('deleted-branch sweep failed:', { err });
           }
+          if (signal.aborted) return;
           // Then the tidy-up: open requests that propose nothing are closed,
           // and the branches merged requests left behind removed (behind its
           // own setting). Fails safe on a failed fetch, and never throws.

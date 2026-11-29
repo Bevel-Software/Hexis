@@ -360,7 +360,7 @@ describe('OidcAuthProvider — live configuration', () => {
     app.use(express.json());
     app.use(
       '/api',
-      createAuthRoutes(authService, (_req, _res, next) => next(), [overlay, oidc], true, { shared: new MemorySharedState() }),
+      createAuthRoutes(authService, (_req, _res, next) => next(), [overlay, oidc], true, { shared: new MemorySharedState(), attemptKeySecret: 'a-secret' }),
     );
     const base = await listen(app);
     const probe = async () =>

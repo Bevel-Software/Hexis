@@ -37,6 +37,25 @@ const LAYER_MESSAGES = {
     `Node's own modules and its own files, nothing else. ${LAYERS_DOC}`,
 }
 
+/**
+ * An import, from a file of the backend, that reaches one of the layer
+ * folders named in `forbidden` (`a|b|c`). ONE pattern for every layer rule, so
+ * that a layer cannot be reached by spelling the path another way:
+ *
+ *   - a relative climb to the folder (`../core/x.js`);
+ *   - a climb that goes up further and comes back through `src/`
+ *     (`../../../src/core/x.js`);
+ *   - the package's own name (`@bevel-software/platform-core-backend/supervisor`);
+ *   - the folder itself with nothing after it (`../core`, its index).
+ *
+ * `climb` is the relative part: any number of `../` by default; a module
+ * file passes the exact number that leads from it to `src/`, because fewer
+ * would still be inside its own module (`../core/` from a module's subfolder
+ * is that module's own folder of that name).
+ */
+const reachesLayer = (forbidden, climb = '(?:\\.\\./)+') =>
+  `^(?:${climb}|(?:\\.\\./)+(?:[^/]+/)*src/|@bevel-software/platform-core-backend/(?:dist/|src/)?)(?:${forbidden})(?:/|$)`
+
 // The process-wide live bindings a backend module must not import; see the
 // block that uses them below.
 const LIVE_BINDING_PATHS = [
@@ -200,7 +219,7 @@ export default defineConfig([
     layers: {
       'packages/core-backend': (depth) => [
         {
-          regex: `^(?:\\.\\./){${depth + 2}}(?:state-memory|state-postgres|core|tenancy|supervisor)/`,
+          regex: reachesLayer('state-memory|state-postgres|core|tenancy|supervisor', `(?:\\.\\./){${depth + 2}}`),
           message: LAYER_MESSAGES.module,
         },
       ],
@@ -213,6 +232,9 @@ export default defineConfig([
   //
   //   contracts/        interfaces and data. Imports nothing of the package.
   //   shared/           utilities with no state of their own. Imports contracts.
+  //                     (One file from before the layers still imports two
+  //                     module TYPES, `pending-proposals.ts`; it is excused
+  //                     below by name, and nothing new may join it.)
   //   state-memory/     the state contracts inside one process.
   //   state-postgres/   the state contracts across server-workers.
   //   modules/          the domains. Import contracts and shared (above).
@@ -227,19 +249,19 @@ export default defineConfig([
   // its fixture from whichever implementation it needs.
   ...[
     ['contracts', 'modules|core|tenancy|shared|state-memory|state-postgres|supervisor', LAYER_MESSAGES.contracts],
-    ['shared', 'core|tenancy|state-memory|state-postgres|supervisor', LAYER_MESSAGES.shared],
+    ['shared', 'modules|core|tenancy|state-memory|state-postgres|supervisor', LAYER_MESSAGES.shared, ['packages/core-backend/src/shared/pending-proposals.ts']],
     ['state-memory', 'modules|core|tenancy|state-postgres|supervisor', LAYER_MESSAGES.stateMemory],
     ['state-postgres', 'modules|core|tenancy|state-memory|supervisor', LAYER_MESSAGES.statePostgres],
-  ].map(([folder, forbidden, message]) => ({
+  ].map(([folder, forbidden, message, excused = []]) => ({
     name: `layers/core-backend/${folder}`,
     files: [`packages/core-backend/src/${folder}/**/*.ts`],
-    ignores: MODULE_BOUNDARY_TEST_FILES,
+    ignores: [...MODULE_BOUNDARY_TEST_FILES, ...excused],
     rules: {
       'no-restricted-imports': [
         'error',
         {
           paths: LIVE_BINDING_PATHS,
-          patterns: [{ regex: `^(?:\\.\\./)+(?:${forbidden})/`, message }],
+          patterns: [{ regex: reachesLayer(forbidden), message }],
         },
       ],
     },
@@ -252,6 +274,10 @@ export default defineConfig([
       'no-restricted-imports': [
         'error',
         // Node's own modules and the supervisor's own files, and nothing else.
+        // "Its own files" is `./`: the supervisor is one flat folder, and is
+        // meant to stay small enough to be one. A file in a subfolder of it
+        // could not import its parent under this pattern; give it its own
+        // rule then, rather than widen this one to `../`.
         { patterns: [{ regex: '^(?!node:|\\./)', message: LAYER_MESSAGES.supervisor }] },
       ],
     },

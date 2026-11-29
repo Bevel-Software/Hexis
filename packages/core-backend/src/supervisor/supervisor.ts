@@ -134,7 +134,15 @@ export function runSupervisor(opts: SupervisorOptions): Supervisor {
   const done = new Promise<number>((resolve) => (resolveDone = resolve));
 
   const slotOf = (worker: WorkerLike): Slot | undefined => slots.find((s) => s.worker?.id === worker.id);
-  const alive = (): WorkerLike[] => slots.flatMap((s) => (s.worker && !s.worker.isDead() ? [s.worker] : []));
+  /**
+   * EVERY worker this supervisor forked that has not exited: the one in each
+   * slot, and one that was replaced in a rolling restart and is still on its
+   * way out. A stop has to reach both. Counting the slots alone left a worker
+   * that was told to stop when its replacement came up, and did not, running
+   * after the supervisor had gone.
+   */
+  const forked = new Map<number, WorkerLike>();
+  const alive = (): WorkerLike[] => [...forked.values()].filter((worker) => !worker.isDead());
 
   const start = (slot: Slot): WorkerLike => {
     const worker = opts.cluster.fork({
@@ -142,6 +150,7 @@ export function runSupervisor(opts: SupervisorOptions): Supervisor {
       SERVER_WORKERS: String(opts.workers),
       SERVER_BOOT_ID: bootId,
     });
+    forked.set(worker.id, worker);
     slot.worker = worker;
     slot.startedAt = now();
     slot.listening = false;
@@ -185,12 +194,15 @@ export function runSupervisor(opts: SupervisorOptions): Supervisor {
     const slot = slotOf(worker);
     if (!slot) return;
     slot.listening = true;
-    failedStarts = 0;
+    // Listening is not yet a good start: a worker that listens and dies a
+    // moment later is a failed start like any other. The count goes back to
+    // zero when a worker has lived `minUptimeMs` (see the exit handler).
     log.info(`server-worker ${slot.slot} is listening`, { slot: slot.slot, pid: worker.process.pid });
     listeningWaiters.get(worker.id)?.();
   });
 
   opts.cluster.on('exit', (worker, code, signal) => {
+    forked.delete(worker.id);
     const slot = slots.find((s) => s.worker?.id === worker.id || s.retiring.has(worker.id));
     if (!slot) return;
     listeningWaiters.get(worker.id)?.();

@@ -164,15 +164,62 @@ describe('the supervisor', () => {
     expect(cluster.alive()).toEqual([]);
   });
 
-  it('a worker that listened resets the count of failed starts', () => {
+  /**
+   * Listening is not a good start yet. A worker that opens its port and dies
+   * a moment later (a fault in the first request, in a job's first run) is
+   * the same crash loop as one that dies before listening, and the supervisor
+   * must give up on it the same way.
+   */
+  it('counts a worker that listened and died at once as a failed start', () => {
     const { cluster, proc, time } = supervise(1, { maxFailedStarts: 2 });
     cluster.forked[0]!.exit(1);
     time.advance(2_000);
     cluster.listen(cluster.forked[1]!);
     cluster.forked[1]!.exit(1);
     time.advance(2_000);
+    expect(proc.exits).toEqual([1]);
+  });
+
+  it('a worker that lived long enough resets the count of failed starts', () => {
+    const { cluster, proc, time } = supervise(1, { maxFailedStarts: 2, minUptimeMs: 30_000 });
+    cluster.forked[0]!.exit(1);
+    time.advance(2_000);
+    cluster.listen(cluster.forked[1]!);
+    time.advance(60_000);
+    cluster.forked[1]!.exit(1);
+    time.advance(2_000);
+    cluster.forked[2]!.exit(1);
+    time.advance(5_000);
+    // One failed start since the long life, not two: still trying.
     expect(proc.exits).toEqual([]);
-    expect(cluster.forked).toHaveLength(3);
+    expect(cluster.forked).toHaveLength(4);
+  });
+
+  /**
+   * A worker replaced in a rolling restart is told to stop and is no longer
+   * the worker of its slot. If it does not stop, a stop of the deployment has
+   * to reach it all the same: left out, it outlived the supervisor.
+   */
+  it('a stop also reaches a replaced worker that has not gone yet, and kills it when the grace runs out', async () => {
+    const { cluster, proc, time } = supervise(1, { shutdownGraceMs: 5_000 });
+    const old = cluster.forked[0] as FakeWorker;
+    old.stubborn = true;
+    cluster.listen(old);
+    proc.signal('SIGHUP');
+    cluster.listen(cluster.forked[1]!);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(old.signals).toEqual(['SIGTERM']);
+    expect(old.isDead()).toBe(false);
+
+    proc.signal('SIGTERM');
+    time.advance(4_000);
+    // The replacement has gone; the supervisor waits for the old one.
+    expect(proc.exits).toEqual([]);
+    time.advance(2_000);
+    expect(old.signals).toEqual(['SIGTERM', 'SIGTERM', 'SIGKILL']);
+    expect(proc.exits).toEqual([0]);
+    expect(cluster.alive()).toEqual([]);
   });
 
   it('on SIGTERM tells every worker to stop, starts none again, and exits zero once they have gone', async () => {

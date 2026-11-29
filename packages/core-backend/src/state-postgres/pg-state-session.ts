@@ -90,7 +90,18 @@ export class PgStateSession {
       this.channels.set(channel, handlers);
     }
     handlers.add(handler);
-    if (first) await this.query(`listen ${channel}`);
+    if (first) {
+      try {
+        await this.query(`listen ${channel}`);
+      } catch (err) {
+        // Nothing is listened to: leave no trace of the attempt. Kept, the
+        // entry would make the next caller skip its own LISTEN, and its
+        // handler would hear nothing until the connection was made again.
+        handlers.delete(handler);
+        if (handlers.size === 0 && this.channels.get(channel) === handlers) this.channels.delete(channel);
+        throw err;
+      }
+    }
     return () => {
       handlers.delete(handler);
     };

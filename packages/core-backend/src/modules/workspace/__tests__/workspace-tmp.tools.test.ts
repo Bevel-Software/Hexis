@@ -855,7 +855,9 @@ describe('the periodic sweep of every workspace\'s tmp folder', () => {
       },
     });
     runner.start();
-    await new Promise((r) => setTimeout(r, 90));
+    // Until it has run twice, however long a sweep takes on this disk: the
+    // next period starts when a run ends, so no fixed wait fits two of them.
+    await vi.waitFor(() => expect(sweeps).toBeGreaterThanOrEqual(2), { timeout: 10_000, interval: 10 });
     await runner.stop();
     await expect(stat(abs)).rejects.toThrow();
     const stopped = sweeps;

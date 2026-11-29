@@ -11,7 +11,14 @@
  *
  *   1. Kinds have a fixed order ({@link LockKind.rank}). While holding a
  *      lock, a caller may only ask for a kind of a HIGHER rank. Asking for
- *      the same or a lower one is refused (see {@link LockOrderError}).
+ *      the same or a lower one is a bug in the caller, and what the lock does
+ *      about it depends on where it runs. Under test it is refused
+ *      ({@link LockOrderError}), so the suite finds it. In a deployment it is
+ *      logged as an error and LET THROUGH: an out-of-order request deadlocks
+ *      only if it meets its counterpart at the same moment, and refusing
+ *      every such request would fail work that would have gone through.
+ *      Rule 3 bounds the case where it does meet it. `tryShared` is outside
+ *      this rule: it never waits, so it cannot be half of a deadlock.
  *   2. All keys of one kind are taken in ONE call. An operation that needs
  *      two branches passes both; the lock takes them in a fixed order, so
  *      nothing holds one while waiting for the other.

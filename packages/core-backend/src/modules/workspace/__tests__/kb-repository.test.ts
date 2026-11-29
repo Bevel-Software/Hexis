@@ -8,6 +8,7 @@ import { KbRepository, repositoryDirFor } from '../kb-repository.js';
 import { fetchInstant } from '../fetch-instant.js';
 import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
 import type { IGitRunner } from '../../../shared/git.contract.js';
+import { MemoryKeyedLock, MemorySharedState, MemorySignalHub } from '../../../state-memory/index.js';
 
 /**
  * The repository's own contracts, over real git: a fetch from before a
@@ -146,6 +147,108 @@ describe('KbRepository.fetch', () => {
     ]);
     expect([a, b]).toEqual([true, true]);
     expect(fetches).toBe(1);
+  });
+});
+
+/**
+ * Two server-workers over one repository on one disk. A fetch one of them
+ * made writes the refs the other would, so it answers the other too: that is
+ * the shared record. A record is only ever about the repository it was
+ * fetched into.
+ */
+describe('KbRepository.fetch, with another server-worker', () => {
+  function twoWorkers() {
+    const inner = new NodeGitRunner();
+    const hub = new MemorySignalHub();
+    const locks = new MemoryKeyedLock();
+    const shared = new MemorySharedState();
+    const worker = (name: string) => {
+      const counted = { fetches: 0, hold: null as Promise<void> | null, reached: null as (() => void) | null };
+      const gitRunner = {
+        defaultTimeoutMs: inner.defaultTimeoutMs,
+        credentials: inner.credentials,
+        run: async (cwd: string, args: string[], opts?: object) => {
+          const out = await inner.run(cwd, args, opts as never);
+          if (isOriginFetch(args)) {
+            counted.fetches += 1;
+            counted.reached?.();
+            if (counted.hold) await counted.hold;
+          }
+          return out;
+        },
+      } as unknown as IGitRunner;
+      const repository = new KbRepository({
+        dir: repositoryDirFor(workspacesRoot, 'knowledge-base'),
+        kbRepoUrl: () => upstream,
+        gitRunner,
+        locks,
+        shared,
+        signal: hub.join(name),
+      });
+      return { repository, counted };
+    };
+    return { a: worker('a'), b: worker('b'), hub };
+  }
+
+  it('a fetch one worker made within the window answers the other, which does not fetch', async () => {
+    const { a, b } = twoWorkers();
+    await a.repository.ensure();
+    await a.repository.fetch({ maxAgeMs: 0, force: true });
+    b.counted.fetches = 0;
+    expect(await b.repository.fetch({ maxAgeMs: 60_000 })).toBe(true);
+    expect(b.counted.fetches).toBe(0);
+  });
+
+  /**
+   * The repository is set aside (the deployment was moved to another one) and
+   * made again. What was fetched into the old one says nothing about the new
+   * one, whichever worker reads the record and whether or not the record has
+   * been removed by then.
+   */
+  it('a record from before the repository was set aside answers nobody, on either worker', async () => {
+    const { a, b, hub } = twoWorkers();
+    await a.repository.ensure();
+    await a.repository.fetch({ maxAgeMs: 0, force: true });
+
+    a.repository.forget();
+    await hub.settled();
+    // As if the removal of the shared record had not finished, or lost a
+    // race: the old record is put back, exactly as it was.
+    const stamps = (a.repository as unknown as { fetchStamps: { set(key: string, value: unknown): Promise<void> } }).fetchStamps;
+    const oldRecord = { at: Date.now() - 1_000, ok: true };
+
+    for (const worker of [b, a]) {
+      // Before each: the first worker's fetch below leaves a record of its
+      // own, which rightly answers the second.
+      await stamps.set(repositoryDirFor(workspacesRoot, 'knowledge-base'), oldRecord);
+      worker.counted.fetches = 0;
+      expect(await worker.repository.fetch({ maxAgeMs: 60_000 })).toBe(true);
+      expect(worker.counted.fetches, 'fetched again rather than believing the old record').toBeGreaterThan(0);
+    }
+  });
+
+  it('a fetch still in flight when the repository is set aside leaves no record behind', async () => {
+    const { a, b, hub } = twoWorkers();
+    await a.repository.ensure();
+    let release!: () => void;
+    a.counted.hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    const reached = new Promise<void>((resolve) => {
+      a.counted.reached = resolve;
+    });
+    const inFlight = a.repository.fetch({ maxAgeMs: 0, force: true });
+    await reached;
+    a.repository.forget();
+    await hub.settled();
+    release();
+    await inFlight.catch(() => undefined);
+    a.counted.hold = null;
+    a.counted.reached = null;
+
+    b.counted.fetches = 0;
+    await b.repository.fetch({ maxAgeMs: 60_000 });
+    expect(b.counted.fetches).toBeGreaterThan(0);
   });
 });
 

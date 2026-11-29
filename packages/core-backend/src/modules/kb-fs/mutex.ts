@@ -83,4 +83,9 @@ export class WorkspaceIdMutex extends WorkspaceMutex {
   override async runAll<T>(keys: string[], fn: () => Promise<T>, opts?: LockOptions): Promise<T> {
     return super.runAll(keys.map(canonicalWorkspaceId), fn, opts);
   }
+
+  /** The same spelling as {@link runAll}, or a shared holder under one spelling would not be seen by a `run` under the other. */
+  override async tryShared<T>(key: string, fn: () => Promise<T>): Promise<T | LockRefused> {
+    return super.tryShared(canonicalWorkspaceId(key), fn);
+  }
 }

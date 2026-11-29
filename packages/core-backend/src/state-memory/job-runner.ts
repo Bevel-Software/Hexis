@@ -87,8 +87,17 @@ export class JobRunner implements IJobRunner {
 
   private begin(running: Running): void {
     if (running.abort) return;
-    running.abort = new AbortController();
-    this.schedule(running, running.job.firstAfterMs ?? 0);
+    const abort = new AbortController();
+    running.abort = abort;
+    // A run told to stop may still be finishing (the lease went and came
+    // back within one run's length). The job starts again only when that run
+    // has ended: a job never overlaps itself, on a lease regained as on its
+    // own period.
+    const previous = running.inFlight;
+    if (!previous) return this.schedule(running, running.job.firstAfterMs ?? 0);
+    void previous.then(() => {
+      if (running.abort === abort && !abort.signal.aborted) this.schedule(running, running.job.firstAfterMs ?? 0);
+    });
   }
 
   private halt(running: Running): void {

@@ -50,7 +50,7 @@ function listen(service: Pick<AuthService, 'markOnboardingDone'>, authed = true)
     req.userId = USER_ID;
     next();
   };
-  app.use('/api', createAuthRoutes(service as AuthService, middleware, [], true, { shared: new MemorySharedState() }));
+  app.use('/api', createAuthRoutes(service as AuthService, middleware, [], true, { shared: new MemorySharedState(), attemptKeySecret: 'a-secret' }));
   server = app.listen(0);
   const { port } = server.address() as AddressInfo;
   return `http://127.0.0.1:${port}`;

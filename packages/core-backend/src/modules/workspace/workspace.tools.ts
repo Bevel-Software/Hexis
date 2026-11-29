@@ -4391,8 +4391,15 @@ export function registerWorkspaceTools(
       };
     } finally {
       // A release that cannot be stored must not replace the apply's own
-      // answer or refusal: the claim then lapses with its grace.
-      if (!spent) await uploads.release(token).catch(() => undefined);
+      // answer or refusal. The token then stays claimed: another apply of it
+      // is refused until the token itself expires (up to fifteen minutes),
+      // and the caller asks for a new one. Said in the log, so a token stuck
+      // that way can be traced to this.
+      if (!spent) {
+        await uploads.release(token).catch((err: unknown) => {
+          log.warn('could not release an upload after an apply that did not use it; it stays claimed until it expires:', { err });
+        });
+      }
     }
   };
 

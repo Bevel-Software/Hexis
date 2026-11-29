@@ -61,6 +61,8 @@ export const STARTUP_PHASE_STATE: SignalTopic<StartupPhaseRecord> = { name: 'sta
 const KEY = 'knowledge-base';
 /** A record outlives any start it could matter to. */
 const RECORD_TTL_MS = 30 * 24 * 60 * 60_000;
+/** How long a run another worker is about to start is waited for before it is taken not to be coming. It announces itself within milliseconds. */
+const EXPECTED_RUN_MS = 30_000;
 /** How long a worker waits for another's run before giving up: a first run may clone every branch. */
 const WAIT_MS = 30 * 60_000;
 
@@ -97,9 +99,10 @@ export interface PhaseRunOptions {
    */
   bootId?: string;
   /**
-   * For a caller that wants the phase to have SUCCEEDED rather than to run
-   * it: when another worker's run finished clean while this one waited for
-   * its turn, that is the answer and nothing runs.
+   * For a caller that wants the phase to have been TRIED rather than to run
+   * it itself (the retry of a gated boot): when another worker's run ended
+   * while this one waited for its turn, what that run came to is the answer,
+   * clean or failed, and nothing runs.
    */
   adoptRecent?: boolean;
 }
@@ -108,6 +111,8 @@ export class SharedStartupPhase {
   private failureText: string | null = null;
   private failureClass: GitFailure | null = null;
   private elsewhere = false;
+  /** Until when a run that another worker is about to start counts as running (see `expectRunElsewhere`). */
+  private expectedUntil = 0;
   private readonly now: () => number;
 
   constructor(private readonly opts: SharedStartupPhaseOptions) {
@@ -142,11 +147,34 @@ export class SharedStartupPhase {
 
   /** Whether another server-worker is running the phase right now. */
   runningElsewhere(): boolean {
-    return this.elsewhere;
+    return this.elsewhere || this.now() < this.expectedUntil;
+  }
+
+  /**
+   * A run is about to start on ANOTHER worker, which has not said so yet:
+   * count the phase as running there from now. For what changes on this
+   * worker just before the other one's run (the repository mode a setup save
+   * put in effect): the app must already be shut here when this worker starts
+   * reading the new repository, not a moment later when the run announces
+   * itself. Ended by that run's own announcement, which takes over from
+   * here; and by the clock when none comes within {@link EXPECTED_RUN_MS} (a
+   * save that put a mode in effect and then had no phase to run, a worker
+   * that died in between), so an expectation can never keep a worker shut.
+   */
+  expectRunElsewhere(): void {
+    this.expectedUntil = this.now() + EXPECTED_RUN_MS;
   }
 
   /** What another worker recorded becomes what this one knows. */
   private take(record: StartupPhaseRecord): void {
+    // A record this worker wrote says nothing about another worker. Read back
+    // after a gap in the middle of its own run, its own `running` would
+    // otherwise be taken for a run elsewhere, and nothing would end it: the
+    // run's result is announced to the others, not to itself.
+    if (record.by === this.opts.state?.signal.workerId) return;
+    // The run that was expected has spoken, or another has: what is known
+    // now is what it says.
+    this.expectedUntil = 0;
     this.elsewhere = record.status === 'running';
     if (record.status === 'ok') {
       this.failureText = null;
@@ -193,10 +221,17 @@ export class SharedStartupPhase {
         // caller holds the lock, so nobody is running. It answers nothing.
         if (last && last.status !== 'running') {
           const forThisStart = opts.bootId !== undefined && last.bootId === opts.bootId;
-          const cleanSinceAsked = opts.adoptRecent === true && last.status === 'ok' && last.at >= askedAt;
-          if (forThisStart || cleanSinceAsked) {
+          // Clean or failed: a retry that waited behind a run which has just
+          // FAILED must not dial the host again either. A token the host
+          // rejected is offered once, not once per waiting worker.
+          const settledSinceAsked = opts.adoptRecent === true && last.at >= askedAt;
+          if (forThisStart || settledSinceAsked) {
+            // Said again to the others: a worker that was expecting a run
+            // (see `expectRunElsewhere`) from one that died before running
+            // it hears here what the phase stands at.
+            state.signal.publish(STARTUP_PHASE_STATE, last);
             if (last.status === 'ok') {
-              log.info('the startup phase was run by another server-worker for this start; not run again');
+              log.info('the startup phase was run by another server-worker; not run again');
               return;
             }
             throw adopted(last);
