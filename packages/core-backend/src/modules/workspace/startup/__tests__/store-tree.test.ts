@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { NodeFs } from '../../../kb-fs/node-fs.js';
+import { realDisk } from '../../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../../../version-control/git/node-git-runner.js';
 import { gitCredentials } from '../../../../shared/git.contract.js';
 import type { WalkedEntry } from '../../../../shared/fs.contract.js';
@@ -89,11 +89,12 @@ afterAll(async () => {
 
 const storeRoot = () => path.join(root, '.kb-startup-store', 'main', 'kb');
 const newTree = () => new StoreTree(storeRoot(), commit, rootTree, new GitStoreObjects(runner, repo));
-const disk = new NodeFs();
+const disk = realDisk();
+type Disk = ReturnType<typeof realDisk>;
 const shape = (entries: WalkedEntry[] | null) => entries?.map((e) => `${e.name}:${e.isDirectory() ? 'd' : e.isFile() ? 'f' : 'l'}`) ?? null;
 
 /** Every folder of a walk, with what it listed and what it visits: the whole of what a step sees. */
-async function walkOf(tree: { walkKb: NodeFs['walkKb']; walk: NodeFs['walk'] }, at: string, ignore: boolean): Promise<string[]> {
+async function walkOf(tree: { walkKb: Disk['walkKb']; walk: Disk['walk'] }, at: string, ignore: boolean): Promise<string[]> {
   const seen: string[] = [];
   const listener = {
     onDir: (rel: string, entries: readonly WalkedEntry[]) => void seen.push(`${rel}/ ${shape([...entries])!.join(',')}`),
@@ -282,5 +283,22 @@ describe('StartupFs', () => {
     expect(await fsys.readTextFile(path.join(checkout, 'README.md'))).toBe('# Readme\n');
     fsys.release(tree);
     expect(await fsys.exists(inTree)).toBe(false);
+  });
+});
+
+describe('what the repository tree refuses', () => {
+  it('refuses an op path with a backslash rather than reading it as a separator', async () => {
+    const tree = newTree();
+    await expect(tree.write('Plugins\\alpha\\new.md', 'x')).rejects.toThrow(/backslash/);
+    await expect(tree.remove('Plugins\\alpha')).rejects.toThrow(/backslash/);
+    expect(await tree.changes()).toEqual([]);
+  });
+
+  it('refuses a folder listing that ends without its last NUL: a cut-short listing is never the whole folder', async () => {
+    const cut = {
+      ...runner,
+      run: (async () => ({ stdout: '100644 blob 0123456789abcdef0123456789abcdef01234567\tname.md', stderr: '' })) as typeof runner.run,
+    };
+    await expect(new GitStoreObjects(cut, repo).tree('0123456789abcdef0123456789abcdef01234567')).rejects.toThrow(/incomplete/);
   });
 });
