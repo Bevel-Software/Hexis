@@ -367,6 +367,7 @@ describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)'
     // A linked `tmp/` is not followed: what it leads to stays, and so does the workspace folder holding the link.
     expect(await exists(co('ivy/linkedtmp'))).toBe(false);
     expect(await exists(path.join(root, 'outside', 'empty'))).toBe(true);
+    expect(await exists(path.dirname(co('ivy/linkedtmp')))).toBe(true);
     expect(forgotten.sort()).toEqual([encodeURIComponent('alice/legacy'), encodeURIComponent('hal/emptytmp'), encodeURIComponent('ivy/linkedtmp')]);
     // Each reason to stay keeps its checkout, with what it held.
     expect(await fs.readFile(path.join(co('bob/current'), 'Knowledge/page.md'), 'utf8')).toBe('edited, not committed');
