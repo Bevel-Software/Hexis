@@ -1,0 +1,244 @@
+import type { Server as HttpServer } from 'node:http';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { testKbContext } from '../../../__tests__/kb-context.js';
+import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { AccessControlService, createToolContextResolver, createToolHandlerFactory, VersionControlHooks } from '../../../__tests__/tool-wiring.js';
+import { ToolRegistry } from '../../tool-registry/index.js';
+import { NodeFs } from '../../kb-fs/node-fs.js';
+import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
+import { registerWorkspaceTools } from '../workspace.tools.js';
+import { RoutineWritePolicyService } from '../routine-write-policy.js';
+import { ToolDescriptionNotes } from '../agent-access.gate.js';
+import { SpillStore } from '../spill-store.js';
+import { DocExtractService } from '../file-readers/doc-extract.service.js';
+import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
+import type { WorkspaceService } from '../workspace.service.js';
+
+/**
+ * The agent tools that only read (read_file, list_files, file_stat), on a
+ * draft with no checkout: through the real context resolver, the real
+ * workspace service on real git and the real access check, every answer is
+ * the one the same tool gives once the draft is checked out, but the dates a
+ * stat reports (the commit's, where a checkout's are the disk's), and no
+ * answer makes the checkout.
+ */
+
+const execFileAsync = promisify(execFile);
+const KB_DIR = 'knowledge-base';
+const DRAFT = 'ann/draft';
+const WS = encodeURIComponent(DRAFT);
+const ME = { id: 'u1', email: 'mem@x.io', name: 'Mem' };
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
+  return (await execFileAsync('git', args, { cwd, env })).stdout.toString();
+}
+
+const MAIN: Record<string, string> = {
+  'roles.yaml': 'roles:\n  Admin:\n    - admin@x.io\n  Member:\n    - mem@x.io\n',
+  'access.md': '---\nread:\n  - everyone\nwrite:\n  - Admin\n---\n',
+  'KnowledgeBase/Guide.md': '# Guide\n',
+};
+const DRAFT_FILES: Record<string, string> = {
+  'KnowledgeBase/Team/Notes.md': '---\ntitle: Notes\n---\n# Notes\n\nsome words\n',
+  'KnowledgeBase/Team/data.csv': 'a,b\n1,2\n',
+  'KnowledgeBase/Team/.gitkeep': '',
+  'KnowledgeBase/Closed/access.md': '---\nread:\n  - deny everyone\n  - Admin\n---\n',
+  'KnowledgeBase/Closed/Secret.md': '# secret\n',
+  'KnowledgeBase/Own.md': '---\nread:\n  - deny everyone\n---\n# own\n',
+};
+const BINARY = Buffer.from([0, 1, 2, 255, 254, 10, 13, 0]);
+
+let root: string;
+let upstream: string;
+let httpServer: HttpServer | undefined;
+let extractor: WorkerDocumentExtractor | undefined;
+const savedEnv: Record<string, string | undefined> = {};
+
+beforeAll(() => {
+  for (const [k, v] of Object.entries({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'false' })) {
+    savedEnv[k] = process.env[k];
+    process.env[k] = v;
+  }
+});
+afterAll(() => {
+  for (const [k, v] of Object.entries(savedEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+
+async function writeAll(dir: string, files: Record<string, string>): Promise<void> {
+  for (const [rel, text] of Object.entries(files)) {
+    await fs.mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+    await fs.writeFile(path.join(dir, rel), text);
+  }
+}
+
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'tools-store-reads-'));
+  upstream = path.join(root, 'upstream.git');
+  await git(root, ['init', '-q', '--bare', '-b', 'main', upstream]);
+  const seed = path.join(root, 'seed');
+  await fs.mkdir(seed);
+  await git(seed, ['init', '-q', '-b', 'main']);
+  await writeAll(seed, MAIN);
+  await git(seed, ['add', '-A']);
+  await git(seed, ['commit', '-qm', 'main']);
+  await git(seed, ['checkout', '-q', '-b', DRAFT]);
+  await writeAll(seed, DRAFT_FILES);
+  await fs.writeFile(path.join(seed, 'KnowledgeBase/Team/blob.bin'), BINARY);
+  await git(seed, ['add', '-A']);
+  await git(seed, ['commit', '-qm', 'draft']);
+  await git(seed, ['remote', 'add', 'origin', upstream]);
+  await git(seed, ['push', '-q', 'origin', 'main', DRAFT]);
+});
+
+afterEach(async () => {
+  if (httpServer) await new Promise<void>((r) => httpServer!.close(() => r()));
+  httpServer = undefined;
+  await extractor?.close();
+  extractor = undefined;
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+/** The read tools over a real workspace service, through the composition root's own context resolver. */
+async function start(service: WorkspaceService): Promise<string> {
+  const accessControl = new AccessControlService(service, KB_DIR, new NodeFs(), [], new NodeGitRunner());
+  accessControl.readCheckoutlessFromStore();
+  extractor = new WorkerDocumentExtractor();
+  const resolve = createToolContextResolver({
+    authService: { getUserById: async () => ME } as never,
+    workspaceService: service,
+    versionControlService: {} as never,
+    events: {} as never,
+    kbDirName: KB_DIR,
+    creatorAccess: {} as never,
+  });
+  const app = express();
+  app.use(express.json());
+  const router = express.Router();
+  const auth = (req: express.Request, _res: express.Response, next: express.NextFunction) => {
+    req.toolAuth = { source: 'external', userId: ME.id, scope: 'read' };
+    next();
+  };
+  registerWorkspaceTools(
+    new ToolRegistry(),
+    router,
+    auth,
+    createToolHandlerFactory(resolve),
+    new SpillStore(path.join(root, 'spills')),
+    new DocExtractService(path.join(root, 'doc-cache'), extractor),
+    accessControl,
+    testKbContext({ kbDirName: KB_DIR }),
+    { recoveryBotEmail: 'bot@x', hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() },
+    new RoutineWritePolicyService(),
+    {} as never,
+  );
+  app.use('/api', router);
+  httpServer = await new Promise<HttpServer>((r) => {
+    const s = app.listen(0, () => r(s));
+  });
+  return `http://127.0.0.1:${(httpServer.address() as { port: number }).port}`;
+}
+
+function workspaces(): WorkspaceService {
+  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, new NodeFs(), new NodeGitRunner());
+  svc.readCheckoutlessFromStore(new NodeFs());
+  return svc;
+}
+
+const workspaceDir = () => path.join(root, 'workspaces', WS);
+const exists = (p: string) => fs.access(p).then(() => true, () => false);
+
+async function call(base: string, tool: string, body: Record<string, unknown>): Promise<unknown> {
+  const res = await fetch(`${base}/api/agent/tools/${tool}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer x' },
+    body: JSON.stringify({ branch: DRAFT, ...body }),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+/** The dates aside, which are the disk's in a checkout: what every read tool answers about the draft. */
+function withoutDates(v: unknown): unknown {
+  return JSON.parse(JSON.stringify(v, (k, x) => (k === 'createdAt' || k === 'modifiedAt' ? undefined : x)));
+}
+
+const READS: Array<[string, Record<string, unknown>]> = [
+  ['list_files', {}],
+  ['list_files', { path: KB_DIR }],
+  ['list_files', { path: 'KnowledgeBase' }],
+  ['list_files', { path: 'KnowledgeBase/Team' }],
+  ['list_files', { path: 'KnowledgeBase/Closed' }],
+  ['list_files', { path: 'KnowledgeBase/Nope' }],
+  ['list_files', { path: 'KnowledgeBase/Guide.md' }],
+  ['list_files', { path: '.git' }],
+  ['list_files', { path: '../..' }],
+  ['read_file', { path: 'KnowledgeBase/Guide.md' }],
+  ['read_file', { path: `${KB_DIR}/KnowledgeBase/Team/Notes.md` }],
+  ['read_file', { path: 'KnowledgeBase/Team/data.csv' }],
+  ['read_file', { path: 'KnowledgeBase/Team/blob.bin' }],
+  ['read_file', { path: 'KnowledgeBase/Closed/Secret.md' }],
+  ['read_file', { path: 'KnowledgeBase/Own.md' }],
+  ['read_file', { path: 'KnowledgeBase/Nope.md' }],
+  ['read_file', { path: 'KnowledgeBase/Team' }],
+  ['read_file', { path: '.git/config' }],
+  ['read_file', { path: '../../etc/passwd' }],
+  ['read_file', { path: '/etc/passwd' }],
+  ['read_file', { path: 'AGENTS.md' }],
+  ['file_stat', { path: 'KnowledgeBase/Team/Notes.md' }],
+  ['file_stat', { path: 'KnowledgeBase/Team/blob.bin', explainAccess: true }],
+  ['file_stat', { path: 'KnowledgeBase/Team' }],
+  ['file_stat', { path: 'KnowledgeBase' }],
+  ['file_stat', { path: 'KnowledgeBase/Closed/Secret.md' }],
+  ['file_stat', { path: 'KnowledgeBase/Nope.md' }],
+  ['file_stat', { path: 'AGENTS.md' }],
+  ['file_stat', { path: '.git' }],
+];
+
+async function everyRead(base: string): Promise<unknown[]> {
+  const out: unknown[] = [];
+  for (const [tool, args] of READS) out.push([tool, args, await call(base, tool, args)]);
+  return out;
+}
+
+describe('the read tools on a draft with no checkout', () => {
+  it('answer as they answer on its checkout, and make no checkout', async () => {
+    const service = workspaces();
+    const base = await start(service);
+    const fromStore = await everyRead(base);
+    expect(await exists(workspaceDir())).toBe(false);
+
+    // Real answers, not two equally wrong ones.
+    const answer = (i: number) => (fromStore[i] as [string, unknown, { status: number; body: Record<string, unknown> }])[2];
+    expect(answer(3).status).toBe(200);
+    expect(JSON.stringify(answer(3).body)).toContain('Notes.md');
+    expect(JSON.stringify(answer(3).body)).toContain('{"name":"data.csv","type":"file","size":8'); // a,b 1,2
+    expect(answer(4).status).toBe(200);
+    expect(JSON.stringify(answer(4).body)).not.toContain('Secret.md');
+    expect(answer(10).body).toMatchObject({ content: DRAFT_FILES['KnowledgeBase/Team/Notes.md'] });
+    expect(answer(13).status).toBe(403); // Closed/ is the admins'
+
+    await service.getOrCreateForBranch(DRAFT);
+    expect(await exists(workspaceDir())).toBe(true);
+    const fromCheckout = await everyRead(base);
+    expect(withoutDates(fromStore)).toEqual(withoutDates(fromCheckout));
+  }, 180_000);
+
+  it('reports the commit date for a file of the repository', async () => {
+    const service = workspaces();
+    const base = await start(service);
+    const stat = (await call(base, 'file_stat', { path: 'KnowledgeBase/Guide.md' })) as { body: { modifiedAt: string } };
+    const committed = (await git(path.join(root, 'seed'), ['show', '-s', '--format=%cI', DRAFT])).trim();
+    expect(new Date(stat.body.modifiedAt).getTime()).toBe(new Date(committed).getTime());
+    expect(await exists(workspaceDir())).toBe(false);
+  }, 120_000);
+});
+

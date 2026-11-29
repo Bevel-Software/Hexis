@@ -12,7 +12,7 @@ import type { ICreatorAccess, GroupsIndex } from '../access-model/index.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import { isAbsence } from '../../shared/fs.contract.js';
 import { assertBranchProvided } from '../../shared/domain-errors.js';
-import { branchForWorkspaceId } from '../../shared/workspace-id.js';
+import { branchForWorkspaceId, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
 import type { AuthService } from '../auth/index.js';
 import { ToolError, type ToolContext } from './tool.contract.js';
@@ -156,6 +156,20 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
       return fs;
     };
 
+    const readCache = new Map<string, LocalFilesystem>();
+    const getReadFilesystem = async (branch: string): Promise<LocalFilesystem> => {
+      assertBranchProvided(branch);
+      // A checkout this call already opened (a write made it) is read, as is any checkout.
+      const opened = fsCache.get(branch);
+      if (opened) return opened;
+      const cached = readCache.get(branch);
+      if (cached) return cached;
+      const fromStore = await deps.workspaceService.readOnlyFilesystemFromStore(workspaceIdForBranch(branch));
+      if (!fromStore) return getFilesystem(branch);
+      readCache.set(branch, fromStore);
+      return fromStore;
+    };
+
     const connectionScope = await resolveConnectionScope(deps.agentScope, user.email, auth.agentPath);
 
     return {
@@ -181,6 +195,7 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
       versionControlService: deps.versionControlService,
       events: deps.events,
       getFilesystem,
+      getReadFilesystem,
       getWriteValidator,
     };
   };

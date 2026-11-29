@@ -46,6 +46,21 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker {
     return this.tree.commit;
   }
 
+  /** The workspace folder: no folder may be there yet, and none is made. */
+  get root(): string {
+    return this.workspaceDir;
+  }
+
+  /** Whether `p` is the repository folder or below it: the paths the repository answers. */
+  holds(p: string): boolean {
+    return this.tree.holds(p);
+  }
+
+  /** The size of the file at `p` below the repository folder, following a link; null for a folder or nothing. */
+  sizeOf(p: string): Promise<number | null> {
+    return this.tree.sizeOf(p);
+  }
+
   /** The bytes of a file below the repository folder, as the repository holds them. */
   readBytes(p: string): Promise<Buffer> {
     return this.tree.readBytes(p);

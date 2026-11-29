@@ -38,6 +38,8 @@ import {
 import { workspaceIdForBranch, branchForWorkspaceId } from '../../shared/workspace-id.js';
 import { GitStoreObjects, StoreTree } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
+import { StoreReadFilesystem } from './store-read-filesystem.js';
+import type { LocalFilesystem } from '@mastra/core/workspace';
 import {
   BranchNotFoundError,
   PushNeedsAgentResolutionError,
@@ -555,6 +557,31 @@ export class WorkspaceService implements IWorkspaceService {
     if (view && commit) return { repoDir: this.repoRoot(workspaceDir), gitDir: this.repository.dir, store: { commit, files: view } };
     const checkoutDir = this.repoRoot(view ? await this.resolveWorkspaceDir(workspaceId) : workspaceDir);
     return { repoDir: checkoutDir, gitDir: checkoutDir, store: null };
+  }
+
+  /** When each commit read from the repository was made, for the dates its entries report. */
+  private readonly commitDates = new Map<string, Promise<Date>>();
+
+  /**
+   * The agent tools' read-only filesystem for a branch read from the
+   * repository with no checkout (`StoreReadFilesystem`), or null when the
+   * branch has a checkout, or is not read that way: the caller then takes the
+   * checkout's filesystem, as before. Nothing is made on disk for it.
+   */
+  async readOnlyFilesystemFromStore(workspaceId: string): Promise<LocalFilesystem | null> {
+    // Only asked of the repository: anything else (and any refusal, an invalid
+    // name included) is the caller's `getFilesystem`, with its own answers.
+    const view = this.storeObjects ? (await this.storeViewOf(workspaceId).catch(() => null))?.view : null;
+    const commit = view?.commit;
+    if (!view || !commit) return null;
+    let date = this.commitDates.get(commit);
+    if (!date) {
+      date = this.gitRunner.run(this.repository.dir, ['show', '-s', '--format=%cI', commit]).then((r) => new Date(r.stdout.trim()));
+      date.catch(() => this.commitDates.delete(commit));
+      this.commitDates.set(commit, date);
+      if (this.commitDates.size > 1_024) this.commitDates.delete(this.commitDates.keys().next().value!);
+    }
+    return new StoreReadFilesystem(view, await date);
   }
 
   /**

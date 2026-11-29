@@ -55,6 +55,8 @@ export interface StoreObjects {
   files(commit: string): Promise<Map<string, TreeEntry>>;
   /** A blob's bytes. */
   blob(id: string): Promise<Buffer>;
+  /** The sizes of a folder's files, by name, by its tree's object id. Optional: without it a size is read as the file's bytes. */
+  sizes?(id: string): Promise<ReadonlyMap<string, number>>;
 }
 
 /**
@@ -95,6 +97,30 @@ export class GitStoreObjects implements StoreObjects {
       found.catch(() => this.trees.delete(id));
       this.trees.set(id, found);
       while (this.trees.size > this.limits.trees) this.trees.delete(this.trees.keys().next().value!);
+    }
+    return found;
+  }
+
+  private readonly sizeLists = new Map<string, Promise<ReadonlyMap<string, number>>>();
+
+  /** `ls-tree -l` of one folder: asked only by a reader that needs sizes, so a boot's reads never pay for them. */
+  sizes(id: string): Promise<ReadonlyMap<string, number>> {
+    let found = this.sizeLists.get(id);
+    if (found) this.touch(this.sizeLists, id, found);
+    if (!found) {
+      found = git(this.runner, this.repoDir, ['ls-tree', '-z', '-l', id]).then((out) => {
+        const sizes = new Map<string, number>();
+        for (const record of out.split('\0')) {
+          const tab = record.indexOf('\t');
+          if (tab < 0) continue;
+          const size = record.slice(0, tab).split(/ +/)[3];
+          if (size !== undefined && /^\d+$/.test(size)) sizes.set(record.slice(tab + 1), Number(size));
+        }
+        return sizes;
+      });
+      found.catch(() => this.sizeLists.delete(id));
+      this.sizeLists.set(id, found);
+      while (this.sizeLists.size > this.limits.trees) this.sizeLists.delete(this.sizeLists.keys().next().value!);
     }
     return found;
   }
@@ -214,6 +240,25 @@ export class StoreTree implements IFsProbe, ITreeWalker {
   /** The bytes of the file at `p`, following a link as a read on disk does. */
   readBytes(p: string): Promise<Buffer> {
     return this.readFile(p);
+  }
+
+  /**
+   * The size in bytes of the file at `p`, following a link as a stat on disk
+   * does; null when nothing is there, or a folder is. Read from the folder's
+   * listing where the objects can list sizes, else from the file's bytes.
+   */
+  async sizeOf(p: string): Promise<number | null> {
+    const rel = this.rel(p);
+    const target = rel === null ? null : await this.followLinks(rel);
+    if (target === null || (await this.kind(target)) !== 'file') return null;
+    if (!this.own && this.objects.sizes) {
+      const cut = target.lastIndexOf('/');
+      const parent = cut < 0 ? 'root' : await this.baseEntry(target.slice(0, cut));
+      const treeId = parent === 'root' ? this.rootTree : parent?.type === 'tree' ? parent.id : null;
+      const size = treeId === null ? undefined : (await this.objects.sizes(treeId)).get(target.slice(cut + 1));
+      if (size !== undefined) return size;
+    }
+    return (await this.bytes(target)).length;
   }
 
   /** Whether any component of `p` below the root, `p` itself included, is a link. */
