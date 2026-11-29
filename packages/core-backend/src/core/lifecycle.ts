@@ -5,8 +5,7 @@ import { bootMaySurvive, type KbStartupRunner } from '../modules/workspace/start
 import { noteBesideCheckout } from '../modules/workspace/startup/beside-checkout.js';
 import { unregisterBevelSecretsVariableLoader } from '../modules/secrets-vault/secrets-variable-loader.js';
 import type { PluginJoinRequestJobs } from '../modules/plugins/join-request-jobs.service.js';
-import type { IKeyedLock, ILease, ISharedState, ISignal, SignalTopic, StoreDeclaration } from '../contracts/state/index.js';
-import { LOCKS } from '../contracts/locks.js';
+import type { ILease, ISignal, SignalTopic } from '../contracts/state/index.js';
 import { printable } from '../shared/printable.js';
 import { logger } from '../shared/logging.js';
 
@@ -480,54 +479,30 @@ export interface BootableCore {
   startupRetry: { stop(): void } | null;
   /**
    * This server-worker's state services (see `core/worker-state.ts`): the
-   * jobs the modules declared, started once the graph is up, and the lock
-   * and store by which several workers agree that the startup phase runs
-   * once per start. Optional: a harness's graph may have none, and then
-   * nothing is shared and no job runs.
+   * jobs the modules declared, started once the graph is up. Optional: a
+   * harness's graph may have none, and then no job runs.
    */
-  state?: { jobs: { start(): void }; locks?: IKeyedLock; shared?: ISharedState };
+  state?: { jobs: { start(): void } };
 }
-
-/** For each start of the deployment (its boot id), that the startup phase has been run. */
-const STARTUP_PHASE_DONE: StoreDeclaration<{ at: string }> = { name: 'startup-phase-done' };
-/** How long the record of a finished startup phase is kept: far longer than any start is the current one. */
-const STARTUP_PHASE_RECORD_TTL_MS = 30 * 24 * 60 * 60_000;
-/** How long a server-worker waits for another to finish the startup phase: a first start may clone a large repository. */
-const STARTUP_PHASE_WAIT_MS = 30 * 60_000;
 
 /**
  * Run the knowledge-base startup phase, ONCE per start of the deployment.
  *
  * The phase maintains the protected branches' checkouts, which every
  * server-worker shares. Several workers starting together would each run it
- * over the same folders, so they take a lock in turn, and the first to hold
- * it runs the phase and records that this start (its boot id) is done; the
- * others, and a worker the supervisor starts again later, find the record
- * and go straight on. A phase that FAILED leaves no record: the next worker
- * runs it and meets the same failure, so every worker of a gated deployment
- * is gated.
+ * over the same folders, so the runner takes them in turn: the first runs
+ * the phase and records what it came to for this start (its boot id); the
+ * others, and a worker the supervisor starts again later, take that over. A
+ * phase that FAILED is taken over too, so every worker of one start comes up
+ * gated, or every one stops, without each dialing an unreachable host in
+ * turn. How: `modules/workspace/startup/shared-startup-phase.ts`.
  *
  * A deployment of one worker has no boot id, and the phase simply runs at
  * every start, as it always did.
  */
-async function runStartupPhaseOncePerStart(core: BootableCore): Promise<void> {
+function runStartupPhaseOncePerStart(core: BootableCore): Promise<void> {
   const bootId = core.config.bootId;
-  const { locks, shared } = core.state ?? {};
-  if (!bootId || !locks || !shared) return core.kbStartupRunner.runAll();
-  const done = shared.store(STARTUP_PHASE_DONE);
-  await locks.run(
-    LOCKS.startupPhase,
-    ['knowledge-base'],
-    async () => {
-      if (await done.get(bootId)) {
-        startupLog.info('the startup phase was run by another server-worker for this start; not run again');
-        return;
-      }
-      await core.kbStartupRunner.runAll();
-      await done.set(bootId, { at: new Date().toISOString() }, { ttlMs: STARTUP_PHASE_RECORD_TTL_MS });
-    },
-    { waitMs: STARTUP_PHASE_WAIT_MS },
-  );
+  return core.kbStartupRunner.runAll(bootId ? { bootId } : {});
 }
 
 /**

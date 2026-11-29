@@ -77,6 +77,41 @@ describe('RepositorySource: which way a deployment has its repository', () => {
   });
 });
 
+/**
+ * Each server-worker has a source of its own. The save that chooses a way is
+ * served by one of them, which puts it in effect and says so; the others are
+ * told and put the same way in effect, without saying it again.
+ */
+describe('RepositorySource: the way in effect, on several server-workers', () => {
+  it('says which way was put in effect, to whoever listens', () => {
+    const values: Record<string, string> = {};
+    const { source: one } = source(values);
+    const told: Array<string | null> = [];
+    one.onTookEffect((mode) => told.push(mode));
+    expect(one.mode()).toBeNull();
+
+    values.gitMode = 'managed';
+    // Saved, and not in effect until the save says so.
+    expect(one.mode()).toBeNull();
+    one.takeEffect();
+    expect(one.mode()).toBe('managed');
+    expect(told).toEqual(['managed']);
+  });
+
+  it('takes the way it is told, even before it has read the saved settings, and tells nobody', () => {
+    // This worker still reads the settings as they were: nothing chosen.
+    const { source: other } = source({});
+    const told: Array<string | null> = [];
+    other.onTookEffect((mode) => told.push(mode));
+
+    other.putInEffect('managed');
+    expect(other.mode()).toBe('managed');
+    expect(other.answered()).toBe(true);
+    // Told back, two workers would tell each other for ever.
+    expect(told).toEqual([]);
+  });
+});
+
 describe('RepositorySource: a repository the deployment keeps', () => {
   it('is reached by its path, and presented nothing', () => {
     const { source: s, managed } = source({ gitMode: 'managed' });

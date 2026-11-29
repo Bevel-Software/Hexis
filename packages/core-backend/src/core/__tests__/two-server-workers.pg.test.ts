@@ -183,21 +183,39 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
    * the wiring. One left without it would keep serving its copy on the other
    * worker until the copy's lifetime ran out, and pass every suite of its own.
    */
-  it.each([
-    ['the access rules of a checkout', (core: CoreServices) => core.accessControl, (s: any) => s.invalidate('main')],
-    ['the skill catalog', (core: CoreServices) => core.skillService, (s: any) => s.invalidate()],
-    ['the tool manuals', (core: CoreServices) => core.toolManualService, (s: any) => s.invalidate()],
-    ['the plugin index', (core: CoreServices) => core.pluginIndexService, (s: any) => s.invalidate()],
-    ['the plugin links', (core: CoreServices) => core.pluginLinkIndex, (s: any) => s.invalidate()],
-  ] as const)('dropping %s through one drops the copy the other holds', async (_what, pick, drop) => {
+  const copies: Array<[string, (core: CoreServices) => { invalidateLocal: unknown }, (core: CoreServices) => void]> = [
+    ['the access rules of a checkout', (core) => core.accessControl, (core) => core.accessControl.invalidate('main')],
+    ['the skill catalog', (core) => core.skillService, (core) => core.skillService.invalidate()],
+    ['the tool manuals', (core) => core.toolManualService, (core) => core.toolManualService.invalidate()],
+    ['the plugin index', (core) => core.pluginIndexService, (core) => core.pluginIndexService.invalidate()],
+    ['the plugin links', (core) => core.pluginLinkIndex, (core) => core.pluginLinkIndex.invalidate()],
+  ];
+  it.each(copies)('dropping %s through one drops the copy the other holds', async (_what, pick, drop) => {
     const there = pick(b) as unknown as { invalidateLocal: (...args: unknown[]) => void };
     const dropped = vi.spyOn(there, 'invalidateLocal');
     try {
-      drop(pick(a));
+      drop(a);
       await waitFor(() => dropped.mock.calls.length > 0, 5000, 'the other worker kept its copy');
     } finally {
       dropped.mockRestore();
     }
+  });
+
+  /**
+   * Which way the deployment has its repository (kept by itself, a GitHub
+   * App, an address and a token) is put in effect by the save that chooses
+   * it, on the worker that served that save. A worker left on the way it
+   * started with answers that setup is unfinished and, holding the commit
+   * queue, pushes to the wrong address or to none.
+   */
+  it('the way of having the repository put in effect through one is in effect on the other', async () => {
+    const inEffect = a.repositorySource.mode();
+    expect(inEffect).not.toBeNull();
+    // As a worker that started before the deployment was set up holds it.
+    b.repositorySource.putInEffect(null);
+    expect(b.repositorySource.mode()).toBeNull();
+    a.repositorySource.takeEffect();
+    await waitFor(() => b.repositorySource.mode() === inEffect, 5000, 'the other worker kept the way it started with');
   });
 
   it('a change request changed through one is dropped from the lists the other has cached', async () => {

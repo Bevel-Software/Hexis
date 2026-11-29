@@ -98,6 +98,7 @@ import { createEmbedRoutes, createEmbedLinkRoutes } from '../modules/embed/embed
 import { registerEmbedTools } from '../modules/embed/embed.tools.js';
 import { createMcpAppRoutes } from '../modules/embed/mcp-app.routes.js';
 import { isSandboxReachableOrigin } from '../modules/embed/mcp-app.js';
+import { LOCKS } from '../contracts/locks.js';
 
 type ExpressApp = ReturnType<typeof express>;
 
@@ -944,6 +945,7 @@ export async function createCoreServer(
         countOpen: () => core.versionControlService.countOpenChangeRequests(),
         closeAsRepositoryReplaced: () => core.versionControlService.closeOpenChangeRequestsAsRepositoryReplaced(),
         whileCommitsHeld: (work) => core.whileCommitsHeld(work),
+        oneSaveAtATime: (work) => core.state.locks.run(LOCKS.setupSave, ['deployment'], work),
       },
     ),
   );

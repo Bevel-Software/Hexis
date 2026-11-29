@@ -17,6 +17,13 @@ import type { LockKind } from './state/keyed-lock.contract.js';
  */
 export const LOCKS = {
   /**
+   * A save of the setup screen: one at a time for the deployment, whichever
+   * server-worker serves it. One key. Before everything, the startup phase
+   * included: the save that completes setup runs the phase inside it. Waited
+   * for as long as a phase may take, since a save may be behind one.
+   */
+  setupSave: { name: 'setup-save', rank: 20, waitMs: 30 * 60_000 },
+  /**
    * The knowledge-base startup phase: of several server-workers starting
    * together, one at a time looks at whether it still has to be run. One key.
    * First in the order: the phase does everything else.

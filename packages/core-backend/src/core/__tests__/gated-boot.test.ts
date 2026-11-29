@@ -3,8 +3,9 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startCore, type BootableCore } from '../lifecycle.js';
-import { MemoryKeyedLock, MemorySharedState } from '../../state-memory/index.js';
-import { ClassifiedFailure, gitFailure } from '../../shared/git-failure.js';
+import { MemoryKeyedLock, MemorySharedState, MemorySignalHub } from '../../state-memory/index.js';
+import { ClassifiedFailure, failureOf, gitFailure } from '../../shared/git-failure.js';
+import { SharedStartupPhase } from '../../modules/workspace/startup/shared-startup-phase.js';
 import {
   KbRemoteUnreachableError,
   bootMaySurvive,
@@ -120,19 +121,39 @@ describe('startCore over a repository the host will not serve', () => {
 });
 
 describe('startCore with several server-workers', () => {
-  /** Two workers of ONE start of a deployment: their own graphs, over the lock and the store they share. */
-  function twoWorkers(runAll: (worker: string) => Promise<void>, bootId: string | null = 'boot-1') {
+  /**
+   * Workers of one deployment: their own graphs, over the lock, the store and
+   * the signal they share. Each has the runner's own way of running the phase
+   * (`SharedStartupPhase`, which is all of the runner that is about several
+   * workers) around a phase the test supplies.
+   */
+  function deployment(runOnce: (worker: string) => Promise<void>) {
     const locks = new MemoryKeyedLock();
     const shared = new MemorySharedState();
-    const worker = (name: string): BootableCore => {
-      const { core } = bootable(() => runAll(name));
-      return {
+    const hub = new MemorySignalHub();
+    const worker = (name: string, bootId: string | null = 'boot-1') => {
+      const phase = new SharedStartupPhase({
+        state: { locks, shared, signal: hub.join(name) },
+        redact: (text) => text,
+        classify: failureOf,
+        survivable: bootMaySurvive,
+      });
+      const { core, retries } = bootable(() => Promise.resolve());
+      const booting: BootableCore = {
         ...core,
         config: { workspacesRoot, ...(bootId === null ? {} : { bootId }) },
-        state: { jobs: { start() {} }, locks, shared },
+        kbStartupRunner: {
+          ...core.kbStartupRunner,
+          runAll: (opts = {}) => phase.run(() => runOnce(name), opts),
+        } as BootableCore['kbStartupRunner'],
       };
+      return { core: booting, phase, retries };
     };
-    return { a: worker('a'), b: worker('b'), restarted: () => worker('a-again') };
+    return { worker, hub };
+  }
+  function twoWorkers(runOnce: (worker: string) => Promise<void>, bootId: string | null = 'boot-1') {
+    const { worker } = deployment(runOnce);
+    return { a: worker('a', bootId).core, b: worker('b', bootId).core, restarted: () => worker('a-again', bootId).core };
   }
 
   it('runs the startup phase once for the start: the first worker runs it, the others wait and skip it', async () => {
@@ -156,27 +177,158 @@ describe('startCore with several server-workers', () => {
 
   it('a new start of the deployment runs it again', async () => {
     const ran: string[] = [];
-    const locks = new MemoryKeyedLock();
-    const shared = new MemorySharedState();
-    for (const bootId of ['boot-1', 'boot-2']) {
-      const { core } = bootable(async () => void ran.push(bootId));
-      await startCore({ ...core, config: { workspacesRoot, bootId }, state: { jobs: { start() {} }, locks, shared } });
-    }
-    expect(ran).toEqual(['boot-1', 'boot-2']);
+    const { worker } = deployment(async (name) => void ran.push(name));
+    await startCore(worker('first-start', 'boot-1').core);
+    await startCore(worker('second-start', 'boot-2').core);
+    expect(ran).toEqual(['first-start', 'second-start']);
   });
 
-  it('a phase that failed leaves no record: the next worker runs it and is gated the same way', async () => {
+  /**
+   * Each worker dialing an unreachable host in turn made a start take as
+   * many git timeouts as there are workers, and a rejected token was offered
+   * to the host once per worker, which is how a token gets locked.
+   */
+  it('a phase that failed is not run again by the next worker of that start: it is gated on the same failure', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const ran: string[] = [];
-    const { a, b } = twoWorkers(async (worker) => {
-      ran.push(worker);
+    const { worker } = deployment(async (name) => {
+      ran.push(name);
       throw new ClassifiedFailure('git fetch failed: repository not found', gitFailure('not-found'));
     });
-    await startCore(a);
-    await startCore(b);
+    const a = worker('a');
+    const b = worker('b');
+    await startCore(a.core);
+    await startCore(b.core);
+    expect(ran).toEqual(['a']);
+    expect(a.core.startupRetry).not.toBeNull();
+    expect(b.core.startupRetry).not.toBeNull();
+    expect(b.phase.failure()).toBe('git fetch failed: repository not found');
+    expect(b.phase.failureKind()).toEqual(gitFailure('not-found'));
+  });
+
+  it('a phase that failed in a way no boot survives stops every worker of that start, and is still run once', async () => {
+    const ran: string[] = [];
+    const { worker } = deployment(async (name) => {
+      ran.push(name);
+      throw new ClassifiedFailure('KB startup step "template-files" failed: the template is missing roles.yaml', {
+        kind: 'step-failed',
+        cause: 'The startup step "template-files" failed.',
+      });
+    });
+    await expect(startCore(worker('a').core)).rejects.toThrow(/template-files/);
+    await expect(startCore(worker('b').core)).rejects.toThrow(/template-files/);
+    expect(ran).toEqual(['a']);
+  });
+
+  /**
+   * The gap this closes: the admin's corrected token was saved through one
+   * worker, whose run opened it, while the others stayed shut on the failure
+   * each had met at boot.
+   */
+  it('a run that finishes clean on one worker clears the failure every other worker was gated on', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let reachable = false;
+    const ran: string[] = [];
+    const { worker, hub } = deployment(async (name) => {
+      ran.push(name);
+      if (!reachable) throw new ClassifiedFailure('git fetch failed: could not resolve host', gitFailure('unreachable'));
+    });
+    const a = worker('a');
+    const b = worker('b');
+    await startCore(a.core);
+    await startCore(b.core);
+    expect([a.phase.failure(), b.phase.failure()].every((f) => f !== null)).toBe(true);
+
+    // The setup save, served by worker b: it runs the phase whatever the start's record says.
+    reachable = true;
+    await b.core.kbStartupRunner.runAll();
+    await hub.settled();
+    expect(b.phase.failure()).toBeNull();
+    expect(a.phase.failure()).toBeNull();
+    expect(a.phase.failureKind()).toBeNull();
     expect(ran).toEqual(['a', 'b']);
-    expect(a.startupRetry).not.toBeNull();
-    expect(b.startupRetry).not.toBeNull();
+  });
+
+  it('and a run that fails on one worker gates the others, which were open', async () => {
+    let healthy = true;
+    const { worker, hub } = deployment(async () => {
+      if (!healthy) throw new ClassifiedFailure('git push failed: Authentication failed', gitFailure('credentials-rejected'));
+    });
+    const a = worker('a');
+    const b = worker('b');
+    await startCore(a.core);
+    await startCore(b.core);
+    expect(b.phase.failure()).toBeNull();
+
+    // A save that moves the repository, served by worker a, and the new token is refused.
+    healthy = false;
+    await expect(a.core.kbStartupRunner.runAll()).rejects.toThrow(/Authentication failed/);
+    await hub.settled();
+    expect(b.phase.failure()).toBe('git push failed: Authentication failed');
+    expect(b.phase.failureKind()).toEqual(gitFailure('credentials-rejected'));
+  });
+
+  it('while one worker runs the phase, the others know it is being run, and stop knowing when it ends', async () => {
+    let finish: () => void = () => undefined;
+    const { worker, hub } = deployment(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const a = worker('a');
+    const b = worker('b');
+    const running = a.core.kbStartupRunner.runAll();
+    await vi.waitFor(() => expect(b.phase.runningElsewhere()).toBe(true));
+    // Not said of the worker that runs it: it knows by its own run.
+    expect(a.phase.runningElsewhere()).toBe(false);
+    finish();
+    await running;
+    await hub.settled();
+    expect(b.phase.runningElsewhere()).toBe(false);
+  });
+
+  /**
+   * Every gated worker retries on its own timer. Two that come round together
+   * must not both run the phase: the second waited for the first, and what
+   * the first came to is its answer.
+   */
+  it('a retry that waited behind a run that finished clean does not run the phase again', async () => {
+    const ran: string[] = [];
+    const { worker } = deployment(async (name) => {
+      ran.push(name);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    const a = worker('a', null);
+    const b = worker('b', null);
+    await Promise.all([
+      a.core.kbStartupRunner.runAll({ adoptRecent: true }),
+      b.core.kbStartupRunner.runAll({ adoptRecent: true }),
+    ]);
+    expect(ran).toHaveLength(1);
+    // A save is not a retry: it asks for a run with what was just saved, and gets one.
+    await b.core.kbStartupRunner.runAll();
+    expect(ran).toHaveLength(2);
+  });
+
+  it('a worker that missed the announcements reads what the last run came to', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let reachable = false;
+    const { worker, hub } = deployment(async () => {
+      if (!reachable) throw new ClassifiedFailure('git fetch failed: could not resolve host', gitFailure('unreachable'));
+    });
+    const a = worker('a');
+    const b = worker('b');
+    await startCore(a.core);
+    await startCore(b.core);
+    reachable = true;
+    // b's connection to the others is down while a's run succeeds…
+    const heard = b.phase.failure();
+    await a.core.kbStartupRunner.runAll();
+    expect(heard).not.toBeNull();
+    // …and when it is back, b asks what it missed.
+    hub.gapAll();
+    await vi.waitFor(() => expect(b.phase.failure()).toBeNull());
   });
 
   it('without a boot id (a deployment of one worker) the phase runs at every start, as it always did', async () => {

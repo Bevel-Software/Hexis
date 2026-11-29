@@ -92,6 +92,8 @@ export class RepositorySource {
   /** What git authenticates with, read on every call. */
   readonly credentials: GitCredentials;
   private inEffect: GitMode | null;
+  // eslint-disable-next-line bevel/no-worker-local-state -- callbacks of this worker's own graph
+  private readonly tookEffect = new Set<(mode: GitMode | null) => void>();
 
   constructor(private readonly opts: RepositorySourceOptions) {
     this.inEffect = this.chosen();
@@ -126,6 +128,25 @@ export class RepositorySource {
    */
   takeEffect(): void {
     this.inEffect = this.chosen();
+    for (const listener of [...this.tookEffect]) listener(this.inEffect);
+  }
+
+  /**
+   * The mode ANOTHER server-worker put in effect, put in effect here. Each
+   * worker has a source of its own, built on what was chosen when it started;
+   * the save that moves a deployment from one way to another is served by
+   * one of them. Given the mode rather than reading what the settings say:
+   * this worker may not have read the saved settings again yet. Tells nobody
+   * ({@link onTookEffect}): it is what was told.
+   */
+  putInEffect(mode: GitMode | null): void {
+    this.inEffect = mode;
+  }
+
+  /** Hear of {@link takeEffect}, with the mode now in effect. Returns the unsubscribe. */
+  onTookEffect(listener: (mode: GitMode | null) => void): () => void {
+    this.tookEffect.add(listener);
+    return () => this.tookEffect.delete(listener);
   }
 
   /** The address git clones from and pushes to. Empty while there is none. Asked as {@link mode} is. */

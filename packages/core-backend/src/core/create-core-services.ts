@@ -44,7 +44,7 @@ import { assertKbDirNameFree } from '../modules/kb-fs/repo-path.js';
 import type { IFsProbe, ITreeWalker } from '../shared/fs.contract.js';
 import type { IGitRunner } from '../shared/git.contract.js';
 import { ManagedRepository, MANAGED_DEFAULT_BRANCH } from '../modules/settings/managed-repository.js';
-import { RepositorySource } from '../modules/settings/repository-source.js';
+import { RepositorySource, type GitMode } from '../modules/settings/repository-source.js';
 import { GitHubAppConnection } from '../modules/github-app/index.js';
 import { AdvisoryLease, AdvisoryLock } from '../modules/database/advisory-lock.js';
 import {
@@ -63,6 +63,8 @@ const BRANCH_MODEL_APPLIED: SignalTopic<{ defaultBranch: string; protectedBranch
 const KB_LAYOUT_APPLIED: SignalTopic<Required<KbLayout>> = { name: 'kb-layout-applied' };
 /** A stored secret changed: one person's (`userId`), or a shared one (null, which concerns everyone). */
 const SECRETS_CHANGED: SignalTopic<{ userId: string | null }> = { name: 'secrets-changed' };
+/** A save put a way of having the repository in effect on the server-worker that served it. */
+const REPOSITORY_MODE_IN_EFFECT: SignalTopic<{ mode: GitMode | null }> = { name: 'repository-mode-in-effect' };
 
 /** The hosted MCP endpoint at a deployment address, with any userinfo stripped. */
 function mcpEndpointUrl(publicBackendUrl: string): string {
@@ -735,6 +737,26 @@ async function buildCoreServices(
     managed: managedRepository,
     githubApp,
   });
+  // WHICH WAY of having the repository is in effect is held by each
+  // server-worker's own source, and changes only where a save puts it in
+  // effect: on the worker that served the save. Left there, the others kept
+  // the way they started with (none, on a deployment being set up), answered
+  // that setup was unfinished, and — holding the commit queue — would have
+  // pushed to no address at all. So it is told, as the branch model is; and a
+  // worker that may have missed the telling reads the saved settings again
+  // and takes what they choose, as a worker started now would.
+  repositorySource.onTookEffect((mode) => state.signal.publish(REPOSITORY_MODE_IN_EFFECT, { mode }));
+  state.signal.on(REPOSITORY_MODE_IN_EFFECT, 'every-worker', ({ mode }, origin) => {
+    if (!origin.local) repositorySource.putInEffect(mode);
+  });
+  state.signal.onGap(() => {
+    void settings
+      .reloaded()
+      .then(() => repositorySource.putInEffect(repositorySource.chosen()))
+      .catch((err: unknown) =>
+        logger('setup').error('could not read the repository settings again after missing announcements:', { err }),
+      );
+  });
   const gitCredentialsInEffect = repositorySource.credentials;
   // How git is run, for every module that runs it: one environment, one buffer
   // ceiling, one error shape, and — the reason it exists — one deadline, so a
@@ -898,6 +920,9 @@ async function buildCoreServices(
     ...(ports.kbStartupSteps ?? []),
   ];
   const kbStartupRunner = new KbStartupRunner({
+    // One run at a time across the server-workers, and one answer for all of
+    // them to "did the last run finish" (see `shared-startup-phase.ts`).
+    state: { locks: state.locks, shared: state.shared, signal: state.signal },
     // Getters, not values: the remote and the branch model can arrive from the
     // setup screen after this object exists, and the setup-completion run is
     // the first thing that needs them.

@@ -4,6 +4,10 @@
 
 Several server-workers: one deployment can run N identical server processes behind its one port (`SERVER_WORKERS`, default 1), sharing their state through Postgres (`STATE_BACKEND`, `postgres` by default for more than one worker). A supervisor starts the workers, restarts one that dies, stops them gracefully on SIGTERM and replaces them one at a time on SIGHUP. One worker at a time holds the commit-worker lease and runs the jobs declared `once`; another takes over within seconds when it stops. `DB_POOL_MAX` sets each worker's database pool. Migration `0025_shared_state` adds the `shared_state` table. Responses carry `X-Server-Worker` when the process is one of several.
 
+Setup and a gated boot are the deployment's, not one worker's: the knowledge-base startup phase runs one at a time across the workers and what its last run came to is one record, announced to all (`shared-startup-phase.ts`). A setup screen saved through one worker opens every worker; a boot over an unreachable git host gates them all on one attempt, and the run that fixes it opens them all. The repository mode a save puts in effect is put in effect on every worker.
+
+Connections are accepted by whichever worker is free rather than handed out in turn (`NODE_CLUSTER_SCHED_POLICY=rr` puts taking turns back): with taking turns, a request that arrived as a worker was killed hung until its client gave up. The image starts `node` with tsx as its loader instead of the `tsx` launcher, which died of SIGHUP and stopped the container.
+
 New for code built on the package:
 
 - `@bevel-software/platform-core-backend/contracts/state/index.js`: `ISignal`, `IKeyedLock`, `ISharedState` (stores and counters), `ILease`, `JobDeclaration`, with the lock order in `contracts/locks.js`. `CoreServices.state` holds this server-worker's implementations.
@@ -18,6 +22,8 @@ Changed, and to be adapted by an overlay:
 - `FixedWindowRateLimiter` is async and needs a shared counter; `createAuthRoutes` requires `options.shared`.
 - `CoreServices.tmpSweeper` and `TmpSweeper` are gone: the sweep is a job the workspace service declares. Timed work is declared through `jobs()` and registered on `state.jobs`, not started with `setInterval`.
 - `CoreServices.whileCommitsHeld` stops commits on every worker: the calling worker takes the commit-worker lease over first, and is refused (`CommitsNotHeldError`, 503) if the holder does not hand over within two minutes.
+- `KbStartupRunner.runAll(opts?)` takes `{ bootId, adoptRecent }`, and the runner takes `state` (locks, shared store, signal). A boot whose phase another worker of the same start already ran takes that run's result over, a failure included.
+- `RepositorySource.onTookEffect` / `putInEffect`.
 - The server app's entry is a dispatcher: `apps/server/src/main.ts` starts the supervisor or one server-worker (`server-worker.ts`).
 
 Fixed along the way: cached change-request lists are dropped as soon as a merge is recorded, not after the pull that follows it.
