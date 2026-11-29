@@ -1,5 +1,6 @@
 import cluster from 'node:cluster';
-import { runSupervisor, workersFromEnv } from '@bevel-software/platform-core-backend/supervisor';
+import { fileURLToPath } from 'node:url';
+import { envWithFile, runSupervisor, workersFromEnv } from '@bevel-software/platform-core-backend/supervisor';
 
 /**
  * The process's entry. One of two things runs here, decided before anything
@@ -15,7 +16,12 @@ import { runSupervisor, workersFromEnv } from '@bevel-software/platform-core-bac
  *
  * See docs/configuration.md, "Several server-workers".
  */
-const { workers } = workersFromEnv();
+// With the repository's `.env` under the environment: the application loads
+// that file for itself (`core-config.ts`), but only once it is loaded, which
+// is after this decision. Read here too, a worker count written only in the
+// file starts that many workers, and the supervisor and each worker's own
+// configuration read the same number.
+const { workers } = workersFromEnv(envWithFile(fileURLToPath(new URL('../../../.env', import.meta.url))));
 
 if (workers > 1 && cluster.isPrimary) {
   // Loaded here and not at the top: pino is the one dependency the parent

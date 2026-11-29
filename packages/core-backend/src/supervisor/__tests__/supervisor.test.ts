@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { runSupervisor, workerSizingFromEnv, workersFromEnv, type ClusterLike, type WorkerLike } from '../index.js';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { envWithFile, runSupervisor, workerSizingFromEnv, workersFromEnv, type ClusterLike, type WorkerLike } from '../index.js';
 
 /** A stand-in for `node:cluster`: workers are records, and the test decides when one listens or exits. */
 class FakeCluster implements ClusterLike {
@@ -302,6 +305,42 @@ describe('workersFromEnv', () => {
       expect(() => workersFromEnv({ SERVER_WORKERS: bad })).toThrow(/SERVER_WORKERS/);
     }
     expect(() => workersFromEnv({ STATE_BACKEND: 'redis' })).toThrow(/STATE_BACKEND/);
+  });
+});
+
+/**
+ * The process's entry decides between supervisor and server-worker before
+ * the application, and its loading of the `.env` file, is loaded. A worker
+ * count written only in that file must still start that many workers.
+ */
+describe('envWithFile', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'env-file-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('a worker count written only in the file is the count the entry reads', async () => {
+    const file = join(dir, '.env');
+    await writeFile(file, '# the deployment\nSERVER_WORKERS=4\nOTHER="quoted value"\n');
+    expect(workersFromEnv(envWithFile(file, {}))).toEqual({ workers: 4, stateBackend: 'postgres' });
+  });
+
+  it('the environment wins over the file, as when the application loads it', async () => {
+    const file = join(dir, '.env');
+    await writeFile(file, 'SERVER_WORKERS=4\n');
+    expect(workersFromEnv(envWithFile(file, { SERVER_WORKERS: '2' })).workers).toBe(2);
+  });
+
+  it('writes nothing to the environment it is given, and a missing file changes nothing', async () => {
+    const env = { SERVER_WORKERS: '3' };
+    const file = join(dir, '.env');
+    await writeFile(file, 'STATE_BACKEND=postgres\n');
+    expect(envWithFile(file, env).STATE_BACKEND).toBe('postgres');
+    expect(env).toEqual({ SERVER_WORKERS: '3' });
+    expect(envWithFile(join(dir, 'absent.env'), env)).toBe(env);
   });
 });
 

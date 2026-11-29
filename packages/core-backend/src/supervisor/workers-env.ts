@@ -1,5 +1,29 @@
+import { readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
+
 /** Where a server-worker keeps what outlives a request: inside its own process, or shared through Postgres. */
 export type StateBackend = 'memory' | 'postgres';
+
+/**
+ * The environment with an env file under it: what the file names and the
+ * process's environment does not. The environment wins, as it does when the
+ * application loads the same file for itself.
+ *
+ * For the process's entry, which decides between supervisor and
+ * server-worker BEFORE the application (and with it the application's own
+ * loading of the file) is loaded: without this a `SERVER_WORKERS=4` written
+ * only in the file would start one process. Nothing is written to the
+ * process's environment here; a missing or unreadable file changes nothing.
+ */
+export function envWithFile(file: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return env;
+  }
+  return { ...parseEnv(text), ...env };
+}
 
 /**
  * How many server-workers the deployment runs (`SERVER_WORKERS`, default 1)
