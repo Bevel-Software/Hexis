@@ -154,8 +154,7 @@ export class PgKeyedLock implements IKeyedLock {
             const epoch = this.session.connectionEpoch;
             for (const { name, id } of wanted) {
               if (taken.some((t) => t.id === id)) continue;
-              await this.acquire(id, name, deadline, timeout);
-              taken.push({ id, on: this.session.connectionEpoch });
+              taken.push({ id, on: await this.acquire(id, name, deadline, timeout) });
             }
             if (this.session.connectionEpoch === epoch) break;
             await giveBack();
@@ -177,26 +176,36 @@ export class PgKeyedLock implements IKeyedLock {
       // Another worker is waiting to take this key for itself: stand aside,
       // as a shared caller does on the worker where that wait is.
       if (this.isWanted(id)) return LOCK_REFUSED;
+      const epoch = this.session.connectionEpoch;
       const rows = await this.session.query('select pg_try_advisory_lock_shared($1::bigint) as held', [id]);
       if (rows[0]?.held !== true) return LOCK_REFUSED;
+      // Granted on a connection that has since been lost: the hold went with
+      // it, and `fn` would run with nothing held. A shared request never
+      // waits, so it is refused, as when the key is not free.
+      if (this.session.connectionEpoch !== epoch) return LOCK_REFUSED;
       try {
         return await fn();
       } finally {
-        await this.release(id, 'shared');
+        // Given back only on the connection it was taken on (see `run`).
+        if (this.session.connectionEpoch === epoch) await this.release(id, 'shared');
       }
     }) as Promise<T | LockRefused>;
   }
 
-  private async acquire(id: string, name: string, deadline: number, timeout: () => Error): Promise<void> {
+  /** Take `id`, waiting until `deadline`. Answers the connection it is held on (the session's count of losses then). */
+  private async acquire(id: string, name: string, deadline: number, timeout: () => Error): Promise<number> {
     let poll = FIRST_POLL_MS;
     let announced = false;
     for (;;) {
       const standBack = (this.standBackUntil.get(id) ?? 0) - this.now();
       if (standBack > 0) await this.sleep(Math.min(standBack, YIELD_MS));
       let held = false;
+      const on = this.session.connectionEpoch;
       try {
         const rows = await this.session.query('select pg_try_advisory_lock($1::bigint) as held', [id]);
-        held = rows[0]?.held === true;
+        // Granted on a connection that was lost before the answer was read:
+        // the lock went with it, and is asked for again.
+        held = rows[0]?.held === true && this.session.connectionEpoch === on;
       } catch (err) {
         // The session is down or reconnecting: the lock cannot be had now.
         if (this.now() >= deadline) throw timeout();
@@ -207,7 +216,7 @@ export class PgKeyedLock implements IKeyedLock {
         // The wait is over: shared callers elsewhere need not stand aside
         // for it any longer (the lock itself refuses them now).
         if (announced) this.announce(`got:${id}`);
-        return;
+        return on;
       }
       const remaining = deadline - this.now();
       if (remaining <= 0) throw timeout();

@@ -10,7 +10,6 @@
 export {
   runSupervisor,
   type ClusterLike,
-  type Supervisor,
   type SupervisorLog,
   type SupervisorOptions,
   type SupervisorProcess,

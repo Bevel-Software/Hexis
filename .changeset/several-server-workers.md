@@ -28,3 +28,5 @@ Changed, and to be adapted by an overlay:
 - The server app's entry is a dispatcher: `apps/server/src/main.ts` starts the supervisor or one server-worker (`server-worker.ts`).
 
 Fixed along the way: cached change-request lists are dropped as soon as a merge is recorded, not after the pull that follows it.
+
+Faster for many agents connecting at once: the tool manual an agent's connection asks for is validated once for each different catalog and reused, not validated again for every caller (`GET /agent/utcp`, the internal manual, and an inline manual). The manual handed out is frozen.

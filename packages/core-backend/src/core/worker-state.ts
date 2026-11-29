@@ -67,16 +67,6 @@ export interface WorkerState extends StateServices {
   start(): Promise<void>;
   /** Stop the jobs, stop hearing the others, let go of every lock. Idempotent. */
   stop(): Promise<void>;
-  /** What was declared through the contracts, for the state register. */
-  describe(): StateRegister;
-}
-
-/** Everything a graph declared through the state contracts. Sorted, so it can be compared. */
-export interface StateRegister {
-  backend: StateBackend;
-  stores: readonly string[];
-  jobs: ReadonlyArray<{ name: string; runs: 'once' | 'every-worker'; everyMs?: number }>;
-  signals: ReadonlyArray<{ topic: string; audience: 'every-worker' | 'origin-worker'; listeners: number }>;
 }
 
 export interface WorkerStateOptions {
@@ -121,12 +111,6 @@ export function createWorkerState(opts: WorkerStateOptions): WorkerState {
       jobs,
       start: async () => undefined,
       stop: () => jobs.stop(),
-      describe: () => ({
-        backend: 'memory',
-        stores: shared.declared(),
-        jobs: jobs.declared(),
-        signals: signal.listening(),
-      }),
     };
   }
 
@@ -181,11 +165,5 @@ export function createWorkerState(opts: WorkerStateOptions): WorkerState {
       })();
       return stopped;
     },
-    describe: () => ({
-      backend: 'postgres',
-      stores: shared.declared(),
-      jobs: jobs.declared(),
-      signals: signal.listening(),
-    }),
   };
 }

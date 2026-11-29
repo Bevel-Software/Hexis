@@ -85,16 +85,10 @@ interface Slot {
   retiring: Set<number>;
 }
 
-export interface Supervisor {
-  /** Resolves with the exit code once every worker has gone. */
-  readonly done: Promise<number>;
-  /** How many workers are listening right now. */
-  listening(): number;
-}
-
 /**
- * Start the workers and keep them running. Answers at once; `done` resolves
- * when the supervisor has stopped (and it has asked the process to exit).
+ * Start the workers and keep them running. Answers at once, with nothing:
+ * what the supervisor does is seen in the workers it starts and stops, and
+ * in the exit it asks of the process when it has stopped.
  *
  * SIGTERM and SIGINT stop everything: each worker is told to stop, runs its
  * own bounded shutdown (finishing the commit in flight, releasing the
@@ -105,7 +99,7 @@ export interface Supervisor {
  * throughout. For picking up a changed environment file or releasing memory
  * without a gap in service.
  */
-export function runSupervisor(opts: SupervisorOptions): Supervisor {
+export function runSupervisor(opts: SupervisorOptions): void {
   const now = opts.now ?? Date.now;
   const set = opts.setTimeout ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clear = opts.clearTimeout ?? ((timer: unknown) => clearTimeout(timer as NodeJS.Timeout));
@@ -130,8 +124,6 @@ export function runSupervisor(opts: SupervisorOptions): Supervisor {
   let failedStarts = 0;
   let restarting = false;
   const listeningWaiters = new Map<number, () => void>();
-  let resolveDone!: (code: number) => void;
-  const done = new Promise<number>((resolve) => (resolveDone = resolve));
 
   const slotOf = (worker: WorkerLike): Slot | undefined => slots.find((s) => s.worker?.id === worker.id);
   /**
@@ -162,7 +154,6 @@ export function runSupervisor(opts: SupervisorOptions): Supervisor {
   const finish = (code: number): void => {
     if (finished) return;
     finished = true;
-    resolveDone(code);
     opts.process.exit(code);
   };
 
@@ -284,6 +275,4 @@ export function runSupervisor(opts: SupervisorOptions): Supervisor {
 
   log.info(`supervisor starting ${opts.workers} server-workers`, { workers: opts.workers, bootId });
   for (const slot of slots) start(slot);
-
-  return { done, listening: () => slots.filter((s) => s.listening).length };
 }

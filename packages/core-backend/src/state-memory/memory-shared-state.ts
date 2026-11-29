@@ -75,11 +75,6 @@ export class MemorySharedState implements ISharedState {
     return removed;
   }
 
-  /** The names of the stores asked for, for the state register. */
-  declared(): string[] {
-    return [...this.stores.keys()].sort();
-  }
-
   private rowsOf(name: string): Map<string, Row> {
     if (!NAME.test(name)) throw new Error(`A shared store's name is lowercase words and dashes; got "${name}"`);
     let rows = this.stores.get(name);

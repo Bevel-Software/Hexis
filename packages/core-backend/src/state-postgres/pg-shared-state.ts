@@ -41,8 +41,6 @@ const LIVE = `(expires_at is null or expires_at > ${CLOCK})`;
  * knowledge base's schema, so each knowledge base has its own rows.
  */
 export class PgSharedState implements ISharedState {
-  private readonly names = new Set<string>();
-
   constructor(private readonly pool: StatePool) {}
 
   store<V>(declaration: StoreDeclaration<V>): ISharedStore<V> {
@@ -101,14 +99,8 @@ export class PgSharedState implements ISharedState {
     return rowCount ?? 0;
   }
 
-  /** The names of the stores asked for, for the state register. */
-  declared(): string[] {
-    return [...this.names].sort();
-  }
-
   private claim(name: string): string {
     if (!NAME.test(name)) throw new Error(`A shared store's name is lowercase words and dashes; got "${name}"`);
-    this.names.add(name);
     return name;
   }
 }

@@ -35,6 +35,4 @@ export interface JobDeclaration {
 export interface IJobRunner {
   /** Hand a job over. It starts running once the runner is started. */
   register(job: JobDeclaration): void;
-  /** Every registered job, for the state register. */
-  declared(): ReadonlyArray<Pick<JobDeclaration, 'name' | 'runs' | 'everyMs'>>;
 }

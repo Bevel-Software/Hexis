@@ -47,12 +47,6 @@ export class JobRunner implements IJobRunner {
     if (this.started && this.mayRun(job)) this.begin(running);
   }
 
-  declared(): ReadonlyArray<Pick<JobDeclaration, 'name' | 'runs' | 'everyMs'>> {
-    return [...this.jobs.values()]
-      .map(({ job }) => ({ name: job.name, runs: job.runs, ...(job.everyMs === undefined ? {} : { everyMs: job.everyMs }) }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }
-
   /** Begin running what may run on this worker now, and follow the lease from here on. Idempotent. */
   start(): void {
     if (this.started) return;

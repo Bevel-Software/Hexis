@@ -177,6 +177,21 @@ describe('ToolManualService', () => {
     expect(tools.map((t) => t.name)).toEqual(['forecast']);
   });
 
+  test('validates an inline manual once for every reader of the same scan, and again once the catalog is read anew', async () => {
+    // Every agent that connects reads it; the answer is a function of the
+    // scanned manual, so two readers of one scan get the one validated manual.
+    const service = svc();
+    const first = await service.resolveInlineManual('user@x.eu', 'weather');
+    expect(await service.resolveInlineManual('other@x.eu', 'weather')).toBe(first);
+    // The read gate still runs for each reader: what is kept is the manual, not the verdict.
+    expect(await svc(denyWeather).resolveInlineManual('user@x.eu', 'weather')).toBeNull();
+    // A dropped catalog is scanned again, and what was kept goes with the old scan.
+    service.invalidate();
+    const again = await service.resolveInlineManual('user@x.eu', 'weather');
+    expect(again).not.toBe(first);
+    expect(again).toEqual(first);
+  });
+
   test('does not resolve an inline manual the user cannot read', async () => {
     // `weather` is inline, so this passes the type check and reaches the ACL gate.
     const manual = await svc(denyWeather).resolveInlineManual('user@x.eu', 'weather');

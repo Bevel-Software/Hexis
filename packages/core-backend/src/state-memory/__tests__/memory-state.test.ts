@@ -182,7 +182,6 @@ describe('signal in memory', () => {
     off();
     signal.publish(CHANGED, { paths: [] });
     expect(heard).toEqual([1]);
-    expect(signal.listening()).toEqual([]);
   });
 });
 
@@ -302,10 +301,6 @@ describe('the job runner', () => {
     await runner.stop();
     expect(most).toBe(1);
     expect(failures).toBeGreaterThanOrEqual(2);
-    expect(runner.declared()).toEqual([
-      { name: 'failing', runs: 'every-worker', everyMs: 5 },
-      { name: 'slow', runs: 'once', everyMs: 1 },
-    ]);
   });
 
   /**

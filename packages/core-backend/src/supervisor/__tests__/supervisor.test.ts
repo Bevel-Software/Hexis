@@ -108,7 +108,7 @@ function supervise(workers: number, more: Partial<Parameters<typeof runSuperviso
   const cluster = new FakeCluster();
   const proc = fakeProcess();
   const time = fakeTime();
-  const supervisor = runSupervisor({
+  runSupervisor({
     workers,
     cluster,
     process: proc as never,
@@ -118,39 +118,38 @@ function supervise(workers: number, more: Partial<Parameters<typeof runSuperviso
     clearTimeout: time.clearTimeout,
     ...more,
   });
-  return { cluster, proc, time, supervisor };
+  return { cluster, proc, time };
 }
 
 describe('the supervisor', () => {
   it('starts every worker with its slot, the worker count and one boot id for all of them', () => {
-    const { cluster, supervisor } = supervise(3);
+    const { cluster } = supervise(3);
     expect(cluster.forked.map((w) => w.env.SERVER_WORKER_SLOT)).toEqual(['1', '2', '3']);
     expect(new Set(cluster.forked.map((w) => w.env.SERVER_WORKERS))).toEqual(new Set(['3']));
     const bootIds = new Set(cluster.forked.map((w) => w.env.SERVER_BOOT_ID));
     expect(bootIds.size).toBe(1);
     expect([...bootIds][0]).toMatch(/^[0-9a-f]{16}$/);
-    expect(supervisor.listening()).toBe(0);
-    for (const worker of cluster.forked) cluster.listen(worker);
-    expect(supervisor.listening()).toBe(3);
   });
 
   it('starts another worker in the slot of one that dies, with the same boot id', () => {
-    const { cluster, time, supervisor } = supervise(2);
+    const { cluster, time } = supervise(2);
     for (const worker of cluster.forked) cluster.listen(worker);
     time.advance(60_000);
     cluster.forked[0]!.exit(1);
-    expect(supervisor.listening()).toBe(1);
     time.advance(1_000);
     expect(cluster.forked).toHaveLength(3);
     const replacement = cluster.forked[2]!;
     expect(replacement.env.SERVER_WORKER_SLOT).toBe('1');
     expect(replacement.env.SERVER_BOOT_ID).toBe(cluster.forked[0]!.env.SERVER_BOOT_ID);
+    // The other worker was left alone, and nothing more was started.
+    expect(cluster.forked[1]!.isDead()).toBe(false);
     cluster.listen(replacement);
-    expect(supervisor.listening()).toBe(2);
+    time.advance(60_000);
+    expect(cluster.forked).toHaveLength(3);
   });
 
   it('gives up, stops the others and exits non-zero when workers keep failing to start', async () => {
-    const { cluster, proc, time, supervisor } = supervise(2, { maxFailedStarts: 3 });
+    const { cluster, proc, time } = supervise(2, { maxFailedStarts: 3 });
     cluster.listen(cluster.forked[1]!);
     // Worker 1 dies at start, again and again; worker 2 is fine but has just started too.
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -160,7 +159,6 @@ describe('the supervisor', () => {
       time.advance(5_000);
     }
     expect(proc.exits).toEqual([1]);
-    expect(await supervisor.done).toBe(1);
     expect(cluster.alive()).toEqual([]);
   });
 
@@ -223,13 +221,12 @@ describe('the supervisor', () => {
   });
 
   it('on SIGTERM tells every worker to stop, starts none again, and exits zero once they have gone', async () => {
-    const { cluster, proc, time, supervisor } = supervise(3);
+    const { cluster, proc, time } = supervise(3);
     for (const worker of cluster.forked) cluster.listen(worker);
     proc.signal('SIGTERM');
     expect(cluster.forked.map((w) => w.signals)).toEqual([['SIGTERM'], ['SIGTERM'], ['SIGTERM']]);
     time.advance(100);
     expect(proc.exits).toEqual([0]);
-    expect(await supervisor.done).toBe(0);
     time.advance(60_000);
     expect(cluster.forked).toHaveLength(3);
   });
@@ -246,7 +243,7 @@ describe('the supervisor', () => {
   });
 
   it('on SIGHUP replaces the workers one at a time, each replacement listening before the old one is stopped', async () => {
-    const { cluster, proc, supervisor } = supervise(2);
+    const { cluster, proc } = supervise(2);
     const [first, second] = cluster.forked as [FakeWorker, FakeWorker];
     cluster.listen(first);
     cluster.listen(second);
@@ -266,7 +263,6 @@ describe('the supervisor', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(second.signals).toEqual(['SIGTERM']);
-    expect(supervisor.listening()).toBe(2);
     // The old workers' exits were expected: nothing was started in their place.
     expect(cluster.forked).toHaveLength(4);
     expect(proc.exits).toEqual([]);

@@ -101,26 +101,8 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
     if (root) await rm(root, { recursive: true, force: true }).catch(() => undefined);
   }, PG_TEST_TIMEOUT);
 
-  it('declares the same state on both workers, and all of it shared', () => {
-    const one = a.state.describe();
-    const two = b.state.describe();
-    expect(one.backend).toBe('postgres');
-    expect(two).toEqual(one);
-    // What a later request needs, wherever it lands.
-    expect(one.stores).toEqual(
-      expect.arrayContaining(['agent-upload-records', 'agent-download-artifacts', 'agent-download-requests', 'repository-fetch-stamps']),
-    );
-    // Timed work: each declared, and each says whether one worker runs it or all.
-    const jobs = Object.fromEntries(one.jobs.map((job) => [job.name, job.runs]));
-    expect(jobs).toMatchObject({
-      'workspace-tmp-sweep': 'once',
-      'agent-upload-sweep': 'once',
-      'change-requests-with-deleted-branches': 'once',
-      'shared-state-sweep': 'once',
-    });
-    // Every listener said who it is for.
-    expect(one.signals.length).toBeGreaterThan(5);
-    expect(one.signals.every((s) => s.audience === 'every-worker' || s.audience === 'origin-worker')).toBe(true);
+  it('both share their state through Postgres', () => {
+    expect([a.state.backend, b.state.backend]).toEqual(['postgres', 'postgres']);
   });
 
   it('exactly one of them drains the commit queue', async () => {

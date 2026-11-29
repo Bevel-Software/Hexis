@@ -574,16 +574,27 @@ export class ToolManualService implements IToolManualService {
     if (!(await this.accessControl.canRead(wsId, userEmail, found.path))) return null;
     // After the read gate, as every narrowing is: a connection's scope can only take away.
     if (opts?.within && !opts.within(found.path)) return null;
+    // Validated once per scanned manual, not once per reader: the manual is a
+    // function of the descriptor the scan made, and every agent that connects
+    // reads it. Kept by the descriptor itself, so what is kept goes when the
+    // scan is made again, with the descriptors it was made of.
+    if (this.inlineManuals.has(found)) return this.inlineManuals.get(found) ?? null;
+    let manual: UtcpManualDict | null;
     try {
-      return manualSerializer.validateDict({
+      manual = manualSerializer.validateDict({
         utcp_version: '1.1.0',
         manual_version: '1.0.0',
         tools: found.tools ?? [],
       }) as unknown as UtcpManualDict;
     } catch {
-      return null;
+      manual = null;
     }
+    this.inlineManuals.set(found, manual);
+    return manual;
   }
+
+  // eslint-disable-next-line bevel/no-worker-local-state -- what validating a scanned descriptor came to: a function of that object alone, kept only as long as this worker's scan holds it
+  private readonly inlineManuals = new WeakMap<ToolManualDescriptor, UtcpManualDict | null>();
 
   async preview(content: string): Promise<ToolManualPreview> {
     let descriptor: ToolManualDescriptor;

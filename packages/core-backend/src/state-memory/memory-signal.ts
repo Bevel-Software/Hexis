@@ -170,18 +170,6 @@ export class MemorySignal implements ISignal {
     }
   }
 
-  /** Topic name to the audiences listening, for the state register. */
-  listening(): Array<{ topic: string; audience: SignalAudience; listeners: number }> {
-    const rows: Array<{ topic: string; audience: SignalAudience; listeners: number }> = [];
-    for (const [topic, set] of this.subscriptions) {
-      for (const audience of ['every-worker', 'origin-worker'] as const) {
-        const listeners = [...set].filter((s) => s.audience === audience).length;
-        if (listeners > 0) rows.push({ topic, audience, listeners });
-      }
-    }
-    return rows.sort((a, b) => a.topic.localeCompare(b.topic) || a.audience.localeCompare(b.audience));
-  }
-
   private deliver(topic: string, payload: unknown, origin: SignalOrigin): void {
     for (const { audience, listener } of [...(this.subscriptions.get(topic) ?? [])]) {
       if (audience === 'origin-worker' && !origin.local) continue;
