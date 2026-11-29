@@ -1059,6 +1059,8 @@ export async function createCoreServices(
     kbDirName,
     disk,
   );
+  // The review panel a draft opens with reads a draft with no checkout from the repository too.
+  diffService.readCheckoutlessFromStore();
   // Late-bind the diff service into WorkspaceService so file writes/moves
   // trigger backup updates. (GitService used to take a diffService too — for
   // the post-switch backup reseed — but switchBranch is gone with the
