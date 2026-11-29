@@ -109,12 +109,22 @@ export class GitStoreObjects implements StoreObjects {
     if (found) this.touch(this.sizeLists, id, found);
     if (!found) {
       found = git(this.runner, this.repoDir, ['ls-tree', '-z', '-l', id]).then((out) => {
+        // As `parseLsTree`: a listing cut short, or a record that is not
+        // `<mode> <type> <id> <size>\t<name>`, is refused, never read as sizes.
+        if (out !== '' && !out.endsWith('\0')) throw new Error('git ls-tree -l output ended without its last NUL: the listing is incomplete');
         const sizes = new Map<string, number>();
         for (const record of out.split('\0')) {
+          if (record === '') continue;
           const tab = record.indexOf('\t');
-          if (tab < 0) continue;
-          const size = record.slice(0, tab).split(/ +/)[3];
-          if (size !== undefined && /^\d+$/.test(size)) sizes.set(record.slice(tab + 1), Number(size));
+          const [mode, type, objectId, size] = tab < 0 ? [] : record.slice(0, tab).split(/ +/);
+          if (!mode || !objectId || !size || (type !== 'blob' && type !== 'tree' && type !== 'commit')) {
+            throw new Error(`unexpected git ls-tree -l output: ${record}`);
+          }
+          // A folder or a submodule has no size (`-`); a file's is a count of bytes.
+          if (type === 'blob') {
+            if (!/^\d+$/.test(size)) throw new Error(`unexpected git ls-tree -l output: ${record}`);
+            sizes.set(record.slice(tab + 1), Number(size));
+          }
         }
         return sizes;
       });
@@ -298,6 +308,13 @@ export class StoreTree implements IFsProbe, ITreeWalker {
       at = '';
     }
     return at;
+  }
+
+  /** What the link at `p` holds, as `readlink` answers it on disk; null when `p` is no link. */
+  async linkTarget(p: string): Promise<string | null> {
+    const rel = this.rel(p);
+    if (rel === null || (await this.kind(rel)) !== 'link') return null;
+    return (await this.bytes(rel)).toString('utf-8');
   }
 
   /** Whether any component of `p` below the root, `p` itself included, is a link. */

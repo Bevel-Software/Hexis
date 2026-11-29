@@ -49,6 +49,13 @@ interface ParsedSkill {
 interface CatalogFiles {
   walker: ITreeWalker;
   read(abs: string): Promise<Buffer>;
+  /**
+   * For a catalog scanned from the repository: a bundled file's text at the
+   * same commit the catalog was scanned at, refused through a link as the
+   * workspace's reads refuse one. Absent for a clone, whose files the
+   * workspace service reads.
+   */
+  readPinned?(abs: string): Promise<string>;
 }
 
 interface Catalog {
@@ -215,7 +222,11 @@ export class SkillService implements ISkillService {
       // the ignore rules, so a path that is not in it is one they hid.
       if (!found.files.includes(repoPath)) return { ok: false, error: 'not_found' };
       try {
-        const content = await this.workspaceService.readFile(catalog.wsId, `${this.kbDirName}/${repoPath}`);
+        // A catalog read from the repository serves its files from the same
+        // commit as the skill it listed, never from a newer tip.
+        const content = catalog.files.readPinned
+          ? await catalog.files.readPinned(path.join(catalog.kbRoot, ...repoPath.split('/')))
+          : await this.workspaceService.readFile(catalog.wsId, `${this.kbDirName}/${repoPath}`);
         return { ok: true, kind: 'file', file: { name, file, path: repoPath, content } };
       } catch {
         return { ok: false, error: 'not_found' };
@@ -387,8 +398,16 @@ export class SkillService implements ISkillService {
       // repository, with none made; any other answers as below.
       const wsId = (await this.workspaceService.openForReading(branch)).id;
       const place = await this.workspaceService.readPlaceOf(wsId);
-      const files: CatalogFiles = place.store
-        ? { walker: place.store.files, read: (abs) => place.store!.files.readBytes(abs) }
+      const store = place.store;
+      const files: CatalogFiles = store
+        ? {
+            walker: store.files,
+            read: (abs) => store.files.readBytes(abs),
+            readPinned: async (abs) => {
+              if (await store.files.linkAlong(abs)) throw new Error('a path through a link is not read');
+              return (await store.files.readBytes(abs)).toString('utf-8');
+            },
+          }
         : this.diskFiles;
       return { wsId, kbRoot: place.repoDir, skills: await this.scanTree(place.repoDir, files), digests: new Map(), files };
     }

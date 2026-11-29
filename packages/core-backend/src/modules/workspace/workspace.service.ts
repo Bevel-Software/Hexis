@@ -376,6 +376,8 @@ export type ReadTreeFilter = (wsRelPaths: string[]) => Promise<Map<string, boole
 export interface StoreReadFiles extends IFsProbe, ITreeWalker {
   /** The bytes of a file below the repository folder. */
   readBytes(p: string): Promise<Buffer>;
+  /** Whether a link the repository holds lies along `p` (the path itself included). */
+  linkAlong(p: string): Promise<boolean>;
 }
 
 /** Where a workspace is read by a reader that runs git itself (`WorkspaceService.readPlaceOf`). */

@@ -725,6 +725,13 @@ export class GitService implements IGitService {
 
   async branchCounts(workspaceId: string): Promise<BranchCounts> {
     return this.mutex.run(workspaceId, async () => {
+      // A branch read from the repository: what its checkout, made now at its
+      // upstream's tip, would answer (its local head against that upstream).
+      const store = await this.storePlaceOf(workspaceId);
+      if (store) {
+        const tip = `refs/remotes/origin/${store.branch}`;
+        return (await this.tryAheadBehind(store.gitDir, tip, tip)) ?? { ahead: null, behind: null };
+      }
       const cwd = await this.repoDir(workspaceId);
       const branch = branchForWorkspaceId(workspaceId);
       // The workspace's own branch is its local head while it is checked out;
@@ -4826,8 +4833,9 @@ export class GitService implements IGitService {
     }
     const repoRelativePath = this.stripRepoPrefix(relativePath);
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
-      await this.assertOnBranchHistory(cwd, sha);
+      // As the other history reads: the draft's commit for a branch read from the repository.
+      const { cwd, head } = await this.historyPlace(workspaceId);
+      await this.assertOnBranchHistory(cwd, sha, head);
       const ref = side === 'before' ? `${sha}^` : sha;
       await this.assertNotTreeAtRef(cwd, ref, repoRelativePath, relativePath);
       return this.blobAtRef(cwd, ref, repoRelativePath);

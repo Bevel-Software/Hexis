@@ -315,6 +315,10 @@ describe('the workspace service reads a draft with no checkout from the reposito
     await expect(svc.readFile(WS, 'kb-link/Guide.md')).rejects.toMatchObject({ name: 'PathTraversalError' });
     await expect(svc.readFile(WS, 'kb-link')).rejects.toMatchObject({ name: 'PathTraversalError' });
     await expect(svc.listFilesUnder(WS, 'kb-link')).rejects.toMatchObject({ name: 'PathTraversalError' });
+    // The agent tools' listing names the link and its target, as a listing on disk does.
+    const agentFs = await svc.readOnlyFilesystemFromStore(WS);
+    const listed = await agentFs!.readdir('knowledge-base');
+    expect(listed.find((e) => e.name === 'kb-link')).toMatchObject({ isSymlink: true, symlinkTarget: 'KnowledgeBase' });
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 

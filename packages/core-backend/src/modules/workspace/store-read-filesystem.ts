@@ -96,7 +96,9 @@ export class StoreReadFilesystem extends ReadOnlyFilesystem {
         const ext = path.extname(entry.name);
         if (!extensions.some((e) => e === ext || e === ext.slice(1))) continue;
       }
-      const listed: FileEntry = { name: entry.name, type, isSymlink: isSymlink || undefined };
+      // A link is listed with its target, as the disk's listing reads it; reads through it are still refused (`place`).
+      const symlinkTarget = isSymlink && this.view.holds(child) ? ((await this.view.linkTarget(child)) ?? undefined) : undefined;
+      const listed: FileEntry = { name: entry.name, type, isSymlink: isSymlink || undefined, symlinkTarget };
       if (type === 'file' && !isSymlink) {
         // What sits beside the repository (in the workspace folder itself) is the disk's.
         const size = this.view.holds(child) ? await this.view.sizeOf(child) : (await super.stat(path.posix.join(dir, entry.name)).catch(() => null))?.size;

@@ -118,6 +118,17 @@ describe('the review panel of a draft with no checkout', () => {
       [`${KB_DIR}/KnowledgeBase/Guide.md`, 'modified'],
       [`${KB_DIR}/KnowledgeBase/Team/Notes.md`, 'added'],
     ]);
+    // Each diff is the one a reader needs, not merely the same on both sides.
+    expect(fromStore.guide).toEqual({
+      ok: { path: `${KB_DIR}/KnowledgeBase/Guide.md`, kind: 'modified', baseline: '# Guide\n\nline one\n', current: FILES['KnowledgeBase/Guide.md'], isBinary: false },
+    });
+    expect(fromStore.notes).toEqual({
+      ok: { path: `${KB_DIR}/KnowledgeBase/Team/Notes.md`, kind: 'added', baseline: null, current: '# Notes\n', isBinary: false },
+    });
+    expect(fromStore.gone).toEqual({
+      ok: { path: `${KB_DIR}/KnowledgeBase/Gone.md`, kind: 'deleted', baseline: '# gone\n', current: null, isBinary: false },
+    });
+    expect(fromStore.never).toEqual({ err: `Path not in pending changes: ${KB_DIR}/KnowledgeBase/Never.md` });
 
     await ws.getOrCreateForBranch(DRAFT);
     expect(fromStore).toEqual(await reviewOf(diff));

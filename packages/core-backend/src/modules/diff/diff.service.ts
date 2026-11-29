@@ -235,7 +235,13 @@ export class DiffService implements IDiffService {
         return {
           workspaceDir: path.dirname(repoDir),
           walker: store.files,
-          read: (abs) => (under(abs) ? store.files.readBytes(abs) : fs.readFile(abs)).catch(() => null),
+          // Nothing there, or a folder, is no file to diff; any other failure
+          // (git, the object store) is said, never read as an added or deleted file.
+          read: (abs) =>
+            (under(abs) ? store.files.readBytes(abs) : fs.readFile(abs)).catch((err: unknown) => {
+              if (isAbsence(err) || (err as { code?: unknown }).code === 'EISDIR') return null;
+              throw err;
+            }),
           fromStore: true,
         };
       }
