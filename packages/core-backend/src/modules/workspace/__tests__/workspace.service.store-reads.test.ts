@@ -152,6 +152,17 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(fromStore.folder).toEqual({ err: 'Error: EISDIR' });
   }, 120_000);
 
+  it('reads the same draft under either spelling of its id, as a route decodes it and as a tool sends it', async () => {
+    const svc = service();
+    const encoded = await svc.readFile(WS, 'KnowledgeBase/Guide.md');
+    const decoded = await svc.readFile(DRAFT, 'KnowledgeBase/Guide.md');
+    expect(decoded).toBe(encoded);
+    expect(await svc.listFilesUnder(DRAFT, 'KnowledgeBase/Team')).toEqual(await svc.listFilesUnder(WS, 'KnowledgeBase/Team'));
+    expect(JSON.stringify((await svc.listFiles(DRAFT)).children)).toBe(JSON.stringify((await svc.listFiles(WS)).children));
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(await exists(path.join(root, 'workspaces', 'ann'))).toBe(false);
+  }, 120_000);
+
   it('makes the checkout for a write, and reads from it from then on', async () => {
     const svc = service();
     expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
