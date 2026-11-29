@@ -134,6 +134,7 @@ describe('startCore with several server-workers', () => {
     const worker = (name: string, bootId: string | null = 'boot-1') => {
       const phase = new SharedStartupPhase({
         state: { locks, shared, signal: hub.join(name) },
+        ...(bootId === null ? {} : { bootId }),
         redact: (text) => text,
         classify: failureOf,
         survivable: bootMaySurvive,
@@ -309,6 +310,30 @@ describe('startCore with several server-workers', () => {
     // A save is not a retry: it asks for a run with what was just saved, and gets one.
     await b.core.kbStartupRunner.runAll();
     expect(ran).toHaveLength(2);
+  });
+
+  /**
+   * The supervisor starts a dead worker again, hours into a start. The last
+   * run of the phase may then be a setup save's, not the boot's: it counts
+   * for this start all the same. Running the phase again here would be
+   * maintenance over a deployment the other workers are serving.
+   */
+  it('a worker started again after a setup save of the same start does not run the phase', async () => {
+    const ran: string[] = [];
+    const { worker } = deployment(async (name) => void ran.push(name));
+    const a = worker('a');
+    const b = worker('b');
+    await startCore(a.core);
+    await startCore(b.core);
+    // A save, served by b, runs the phase with what was just saved.
+    await b.core.kbStartupRunner.runAll();
+    expect(ran).toEqual(['a', 'b']);
+
+    await startCore(worker('a-started-again').core);
+    expect(ran).toEqual(['a', 'b']);
+    // The next start of the deployment runs it, as every start does.
+    await startCore(worker('a-next-start', 'boot-2').core);
+    expect(ran).toEqual(['a', 'b', 'a-next-start']);
   });
 
   it('a worker that missed the announcements reads what the last run came to', async () => {

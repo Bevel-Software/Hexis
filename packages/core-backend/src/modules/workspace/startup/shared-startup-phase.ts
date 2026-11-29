@@ -72,6 +72,14 @@ export interface SharedStartupPhaseState {
 
 export interface SharedStartupPhaseOptions {
   state?: SharedStartupPhaseState;
+  /**
+   * The start of the deployment this server-worker belongs to. Every run it
+   * records is stamped with it, a setup save's as much as a boot's: a worker
+   * the supervisor starts again later in the same start then finds that the
+   * phase has been run for this start, whichever run was the last, and does
+   * not run it once more over a deployment that is serving.
+   */
+  bootId?: string;
   /** Scrubs credentials from a failure's text before it is kept or announced. */
   redact: (text: string) => string;
   /** The classification of a failure, as the setup screen shows it. */
@@ -194,7 +202,8 @@ export class SharedStartupPhase {
             throw adopted(last);
           }
         }
-        const mine = { by: state.signal.workerId, ...(opts.bootId === undefined ? {} : { bootId: opts.bootId }) };
+        const start = opts.bootId ?? this.opts.bootId;
+        const mine = { by: state.signal.workerId, ...(start === undefined ? {} : { bootId: start }) };
         await record({ status: 'running', at: this.now(), ...mine });
         try {
           await runOnce();

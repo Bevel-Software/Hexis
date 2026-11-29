@@ -923,6 +923,7 @@ async function buildCoreServices(
     // One run at a time across the server-workers, and one answer for all of
     // them to "did the last run finish" (see `shared-startup-phase.ts`).
     state: { locks: state.locks, shared: state.shared, signal: state.signal },
+    bootId: config.bootId,
     // Getters, not values: the remote and the branch model can arrive from the
     // setup screen after this object exists, and the setup-completion run is
     // the first thing that needs them.

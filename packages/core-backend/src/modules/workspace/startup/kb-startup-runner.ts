@@ -65,6 +65,8 @@ export interface KbStartupRunnerOptions {
    * one process always did.
    */
   state?: SharedStartupPhaseState;
+  /** The start of the deployment this server-worker belongs to, when it is one of several. */
+  bootId?: string;
   kbRepoUrl: () => string;
   workspacesRoot: string;
   /**
@@ -281,6 +283,7 @@ export class KbStartupRunner {
     this.repository = opts.repository;
     this.phase = new SharedStartupPhase({
       state: opts.state,
+      bootId: opts.bootId,
       redact: (text) => this.redact(text),
       classify: failureOf,
       survivable: bootMaySurvive,
