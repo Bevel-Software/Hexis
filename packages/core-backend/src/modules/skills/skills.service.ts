@@ -45,6 +45,12 @@ interface ParsedSkill {
  * the skills were scanned out of, never of whichever branch happens to be the
  * default.
  */
+/** How a catalog's files are read: walked, and a file's bytes. */
+interface CatalogFiles {
+  walker: ITreeWalker;
+  read(abs: string): Promise<Buffer>;
+}
+
 interface Catalog {
   wsId: string;
   /** Absolute path of that workspace's KB clone; empty when there was none to read. */
@@ -58,6 +64,8 @@ interface Catalog {
    * it is one call.
    */
   digests: Map<string, Promise<string | null>>;
+  /** How this catalog's files are read: from the clone, or for a branch with no checkout from the repository. */
+  files: CatalogFiles;
 }
 
 /**
@@ -354,10 +362,10 @@ export class SkillService implements ISkillService {
     try {
       wsId = (await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch)).id;
     } catch {
-      return { wsId: this.kb.defaultWorkspaceId(), kbRoot: '', skills: [], digests: new Map() };
+      return { wsId: this.kb.defaultWorkspaceId(), kbRoot: '', skills: [], digests: new Map(), files: this.diskFiles };
     }
     const kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
-    return { wsId, kbRoot, skills: await this.scanTree(kbRoot), digests: new Map() };
+    return { wsId, kbRoot, skills: await this.scanTree(kbRoot, this.diskFiles), digests: new Map(), files: this.diskFiles };
   }
 
   /**
@@ -374,9 +382,35 @@ export class SkillService implements ISkillService {
    * branch for the first time waits for a clone.
    */
   private async readBranch(branch: string): Promise<Catalog> {
+    if (this.readsFromStore) {
+      // Opened to be read: a branch with no checkout is read from the
+      // repository, with none made; any other answers as below.
+      const wsId = (await this.workspaceService.openForReading(branch)).id;
+      const place = await this.workspaceService.readPlaceOf(wsId);
+      const files: CatalogFiles = place.store
+        ? { walker: place.store.files, read: (abs) => place.store!.files.readBytes(abs) }
+        : this.diskFiles;
+      return { wsId, kbRoot: place.repoDir, skills: await this.scanTree(place.repoDir, files), digests: new Map(), files };
+    }
     const wsId = (await this.workspaceService.getOrCreateForBranch(branch)).id;
     const kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
-    return { wsId, kbRoot, skills: await this.scanTree(kbRoot), digests: new Map() };
+    return { wsId, kbRoot, skills: await this.scanTree(kbRoot, this.diskFiles), digests: new Map(), files: this.diskFiles };
+  }
+
+  /** A clone's files, read from the disk. */
+  private get diskFiles(): CatalogFiles {
+    return { walker: this.disk, read: (abs) => fs.readFile(abs) };
+  }
+
+  private readsFromStore = false;
+
+  /**
+   * From here on, the skills of a named branch with no checkout are read from
+   * the repository (`WorkspaceService.readPlaceOf`, which must be on too), with
+   * no checkout made. Off, naming a branch checks it out, as before.
+   */
+  readCheckoutlessFromStore(): void {
+    this.readsFromStore = true;
   }
 
   /**
@@ -426,14 +460,14 @@ export class SkillService implements ISkillService {
     // A rejection is dropped rather than kept — `folderDigest` answers `null`
     // for a file it cannot read, so a throw here is a defect, and holding it
     // would answer with it for the catalog's whole life.
-    const pending = folderDigest(catalog.kbRoot, skill);
+    const pending = folderDigest(catalog.kbRoot, skill, catalog.files.read);
     catalog.digests.set(key, pending);
     pending.catch(() => catalog.digests.delete(key));
     return pending;
   }
 
   /** Scan one clone's `Skills/` and `Plugins/` roots into a catalog's skills. */
-  private async scanTree(kbRoot: string): Promise<ParsedSkill[]> {
+  private async scanTree(kbRoot: string, files: CatalogFiles): Promise<ParsedSkill[]> {
     // Skills may be grouped in category subfolders (each carrying its own
     // access.md), so a SKILL.md can live at any depth under either root. Walk
     // the tree and treat every folder that directly contains a SKILL.md as a
@@ -452,7 +486,7 @@ export class SkillService implements ISkillService {
     const out: ParsedSkill[] = [];
     const isSkillFolder = (entries: readonly { name: string; isFile(): boolean }[]) =>
       entries.some((e) => e.isFile() && e.name === 'SKILL.md');
-    const disk = this.disk;
+    const disk = files.walker;
     const walkRoot = async (rootRel: string): Promise<void> => {
       await disk.walk(
         path.join(kbRoot, rootRel),
@@ -473,7 +507,7 @@ export class SkillService implements ISkillService {
               const relFolder = rel ? `${rootRel}/${rel}` : rootRel;
               let raw: string;
               try {
-                raw = await fs.readFile(path.join(dir, 'SKILL.md'), 'utf-8');
+                raw = (await files.read(path.join(dir, 'SKILL.md'))).toString('utf-8');
               } catch {
                 return;
               }
@@ -569,7 +603,7 @@ function asUnmerged(result: Extract<GetSkillResult, { ok: true }>, branch: strin
  * ignore rules hide is one as well. `null` when a listed file cannot be read,
  * which the caller treats as "cannot prove it is the released copy".
  */
-async function folderDigest(kbRoot: string, skill: ParsedSkill): Promise<string | null> {
+async function folderDigest(kbRoot: string, skill: ParsedSkill, read: (abs: string) => Promise<Buffer>): Promise<string | null> {
   if (!kbRoot) return null;
   const folder = skill.summary.path;
   const rels = ['SKILL.md', ...skill.files.map((f) => f.slice(folder.length + 1))].sort();
@@ -577,7 +611,7 @@ async function folderDigest(kbRoot: string, skill: ParsedSkill): Promise<string 
   for (const rel of rels) {
     hash.update(`${rel}\0`);
     try {
-      hash.update(await fs.readFile(path.join(kbRoot, folder, ...rel.split('/'))));
+      hash.update(await read(path.join(kbRoot, folder, ...rel.split('/'))));
     } catch {
       return null;
     }
