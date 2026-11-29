@@ -8,7 +8,7 @@ import { DEFAULT_DB_SCHEMA, assertSchemaName } from './modules/database/connecti
 import { logger } from './shared/logging.js';
 import { hasControlCharacter } from './modules/kb-fs/repo-path.js';
 import { sanitizedPath } from './shared/printable.js';
-import { workersFromEnv, type StateBackend } from './supervisor/workers-env.js';
+import { workerSizingFromEnv, workersFromEnv, type StateBackend, type WorkerSizing } from './supervisor/workers-env.js';
 
 const log = logger('config');
 
@@ -154,7 +154,7 @@ export interface TenantConfig {
 // How many server-workers there are and where they keep shared state is read
 // by the supervisor too, which loads nothing of the application: the reading
 // lives with it, and is the same function here.
-export { workersFromEnv, type StateBackend };
+export { workerSizingFromEnv, workersFromEnv, type StateBackend, type WorkerSizing };
 
 /**
  * What the PROCESS is configured with, independent of how many knowledge

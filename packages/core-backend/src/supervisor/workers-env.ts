@@ -30,3 +30,43 @@ export function workersFromEnv(env: NodeJS.ProcessEnv = process.env): { workers:
   }
   return { workers, stateBackend: (named || (workers > 1 ? 'postgres' : 'memory')) as StateBackend };
 }
+
+/** What ONE server-worker may take of what the deployment's workers share: database connections, CPU. */
+export interface WorkerSizing {
+  /** The most connections this worker's database pool opens. */
+  dbPoolMax: number;
+  /** The most threads this worker extracts documents on at once. */
+  extractionThreads: number;
+}
+
+/**
+ * The share of ONE server-worker.
+ *
+ * Every worker has a database pool and a document-extraction pool of its
+ * own, so a limit that was right for one process is multiplied by the number
+ * of workers. Postgres refuses connections past `max_connections` (100
+ * unless raised), and each worker also holds two connections outside its
+ * pool (the one it hears the others on, and the commit-worker lease when it
+ * holds it). So with several workers the pool defaults to an equal share of
+ * 96 connections less those two, never over the 10 a single process has
+ * always had and never under 4: 10 each up to eight workers, 6 each at
+ * twelve, 4 each from sixteen. Up to sixteen workers that fits a default
+ * database; past sixteen `max_connections` has to be raised. `DB_POOL_MAX`
+ * sets the pool outright, per worker, for a database with a higher limit.
+ *
+ * Extraction is CPU: four threads in one process, two per worker when there
+ * are several, since the workers are already one per core.
+ */
+export function workerSizingFromEnv(env: NodeJS.ProcessEnv = process.env): WorkerSizing {
+  const { workers } = workersFromEnv(env);
+  const raw = (env.DB_POOL_MAX ?? '').trim();
+  let dbPoolMax = workers === 1 ? 10 : Math.min(10, Math.max(4, Math.floor(96 / workers) - 2));
+  if (raw !== '') {
+    const named = Number(raw);
+    if (!Number.isInteger(named) || named < 2 || named > 500) {
+      throw new Error(`DB_POOL_MAX must be a whole number from 2 to 500 (connections per server-worker); got "${raw}"`);
+    }
+    dbPoolMax = named;
+  }
+  return { dbPoolMax, extractionThreads: workers === 1 ? 4 : 2 };
+}

@@ -22,9 +22,27 @@ if (workers > 1 && cluster.isPrimary) {
   // needs, and it is not needed by a worker until its own entry asks for it.
   const { createPinoLogger } = await import('./logging.js');
   const log = createPinoLogger().child({ module: 'supervisor' });
-  // Connections are handed to the workers in turn on every platform (the
-  // default leaves it to the operating system on Windows).
-  cluster.schedulingPolicy = cluster.SCHED_RR;
+  // WHO ACCEPTS A CONNECTION. The workers share the listening socket and
+  // whichever is free accepts (`SCHED_NONE`), rather than this process
+  // accepting and handing each connection to the next worker in turn
+  // (`SCHED_RR`, Node's default outside Windows). Two reasons:
+  //
+  //   - A worker that dies takes nothing with it but its own connections.
+  //     Handing over is a message the worker must answer, and Node neither
+  //     closes nor passes on a connection whose worker died before
+  //     answering: a request that arrived in the instant a worker was killed
+  //     hung until its client gave up (found by the kill test in
+  //     `server-workers.pg.test.ts`, which waited a minute on it).
+  //   - A worker busy in a long piece of work is not given more. Taking
+  //     turns hands it the next connection all the same, which then waits
+  //     behind that work while other workers are idle.
+  //
+  // What it costs is an even spread while there is little to do: the
+  // operating system gives a connection to whichever worker wakes first, so
+  // two of four may take most of a quiet hour. Under load every worker
+  // accepts as soon as it is free. `NODE_CLUSTER_SCHED_POLICY=rr` (Node's
+  // own variable) puts taking turns back.
+  if (!process.env.NODE_CLUSTER_SCHED_POLICY) cluster.schedulingPolicy = cluster.SCHED_NONE;
   runSupervisor({
     workers,
     cluster,

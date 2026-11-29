@@ -1,0 +1,254 @@
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  createCoreServices,
+  defaultKbTemplateDir,
+  defaultStarterPacksDir,
+  stopCore,
+  type CoreServices,
+  type TenantConfig,
+} from '../../index.js';
+import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, scratchDatabaseUrl } from '../../__tests__/pg-scratch.js';
+import { LOCKS } from '../../contracts/locks.js';
+import { InProcessKeyedLock } from '../../shared/in-process-keyed-lock.js';
+
+/**
+ * TWO SERVER-WORKERS, AS TWO WHOLE GRAPHS ON ONE REAL POSTGRES.
+ *
+ * Every other suite hands a service its state by hand. This one builds the
+ * graph the way a server-worker does, twice, on one database and one
+ * workspaces folder, and asks whether the two AGREE: the wiring is what is
+ * under test. A service that was handed nothing (and so kept its locks or its
+ * records to itself) passes its own suite and fails here.
+ *
+ * The real processes, the supervisor and the HTTP surface are the other
+ * suite's: `apps/server/src/__tests__/server-workers.pg.test.ts`.
+ */
+
+const waitFor = async (what: () => boolean, ms: number, why: string): Promise<void> => {
+  const startedAt = Date.now();
+  while (!what()) {
+    if (Date.now() - startedAt > ms) throw new Error(`${why} (waited ${ms}ms)`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+};
+
+describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one real Postgres', () => {
+  let root = '';
+  let a: CoreServices;
+  let b: CoreServices;
+  let locksMadeByOneGraph = 0;
+  /** Graphs a test stopped itself: stopping one twice would end its pool twice. */
+  const stopped = new Set<CoreServices>();
+
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), 'hexis-two-workers-'));
+    const repository = join(root, 'remote');
+    await mkdir(join(repository, 'KnowledgeBase'), { recursive: true });
+    await writeFile(join(repository, 'KnowledgeBase', 'Note.md'), '# Note\n');
+    const git = (args: string[]) => promisify(execFile)('git', args, { cwd: repository });
+    await git(['init', '-q', '-b', 'main']);
+    await git(['add', '.']);
+    await git(['-c', 'user.name=Test', '-c', 'user.email=admin@example.com', 'commit', '-qm', 'Seed']);
+
+    const databaseUrl = await scratchDatabaseUrl('hexis_two_workers');
+    const secretsEncKey = randomBytes(32).toString('base64');
+    const config = (slot: string): TenantConfig => ({
+      // A pool of its own for each, as two processes have: the address differs
+      // only in the name the connection gives itself, and a pool is kept per
+      // address, so stopping one worker does not end the other's connections.
+      port: 0, databaseUrl: `${databaseUrl}?application_name=server-worker-${slot}`, dbSchema: 'public', nodeEnv: 'test',
+      tenantId: 'bevel', externalApiKeyPrefix: 'bevel_', internalTokenPrefix: 'bevel-internal_',
+      uploadTokenPrefix: 'bevel-upload_', mcpOAuthTokenPrefix: 'bevel-mcp_',
+      workspacesRoot: join(root, 'workspaces'), backupsRoot: join(root, 'backups'),
+      spillRoot: join(root, 'spills'), agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
+      jwtSecret: 'two-workers-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
+      oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
+      kbRepoUrl: repository, kbDirName: 'knowledge-base', gitUsername: '', gitToken: '',
+      kbTemplateDir: defaultKbTemplateDir(), starterPacksDir: defaultStarterPacksDir(),
+      updateCheckEnabled: false, loginPasswordEnabled: true, allowedEmailDomains: [],
+      secretsEncKey, internalTokenSecret: 'two-workers-internal-secret',
+      embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,
+      publicBackendUrl: 'http://127.0.0.1:1', publicFrontendUrl: 'http://127.0.0.1:1', configuredPublicFrontendUrl: 'http://127.0.0.1:1',
+      settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main', PROTECTED_BRANCHES: 'main' },
+      // What makes these two workers of one deployment and not two deployments.
+      stateBackend: 'postgres',
+      workerSlot: slot,
+      bootId: 'one-start',
+    });
+
+    a = await createCoreServices(config('1'), { mirrorSharedBindings: false });
+    const before = InProcessKeyedLock.instancesMade;
+    b = await createCoreServices(config('2'), { mirrorSharedBindings: false });
+    locksMadeByOneGraph = InProcessKeyedLock.instancesMade - before;
+  }, PG_TEST_TIMEOUT);
+
+  afterAll(async () => {
+    await Promise.allSettled([a, b].filter((core) => core && !stopped.has(core)).map((core) => stopCore(core)));
+    await dropScratchDatabases();
+    if (root) await rm(root, { recursive: true, force: true }).catch(() => undefined);
+  }, PG_TEST_TIMEOUT);
+
+  /**
+   * The lock a module makes for itself is a lock the other worker cannot
+   * see. One is made per graph: the one inside the Postgres lock, which
+   * orders the callers of ONE worker before the database is asked.
+   */
+  it('makes no lock of its own anywhere in the graph', () => {
+    expect(locksMadeByOneGraph).toBe(1);
+  });
+
+  it('declares the same state on both workers, and all of it shared', () => {
+    const one = a.state.describe();
+    const two = b.state.describe();
+    expect(one.backend).toBe('postgres');
+    expect(two).toEqual(one);
+    // What a later request needs, wherever it lands.
+    expect(one.stores).toEqual(
+      expect.arrayContaining(['agent-upload-records', 'agent-download-artifacts', 'agent-download-requests', 'repository-fetch-stamps']),
+    );
+    // Timed work: each declared, and each says whether one worker runs it or all.
+    const jobs = Object.fromEntries(one.jobs.map((job) => [job.name, job.runs]));
+    expect(jobs).toMatchObject({
+      'workspace-tmp-sweep': 'once',
+      'agent-upload-sweep': 'once',
+      'change-requests-with-deleted-branches': 'once',
+      'shared-state-sweep': 'once',
+    });
+    // Every listener said who it is for.
+    expect(one.signals.length).toBeGreaterThan(5);
+    expect(one.signals.every((s) => s.audience === 'every-worker' || s.audience === 'origin-worker')).toBe(true);
+  });
+
+  it('exactly one of them drains the commit queue', async () => {
+    await waitFor(() => a.commitWorker.held || b.commitWorker.held, 15_000, 'nobody took the commit-worker lease');
+    expect([a.commitWorker.held, b.commitWorker.held].filter(Boolean)).toHaveLength(1);
+    // And the jobs declared `once` follow the same lease.
+    expect([a.state.lease.held, b.state.lease.held].filter(Boolean)).toHaveLength(1);
+  });
+
+  it('a lock held through one is waited for by the other', async () => {
+    const order: string[] = [];
+    let release: () => void = () => undefined;
+    const first = a.state.locks.run(LOCKS.checkout, ['some-checkout'], async () => {
+      order.push('a holds');
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      order.push('a done');
+    });
+    await waitFor(() => order.includes('a holds'), 5000, 'the first holder never ran');
+    const second = b.state.locks.run(LOCKS.checkout, ['some-checkout'], async () => {
+      order.push('b holds');
+    });
+    // Another key is not held up meanwhile.
+    await b.state.locks.run(LOCKS.checkout, ['another-checkout'], async () => {
+      order.push('b holds another');
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(order).toEqual(['a holds', 'b holds another']);
+    release();
+    await Promise.all([first, second]);
+    expect(order).toEqual(['a holds', 'b holds another', 'a done', 'b holds']);
+  });
+
+  it('a change announced through one is heard by the other, by the listeners that are for every worker', async () => {
+    const heard: string[] = [];
+    const offEvery = b.fileChangeNotifier.onFilesChanged((change) => void heard.push(`every:${change.paths[0]}`), 'every-worker');
+    const offOrigin = b.fileChangeNotifier.onFilesChanged((change) => void heard.push(`origin:${change.paths[0]}`), 'origin-worker');
+    try {
+      a.fileChangeNotifier.emit({
+        workspaceId: 'ws',
+        branch: 'feature/x',
+        paths: ['knowledge-base/KnowledgeBase/Note.md'],
+        byUser: { id: 'u1', email: 'admin@example.com', name: 'Admin' } as never,
+      });
+      await waitFor(() => heard.length > 0, 5000, 'the other worker never heard the change');
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      // The work that must happen once per change happened where it was made.
+      expect(heard).toEqual(['every:knowledge-base/KnowledgeBase/Note.md']);
+    } finally {
+      offEvery();
+      offOrigin();
+    }
+  });
+
+  /**
+   * Each of these keeps a copy for speed, and each was handed the signal by
+   * the wiring. One left without it would keep serving its copy on the other
+   * worker until the copy's lifetime ran out, and pass every suite of its own.
+   */
+  it.each([
+    ['the access rules of a checkout', (core: CoreServices) => core.accessControl, (s: any) => s.invalidate('main')],
+    ['the skill catalog', (core: CoreServices) => core.skillService, (s: any) => s.invalidate()],
+    ['the tool manuals', (core: CoreServices) => core.toolManualService, (s: any) => s.invalidate()],
+    ['the plugin index', (core: CoreServices) => core.pluginIndexService, (s: any) => s.invalidate()],
+    ['the plugin links', (core: CoreServices) => core.pluginLinkIndex, (s: any) => s.invalidate()],
+  ] as const)('dropping %s through one drops the copy the other holds', async (_what, pick, drop) => {
+    const there = pick(b) as unknown as { invalidateLocal: (...args: unknown[]) => void };
+    const dropped = vi.spyOn(there, 'invalidateLocal');
+    try {
+      drop(pick(a));
+      await waitFor(() => dropped.mock.calls.length > 0, 5000, 'the other worker kept its copy');
+    } finally {
+      dropped.mockRestore();
+    }
+  });
+
+  it('a change request changed through one is dropped from the lists the other has cached', async () => {
+    const there = b.pullRequestService as unknown as { dropDetailCache: (n: number) => void; dropListCache: () => void };
+    const one = vi.spyOn(there, 'dropDetailCache');
+    const all = vi.spyOn(there, 'dropListCache');
+    try {
+      a.pullRequestService.invalidateDetailCache(7);
+      await waitFor(() => one.mock.calls.length > 0, 5000, 'the other worker kept the request cached');
+      expect(one).toHaveBeenCalledWith(7);
+      a.pullRequestService.invalidateListCache();
+      await waitFor(() => all.mock.calls.length > 0, 5000, 'the other worker kept its lists cached');
+    } finally {
+      one.mockRestore();
+      all.mockRestore();
+    }
+  });
+
+  it('an upload address issued by one is accepted by the other, once', async () => {
+    const issued = await a.agentUploadStore.issue({ id: 'user-1' });
+    async function* bytes() {
+      yield Buffer.from('hello from the other worker\n');
+    }
+    const received = await b.agentUploadStore.receive(issued.token, 'note.txt', bytes());
+    expect(received.filename).toBe('note.txt');
+    // The record of it is one record: the worker that issued knows it was used.
+    await expect(a.agentUploadStore.receive(issued.token, 'again.txt', bytes())).rejects.toThrow();
+    const claimed = await a.agentUploadStore.claim(issued.token, 'user-1');
+    expect(claimed.filename).toBe('note.txt');
+    // Applied through the other again: the claim one worker made is the claim both know.
+    await b.agentUploadStore.consume(issued.token);
+    await expect(a.agentUploadStore.claim(issued.token, 'user-1')).rejects.toThrow();
+  });
+
+  it('holding commits still from the worker that does not drain moves the lease to it, and back to draining after', async () => {
+    await waitFor(() => a.commitWorker.held || b.commitWorker.held, 15_000, 'nobody holds the lease');
+    const [holder, other] = a.commitWorker.held ? [a, b] : [b, a];
+    let during = { holder: true, other: false };
+    await other.whileCommitsHeld(async () => {
+      during = { holder: holder.commitWorker.held, other: other.commitWorker.held };
+    });
+    expect(during).toEqual({ holder: false, other: true });
+    expect(other.commitWorker.held).toBe(true);
+    expect(holder.commitWorker.held).toBe(false);
+  }, 30_000);
+
+  it('when the worker that drains stops, the other takes the queue over', async () => {
+    const [holder, other] = a.commitWorker.held ? [a, b] : [b, a];
+    stopped.add(holder);
+    await stopCore(holder);
+    await waitFor(() => other.commitWorker.held, 20_000, 'the surviving worker never took the lease');
+    expect(other.state.lease.held).toBe(true);
+  }, 40_000);
+});

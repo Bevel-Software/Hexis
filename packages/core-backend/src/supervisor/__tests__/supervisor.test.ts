@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { runSupervisor, workersFromEnv, type ClusterLike, type WorkerLike } from '../index.js';
+import { runSupervisor, workerSizingFromEnv, workersFromEnv, type ClusterLike, type WorkerLike } from '../index.js';
 
 /** A stand-in for `node:cluster`: workers are records, and the test decides when one listens or exits. */
 class FakeCluster implements ClusterLike {
@@ -259,5 +259,43 @@ describe('workersFromEnv', () => {
       expect(() => workersFromEnv({ SERVER_WORKERS: bad })).toThrow(/SERVER_WORKERS/);
     }
     expect(() => workersFromEnv({ STATE_BACKEND: 'redis' })).toThrow(/STATE_BACKEND/);
+  });
+});
+
+describe('workerSizingFromEnv', () => {
+  it('leaves one worker with what a single process has always had', () => {
+    expect(workerSizingFromEnv({})).toEqual({ dbPoolMax: 10, extractionThreads: 4 });
+  });
+
+  /**
+   * Postgres refuses connections past `max_connections`, 100 unless raised,
+   * and every worker has a pool of its own plus two connections outside it.
+   * So however many workers there are, their pools together stay within what
+   * a default database gives.
+   */
+  it('keeps the pools of all workers together within a default database', () => {
+    for (const workers of [2, 4, 8, 12, 16]) {
+      const { dbPoolMax } = workerSizingFromEnv({ SERVER_WORKERS: String(workers) });
+      expect(dbPoolMax).toBeLessThanOrEqual(10);
+      expect(workers * (dbPoolMax + 2), `${workers} workers`).toBeLessThanOrEqual(100);
+    }
+    expect(workerSizingFromEnv({ SERVER_WORKERS: '8' }).dbPoolMax).toBe(10);
+    expect(workerSizingFromEnv({ SERVER_WORKERS: '12' }).dbPoolMax).toBe(6);
+    expect(workerSizingFromEnv({ SERVER_WORKERS: '16' }).dbPoolMax).toBe(4);
+  });
+
+  it('never starves a worker: past sixteen workers each keeps four, and the database limit is the operator’s to raise', () => {
+    expect(workerSizingFromEnv({ SERVER_WORKERS: '64' }).dbPoolMax).toBe(4);
+  });
+
+  it('gives each of several workers fewer extraction threads', () => {
+    expect(workerSizingFromEnv({ SERVER_WORKERS: '4' }).extractionThreads).toBe(2);
+  });
+
+  it('takes DB_POOL_MAX as the pool of each worker, and refuses one that is not a sensible number', () => {
+    expect(workerSizingFromEnv({ SERVER_WORKERS: '16', DB_POOL_MAX: '20' }).dbPoolMax).toBe(20);
+    for (const bad of ['0', '1', '2.5', 'lots', '501']) {
+      expect(() => workerSizingFromEnv({ DB_POOL_MAX: bad })).toThrow(/DB_POOL_MAX/);
+    }
   });
 });

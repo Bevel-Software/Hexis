@@ -8,7 +8,7 @@ import type { SignalTopic } from '../contracts/state/index.js';
 // overlay that still reads them. Core's own modules read only `KbContext`.
 // eslint-disable-next-line no-restricted-imports
 import { configureBranchModel, configureKbLayout } from '@bevel-software/platform-shared';
-import type { TenantConfig } from '../core-config.js';
+import { workerSizingFromEnv, type TenantConfig } from '../core-config.js';
 import { sql } from 'drizzle-orm';
 import { DEFAULT_DB_SCHEMA, assertSearchPath } from '../modules/database/connection.js';
 import { DEFAULT_SECRETS_SCOPE } from '../modules/secrets-vault/secrets-variable-loader.js';
@@ -47,7 +47,13 @@ import { ManagedRepository, MANAGED_DEFAULT_BRANCH } from '../modules/settings/m
 import { RepositorySource } from '../modules/settings/repository-source.js';
 import { GitHubAppConnection } from '../modules/github-app/index.js';
 import { AdvisoryLease, AdvisoryLock } from '../modules/database/advisory-lock.js';
-import { holdCommitWorkerLease, holdable, withStartupTask, type LeaseLoopHandle } from './lifecycle.js';
+import {
+  commitsHeldAcrossWorkers,
+  holdCommitWorkerLease,
+  holdable,
+  withStartupTask,
+  type LeaseLoopHandle,
+} from './lifecycle.js';
 
 /** A branch model was applied to one server-worker's graph (the save that completes setup): the others apply it to theirs. */
 const BRANCH_MODEL_APPLIED: SignalTopic<{ defaultBranch: string; protectedBranches: string[] }> = {
@@ -552,7 +558,14 @@ async function buildCoreServices(
   // the same `SECRETS_ENC_KEY` that seals its stored credentials — its own
   // derived one, for a tenant — so everything in the schema opens with one
   // key and nothing in it opens with another tenant's.
-  const db = getDb(config.databaseUrl, { schema: config.dbSchema, piiKey: config.secretsEncKey });
+  // What one server-worker may take of what the workers share (database
+  // connections, extraction threads): see `workerSizingFromEnv`.
+  const sizing = workerSizingFromEnv();
+  const db = getDb(config.databaseUrl, {
+    schema: config.dbSchema,
+    piiKey: config.secretsEncKey,
+    max: sizing.dbPoolMax,
+  });
   // A schema of its own is created on first use, so a tenant's first
   // activation needs nothing done by hand; `public` always exists. Then the
   // server is asked whether the connections really search that schema: a
@@ -840,7 +853,7 @@ async function buildCoreServices(
     // then logged, as the startup phase logs the same step. Refusing then
     // would report a move that did happen as one that did not.
     (workspaceId, move) =>
-      leased.whileHeld(async () => {
+      whileCommitsHeld(async () => {
         await releaseWorkOnSetAsideCopy(workspaceId);
         await move();
         await releaseWorkOnSetAsideCopy(workspaceId)
@@ -981,7 +994,7 @@ async function buildCoreServices(
   });
   // The worker threads every office/PDF/email extraction runs in, under a
   // 10 s budget per file (see `WorkerDocumentExtractor`).
-  const documentExtractor = new WorkerDocumentExtractor();
+  const documentExtractor = new WorkerDocumentExtractor({ poolMax: sizing.extractionThreads });
   // The deployment owner counts as Admin for the two hardcoded `write`
   // rescues (`roles.yaml` and any `access.md`) — the SAME list
   // `AdminAccessService` below is given, so the admin surfaces and the write
@@ -1907,6 +1920,16 @@ async function buildCoreServices(
   // working copies are being set aside and cloned again, without giving up
   // the lease (see `holdable` in `core/lifecycle.ts`).
   const leased = holdable(withStartupTask(pendingCommitsWorker, reconcileQueue));
+  // Held on EVERY server-worker, not this one alone: the worker asked to
+  // move the repository is usually not the one draining the queue, so it
+  // takes the commit-worker lease over first (see `commitsHeldAcrossWorkers`).
+  // Reaches forward to the lease loop, which is made once nothing after it
+  // can throw.
+  const whileCommitsHeld = commitsHeldAcrossWorkers({
+    worker: leased,
+    lease: () => commitWorker,
+    signal: state.signal,
+  });
 
   // SSO providers. The array REFERENCE is shared with the caller's port — an
   // overlay pushes its own plugins into it after construction (they mount when
@@ -2020,7 +2043,7 @@ async function buildCoreServices(
     state,
     gitRunner,
     commitWorker,
-    whileCommitsHeld: (work) => leased.whileHeld(work),
+    whileCommitsHeld,
     startupRetry: null,
     tenantKey,
     secretsScope,

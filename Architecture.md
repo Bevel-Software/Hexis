@@ -98,10 +98,45 @@ class AccessControlService {
 - This makes every component testable in isolation — swap real services for test doubles via the same interface.
 - What one knowledge base is called (its checkout folder, branch model and folder layout) is a value too: the `KbContext` in `packages/core-backend/src/shared/kb-context.ts`, built once by the composition root and injected wherever a `kbDirName` string used to go. The shared package's live bindings (`DEFAULT_BRANCH`, `PLUGINS_DIR`, `currentKbLayout()`, …) are the browser's copy of those facts; an ESLint rule keeps the server packages off them, because a process that hosts several knowledge bases has no single value to put there. Read the context's getters inside method bodies, never copy them into fields: a fresh deployment gets its branch model from the setup screen after the graph is built.
 
-## 5. Summary of Non-Negotiables
+## 5. State — Nothing Lives in One Process
+
+The backend runs as **N identical server-workers** (`SERVER_WORKERS`). A request may be answered by any of them, so nothing a second request depends on may live in the memory of the worker that served the first.
+
+### Layers of `packages/core-backend/src`
+
+```
+contracts/        # interfaces and data only: what state services exist, the lock order
+shared/           # small utilities with no state of their own
+state-memory/     # the state contracts, for one process
+state-postgres/   # the state contracts, shared through Postgres
+modules/          # the domains; import contracts and shared, never an implementation
+core/, tenancy/   # the server-worker's wiring: the one place implementations are chosen
+supervisor/       # the parent process that starts the workers; node built-ins only
+```
+
+`state-memory` and `state-postgres` are siblings: neither imports the other, and a module imports neither. ESLint enforces these edges.
+
+### What a module uses instead of its own memory
+
+| Need | Contract (`contracts/state`) | Rule |
+|------|------------------------------|------|
+| Tell the other workers something changed | `ISignal` | Declare a topic beside the publisher. Every listener names its audience: `every-worker` (caches, browser streams) or `origin-worker` (work that must happen once) |
+| Only one at a time | `IKeyedLock` | Lock kinds and their order are in `contracts/locks.ts`. A holder may only ask for a kind of a higher rank |
+| A record a later request needs | `ISharedState` store or counter | Declared with a name and a lifetime |
+| Work on a timer | `JobDeclaration` | Declared `once` (one worker runs it) or `every-worker`. No `setInterval` in a module |
+| A copy kept for speed | a cache, dropped through an `InvalidationRelay` | `invalidate` drops here and tells the others; a worker that may have missed a message drops everything |
+
+A module-level or class-field `Map`/`Set`, a `setInterval` and a lock made by hand are lint errors in `modules/` (`bevel/no-worker-local-state`). Where one is right (a memo of something already on disk, a per-connection table), the disable comment says why it is safe on N workers.
+
+### Testing it
+
+Each contract has one suite (`src/__tests__/state-contract-suites.ts`) that both implementations pass. Behaviour across workers is tested by building two graphs on one `MemorySignalHub`, and `apps/server/src/__tests__/server-workers.pg.test.ts` runs the real supervisor with three workers against Postgres.
+
+## 6. Summary of Non-Negotiables
 
 | Rule | Rationale |
 |------|-----------|
+| No state in one worker's memory that another request depends on | Any worker may answer; state goes through the state contracts |
 | Organize by domain, not by layer | Keeps related logic cohesive and modules independently evolvable |
 | Define interfaces before implementations | Decouples consumers from providers; enables substitution |
 | Private fields + purpose-built accessors | Prevents callers from depending on internal data shapes |

@@ -16,4 +16,4 @@ export {
   type SupervisorProcess,
   type WorkerLike,
 } from './supervisor.js';
-export { workersFromEnv, type StateBackend } from './workers-env.js';
+export { workerSizingFromEnv, workersFromEnv, type StateBackend, type WorkerSizing } from './workers-env.js';

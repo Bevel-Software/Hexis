@@ -572,7 +572,9 @@ export interface ResolvedSetting {
 export const SETTINGS_CHANGED: SignalTopic<null> = { name: 'deployment-settings-changed' };
 
 export class DeploymentSettingsService {
+  // eslint-disable-next-line bevel/no-worker-local-state -- the setting definitions the graph was built with: code, the same on every worker
   private readonly defs = new Map<string, SettingDef>();
+  // eslint-disable-next-line bevel/no-worker-local-state -- this worker's copy of the rows, read again when another worker saves (SETTINGS_CHANGED, above)
   private stored = new Map<string, string>();
   private readonly crypto: TokenCrypto | null;
 
@@ -588,6 +590,7 @@ export class DeploymentSettingsService {
 
   /** The deployment's signal: a save on one server-worker is told to the others, which read the rows again. */
   private readonly signal: ISignal | undefined;
+  // eslint-disable-next-line bevel/no-worker-local-state -- callbacks of this worker's own graph, run when its copy was read again
   private readonly reloadListeners = new Set<() => void>();
   /** The reload in flight after another worker's save, and whether a further save arrived while it ran. */
   private reloading: Promise<void> | null = null;

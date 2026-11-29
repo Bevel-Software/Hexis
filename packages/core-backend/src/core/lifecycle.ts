@@ -5,7 +5,7 @@ import { bootMaySurvive, type KbStartupRunner } from '../modules/workspace/start
 import { noteBesideCheckout } from '../modules/workspace/startup/beside-checkout.js';
 import { unregisterBevelSecretsVariableLoader } from '../modules/secrets-vault/secrets-variable-loader.js';
 import type { PluginJoinRequestJobs } from '../modules/plugins/join-request-jobs.service.js';
-import type { IKeyedLock, ILease, ISharedState, StoreDeclaration } from '../contracts/state/index.js';
+import type { IKeyedLock, ILease, ISharedState, ISignal, SignalTopic, StoreDeclaration } from '../contracts/state/index.js';
 import { LOCKS } from '../contracts/locks.js';
 import { printable } from '../shared/printable.js';
 import { logger } from '../shared/logging.js';
@@ -45,6 +45,10 @@ export interface LeaseLoopOptions {
   /** Test seam — defaults to `setTimeout` wrapped as a promise. */
   sleep?: (ms: number) => Promise<void>;
   log?: (message: string) => void;
+  /** Test seam: the clock {@link LeaseLoopHandle.yieldFor} measures with. */
+  now?: () => number;
+  /** How often {@link LeaseLoopHandle.take} asks while it waits. Default 200ms. */
+  takeRetryMs?: number;
 }
 
 /**
@@ -57,6 +61,21 @@ export interface LeaseLoopHandle extends ILease {
   readonly held: boolean;
   /** End the loop: stop the worker if it runs, release the lease. Idempotent. */
   stop(): Promise<void>;
+  /**
+   * Let another process have the lease: stop the worker (the commit in
+   * flight finishes first), release the lease, and do not ask for it again
+   * for `ms`. A process that does not hold it only stands back for `ms`, so
+   * that it does not take the lease from under the one it is meant for.
+   * Resolves once nothing of this process is draining.
+   */
+  yieldFor(ms: number): Promise<void>;
+  /**
+   * Ask for the lease now, and keep asking until it is held or `timeoutMs`
+   * has passed. True when this process holds it. The worker is started on
+   * acquisition as always; a caller that wants the lease WITHOUT the worker
+   * running takes it inside a hold (see {@link HoldableWorker.whileHeld}).
+   */
+  take(timeoutMs: number): Promise<boolean>;
 }
 
 const DEFAULT_RETRY_MS = 5_000;
@@ -108,10 +127,19 @@ export function holdCommitWorkerLease(
   const sleep = opts.sleep ?? defaultSleep;
   const log = opts.log ?? ((message: string) => logger('lifecycle').info(message));
 
+  const now = opts.now ?? Date.now;
+  const takeRetryMs = opts.takeRetryMs ?? 200;
+
   let running = true;
   let workerRunning = false;
   let stopping: Promise<void> | null = null;
   let wake: (() => void) | null = null;
+  /** Until when this process leaves the lease to another (see `yieldFor`). */
+  let standingBackUntil = 0;
+  /** How many callers of `take` are waiting: they ask at once and often, standing back or not. */
+  let taking = 0;
+  /** A release in flight: the loop does not ask while this process is still letting go. */
+  let yielding: Promise<void> | null = null;
   const gainedListeners = new Set<() => void>();
   const lostListeners = new Set<() => void>();
   /** Whether the followers were last told this process holds the lease: they hear each change once. */
@@ -151,7 +179,8 @@ export function holdCommitWorkerLease(
   const loop = (async () => {
     while (running) {
       if (stopping) await stopping;
-      if (running && !lease.held) {
+      if (yielding) await yielding;
+      if (running && !lease.held && (taking > 0 || now() >= standingBackUntil)) {
         let acquired = false;
         try {
           acquired = await lease.tryAcquire();
@@ -167,7 +196,7 @@ export function holdCommitWorkerLease(
       }
       if (!running) break;
       await Promise.race([
-        sleep(retryMs),
+        sleep(taking > 0 ? takeRetryMs : retryMs),
         new Promise<void>((resolve) => {
           wake = resolve;
         }),
@@ -178,6 +207,36 @@ export function holdCommitWorkerLease(
 
   let stopped: Promise<void> | null = null;
   return {
+    yieldFor(ms) {
+      standingBackUntil = Math.max(standingBackUntil, now() + ms);
+      if (!running || !lease.held) return yielding ?? Promise.resolve();
+      yielding ??= (async () => {
+        log('giving the commit-worker lease to another process that asked for it');
+        // The followers first, as on a stop: what they run under the lease
+        // is told to stop before another process is given it.
+        announce(false);
+        await stopWorker();
+        await lease.release();
+      })().finally(() => {
+        yielding = null;
+      });
+      return yielding;
+    },
+    async take(timeoutMs) {
+      if (lease.held && !yielding) return true;
+      const deadline = now() + timeoutMs;
+      taking++;
+      try {
+        while (running && now() < deadline) {
+          wake?.();
+          await sleep(Math.min(takeRetryMs, Math.max(1, deadline - now())));
+          if (lease.held && !yielding) return true;
+        }
+        return lease.held && !yielding;
+      } finally {
+        taking--;
+      }
+    },
     get held() {
       return lease.held;
     },
@@ -313,6 +372,86 @@ export function holdable(worker: LeasedWorker): HoldableWorker {
       return held;
     },
   };
+}
+
+/** Published by a server-worker that needs every commit stopped: whoever holds the lease gives it up. */
+export const COMMIT_LEASE_WANTED: SignalTopic<Record<string, never>> = { name: 'commit-lease-wanted' };
+
+/** No commit could be held still: another process kept the commit-worker lease. The caller may try again. */
+export class CommitsNotHeldError extends Error {
+  /** Read by the HTTP error mapper: the caller may try again. */
+  readonly status = 503;
+  constructor(waitedMs: number) {
+    super(
+      `Could not stop the commit worker within ${Math.round(waitedMs / 1000)}s: another process is still writing ` +
+        'queued commits and did not hand over. Nothing was changed; try again in a moment.',
+    );
+    this.name = 'CommitsNotHeldError';
+  }
+}
+
+export interface CommitsHeldOptions {
+  /** The commit worker of THIS process, which a hold stops. */
+  worker: HoldableWorker;
+  /** The lease loop of this process. A function: the loop is made after the things that hold. */
+  lease: () => Pick<LeaseLoopHandle, 'held' | 'take' | 'yieldFor'>;
+  signal: ISignal;
+  /** How long to wait for the lease before refusing. Default 2 min: a commit in flight elsewhere finishes first. */
+  waitMs?: number;
+  /** How long the others leave the lease alone after each asking. Default 15s. */
+  standBackMs?: number;
+  /** How often the asking is repeated while waiting. Default 5s. */
+  askEveryMs?: number;
+  now?: () => number;
+}
+
+/**
+ * Run a piece of work with NO commit being written, on any server-worker.
+ *
+ * Stopping this process's own commit worker (`HoldableWorker.whileHeld`) is
+ * enough only when this process is the one draining. With several
+ * server-workers it usually is not: the worker that holds the commit-worker
+ * lease drains, and a move of the repository asked of another worker would
+ * set working copies aside under that one's commits.
+ *
+ * So the worker that needs the stillness BECOMES the one that drains, with
+ * its own commit worker held: it says so to the others, the holder finishes
+ * the commit in flight, stops and releases the lease, the others leave the
+ * lease alone for a while, and this worker takes it. From then on nobody
+ * else may commit, by the same rule that keeps two processes from draining
+ * at any other time, and this process does not because of the hold. When the
+ * work is over the hold ends and this worker drains: it holds the lease.
+ *
+ * Nothing new can be left behind. A worker that dies in the middle loses the
+ * lease with its database session, exactly as a draining worker does, and
+ * another takes the queue over.
+ *
+ * A process that does not hear the others (one worker, state in memory) has
+ * nobody to ask: its signal reaches only itself, and the wait below would be
+ * for a lease that, on a redeploy, the outgoing container holds until it
+ * exits. It is refused then rather than run under that container's commits.
+ */
+export function commitsHeldAcrossWorkers(opts: CommitsHeldOptions): <T>(work: () => Promise<T>) => Promise<T> {
+  const waitMs = opts.waitMs ?? 120_000;
+  const standBackMs = opts.standBackMs ?? 15_000;
+  const askEveryMs = opts.askEveryMs ?? 5_000;
+  const now = opts.now ?? Date.now;
+  opts.signal.on(COMMIT_LEASE_WANTED, 'every-worker', (_payload, origin) => {
+    if (origin.local) return;
+    return opts.lease().yieldFor(standBackMs);
+  });
+  return (work) =>
+    opts.worker.whileHeld(async () => {
+      const lease = opts.lease();
+      const startedAt = now();
+      while (!lease.held) {
+        const left = waitMs - (now() - startedAt);
+        if (left <= 0) throw new CommitsNotHeldError(now() - startedAt);
+        opts.signal.publish(COMMIT_LEASE_WANTED, {});
+        await lease.take(Math.min(askEveryMs, left));
+      }
+      return work();
+    });
 }
 
 /**

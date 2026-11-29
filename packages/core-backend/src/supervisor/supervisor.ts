@@ -10,9 +10,11 @@ import { randomBytes } from 'node:crypto';
  * stays small enough that it has no reason to die itself.
  *
  * THE PORT. The workers are forked through Node's `cluster`, so each calls
- * `listen` on the same port as if it were alone; the supervisor holds the
- * listening socket and hands each incoming connection to a worker in turn.
- * A reverse proxy in front sees one service on one port, as before.
+ * `listen` on the same port as if it were alone; the supervisor opens the
+ * listening socket and the workers share it. Who accepts a connection is the
+ * entry point's choice of `cluster.schedulingPolicy` (see the server app's
+ * `main.ts` for which and why). A reverse proxy in front sees one service on
+ * one port, as before.
  *
  * WHICH WORKER DOES WHAT is not decided here. The workers are identical;
  * they agree among themselves, through the database, which one holds the

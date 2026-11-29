@@ -33,6 +33,28 @@ earlier release added for it — the Skills & Tools sidebar shows that root as
 a file tree now); write a `plugin.json` into every plugin folder that predates
 the manifest. Each is idempotent, so a second start writes nothing.
 
+### Several server-workers (0.43+)
+
+From 0.43 one container can run several server processes behind its one port
+(`SERVER_WORKERS`, see
+[docs/configuration.md](docs/configuration.md#several-server-workers)). The
+default is one, and a deployment that does not set the variable runs as
+before. Nothing in your `.env` has to change.
+
+What to expect at this upgrade:
+
+- **One new table.** The migration adds `shared_state`, where the workers
+  keep what they must agree on (sign-in attempts, upload and download links).
+  It holds nothing that needs a backup of its own.
+- **The container's main process is a supervisor** when `SERVER_WORKERS` is
+  above one. It starts the workers, restarts one that crashes, and exits if
+  they keep failing at start. `docker compose stop` works as before.
+- **If you copied a compose file**, add `SERVER_WORKERS` and `DB_POOL_MAX` to
+  the app's `environment:` list, or take the release's file: a variable that
+  is not listed there does not reach the container.
+- **Rolling back** needs nothing: an older release ignores the new table and
+  the new variables.
+
 ### A change request's body is its description (0.32+)
 
 From 0.32 a change request's stored body is exactly its description. Until
