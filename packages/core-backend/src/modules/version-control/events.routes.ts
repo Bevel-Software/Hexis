@@ -53,8 +53,8 @@ import type { AskTopic, ISignal, SignalTopic } from '../../contracts/state/index
 const SESSION_OPENED: SignalTopic<{ sessionId: string }> = { name: 'event-session-opened' };
 /** A session's focus was set through a worker that may not hold its stream. */
 const SESSION_FOCUS: SignalTopic<{ sessionId: string; userId: string; focus: string[] }> = { name: 'event-session-focus' };
-/** Who holds a session's stream answers whose session it is. */
-const SESSION_HELD: AskTopic<{ sessionId: string }, { userId: string }> = { name: 'event-session-held' };
+/** Whoever holds this user's stream for the session says so. Nobody answers for a session that is another user's. */
+const SESSION_HELD: AskTopic<{ sessionId: string; userId: string }, { held: true }> = { name: 'event-session-held' };
 /** How long the holder of a session is asked for: it answers at once, and nobody answers for a session that is gone. */
 const SESSION_HELD_ASK_MS = 500;
 import '../auth/index.js'; // Express Request augmentation
@@ -181,10 +181,13 @@ export function createEventsRoutes(
   signal?.on(SESSION_FOCUS, 'every-worker', ({ sessionId, userId, focus }, origin) => {
     if (!origin.local) applyFocus(sessionId, userId, focus);
   });
-  // "Does anybody hold this session, and whose is it?", asked by the worker a focus request landed on.
-  signal?.answer(SESSION_HELD, ({ sessionId }) => {
+  // "Does anybody hold this session OF THIS USER'S?", asked by the worker a
+  // focus request landed on. Answered only when it is that user's: for
+  // anybody else's session this worker says nothing, as a worker that holds
+  // no such session says nothing.
+  signal?.answer(SESSION_HELD, ({ sessionId, userId }) => {
     const session = sessions.get(sessionId);
-    return session && !session.closed ? { userId: session.userId } : undefined;
+    return session && !session.closed && session.userId === userId ? { held: true as const } : undefined;
   });
 
   router.get('/events', authMiddleware, (req, res) => {
@@ -320,17 +323,21 @@ export function createEventsRoutes(
       res.status(400).json({ error: 'sessionId is required' });
       return;
     }
-    // Whose session it is: this worker's own record when it holds the
-    // stream, else the answer of the worker that does.
+    const askedAt = performance.now();
+    // Is this session THIS USER'S, on any worker? Asked about the two
+    // together, never about the session alone: the worker that holds it
+    // answers only when it is the asker's, here and on the others. A session
+    // that is somebody else's is then exactly a session nobody holds, to the
+    // code below and to the clock: no answer comes, the question runs out.
     const local = sessions.get(sessionId);
-    const holder =
-      local && !local.closed
-        ? { userId: local.userId }
+    const mine =
+      local && !local.closed && local.userId === userId
+        ? true
         : // The worker that holds the stream answers in milliseconds. A
-          // session nobody holds is answered by nobody, and its 404 should
-          // not wait the question's full default for that.
-          await signal?.ask(SESSION_HELD, { sessionId }, { timeoutMs: SESSION_HELD_ASK_MS });
-    if (!holder || holder.userId !== userId) {
+          // session nobody answers for should not wait the question's full
+          // default for its 404.
+          (await signal?.ask(SESSION_HELD, { sessionId, userId }, { timeoutMs: SESSION_HELD_ASK_MS })) !== undefined;
+    if (!mine) {
       // ONE answer for a session nobody holds and for a session that is
       // somebody else's. A user must never be able to set the focus of
       // another user's session (it would mirror that user's events into
@@ -341,6 +348,16 @@ export function createEventsRoutes(
       // For the caller whose own session has gone, 404 is the signal to open
       // a new stream and POST focus again on success. (Browser EventSource
       // auto-reconnects, so this should be rare in practice.)
+      //
+      // And ONE time to answer, where the workers ask each other: a session
+      // somebody holds is known at once, and one nobody holds only when the
+      // question has run out. Answered as each became known, the refusal's
+      // speed would say what its words no longer do. So every refusal is
+      // given at the moment the slowest one would be.
+      if (signal) {
+        const left = SESSION_HELD_ASK_MS - (performance.now() - askedAt);
+        if (left > 0) await new Promise<void>((resolve) => setTimeout(resolve, left));
+      }
       res.status(404).json({ error: 'Session not found' });
       return;
     }

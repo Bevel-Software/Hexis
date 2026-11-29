@@ -167,12 +167,21 @@ describe('the event stream, with several server-workers', () => {
     await until(() => a.bus.size() === 1, 'the stream was never registered');
 
     const answers = [];
+    const took: number[] = [];
     for (const base of [a.base, b.base]) {
-      const foreign = await focus(base, 's1', 'mallory', 'w1');
-      const absent = await focus(base, 'no-such-session', 'mallory', 'w1');
-      answers.push({ status: foreign.status, body: await foreign.json() }, { status: absent.status, body: await absent.json() });
+      for (const session of ['s1', 'no-such-session']) {
+        const startedAt = performance.now();
+        const refused = await focus(base, session, 'mallory', 'w1');
+        took.push(performance.now() - startedAt);
+        answers.push({ status: refused.status, body: await refused.json() });
+      }
     }
     expect(answers).toEqual(Array(4).fill({ status: 404, body: { error: 'Session not found' } }));
+    // Nor by how long the refusal takes: the session somebody holds is known
+    // at once, the one nobody holds only when the question to the other
+    // workers has run out, and all four are answered at that same moment.
+    expect(Math.min(...took)).toBeGreaterThanOrEqual(450);
+    expect(Math.max(...took) - Math.min(...took)).toBeLessThan(150);
 
     // And nothing was set: the stream is still looking at nothing.
     a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
@@ -223,8 +232,10 @@ describe('the event stream, with several server-workers', () => {
     await until(() => first.frames.length === 1, 'the first event never arrived');
     const lastSeen = first.frames[0]!.id;
 
-    // Missed while away, on the worker that numbered what it saw.
-    a.bus.emit({ kind: 'git-sync-recovered', workspaceId: 'w1', branch: 'draft' });
+    // Missed while away, on the worker that numbered what it saw. An event
+    // for everyone, so that whether a reconnecting stream gets it does not
+    // rest on a focus that stream has not sent yet.
+    a.bus.emit({ kind: 'change-request-merged', number: 7 });
 
     // The other worker: the id is not its own.
     const elsewhere = openStream(b.base, 's2', 'alice', lastSeen);
@@ -236,7 +247,9 @@ describe('the event stream, with several server-workers', () => {
     // The same worker: the id is its own, and what came after it is replayed.
     const back = openStream(a.base, 's3', 'alice', lastSeen);
     await back.opened;
+    await until(() => back.frames.length > 0, 'what was missed was not replayed');
     await aMoment();
-    expect(back.kinds()).not.toContain('resync');
+    // Exactly what came after the id it brought: not the event it had seen, and no refetch.
+    expect(back.frames.map((f) => f.data)).toEqual([expect.objectContaining({ kind: 'change-request-merged', number: 7 })]);
   });
 });

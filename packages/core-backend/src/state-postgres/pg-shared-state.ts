@@ -206,23 +206,27 @@ class PgStore<V> implements ISharedStore<V> {
         this.store,
         key,
       ]);
+      const wasThere = rows.length > 0;
       const next = change(rows[0]?.value as V | undefined);
       if (next === undefined) {
         await client.query('delete from shared_state where store = $1 and key = $2', [this.store, key]);
       } else {
-        // A live record keeps the lifetime it had unless a new one is given;
-        // an expired row is absent, so what replaces it starts afresh.
+        // A record that was there keeps the lifetime it had unless a new one
+        // is given; an expired row is absent, so what replaces it starts
+        // afresh. "Was there" is what the read above saw, and is not asked
+        // again here: a record that ran out between that read and this write
+        // was changed as a live one, and must not come back without an end
+        // (it keeps the end it had, which has passed, and so is gone).
         await client.query(
           `insert into shared_state (store, key, value, expires_at) values ($1, $2, $3::jsonb, ${expiry(4)})
            on conflict (store, key) do update set
              value = excluded.value,
              expires_at = case
-               when $4::bigint is null and (shared_state.expires_at is null or shared_state.expires_at > ${CLOCK})
-                 then shared_state.expires_at
+               when $4::bigint is null and $5::boolean then shared_state.expires_at
                else excluded.expires_at
              end,
              updated_at = now()`,
-          [this.store, key, JSON.stringify(next), opts?.ttlMs ?? null],
+          [this.store, key, JSON.stringify(next), opts?.ttlMs ?? null, wasThere],
         );
       }
       return next;

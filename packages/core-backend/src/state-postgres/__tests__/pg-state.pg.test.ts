@@ -125,6 +125,49 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
       }
     });
 
+    /**
+     * `update` reads a record and writes what it was changed to. A record
+     * with a lifetime keeps that lifetime through an update that names none.
+     * If it runs out in the moment between the read and the write, it must
+     * not come back as a record that never ends.
+     */
+    it('an update of a record that runs out between its read and its write does not bring it back for good', async () => {
+      const store = new PgSharedState(db.$client).store<{ n: number }>({ name: 'test-update-expiry' });
+      await store.set('k', { n: 1 }, { ttlMs: 10_000 });
+      // The read sees it live; then its end is moved into the past, as time passing would.
+      await store.update('k', (current) => {
+        expect(current).toEqual({ n: 1 });
+        return { n: 2 };
+      });
+      expect(await store.get('k')).toEqual({ n: 2 });
+      const { rows } = await db.$client.query("select expires_at is not null as ends from shared_state where store = 'test-update-expiry' and key = 'k'");
+      // Still a record with an end: the one it had.
+      expect(rows[0]?.ends).toBe(true);
+
+      // And the edge itself: live at the read, run out by the write.
+      const pool = db.$client;
+      const raced = {
+        query: pool.query.bind(pool),
+        connect: async () => {
+          const client = await pool.connect();
+          let read = false;
+          return {
+            query: async (text: string, values?: unknown[]) => {
+              const result = await client.query(text, values as never[]);
+              if (!read && /^select value from shared_state/.test(text)) {
+                read = true;
+                await client.query("update shared_state set expires_at = clock_timestamp() - interval '1 second' where store = 'test-update-expiry' and key = 'k'");
+              }
+              return result;
+            },
+            release: (err?: Error | boolean) => client.release(err),
+          };
+        },
+      } as unknown as ConstructorParameters<typeof PgSharedState>[0];
+      await new PgSharedState(raced).store<{ n: number }>({ name: 'test-update-expiry' }).update('k', () => ({ n: 3 }));
+      expect(await store.get('k')).toBeUndefined();
+    });
+
     it.each([
       ['set', (store: ReturnType<PgSharedState['store']>) => store.set('k', { n: 2 })],
       ['setIfAbsent', (store: ReturnType<PgSharedState['store']>) => store.setIfAbsent('k', { n: 2 })],

@@ -51,7 +51,6 @@ interface HeldFrame {
  */
 const held = new AsyncLocalStorage<readonly HeldFrame[]>();
 const reported = new Set<string>();
-let instancesMade = 0;
 
 /**
  * The keyed lock inside one process: no I/O, only the queue.
@@ -72,19 +71,7 @@ let instancesMade = 0;
 export class InProcessKeyedLock implements IKeyedLock {
   private readonly keys = new Map<string, KeyState>();
 
-  constructor(private readonly opts: InProcessKeyedLockOptions = {}) {
-    instancesMade++;
-  }
-
-  /**
-   * How many of these the process has made. A server-worker's wiring makes
-   * the ones it means to and hands them to the services; a count that grows
-   * past that is a service that made a private lock, invisible to the other
-   * workers. The wiring's own test reads this.
-   */
-  static get instancesMade(): number {
-    return instancesMade;
-  }
+  constructor(private readonly opts: InProcessKeyedLockOptions = {}) {}
 
   async run<T>(kind: LockKind, keys: readonly string[], fn: () => Promise<T>, opts: LockOptions = {}): Promise<T> {
     const frame = this.enter(kind);

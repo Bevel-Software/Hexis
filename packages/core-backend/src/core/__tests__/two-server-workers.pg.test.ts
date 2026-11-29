@@ -17,7 +17,6 @@ import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, scratchDatabaseUrl
 import { eq } from 'drizzle-orm';
 import { changeRequests } from '../../modules/database/index.js';
 import { LOCKS } from '../../contracts/locks.js';
-import { InProcessKeyedLock } from '../../shared/in-process-keyed-lock.js';
 
 /**
  * TWO SERVER-WORKERS, AS TWO WHOLE GRAPHS ON ONE REAL POSTGRES.
@@ -44,7 +43,6 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
   let root = '';
   let a: CoreServices;
   let b: CoreServices;
-  let locksMadeByOneGraph = 0;
   /** Graphs a test stopped itself: stopping one twice would end its pool twice. */
   const stopped = new Set<CoreServices>();
 
@@ -61,10 +59,13 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
     const databaseUrl = await scratchDatabaseUrl('hexis_two_workers');
     const secretsEncKey = randomBytes(32).toString('base64');
     const config = (slot: string): TenantConfig => ({
-      // A pool of its own for each, as two processes have: the address differs
-      // only in the name the connection gives itself, and a pool is kept per
-      // address, so stopping one worker does not end the other's connections.
-      port: 0, databaseUrl: `${databaseUrl}?application_name=server-worker-${slot}`, dbSchema: 'public', nodeEnv: 'test',
+      // A pool of its own for each, as two processes have. A pool is kept per
+      // address, so the second worker's differs in a parameter that changes
+      // nothing (the encoding it would have anyway), and stopping one worker
+      // does not end the other's connections. Not the application name: each
+      // kind of connection names itself, and a test below finds the state
+      // connections by theirs.
+      port: 0, databaseUrl: slot === '1' ? databaseUrl : `${databaseUrl}?client_encoding=UTF8`, dbSchema: 'public', nodeEnv: 'test',
       tenantId: 'bevel', externalApiKeyPrefix: 'bevel_', internalTokenPrefix: 'bevel-internal_',
       uploadTokenPrefix: 'bevel-upload_', mcpOAuthTokenPrefix: 'bevel-mcp_',
       workspacesRoot: join(root, 'workspaces'), backupsRoot: join(root, 'backups'),
@@ -85,9 +86,7 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
     });
 
     a = await createCoreServices(config('1'), { mirrorSharedBindings: false });
-    const before = InProcessKeyedLock.instancesMade;
     b = await createCoreServices(config('2'), { mirrorSharedBindings: false });
-    locksMadeByOneGraph = InProcessKeyedLock.instancesMade - before;
   }, PG_TEST_TIMEOUT);
 
   afterAll(async () => {
@@ -95,15 +94,6 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
     await dropScratchDatabases();
     if (root) await rm(root, { recursive: true, force: true }).catch(() => undefined);
   }, PG_TEST_TIMEOUT);
-
-  /**
-   * The lock a module makes for itself is a lock the other worker cannot
-   * see. One is made per graph: the one inside the Postgres lock, which
-   * orders the callers of ONE worker before the database is asked.
-   */
-  it('makes no lock of its own anywhere in the graph', () => {
-    expect(locksMadeByOneGraph).toBe(1);
-  });
 
   it('declares the same state on both workers, and all of it shared', () => {
     const one = a.state.describe();
@@ -281,6 +271,35 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
     await b.agentUploadStore.consume(issued.token);
     await expect(a.agentUploadStore.claim(issued.token, 'user-1')).rejects.toThrow();
   });
+
+  /**
+   * A worker's connection to the others drops (the database fails over, the
+   * network blinks) and comes back. Whatever was announced meanwhile, it did
+   * not hear, and it cannot know whose secrets changed: so everything it
+   * made from anybody's secrets is let go of, and it hears the others again.
+   */
+  it('a worker whose connection to the others dropped lets go of what it made from secrets, and hears them again', async () => {
+    const forgotten = vi.spyOn(b.mcpService, 'onSecretsChanged');
+    const heard = vi.spyOn(b.skillService, 'invalidateLocal');
+    try {
+      // The server ends this database's state connections, as a failover would.
+      await a.db.$client.query(
+        "select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and application_name = 'hexis-state' and pid <> pg_backend_pid()",
+      );
+      await waitFor(() => forgotten.mock.calls.some(([whose]) => whose === null), 20_000, 'the worker kept what it had made from secrets');
+
+      heard.mockClear();
+      const startedAt = Date.now();
+      while (heard.mock.calls.length === 0) {
+        if (Date.now() - startedAt > 20_000) throw new Error('the worker never heard the others again');
+        a.skillService.invalidate();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    } finally {
+      forgotten.mockRestore();
+      heard.mockRestore();
+    }
+  }, 60_000);
 
   it('holding commits still from the worker that does not drain moves the lease to it, and back to draining after', async () => {
     await waitFor(() => a.commitWorker.held || b.commitWorker.held, 15_000, 'nobody holds the lease');

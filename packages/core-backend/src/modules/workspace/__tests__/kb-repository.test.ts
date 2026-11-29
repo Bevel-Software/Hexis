@@ -187,7 +187,17 @@ describe('KbRepository.fetch, with another server-worker', () => {
       });
       return { repository, counted };
     };
-    return { a: worker('a'), b: worker('b'), hub };
+    return { a: worker('a'), b: worker('b'), hub, shared };
+  }
+
+  /** Every record in the shared state the two workers were handed, whichever store it is in: `[store, key, value]`. */
+  const STORES = ['repository-fetch-stamps'];
+  async function recordsIn(shared: MemorySharedState): Promise<Array<[string, string, unknown]>> {
+    const out: Array<[string, string, unknown]> = [];
+    for (const name of STORES) {
+      for (const [key, value] of await shared.store<unknown>({ name }).entries()) out.push([name, key, value]);
+    }
+    return out;
   }
 
   it('a fetch one worker made within the window answers the other, which does not fetch', async () => {
@@ -206,21 +216,24 @@ describe('KbRepository.fetch, with another server-worker', () => {
    * been removed by then.
    */
   it('a record from before the repository was set aside answers nobody, on either worker', async () => {
-    const { a, b, hub } = twoWorkers();
+    const { a, b, hub, shared } = twoWorkers();
     await a.repository.ensure();
     await a.repository.fetch({ maxAgeMs: 0, force: true });
+    // What that fetch left in the state the workers share: read there, where
+    // the repository was handed it, and not out of the repository.
+    const left = await recordsIn(shared);
+    expect(left).toHaveLength(1);
+    const [store, key, oldRecord] = left[0]!;
 
     a.repository.forget();
     await hub.settled();
-    // As if the removal of the shared record had not finished, or lost a
-    // race: the old record is put back, exactly as it was.
-    const stamps = (a.repository as unknown as { fetchStamps: { set(key: string, value: unknown): Promise<void> } }).fetchStamps;
-    const oldRecord = { at: Date.now() - 1_000, ok: true };
 
     for (const worker of [b, a]) {
-      // Before each: the first worker's fetch below leaves a record of its
-      // own, which rightly answers the second.
-      await stamps.set(repositoryDirFor(workspacesRoot, 'knowledge-base'), oldRecord);
+      // As if the removal of the shared record had not finished, or lost a
+      // race: the old record is put back, exactly as it was. Before each
+      // worker: the first one's fetch below leaves a record of its own,
+      // which rightly answers the second.
+      await shared.store<unknown>({ name: store }).set(key, oldRecord);
       worker.counted.fetches = 0;
       expect(await worker.repository.fetch({ maxAgeMs: 60_000 })).toBe(true);
       expect(worker.counted.fetches, 'fetched again rather than believing the old record').toBeGreaterThan(0);
