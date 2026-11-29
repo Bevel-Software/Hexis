@@ -119,8 +119,8 @@ export class GitStoreObjects implements StoreObjects {
           this.blobBytes += bytes.length;
           // The oldest go until what is remembered fits; the one just read stays, however large.
           for (const old of this.blobs.keys()) {
-            if (this.blobBytes <= this.limits.blobBytes || old === id) break;
-            this.forgetBlob(old);
+            if (this.blobBytes <= this.limits.blobBytes) break;
+            if (old !== id) this.forgetBlob(old);
           }
         },
         () => this.forgetBlob(id),
@@ -139,6 +139,9 @@ export class GitStoreObjects implements StoreObjects {
 
 /** `ls-tree -z` output: `<mode> <type> <id>\t<path>`, each record ended by a NUL. */
 function parseLsTree(out: string): Array<[string, TreeEntry]> {
+  // Every record ends with a NUL: a listing that does not was cut short, and
+  // is never read as the whole folder.
+  if (out !== '' && !out.endsWith('\0')) throw new Error('git ls-tree output ended without its last NUL: the listing is incomplete');
   const entries: Array<[string, TreeEntry]> = [];
   for (const record of out.split('\0')) {
     if (record === '') continue;
@@ -214,6 +217,36 @@ export class StoreTree implements IFsProbe, ITreeWalker {
   /** The bytes of the file at `p`, following a link as a read on disk does. */
   readBytes(p: string): Promise<Buffer> {
     return this.readFile(p);
+  }
+
+  /**
+   * `p` as a path relative to the root with every link along it followed, as
+   * the disk resolves a path through a checkout of the same commit (what is
+   * past the last existing component is kept as written). Null when a link
+   * leads outside the tree or round in a loop.
+   */
+  async resolvedPath(p: string): Promise<string | null> {
+    const rel = this.rel(p);
+    if (rel === null) return null;
+    const queue = rel === '' ? [] : rel.split('/');
+    let at = '';
+    let hops = 0;
+    while (queue.length > 0) {
+      const next = at ? `${at}/${queue.shift()!}` : queue.shift()!;
+      if ((await this.kind(next)) !== 'link') {
+        at = next;
+        continue;
+      }
+      if (++hops > MAX_LINK_HOPS) return null;
+      const target = (await this.bytes(next)).toString('utf-8');
+      if (path.posix.isAbsolute(target)) return null;
+      const joined = path.posix.normalize(path.posix.join(at, target));
+      if (joined === '..' || joined.startsWith('../')) return null;
+      // The target's own components are resolved in turn, then what followed the link.
+      queue.unshift(...(joined === '.' ? [] : joined.split('/')));
+      at = '';
+    }
+    return at;
   }
 
   /** Whether any component of `p` below the root, `p` itself included, is a link. */
@@ -487,7 +520,10 @@ export class StoreTree implements IFsProbe, ITreeWalker {
     if (!rel || path.isAbsolute(rel) || path.posix.isAbsolute(rel)) {
       throw new Error(`op path "${rel}" must be a non-empty repo-relative path`);
     }
-    const at = path.posix.normalize(rel.replace(/\\/g, '/')).replace(/\/+$/, '');
+    // A backslash is a character of a name to git and a separator to Windows:
+    // never one or the other here, so the op is refused, not rewritten.
+    if (rel.includes('\\')) throw new Error(`op path "${rel}" may not contain a backslash`);
+    const at = path.posix.normalize(rel).replace(/\/+$/, '');
     if (at === '.' || at === '') throw new Error(`op path "${rel}" must be a non-empty repo-relative path`);
     if (at === '..' || at.startsWith('../')) throw new Error(`op path "${rel}" escapes the repository`);
     if (at === '.git' || at.startsWith('.git/')) throw new Error(`op path "${rel}" targets .git`);

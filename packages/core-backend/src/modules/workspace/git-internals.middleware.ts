@@ -58,12 +58,18 @@ export function createGitInternalsRouteGuard(workspaceService: {
   getWorkspacePath(workspaceId: string): Promise<string>;
   /**
    * The workspace folder whose links the resolved check follows, or null for
-   * a branch read from the repository with no checkout: nothing of it is on
-   * disk to follow, and its reads refuse any link along a path the
-   * repository holds. Without it, `getWorkspacePath` (which makes a missing
-   * checkout).
+   * a branch read from the repository with no checkout, which has nothing on
+   * disk to follow: its resolved check is `assertStoreInputsNotGitInternals`.
+   * Without it, the guard falls back to `getWorkspacePath`, which makes a
+   * missing checkout.
    */
   checkoutDirToGuard?(workspaceId: string): Promise<string | null>;
+  /**
+   * The resolved check for a branch with no checkout: the links the
+   * repository holds along each input, followed there. Throws
+   * `GitInternalsError` for one that leads into the git folder.
+   */
+  assertStoreInputsNotGitInternals?(workspaceId: string, inputs: readonly string[]): Promise<void>;
 }): express.RequestHandler {
   return async (req, res, next) => {
     const inputs = gitGuardedInputs(req);
@@ -86,10 +92,18 @@ export function createGitInternalsRouteGuard(workspaceService: {
       // The route resolves the workspace again and reports its own failure.
       return next();
     }
-    // No checkout: the lexical rule above is the whole check here, and the
-    // repository's reads refuse a path through a link (`StoreTree.linkAlong`).
-    // A write makes the checkout, and the services refuse again on their own.
-    if (workspaceDir === null) return next();
+    // No checkout: the links are the repository's, and are followed there. A
+    // route that makes the checkout after this guard (a write) then finds no
+    // link into the git folder on the path it was given.
+    if (workspaceDir === null) {
+      try {
+        await workspaceService.assertStoreInputsNotGitInternals?.(req.params.id as string, inputs);
+      } catch (err) {
+        if (err instanceof GitInternalsError) return refuse(err);
+        throw err;
+      }
+      return next();
+    }
     try {
       for (const input of inputs) await assertNotGitInternals(workspaceDir, input);
     } catch (err) {

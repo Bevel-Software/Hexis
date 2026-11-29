@@ -299,7 +299,7 @@ describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)'
    */
   async function deploymentWithCheckouts() {
     const { upstream, seed } = await seedRemote('removal');
-    const extra = ['dan/ahead', 'eve/queued', 'fay/ignored', 'gil/untracked'];
+    const extra = ['dan/ahead', 'eve/queued', 'fay/ignored', 'gil/untracked', 'hal/emptytmp'];
     for (const draft of extra) {
       await git(seed, ['checkout', '-q', '-b', draft, DEFAULT_BRANCH]);
       if (draft === 'fay/ignored') {
@@ -322,9 +322,11 @@ describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)'
     // fay: a file git ignores; gil: one it does not know.
     await fs.writeFile(path.join(co('fay/ignored'), 'run.log'), 'a log');
     await fs.writeFile(path.join(co('gil/untracked'), 'new.md'), 'new');
-    // A file staged beside gil's checkout, in its workspace's `tmp/`.
-    await fs.mkdir(path.join(path.dirname(co('gil/untracked')), 'tmp'), { recursive: true });
-    await fs.writeFile(path.join(path.dirname(co('gil/untracked')), 'tmp', 'staged.txt'), 'staged');
+    // A file staged beside alice's checkout, which goes, in its workspace's `tmp/`.
+    await fs.mkdir(path.join(path.dirname(co('alice/legacy')), 'tmp', 'owner-1'), { recursive: true });
+    await fs.writeFile(path.join(path.dirname(co('alice/legacy')), 'tmp', 'owner-1', 'staged.txt'), 'staged');
+    // hal's `tmp/` as the tmp sweeper leaves it once emptied: folders, no files.
+    await fs.mkdir(path.join(path.dirname(co('hal/emptytmp')), 'tmp', 'owner-1'), { recursive: true });
     return { upstream, workspacesRoot, co };
   }
 
@@ -339,7 +341,7 @@ describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)'
 
   it('removes the checkout of a draft that holds nothing the repository does not, and keeps every other', async () => {
     const { upstream, workspacesRoot, co } = await deploymentWithCheckouts();
-    const tips = Object.fromEntries(await Promise.all(['alice/legacy', 'bob/current', 'dan/ahead', 'eve/queued', 'fay/ignored', 'gil/untracked'].map(async (b) => [b, await tip(upstream, b)] as const)));
+    const tips = Object.fromEntries(await Promise.all(['alice/legacy', 'bob/current', 'dan/ahead', 'eve/queued', 'fay/ignored', 'gil/untracked', 'hal/emptytmp'].map(async (b) => [b, await tip(upstream, b)] as const)));
     const forgotten: string[] = [];
     const startupFs = new StartupFs(realDisk());
     const seen: Record<string, string> = {};
@@ -355,10 +357,11 @@ describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)'
     );
 
     expect(await exists(co('alice/legacy'))).toBe(false);
-    // Its workspace's folder went with it, holding nothing else; one holding staged files keeps them.
-    expect(await exists(path.dirname(co('alice/legacy')))).toBe(false);
-    expect(await fs.readFile(path.join(path.dirname(co('gil/untracked')), 'tmp', 'staged.txt'), 'utf8')).toBe('staged');
-    expect(forgotten).toEqual([encodeURIComponent('alice/legacy')]);
+    expect(await exists(co('hal/emptytmp'))).toBe(false);
+    // A workspace folder holding staged files keeps them, and itself; one whose `tmp/` holds only empty folders goes.
+    expect(await fs.readFile(path.join(path.dirname(co('alice/legacy')), 'tmp', 'owner-1', 'staged.txt'), 'utf8')).toBe('staged');
+    expect(await exists(path.dirname(co('hal/emptytmp')))).toBe(false);
+    expect(forgotten.sort()).toEqual([encodeURIComponent('alice/legacy'), encodeURIComponent('hal/emptytmp')]);
     // Each reason to stay keeps its checkout, with what it held.
     expect(await fs.readFile(path.join(co('bob/current'), 'Knowledge/page.md'), 'utf8')).toBe('edited, not committed');
     expect((await git(co('dan/ahead'), ['log', '-1', '--format=%s'])).trim()).toBe('local only');
@@ -376,7 +379,25 @@ describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)'
     expect((await git(co('alice/legacy'), ['rev-parse', 'HEAD'])).trim()).toBe(tips['alice/legacy']);
   }, 240_000);
 
-  it('removes nothing without the setting, and nothing when it cannot tell whether a checkout is in use', async () => {
+  it('keeps every checkout whose use cannot be checked, and the start goes on', async () => {
+    const { upstream, workspacesRoot, co } = await deploymentWithCheckouts();
+    const startupFs = new StartupFs(realDisk());
+    const broken = { inUse: async () => { throw new Error('the queue could not be read'); }, forget: () => undefined };
+    await withFlag(() => makeRunner(upstream, workspacesRoot, [openAll], { startupFs, draftCheckouts: broken }).runAll());
+    for (const b of ['alice/legacy', 'hal/emptytmp']) expect(await exists(co(b)), b).toBe(true);
+  }, 240_000);
+
+  it('removes nothing when the repository cannot be fetched', async () => {
+    const { upstream, workspacesRoot, co } = await deploymentWithCheckouts();
+    const startupFs = new StartupFs(realDisk());
+    const inUse = { inUse: async () => false, forget: () => undefined };
+    // The remote is gone: whatever else the start does, no checkout is removed.
+    await fs.rename(upstream, `${upstream}.gone`);
+    await withFlag(() => makeRunner(upstream, workspacesRoot, [openAll], { startupFs, draftCheckouts: inUse }).runAll().catch(() => undefined));
+    for (const b of ['alice/legacy', 'hal/emptytmp']) expect(await exists(co(b)), b).toBe(true);
+  }, 240_000);
+
+  it('removes nothing without the setting, and nothing without a way to tell whether a checkout is in use', async () => {
     const { upstream, workspacesRoot, co } = await deploymentWithCheckouts();
     const startupFs = new StartupFs(realDisk());
     const inUse = { inUse: async () => false, forget: () => undefined };
