@@ -1989,11 +1989,21 @@ export class WorkspaceService implements IWorkspaceService {
    * files packed; a withheld file costs nothing and reveals nothing.
    */
   async createFolderZip(workspaceId: string, wsPath: string, include: ZipEntryFilter): Promise<Buffer> {
-    const { workspaceDir, relativePath, absolutePath: absoluteRoot } = await this.resolveInsideRepo(workspaceId, wsPath);
+    // A branch with no checkout is zipped from the repository (`readLocated`).
+    const { workspaceDir, relativePath, absolutePath: absoluteRoot, view } = await this.readLocated(workspaceId, wsPath);
     assertNoGitInternalsSegment(relativePath);
     await assertNotGitInternals(workspaceDir, relativePath, absoluteRoot);
-    const stat = await fs.stat(absoluteRoot);
-    if (!stat.isDirectory()) {
+    if (view && (await view.linkAlong(absoluteRoot))) throw new PathTraversalError();
+    let isDirectory: boolean;
+    if (view) {
+      const found = await view.statOrNull(absoluteRoot);
+      // As the disk's stat fails for nothing there.
+      if (found === null) throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${relativePath}'`), { code: 'ENOENT' });
+      isDirectory = found.isDirectory();
+    } else {
+      isDirectory = (await fs.stat(absoluteRoot)).isDirectory();
+    }
+    if (!isDirectory) {
       throw new Error('Not a directory');
     }
 
@@ -2005,7 +2015,7 @@ export class WorkspaceService implements IWorkspaceService {
     // filter would then withhold the whole folder in silence.
     const folderInRepo = (relativePath === this.kbDirName ? '' : relativePath.slice(this.kbDirName.length + 1)).replace(/\/+$/, '');
     const found: { dir: string; name: string; repoRelative: string }[] = [];
-    await this.disk.walk(absoluteRoot, explorerWalk(), [
+    await (view ?? this.disk).walk(absoluteRoot, explorerWalk(), [
       {
         async onFile(dir, name) {
           found.push({ dir, name, repoRelative: [folderInRepo, dir, name].filter(Boolean).join('/') });
@@ -2025,11 +2035,11 @@ export class WorkspaceService implements IWorkspaceService {
       // buffer before the throw — defeating the cap as a peak-heap
       // bound. `stat.size` is an upper bound that we re-verify after
       // the read in case the file grew between stat and readFile.
-      const stat = await fs.stat(childAbs);
-      if (totalBytes + stat.size > ZIP_DOWNLOAD_MAX_BYTES) {
+      const size = view ? ((await view.sizeOf(childAbs)) ?? 0) : (await fs.stat(childAbs)).size;
+      if (totalBytes + size > ZIP_DOWNLOAD_MAX_BYTES) {
         throw new FolderTooLargeError(ZIP_DOWNLOAD_MAX_BYTES);
       }
-      const data = await fs.readFile(childAbs);
+      const data = view ? await view.readBytes(childAbs) : await fs.readFile(childAbs);
       if (totalBytes + data.byteLength > ZIP_DOWNLOAD_MAX_BYTES) {
         throw new FolderTooLargeError(ZIP_DOWNLOAD_MAX_BYTES);
       }
@@ -2064,29 +2074,40 @@ export class WorkspaceService implements IWorkspaceService {
     workspaceId: string,
     wsPath: string,
   ): Promise<{ kind: 'missing' } | { kind: 'file' | 'folder'; files: { path: string; bytes: number }[] }> {
-    const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
-    assertNoGitInternalsSegment(relativePath);
-    await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
-    await this.assertNotThroughLink(absolutePath, workspaceDir);
-    let stat;
-    try {
-      stat = await fs.lstat(absolutePath);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') {
-        return { kind: 'missing' };
+    // A branch with no checkout is answered from the repository (`readLocated`), through the same guards (`guardRead`).
+    const at = await this.readLocated(workspaceId, wsPath);
+    const { workspaceDir, relativePath, absolutePath, view } = at;
+    await this.guardRead(at);
+    let stat: { isFile(): boolean; isDirectory(): boolean };
+    if (view) {
+      const found = await view.lstatOrNull(absolutePath);
+      if (found === null) return { kind: 'missing' };
+      stat = found;
+    } else {
+      try {
+        stat = await fs.lstat(absolutePath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') {
+          return { kind: 'missing' };
+        }
+        throw err;
       }
-      throw err;
     }
+    const sizeAt = async (abs: string): Promise<number> => (view ? ((await view.sizeOf(abs)) ?? 0) : (await fs.lstat(abs)).size);
     const inRepo = (relativePath === this.kbDirName ? '' : relativePath.slice(this.kbDirName.length + 1)).replace(/\/+$/, '');
-    if (stat.isFile()) return { kind: 'file', files: [{ path: inRepo, bytes: stat.size }] };
+    if (stat.isFile()) return { kind: 'file', files: [{ path: inRepo, bytes: await sizeAt(absolutePath) }] };
     if (!stat.isDirectory()) return { kind: 'missing' };
     const files: { path: string; bytes: number }[] = [];
-    const rules = await ignoreRulesAbove(path.join(workspaceDir, this.kbDirName), inRepo);
+    const rules = await ignoreRulesAbove(
+      path.join(workspaceDir, this.kbDirName),
+      inRepo,
+      view ? (file) => view.readTextFile(file) : undefined,
+    );
     if (!rules) return { kind: 'folder', files };
-    await this.disk.walk(absolutePath, { ...explorerWalk(), ignore: rules }, [
+    await (view ?? this.disk).walk(absolutePath, { ...explorerWalk(), ignore: rules }, [
       {
         async onFile(dir, name) {
-          const size = (await fs.lstat(path.join(absolutePath, dir, name))).size;
+          const size = await sizeAt(path.join(absolutePath, dir, name));
           files.push({ path: [inRepo, dir, name].filter(Boolean).join('/'), bytes: size });
         },
       },

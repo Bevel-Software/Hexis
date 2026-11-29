@@ -4636,7 +4636,7 @@ export function registerWorkspaceTools(
     store.assertCanIssue(ctx.user);
     // Resolves (clones, if need be) the branch's workspace, as a read does —
     // so an unknown branch is the call's refusal, not every path's.
-    await ctx.getFilesystem(branch);
+    await readFilesystem(ctx, branch);
     const workspaceId = workspaceIdForBranch(branch);
     const refusedSpelling: { path: string; reason: string }[] = [];
     const requested: string[] = [];
