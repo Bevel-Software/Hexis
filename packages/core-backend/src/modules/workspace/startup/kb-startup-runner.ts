@@ -770,7 +770,11 @@ export class KbStartupRunner {
       if (protectedSet.has(branch)) continue;
       const checkout = path.join(this.opts.workspacesRoot, entry.name, this.opts.kbDirName);
       if ((await workingCopyShape(checkout)) !== 'worktree') continue;
-      const why = await this.whyCheckoutStays(branch, entry.name, checkout, heads, draftCheckouts);
+      // A check that cannot be made keeps the checkout: removal is only for
+      // what is proven to hold nothing the repository does not.
+      const why = await this.whyCheckoutStays(branch, entry.name, checkout, heads, draftCheckouts).catch(
+        (err: unknown) => `could not be checked: ${this.redact(err instanceof Error ? err.message : String(err))}`,
+      );
       if (why) {
         kept.push(`${branch} (${why})`);
         continue;
@@ -781,7 +785,11 @@ export class KbStartupRunner {
         removed++;
         // The workspace's folder too, when the checkout was all it held: one
         // that still holds staged files (its `tmp/`) keeps them, and itself.
-        await fs.rmdir(path.join(this.opts.workspacesRoot, entry.name)).catch(() => undefined);
+        // The tmp sweeper leaves `tmp/` (and its owners' folders) in place
+        // when it empties them, so empty folders under it go first.
+        const workspaceDir = path.join(this.opts.workspacesRoot, entry.name);
+        await removeEmptyFolders(path.join(workspaceDir, 'tmp'));
+        await fs.rmdir(workspaceDir).catch(() => undefined);
       } catch (err) {
         kept.push(`${branch} (could not be removed: ${this.redact(err instanceof Error ? err.message : String(err))})`);
       }
@@ -1694,6 +1702,18 @@ export class KbStartupRunner {
  * they always have. It starts with a dot, which no branch's workspace id can.
  */
 const STORE_ROOT_NAME = '.kb-startup-store';
+
+/**
+ * Remove `dir` and every folder under it that holds nothing but empty folders,
+ * deepest first. A file anywhere keeps it and every folder above that file;
+ * nothing is there, or it cannot be listed: nothing is removed.
+ */
+async function removeEmptyFolders(dir: string): Promise<void> {
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => null);
+  if (entries === null) return;
+  for (const e of entries) if (e.isDirectory()) await removeEmptyFolders(path.join(dir, e.name));
+  await fs.rmdir(dir).catch(() => undefined);
+}
 
 type BufferedOp =
   | { kind: 'write'; path: string; content: string | Uint8Array }

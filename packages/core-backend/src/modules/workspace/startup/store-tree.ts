@@ -139,6 +139,9 @@ export class GitStoreObjects implements StoreObjects {
 
 /** `ls-tree -z` output: `<mode> <type> <id>\t<path>`, each record ended by a NUL. */
 function parseLsTree(out: string): Array<[string, TreeEntry]> {
+  // Every record ends with a NUL: a listing that does not was cut short, and
+  // is never read as the whole folder.
+  if (out !== '' && !out.endsWith('\0')) throw new Error('git ls-tree output ended without its last NUL: the listing is incomplete');
   const entries: Array<[string, TreeEntry]> = [];
   for (const record of out.split('\0')) {
     if (record === '') continue;
@@ -487,7 +490,10 @@ export class StoreTree implements IFsProbe, ITreeWalker {
     if (!rel || path.isAbsolute(rel) || path.posix.isAbsolute(rel)) {
       throw new Error(`op path "${rel}" must be a non-empty repo-relative path`);
     }
-    const at = path.posix.normalize(rel.replace(/\\/g, '/')).replace(/\/+$/, '');
+    // A backslash is a character of a name to git and a separator to Windows:
+    // never one or the other here, so the op is refused, not rewritten.
+    if (rel.includes('\\')) throw new Error(`op path "${rel}" may not contain a backslash`);
+    const at = path.posix.normalize(rel).replace(/\/+$/, '');
     if (at === '.' || at === '') throw new Error(`op path "${rel}" must be a non-empty repo-relative path`);
     if (at === '..' || at.startsWith('../')) throw new Error(`op path "${rel}" escapes the repository`);
     if (at === '.git' || at.startsWith('.git/')) throw new Error(`op path "${rel}" targets .git`);
