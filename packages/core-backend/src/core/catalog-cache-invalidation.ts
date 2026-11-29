@@ -81,7 +81,8 @@ export function registerCatalogCacheInvalidation(deps: {
     ) {
       invalidateAll();
     }
-  });
+    // Every server-worker keeps its own catalogs, so each drops its own.
+  }, 'every-worker');
 
   // Subscriber B — the DEFAULT branch's tree changed under the catalogs.
   //
@@ -107,7 +108,7 @@ export function registerCatalogCacheInvalidation(deps: {
     // already narrowed the union to the two that carry one.
     if (event.branch !== kb.defaultBranch) return;
     invalidateAll();
-  });
+  }, 'every-worker');
 
   return () => {
     offFiles();

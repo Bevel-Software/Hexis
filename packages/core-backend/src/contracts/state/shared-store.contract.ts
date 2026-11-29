@@ -38,6 +38,10 @@ export interface ISharedStore<V> {
    * answers the new one, or undefined to remove it. It may be called again
    * when the write lost a race, so it must not have effects of its own.
    * Answers what was written.
+   *
+   * A record that was there keeps the lifetime it had unless `opts.ttlMs`
+   * gives it a new one; a record this call creates lives for `opts.ttlMs`,
+   * or until deleted.
    */
   update(key: string, change: (current: V | undefined) => V | undefined, opts?: StoreWriteOptions): Promise<V | undefined>;
   /** Every live record. For a sweep or a listing, not a request path. */

@@ -29,6 +29,7 @@ import jwt from 'jsonwebtoken';
 import { buildDownload, DOWNLOAD_PERMISSION_REQUIRED, NOT_FOUND } from '../agent-download.builder.js';
 import { sharedFileRules } from '../../agent-instructions/index.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { MemoryKeyedLock, MemorySharedState } from '../../../state-memory/index.js';
 
 /**
  * `request_file_download` end to end, over the REAL access resolver on a
@@ -108,11 +109,6 @@ let stores: AgentDownloadStore[] = [];
 afterEach(async () => {
   for (const s of servers) await new Promise<void>((r) => s.close(() => r()));
   servers = [];
-  // Before their roots go: a store left sweeping would keep sweeping a deleted root.
-  for (const store of stores) {
-    store.stopSweeping();
-    await store.drainSweep();
-  }
   stores = [];
   for (const d of dirs) await rm(d, { recursive: true, force: true });
   dirs = [];
@@ -142,6 +138,8 @@ async function start(options: StartOptions = {}): Promise<Started> {
   );
   const accessControl = new AccessControlService(workspaceService, KB, realDisk());
   const store = new AgentDownloadStore({
+    shared: new MemorySharedState(),
+    locks: new MemoryKeyedLock(),
     root: downloadsRoot,
     publicBaseUrl: PUBLIC_BASE,
     tokenPrefix: 'bevel-down_',
@@ -333,7 +331,7 @@ describe('request_file_download: every file judged on its own', () => {
     });
     expect(await readdir(h.downloadsRoot)).toEqual([]);
     // Nothing issued, so nothing is held open against the cap.
-    expect(h.store.openRequestsOf(ANA.id)).toBe(0);
+    expect(await h.store.openRequestsOf(ANA.id)).toBe(0);
   });
 
   it('serves the other paths when one does not exist, and takes paths without the prefix', async () => {
@@ -522,21 +520,30 @@ describe('a download link answers once', () => {
     expect(await res.json()).toEqual({ error: DOWNLOAD_TOKEN_REFUSAL });
     await h.store.sweepNow();
     expect(await readdir(h.downloadsRoot)).toEqual([]);
-    h.store.stopSweeping();
   });
 
-  it('a request issued after the store was stopped does not start the sweeper again', async () => {
+  it('a sweep told to stop deletes nothing, and the store starts no sweep of its own', async () => {
     const h = await start({ ttlMs: 50 });
     await request(h.base, [`${KB}/Shared`]);
     await new Promise((r) => setTimeout(r, 80));
-    // Stopped for good, as shutdown stops it. A request that still lands
-    // afterwards used to re-arm the sweeper, whose first sweep runs at once
-    // and would have deleted the expired request's bytes here.
-    h.store.stopSweeping();
-    await h.store.drainSweep();
+    // The request has expired. Nothing sweeps unless the server-worker runs
+    // the store's job: issuing another request does not.
     await request(h.base, [`${KB}/Shared`]);
-    await h.store.drainSweep();
     expect((await readdir(h.downloadsRoot)).length).toBe(2);
+    // A sweep whose worker is stopping removes nothing more.
+    const stop = new AbortController();
+    stop.abort();
+    await h.store.sweepNow(stop.signal);
+    expect((await readdir(h.downloadsRoot)).length).toBe(2);
+    await h.store.sweepNow();
+    expect((await readdir(h.downloadsRoot)).length).toBe(1);
+  });
+
+  it('declares its sweep as a job that runs once across the deployment', async () => {
+    const h = await start();
+    expect(h.store.jobs().map(({ name, runs, everyMs }) => ({ name, runs, everyMs }))).toEqual([
+      { name: 'agent-download-sweep', runs: 'once', everyMs: 60_000 },
+    ]);
   });
 
   it('deletes the bytes of a request once every link of it has been fetched', async () => {
@@ -552,8 +559,7 @@ describe('a download link answers once', () => {
       await new Promise((r) => setTimeout(r, 10));
     }
     expect(await readdir(h.downloadsRoot)).toEqual([]);
-    expect(h.store.openRequestsOf(ANA.id)).toBe(0);
-    h.store.stopSweeping();
+    expect(await h.store.openRequestsOf(ANA.id)).toBe(0);
   });
 });
 
@@ -569,7 +575,6 @@ describe('a folder is gated as a folder', () => {
     const file = await request(h.base, [`${KB}/Gated/Open.md`]);
     expect(file.status).toBe(200);
     expect(file.body.files.map((f) => f.path)).toEqual([`${KB}/Gated/Open.md`]);
-    h.store.stopSweeping();
   });
 });
 
@@ -655,13 +660,18 @@ describe('limits', () => {
 
     expect(answers.map((a) => a.status).sort()).toEqual([200, 200, 429, 429]);
     expect(await readdir(h.downloadsRoot)).toHaveLength(2);
-    expect(h.store.openRequestsOf(ANA.id)).toBe(2);
+    expect(await h.store.openRequestsOf(ANA.id)).toBe(2);
   });
 
   it('refuses a nested slot for the same user instead of waiting on its own turn, and issues once per slot', async () => {
     const root = await mkdtemp(join(tmpdir(), 'agent-dl-slot-'));
     dirs.push(root);
-    const store = new AgentDownloadStore({ root, publicBaseUrl: PUBLIC_BASE });
+    const store = new AgentDownloadStore({
+      shared: new MemorySharedState(),
+      locks: new MemoryKeyedLock(),
+      root,
+      publicBaseUrl: PUBLIC_BASE,
+    });
     stores.push(store);
     const artifact = { data: Buffer.from('x'), contentType: 'text/plain', filename: 'x.txt' };
 
@@ -669,10 +679,20 @@ describe('limits', () => {
     await expect(
       store.withRequestSlot(ANA, () => store.withRequestSlot(ANA, async () => 'never')),
     ).rejects.toThrow('already held for the same user');
-    // Another user's slot inside is fine: different users never wait on each other.
+    // Another user's slot inside is refused too: two calls each holding one
+    // user's turn and asking for the other's would wait on each other for ever.
     await expect(
-      store.withRequestSlot(ANA, () => store.withRequestSlot({ id: 'user-bo' }, async () => 'ok')),
-    ).resolves.toBe('ok');
+      store.withRequestSlot(ANA, () => store.withRequestSlot({ id: 'user-bo' }, async () => 'never')),
+    ).rejects.toThrow('take one slot per call');
+    // Side by side, different users never wait on each other.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const slow = store.withRequestSlot(ANA, () => held);
+    await expect(store.withRequestSlot({ id: 'user-bo' }, async () => 'ok')).resolves.toBe('ok');
+    release();
+    await slow;
+    // Neither refused call, nor the two that issued nothing, left a slot taken.
+    expect(await store.openRequestsOf(ANA.id)).toBe(0);
 
     await expect(
       store.withRequestSlot(ANA, async (issue) => {
@@ -680,13 +700,13 @@ describe('limits', () => {
         return issue([artifact]);
       }),
     ).rejects.toThrow('issues once');
-    expect(store.openRequestsOf(ANA.id)).toBe(1);
+    expect(await store.openRequestsOf(ANA.id)).toBe(1);
   });
 
   it('gives the slot back when a call issues nothing', async () => {
     const h = await start({ maxOpenPerUser: 1 });
     expect((await request(h.base, [`${KB}/Gone.md`])).body.files).toEqual([]);
-    expect(h.store.openRequestsOf(ANA.id)).toBe(0);
+    expect(await h.store.openRequestsOf(ANA.id)).toBe(0);
     expect((await request(h.base, [`${KB}/Shared/Open.md`])).status).toBe(200);
   });
 
@@ -709,11 +729,55 @@ describe('limits', () => {
     // Wait for the request to drop (the response's close runs `finish`),
     // not a fixed number of milliseconds.
     const deadline = Date.now() + 5000;
-    while (h.store.openRequestsOf(ANA.id) > 9 && Date.now() < deadline) {
+    while ((await h.store.openRequestsOf(ANA.id)) > 9 && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 10));
     }
     expect((await request(h.base, [`${KB}/Shared/Open.md`])).status).toBe(200);
-    h.store.stopSweeping();
+  });
+
+  it('a link issued through one server-worker is fetched through another, once', async () => {
+    // Two workers' stores: their own objects, over the records, the lock and the folder they share.
+    const root = await mkdtemp(join(tmpdir(), 'agent-dl-two-'));
+    dirs.push(root);
+    const shared = new MemorySharedState();
+    const locks = new MemoryKeyedLock();
+    const make = (): AgentDownloadStore => new AgentDownloadStore({ shared, locks, root, publicBaseUrl: PUBLIC_BASE });
+    const a = make();
+    const b = make();
+    const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'x.txt' };
+
+    const issued = await a.withRequestSlot(ANA, (issue) => issue([artifact, artifact]));
+    const tokens = issued.downloadUrls.map((url) => decodeURIComponent(url.split('/').at(-1)!));
+    expect(await b.openRequestsOf(ANA.id)).toBe(1);
+
+    // Two fetches of one link arriving on two workers at once: one is served.
+    const outcomes = await Promise.allSettled([a.claim(tokens[0]!), b.claim(tokens[0]!)]);
+    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+    // The other link is fetched through the worker that did not issue it.
+    const claimed = await b.claim(tokens[1]!);
+    expect(claimed).toMatchObject({ filename: 'x.txt', bytes: 5 });
+    // Finished on either worker, the request and its bytes are gone for both.
+    await a.finish(tokens[1]!);
+    await b.finish(tokens[0]!);
+    expect(await readdir(root)).toEqual([]);
+    expect(await a.openRequestsOf(ANA.id)).toBe(0);
+  });
+
+  it('counts a user\'s open requests across server-workers, calls still building included', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agent-dl-cap-'));
+    dirs.push(root);
+    const shared = new MemorySharedState();
+    const locks = new MemoryKeyedLock();
+    const make = (): AgentDownloadStore =>
+      new AgentDownloadStore({ shared, locks, root, publicBaseUrl: PUBLIC_BASE, maxOpenPerUser: 2 });
+    const a = make();
+    const b = make();
+    const artifact = { data: Buffer.from('x'), contentType: 'text/plain', filename: 'x.txt' };
+    const outcomes = await Promise.allSettled(
+      [a, b, a, b].map((store) => store.withRequestSlot(ANA, (issue) => issue([artifact]))),
+    );
+    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(2);
+    expect(await readdir(root)).toHaveLength(2);
   });
 });
 
@@ -805,7 +869,12 @@ describe('what agents are told', () => {
       undefined,
       undefined,
       undefined,
-      new AgentDownloadStore({ root: tmpdir(), publicBaseUrl: PUBLIC_BASE }),
+      new AgentDownloadStore({
+        shared: new MemorySharedState(),
+        locks: new MemoryKeyedLock(),
+        root: tmpdir(),
+        publicBaseUrl: PUBLIC_BASE,
+      }),
     );
     const def = (await registry.listExternal()).find((t) => t.name === 'request_file_download');
     expect(def).toBeDefined();

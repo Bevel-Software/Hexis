@@ -8,22 +8,22 @@ import {
   type LockOptions,
   type LockRefused,
 } from '../contracts/state/index.js';
-import { logger } from '../shared/logging.js';
+import { logger } from './logging.js';
 
 const log = logger('lock');
 
 /** Ten minutes: a net under a wedged holder, not a throttle. A busy checkout's queue is far shorter. */
 export const DEFAULT_LOCK_WAIT_MS = 10 * 60_000;
 
-export interface MemoryKeyedLockOptions {
+export interface InProcessKeyedLockOptions {
   /**
-   * What an out-of-order request does. `throw` (the default) refuses it with
-   * a {@link LockOrderError}; `log` reports it once per pair of kinds and
-   * lets the call through, for a deployment that would rather keep serving
-   * while the report is acted on.
+   * What an out-of-order request does. `throw` refuses it with a
+   * {@link LockOrderError}; `log` reports it once per pair of kinds and lets
+   * the call through, for a deployment that would rather keep serving while
+   * the report is acted on. Default: `throw` under test, `log` otherwise.
    */
   onOrderViolation?: 'throw' | 'log';
-  /** Test seam. */
+  /** Test seams. */
   setTimeout?: (fn: () => void, ms: number) => { unref?: () => void };
   clearTimeout?: (timer: unknown) => void;
 }
@@ -45,27 +45,51 @@ interface HeldFrame {
 }
 
 /**
- * The keyed lock inside one process. On its own it is the whole lock for a
- * deployment of one worker; an implementation that spans workers runs its
- * own exclusion INSIDE this one's, so a worker never competes with itself
- * for the lock it shares with the others.
- *
- * Exclusive holders of a key run one after another in call order; several
- * keys are reserved in one synchronous step, so no caller is ever left
- * holding one key while waiting for another (see `WorkspaceMutex`, which
- * this replaces, for the reasoning).
+ * What the current async context holds, across EVERY instance in the
+ * process: the lock order is one order, whichever object a lock was taken
+ * through.
  */
-export class MemoryKeyedLock implements IKeyedLock {
-  private readonly keys = new Map<string, KeyState>();
-  private readonly held = new AsyncLocalStorage<readonly HeldFrame[]>();
-  private readonly reported = new Set<string>();
+const held = new AsyncLocalStorage<readonly HeldFrame[]>();
+const reported = new Set<string>();
+let instancesMade = 0;
 
-  constructor(private readonly opts: MemoryKeyedLockOptions = {}) {}
+/**
+ * The keyed lock inside one process: no I/O, only the queue.
+ *
+ * A deployment of one server-worker uses it as the whole lock. One of
+ * several workers uses it as the first half: the lock that spans workers
+ * runs its own exclusion INSIDE this one's, so a worker never competes with
+ * itself for what it shares with the others.
+ *
+ * Exclusive holders of a key run one after another in call order. Several
+ * keys are reserved in ONE synchronous step, so no caller is ever left
+ * holding one key while waiting for another: nesting `run(a, () => run(b))`
+ * does not do that (between taking `a` and taking `b` another operation can
+ * take and release `b`), which is why all keys of one kind go in one call.
+ * A predecessor that fails does not let the next caller in early: each is
+ * waited for until it settles, however it ends.
+ */
+export class InProcessKeyedLock implements IKeyedLock {
+  private readonly keys = new Map<string, KeyState>();
+
+  constructor(private readonly opts: InProcessKeyedLockOptions = {}) {
+    instancesMade++;
+  }
+
+  /**
+   * How many of these the process has made. A server-worker's wiring makes
+   * the ones it means to and hands them to the services; a count that grows
+   * past that is a service that made a private lock, invisible to the other
+   * workers. The wiring's own test reads this.
+   */
+  static get instancesMade(): number {
+    return instancesMade;
+  }
 
   async run<T>(kind: LockKind, keys: readonly string[], fn: () => Promise<T>, opts: LockOptions = {}): Promise<T> {
     const frame = this.enter(kind);
     const names = [...new Set(keys)].sort().map((key) => `${kind.name}:${key}`);
-    if (names.length === 0) return this.held.run([...this.activeFrames(), frame], fn).finally(() => (frame.released = true));
+    if (names.length === 0) return held.run([...activeFrames(), frame], fn).finally(() => (frame.released = true));
 
     const states = names.map((name) => this.stateOf(name));
     // Reserved in ONE synchronous step: the tails are read and rewritten with
@@ -80,7 +104,7 @@ export class MemoryKeyedLock implements IKeyedLock {
       .then(() => {
         if (abandoned) return undefined as T;
         started = true;
-        return this.held.run([...this.activeFrames(), frame], fn);
+        return held.run([...activeFrames(), frame], fn);
       });
     const settled = turn.then(
       () => undefined,
@@ -89,7 +113,7 @@ export class MemoryKeyedLock implements IKeyedLock {
     for (const state of states) state.tail = settled;
     void settled.then(() => {
       frame.released = true;
-      names.forEach((name, i) => this.leave(name, states[i]!, settled));
+      names.forEach((name, i) => this.leave(name, states[i]!, true));
     });
 
     const waitMs = opts.waitMs ?? kind.waitMs ?? DEFAULT_LOCK_WAIT_MS;
@@ -113,14 +137,17 @@ export class MemoryKeyedLock implements IKeyedLock {
   }
 
   async tryShared<T>(kind: LockKind, key: string, fn: () => Promise<T>): Promise<T | LockRefused> {
-    const frame = this.enter(kind);
+    // No order check on the way in: a shared request never waits, so it
+    // cannot be one side of a deadlock, whatever its caller holds. What `fn`
+    // asks for while holding it is checked like anything else.
+    const frame: HeldFrame = { kind: kind.name, rank: kind.rank, released: false };
     const name = `${kind.name}:${key}`;
     const state = this.stateOf(name);
     if (state.exclusive > 0) {
-      this.leave(name, state, null);
+      this.leave(name, state, false);
       return LOCK_REFUSED;
     }
-    const running = this.held.run([...this.activeFrames(), frame], fn);
+    const running = held.run([...activeFrames(), frame], fn);
     const settled = running.then(
       () => undefined,
       () => undefined,
@@ -131,7 +158,7 @@ export class MemoryKeyedLock implements IKeyedLock {
     } finally {
       frame.released = true;
       state.shared.delete(settled);
-      this.leave(name, state, null);
+      this.leave(name, state, false);
     }
   }
 
@@ -149,24 +176,21 @@ export class MemoryKeyedLock implements IKeyedLock {
     return state;
   }
 
-  /** An exclusive call finished (`settled` is its tail) or a shared one did (`null`): forget the key once nothing uses it. */
-  private leave(name: string, state: KeyState, settled: Promise<unknown> | null): void {
-    if (settled) state.exclusive--;
+  /** A call on the key finished: forget the key once nothing uses it. */
+  private leave(name: string, state: KeyState, wasExclusive: boolean): void {
+    if (wasExclusive) state.exclusive--;
     if (state.exclusive === 0 && state.shared.size === 0 && this.keys.get(name) === state) this.keys.delete(name);
-  }
-
-  private activeFrames(): HeldFrame[] {
-    return (this.held.getStore() ?? []).filter((frame) => !frame.released);
   }
 
   /** The order check: a caller holding a lock may only ask for a kind of a higher rank. */
   private enter(kind: LockKind): HeldFrame {
-    const blocking = this.activeFrames().find((frame) => frame.rank >= kind.rank);
+    const blocking = activeFrames().find((frame) => frame.rank >= kind.rank);
     if (blocking) {
-      if ((this.opts.onOrderViolation ?? 'throw') === 'throw') throw new LockOrderError(blocking.kind, kind.name);
+      const mode = this.opts.onOrderViolation ?? (process.env.NODE_ENV === 'test' || process.env.VITEST ? 'throw' : 'log');
+      if (mode === 'throw') throw new LockOrderError(blocking.kind, kind.name);
       const pair = `${blocking.kind}>${kind.name}`;
-      if (!this.reported.has(pair)) {
-        this.reported.add(pair);
+      if (!reported.has(pair)) {
+        reported.add(pair);
         log.error('lock order violated; this can deadlock and must be fixed:', {
           err: new LockOrderError(blocking.kind, kind.name),
         });
@@ -174,4 +198,8 @@ export class MemoryKeyedLock implements IKeyedLock {
     }
     return { kind: kind.name, rank: kind.rank, released: false };
   }
+}
+
+function activeFrames(): HeldFrame[] {
+  return (held.getStore() ?? []).filter((frame) => !frame.released);
 }

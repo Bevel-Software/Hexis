@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startCore, type BootableCore } from '../lifecycle.js';
+import { MemoryKeyedLock, MemorySharedState } from '../../state-memory/index.js';
 import { ClassifiedFailure, gitFailure } from '../../shared/git-failure.js';
 import {
   KbRemoteUnreachableError,
@@ -37,7 +38,7 @@ afterEach(async () => {
 
 /** A core whose startup phase fails in a way the test picks. */
 function bootable(runAll: () => Promise<void>) {
-  const retries = { started: 0, tmpSweeps: 0 };
+  const retries = { started: 0, jobsStarted: 0 };
   const core: BootableCore = {
     config: { workspacesRoot },
     kbDirName: 'knowledge-base',
@@ -48,14 +49,13 @@ function bootable(runAll: () => Promise<void>) {
         return { stop() {} };
       },
     } as BootableCore['kbStartupRunner'],
-    versionControlService: {
-      closeChangeRequestsWithDeletedBranches: async () => 0,
-      tidyAfterSweep: async () => ({ closedEmpty: 0, removedLeftovers: 0 }),
-    } as BootableCore['versionControlService'],
     pluginJoinRequestJobs: { startSweeping() {} } as BootableCore['pluginJoinRequestJobs'],
-    tmpSweeper: {
-      startSweeping() {
-        retries.tmpSweeps += 1;
+    // The declared jobs: the sweeps and the start-up tidy among them.
+    state: {
+      jobs: {
+        start() {
+          retries.jobsStarted += 1;
+        },
       },
     },
     startupRetry: null,
@@ -84,8 +84,8 @@ describe('startCore over a repository the host will not serve', () => {
     // that is granted access to it, needs no settings change on this side.
     expect(retries.started).toBe(1);
     expect(core.startupRetry).not.toBeNull();
-    // The tmp sweep reads the workspaces root alone, so a gated boot still runs it.
-    expect(retries.tmpSweeps).toBe(1);
+    // The jobs (the tmp sweep reads the workspaces root alone) still start on a gated boot.
+    expect(retries.jobsStarted).toBe(1);
   });
 
   it('comes up gated when the host rejected the credentials', async () => {
@@ -114,6 +114,77 @@ describe('startCore over a repository the host will not serve', () => {
     // Booting over this would scaffold something wrong into every branch.
     await expect(startCore(core)).rejects.toThrow(/template-files/);
     expect(retries.started).toBe(0);
+    // And nothing was started on its way out.
+    expect(retries.jobsStarted).toBe(0);
+  });
+});
+
+describe('startCore with several server-workers', () => {
+  /** Two workers of ONE start of a deployment: their own graphs, over the lock and the store they share. */
+  function twoWorkers(runAll: (worker: string) => Promise<void>, bootId: string | null = 'boot-1') {
+    const locks = new MemoryKeyedLock();
+    const shared = new MemorySharedState();
+    const worker = (name: string): BootableCore => {
+      const { core } = bootable(() => runAll(name));
+      return {
+        ...core,
+        config: { workspacesRoot, ...(bootId === null ? {} : { bootId }) },
+        state: { jobs: { start() {} }, locks, shared },
+      };
+    };
+    return { a: worker('a'), b: worker('b'), restarted: () => worker('a-again') };
+  }
+
+  it('runs the startup phase once for the start: the first worker runs it, the others wait and skip it', async () => {
+    const ran: string[] = [];
+    let inside = 0;
+    let most = 0;
+    const { a, b, restarted } = twoWorkers(async (worker) => {
+      inside += 1;
+      most = Math.max(most, inside);
+      await new Promise((r) => setTimeout(r, 30));
+      ran.push(worker);
+      inside -= 1;
+    });
+    await Promise.all([startCore(a), startCore(b)]);
+    expect(ran).toHaveLength(1);
+    expect(most).toBe(1);
+    // A worker the supervisor starts again later belongs to the same start: nothing to do.
+    await startCore(restarted());
+    expect(ran).toHaveLength(1);
+  });
+
+  it('a new start of the deployment runs it again', async () => {
+    const ran: string[] = [];
+    const locks = new MemoryKeyedLock();
+    const shared = new MemorySharedState();
+    for (const bootId of ['boot-1', 'boot-2']) {
+      const { core } = bootable(async () => void ran.push(bootId));
+      await startCore({ ...core, config: { workspacesRoot, bootId }, state: { jobs: { start() {} }, locks, shared } });
+    }
+    expect(ran).toEqual(['boot-1', 'boot-2']);
+  });
+
+  it('a phase that failed leaves no record: the next worker runs it and is gated the same way', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ran: string[] = [];
+    const { a, b } = twoWorkers(async (worker) => {
+      ran.push(worker);
+      throw new ClassifiedFailure('git fetch failed: repository not found', gitFailure('not-found'));
+    });
+    await startCore(a);
+    await startCore(b);
+    expect(ran).toEqual(['a', 'b']);
+    expect(a.startupRetry).not.toBeNull();
+    expect(b.startupRetry).not.toBeNull();
+  });
+
+  it('without a boot id (a deployment of one worker) the phase runs at every start, as it always did', async () => {
+    const ran: string[] = [];
+    const { a, b } = twoWorkers(async (worker) => void ran.push(worker), null);
+    await startCore(a);
+    await startCore(b);
+    expect(ran).toEqual(['a', 'b']);
   });
 });
 

@@ -4230,7 +4230,7 @@ export function registerWorkspaceTools(
     // an archive that will not open) leaves the token alive so the caller can
     // retry somewhere else rather than send the bytes again. The claim is what
     // keeps it single-use meanwhile — a second apply finds the token in use.
-    const upload = uploads.claim(token, ctx.user.id);
+    const upload = await uploads.claim(token, ctx.user.id);
     let spent = false;
     try {
       const fs = await ctx.getFilesystem(branch);
@@ -4390,7 +4390,9 @@ export function registerWorkspaceTools(
         ...(listed.length < outcomes.length ? { truncated: true } : {}),
       };
     } finally {
-      if (!spent) uploads.release(token);
+      // A release that cannot be stored must not replace the apply's own
+      // answer or refusal: the claim then lapses with its grace.
+      if (!spent) await uploads.release(token).catch(() => undefined);
     }
   };
 
@@ -4624,7 +4626,7 @@ export function registerWorkspaceTools(
       throw new ToolError('Name at least one path to download in `paths`: an array of file and folder paths.', 400);
     }
     // At the cap, say so before a branch is resolved; the slot below counts again.
-    store.assertCanIssue(ctx.user);
+    await store.assertCanIssue(ctx.user);
     // Resolves (clones, if need be) the branch's workspace, as a read does —
     // so an unknown branch is the call's refusal, not every path's.
     await ctx.getFilesystem(branch);

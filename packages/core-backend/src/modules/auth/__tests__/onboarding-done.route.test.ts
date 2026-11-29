@@ -4,6 +4,7 @@ import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAuthRoutes } from '../auth.routes.js';
 import type { AuthService } from '../auth.service.js';
+import { MemorySharedState } from '../../../state-memory/index.js';
 
 /**
  * POST /auth/onboarding-done — the one write behind the welcome page's Done
@@ -49,7 +50,7 @@ function listen(service: Pick<AuthService, 'markOnboardingDone'>, authed = true)
     req.userId = USER_ID;
     next();
   };
-  app.use('/api', createAuthRoutes(service as AuthService, middleware));
+  app.use('/api', createAuthRoutes(service as AuthService, middleware, [], true, { shared: new MemorySharedState() }));
   server = app.listen(0);
   const { port } = server.address() as AddressInfo;
   return `http://127.0.0.1:${port}`;

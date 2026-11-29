@@ -101,7 +101,7 @@ export function createAgentDownloadRoutes(deps: AgentDownloadRouteDeps): express
     let claimed;
     try {
       const fetchers = identify ? await identify(req).catch(() => []) : [];
-      claimed = downloads.claim(token, fetchers);
+      claimed = await downloads.claim(token, fetchers);
     } catch (err) {
       if (err instanceof DownloadTokenError) {
         res.setHeader('Cache-Control', 'no-store');
@@ -118,7 +118,7 @@ export function createAgentDownloadRoutes(deps: AgentDownloadRouteDeps): express
     const done = (): void => {
       if (finished) return;
       finished = true;
-      void downloads.finish(token);
+      void downloads.finish(token).catch((err: unknown) => log.warn('could not remove a fetched download:', { err }));
     };
     res.on('close', done);
     res.setHeader('Content-Type', claimed.contentType);

@@ -7,7 +7,9 @@ import { isAbsence } from '../../shared/fs.contract.js';
 import { redactSecret, urlQuerySecrets } from '../../shared/redact-secret.js';
 import type { AddWorktreeOptions, FetchOptions, IKbRepository } from './kb-repository.contract.js';
 import { fetchInstant } from './fetch-instant.js';
-import { readGitfile } from '../kb-fs/index.js';
+import { readGitfile, WorkspaceMutex } from '../kb-fs/index.js';
+import type { IKeyedLock, ISharedState, ISharedStore, StoreDeclaration } from '../../contracts/state/index.js';
+import { LOCKS } from '../../contracts/locks.js';
 import {
   cloneCredentialConfigArgs,
   cloneTrackingConfigArgs,
@@ -155,7 +157,22 @@ export interface KbRepositoryOptions {
   kbRepoUrl: () => string;
   /** Injected by the composition root, as every other git caller's is. */
   gitRunner: IGitRunner;
+  /** The deployment's lock, so the repository has one administrator and one fetch across server-workers. Default: this process only. */
+  locks?: IKeyedLock;
+  /** The deployment's shared stores, so a fetch by one server-worker spares the others theirs. Default: none. */
+  shared?: ISharedState;
 }
+
+/** A fetch of the repository that some server-worker finished: when it started, and that it worked. */
+interface FetchStamp {
+  at: number;
+  ok: boolean;
+}
+
+/** Keyed by the repository's folder. */
+const REPOSITORY_FETCH_STAMPS: StoreDeclaration<FetchStamp> = { name: 'repository-fetch-stamps' };
+/** A stamp older than any freshness window a caller asks for is of no use to anyone. */
+const FETCH_STAMP_TTL_MS = 60 * 60_000;
 
 export type { AddWorktreeOptions, FetchOptions, IKbRepository } from './kb-repository.contract.js';
 
@@ -164,14 +181,20 @@ export class KbRepository implements IKbRepository {
   private readonly kbRepoUrl: () => string;
   private readonly gitRunner: IGitRunner;
 
-  /** The administrator's queue: `exclusive` sections run one after another, in call order. */
-  private admin: Promise<unknown> = Promise.resolve();
+  /**
+   * The administrator's lock: `exclusive` sections run one after another, in
+   * call order on this server-worker and one at a time across all of them.
+   * Keyed by the repository's folder, which every worker shares.
+   */
+  private readonly admin: WorkspaceMutex;
+  /** One `git fetch` of the repository at a time, across server-workers: two at once fight over the same refs, and one fails. */
+  private readonly fetching: WorkspaceMutex;
+  /** When the repository was last fetched, by whichever worker: one throttle for all of them. Absent: this process's memory only. */
+  private readonly fetchStamps: ISharedStore<FetchStamp> | null;
 
   /** See the contract: the repository's one administrator for `fn`'s duration. Never nested. */
   async exclusive<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.admin.catch(() => undefined).then(fn);
-    this.admin = next;
-    return next;
+    return this.admin.run(this.dir, fn);
   }
 
   /** When the last fetch succeeded, and when the last attempt failed. */
@@ -196,6 +219,32 @@ export class KbRepository implements IKbRepository {
     this.dir = path.resolve(opts.dir);
     this.kbRepoUrl = opts.kbRepoUrl;
     this.gitRunner = opts.gitRunner;
+    this.admin = new WorkspaceMutex(LOCKS.repository, opts.locks);
+    this.fetching = new WorkspaceMutex(LOCKS.repositoryFetch, opts.locks);
+    this.fetchStamps = opts.shared?.store(REPOSITORY_FETCH_STAMPS) ?? null;
+  }
+
+  /** The last fetch any server-worker recorded; null when none, or when it cannot be read. */
+  private async sharedFetchStamp(): Promise<FetchStamp | null> {
+    if (!this.fetchStamps) return null;
+    try {
+      return (await this.fetchStamps.get(this.dir)) ?? null;
+    } catch (err) {
+      log.warn('could not read when the repository was last fetched; fetching it:', {
+        detail: err instanceof Error ? err.message : String(err),
+      });
+      return null;
+    }
+  }
+
+  /** Whether `stamp` records a success that answers a caller with `opts` at `now`. */
+  private answers(stamp: FetchStamp | null, opts: FetchOptions, now: number): stamp is FetchStamp {
+    return (
+      stamp !== null &&
+      stamp.ok &&
+      now - stamp.at < opts.maxAgeMs &&
+      (opts.fetchedSince === undefined || stamp.at > opts.fetchedSince)
+    );
   }
 
   private redact(text: string): string {
@@ -439,22 +488,49 @@ export class KbRepository implements IKbRepository {
       return false;
     }
     const generation = this.generation;
-    let startedAt = fetchInstant();
-    const promise = (async () => {
-      startedAt = fetchInstant();
-      // A repository not made yet is made here, which fetches it once: that
-      // first fetch is this one.
-      const existed = await this.exists();
-      await this.ensure();
-      if (!existed) return;
-      await this.git([
-        // A transfer that stalls below 1 KB/s for ten seconds is abandoned,
-        // so a hung host cannot park every workspace behind it.
-        '-c', 'http.lowSpeedLimit=1000',
-        '-c', 'http.lowSpeedTime=10',
-        ...SAFE_IMPLICIT_FETCH_ARGS,
-      ]);
-    })()
+    // Another server-worker may have fetched within the window: its fetch
+    // wrote the same refs this one would, so it answers this caller too.
+    if (!opts.force) {
+      const stamp = await this.sharedFetchStamp();
+      if (generation === this.generation && this.answers(stamp, opts, Date.now())) {
+        this.noteFetched(true, Math.max(stamp.at, this.lastSuccessAt));
+        return true;
+      }
+      // While that was read, a caller on this worker may have started one.
+      if (this.inFlightFetch) return this.fetch(opts);
+    }
+    const askedAt = fetchInstant();
+    let startedAt = askedAt;
+    const promise = this.fetching
+      .run(this.dir, async () => {
+        // The wait for the lock was a wait for another worker's fetch. One
+        // that STARTED after this caller asked has everything this one
+        // would bring, whatever the caller's window: it stands in for it.
+        const stamp = await this.sharedFetchStamp();
+        if (stamp?.ok && stamp.at > askedAt) {
+          startedAt = stamp.at;
+          return;
+        }
+        startedAt = fetchInstant();
+        // A repository not made yet is made here, which fetches it once: that
+        // first fetch is this one.
+        const existed = await this.exists();
+        await this.ensure();
+        if (existed) {
+          await this.git([
+            // A transfer that stalls below 1 KB/s for ten seconds is abandoned,
+            // so a hung host cannot park every workspace behind it.
+            '-c', 'http.lowSpeedLimit=1000',
+            '-c', 'http.lowSpeedTime=10',
+            ...SAFE_IMPLICIT_FETCH_ARGS,
+          ]);
+        }
+        // Recorded inside the lock, so the worker waiting behind this one
+        // reads it. A stamp that cannot be written costs that worker a fetch.
+        await this.fetchStamps
+          ?.set(this.dir, { at: startedAt, ok: true }, { ttlMs: FETCH_STAMP_TTL_MS })
+          .catch(() => undefined);
+      })
       .then(
         () => {
           // When this fetch made the repository, ensureHeld() already stamped its
@@ -493,6 +569,9 @@ export class KbRepository implements IKbRepository {
     this.inFlightFetch = null;
     this.configStamped = false;
     this.stampedCredentials = null;
+    // The other server-workers' record of a fetch is of the repository that
+    // went, too: without this the next caller would take it for fresh.
+    void this.fetchStamps?.delete(this.dir).catch(() => undefined);
   }
 
   private async revParse(ref: string): Promise<string | null> {

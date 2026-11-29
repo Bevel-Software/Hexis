@@ -4,14 +4,13 @@ import type { AdvisoryLease } from '../modules/database/advisory-lock.js';
 import { bootMaySurvive, type KbStartupRunner } from '../modules/workspace/startup/kb-startup-runner.js';
 import { noteBesideCheckout } from '../modules/workspace/startup/beside-checkout.js';
 import { unregisterBevelSecretsVariableLoader } from '../modules/secrets-vault/secrets-variable-loader.js';
-import type { VersionControlService } from '../modules/version-control/version-control.service.js';
 import type { PluginJoinRequestJobs } from '../modules/plugins/join-request-jobs.service.js';
-import type { TmpSweeper } from '../modules/workspace/workspace-tmp.js';
+import type { IKeyedLock, ILease, ISharedState, StoreDeclaration } from '../contracts/state/index.js';
+import { LOCKS } from '../contracts/locks.js';
 import { printable } from '../shared/printable.js';
 import { logger } from '../shared/logging.js';
 
 const startupLog = logger('kb-startup');
-const crLog = logger('cr');
 
 /**
  * The process lifecycle: who may drain the commit queue, and how the process
@@ -48,7 +47,12 @@ export interface LeaseLoopOptions {
   log?: (message: string) => void;
 }
 
-export interface LeaseLoopHandle {
+/**
+ * The lease loop, as the rest of the graph sees it. It is also THE lease of
+ * the state contracts (`ILease`): the server-worker that drains the commit
+ * queue is the one that runs every job declared `once`.
+ */
+export interface LeaseLoopHandle extends ILease {
   /** Whether THIS process holds the lease, and so is the one draining. */
   readonly held: boolean;
   /** End the loop: stop the worker if it runs, release the lease. Idempotent. */
@@ -108,6 +112,21 @@ export function holdCommitWorkerLease(
   let workerRunning = false;
   let stopping: Promise<void> | null = null;
   let wake: (() => void) | null = null;
+  const gainedListeners = new Set<() => void>();
+  const lostListeners = new Set<() => void>();
+  /** Whether the followers were last told this process holds the lease: they hear each change once. */
+  let announcedHeld = false;
+  const announce = (holds: boolean): void => {
+    if (announcedHeld === holds) return;
+    announcedHeld = holds;
+    for (const listener of [...(holds ? gainedListeners : lostListeners)]) {
+      try {
+        listener();
+      } catch (err) {
+        log(`a lease listener failed: ${String(err)}`);
+      }
+    }
+  };
 
   const stopWorker = (): Promise<void> => {
     if (!workerRunning) return stopping ?? Promise.resolve();
@@ -122,6 +141,7 @@ export function holdCommitWorkerLease(
   };
 
   lease.onLost(() => {
+    announce(false);
     if (!running) return;
     log('the commit-worker lease was lost — stopping the worker until it is held again');
     void stopWorker();
@@ -142,6 +162,7 @@ export function holdCommitWorkerLease(
           workerRunning = true;
           worker.start();
           log('this process holds the commit-worker lease and is draining the queue');
+          announce(true);
         }
       }
       if (!running) break;
@@ -160,9 +181,20 @@ export function holdCommitWorkerLease(
     get held() {
       return lease.held;
     },
+    onGained(listener) {
+      gainedListeners.add(listener);
+      return () => gainedListeners.delete(listener);
+    },
+    onLost(listener) {
+      lostListeners.add(listener);
+      return () => lostListeners.delete(listener);
+    },
     stop() {
       stopped ??= (async () => {
         running = false;
+        // The followers first: what they run under the lease is told to stop
+        // before the lease is given to another process.
+        announce(false);
         wake?.();
         await loop;
         // The worker is asked to stop whether or not this process is running
@@ -289,19 +321,74 @@ export function holdable(worker: LeasedWorker): HoldableWorker {
  * can run them for a graph it builds on demand, and stop them again.
  */
 export interface BootableCore {
-  config: { workspacesRoot: string };
+  config: {
+    workspacesRoot: string;
+    /**
+     * Which start of the deployment this server-worker belongs to: the same
+     * for every worker the supervisor started, and for a worker it starts
+     * again later. Absent in a deployment of one worker.
+     */
+    bootId?: string;
+  };
   kbDirName: string;
   kbStartupRunner: Pick<KbStartupRunner, 'runAll' | 'retryUntilMaintained'>;
-  versionControlService: Pick<VersionControlService, 'closeChangeRequestsWithDeletedBranches' | 'tidyAfterSweep'>;
   pluginJoinRequestJobs: Pick<PluginJoinRequestJobs, 'startSweeping'>;
-  /** The periodic sweep of every workspace's `tmp/` folder, started here and stopped by {@link stopCore}. */
-  tmpSweeper: Pick<TmpSweeper, 'startSweeping'>;
   /**
    * The startup phase's retry, when the boot survived an unreachable remote
    * and is asking again on a timer; null otherwise. Set by {@link startCore},
    * stopped by {@link stopCore}.
    */
   startupRetry: { stop(): void } | null;
+  /**
+   * This server-worker's state services (see `core/worker-state.ts`): the
+   * jobs the modules declared, started once the graph is up, and the lock
+   * and store by which several workers agree that the startup phase runs
+   * once per start. Optional: a harness's graph may have none, and then
+   * nothing is shared and no job runs.
+   */
+  state?: { jobs: { start(): void }; locks?: IKeyedLock; shared?: ISharedState };
+}
+
+/** For each start of the deployment (its boot id), that the startup phase has been run. */
+const STARTUP_PHASE_DONE: StoreDeclaration<{ at: string }> = { name: 'startup-phase-done' };
+/** How long the record of a finished startup phase is kept: far longer than any start is the current one. */
+const STARTUP_PHASE_RECORD_TTL_MS = 30 * 24 * 60 * 60_000;
+/** How long a server-worker waits for another to finish the startup phase: a first start may clone a large repository. */
+const STARTUP_PHASE_WAIT_MS = 30 * 60_000;
+
+/**
+ * Run the knowledge-base startup phase, ONCE per start of the deployment.
+ *
+ * The phase maintains the protected branches' checkouts, which every
+ * server-worker shares. Several workers starting together would each run it
+ * over the same folders, so they take a lock in turn, and the first to hold
+ * it runs the phase and records that this start (its boot id) is done; the
+ * others, and a worker the supervisor starts again later, find the record
+ * and go straight on. A phase that FAILED leaves no record: the next worker
+ * runs it and meets the same failure, so every worker of a gated deployment
+ * is gated.
+ *
+ * A deployment of one worker has no boot id, and the phase simply runs at
+ * every start, as it always did.
+ */
+async function runStartupPhaseOncePerStart(core: BootableCore): Promise<void> {
+  const bootId = core.config.bootId;
+  const { locks, shared } = core.state ?? {};
+  if (!bootId || !locks || !shared) return core.kbStartupRunner.runAll();
+  const done = shared.store(STARTUP_PHASE_DONE);
+  await locks.run(
+    LOCKS.startupPhase,
+    ['knowledge-base'],
+    async () => {
+      if (await done.get(bootId)) {
+        startupLog.info('the startup phase was run by another server-worker for this start; not run again');
+        return;
+      }
+      await core.kbStartupRunner.runAll();
+      await done.set(bootId, { at: new Date().toISOString() }, { ttlMs: STARTUP_PHASE_RECORD_TTL_MS });
+    },
+    { waitMs: STARTUP_PHASE_WAIT_MS },
+  );
 }
 
 /**
@@ -339,13 +426,6 @@ export async function startCore<C extends BootableCore>(
     });
   }
 
-  // The seven-day sweep of every workspace's `tmp/` folder (see
-  // `workspace-tmp.ts`), now and hourly. Needs nothing the startup phase
-  // provides — it reads the workspaces root and nothing else — so it is not
-  // held behind it, and a remote that is down does not leave staged files to
-  // pile up. Stopped by `stopCore`.
-  core.tmpSweeper.startSweeping();
-
   // The KB startup phase — AFTER the distribution's onBoot, because a FATAL
   // template finding raised there must stop the boot before anything seeds
   // from that template; the runner then brings every branch up to this build
@@ -354,9 +434,10 @@ export async function startCore<C extends BootableCore>(
   //
   // Runs in the booting process whether or not it holds the commit-worker
   // lease, so on a redeploy it overlaps the outgoing holder's commits for the
-  // seconds it takes — the documented window at `holdCommitWorkerLease`.
+  // seconds it takes — the documented window at `holdCommitWorkerLease`. Of
+  // several server-workers started together, one runs it.
   try {
-    await core.kbStartupRunner.runAll();
+    await runStartupPhaseOncePerStart(core);
   } catch (err) {
     // The failures a boot survives: the host ANSWERED about the repository or
     // the credentials, or could not be reached at all. None of them says
@@ -381,30 +462,11 @@ export async function startCore<C extends BootableCore>(
     core.startupRetry = core.kbStartupRunner.retryUntilMaintained();
   }
 
-  // Close change requests whose source branch has been deleted. SEQUENCED
-  // AFTER the startup phase above, for two reasons: the sweep's fresh fetch
-  // lazily bootstraps and fetches the same default-branch clone the runner
-  // maintains (kicking it off earlier races the runner's clone/fetch of that
-  // very directory), and on a brand-new deployment it would run before the
-  // empty remote is seeded, fail its clone, swallow the error, and leave
-  // deleted-branch CRs open for the whole process. Still not awaited from
-  // here on: a slow or unreachable remote must not hold up the server —
-  // nothing downstream depends on the result, and the requests it closes
-  // have been unusable since the branch went away, so landing a few seconds
-  // into uptime is soon enough. Errors are swallowed inside the sweep, which
-  // fails safe by closing nothing.
-  void core.versionControlService
-    .closeChangeRequestsWithDeletedBranches()
-    .then((n) => {
-      if (n > 0) {
-        crLog.info(`closed ${n} change request${n === 1 ? '' : 's'} with a deleted branch`);
-      }
-    })
-    .catch((err) => crLog.warn('deleted-branch sweep failed:', { err }))
-    // Then the tidy-up: open requests that propose nothing are closed, and the
-    // branches merged requests left behind removed (behind its own setting).
-    // Fails safe on a failed fetch, and never throws.
-    .then(() => core.versionControlService.tidyAfterSweep());
+  // (Closing the change requests whose branch has been deleted, and the
+  // tidy-up after it, used to be kicked off here. They are a job the
+  // version-control service declares now, run once across the deployment by
+  // the jobs started at the end of this function: after the startup phase,
+  // as before, and not awaited, as before.)
 
   // Recorded join requests that are still owed, resumed — now, and then on a
   // timer. SEQUENCED AFTER the startup phase for the same reason as the sweep
@@ -424,6 +486,13 @@ export async function startCore<C extends BootableCore>(
   // at all: a first request from a person is a full clone, nothing else at
   // boot depends on it, and each row records its own outcome.
   core.pluginJoinRequestJobs.startSweeping();
+
+  // The jobs the modules declared: from here on each runs on its timer, the
+  // ones marked `once` only on the server-worker that holds the lease. Among
+  // them the sweep of the workspaces' `tmp/` folders, the sweeps of uploads
+  // and download links nobody used, and the closing of change requests whose
+  // branch has gone, each of which used to be started on its own.
+  core.state?.jobs.start();
 }
 
 /**
@@ -448,27 +517,6 @@ export interface CoreStopDeps {
    */
   pluginJoinRequestJobs?: { stopSweeping(): void; drain(): Promise<void> };
   /**
-   * The agent upload store, whose own sweep deletes staged bytes nobody
-   * applied. Stopped with this graph because the next graph for the same
-   * tenant stages into the SAME directory with an empty record map: a sweep
-   * left running from a store that is gone would read the replacement's files
-   * as orphans and delete them under an apply that is about to read them.
-   * Optional: a caller that has not built one passes nothing.
-   */
-  agentUploadStore?: { stopSweeping(): void; drainSweep(): Promise<void> };
-  /** The agent download store, whose sweep deletes captured bytes nobody fetched — stopped for the same reason. */
-  agentDownloadStore?: { stopSweeping(): void; drainSweep(): Promise<void> };
-  /**
-   * The sweep of the workspaces' `tmp/` folders: stopped with this graph, so
-   * an evicted tenant's graph leaves no timer behind, and its sweep in flight
-   * cancelled (it removes nothing more) and then awaited within the stop's
-   * deadline, so the next graph over the same root does not meet it still
-   * walking there — unless one filesystem call outlasts that deadline, after
-   * which the cancelled sweep still removes nothing. Optional: a caller that
-   * has not built one passes nothing.
-   */
-  tmpSweeper?: { stopSweeping(): void; drainSweep(): Promise<void> };
-  /**
    * The grep pattern matcher, whose worker threads are this graph's own: ended
    * here so a graph a tenant host evicts leaves no worker behind. Optional: a
    * caller that has not built one passes nothing.
@@ -489,6 +537,14 @@ export interface CoreStopDeps {
   versionControlService?: { stopTidying(): void; drainTidy(): Promise<void> };
   /** The startup phase's retry, if the boot left one asking — see {@link BootableCore.startupRetry}. */
   startupRetry?: { stop(): void } | null;
+  /**
+   * This server-worker's state services (see `core/worker-state.ts`). Its
+   * jobs are stopped with the other timed work, before the commit worker;
+   * the rest (the connection it hears the other workers on and holds its
+   * locks through) after it, since a commit in flight runs under a lock.
+   * Optional: a caller that has not built one passes nothing.
+   */
+  state?: { jobs: { stop(): Promise<void> }; stop(): Promise<void> };
   /** The database — its pool is ended last, once nothing above can still need it. */
   db: Pick<Database, '$client'>;
   /**
@@ -570,12 +626,6 @@ async function releaseCore(deps: CoreStopDeps, remaining: () => number, log: (m:
   // earliest point the interval is dead weight. Synchronous and unfailing
   // — it just clears an interval — so it needs no budget of its own.
   deps.pluginJoinRequestJobs?.stopSweeping();
-  // And the upload store's sweep, for the same reason and in the same breath:
-  // synchronous, and it only clears an interval and tells a sweep already
-  // running to stop deleting.
-  deps.agentUploadStore?.stopSweeping();
-  deps.agentDownloadStore?.stopSweeping();
-  deps.tmpSweeper?.stopSweeping();
   // A startup phase still asking for an unreachable remote stops asking:
   // synchronous, and nothing after it must be able to clone into a
   // workspaces folder that is about to belong to nobody.
@@ -599,18 +649,13 @@ async function releaseCore(deps: CoreStopDeps, remaining: () => number, log: (m:
   if (deps.pluginJoinRequestJobs) {
     await bounded(deps.pluginJoinRequestJobs.drain(), remaining(), 'finishing the join-request jobs', log);
   }
-  // The sweep in flight when the interval was cleared: awaited so the next
-  // graph for this tenant cannot start staging bytes while a store it has
-  // never heard of is still walking the same directory.
-  if (deps.agentUploadStore) {
-    await bounded(deps.agentUploadStore.drainSweep(), remaining(), 'finishing the upload sweep', log);
-  }
-  if (deps.agentDownloadStore) {
-    await bounded(deps.agentDownloadStore.drainSweep(), remaining(), 'finishing the download sweep', log);
-  }
-  if (deps.tmpSweeper) {
-    await bounded(deps.tmpSweeper.drainSweep(), remaining(), "finishing the workspaces' tmp sweep", log);
-  }
+  // The declared jobs (the sweeps of the workspaces' `tmp/` folders, of
+  // uploads and of download links among them): none is scheduled again, and
+  // each run in flight is told to stop (it removes nothing more) and waited
+  // for, so the next graph over the same folders does not meet a sweep still
+  // walking them. A run stuck inside one filesystem call can outlast the
+  // wait; it still removes nothing once that call returns.
+  if (deps.state) await bounded(deps.state.jobs.stop(), remaining(), 'stopping the jobs', log);
   // The tidy-up in flight fetches and deletes branches through the pool and
   // the default branch's checkout: awaited, so the next graph for this
   // tenant cannot find a branch deletion still running under it.
@@ -626,6 +671,9 @@ async function releaseCore(deps: CoreStopDeps, remaining: () => number, log: (m:
     await bounded(deps.documentExtractor.close(), remaining(), 'ending the extraction workers', log);
   }
   await bounded(deps.commitWorker.stop(), remaining(), 'stopping the commit worker', log);
+  // After the commit worker, whose commit in flight holds a lock through it,
+  // and before the pool, which it sends its last signals on.
+  if (deps.state) await bounded(deps.state.stop(), remaining(), 'closing the state connection', log);
   if (deps.secretsScope !== undefined) unregisterBevelSecretsVariableLoader(deps.secretsScope);
   await bounded(closeDb(deps.db), remaining(), 'ending the database pool', log);
 }

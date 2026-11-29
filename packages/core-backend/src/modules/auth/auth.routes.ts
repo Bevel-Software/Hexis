@@ -5,6 +5,7 @@ const log = logger('auth');
 import { PasswordChangedMeanwhileError, PasswordRefusedError, type AuthService } from './auth.service.js';
 import { setAuthCookie } from './auth.middleware.js'; // also imports Express Request augmentation
 import { FixedWindowRateLimiter } from './rate-limit.js';
+import type { CounterWindow, ISharedState, StoreDeclaration } from '../../contracts/state/index.js';
 import { AccountDeactivatedError } from './account-admission.js';
 import { canonicalEmail } from '../../shared/email-identity.js';
 
@@ -21,7 +22,19 @@ export interface AuthRoutesOptions {
    * routes on their own — it falls back to `NODE_ENV === 'production'`.
    */
   cookieSecure?: boolean;
+  /**
+   * The deployment's shared state (`contracts/state`): where the attempt
+   * limits of the password endpoints are counted, so the limit is one limit
+   * across every server-worker. Required: a limiter that counted in one
+   * worker's memory would allow the limit once per worker.
+   */
+  shared: ISharedState;
 }
+
+/** How many sign-in attempts one address has made for one account, and one address in all; and password changes per account. */
+const LOGIN_PAIR_ATTEMPTS: StoreDeclaration<CounterWindow> = { name: 'login-attempts-by-address-and-account' };
+const LOGIN_IP_ATTEMPTS: StoreDeclaration<CounterWindow> = { name: 'login-attempts-by-address' };
+const PASSWORD_CHANGE_ATTEMPTS: StoreDeclaration<CounterWindow> = { name: 'password-change-attempts' };
 
 /**
  * A pluggable SSO login method. Core ships password login and (when
@@ -55,8 +68,8 @@ export function createAuthRoutes(
   authService: AuthService,
   authMiddleware: express.RequestHandler,
   providers: AuthProviderPlugin[] = [],
-  passwordLoginEnabled = true,
-  options: AuthRoutesOptions = {},
+  passwordLoginEnabled: boolean,
+  options: AuthRoutesOptions,
 ): express.Router {
   const router = express.Router();
   const cookieSecure = options.cookieSecure ?? process.env.NODE_ENV === 'production';
@@ -68,9 +81,13 @@ export function createAuthRoutes(
   //    successful login.
   //  - change-password: per authenticated account (a stolen session must not
   //    get unlimited guesses at the current password).
-  const loginPairLimiter = new FixedWindowRateLimiter(10, 15 * 60_000);
-  const loginIpLimiter = new FixedWindowRateLimiter(50, 15 * 60_000);
-  const changePasswordLimiter = new FixedWindowRateLimiter(10, 15 * 60_000);
+  const loginPairLimiter = new FixedWindowRateLimiter(10, 15 * 60_000, options.shared.counter(LOGIN_PAIR_ATTEMPTS));
+  const loginIpLimiter = new FixedWindowRateLimiter(50, 15 * 60_000, options.shared.counter(LOGIN_IP_ATTEMPTS));
+  const changePasswordLimiter = new FixedWindowRateLimiter(
+    10,
+    15 * 60_000,
+    options.shared.counter(PASSWORD_CHANGE_ATTEMPTS),
+  );
   const clientIp = (req: express.Request) => req.ip ?? req.socket.remoteAddress ?? 'unknown';
 
   // POST /api/auth/login — email + password login (unprotected): the env
@@ -90,15 +107,14 @@ export function createAuthRoutes(
     // whole guard here: `consume` inserts an entry for any key it has not seen,
     // and that entry lives for the full 15-minute window. Consuming the pair
     // budget first therefore let an address that was ALREADY over its IP limit
-    // keep minting `ip|email` entries, one per attacker-chosen email — and
-    // since `consume` scans the whole map on every call, that growth is also a
-    // latency tax on every legitimate login for the rest of the window.
-    if (!loginIpLimiter.consume(ip)) {
+    // keep minting `ip|email` entries, one per attacker-chosen email, each a
+    // stored record for the rest of the window.
+    if (!(await loginIpLimiter.consume(ip))) {
       res.status(429).json({ error: 'Too many attempts. Try again later.' });
       return;
     }
     const pairKey = `${ip}|${canonicalEmail(email)}`;
-    if (!loginPairLimiter.consume(pairKey)) {
+    if (!(await loginPairLimiter.consume(pairKey))) {
       res.status(429).json({ error: 'Too many attempts. Try again later.' });
       return;
     }
@@ -107,8 +123,12 @@ export function createAuthRoutes(
       const result = await authService.loginWithPassword(email, password);
       // A real login clears the pair budget — a user who fumbled a few
       // attempts isn't rate-limited on their next visit. (The wider per-ip
-      // window intentionally keeps counting.)
-      loginPairLimiter.reset(pairKey);
+      // window intentionally keeps counting.) A reset that cannot be stored
+      // must not fail a sign-in that succeeded: the budget then simply keeps
+      // its count until the window ends.
+      await loginPairLimiter.reset(pairKey).catch((err: unknown) => {
+        log.warn('could not clear the sign-in attempt count after a successful sign-in:', { err });
+      });
       setAuthCookie(res, result.token, cookieSecure);
       res.json(result);
     } catch (error) {
@@ -154,7 +174,7 @@ export function createAuthRoutes(
       res.status(400).json({ error: 'newPassword is required' });
       return;
     }
-    if (!changePasswordLimiter.consume(req.userId!)) {
+    if (!(await changePasswordLimiter.consume(req.userId!))) {
       res.status(429).json({ error: 'Too many attempts. Try again later.' });
       return;
     }

@@ -269,12 +269,17 @@ describe('createShutdown', () => {
             order.push('pluginJoinRequestJobs.drain');
           },
         },
-        agentUploadStore: {
-          stopSweeping() {
-            order.push('agentUploadStore.stopSweeping');
+        // The server-worker's state services: its jobs (the sweeps of the
+        // workspaces' tmp folders, of uploads and of download links among
+        // them), and the connection it holds its locks through.
+        state: {
+          jobs: {
+            async stop() {
+              order.push('state.jobs.stop');
+            },
           },
-          async drainSweep() {
-            order.push('agentUploadStore.drainSweep');
+          async stop() {
+            order.push('state.stop');
           },
         },
         db: {
@@ -304,13 +309,15 @@ describe('createShutdown', () => {
       'server.close',
       'server.closeAllConnections',
       'pluginJoinRequestJobs.stopSweeping',
-      // The upload sweep is stopped in the same breath as the other timers,
-      // and drained before the pool goes: a graph that is stopping must not
-      // leave a sweep walking the staging root its replacement will stage into.
-      'agentUploadStore.stopSweeping',
       'pluginJoinRequestJobs.drain',
-      'agentUploadStore.drainSweep',
+      // The declared jobs are stopped, and the runs in flight waited for,
+      // before the commit worker: a graph that is stopping must not leave a
+      // sweep walking a folder its replacement will stage into.
+      'state.jobs.stop',
       'commitWorker.stop',
+      // The state connection after the commit worker, whose commit in flight
+      // holds a lock through it, and before the pool it sends on.
+      'state.stop',
       'db.end',
     ]);
   });
@@ -334,12 +341,11 @@ describe('createShutdown', () => {
       'server.close',
       'server.closeAllConnections',
       'pluginJoinRequestJobs.stopSweeping',
-      'agentUploadStore.stopSweeping',
       'pluginJoinRequestJobs.drain',
     ]);
     release();
     await done;
-    expect(d.order.slice(-2)).toEqual(['commitWorker.stop', 'db.end']);
+    expect(d.order.slice(-4)).toEqual(['state.jobs.stop', 'commitWorker.stop', 'state.stop', 'db.end']);
   });
 
   it('stops the background sweep before anything it could outlive', async () => {
@@ -365,7 +371,7 @@ describe('createShutdown', () => {
     const d = deps();
     // A stop that lands mid-boot: the services exist, the jobs do not.
     delete (d.deps as { pluginJoinRequestJobs?: unknown }).pluginJoinRequestJobs;
-    delete (d.deps as { agentUploadStore?: unknown }).agentUploadStore;
+    delete (d.deps as { state?: unknown }).state;
     const shutdown = createShutdown(d.deps as never);
     const done = shutdown('SIGTERM');
     await settle();
@@ -390,10 +396,11 @@ describe('createShutdown', () => {
     await settle();
     d.finishClose();
     await done;
-    expect(d.order.slice(-4)).toEqual([
+    expect(d.order.slice(-5)).toEqual([
       'pluginJoinRequestJobs.drain',
-      'agentUploadStore.drainSweep',
+      'state.jobs.stop',
       'commitWorker.stop',
+      'state.stop',
       'db.end',
     ]);
   });
@@ -408,10 +415,10 @@ describe('createShutdown', () => {
       'server.close',
       'server.closeAllConnections',
       'pluginJoinRequestJobs.stopSweeping',
-      'agentUploadStore.stopSweeping',
       'pluginJoinRequestJobs.drain',
-      'agentUploadStore.drainSweep',
+      'state.jobs.stop',
       'commitWorker.stop',
+      'state.stop',
       'db.end',
     ]);
   });
@@ -447,12 +454,14 @@ describe('stopCore', () => {
             order.push('pluginJoinRequestJobs.drain');
           },
         },
-        agentUploadStore: {
-          stopSweeping() {
-            order.push('agentUploadStore.stopSweeping');
+        state: {
+          jobs: {
+            async stop() {
+              order.push('state.jobs.stop');
+            },
           },
-          async drainSweep() {
-            order.push('agentUploadStore.drainSweep');
+          async stop() {
+            order.push('state.stop');
           },
         },
         startupRetry: {
@@ -486,49 +495,41 @@ describe('stopCore', () => {
     await stopCore(g.core as never);
     expect(g.order).toEqual([
       'pluginJoinRequestJobs.stopSweeping',
-      'agentUploadStore.stopSweeping',
       'startupRetry.stop',
       'versionControlService.stopTidying',
       'pluginJoinRequestJobs.drain',
-      'agentUploadStore.drainSweep',
+      'state.jobs.stop',
       'versionControlService.drainTidy',
       'commitWorker.stop',
+      'state.stop',
       'db.end',
     ]);
   });
 
-  it('stops the upload sweep, so an evicted tenant cannot sweep its own replacement', async () => {
+  it('stops the sweeps with the graph, so an evicted tenant cannot sweep its own replacement', async () => {
     const g = graph();
     await stopCore(g.core as never);
-    // This is the eviction path: the next activation of the same tenant builds
-    // a new store over the SAME staging directory with an empty record map, so
-    // a sweep left running from this graph would read the replacement's files
-    // as orphans and delete them under an apply about to read them. Both
-    // halves, in order — the timer cleared, then the sweep in flight awaited
-    // before anything else lets go.
-    const stopped = g.order.indexOf('agentUploadStore.stopSweeping');
-    const drained = g.order.indexOf('agentUploadStore.drainSweep');
+    // This is the eviction path: the next activation of the same tenant
+    // builds a new graph over the SAME staging and workspace folders, so a
+    // sweep left running from this one would be walking them under it. The
+    // sweeps (the workspaces' tmp folders, uploads, download links) are jobs:
+    // stopping the jobs tells each run in flight to stop and waits for it,
+    // before the commit worker and long before the pool goes.
+    const stopped = g.order.indexOf('state.jobs.stop');
     expect(stopped).toBeGreaterThanOrEqual(0);
-    expect(stopped).toBeLessThan(drained);
-    expect(drained).toBeLessThan(g.order.indexOf('db.end'));
+    expect(stopped).toBeLessThan(g.order.indexOf('commitWorker.stop'));
+    expect(stopped).toBeLessThan(g.order.indexOf('db.end'));
   });
 
-  it('stops the workspaces\' tmp sweep with the graph: the timer cleared, the sweep in flight awaited before the pool goes', async () => {
+  it('closes the state connection after the commit worker and before the pool', async () => {
     const g = graph();
-    const tmpSweeper = {
-      stopSweeping() {
-        g.order.push('tmpSweeper.stopSweeping');
-      },
-      async drainSweep() {
-        g.order.push('tmpSweeper.drainSweep');
-      },
-    };
-    await stopCore({ ...g.core, tmpSweeper } as never);
-    const stopped = g.order.indexOf('tmpSweeper.stopSweeping');
-    const drained = g.order.indexOf('tmpSweeper.drainSweep');
-    expect(stopped).toBeGreaterThanOrEqual(0);
-    expect(stopped).toBeLessThan(drained);
-    expect(drained).toBeLessThan(g.order.indexOf('db.end'));
+    await stopCore(g.core as never);
+    // A commit in flight runs under a lock held through that connection, so
+    // it goes after the worker has finished; its last signals leave on the
+    // pool, so it goes before the pool does.
+    const closed = g.order.indexOf('state.stop');
+    expect(closed).toBeGreaterThan(g.order.indexOf('commitWorker.stop'));
+    expect(closed).toBeLessThan(g.order.indexOf('db.end'));
   });
 
   it('forgets the graph\'s secrets scope, so a descriptor that outlives it resolves nothing', async () => {
@@ -549,12 +550,12 @@ describe('stopCore', () => {
     await stopCore(core as never);
     expect(g.order).toEqual([
       'pluginJoinRequestJobs.stopSweeping',
-      'agentUploadStore.stopSweeping',
       'versionControlService.stopTidying',
       'pluginJoinRequestJobs.drain',
-      'agentUploadStore.drainSweep',
+      'state.jobs.stop',
       'versionControlService.drainTidy',
       'commitWorker.stop',
+      'state.stop',
       'db.end',
     ]);
   });
@@ -592,12 +593,12 @@ describe('stopCore', () => {
     await stopCore(core as never, { deadlineMs: 50 });
     expect(g.order).toEqual([
       'pluginJoinRequestJobs.stopSweeping',
-      'agentUploadStore.stopSweeping',
       'startupRetry.stop',
       'versionControlService.stopTidying',
       'pluginJoinRequestJobs.drain',
-      'agentUploadStore.drainSweep',
+      'state.jobs.stop',
       'versionControlService.drainTidy',
+      'state.stop',
       'db.end',
     ]);
   });

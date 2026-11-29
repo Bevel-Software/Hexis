@@ -4,6 +4,7 @@ import type { Server } from 'node:http';
 import { createAuthRoutes, type AuthRoutesOptions } from '../auth.routes.js';
 import { PasswordChangedMeanwhileError, PasswordRefusedError, type AuthService } from '../auth.service.js';
 import { AUTH_COOKIE_NAME } from '../auth.middleware.js';
+import { MemorySharedState } from '../../../state-memory/index.js';
 
 const authService = {
   loginWithPassword: vi.fn(async () => {
@@ -29,10 +30,10 @@ afterEach(() => {
   server?.close();
 });
 
-async function listen(options?: AuthRoutesOptions): Promise<string> {
+async function listen(options?: Omit<AuthRoutesOptions, 'shared'>): Promise<string> {
   const app = express();
   app.use(express.json());
-  app.use('/api', createAuthRoutes(authService, fakeAuthMiddleware, [], true, options));
+  app.use('/api', createAuthRoutes(authService, fakeAuthMiddleware, [], true, { ...options, shared: new MemorySharedState() }));
   await new Promise<void>((resolve) => {
     server = app.listen(0, resolve);
   });

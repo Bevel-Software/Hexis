@@ -56,6 +56,8 @@ import type { WorkspaceService } from '../workspace/index.js';
 import type { IAccessControl } from '../access/index.js';
 import { creatorPrincipal, spliceGrant } from '../access-model/index.js';
 import { WorkspaceMutex } from '../kb-fs/index.js';
+import type { IKeyedLock } from '../../contracts/state/index.js';
+import { LOCKS } from '../../contracts/locks.js';
 
 /** Commit machinery the provision rides — the pending-commit pipeline, run inline. */
 export interface ProvisionCommitDriver {
@@ -149,7 +151,7 @@ export class PluginProvisionService {
    * derive the same key, so no two requests that would publish one manifest
    * name can hold the lock at once.
    */
-  private readonly creations = new WorkspaceMutex();
+  private readonly creations: WorkspaceMutex;
 
   /**
    * Run `fn` holding the creation lock of every plugin name in `names` — for
@@ -174,7 +176,11 @@ export class PluginProvisionService {
     /** Which names are TAKEN is discovery's answer — the same one every catalog gets. */
     private readonly source: PluginSource,
     private readonly disk: IFsProbe,
-  ) {}
+    /** The deployment's lock: one creation or deletion per plugin name, across workers. */
+    sharedLocks?: IKeyedLock,
+  ) {
+    this.creations = new WorkspaceMutex(LOCKS.plugin, sharedLocks);
+  }
 
   private get kbDirName(): string {
     return this.kb.kbDirName;

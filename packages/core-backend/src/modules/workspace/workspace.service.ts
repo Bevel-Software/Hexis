@@ -15,7 +15,9 @@ import {
   type ExistingEntryKind,
 } from '@bevel-software/platform-shared';
 import { isAbsence, type IgnoreRules, type ITreeWalker, type TreeWalkOptions } from '../../shared/fs.contract.js';
-import { BevelIgnoreStack, PathHeldError, assertRepoRootNameFree, normalizeWorkspacePath, assertValidBranchName, normalizeRepositoryAddress, sameRepository } from '../kb-fs/index.js';
+import { BevelIgnoreStack, PathHeldError, WorkspaceMutex, assertRepoRootNameFree, normalizeWorkspacePath, assertValidBranchName, normalizeRepositoryAddress, sameRepository } from '../kb-fs/index.js';
+import type { IKeyedLock, JobDeclaration } from '../../contracts/state/index.js';
+import { LOCKS } from '../../contracts/locks.js';
 import {
   DestinationTakenError,
   inspectDestination,
@@ -46,7 +48,15 @@ import {
 import { redactSecret, urlQuerySecrets } from '../../shared/redact-secret.js';
 import { setAsideClone, setAsideRepository, setAsideRootFor, setAsideStamp } from './set-aside-clone.js';
 import { workingCopyShape } from './kb-repository.js';
-import { readTmpRef, stageTmpRef, statTmpRef, sweepTmpFolder, TMP_MAX_AGE_MS, type TmpFileStat } from './workspace-tmp.js';
+import {
+  readTmpRef,
+  stageTmpRef,
+  statTmpRef,
+  sweepTmpFolder,
+  TMP_MAX_AGE_MS,
+  TMP_SWEEP_INTERVAL_MS,
+  type TmpFileStat,
+} from './workspace-tmp.js';
 import type { IKbRepository } from './kb-repository.contract.js';
 import {
   cloneCredentialConfigArgs,
@@ -368,6 +378,12 @@ async function assertConditionalWriteMatches(
  */
 export type ReadTreeFilter = (wsRelPaths: string[]) => Promise<Map<string, boolean>>;
 
+/** The state contracts the workspace service is handed (see `contracts/state`). */
+export interface WorkspaceState {
+  /** The deployment's lock: checkout setup, per-file writes and folder structure changes. */
+  locks?: IKeyedLock;
+}
+
 export class WorkspaceService implements IWorkspaceService {
   /** Maps branch → absolute directory path. Lazily populated. */
   private readonly branchDirs = new Map<string, string>();
@@ -385,16 +401,14 @@ export class WorkspaceService implements IWorkspaceService {
   private readonly lastFetchOk = new Map<string, boolean>();
   private readonly inFlightFetches = new Map<string, Promise<void>>();
   /**
-   * One mutation at a time per file, keyed by RESOLVED absolute path — so
-   * `x/a.md`, `./x/a.md` and `x//a.md` are one queue and not three. See
-   * {@link withPathTurn} for what takes a turn and why.
+   * The folder structure changes in flight on THIS server-worker, keyed by
+   * RESOLVED absolute folder path — see {@link withFolderTurn}.
    */
-  private readonly writeTurns = new Map<string, Promise<void>>();
-  /**
-   * The folder structure changes in flight, keyed by RESOLVED absolute folder
-   * path — see {@link withFolderTurn}.
-   */
+  // eslint-disable-next-line bevel/no-worker-local-state -- orders this worker's own folder turns by overlap; the other workers are held off by the folder-structure lock around them
   private readonly folderTurns = new Map<string, Promise<void>>();
+  /** This worker's hold of each checkout's folder-structure lock, while it has folder turns in flight there. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- the bookkeeping of a lock this worker holds; what it shares with the others is the lock itself
+  private readonly folderHolds = new Map<string, { users: number; entered: Promise<void>; leave: () => void }>();
   /**
    * The turns the CURRENT async context already holds. Taking one it holds
    * runs straight through instead of waiting for itself, which is what lets a
@@ -478,9 +492,55 @@ export class WorkspaceService implements IWorkspaceService {
      * root, never here.
      */
     readonly repository: IKbRepository,
+    /**
+     * What this service keeps beyond one request, as the deployment's state
+     * contracts (`contracts/state`). The composition root passes the ones
+     * every server-worker shares; absent (a harness), each is this object's
+     * own and reaches no other worker.
+     */
+    state: WorkspaceState = {},
   ) {
     this.kbRepoUrl = typeof kbRepoUrl === 'function' ? kbRepoUrl : () => kbRepoUrl;
+    this.checkoutSetup = new WorkspaceMutex(LOCKS.checkoutSetup, state.locks);
+    this.fileTurns = new WorkspaceMutex(LOCKS.filePath, state.locks);
+    this.folderStructure = new WorkspaceMutex(LOCKS.folderStructure, state.locks);
   }
+
+  /**
+   * The work this service wants done on a timer, for the server-worker to
+   * run (see `contracts/state/job.contract.ts`).
+   *
+   * The sweep of every workspace's `tmp/` folder, hourly and at start, so
+   * what a previous process left past its age goes without waiting: ONCE
+   * across the deployment, since the folders are on the disk every
+   * server-worker shares and several sweeps would only race each other to
+   * delete the same entries.
+   */
+  jobs(): JobDeclaration[] {
+    return [
+      {
+        name: 'workspace-tmp-sweep',
+        runs: 'once',
+        everyMs: TMP_SWEEP_INTERVAL_MS,
+        run: async (signal) => {
+          await this.sweepTmp(undefined, undefined, signal);
+        },
+      },
+    ];
+  }
+
+  /**
+   * One making (or taking away) of a branch's checkout at a time, across
+   * server-workers. A checkout is on the shared disk, and one being made has
+   * a `.git` long before its files: a second worker that looked meanwhile
+   * would either adopt it half-made or take it for a crashed attempt and
+   * wipe it. Key: the branch.
+   */
+  private readonly checkoutSetup: WorkspaceMutex;
+  /** One mutation at a time per file, across server-workers. Key: the file's resolved path. See {@link withPathTurn}. */
+  private readonly fileTurns: WorkspaceMutex;
+  /** Folder structure changes in one checkout, one at a time across server-workers. Key: the checkout. See {@link withFolderTurn}. */
+  private readonly folderStructure: WorkspaceMutex;
 
   /**
    * Whether the checkout folder `repoDir` is a worktree (its `.git` a file)
@@ -808,10 +868,15 @@ export class WorkspaceService implements IWorkspaceService {
     }
 
     // Check disk — the worktree (or a clone from an earlier release) may have
-    // been made by a previous process and survived a restart. A worktree whose
-    // repository is gone is not on disk in any useful sense: bootstrap below
-    // recreates it.
-    const onDisk = await this.hasWorkingCopy(repoDir).catch(() => false);
+    // been made by a previous process, or by another server-worker, and
+    // survived a restart. A worktree whose repository is gone is not on disk
+    // in any useful sense: bootstrap below recreates it.
+    //
+    // Looked at under the checkout's setup lock: another server-worker may be
+    // making this very checkout, and one being made looks like a working
+    // copy well before it is one. Inside the lock nobody is making it, so
+    // what is seen is finished.
+    const onDisk = await this.checkoutSetup.run(branch, () => this.hasWorkingCopy(repoDir).catch(() => false));
     // A clone fetches and pushes through the address stored in its OWN
     // `remote.origin.url`, which nothing rewrites when the configured
     // repository changes. Adopting one of the repository that was replaced is
@@ -982,8 +1047,22 @@ export class WorkspaceService implements IWorkspaceService {
     try {
       // A clone with `-b <branch>` against a never-seeded remote fails
       // naturally; seeding the remote is the KB startup phase's job, at boot.
-      createdWorkspaceDir = await fs.mkdir(workspaceDir, { recursive: true });
-      await this.cloneProcessMapForBranch(workspaceDir, branch);
+      //
+      // Under the checkout's setup lock, rollback included: a server-worker
+      // that arrives while this one is making the checkout waits, and then
+      // finds it made (the clone step adopts a finished working copy).
+      await this.checkoutSetup.run(branch, async () => {
+        try {
+          createdWorkspaceDir = await fs.mkdir(workspaceDir, { recursive: true });
+          await this.cloneProcessMapForBranch(workspaceDir, branch);
+        } catch (err) {
+          if (createdWorkspaceDir !== undefined) {
+            await fs.rm(workspaceDir, { recursive: true, force: true }).catch(() => {});
+            createdWorkspaceDir = undefined;
+          }
+          throw err;
+        }
+      });
       this.adoptBootstrapped(branch, workspaceDir, discardsAtBootstrap);
       resolveBootstrap();
     } catch (err) {
@@ -1497,9 +1576,12 @@ export class WorkspaceService implements IWorkspaceService {
     const repoDir = path.join(workspaceDir, this.kbDirName);
     // A worktree is removed through git and pruned from the repository, with
     // its branch's local ref; the repository's objects and every other
-    // worktree are untouched.
-    if (await this.isWorktree(repoDir)) await this.repository.removeWorktree(repoDir, branch);
-    await fs.rm(workspaceDir, { recursive: true, force: true });
+    // worktree are untouched. Under the checkout's setup lock, so no
+    // server-worker makes the checkout again while it is being taken away.
+    await this.checkoutSetup.run(branch, async () => {
+      if (await this.isWorktree(repoDir)) await this.repository.removeWorktree(repoDir, branch);
+      await fs.rm(workspaceDir, { recursive: true, force: true });
+    });
     this.branchDirs.delete(branch);
   }
 
@@ -2076,9 +2158,11 @@ export class WorkspaceService implements IWorkspaceService {
   /**
    * Remove, in every workspace directory under the root, each entry of its
    * `tmp/` folder last modified more than `olderThanMs` ago — the platform's
-   * periodic cleanup (see `TmpSweeper`). Judged on the entry's own `lstat`,
+   * periodic cleanup (see {@link jobs}). Judged on the entry's own `lstat`,
    * never through a link. Returns how many entries went, per workspace.
-   * An aborted `signal` ends the sweep at the next entry (see `TmpSweeper`).
+   * An aborted `signal` ends the sweep at the next entry: it removes nothing
+   * more, though one stuck inside a filesystem call (a hung mount) ends only
+   * when that call returns.
    */
   async sweepTmp(
     olderThanMs: number = TMP_MAX_AGE_MS,
@@ -2251,12 +2335,12 @@ export class WorkspaceService implements IWorkspaceService {
    * runs the op WITHOUT acquiring when the caller already holds the lock, so
    * two requests from that holder would interleave.
    *
-   * The reach of the guarantee, exactly: within this process, one mutation at
-   * a time per resolved path. ACROSS instances the version-control lock row is the
-   * coordinator, and it agrees with this queue only because `PUT /file`
-   * canonicalises the path before taking either (see `canonicalRelativePath`);
-   * a caller that reaches the service directly with an odd spelling gets the
-   * local queue and whatever lock it took itself. Case is not folded: on the
+   * The reach of the guarantee, exactly: one mutation at a time per resolved
+   * path, on this server-worker and across all of them (the turn is the
+   * deployment's `file-path` lock, keyed by the resolved path on the disk the
+   * workers share). The version-control lock row says WHO may write a file;
+   * this says that two writes by that one holder, landing on two workers at
+   * once, still compare and write one after the other. Case is not folded: on the
    * Linux deployment target `Foo.md` and `foo.md` are two files, and treating
    * them as one would be a worse bug than the race it would close.
    */
@@ -2283,33 +2367,84 @@ export class WorkspaceService implements IWorkspaceService {
    * files), and a delete never starts while a folder under it is being kept.
    * Not re-entrant: take it once, and never around another folder's turn.
    *
-   * The reach of the guarantee, like {@link withPathTurn}'s: within this
-   * process, over this process's clones. Across instances the version-control lock
-   * rows coordinate — the placeholder write takes its own path's lock, as the
-   * folder delete takes each file's — and each clone's changes meet in git,
-   * as any write into a folder another instance deletes already does.
+   * The reach of the guarantee has two halves. On THIS server-worker, turns
+   * wait for each other exactly when their folders overlap, so changes in
+   * folders side by side run together. ACROSS server-workers, one worker at
+   * a time changes the folder structure of a checkout at all (see
+   * {@link whileHoldingFolderStructure}): "is, or sits inside" is not
+   * compared between workers, the whole checkout is one key. A file's own
+   * turn ({@link withPathTurn}) may be taken inside a folder's, never around
+   * it.
    */
   async withFolderTurn<T>(workspaceId: string, wsDir: string, op: () => Promise<T>): Promise<T> {
-    const { relativePath: relativeDir, absolutePath: absoluteDir } = await this.resolveInsideRepo(workspaceId, wsDir);
+    const { workspaceDir, relativePath: relativeDir, absolutePath: absoluteDir } = await this.resolveInsideRepo(
+      workspaceId,
+      wsDir,
+    );
     assertValidPath(relativeDir);
-    const overlaps = (held: string) =>
-      held === absoluteDir ||
-      held.startsWith(absoluteDir + path.sep) ||
-      absoluteDir.startsWith(held + path.sep);
-    // Check-and-claim with no await in between, so two callers cannot both
-    // find the subtree free.
-    for (;;) {
-      const waiting = [...this.folderTurns].filter(([held]) => overlaps(held)).map(([, turn]) => turn);
-      if (waiting.length === 0) break;
-      await Promise.all(waiting);
+    return this.whileHoldingFolderStructure(workspaceDir, async () => {
+      const overlaps = (held: string) =>
+        held === absoluteDir ||
+        held.startsWith(absoluteDir + path.sep) ||
+        absoluteDir.startsWith(held + path.sep);
+      // Check-and-claim with no await in between, so two callers cannot both
+      // find the subtree free.
+      for (;;) {
+        const waiting = [...this.folderTurns].filter(([held]) => overlaps(held)).map(([, turn]) => turn);
+        if (waiting.length === 0) break;
+        await Promise.all(waiting);
+      }
+      let release!: () => void;
+      this.folderTurns.set(absoluteDir, new Promise<void>((resolve) => (release = resolve)));
+      try {
+        return await op();
+      } finally {
+        this.folderTurns.delete(absoluteDir);
+        release();
+      }
+    });
+  }
+
+  /**
+   * Run `op` while THIS server-worker holds the checkout's folder-structure
+   * lock, shared between every folder turn the worker has in flight for that
+   * checkout: the first one in takes the lock, the last one out gives it
+   * back. So the worker's own turns are ordered among themselves by which
+   * folders overlap (above), and no other worker changes the checkout's
+   * folder structure meanwhile.
+   */
+  private async whileHoldingFolderStructure<T>(workspaceDir: string, op: () => Promise<T>): Promise<T> {
+    let hold = this.folderHolds.get(workspaceDir);
+    if (!hold) {
+      let leave!: () => void;
+      const left = new Promise<void>((resolve) => (leave = resolve));
+      let enter!: () => void;
+      let refuse!: (err: unknown) => void;
+      const entered = new Promise<void>((resolve, reject) => {
+        enter = resolve;
+        refuse = reject;
+      });
+      // A refusal reaches every user through `entered`; nothing else awaits it.
+      entered.catch(() => undefined);
+      hold = { users: 0, entered, leave };
+      this.folderHolds.set(workspaceDir, hold);
+      void this.folderStructure
+        .run(workspaceDir, () => {
+          enter();
+          return left;
+        })
+        .catch(refuse);
     }
-    let release!: () => void;
-    this.folderTurns.set(absoluteDir, new Promise<void>((resolve) => (release = resolve)));
+    hold.users += 1;
     try {
+      await hold.entered;
       return await op();
     } finally {
-      this.folderTurns.delete(absoluteDir);
-      release();
+      hold.users -= 1;
+      if (hold.users === 0) {
+        if (this.folderHolds.get(workspaceDir) === hold) this.folderHolds.delete(workspaceDir);
+        hold.leave();
+      }
     }
   }
 
@@ -2345,17 +2480,11 @@ export class WorkspaceService implements IWorkspaceService {
     }
     const run = (): Promise<T> =>
       this.heldTurns.run(new Map([...(held ?? []), [absolutePath, { tail: Promise.resolve() }]]), op);
-    const previous = this.writeTurns.get(absolutePath);
-    const turn = previous ? previous.then(run) : run();
-    const tail = turn.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.writeTurns.set(absolutePath, tail);
-    void tail.then(() => {
-      if (this.writeTurns.get(absolutePath) === tail) this.writeTurns.delete(absolutePath);
-    });
-    return turn;
+    // The file's lock: callers on this server-worker take their turn in call
+    // order, and one server-worker at a time holds the file. Checkouts are on
+    // the disk every worker shares, so the resolved path names the same file
+    // to all of them.
+    return this.fileTurns.run(absolutePath, run);
   }
 
   /**

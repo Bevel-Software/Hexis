@@ -1,0 +1,263 @@
+import { describe, expect, it } from 'vitest';
+import { runSupervisor, workersFromEnv, type ClusterLike, type WorkerLike } from '../index.js';
+
+/** A stand-in for `node:cluster`: workers are records, and the test decides when one listens or exits. */
+class FakeCluster implements ClusterLike {
+  readonly forked: Array<FakeWorker> = [];
+  private exitListeners: Array<(worker: WorkerLike, code: number | null, signal: string | null) => void> = [];
+  private listeningListeners: Array<(worker: WorkerLike) => void> = [];
+
+  fork(env?: NodeJS.ProcessEnv): WorkerLike {
+    const worker = new FakeWorker(this.forked.length + 1, env ?? {}, (w, code, signal) => {
+      for (const listener of this.exitListeners) listener(w, code, signal);
+    });
+    this.forked.push(worker);
+    return worker;
+  }
+
+  on(event: 'exit' | 'listening', listener: never): unknown {
+    if (event === 'exit') this.exitListeners.push(listener);
+    else this.listeningListeners.push(listener);
+    return this;
+  }
+
+  listen(worker: FakeWorker): void {
+    for (const listener of this.listeningListeners) listener(worker);
+  }
+
+  alive(): FakeWorker[] {
+    return this.forked.filter((w) => !w.isDead());
+  }
+}
+
+class FakeWorker implements WorkerLike {
+  private dead = false;
+  readonly signals: string[] = [];
+  /** A worker that ignores SIGTERM, for the kill-after-grace case. */
+  stubborn = false;
+  readonly process: WorkerLike['process'];
+
+  constructor(
+    readonly id: number,
+    readonly env: NodeJS.ProcessEnv,
+    private readonly exited: (worker: WorkerLike, code: number | null, signal: string | null) => void,
+  ) {
+    this.process = {
+      pid: 1000 + id,
+      kill: (signal = 'SIGTERM') => {
+        this.signals.push(signal);
+        if (signal === 'SIGKILL' || !this.stubborn) this.exit(0, signal);
+        return true;
+      },
+    };
+  }
+
+  isDead(): boolean {
+    return this.dead;
+  }
+
+  exit(code: number | null, signal: string | null = null): void {
+    if (this.dead) return;
+    this.dead = true;
+    this.exited(this, code, signal);
+  }
+}
+
+/** A process the test signals by hand, and whose exit is recorded. */
+function fakeProcess() {
+  const handlers = new Map<string, () => void>();
+  const exits: number[] = [];
+  return {
+    on: (event: string, handler: () => void) => void handlers.set(event, handler),
+    exit: (code: number) => void exits.push(code),
+    signal: (name: string) => handlers.get(name)?.(),
+    exits,
+  };
+}
+
+/** A clock and timers the test advances. */
+function fakeTime() {
+  let now = 0;
+  let nextId = 1;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  return {
+    now: () => now,
+    setTimeout: (fn: () => void, ms: number) => {
+      const id = nextId++;
+      timers.set(id, { at: now + ms, fn });
+      return id;
+    },
+    clearTimeout: (id: unknown) => void timers.delete(id as number),
+    advance(ms: number) {
+      const until = now + ms;
+      for (;;) {
+        const due = [...timers.entries()].filter(([, t]) => t.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].fn();
+      }
+      now = until;
+    },
+  };
+}
+
+const quietLog = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+function supervise(workers: number, more: Partial<Parameters<typeof runSupervisor>[0]> = {}) {
+  const cluster = new FakeCluster();
+  const proc = fakeProcess();
+  const time = fakeTime();
+  const supervisor = runSupervisor({
+    workers,
+    cluster,
+    process: proc as never,
+    log: quietLog,
+    now: time.now,
+    setTimeout: time.setTimeout,
+    clearTimeout: time.clearTimeout,
+    ...more,
+  });
+  return { cluster, proc, time, supervisor };
+}
+
+describe('the supervisor', () => {
+  it('starts every worker with its slot, the worker count and one boot id for all of them', () => {
+    const { cluster, supervisor } = supervise(3);
+    expect(cluster.forked.map((w) => w.env.SERVER_WORKER_SLOT)).toEqual(['1', '2', '3']);
+    expect(new Set(cluster.forked.map((w) => w.env.SERVER_WORKERS))).toEqual(new Set(['3']));
+    const bootIds = new Set(cluster.forked.map((w) => w.env.SERVER_BOOT_ID));
+    expect(bootIds.size).toBe(1);
+    expect([...bootIds][0]).toMatch(/^[0-9a-f]{16}$/);
+    expect(supervisor.listening()).toBe(0);
+    for (const worker of cluster.forked) cluster.listen(worker);
+    expect(supervisor.listening()).toBe(3);
+  });
+
+  it('starts another worker in the slot of one that dies, with the same boot id', () => {
+    const { cluster, time, supervisor } = supervise(2);
+    for (const worker of cluster.forked) cluster.listen(worker);
+    time.advance(60_000);
+    cluster.forked[0]!.exit(1);
+    expect(supervisor.listening()).toBe(1);
+    time.advance(1_000);
+    expect(cluster.forked).toHaveLength(3);
+    const replacement = cluster.forked[2]!;
+    expect(replacement.env.SERVER_WORKER_SLOT).toBe('1');
+    expect(replacement.env.SERVER_BOOT_ID).toBe(cluster.forked[0]!.env.SERVER_BOOT_ID);
+    cluster.listen(replacement);
+    expect(supervisor.listening()).toBe(2);
+  });
+
+  it('gives up, stops the others and exits non-zero when workers keep failing to start', async () => {
+    const { cluster, proc, time, supervisor } = supervise(2, { maxFailedStarts: 3 });
+    cluster.listen(cluster.forked[1]!);
+    // Worker 1 dies at start, again and again; worker 2 is fine but has just started too.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const failing = cluster.forked.filter((w) => w.env.SERVER_WORKER_SLOT === '1').at(-1)!;
+      failing.exit(1);
+      // Long enough for the next attempt to be started, short enough that it has not lived long.
+      time.advance(5_000);
+    }
+    expect(proc.exits).toEqual([1]);
+    expect(await supervisor.done).toBe(1);
+    expect(cluster.alive()).toEqual([]);
+  });
+
+  it('a worker that listened resets the count of failed starts', () => {
+    const { cluster, proc, time } = supervise(1, { maxFailedStarts: 2 });
+    cluster.forked[0]!.exit(1);
+    time.advance(2_000);
+    cluster.listen(cluster.forked[1]!);
+    cluster.forked[1]!.exit(1);
+    time.advance(2_000);
+    expect(proc.exits).toEqual([]);
+    expect(cluster.forked).toHaveLength(3);
+  });
+
+  it('on SIGTERM tells every worker to stop, starts none again, and exits zero once they have gone', async () => {
+    const { cluster, proc, time, supervisor } = supervise(3);
+    for (const worker of cluster.forked) cluster.listen(worker);
+    proc.signal('SIGTERM');
+    expect(cluster.forked.map((w) => w.signals)).toEqual([['SIGTERM'], ['SIGTERM'], ['SIGTERM']]);
+    time.advance(100);
+    expect(proc.exits).toEqual([0]);
+    expect(await supervisor.done).toBe(0);
+    time.advance(60_000);
+    expect(cluster.forked).toHaveLength(3);
+  });
+
+  it('kills a worker that has not stopped when the grace runs out', () => {
+    const { cluster, proc, time } = supervise(2, { shutdownGraceMs: 5_000 });
+    cluster.forked[0]!.stubborn = true;
+    proc.signal('SIGINT');
+    time.advance(4_000);
+    expect(proc.exits).toEqual([]);
+    time.advance(2_000);
+    expect(cluster.forked[0]!.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(proc.exits).toEqual([0]);
+  });
+
+  it('on SIGHUP replaces the workers one at a time, each replacement listening before the old one is stopped', async () => {
+    const { cluster, proc, supervisor } = supervise(2);
+    const [first, second] = cluster.forked as [FakeWorker, FakeWorker];
+    cluster.listen(first);
+    cluster.listen(second);
+    proc.signal('SIGHUP');
+    // Slot 1's replacement is started; nothing is stopped until it listens.
+    expect(cluster.forked).toHaveLength(3);
+    expect(first.isDead()).toBe(false);
+    cluster.listen(cluster.forked[2]!);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(first.signals).toEqual(['SIGTERM']);
+    expect(second.isDead()).toBe(false);
+    // Then slot 2.
+    expect(cluster.forked).toHaveLength(4);
+    expect(cluster.forked[3]!.env.SERVER_WORKER_SLOT).toBe('2');
+    cluster.listen(cluster.forked[3]!);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(second.signals).toEqual(['SIGTERM']);
+    expect(supervisor.listening()).toBe(2);
+    // The old workers' exits were expected: nothing was started in their place.
+    expect(cluster.forked).toHaveLength(4);
+    expect(proc.exits).toEqual([]);
+  });
+
+  it('keeps the old worker serving when its replacement cannot start', async () => {
+    const { cluster, proc, time } = supervise(1);
+    const old = cluster.forked[0]!;
+    cluster.listen(old);
+    proc.signal('SIGHUP');
+    cluster.forked[1]!.exit(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    time.advance(60_000);
+    expect(old.isDead()).toBe(false);
+    expect(old.signals).toEqual([]);
+    expect(cluster.alive()).toEqual([old]);
+  });
+});
+
+describe('workersFromEnv', () => {
+  it('defaults to one worker keeping its state in memory', () => {
+    expect(workersFromEnv({})).toEqual({ workers: 1, stateBackend: 'memory' });
+  });
+
+  it('shares state through Postgres as soon as there is more than one worker', () => {
+    expect(workersFromEnv({ SERVER_WORKERS: '4' })).toEqual({ workers: 4, stateBackend: 'postgres' });
+  });
+
+  it('lets one worker run on Postgres state, and refuses several on memory', () => {
+    expect(workersFromEnv({ SERVER_WORKERS: '1', STATE_BACKEND: 'postgres' })).toEqual({ workers: 1, stateBackend: 'postgres' });
+    expect(() => workersFromEnv({ SERVER_WORKERS: '2', STATE_BACKEND: 'memory' })).toThrow(/cannot be used/);
+  });
+
+  it('refuses a worker count or a backend it does not know', () => {
+    for (const bad of ['0', '-1', '1.5', 'many', '65']) {
+      expect(() => workersFromEnv({ SERVER_WORKERS: bad })).toThrow(/SERVER_WORKERS/);
+    }
+    expect(() => workersFromEnv({ STATE_BACKEND: 'redis' })).toThrow(/STATE_BACKEND/);
+  });
+});

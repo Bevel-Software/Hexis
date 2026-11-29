@@ -4,7 +4,38 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
-import { moduleBoundaries, MODULE_BOUNDARY_EXCEPTIONS } from './eslint.module-boundaries.js'
+import {
+  moduleBoundaries,
+  MODULE_BOUNDARY_EXCEPTIONS,
+  MODULE_BOUNDARY_TEST_FILES,
+} from './eslint.module-boundaries.js'
+import { workerStatePlugin } from './eslint.worker-state.js'
+
+// What each layer of the backend is told when it imports a layer it may not;
+// the block that uses them, below, says what the layers are.
+const LAYERS_DOC = 'See "the layers of the backend" in eslint.config.js and Architecture.md.'
+const LAYER_MESSAGES = {
+  module:
+    'Layers: a domain module imports the contracts (contracts/) and the shared utilities, never an implementation ' +
+    'of the state contracts, the server-worker\'s wiring or the supervisor. Take what you need as a constructor ' +
+    `argument typed by its contract; the composition root hands in the implementation. ${LAYERS_DOC}`,
+  contracts:
+    'Layers: contracts/ holds interfaces and data only and imports nothing of the package, so that everything ' +
+    `may depend on it. Move behaviour to the layer that implements the contract. ${LAYERS_DOC}`,
+  shared:
+    'Layers: shared/ holds utilities every layer may use, so it imports none of them: no implementation of the ' +
+    `state contracts, no wiring, no supervisor. ${LAYERS_DOC}`,
+  stateMemory:
+    'Layers: state-memory/ implements the state contracts inside one process and imports the contracts and the ' +
+    `shared utilities, nothing of the application and not the Postgres implementation. ${LAYERS_DOC}`,
+  statePostgres:
+    'Layers: state-postgres/ implements the state contracts across server-workers and imports the contracts, the ' +
+    'shared utilities and the database driver. What it needs of the in-process implementation it is handed as a ' +
+    `contract by the composition root. ${LAYERS_DOC}`,
+  supervisor:
+    'Layers: the supervisor is the parent process and must not be able to load the application: it imports ' +
+    `Node's own modules and its own files, nothing else. ${LAYERS_DOC}`,
+}
 
 // The process-wide live bindings a backend module must not import; see the
 // block that uses them below.
@@ -162,7 +193,97 @@ export default defineConfig([
     root: import.meta.dirname,
     exceptions: MODULE_BOUNDARY_EXCEPTIONS,
     paths: { 'packages/core-backend': LIVE_BINDING_PATHS },
+    // A domain module imports the contracts and the shared utilities, never
+    // an implementation of the state contracts, the server-worker's wiring or
+    // the supervisor (see the layers below). At folder depth d, d+2 `../`
+    // lead from a module file to `src/`.
+    layers: {
+      'packages/core-backend': (depth) => [
+        {
+          regex: `^(?:\\.\\./){${depth + 2}}(?:state-memory|state-postgres|core|tenancy|supervisor)/`,
+          message: LAYER_MESSAGES.module,
+        },
+      ],
+    },
   }),
+  // The layers of the backend. A deployment runs several identical
+  // server-workers, and a module is correct across them only if everything it
+  // keeps beyond one request goes through a state contract. The folders make
+  // that a matter of what may import what:
+  //
+  //   contracts/        interfaces and data. Imports nothing of the package.
+  //   shared/           utilities with no state of their own. Imports contracts.
+  //   state-memory/     the state contracts inside one process.
+  //   state-postgres/   the state contracts across server-workers.
+  //   modules/          the domains. Import contracts and shared (above).
+  //   core/, tenancy/   the server-worker: the one place that names an
+  //                     implementation and hands it to the modules.
+  //   supervisor/       the parent process. Imports nothing of the package.
+  //
+  // The two implementations are siblings: neither imports the other, each is
+  // handed what it needs of the other as a contract. So a module cannot reach
+  // a database lock, an implementation cannot reach a module, and the parent
+  // process cannot load the application. Tests are untouched: a suite builds
+  // its fixture from whichever implementation it needs.
+  ...[
+    ['contracts', 'modules|core|tenancy|shared|state-memory|state-postgres|supervisor', LAYER_MESSAGES.contracts],
+    ['shared', 'core|tenancy|state-memory|state-postgres|supervisor', LAYER_MESSAGES.shared],
+    ['state-memory', 'modules|core|tenancy|state-postgres|supervisor', LAYER_MESSAGES.stateMemory],
+    ['state-postgres', 'modules|core|tenancy|state-memory|supervisor', LAYER_MESSAGES.statePostgres],
+  ].map(([folder, forbidden, message]) => ({
+    name: `layers/core-backend/${folder}`,
+    files: [`packages/core-backend/src/${folder}/**/*.ts`],
+    ignores: MODULE_BOUNDARY_TEST_FILES,
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: LIVE_BINDING_PATHS,
+          patterns: [{ regex: `^(?:\\.\\./)+(?:${forbidden})/`, message }],
+        },
+      ],
+    },
+  })),
+  {
+    name: 'layers/core-backend/supervisor',
+    files: ['packages/core-backend/src/supervisor/**/*.ts'],
+    ignores: MODULE_BOUNDARY_TEST_FILES,
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        // Node's own modules and the supervisor's own files, and nothing else.
+        { patterns: [{ regex: '^(?!node:|\\./)', message: LAYER_MESSAGES.supervisor }] },
+      ],
+    },
+  },
+  {
+    // State kept in one server-worker's memory, where the other workers
+    // cannot see it, and work on a timer, which runs once per worker. The
+    // rule's own file says what it flags and why (`eslint.worker-state.js`);
+    // it applies to the domain modules, which is where a request's state must
+    // not live. The server-worker's wiring (`core/`) and the implementations
+    // of the state contracts are where such state is meant to be.
+    //
+    // CI lints the files a change touches and holds each to no more problems
+    // than it had (`scripts/lint-ratchet.mjs`), so a file that predates the
+    // rule keeps what it has until it is worked on, and a new file starts
+    // clean. What stays in a worker on purpose carries a disable comment with
+    // the reason, which is the register of exceptions.
+    name: 'worker-local-state/core-backend',
+    files: ['packages/core-backend/src/modules/**/*.ts'],
+    ignores: MODULE_BOUNDARY_TEST_FILES,
+    plugins: { bevel: workerStatePlugin },
+    rules: { 'bevel/no-worker-local-state': 'error' },
+  },
+  {
+    // The same plugin, registered with the rule OFF, wherever a disable
+    // comment may name it: a comment naming a rule ESLint has not loaded is
+    // itself an error.
+    name: 'worker-local-state/known-elsewhere',
+    files: ['packages/**/*.{ts,tsx}', 'apps/**/*.{ts,tsx}'],
+    ignores: ['packages/core-backend/src/modules/**/*.ts'],
+    plugins: { bevel: workerStatePlugin },
+  },
   {
     // Operator scripts, run by hand with `node`, not bundled and not typed.
     // CommonJS is what `node scripts/x.cjs` wants, so the rule that forbids

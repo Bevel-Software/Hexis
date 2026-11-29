@@ -10,14 +10,20 @@
 import type { ILease, ISignal, StateServices } from '../contracts/state/index.js';
 import { InFlightGuards } from './in-flight-guards.js';
 import { AlwaysHeldLease, JobRunner } from './job-runner.js';
-import { MemoryKeyedLock, type MemoryKeyedLockOptions } from './memory-keyed-lock.js';
+import { InProcessKeyedLock as MemoryKeyedLock, type InProcessKeyedLockOptions as MemoryKeyedLockOptions } from '../shared/in-process-keyed-lock.js';
 import { MemorySharedState } from './memory-shared-state.js';
 import { MemorySignal } from './memory-signal.js';
 import { WorkerCaches } from './worker-caches.js';
 
 export { InFlightGuards } from './in-flight-guards.js';
 export { AlwaysHeldLease, JobRunner, type JobRunnerOptions } from './job-runner.js';
-export { DEFAULT_LOCK_WAIT_MS, MemoryKeyedLock, type MemoryKeyedLockOptions } from './memory-keyed-lock.js';
+// The lock inside one process is plain queueing with no I/O, so it lives with
+// the shared utilities, where a module's own default can reach it too.
+export {
+  DEFAULT_LOCK_WAIT_MS,
+  InProcessKeyedLock as MemoryKeyedLock,
+  type InProcessKeyedLockOptions as MemoryKeyedLockOptions,
+} from '../shared/in-process-keyed-lock.js';
 export { MemorySharedState } from './memory-shared-state.js';
 export {
   MemorySignal,

@@ -379,8 +379,9 @@ export async function createCoreServer(
       core.authProviders,
       core.config.loginPasswordEnabled,
       // The cookie's Secure flag follows the scheme the deployment is reached
-      // on, as the SSO providers' does: one rule for every sign-in path.
-      { cookieSecure: authCookieSecure(core.config.publicBackendUrl) },
+      // on, as the SSO providers' does: one rule for every sign-in path. The
+      // attempt limits are counted in the deployment's shared state.
+      { cookieSecure: authCookieSecure(core.config.publicBackendUrl), shared: core.state.shared },
     ),
   );
 
@@ -752,7 +753,7 @@ export async function createCoreServer(
       anyWorkspaceId: async () => (await core.workspaceService.findAnyWorkspaceId()) ?? core.kb.defaultWorkspaceId(),
     },
   }));
-  app.use('/api', createEventsRoutes(core.eventBus, core.authMiddleware, eventDelivery));
+  app.use('/api', createEventsRoutes(core.eventBus, core.authMiddleware, eventDelivery, core.state.signal));
   app.use('/api', core.authMiddleware, createDiffRoutes(
     core.diffService,
     core.authService,

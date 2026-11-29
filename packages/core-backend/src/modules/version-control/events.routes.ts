@@ -47,6 +47,14 @@ import express from 'express';
 import { type VersionControlEvent } from '@bevel-software/platform-shared';
 import type { VersionControlEventBus } from './event-bus.js';
 import type { IEventDelivery } from './events-delivery.js';
+import type { AskTopic, ISignal, SignalTopic } from '../../contracts/state/index.js';
+
+/** A stream opened for a session id: whichever server-worker held an older stream for it ends that one. */
+const SESSION_OPENED: SignalTopic<{ sessionId: string }> = { name: 'event-session-opened' };
+/** A session's focus was set through a worker that may not hold its stream. */
+const SESSION_FOCUS: SignalTopic<{ sessionId: string; userId: string; focus: string[] }> = { name: 'event-session-focus' };
+/** Who holds a session's stream answers whose session it is. */
+const SESSION_HELD: AskTopic<{ sessionId: string }, { userId: string }> = { name: 'event-session-held' };
 import '../auth/index.js'; // Express Request augmentation
 
 /** Interval between SSE keep-alive comments (ms). 25 s sits comfortably under
@@ -107,15 +115,73 @@ export function createEventsRoutes(
   bus: VersionControlEventBus,
   authMiddleware: express.RequestHandler,
   delivery: IEventDelivery,
+  /**
+   * The deployment's signal. A session's stream is held by the server-worker
+   * that accepted it, and the request that sets its focus may land on any
+   * other: with the signal that request reaches the worker holding the
+   * stream. Absent (a harness, one worker), a focus is set where it lands.
+   */
+  signal?: ISignal,
 ): express.Router {
   const router = express.Router();
 
   /**
-   * Process-wide session registry. The same map services the SSE open
-   * (creates the entry) and the focus POST (mutates `focusedWorkspaceIds`).
-   * Entries clear when the SSE connection closes.
+   * The sessions whose streams THIS server-worker holds. The same map
+   * services the SSE open (creates the entry) and the focus POST (mutates
+   * `focusedWorkspaceIds`). Entries clear when the SSE connection closes.
    */
+  // eslint-disable-next-line bevel/no-worker-local-state -- the response streams themselves: they cannot live anywhere but the worker holding the sockets; other workers reach them through the signal below
   const sessions = new Map<string, ActiveSession>();
+
+  /**
+   * End this worker's stream for `sessionId`, if it holds one: a newer stream
+   * for the same id has opened, here or on another worker. Two streams for
+   * one session id would double-fire every event to that browser, and the
+   * old response would linger in keep-alive until the network timed it out.
+   */
+  const supersede = (sessionId: string): void => {
+    const existing = sessions.get(sessionId);
+    if (!existing || existing.closed) return;
+    // Tear down the bus subscription + heartbeat FIRST, then mark closed,
+    // then end the response. Order matters: marking `closed` before cleanup
+    // would make the OS-close handler's own cleanup short-circuit (it
+    // returns early on `closed`), leaking the subscriber + heartbeat for
+    // this session id forever.
+    try {
+      existing.cleanup();
+    } catch (err) {
+      log.warn(`supersede cleanup threw for session=${sessionId}:`, { err });
+    }
+    existing.closed = true;
+    try {
+      if (!existing.res.writableEnded) existing.res.end();
+    } catch (err) {
+      log.warn(`failed to end superseded SSE response for session=${sessionId}:`, { err });
+    }
+  };
+
+  /** Set the focus of this worker's stream for `sessionId`, when it holds one of that user's. */
+  const applyFocus = (sessionId: string, userId: string, next: string[]): void => {
+    const session = sessions.get(sessionId);
+    if (!session || session.closed || session.userId !== userId) return;
+    const previous = session.focusedWorkspaceIds;
+    session.focusedWorkspaceIds = next;
+    log.info(`FOCUS session=${sessionId} user=${userId} ${previous.join(',') || '(none)'} → ${next.join(',')}`);
+  };
+
+  // A stream opened on another worker under an id this one holds: ours is the old one.
+  signal?.on(SESSION_OPENED, 'every-worker', ({ sessionId }, origin) => {
+    if (!origin.local) supersede(sessionId);
+  });
+  // A focus set through another worker, for a stream this one may hold.
+  signal?.on(SESSION_FOCUS, 'every-worker', ({ sessionId, userId, focus }, origin) => {
+    if (!origin.local) applyFocus(sessionId, userId, focus);
+  });
+  // "Does anybody hold this session, and whose is it?", asked by the worker a focus request landed on.
+  signal?.answer(SESSION_HELD, ({ sessionId }) => {
+    const session = sessions.get(sessionId);
+    return session && !session.closed ? { userId: session.userId } : undefined;
+  });
 
   router.get('/events', authMiddleware, (req, res) => {
     const sessionId = typeof req.query.session === 'string' ? req.query.session : '';
@@ -138,31 +204,10 @@ export function createEventsRoutes(
 
     // If a previous session with the same id is still registered (e.g.
     // browser refresh that reuses sessionStorage), close it gracefully
-    // before we replace it. Two SSE streams for one session id would
-    // double-fire every event to that browser. We also `end()` the old
-    // response so the underlying TCP socket goes away immediately —
-    // without that, the previous `res` lingers in keep-alive state
-    // until the network times it out (minutes), wasting an FD per
-    // refresh.
-    const existing = sessions.get(sessionId);
-    if (existing && !existing.closed) {
-      // Tear down the bus subscription + heartbeat FIRST, then mark
-      // closed, then end the response. Order matters: marking `closed`
-      // before cleanup would make the OS-close handler's own cleanup
-      // short-circuit (it returns early on `closed`), leaking the
-      // subscriber + heartbeat for this session id forever.
-      try {
-        existing.cleanup();
-      } catch (err) {
-        log.warn(`supersede cleanup threw for session=${sessionId}:`, { err });
-      }
-      existing.closed = true;
-      try {
-        if (!existing.res.writableEnded) existing.res.end();
-      } catch (err) {
-        log.warn(`failed to end superseded SSE response for session=${sessionId}:`, { err });
-      }
-    }
+    // before we replace it: here, and on whichever other server-worker
+    // holds it.
+    supersede(sessionId);
+    signal?.publish(SESSION_OPENED, { sessionId });
 
     const session: ActiveSession = {
       sessionId,
@@ -183,7 +228,7 @@ export function createEventsRoutes(
       const verdict = delivery.judge(event, viewer);
       session.queue = session.queue.then(async () => {
         const deliverable = await verdict;
-        if (deliverable && !session.closed) writeSseEvent(res, deliverable);
+        if (deliverable && !session.closed) writeSseEvent(res, deliverable, bus.mark);
       }).catch((err: unknown) => {
         log.warn(`write to session=${sessionId} failed:`, { err });
       });
@@ -199,22 +244,38 @@ export function createEventsRoutes(
     // Replay anything the client missed since their last seen id. Browsers
     // auto-send `Last-Event-ID` when EventSource reconnects, so this just
     // works — no client cooperation needed beyond using the standard API.
+    //
+    // The id a stream carries is `<mark>:<n>`: the number is the counter of
+    // the server-worker that wrote it, and the mark says which one (see
+    // `VersionControlEventBus.mark`). A reconnect that lands on another
+    // worker, or on this one after a restart, brings a mark that is not this
+    // bus's: its number means nothing here, so the client is told to refetch.
     const lastSeenHeader = req.headers['last-event-id'];
-    const lastSeenId = typeof lastSeenHeader === 'string' ? Number(lastSeenHeader) : NaN;
-    if (Number.isFinite(lastSeenId) && lastSeenId > 0) {
-      const replay = bus.replayAfter(lastSeenId, {
-        userId,
-        getFocusedWorkspaceIds: () => session.focusedWorkspaceIds,
-      });
+    const lastSeen = typeof lastSeenHeader === 'string' ? parseEventId(lastSeenHeader) : null;
+    if (lastSeen !== null && lastSeen.n > 0) {
+      const replay =
+        lastSeen.mark === bus.mark
+          ? bus.replayAfter(lastSeen.n, {
+              userId,
+              getFocusedWorkspaceIds: () => session.focusedWorkspaceIds,
+            })
+          : null;
       if (replay === null) {
-        // Buffer evicted past `lastSeenId` — client must refetch from
-        // scratch rather than trust a partial replay.
-        writeSseEvent(res, {
-          id: 0,
-          ts: new Date().toISOString(),
-          kind: 'resync',
-          reason: 'last-event-id too old; ring buffer evicted',
-        });
+        // Buffer evicted past the id, or an id another worker numbered — the
+        // client must refetch from scratch rather than trust a partial replay.
+        writeSseEvent(
+          res,
+          {
+            id: 0,
+            ts: new Date().toISOString(),
+            kind: 'resync',
+            reason:
+              lastSeen.mark === bus.mark
+                ? 'last-event-id too old; ring buffer evicted'
+                : 'last-event-id was numbered by another server process',
+          },
+          bus.mark,
+        );
       } else {
         // The same rule as live delivery, queued ahead of anything live.
         for (const event of replay) push(event);
@@ -247,22 +308,26 @@ export function createEventsRoutes(
     log.info(`open session=${sessionId} user=${userId} subscribers=${bus.size()}`);
   });
 
-  router.post('/events/:sessionId/focus', authMiddleware, express.json(), (req, res) => {
+  router.post('/events/:sessionId/focus', authMiddleware, express.json(), async (req, res) => {
     const sessionId = String(req.params.sessionId ?? '');
     const userId = req.userId!;
     if (!sessionId) {
       res.status(400).json({ error: 'sessionId is required' });
       return;
     }
-    const session = sessions.get(sessionId);
-    if (!session || session.closed) {
+    // Whose session it is: this worker's own record when it holds the
+    // stream, else the answer of the worker that does.
+    const local = sessions.get(sessionId);
+    const holder =
+      local && !local.closed ? { userId: local.userId } : await signal?.ask(SESSION_HELD, { sessionId });
+    if (!holder) {
       // 404 is the cleanest signal — the client should open a new SSE
       // stream and POST focus again on success. (Browser EventSource
       // auto-reconnects, so this should be rare in practice.)
       res.status(404).json({ error: 'Session not found' });
       return;
     }
-    if (session.userId !== userId) {
+    if (holder.userId !== userId) {
       // Hard 403 — a user must never be able to set focus on another
       // user's session, which would let them mirror that user's events
       // into their own connection. Belt-and-braces; cookie auth already
@@ -287,13 +352,11 @@ export function createEventsRoutes(
       : [];
     // Primary first, de-duplicated: `matches` walks this list per event.
     const next = [...new Set([workspaceId, ...extra])].slice(0, MAX_WATCHED_WORKSPACES);
-    const previous = session.focusedWorkspaceIds;
-    session.focusedWorkspaceIds = next;
-    log.info(
-      `FOCUS session=${sessionId} user=${userId} ${
-        previous.join(',') || '(none)'
-      } → ${next.join(',')}`,
-    );
+    // Set here when this worker holds the stream, and told to the others
+    // either way: the stream may be on one of them, and during a reconnect
+    // briefly on two.
+    applyFocus(sessionId, userId, next);
+    signal?.publish(SESSION_FOCUS, { sessionId, userId, focus: next });
     res.json({ status: 'ok', focusedWorkspaceId: workspaceId, focusedWorkspaceIds: next });
   });
 
@@ -308,13 +371,27 @@ export function createEventsRoutes(
  *   \n
  *
  * The `id` field is what the browser's EventSource exposes as
- * `event.lastEventId` and re-sends as `Last-Event-ID` on reconnect.
+ * `event.lastEventId` and re-sends as `Last-Event-ID` on reconnect. With a
+ * `mark` it is `<mark>:<n>`, which is what lets a reconnect be told apart
+ * from one that reached another server process (see the replay above).
  * Data is a single line of JSON — never embedded newlines, which would
  * break the SSE parser. JSON.stringify guarantees that.
  */
-function writeSseEvent(res: Response, event: VersionControlEvent): void {
-  res.write(`id: ${event.id}\n`);
+function writeSseEvent(res: Response, event: VersionControlEvent, mark?: string): void {
+  res.write(`id: ${mark === undefined ? event.id : `${mark}:${event.id}`}\n`);
   res.write(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+/**
+ * Read a `Last-Event-ID`: `<mark>:<n>`. An id with no mark (a stream opened
+ * on a release before marks) reads as mark `''`, which no bus has, so its
+ * client is told to refetch once. Null for anything that is not an id.
+ */
+function parseEventId(header: string): { mark: string; n: number } | null {
+  const colon = header.lastIndexOf(':');
+  const n = Number(colon === -1 ? header : header.slice(colon + 1));
+  if (!Number.isFinite(n)) return null;
+  return { mark: colon === -1 ? '' : header.slice(0, colon), n };
 }
 
 /** Re-exported so tests / future hooks can construct the response shape. */

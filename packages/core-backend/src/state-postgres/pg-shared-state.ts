@@ -165,9 +165,18 @@ class PgStore<V> implements ISharedStore<V> {
       if (next === undefined) {
         await client.query('delete from shared_state where store = $1 and key = $2', [this.store, key]);
       } else {
+        // A live record keeps the lifetime it had unless a new one is given;
+        // an expired row is absent, so what replaces it starts afresh.
         await client.query(
           `insert into shared_state (store, key, value, expires_at) values ($1, $2, $3::jsonb, ${expiry(4)})
-           on conflict (store, key) do update set value = excluded.value, expires_at = excluded.expires_at, updated_at = now()`,
+           on conflict (store, key) do update set
+             value = excluded.value,
+             expires_at = case
+               when $4::bigint is null and (shared_state.expires_at is null or shared_state.expires_at > now())
+                 then shared_state.expires_at
+               else excluded.expires_at
+             end,
+             updated_at = now()`,
           [this.store, key, JSON.stringify(next), opts?.ttlMs ?? null],
         );
       }

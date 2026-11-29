@@ -149,7 +149,9 @@ class MemoryStore<V> implements ISharedStore<V> {
       this.rows.delete(key);
       return undefined;
     }
-    this.write(key, next, opts);
+    // A record that was there keeps its lifetime unless a new one is given.
+    if (row && opts?.ttlMs === undefined) this.rows.set(key, { json: JSON.stringify(next), expiresAt: row.expiresAt });
+    else this.write(key, next, opts);
     return next;
   }
 

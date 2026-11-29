@@ -85,6 +85,24 @@ export function sharedStateContract(workers: () => Promise<{ a: ISharedState; b:
     expect(await a.store(THINGS).get('sum')).toBeUndefined();
   });
 
+  it('update keeps a record\'s lifetime unless it is given a new one', async () => {
+    const { a, b } = await workers();
+    await a.store(THINGS).set('kept', { n: 1 }, { ttlMs: 80 });
+    await b.store(THINGS).update('kept', (current) => ({ n: (current?.n ?? 0) + 1 }));
+    expect(await a.store(THINGS).get('kept')).toEqual({ n: 2 });
+    await sleep(140);
+    expect(await a.store(THINGS).get('kept')).toBeUndefined();
+    // Created by an update: lives for what the update says.
+    await a.store(THINGS).update('made', () => ({ n: 1 }), { ttlMs: 40 });
+    await sleep(90);
+    expect(await b.store(THINGS).get('made')).toBeUndefined();
+    // And an update may extend it.
+    await a.store(THINGS).set('longer', { n: 1 }, { ttlMs: 40 });
+    await b.store(THINGS).update('longer', (current) => current, { ttlMs: 60_000 });
+    await sleep(90);
+    expect(await a.store(THINGS).get('longer')).toEqual({ n: 1 });
+  });
+
   it('entries lists the live records of one store only', async () => {
     const { a, b } = await workers();
     await a.store(THINGS).set('e1', { n: 1 });

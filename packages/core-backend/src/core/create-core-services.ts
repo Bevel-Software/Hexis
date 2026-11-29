@@ -64,7 +64,6 @@ function parseDomainList(raw: string): string[] {
     .filter((d) => d.length > 0);
 }
 import { SpillStore } from '../modules/workspace/spill-store.js';
-import { TmpSweeper } from '../modules/workspace/workspace-tmp.js';
 import { AgentUploadStore, assertUploadsRootOutsideWorkspaces } from '../modules/workspace/agent-upload.store.js';
 import { AgentDownloadStore, type IAgentDownloadStore } from '../modules/workspace/agent-download.store.js';
 import { createDownloadFetcherIdentifier } from '../modules/workspace/agent-download.routes.js';
@@ -202,6 +201,8 @@ import { GIT_SHA, resolveAppVersion } from '../version.js';
 import { noopRecoveryAgent, type CorePorts } from './core-ports.js';
 import { registerCatalogCacheInvalidation } from './catalog-cache-invalidation.js';
 import { createCatalogRevisionReader, type CatalogRevisionReader } from './catalog-revision.js';
+import { createWorkerState, type WorkerState } from './worker-state.js';
+import { LOCKS } from '../contracts/locks.js';
 
 /**
  * Everything the CORE composition builds: the core services `createCoreServer`
@@ -216,6 +217,14 @@ import { createCatalogRevisionReader, type CatalogRevisionReader } from './catal
 export interface CoreServices {
   config: TenantConfig;
   db: Database;
+  /**
+   * This server-worker's implementation of every state contract (see
+   * `contracts/state`): the signal, the keyed lock, the shared stores, the
+   * lease, the jobs, the caches. An overlay hands its own services their
+   * part of THIS object, so what it keeps beyond a request is shared with
+   * the other server-workers exactly as core's is.
+   */
+  state: WorkerState;
   /**
    * Reading the disk without locks — the one tree walk and the one path
    * probe (see `shared/fs.contract.ts`). Every core module that reads a
@@ -277,8 +286,6 @@ export interface CoreServices {
   agentUploadStore: AgentUploadStore;
   /** The bytes `request_file_download` captured, held until their one-time link is fetched or expires. */
   agentDownloadStore: IAgentDownloadStore;
-  /** Sweeps every workspace's `tmp/` folder of entries older than seven days, hourly; started and stopped with the graph. */
-  tmpSweeper: TmpSweeper;
   /** Runs a caller's `grep` pattern in ripgrep under a budget; its running searches end when the graph stops. */
   patternMatcher: IPatternMatcher;
   /**
@@ -502,6 +509,23 @@ export async function createCoreServices(
   config: TenantConfig,
   ports: CorePorts = {},
 ): Promise<CoreServices> {
+  // The state services hold a database connection of their own from the
+  // moment they start. A graph that fails to build after that point would
+  // leave it open with nothing to close it, so it is closed here.
+  const made: { state?: WorkerState } = {};
+  try {
+    return await buildCoreServices(config, ports, made);
+  } catch (err) {
+    await made.state?.stop().catch(() => undefined);
+    throw err;
+  }
+}
+
+async function buildCoreServices(
+  config: TenantConfig,
+  ports: CorePorts,
+  made: { state?: WorkerState },
+): Promise<CoreServices> {
   // Fail fast on a runtime whose git is too old for `--no-write-fetch-head`
   // (see `git-version.ts`): every clone, fetch and refresh below depends on it,
   // so an unsupported binary is better surfaced here than at the first merge.
@@ -543,6 +567,20 @@ export async function createCoreServices(
   // migrate.ts), under the same lock, before any service reads or writes a
   // PII column.
   await runCoreMigrations(db, coreMigrationsDir());
+
+  // What this server-worker keeps beyond one request, behind the state
+  // contracts (`contracts/state`): made here, before any service, because
+  // every service that keeps something is handed its part of it. THE place
+  // an implementation is chosen (see `worker-state.ts`): inside this process
+  // for a deployment of one server-worker, on Postgres for several.
+  const state = createWorkerState({
+    backend: config.stateBackend ?? 'memory',
+    db,
+    tenantKey,
+    workerSlot: config.workerSlot,
+  });
+  made.state = state;
+  await state.start();
 
   // Deployment settings come next, before ANY service is built: the KB remote
   // is resolved through them, and a fresh install has none of it in the
@@ -675,7 +713,7 @@ export async function createCoreServices(
   // against each other — a backup-reseed races a concurrent commit otherwise.
   // Keyed by the CANONICAL workspace id: a route's Express-decoded `:id` and
   // a tool's encoded one reserve the same clone (see `WorkspaceIdMutex`).
-  const workspaceMutex = new WorkspaceIdMutex();
+  const workspaceMutex = new WorkspaceIdMutex(state.locks);
   /**
    * The knowledge base's ONE repository: every branch workspace is a worktree
    * of it (see `kb-repository.ts`). One instance, handed to the workspace
@@ -696,6 +734,8 @@ export async function createCoreServices(
     dir: repositoryDirFor(config.workspacesRoot, kbDirName, path.join(config.backupsRoot, '.kb-repository')),
     kbRepoUrl: () => repositorySource.url(),
     gitRunner,
+    locks: state.locks,
+    shared: state.shared,
   });
   const replacedWorkingCopiesRoot = path.join(config.backupsRoot, 'replaced-working-copies');
   /**
@@ -763,6 +803,8 @@ export async function createCoreServices(
           });
       }),
     kbRepository,
+    // What it keeps beyond a request, shared with the other server-workers.
+    { locks: state.locks },
   );
   // The KB startup phase: every seeding, scaffolding and migration concern,
   // run through one runner at the deployment's quiet moments (boot + setup
@@ -844,10 +886,10 @@ export async function createCoreServices(
   // Shared, workspace-independent store for oversized `call_tool_chain` results,
   // read back via `read_file`. Sibling of `workspacesRoot`, never committed.
   const spillStore = new SpillStore(config.spillRoot);
-  // What the chat, the SharePoint reader and tool chains stage in a
-  // workspace's `tmp/` folder lives seven days past its last change; the file
-  // tools read it through the `__tmp__/` ref meanwhile (see workspace-tmp.ts).
-  const tmpSweeper = new TmpSweeper((signal) => workspaceService.sweepTmp(undefined, undefined, signal));
+  // (What the chat, the SharePoint reader and tool chains stage in a
+  // workspace's `tmp/` folder lives seven days past its last change; the
+  // sweep that removes it is a job the workspace service declares, registered
+  // with the others at the end of this function.)
   // The upload route an agent lands files by, so their content never passes
   // through the model. Bytes live BESIDE the workspaces root (never inside
   // one) until the apply commits them or the token expires — checked here
@@ -855,6 +897,7 @@ export async function createCoreServices(
   // put bytes no gate has judged where the file tools read.
   await assertUploadsRootOutsideWorkspaces(config.agentUploadsRoot, config.workspacesRoot);
   const agentUploadStore = new AgentUploadStore({
+    shared: state.shared,
     root: config.agentUploadsRoot,
     publicBaseUrl: config.publicBackendUrl,
     tokenPrefix: config.uploadTokenPrefix,
@@ -878,6 +921,8 @@ export async function createCoreServices(
   });
   const patternMatcher = new RipgrepPatternMatcher();
   const agentDownloadStore = new AgentDownloadStore({
+    shared: state.shared,
+    locks: state.locks,
     root: agentDownloadsRoot,
     publicBaseUrl: config.publicBackendUrl,
     // `<tenant>-down_`: recognisable by shape beside the upload token.
@@ -1056,7 +1101,7 @@ export async function createCoreServices(
   // instead of the individual git / PR / change-request-review services. See
   // PLAN.md for the migration story. Today it delegates straight through;
   // implementations migrate into the version-control module over later steps.
-  const fileLockService = new FileLockService(db);
+  const fileLockService = new FileLockService(db, { locks: state.locks });
   // Background commit queue. The `VersionControlService.releaseLock` path
   // enqueues a row here instead of running commitFile + push inline; the
   // worker drains the queue out of band so a git hiccup can't block the
@@ -1076,7 +1121,7 @@ export async function createCoreServices(
   // succeeds emits a typed event; the SSE route fans it to connected
   // browser sessions. Single instance per Node process — survives across
   // requests, doesn't survive restarts (clients reconnect + resync).
-  const eventBus = new VersionControlEventBus();
+  const eventBus = new VersionControlEventBus(state.signal);
   // Office-document/PDF/email text extraction for `read_file`/`grep`, cached
   // by content hash beside the workspaces root (see `DocExtractionCache`),
   // failures included. A fresh failure is told to the people looking at the
@@ -1089,7 +1134,7 @@ export async function createCoreServices(
   // committed change (batched paths) so catalogs refresh instantly and the
   // id-repair keeps the id namespace collision-free. Subscribers are registered
   // below, once the reacting services exist.
-  const fileChangeNotifier = new FileChangeNotifier();
+  const fileChangeNotifier = new FileChangeNotifier(state.signal);
   // Every commit the git service lands — a save, an autosave checkpoint, a
   // batch, a merge, a `commit_change` — reaches the notifier through this one
   // registration, and nothing else emits on it (a test pins both).
@@ -1119,6 +1164,8 @@ export async function createCoreServices(
     // The opened event names the approvers as accounts; auth answers which
     // of the addresses the access model names have one.
     authService,
+    // What it keeps beyond a request, shared with the other server-workers.
+    { locks: state.locks },
   );
   // The leftover-branch cleanup asks the Deployment page at every round, so
   // switching it off there applies without a restart.
@@ -1180,6 +1227,7 @@ export async function createCoreServices(
     kb,
     eventBus,
     () => pluginIndexService.invalidate(),
+    state.locks,
   );
   // A rename rewrites grants across the knowledge base in one batch commit,
   // then drops every cache that keyed on the old identity.
@@ -1224,6 +1272,8 @@ export async function createCoreServices(
     path.resolve(config.workspacesRoot, '..', 'marketplace.git'),
     marketplaceCompiler,
     gitRunner,
+    undefined,
+    state.locks,
   );
 
   // Remote sync. Drives the version-control module's per-branch pull-and-announce
@@ -1254,6 +1304,7 @@ export async function createCoreServices(
     eventBus,
     pluginSource,
     disk,
+    state.locks,
   );
 
   // Pending skills: the other half of the catalog — skills that exist only on
@@ -1325,7 +1376,7 @@ export async function createCoreServices(
     events: eventBus,
     // Its own lock: one starter-pack choice at a time, a concern no other
     // service's mutex serialises.
-    choosing: new WorkspaceMutex(),
+    choosing: new WorkspaceMutex(LOCKS.starterPack, state.locks),
   });
 
   // In-app update check: lazily compares the running release version against
@@ -1763,6 +1814,9 @@ export async function createCoreServices(
     feedback: ports.systemNotice ?? consoleSystemNoticeSink,
     workspaces: {
       knownWorkspaces: () => workspaceService.knownWorkspaces(),
+      // And every workspace the queue names, whichever server-worker queued
+      // the row: this one may never have opened that branch.
+      queuedWorkspaces: () => pendingCommitsService.workspacesWithPendingRows(),
     },
     recoveryBot: {
       id: recoveryBot.id,
@@ -1864,10 +1918,27 @@ export async function createCoreServices(
   // processes draining one shared clone volume is the failure this prevents
   // — see `core/lifecycle.ts`.
   const commitWorker = holdCommitWorkerLease(new AdvisoryLease(db, AdvisoryLock.CommitWorker, { tenantKey }), leased);
+  // The same lease decides which server-worker runs the jobs declared `once`.
+  state.lease.attach(commitWorker);
+
+  // The jobs the modules declared, handed to the one runner: each module says
+  // what its work is and whether every server-worker may run it or one must;
+  // which worker that is, is this runner's business (the lease above). THE
+  // list of what runs on a timer or at start. Nothing runs yet: `startCore`
+  // starts the runner once the graph is up.
+  for (const job of [
+    ...workspaceService.jobs(),
+    ...agentUploadStore.jobs(),
+    ...agentDownloadStore.jobs(),
+    ...versionControlService.jobs(),
+  ]) {
+    state.jobs.register(job);
+  }
 
   return {
     config,
     db,
+    state,
     gitRunner,
     commitWorker,
     whileCommitsHeld: (work) => leased.whileHeld(work),
@@ -1888,7 +1959,6 @@ export async function createCoreServices(
     spillStore,
     agentUploadStore,
     agentDownloadStore,
-    tmpSweeper,
     patternMatcher,
     agentDownloadFetcher,
     documentExtractor,

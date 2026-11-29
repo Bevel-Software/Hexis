@@ -3,6 +3,14 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { logger } from '../../shared/logging.js';
+import type {
+  IKeyedLock,
+  ISharedState,
+  ISharedStore,
+  JobDeclaration,
+  StoreDeclaration,
+} from '../../contracts/state/index.js';
+import { LOCKS } from '../../contracts/locks.js';
 
 const log = logger('agent-downloads');
 
@@ -18,10 +26,19 @@ const SWEEP_INTERVAL_MS = 60 * 1000;
  * A link fetched a moment before it expires may take longer than the moment
  * to send a large file. Its bytes are being read right now, so the sweep
  * leaves them alone — but only for this long: a response that has neither
- * finished nor failed within it belongs to a process that died, and the
- * record is in memory, so there is no third possibility.
+ * finished nor failed within it belongs to a process that died.
  */
 const SEND_GRACE_MS = 10 * 60 * 1000; // 10 minutes
+
+/**
+ * How long a request slot may stay reserved without becoming a request: the
+ * longest a build is given. A slot whose server-worker died while building
+ * is given back when this has passed.
+ */
+const RESERVATION_TTL_MS = 30 * 60 * 1000;
+
+/** How much longer than its last possible use a record may stay stored before the store itself drops it. */
+const RECORD_MARGIN_MS = 5 * 60 * 1000;
 
 /**
  * THE one refusal for every way a download link can fail to be usable: it was
@@ -98,12 +115,35 @@ interface ArtifactRecord {
 interface RequestRecord {
   id: string;
   userId: string;
+  /**
+   * `reserved`: a slot taken by a call that is still waiting its turn,
+   * building or writing its bytes; it counts as open, and its directory is
+   * not the sweep's to reclaim. `issued`: its links exist.
+   */
+  state: 'reserved' | 'issued';
+  /** For an issued request, when its links stop working; for a reserved slot, when the reservation lapses. */
   expiresAt: number;
   /** Token hashes of the artifacts not yet fetched to the end. */
-  pending: Set<string>;
+  pending: string[];
 }
 
+/** Token hash → the one artifact that link serves. */
+const DOWNLOAD_ARTIFACTS: StoreDeclaration<ArtifactRecord> = { name: 'agent-download-artifacts' };
+/** Request id → the request its links belong to, or the slot reserved for one. */
+const DOWNLOAD_REQUESTS: StoreDeclaration<RequestRecord> = { name: 'agent-download-requests' };
+
 export interface AgentDownloadStoreOptions {
+  /**
+   * The deployment's shared state (`contracts/state`), where the record of
+   * each request and link is kept. Required: a link is issued by one request
+   * and fetched by another, which may land on a different server-worker.
+   */
+  shared: ISharedState;
+  /**
+   * The deployment's lock (`contracts/state`): one request at a time per
+   * user is built, and a user's slots are counted, across server-workers.
+   */
+  locks: IKeyedLock;
   /** Directory the bytes are written to. A sibling of `workspacesRoot`, never inside one. */
   root: string;
   /** Absolute base URL of this deployment's API, e.g. `https://core.example.com`. */
@@ -113,6 +153,33 @@ export interface AgentDownloadStoreOptions {
   ttlMs?: number;
   /** How many requests one user may hold open at once. Defaults to {@link MAX_OPEN_DOWNLOADS_PER_USER}. */
   maxOpenPerUser?: number;
+}
+
+/**
+ * The download store as its consumers see it — the port the tool, the
+ * download routes and the lifecycle depend on, so a deployment may substitute
+ * its own keeper of one-time links.
+ */
+export interface IAgentDownloadStore {
+  /** The absolute address a token's link is fetched at. */
+  downloadUrlFor(token: string): string;
+  /** Refuse, with the cap's sentence, when `user` holds the most requests allowed. */
+  assertCanIssue(user: { id: string }): Promise<void>;
+  /** Take one of `user`'s request slots and run `work` in their turn — see the class. */
+  withRequestSlot<T>(
+    user: { id: string },
+    work: (issue: (items: DownloadArtifact[]) => Promise<IssuedDownload>) => Promise<T>,
+  ): Promise<T>;
+  /** Take `token`'s link for ONE fetch and answer what to send. */
+  claim(token: string, fetcherIds?: readonly string[]): Promise<ClaimedDownload>;
+  /** A fetch is over: the link's bytes are gone. Idempotent. */
+  finish(token: string): Promise<void>;
+  /** How many requests `userId` holds open. */
+  openRequestsOf(userId: string): Promise<number>;
+  /** Delete every expired request and every orphaned directory, once. */
+  sweepNow(signal?: AbortSignal): Promise<void>;
+  /** The work the store wants done on a timer, for the server-worker to run. */
+  jobs(): JobDeclaration[];
 }
 
 /**
@@ -131,53 +198,15 @@ export interface AgentDownloadStoreOptions {
  * a directory beside the workspaces root, which no file tool can name. A link
  * fetched has its bytes deleted once the response ends, however it ends; a
  * link nobody fetched is deleted when it expires.
+ *
+ * The records are in the deployment's shared state and the bytes on the disk
+ * every server-worker shares, so a link issued through one worker is fetched
+ * through any of them.
  */
-/**
- * The download store as its consumers see it — the port the tool, the
- * download routes and the lifecycle depend on, so a deployment may substitute
- * its own keeper of one-time links.
- */
-export interface IAgentDownloadStore {
-  /** The absolute address a token's link is fetched at. */
-  downloadUrlFor(token: string): string;
-  /** Refuse, with the cap's sentence, when `user` holds the most requests allowed. */
-  assertCanIssue(user: { id: string }): void;
-  /** Take one of `user`'s request slots and run `work` in their turn — see the class. */
-  withRequestSlot<T>(
-    user: { id: string },
-    work: (issue: (items: DownloadArtifact[]) => Promise<IssuedDownload>) => Promise<T>,
-  ): Promise<T>;
-  /** Take `token`'s link for ONE fetch and answer what to send. */
-  claim(token: string, fetcherIds?: readonly string[]): ClaimedDownload;
-  /** A fetch is over: the link's bytes are gone. Idempotent. */
-  finish(token: string): Promise<void>;
-  /** How many requests `userId` holds open. */
-  openRequestsOf(userId: string): number;
-  /** Delete every expired request and every orphaned directory, once. */
-  sweepNow(): Promise<void>;
-  /** Sweep now, and keep sweeping. */
-  startSweeping(intervalMs?: number): void;
-  /** Stop the sweeps. */
-  stopSweeping(): void;
-  /** Wait for a sweep in flight, so a root can be torn down after it. */
-  drainSweep(): Promise<void>;
-}
-
 export class AgentDownloadStore implements IAgentDownloadStore {
-  /** Token hash → the one artifact that link serves. */
-  private readonly artifacts = new Map<string, ArtifactRecord>();
-  /** Request id → the request its links belong to. */
-  private readonly requests = new Map<string, RequestRecord>();
-  /** Per user, the request in flight — see {@link withRequestSlot}. */
-  private readonly building = new Map<string, Promise<unknown>>();
-  /** Per user, slots held by calls still waiting, building or writing — counted as open. */
-  private readonly reserved = new Map<string, number>();
-  /**
-   * Request ids whose bytes are being written right now: named in no map yet,
-   * and not the sweep's to reclaim. Entered before the first write and left
-   * once the request is recorded or its directory removed.
-   */
-  private readonly writing = new Set<string>();
+  private readonly artifacts: ISharedStore<ArtifactRecord>;
+  private readonly requests: ISharedStore<RequestRecord>;
+  private readonly locks: IKeyedLock;
   /** The users whose turn the current async context is running in — see {@link withRequestSlot}. */
   private readonly inTurn = new AsyncLocalStorage<ReadonlySet<string>>();
   private readonly root: string;
@@ -185,16 +214,37 @@ export class AgentDownloadStore implements IAgentDownloadStore {
   private readonly tokenPrefix: string;
   private readonly ttlMs: number;
   private readonly maxOpenPerUser: number;
-  private sweepTimer: ReturnType<typeof setInterval> | null = null;
-  private sweeping: Promise<void> | null = null;
-  private stopped = false;
 
   constructor(options: AgentDownloadStoreOptions) {
+    this.artifacts = options.shared.store(DOWNLOAD_ARTIFACTS);
+    this.requests = options.shared.store(DOWNLOAD_REQUESTS);
+    this.locks = options.locks;
     this.root = options.root;
     this.publicBaseUrl = options.publicBaseUrl.replace(/\/+$/, '');
     this.tokenPrefix = options.tokenPrefix ?? '';
     this.ttlMs = options.ttlMs ?? DOWNLOAD_TOKEN_TTL_MS;
     this.maxOpenPerUser = options.maxOpenPerUser ?? MAX_OPEN_DOWNLOADS_PER_USER;
+  }
+
+  /** How long an issued request's records may stay stored at the very most: past its links' life and a fetch's grace. */
+  private get recordLifetimeMs(): number {
+    return this.ttlMs + SEND_GRACE_MS + RECORD_MARGIN_MS;
+  }
+
+  /**
+   * The sweep, for the server-worker to run once across the deployment (see
+   * `contracts/state/job.contract.ts`): several workers sweeping one folder
+   * would each delete what the others were about to.
+   */
+  jobs(): JobDeclaration[] {
+    return [
+      {
+        name: 'agent-download-sweep',
+        runs: 'once',
+        everyMs: SWEEP_INTERVAL_MS,
+        run: (signal) => this.sweepNow(signal),
+      },
+    ];
   }
 
   /** The URL a link's bytes are fetched from. The one spelling of this route's address. */
@@ -206,8 +256,11 @@ export class AgentDownloadStore implements IAgentDownloadStore {
    * Refuse `user` a new request when they already hold the most one user may
    * — issued requests and slots still being filled alike.
    */
-  assertCanIssue(user: { id: string }): void {
-    const open = this.openRequestsOf(user.id);
+  async assertCanIssue(user: { id: string }): Promise<void> {
+    this.refuseAtCap(await this.openRequestsOf(user.id));
+  }
+
+  private refuseAtCap(open: number): void {
     if (open >= this.maxOpenPerUser) {
       throw new DownloadTokenError(
         `You already hold ${open} open download requests, the most one user may have at once. Fetch their links, ` +
@@ -224,19 +277,21 @@ export class AgentDownloadStore implements IAgentDownloadStore {
    * The slot is taken AT ONCE, before the turn is waited for, and counts as an
    * open request until `work` ends: a caller at the cap is refused before the
    * server spends a zip's worth of work on it, and ten calls in parallel cannot
-   * all pass the count and then all build. A call that ends without issuing
+   * all pass the count and then all build. Counting and taking a slot are one
+   * step per user, across server-workers. A call that ends without issuing
    * (nothing included, a refusal, a failure) gives its slot back.
    *
    * The build AND the write of its bytes run in the turn: a build reads every
    * included file into memory and may zip up to the download limit, so one
-   * request at a time per user bounds what one caller can make the process
+   * request at a time per user bounds what one caller can make a server-worker
    * hold or the disk stage. Different users do not wait on each other.
    *
    * The ONE way a request is issued: there is no public `issue` to call on
    * the side. `work`'s `issue` fills the slot once — a second call would be
-   * a second request on one slot, past the cap — and a `withRequestSlot` for
-   * the same user from inside `work` throws rather than wait for the turn it
-   * is itself holding, which would never come.
+   * a second request on one slot, past the cap — and a `withRequestSlot`
+   * from inside `work` throws: for the same user rather than wait for the
+   * turn it is itself holding, which would never come, and for another user
+   * rather than hold one turn while waiting for a second.
    */
   async withRequestSlot<T>(
     user: { id: string },
@@ -246,37 +301,38 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     if (held?.has(user.id)) {
       throw new Error('A download request slot was asked for inside one already held for the same user.');
     }
-    this.assertCanIssue(user);
-    this.reserved.set(user.id, (this.reserved.get(user.id) ?? 0) + 1);
-    // Once the request is recorded, the record is what counts as open and the
-    // reservation is given back by `write` — not here as well, which would
-    // count the request twice while `work` finishes.
+    // Nor inside another user's: a turn is a lock, and two calls each holding
+    // one user's turn while asking for the other's would wait on each other
+    // for ever. Nothing asks for a slot inside a slot; this keeps it so.
+    if (held && held.size > 0) {
+      throw new Error('A download request slot was asked for inside one already held: take one slot per call.');
+    }
+    // The slot IS the request's record, in its `reserved` state, under the
+    // id the request will have: so it counts as open from this moment, and
+    // the directory written under that id is named by a record throughout.
+    const requestId = `download-${Date.now()}-${randomBytes(8).toString('hex')}`;
+    await this.locks.run(LOCKS.downloadSlots, [user.id], async () => {
+      this.refuseAtCap(await this.openRequestsOf(user.id));
+      await this.requests.set(
+        requestId,
+        { id: requestId, userId: user.id, state: 'reserved', expiresAt: Date.now() + RESERVATION_TTL_MS, pending: [] },
+        { ttlMs: RESERVATION_TTL_MS },
+      );
+    });
+    // Once the request is issued, its record is what counts as open; until
+    // then the reservation does, and it is given back here if nothing was.
     let issued = false;
     try {
       const issue = (items: DownloadArtifact[]): Promise<IssuedDownload> => {
         if (issued) return Promise.reject(new Error('A download request slot issues once.'));
         issued = true;
-        return this.write(user, items);
+        return this.write(user, requestId, items);
       };
       const turn = new Set(held ?? []).add(user.id);
-      const before = this.building.get(user.id) ?? Promise.resolve();
-      const mine = before.catch(() => undefined).then(() => this.inTurn.run(turn, () => work(issue)));
-      this.building.set(user.id, mine);
-      try {
-        return await mine;
-      } finally {
-        if (this.building.get(user.id) === mine) this.building.delete(user.id);
-      }
+      return await this.locks.run(LOCKS.downloadBuild, [user.id], () => this.inTurn.run(turn, () => work(issue)));
     } finally {
-      if (!issued) this.releaseReservation(user.id);
+      if (!issued) await this.requests.delete(requestId).catch(() => undefined);
     }
-  }
-
-  /** Give back one of `userId`'s reserved slots. */
-  private releaseReservation(userId: string): void {
-    const left = (this.reserved.get(userId) ?? 1) - 1;
-    if (left > 0) this.reserved.set(userId, left);
-    else this.reserved.delete(userId);
   }
 
   /**
@@ -285,15 +341,13 @@ export class AgentDownloadStore implements IAgentDownloadStore {
    * capacity check. Nothing is issued unless every artifact is on disk: a
    * request whose bytes could not all be written leaves nothing.
    */
-  private async write(user: { id: string }, items: DownloadArtifact[]): Promise<IssuedDownload> {
-    if (items.length === 0) throw new Error('A download request must carry at least one artifact.');
-    const requestId = `download-${Date.now()}-${randomBytes(8).toString('hex')}`;
+  private async write(user: { id: string }, requestId: string, items: DownloadArtifact[]): Promise<IssuedDownload> {
+    if (items.length === 0) {
+      await this.requests.delete(requestId).catch(() => undefined);
+      throw new Error('A download request must carry at least one artifact.');
+    }
     const dir = path.join(this.root, requestId);
     const minted: { key: string; token: string; record: ArtifactRecord }[] = [];
-    // Reserved BEFORE the first filesystem await: a sweep running while a slow
-    // disk takes these writes would otherwise find a directory no request
-    // names and, past the age bound, reclaim it under the write.
-    this.writing.add(requestId);
     try {
       await fs.mkdir(dir, { recursive: true });
       for (let i = 0; i < items.length; i++) {
@@ -313,46 +367,38 @@ export class AgentDownloadStore implements IAgentDownloadStore {
           },
         });
       }
+      // The TTL runs from the moment the links exist, not from when the build
+      // started: a 500 MB build must not hand out links with minutes already gone.
+      const expiresAt = Date.now() + this.ttlMs;
+      for (const { key, record } of minted) await this.artifacts.set(key, record, { ttlMs: this.recordLifetimeMs });
+      // The request's record last: until it says `issued`, no link answers
+      // (a claim reads it), so a request is never half usable.
+      await this.requests.set(
+        requestId,
+        { id: requestId, userId: user.id, state: 'issued', expiresAt, pending: minted.map((m) => m.key) },
+        { ttlMs: this.recordLifetimeMs },
+      );
+      return {
+        downloadUrls: minted.map((m) => this.downloadUrlFor(m.token)),
+        expiresAt: new Date(expiresAt).toISOString(),
+        expiresInSeconds: Math.round(this.ttlMs / 1000),
+      };
     } catch (err) {
-      try {
-        await this.removeDir(requestId);
-      } finally {
-        this.writing.delete(requestId);
-        // Nothing issued: the slot goes back here, since `withRequestSlot`
-        // treats an `issue` that was called as one that filled its slot.
-        this.releaseReservation(user.id);
-      }
+      // Nothing issued: the bytes, whatever links were recorded, and the slot
+      // all go, since `withRequestSlot` treats an `issue` that was called as
+      // one that filled its slot.
+      for (const { key } of minted) await this.artifacts.delete(key).catch(() => undefined);
+      await this.requests.delete(requestId).catch(() => undefined);
+      await this.removeDir(requestId);
       throw err;
     }
-    // The TTL runs from the moment the links exist, not from when the build
-    // started: a 500 MB build must not hand out links with minutes already gone.
-    const expiresAt = Date.now() + this.ttlMs;
-    const request: RequestRecord = { id: requestId, userId: user.id, expiresAt, pending: new Set() };
-    for (const { key, record } of minted) {
-      this.artifacts.set(key, record);
-      request.pending.add(key);
-    }
-    this.requests.set(requestId, request);
-    this.writing.delete(requestId);
-    // The record counts as open from here; the reservation that held the
-    // place until now is given back, so the request is counted once.
-    this.releaseReservation(user.id);
-    // AFTER the records exist: the first sweep runs at once and would
-    // otherwise take this request's directory for an orphan. And never once
-    // the store is stopped: a request finishing after shutdown's
-    // `stopSweeping` must not re-arm the sweeper that was stopped for good.
-    if (!this.stopped) this.startSweeping();
-    return {
-      downloadUrls: minted.map((m) => this.downloadUrlFor(m.token)),
-      expiresAt: new Date(expiresAt).toISOString(),
-      expiresInSeconds: Math.round(this.ttlMs / 1000),
-    };
   }
 
   /**
    * Take `token`'s link for ONE fetch and answer what to send. Spent the
    * moment it is claimed, before a byte goes out: a second fetch arriving
-   * while the first is still sending is refused, not served twice.
+   * while the first is still sending, on this server-worker or another, is
+   * refused, not served twice.
    *
    * `fetcherIds` are the users the fetch identified itself as, by every
    * credential it carried — usually none. The link works for anyone holding
@@ -360,18 +406,26 @@ export class AgentDownloadStore implements IAgentDownloadStore {
    * SOMEONE ELSE, by any of its credentials, is refused: that user holds a
    * link issued to another.
    */
-  claim(token: string, fetcherIds: readonly string[] = []): ClaimedDownload {
+  async claim(token: string, fetcherIds: readonly string[] = []): Promise<ClaimedDownload> {
     const key = hash(token);
-    const record = this.artifacts.get(key);
+    const record = await this.artifacts.get(key);
     if (!record || record.claimedAt !== undefined) throw refusal();
-    const request = this.requests.get(record.requestId);
-    if (!request) throw refusal();
+    const request = await this.requests.get(record.requestId);
+    if (!request || request.state !== 'issued') throw refusal();
     if (request.expiresAt <= Date.now()) {
       void this.forget(key);
       throw refusal();
     }
     if (fetcherIds.some((id) => id !== request.userId)) throw refusal();
-    record.claimedAt = Date.now();
+    // Checked again and taken in one step: of two fetches arriving at once, one has the link.
+    let taken = false;
+    await this.artifacts.update(key, (current) => {
+      taken = false;
+      if (!current || current.claimedAt !== undefined) return current;
+      taken = true;
+      return { ...current, claimedAt: Date.now() };
+    });
+    if (!taken) throw refusal();
     return {
       absolutePath: path.join(this.root, record.requestId, record.file),
       contentType: record.contentType,
@@ -386,22 +440,19 @@ export class AgentDownloadStore implements IAgentDownloadStore {
    * read them again. Idempotent.
    */
   async finish(token: string): Promise<void> {
-    const key = hash(token);
-    const record = this.artifacts.get(key);
-    if (!record) return;
-    await this.forget(key);
+    await this.forget(hash(token));
   }
 
   /**
    * How many requests `userId` holds open: unexpired with a link unfetched, or
    * with a fetch still sending — and the slots of calls still under way.
    */
-  openRequestsOf(userId: string): number {
+  async openRequestsOf(userId: string): Promise<number> {
     const now = Date.now();
-    let open = this.reserved.get(userId) ?? 0;
-    for (const request of this.requests.values()) {
+    let open = 0;
+    for (const [, request] of await this.requests.entries()) {
       if (request.userId !== userId) continue;
-      if (request.expiresAt > now || this.sending(request, now)) open += 1;
+      if (request.expiresAt > now || (request.state === 'issued' && (await this.sending(request, now)))) open += 1;
     }
     return open;
   }
@@ -410,15 +461,21 @@ export class AgentDownloadStore implements IAgentDownloadStore {
    * Delete every request whose links have expired, with its bytes — then any
    * directory in the root that no live request names and that has outlived
    * every link that could name it (a process killed between issue and fetch
-   * leaves one no map will ever mention again; by AGE, because during a
-   * restart two processes share the root, as the upload store explains).
+   * can leave one no record mentions any more; by AGE, as the upload store
+   * explains).
+   *
+   * `signal` aborts when the server-worker running the sweep stops or stops
+   * being the one that runs it: the sweep then deletes nothing more.
    */
-  async sweepNow(): Promise<void> {
-    if (this.stopped) return;
+  async sweepNow(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return;
     const now = Date.now();
-    for (const request of [...this.requests.values()]) {
+    for (const [, request] of await this.requests.entries()) {
+      if (signal?.aborted) return;
       if (request.expiresAt > now) continue;
-      if (this.sending(request, now)) continue;
+      // A reserved slot past its time was abandoned by a server-worker that
+      // died while building: the slot goes, and what it wrote with it.
+      if (request.state === 'issued' && (await this.sending(request, now))) continue;
       await this.dropRequest(request);
     }
     let names: string[];
@@ -427,54 +484,19 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     } catch {
       return; // root not created yet — nothing to reclaim
     }
-    // Read AFTER the listing, so a request issued while it was read is named.
-    const live = new Set(this.requests.keys());
+    // Read AFTER the listing, so a request reserved or issued while it was read is named.
+    const live = new Set((await this.requests.entries()).map(([id]) => id));
     for (const name of names) {
-      if (this.stopped) return;
-      if (live.has(name) || this.writing.has(name)) continue;
+      if (signal?.aborted) return;
+      if (live.has(name)) continue;
       if (await this.outlivedEveryLink(name, now)) await this.removeDir(name);
     }
   }
 
-  /** Sweep now, and keep sweeping. Started by the first request issued; idempotent; `unref`'d. */
-  startSweeping(intervalMs: number = SWEEP_INTERVAL_MS): void {
-    if (this.sweepTimer) return;
-    this.stopped = false;
-    this.sweep();
-    this.sweepTimer = setInterval(() => this.sweep(), intervalMs);
-    this.sweepTimer.unref?.();
-  }
-
-  /** Stop sweeping for good — see `AgentUploadStore.stopSweeping` for why a stopped graph must. */
-  stopSweeping(): void {
-    this.stopped = true;
-    if (this.sweepTimer) clearInterval(this.sweepTimer);
-    this.sweepTimer = null;
-  }
-
-  /** Wait for the sweep in flight, if any. Pairs with {@link stopSweeping} on shutdown. */
-  async drainSweep(): Promise<void> {
-    await this.sweeping;
-  }
-
-  private sweep(): void {
-    // One sweep at a time: a second starting while the first still deletes
-    // would make `drainSweep` wait for the newer and miss the older.
-    if (this.sweeping) return;
-    const running = this.sweepNow()
-      .catch((err: unknown) => {
-        log.warn('could not sweep expired downloads:', { err });
-      })
-      .finally(() => {
-        if (this.sweeping === running) this.sweeping = null;
-      });
-    this.sweeping = running;
-  }
-
   /** Whether a fetch of one of `request`'s links is still sending, within its grace. */
-  private sending(request: RequestRecord, now: number): boolean {
+  private async sending(request: RequestRecord, now: number): Promise<boolean> {
     for (const key of request.pending) {
-      const claimedAt = this.artifacts.get(key)?.claimedAt;
+      const claimedAt = (await this.artifacts.get(key))?.claimedAt;
       if (claimedAt !== undefined && now - claimedAt < SEND_GRACE_MS) return true;
     }
     return false;
@@ -482,14 +504,21 @@ export class AgentDownloadStore implements IAgentDownloadStore {
 
   /** Drop one artifact's link and bytes; the request goes with its last one. */
   private async forget(key: string): Promise<void> {
-    const record = this.artifacts.get(key);
+    const record = await this.artifacts.take(key);
     if (!record) return;
-    this.artifacts.delete(key);
-    const request = this.requests.get(record.requestId);
-    request?.pending.delete(key);
-    if (request && request.pending.size === 0) {
-      this.requests.delete(request.id);
-      await this.removeDir(request.id);
+    let emptied = false;
+    await this.requests.update(record.requestId, (current) => {
+      emptied = false;
+      if (!current) return current;
+      const pending = current.pending.filter((k) => k !== key);
+      if (pending.length === 0) {
+        emptied = true;
+        return undefined;
+      }
+      return { ...current, pending };
+    });
+    if (emptied) {
+      await this.removeDir(record.requestId);
       return;
     }
     try {
@@ -500,15 +529,18 @@ export class AgentDownloadStore implements IAgentDownloadStore {
   }
 
   private async dropRequest(request: RequestRecord): Promise<void> {
-    for (const key of request.pending) this.artifacts.delete(key);
-    this.requests.delete(request.id);
+    for (const key of request.pending) await this.artifacts.delete(key);
+    await this.requests.delete(request.id);
     await this.removeDir(request.id);
   }
 
   private async outlivedEveryLink(name: string, now: number): Promise<boolean> {
     try {
       const { mtimeMs } = await fs.stat(path.join(this.root, name));
-      return now - mtimeMs > this.ttlMs + SEND_GRACE_MS;
+      // Older than any link could be, and than any build is given: a
+      // directory still being written under a reserved slot is named by that
+      // slot's record, and one whose record has lapsed is this old.
+      return now - mtimeMs > Math.max(this.ttlMs + SEND_GRACE_MS, RESERVATION_TTL_MS);
     } catch {
       return false;
     }

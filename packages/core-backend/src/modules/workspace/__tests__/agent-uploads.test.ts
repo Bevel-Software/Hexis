@@ -32,6 +32,7 @@ import { createAgentUploadRoutes, isAgentUploadRawBodyPath } from '../agent-uplo
 import { MAX_UPLOAD_BYTES } from '../upload-limits.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { sharedFileRules } from '../../agent-instructions/index.js';
+import { AlwaysHeldLease, JobRunner, MemorySharedState } from '../../../state-memory/index.js';
 
 /**
  * The upload route an agent lands files by, end to end: a token, bytes sent to
@@ -87,6 +88,8 @@ let uploadsDir = '';
 let docCacheDir = '';
 let fs: LocalFilesystem;
 let uploads: AgentUploadStore;
+/** The runner of the store's sweep job, when a test asked for sweeps on a timer. */
+let sweeper: JobRunner | undefined;
 let toolRegistry: ToolRegistry;
 /** One entry per `writeFiles` batch the tools landed: the paths it carried. */
 let batches: string[][] = [];
@@ -230,6 +233,7 @@ async function start(options: StartOptions = {}): Promise<string> {
   uploads =
     options.store ??
     new AgentUploadStore({
+      shared: new MemorySharedState(),
       root: uploadsDir,
       publicBaseUrl: PUBLIC_BASE,
       tokenPrefix: 'bevel-up_',
@@ -238,7 +242,12 @@ async function start(options: StartOptions = {}): Promise<string> {
       ...(options.maxOpenPerUser !== undefined ? { maxOpenPerUser: options.maxOpenPerUser } : {}),
       ...(options.listRoot !== undefined ? { listRoot: options.listRoot } : {}),
     });
-  if (options.sweepEveryMs !== undefined) uploads.startSweeping(options.sweepEveryMs);
+  // The store's own sweep job, run as a server-worker runs it, at the pace the test asks for.
+  if (options.sweepEveryMs !== undefined) {
+    sweeper = new JobRunner(new AlwaysHeldLease());
+    sweeper.register({ ...uploads.jobs()[0]!, everyMs: options.sweepEveryMs });
+    sweeper.start();
+  }
 
   const registry = new ToolRegistry();
   toolRegistry = registry;
@@ -317,7 +326,8 @@ async function start(options: StartOptions = {}): Promise<string> {
 }
 
 afterEach(async () => {
-  uploads?.stopSweeping();
+  await sweeper?.stop();
+  sweeper = undefined;
   for (const server of servers) await new Promise<void>((r) => server.close(() => r()));
   servers = [];
   for (const dir of [tempDir, uploadsDir, docCacheDir]) {
@@ -615,11 +625,11 @@ describe('the upload route', () => {
     const base = await start();
     const { token } = await request(base);
     await send(base, token, 'a.md', Buffer.from('a'));
-    uploads.claim(token, 'u');
+    await uploads.claim(token, 'u');
     const res = await fetch(`${base}/api/agent/uploads`, { method: 'DELETE', headers: { 'x-upload-token': token } });
     expect(res.status).toBe(404);
     expect(await readdir(uploadsDir)).toHaveLength(1);
-    uploads.release(token);
+    await uploads.release(token);
   });
 
   it('refuses to discard a token whose bytes are still arriving, and the upload finishes whole', async () => {
@@ -1695,7 +1705,8 @@ describe('the sweep', () => {
     } as RequestInit & { duplex: 'half' });
     expect(res.status).toBe(404);
     expect((await json<{ error: string }>(res)).error).toBe(UPLOAD_TOKEN_REFUSAL);
-    await uploads.drainSweep();
+    // Wait for whatever sweep was in flight to end.
+    await sweeper?.stop();
     expect(await readdir(uploadsDir)).toEqual([]);
   });
 
@@ -1707,29 +1718,29 @@ describe('the sweep', () => {
     // bytes, judges every path and commits — work that can outlast a token
     // whose TTL was nearly up when it started. A sweep that deleted the source
     // here would make the commit land short with nothing saying why.
-    const claimed = uploads.claim(token, 'u');
+    const claimed = await uploads.claim(token, 'u');
     await new Promise((r) => setTimeout(r, 1_200));
     await uploads.sweepNow();
     expect(await readFile(claimed.absolutePath, 'utf8')).toBe('slow');
     // And a second apply arriving meanwhile still finds the token unusable.
-    expect(() => uploads.claim(token, 'u')).toThrow(UPLOAD_TOKEN_REFUSAL);
+    await expect(uploads.claim(token, 'u')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
     // Released without landing anything, the claim is gone and so are the bytes.
-    uploads.release(token);
+    await uploads.release(token);
     await uploads.sweepNow();
     expect(await readdir(uploadsDir)).toEqual([]);
   });
 
-  it('runs once the moment it starts, so bytes a dead process left behind long ago go now', async () => {
+  it('takes the bytes a dead process left behind long ago, and nothing a live token names', async () => {
     const base = await start();
-    // A file no record of THIS store names, older than any token could still
-    // be good for: what a restart finds, since the records live in memory and
-    // went with the process that issued them.
+    // A file no record names, older than any token could still be good for:
+    // what a process that died between an upload and its apply leaves.
     const orphan = join(uploadsDir, 'upload-from-a-dead-process');
+    await mkdir(uploadsDir, { recursive: true });
     await writeFile(orphan, 'orphan');
     const longAgo = new Date(Date.now() - 60 * 60 * 1000);
     await utimes(orphan, longAgo, longAgo);
     const { token } = await request(base);
-    await uploads.drainSweep();
+    await uploads.sweepNow();
     expect(await readdir(uploadsDir)).toEqual([]);
     // The token issued alongside it is untouched — the sweep reclaims by what
     // the live records do NOT name.
@@ -1737,27 +1748,112 @@ describe('the sweep', () => {
   });
 
   /**
-   * The records are one process's memory, and two processes share the staging
-   * directory whenever a deployment starts the new one before the old one has
-   * stopped. To each, the other's uploads are files no record names — and a
-   * sweep that deleted those at once took away bytes somebody had just been
-   * told were received, from under the apply about to land them.
+   * A release from before the records were shared kept them in one process's
+   * memory, and during an upgrade such a process may still be running beside
+   * this one over the same staging directory: its uploads are files no record
+   * here names. A sweep that deleted those at once would take away bytes
+   * somebody had just been told were received, from under the apply about to
+   * land them.
    */
   it('leaves alone a fresh file it has no record of: it may be another process\'s upload', async () => {
     const base = await start();
+    await mkdir(uploadsDir, { recursive: true });
     await writeFile(join(uploadsDir, 'upload-another-process-just-received'), 'theirs');
     await request(base);
-    await uploads.drainSweep();
     await uploads.sweepNow();
     expect(await readdir(uploadsDir)).toEqual(['upload-another-process-just-received']);
   });
 
-  it('stops deleting once it is stopped, so an evicted graph cannot sweep its replacement', async () => {
+  it('deletes nothing once it is told to stop, even what it would otherwise take', async () => {
     await start();
-    uploads.stopSweeping();
-    await writeFile(join(uploadsDir, 'upload-the-next-store-issued'), 'theirs');
+    await mkdir(uploadsDir, { recursive: true });
+    const orphan = join(uploadsDir, 'upload-old-enough-to-go');
+    await writeFile(orphan, 'old');
+    const longAgo = new Date(Date.now() - 60 * 60 * 1000);
+    await utimes(orphan, longAgo, longAgo);
+    const stop = new AbortController();
+    stop.abort();
+    await uploads.sweepNow(stop.signal);
+    expect(await readdir(uploadsDir)).toEqual(['upload-old-enough-to-go']);
+    // The same sweep, not stopped, takes it.
     await uploads.sweepNow();
-    expect(await readdir(uploadsDir)).toEqual(['upload-the-next-store-issued']);
+    expect(await readdir(uploadsDir)).toEqual([]);
+  });
+
+  it('declares its sweep as a job that runs once across the deployment', async () => {
+    await start();
+    expect(uploads.jobs().map(({ name, runs, everyMs }) => ({ name, runs, everyMs }))).toEqual([
+      { name: 'agent-upload-sweep', runs: 'once', everyMs: 60_000 },
+    ]);
+  });
+});
+
+describe('with several server-workers', () => {
+  /** Two workers' stores: their own objects, over the records and the staging folder they share. */
+  async function twoWorkers(options: { ttlMs?: number } = {}): Promise<{ a: AgentUploadStore; b: AgentUploadStore }> {
+    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-two-'));
+    const shared = new MemorySharedState();
+    const make = (): AgentUploadStore =>
+      new AgentUploadStore({ shared, root: uploadsDir, publicBaseUrl: PUBLIC_BASE, tokenPrefix: 'bevel-up_', ...options });
+    return { a: make(), b: make() };
+  }
+  async function* bytes(text: string): AsyncIterable<Buffer> {
+    yield Buffer.from(text);
+  }
+
+  it('a token issued by one worker takes its bytes on a second and is applied on a third request, anywhere', async () => {
+    const { a, b } = await twoWorkers();
+    const { token } = await a.issue({ id: 'u' });
+    await b.assertOpen(token);
+    expect(await b.receive(token, 'a.md', bytes('hello'))).toMatchObject({ filename: 'a.md', bytes: 5, kind: 'file' });
+    const claimed = await a.claim(token, 'u');
+    expect(await readFile(claimed.absolutePath, 'utf8')).toBe('hello');
+    await b.consume(token);
+    expect(await readdir(uploadsDir)).toEqual([]);
+    await expect(a.claim(token, 'u')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+  });
+
+  it('of two applies arriving on two workers at once, one holds the token', async () => {
+    const { a, b } = await twoWorkers();
+    const { token } = await a.issue({ id: 'u' });
+    await a.receive(token, 'a.md', bytes('x'));
+    const outcomes = await Promise.allSettled([a.claim(token, 'u'), b.claim(token, 'u'), a.claim(token, 'u')]);
+    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+    // Released on the worker that did not take it, it can be claimed again.
+    await b.release(token);
+    await expect(b.claim(token, 'u')).resolves.toMatchObject({ filename: 'a.md' });
+  });
+
+  it('a second upload against one token is refused whichever worker it reaches', async () => {
+    const { a, b } = await twoWorkers();
+    const { token } = await a.issue({ id: 'u' });
+    const outcomes = await Promise.allSettled([a.receive(token, 'a.md', bytes('one')), b.receive(token, 'b.md', bytes('two'))]);
+    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+    expect(await readdir(uploadsDir)).toHaveLength(1);
+  });
+
+  it('counts the tokens a user holds across workers', async () => {
+    const { a, b } = await twoWorkers();
+    for (let i = 0; i < 5; i++) {
+      await a.issue({ id: 'u' });
+      await b.issue({ id: 'u' });
+    }
+    await expect(a.issue({ id: 'u' })).rejects.toThrow(/already hold 10/);
+    await expect(b.issue({ id: 'u' })).rejects.toThrow(/already hold 10/);
+    await expect(b.issue({ id: 'someone-else' })).resolves.toBeDefined();
+  });
+
+  it('a sweep on one worker leaves alone what an apply on another is holding', async () => {
+    const { a, b } = await twoWorkers({ ttlMs: 50 });
+    const { token } = await a.issue({ id: 'u' });
+    await a.receive(token, 'a.md', bytes('held'));
+    const claimed = await b.claim(token, 'u');
+    await new Promise((r) => setTimeout(r, 120));
+    await a.sweepNow();
+    expect(await readFile(claimed.absolutePath, 'utf8')).toBe('held');
+    await b.release(token);
+    await a.sweepNow();
+    expect(await readdir(uploadsDir)).toEqual([]);
   });
 });
 
