@@ -1,0 +1,236 @@
+import pg from 'pg';
+import { logger } from '../shared/logging.js';
+
+const log = logger('state-session');
+
+/** The slice of a `pg.Client` the session uses, so a suite can hand in a double. */
+export interface SessionClient {
+  query(text: string, values?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }>;
+  end(): Promise<void>;
+  on(event: 'error' | 'end', listener: (...args: unknown[]) => void): unknown;
+  on(event: 'notification', listener: (message: { channel: string; payload?: string }) => void): unknown;
+}
+
+export interface PgStateSessionOptions {
+  /** Opens the connection. Default: a `pg.Client` on `connectionString`. */
+  connect?: () => Promise<SessionClient>;
+  connectionString?: string;
+  /** Bound on the connect and on each statement. Default 10 s. */
+  timeoutMs?: number;
+  /** How long to wait before connecting again after a drop, doubling up to `maxRetryMs`. Default 250 ms and 5 s. */
+  retryMs?: number;
+  maxRetryMs?: number;
+  /**
+   * How often the connection is asked whether it is still there. A worker
+   * that only listens sends nothing, and a peer that vanished without a word
+   * (a failover, a dropped route) is otherwise noticed hours later, with the
+   * worker deaf meanwhile. Default 15 s; 0 turns it off.
+   */
+  heartbeatMs?: number;
+  /** Test seam. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/**
+ * ONE connection a server-worker keeps for the things a pooled connection
+ * cannot do: hear notifications (`LISTEN` belongs to a connection) and hold
+ * session-level advisory locks (which belong to the connection that took
+ * them, and so cannot ride a pool: the unlock would run on whichever
+ * connection the pool handed out next).
+ *
+ * Statements run one at a time, in call order, which is what a `pg.Client`
+ * does with them anyway.
+ *
+ * LOSS IS A FIRST-CLASS EVENT. When the connection ends without being
+ * closed, every lock it held is gone and notifications sent meanwhile are
+ * missed. `onLost` tells the holders the moment it happens; the session then
+ * connects again on its own, listens to the same channels, and `onRestored`
+ * tells whoever must treat what they heard so far as incomplete.
+ */
+export class PgStateSession {
+  private client: SessionClient | null = null;
+  private connecting: Promise<SessionClient> | null = null;
+  private closed = false;
+  /** Bumped on every loss, so work begun on a connection can tell it is gone. */
+  private epoch = 0;
+  private heartbeat: NodeJS.Timeout | undefined;
+  private readonly channels = new Map<string, Set<(payload: string) => void>>();
+  private readonly lostListeners = new Set<() => void>();
+  private readonly restoredListeners = new Set<() => void>();
+
+  constructor(private readonly opts: PgStateSessionOptions) {}
+
+  /** Counts the connections this session has lost. A lock taken at one count is gone at the next. */
+  get connectionEpoch(): number {
+    return this.epoch;
+  }
+
+  /** Connect now, so the first statement does not pay for it. A failure is retried by the next use. */
+  async start(): Promise<void> {
+    await this.ready();
+  }
+
+  /** Run one statement on the session's connection, connecting first if need be. */
+  async query(text: string, values?: unknown[]): Promise<Array<Record<string, unknown>>> {
+    const client = await this.ready();
+    const { rows } = await client.query(text, values);
+    return rows;
+  }
+
+  /**
+   * Hear every notification on `channel`. The session listens for as long as
+   * it lives, across reconnects. Answers the unsubscribe.
+   */
+  async listen(channel: string, handler: (payload: string) => void): Promise<() => void> {
+    assertChannel(channel);
+    let handlers = this.channels.get(channel);
+    const first = !handlers;
+    if (!handlers) {
+      handlers = new Set();
+      this.channels.set(channel, handlers);
+    }
+    handlers.add(handler);
+    if (first) await this.query(`listen ${channel}`);
+    return () => {
+      handlers.delete(handler);
+    };
+  }
+
+  /** Called when the connection drops: what it held is gone. Answers the unsubscribe. */
+  onLost(listener: () => void): () => void {
+    this.lostListeners.add(listener);
+    return () => this.lostListeners.delete(listener);
+  }
+
+  /** Called when a connection is back after a loss, listening again. Answers the unsubscribe. */
+  onRestored(listener: () => void): () => void {
+    this.restoredListeners.add(listener);
+    return () => this.restoredListeners.delete(listener);
+  }
+
+  /** End the session. Its locks are released by the connection ending. Idempotent. */
+  async close(): Promise<void> {
+    this.closed = true;
+    clearInterval(this.heartbeat);
+    const client = this.client;
+    this.client = null;
+    const connecting = this.connecting;
+    await client?.end().catch(() => undefined);
+    await connecting?.then((c) => c.end()).catch(() => undefined);
+  }
+
+  private ready(): Promise<SessionClient> {
+    if (this.closed) return Promise.reject(new Error('The state session is closed.'));
+    if (this.client) return Promise.resolve(this.client);
+    this.connecting ??= this.open().finally(() => {
+      this.connecting = null;
+    });
+    return this.connecting;
+  }
+
+  private async open(): Promise<SessionClient> {
+    const client = await (this.opts.connect ?? this.defaultConnect)();
+    const lost = () => this.markLost(client);
+    client.on('error', lost);
+    client.on('end', lost);
+    client.on('notification', (message) => {
+      for (const handler of [...(this.channels.get(message.channel) ?? [])]) {
+        try {
+          handler(message.payload ?? '');
+        } catch (err) {
+          log.error(`a listener of "${message.channel}" failed:`, { err });
+        }
+      }
+    });
+    try {
+      for (const channel of this.channels.keys()) await client.query(`listen ${channel}`);
+    } catch (err) {
+      await client.end().catch(() => undefined);
+      throw err;
+    }
+    if (this.closed) {
+      await client.end().catch(() => undefined);
+      throw new Error('The state session is closed.');
+    }
+    this.client = client;
+    const every = this.opts.heartbeatMs ?? 15_000;
+    clearInterval(this.heartbeat);
+    if (every > 0) {
+      this.heartbeat = setInterval(() => {
+        client.query('select 1').catch(() => {
+          // Not answered in time, or refused: this connection is treated as
+          // gone, and ended so the server lets go of what it held.
+          void client.end().catch(() => undefined);
+          this.markLost(client);
+        });
+      }, every);
+      this.heartbeat.unref?.();
+    }
+    return client;
+  }
+
+  private markLost(client: SessionClient): void {
+    if (this.client !== client) return;
+    this.client = null;
+    clearInterval(this.heartbeat);
+    this.epoch++;
+    if (this.closed) return;
+    log.error('the state connection was lost: the locks it held are gone and signals may be missed until it is back');
+    for (const listener of [...this.lostListeners]) {
+      try {
+        listener();
+      } catch (err) {
+        log.error('a state-session loss listener failed:', { err });
+      }
+    }
+    void this.reconnect();
+  }
+
+  private async reconnect(): Promise<void> {
+    const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.()));
+    let wait = this.opts.retryMs ?? 250;
+    const max = this.opts.maxRetryMs ?? 5_000;
+    while (!this.closed && !this.client) {
+      try {
+        await this.ready();
+      } catch (err) {
+        log.warn('could not open the state connection again; trying again:', {
+          detail: err instanceof Error ? err.message : String(err),
+        });
+        await sleep(wait);
+        wait = Math.min(max, wait * 2);
+      }
+    }
+    if (this.closed || !this.client) return;
+    log.info('the state connection is back');
+    for (const listener of [...this.restoredListeners]) {
+      try {
+        listener();
+      } catch (err) {
+        log.error('a state-session restore listener failed:', { err });
+      }
+    }
+  }
+
+  private readonly defaultConnect = async (): Promise<SessionClient> => {
+    const timeout = this.opts.timeoutMs ?? 10_000;
+    const client = new pg.Client({
+      connectionString: this.opts.connectionString,
+      connectionTimeoutMillis: timeout,
+      query_timeout: timeout,
+      // A dead peer is otherwise noticed only by the next statement, which
+      // for a worker that only listens may be never.
+      keepAlive: true,
+      application_name: 'hexis-state',
+    });
+    await client.connect();
+    return client as unknown as SessionClient;
+  };
+}
+
+/** A channel name goes into `LISTEN` unquoted, so it is held to a plain identifier. */
+export function assertChannel(channel: string): void {
+  if (!/^[a-z][a-z0-9_]{0,62}$/.test(channel)) {
+    throw new Error(`A notification channel is a lowercase identifier of at most 63 characters; got "${channel}"`);
+  }
+}
