@@ -134,13 +134,17 @@ export class GitStoreObjects implements StoreObjects {
     let found = this.blobs.get(id);
     if (found) this.touch(this.blobs, id, found);
     if (!found) {
-      found = catFileBatchBytes(this.runner, this.repoDir, [id]).then(([read]) => {
+      const pending = catFileBatchBytes(this.runner, this.repoDir, [id]).then(([read]) => {
         if (read?.kind !== 'blob') throw new Error(`object ${id} is not a file in the repository`);
         return read.bytes;
       });
-      found.then(
+      found = pending;
+      // Each handler acts only while THIS read is the one remembered: one
+      // evicted in flight and asked for again has a newer read in its place,
+      // which an older read must neither count nor forget.
+      pending.then(
         (bytes) => {
-          if (!this.blobs.has(id)) return;
+          if (this.blobs.get(id) !== pending) return;
           this.blobSize.set(id, bytes.length);
           this.blobBytes += bytes.length;
           // The oldest go until what is remembered fits; the one just read stays, however large.
@@ -149,9 +153,11 @@ export class GitStoreObjects implements StoreObjects {
             if (old !== id) this.forgetBlob(old);
           }
         },
-        () => this.forgetBlob(id),
+        () => {
+          if (this.blobs.get(id) === pending) this.forgetBlob(id);
+        },
       );
-      this.blobs.set(id, found);
+      this.blobs.set(id, pending);
     }
     return found;
   }

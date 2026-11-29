@@ -299,7 +299,7 @@ describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)'
    */
   async function deploymentWithCheckouts() {
     const { upstream, seed } = await seedRemote('removal');
-    const extra = ['dan/ahead', 'eve/queued', 'fay/ignored', 'gil/untracked', 'hal/emptytmp'];
+    const extra = ['dan/ahead', 'eve/queued', 'fay/ignored', 'gil/untracked', 'hal/emptytmp', 'ivy/linkedtmp'];
     for (const draft of extra) {
       await git(seed, ['checkout', '-q', '-b', draft, DEFAULT_BRANCH]);
       if (draft === 'fay/ignored') {
@@ -327,6 +327,9 @@ describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)'
     await fs.writeFile(path.join(path.dirname(co('alice/legacy')), 'tmp', 'owner-1', 'staged.txt'), 'staged');
     // hal's `tmp/` as the tmp sweeper leaves it once emptied: folders, no files.
     await fs.mkdir(path.join(path.dirname(co('hal/emptytmp')), 'tmp', 'owner-1'), { recursive: true });
+    // ivy's `tmp` is a link to an empty folder outside the workspace, which no clean-up may touch.
+    await fs.mkdir(path.join(root, 'outside', 'empty'), { recursive: true });
+    await fs.symlink(path.join(root, 'outside'), path.join(path.dirname(co('ivy/linkedtmp')), 'tmp'), 'junction');
     return { upstream, workspacesRoot, co };
   }
 
@@ -341,7 +344,7 @@ describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)'
 
   it('removes the checkout of a draft that holds nothing the repository does not, and keeps every other', async () => {
     const { upstream, workspacesRoot, co } = await deploymentWithCheckouts();
-    const tips = Object.fromEntries(await Promise.all(['alice/legacy', 'bob/current', 'dan/ahead', 'eve/queued', 'fay/ignored', 'gil/untracked', 'hal/emptytmp'].map(async (b) => [b, await tip(upstream, b)] as const)));
+    const tips = Object.fromEntries(await Promise.all(['alice/legacy', 'bob/current', 'dan/ahead', 'eve/queued', 'fay/ignored', 'gil/untracked', 'hal/emptytmp', 'ivy/linkedtmp'].map(async (b) => [b, await tip(upstream, b)] as const)));
     const forgotten: string[] = [];
     const startupFs = new StartupFs(realDisk());
     const seen: Record<string, string> = {};
@@ -361,7 +364,10 @@ describe('the one-time removal of draft checkouts (KB_REMOVE_DRAFT_CHECKOUTS=1)'
     // A workspace folder holding staged files keeps them, and itself; one whose `tmp/` holds only empty folders goes.
     expect(await fs.readFile(path.join(path.dirname(co('alice/legacy')), 'tmp', 'owner-1', 'staged.txt'), 'utf8')).toBe('staged');
     expect(await exists(path.dirname(co('hal/emptytmp')))).toBe(false);
-    expect(forgotten.sort()).toEqual([encodeURIComponent('alice/legacy'), encodeURIComponent('hal/emptytmp')]);
+    // A linked `tmp/` is not followed: what it leads to stays, and so does the workspace folder holding the link.
+    expect(await exists(co('ivy/linkedtmp'))).toBe(false);
+    expect(await exists(path.join(root, 'outside', 'empty'))).toBe(true);
+    expect(forgotten.sort()).toEqual([encodeURIComponent('alice/legacy'), encodeURIComponent('hal/emptytmp'), encodeURIComponent('ivy/linkedtmp')]);
     // Each reason to stay keeps its checkout, with what it held.
     expect(await fs.readFile(path.join(co('bob/current'), 'Knowledge/page.md'), 'utf8')).toBe('edited, not committed');
     expect((await git(co('dan/ahead'), ['log', '-1', '--format=%s'])).trim()).toBe('local only');
