@@ -97,7 +97,8 @@ interface Slot {
  * SIGHUP restarts the workers ONE AT A TIME, each replacement listening
  * before the worker it replaces is told to stop, so the port is served
  * throughout. For picking up a changed environment file or releasing memory
- * without a gap in service.
+ * without a gap in service. A worker told to go in a restart is bounded as
+ * in a stop: killed if it has not gone when the grace runs out.
  */
 export function runSupervisor(opts: SupervisorOptions): void {
   const now = opts.now ?? Date.now;
@@ -157,20 +158,33 @@ export function runSupervisor(opts: SupervisorOptions): void {
     opts.process.exit(code);
   };
 
+  /**
+   * THE ONE WAY A WORKER IS TOLD TO GO, whoever tells it: the stop of
+   * everything, a worker replaced in a rolling restart, a replacement that
+   * did not come up. It is asked to stop, and killed if it has not gone when
+   * the grace runs out. A worker only asked would, if its own shutdown
+   * stalled, stay for as long as the supervisor lives: holding its database
+   * connections and whatever it had leased, with nobody left to end it.
+   */
+  const retire = (worker: WorkerLike): void => {
+    if (worker.isDead()) return;
+    worker.process.kill('SIGTERM');
+    set(() => {
+      if (worker.isDead()) return;
+      log.warn('a server-worker did not stop in time and is killed', { pid: worker.process.pid });
+      worker.process.kill('SIGKILL');
+    }, graceMs);
+  };
+
   const stopAll = (reason: string, code: number): void => {
     if (stopping) return;
     stopping = true;
     const workers = alive();
     log.info(`stopping ${workers.length} server-worker(s): ${reason}`);
     if (workers.length === 0) return finish(code);
-    for (const worker of workers) worker.process.kill('SIGTERM');
-    const timer = set(() => {
-      for (const worker of alive()) {
-        log.warn('a server-worker did not stop in time and is killed', { pid: worker.process.pid });
-        worker.process.kill('SIGKILL');
-      }
-      finish(code);
-    }, graceMs);
+    for (const worker of workers) retire(worker);
+    // Set after the workers' own: by the time this runs, each straggler was killed.
+    const timer = set(() => finish(code), graceMs);
     const poll = (): void => {
       if (alive().length === 0) {
         clear(timer);
@@ -255,13 +269,13 @@ export function runSupervisor(opts: SupervisorOptions): void {
           if (old && !old.isDead()) {
             slot.retiring.delete(old.id);
             slot.retiring.add(replacement.id);
-            if (!replacement.isDead()) replacement.process.kill('SIGTERM');
+            retire(replacement);
             slot.worker = old;
             slot.listening = true;
           }
           return;
         }
-        if (old && !old.isDead()) old.process.kill('SIGTERM');
+        if (old) retire(old);
       }
       log.info('every server-worker was restarted');
     } finally {

@@ -279,6 +279,60 @@ describe('the supervisor', () => {
     expect(proc.exits).toEqual([]);
   });
 
+  /**
+   * A worker told to go in a rolling restart is only ASKED. One whose own
+   * shutdown stalls would stay for as long as the supervisor lives, with its
+   * database connections and whatever it had leased: no stop of the
+   * deployment is coming to end it. The supervisor bounds every worker it
+   * retires, in a restart as in a stop.
+   */
+  it('kills a replaced worker that has not stopped when the grace runs out, and leaves the others alone', async () => {
+    const { cluster, proc, time } = supervise(1, { shutdownGraceMs: 5_000 });
+    const old = cluster.forked[0] as FakeWorker;
+    old.stubborn = true;
+    cluster.listen(old);
+    proc.signal('SIGHUP');
+    const replacement = cluster.forked[1] as FakeWorker;
+    cluster.listen(replacement);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(old.signals).toEqual(['SIGTERM']);
+
+    time.advance(4_000);
+    expect(old.isDead()).toBe(false);
+    time.advance(2_000);
+    expect(old.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    // Its exit was expected: nothing is started in its place, the replacement serves on, and the supervisor stays.
+    time.advance(60_000);
+    expect(cluster.alive()).toEqual([replacement]);
+    expect(replacement.signals).toEqual([]);
+    expect(cluster.forked).toHaveLength(2);
+    expect(proc.exits).toEqual([]);
+  });
+
+  it('kills a replacement that never listened and will not stop, and keeps the old worker serving', async () => {
+    const { cluster, proc, time } = supervise(1, { restartWaitMs: 10_000, shutdownGraceMs: 5_000 });
+    const old = cluster.forked[0] as FakeWorker;
+    cluster.listen(old);
+    proc.signal('SIGHUP');
+    const replacement = cluster.forked[1] as FakeWorker;
+    replacement.stubborn = true;
+    // It never listens: the restart gives up on it.
+    time.advance(10_000);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(replacement.signals).toEqual(['SIGTERM']);
+    expect(replacement.isDead()).toBe(false);
+
+    time.advance(5_000);
+    expect(replacement.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    time.advance(60_000);
+    expect(cluster.alive()).toEqual([old]);
+    expect(old.signals).toEqual([]);
+    expect(cluster.forked).toHaveLength(2);
+    expect(proc.exits).toEqual([]);
+  });
+
   it('keeps the old worker serving when its replacement cannot start', async () => {
     const { cluster, proc, time } = supervise(1);
     const old = cluster.forked[0]!;
