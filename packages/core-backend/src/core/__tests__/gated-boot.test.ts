@@ -169,7 +169,10 @@ describe('startCore with several server-workers', () => {
       };
       return { core: booting, phase, retries };
     };
-    return { worker, hub };
+    /** What the phase's record says now, read straight from the store the workers share. */
+    const recorded = async (): Promise<string | undefined> =>
+      (await shared.store<{ status: string }>({ name: 'startup-phase-state' }).get('knowledge-base'))?.status;
+    return { worker, hub, recorded };
   }
   function twoWorkers(runOnce: (worker: string) => Promise<void>, bootId: string | null = 'boot-1') {
     const { worker } = deployment(runOnce);
@@ -526,7 +529,7 @@ describe('startCore with several server-workers', () => {
     let fail = true;
     let answer: (() => void) | undefined;
     let hold = false;
-    const { worker, hub } = deployment(async () => {
+    const { worker, hub, recorded } = deployment(async () => {
       if (fail) throw new ClassifiedFailure('git fetch failed: could not resolve host', gitFailure('unreachable'));
     });
     const slowReads = (shared: ISharedState): ISharedState => ({
@@ -558,7 +561,9 @@ describe('startCore with several server-workers', () => {
     // b runs the phase itself, and it finishes clean.
     fail = false;
     const own = b.core.kbStartupRunner.runAll();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Until b's run has ENDED and said so in the record: only then is the
+    // read that is still out a read from before the run's end.
+    await vi.waitFor(async () => expect(await recorded()).toBe('ok'));
     // The old read is answered now: a's failure.
     answer!();
     await own;

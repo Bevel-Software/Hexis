@@ -227,15 +227,19 @@ export class SharedStartupPhase {
    * over from the run that already answered for this caller.
    */
   async run(runOnce: () => Promise<void>, opts: PhaseRunOptions = {}): Promise<void> {
+    // What this run came to is set first, and the record is read after it:
+    // the record is what the phase stands at, so where the two differ (a
+    // later run on another worker has already ended) the record wins. Where
+    // the record could not be written or read, what this run came to stands.
     try {
       await this.runShared(runOnce, opts);
-      await this.readAfterOwnRun();
       this.failureText = null;
       this.failureClass = null;
-    } catch (err) {
       await this.readAfterOwnRun();
+    } catch (err) {
       this.failureText = this.opts.redact(err instanceof Error ? err.message : String(err));
       this.failureClass = this.opts.classify(err);
+      await this.readAfterOwnRun();
       throw err;
     }
   }

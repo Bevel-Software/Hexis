@@ -132,7 +132,7 @@ A signal can arrive late, twice, or after a newer one. So a signal says THAT som
 
 The state services have a database handle of their own (`core/worker-state.ts`), with a time limit on every statement and a few connections taken out of the worker's `DB_POOL_MAX`. That is the one place a database that stops answering is bounded for them: the limit is one number, given there to the pool and to the session connection.
 
-`core/__tests__/state-chokepoints.test.ts` reads the source for what can be read off it: every Postgres state service is built in `worker-state.ts` on that handle, and no file in `state-postgres/` but the session's sets a statement limit; only the listed files listen for the gap themselves; only `worker-state.ts` calls the retry, and the modules that follow set no timer.
+`core/__tests__/state-chokepoints.test.ts` reads the source for what can be read off it: every Postgres state service is built in `worker-state.ts`; the ones that use a pool (the shared store, the signal's sends, the lock's announcements) are given that handle's pool, and the session, which owns its one connection, is given the same limit there; no file in `state-postgres/` but the session's sets a statement limit; only the listed files listen for the gap themselves; only `worker-state.ts` calls the retry, and the modules that follow set no timer.
 
 An **empty** `new Map()`, `Set`, `WeakMap` or `WeakSet` held in a class field or at module level, a `setInterval` and a lock made by hand are lint errors in `modules/` (`bevel/no-worker-local-state`). A collection built with its contents is a lookup table and passes. Where an empty one is right (a memo of something already on disk, a per-connection table), the disable comment says why it is safe on N workers.
 

@@ -54,9 +54,11 @@ const OUT_OF_TIME: unique symbol = Symbol('out-of-time');
 /**
  * One followed copy (`ISignal.follow`): its reads, one at a time.
  *
- * Three things are known about it and nothing else: whether a read is under
- * way, whether a reason to read arrived during it, and whether its last read
- * failed. Every reason to read (a publish elsewhere, a gap, the retry of a
+ * What is known about it: whether a read is under way, whether a reason to
+ * read arrived during it, whether its last read failed, how many reads have
+ * begun and what the latest to end came to (for callers of `read`, who are
+ * owed a read that began after they asked), and whether it was stopped.
+ * Every reason to read (a publish elsewhere, a gap, the retry of a
  * failure, a caller that wants it now) comes through {@link wanted} or
  * {@link read}, so there is one place a second read could start beside the
  * first, and it does not.
@@ -98,7 +100,9 @@ class Follower implements Followed {
     const asked = this.begun;
     for (;;) {
       if (this.last && this.last.n > asked) {
-        if (this.last.failed) throw this.last.err;
+        // A copy stopped meanwhile is no longer kept: its caller is told
+        // nothing went wrong, as it is when no read was made at all.
+        if (this.last.failed && !this.stopped) throw this.last.err;
         return;
       }
       if (this.running) await this.running;

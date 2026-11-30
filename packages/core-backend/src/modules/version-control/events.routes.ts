@@ -226,11 +226,12 @@ export function createEventsRoutes(
     const held = sessions.get(key);
     if (!held || held.closed) return;
     const record = await records.get(key);
-    // Looked at again: the read took a moment, and the stream may have gone.
-    const session = sessions.get(key);
-    if (!session || session.closed) return;
-    if (record?.holder !== session.holder) supersede(key);
-    else setFocus(session, record.focus);
+    // Looked at again: the read took a moment. The stream may have gone, or
+    // been replaced here by a newer one, which this read (made before that
+    // one opened) says nothing about; its own opening reads the record.
+    if (held.closed || sessions.get(key) !== held) return;
+    if (record?.holder !== held.holder) supersede(key);
+    else setFocus(held, record.focus);
   };
 
   /**
