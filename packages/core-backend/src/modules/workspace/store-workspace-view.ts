@@ -99,6 +99,11 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
     return this.tree.holds(p) ? this.tree.landing(p) : Promise.resolve(undefined);
   }
 
+  /** The git mode of the file at `p` below the repository folder, links not followed; null when no file is there (`StoreTree.modeOf`). */
+  modeOf(p: string): Promise<string | null> {
+    return this.tree.modeOf(p);
+  }
+
   /** Whether a link the repository holds lies along `p` (the path itself included). */
   linkAlong(p: string): Promise<boolean> {
     return this.tree.linkAlong(p);

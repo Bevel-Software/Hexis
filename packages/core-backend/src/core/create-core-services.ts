@@ -29,6 +29,8 @@ import { RoutineWritePolicyService } from '../modules/workspace/routine-write-po
 import { KbStartupRunner } from '../modules/workspace/startup/kb-startup-runner.js';
 import { StartupFs } from '../modules/workspace/startup/startup-fs.js';
 import { GitStoreObjects } from '../modules/workspace/startup/store-tree.js';
+import { GitDraftStore } from '../modules/workspace/draft-store.js';
+import { StoreLockingFilesystem } from '../modules/workspace/store-locking-filesystem.js';
 import { GroupsToPluginsStep } from '../modules/workspace/startup/steps/groups-to-plugins.step.js';
 import { PluginDisplayNamesStep } from '../modules/workspace/startup/steps/plugin-display-names.step.js';
 import { PluginManifestsStep } from '../modules/workspace/startup/steps/plugin-manifests.step.js';
@@ -772,6 +774,7 @@ export async function createCoreServices(
   // What it reads through: the one repository's objects, bounded in what they remember.
   // A draft's saves not in a commit yet (`draft_saves`), read over its commit by every read of a branch with no checkout.
   const draftSaves = new DraftSavesService(db);
+  const draftStore = new GitDraftStore(gitRunner, kbRepository.dir);
   workspaceService.readCheckoutlessFromStore(disk, new GitStoreObjects(gitRunner, kbRepository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 }), draftSaves);
   // The KB startup phase: every seeding, scaffolding and migration concern,
   // run through one runner at the deployment's quiet moments (boot + setup
@@ -1720,6 +1723,23 @@ export async function createCoreServices(
     creatorAccess,
     loadActiveGroups,
     agentScope: agentScopeService,
+    // A draft with no checkout: an agent's writes to it are saves held in the
+    // database (`draftSaves`), its content in the shared repository, until
+    // the bundler commits them. No checkout is made for them.
+    draftWrites: {
+      writerFor: async (workspaceId, lock) => {
+        const place = await workspaceService.storeWritePlaceOf(workspaceId);
+        return place
+          ? new StoreLockingFilesystem(place.workspaceDir, lock, {
+              repoDir: place.repoDir,
+              store: draftStore,
+              saves: draftSaves,
+              read: place.read,
+              pluginsDir: kb.layout.pluginsDir,
+            })
+          : null;
+      },
+    },
   });
   const writeAccess = ports.writeAccess ?? alwaysWritable;
   // The branch every tool call runs on is resolved by the handler, before the

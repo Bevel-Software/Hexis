@@ -69,6 +69,21 @@ export class DraftSavesService {
       .onConflictDoUpdate({ target: [draftSaves.workspaceId, draftSaves.path], set: row });
   }
 
+  /** Record several saves together: all of them, or none (a move is a save at each end). */
+  async recordMany(inputs: readonly RecordDraftSaveInput[]): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const scoped = new DraftSavesService(tx as unknown as Database);
+      for (const input of inputs) await scoped.record(input);
+    });
+  }
+
+  /** Remove one file's save not in a commit yet, so the file reads as its commit has it again (the undo of a save). */
+  async forget(workspaceId: string, path: string): Promise<void> {
+    await this.db
+      .delete(draftSaves)
+      .where(and(eq(draftSaves.workspaceId, canonicalWorkspaceId(workspaceId)), eq(draftSaves.path, path)));
+  }
+
   /** Every save of the draft not in a commit yet, by path. */
   async savesOf(workspaceId: string): Promise<DraftSave[]> {
     const rows = await this.db

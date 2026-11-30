@@ -356,6 +356,15 @@ export class StoreTree implements IFsProbe, ITreeWalker {
     return tree;
   }
 
+  /** The git mode of the entry at `p` itself (`100644`, `100755`, `120000`), links not followed; null when no file is there. */
+  async modeOf(p: string): Promise<string | null> {
+    const rel = this.rel(p);
+    if (rel === null || rel === '') return null;
+    if (this.own) return this.own.get(rel)?.mode ?? null;
+    const entry = await this.baseEntry(rel);
+    return entry !== null && entry !== 'root' && entry.type === 'blob' ? entry.mode : null;
+  }
+
   /** Whether `abs` is the root or under it: the paths this tree answers. */
   holds(abs: string): boolean {
     return this.rel(abs) !== null;

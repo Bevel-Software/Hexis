@@ -386,6 +386,8 @@ export interface StoreReadFiles extends IFsProbe, ITreeWalker {
   readHeads(paths: readonly string[], n: number): Promise<Buffer[]>;
   /** Whether a link the repository holds lies along `p` (the path itself included). */
   linkAlong(p: string): Promise<boolean>;
+  /** The git mode of the file at `p` itself, links not followed; null when no file is there. */
+  modeOf(p: string): Promise<string | null>;
 }
 
 /** Where a workspace is read by a reader that runs git itself (`WorkspaceService.readPlaceOf`). */
@@ -631,6 +633,38 @@ export class WorkspaceService implements IWorkspaceService {
       if (this.commitDates.size > 1_024) this.commitDates.delete(this.commitDates.keys().next().value!);
     }
     return new StoreReadFilesystem(view, await date);
+  }
+
+  /**
+   * Where a write to a branch with no checkout lands (`StoreLockingFilesystem`):
+   * its workspace and repository folders, by path only (no folder is made),
+   * and how to read the branch NOW, its commit with its saves, fresh for each
+   * operation, so a write reads what the one before it saved. Null when the
+   * branch's checkout decides (it has one, or reads from the repository are
+   * off): such a write goes to the checkout, as before.
+   */
+  async storeWritePlaceOf(
+    workspaceId: string,
+  ): Promise<{ workspaceDir: string; repoDir: string; read: { files(): Promise<StoreReadFiles>; reader(): Promise<StoreReadFilesystem> } } | null> {
+    const place = this.storeObjects ? await this.storeViewOf(workspaceId) : null;
+    if (!place) return null;
+    const now = async () => {
+      const at = await this.readPlaceOf(workspaceId);
+      if (!at.store) throw new Error(`the draft of ${workspaceId} has a checkout now; its write is refused, and goes to the checkout when tried again`);
+      return at.store.files;
+    };
+    return {
+      workspaceDir: place.workspaceDir,
+      repoDir: this.repoRoot(place.workspaceDir),
+      read: {
+        files: now,
+        reader: async () => {
+          const reader = await this.readOnlyFilesystemFromStore(workspaceId);
+          if (!reader) throw new Error(`the draft of ${workspaceId} has a checkout now; its write is refused, and goes to the checkout when tried again`);
+          return reader as StoreReadFilesystem;
+        },
+      },
+    };
   }
 
   /**
