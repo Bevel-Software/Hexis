@@ -374,6 +374,68 @@ describe('startCore with several server-workers', () => {
   });
 
   /**
+   * The read after a gap can fail (the database was away with the
+   * connection). The gap is spent by then, so nothing would make the read
+   * again, and the worker would stay shut on a failure the deployment had
+   * long recovered from. It is made again when the worker is next asked what
+   * the phase stands at, a few seconds on.
+   */
+  it('a worker whose read of what it missed failed reads again when it is next asked', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let reachable = false;
+    const { worker, hub } = deployment(async () => {
+      if (!reachable) throw new ClassifiedFailure('git fetch failed: could not resolve host', gitFailure('unreachable'));
+    });
+    let down = false;
+    let reads = 0;
+    const failingReads = (shared: ISharedState): ISharedState => ({
+      counter: (declaration) => shared.counter(declaration),
+      sweepExpired: () => shared.sweepExpired(),
+      store: (declaration) => {
+        const store = shared.store(declaration);
+        return new Proxy(store, {
+          get: (target, property) => {
+            const value = target[property as keyof typeof target] as unknown;
+            if (typeof value !== 'function') return value;
+            if (property !== 'get') return (value as (...args: unknown[]) => unknown).bind(target);
+            return async (key: string) => {
+              reads += 1;
+              if (down) throw new Error('connection refused');
+              return target.get(key);
+            };
+          },
+        });
+      },
+    });
+    let later = 0;
+    const bsOwn = new MemorySignalHub();
+    const a = worker('a');
+    const b = worker('b', 'boot-1', { cutOff: bsOwn, readsThrough: failingReads, now: () => Date.now() + later });
+    await startCore(a.core);
+    await startCore(b.core);
+    reachable = true;
+    await a.core.kbStartupRunner.runAll();
+    await hub.settled();
+    // b's connection is back, and its read of what it missed fails.
+    down = true;
+    reads = 0;
+    bsOwn.gapAll();
+    await vi.waitFor(() => expect(reads).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(b.phase.failure()).not.toBeNull();
+    // Asked again at once: not read again yet, however often it is asked.
+    down = false;
+    expect(b.phase.failure()).not.toBeNull();
+    expect(reads).toBe(1);
+    // Asked a few seconds on: read again, and open.
+    later = 6_000;
+    expect(b.phase.failure()).not.toBeNull();
+    await vi.waitFor(() => expect(b.phase.failure()).toBeNull());
+    expect(reads).toBe(2);
+  });
+
+  /**
    * A worker whose connection drops in the middle of its OWN run reads the
    * record back when it returns, and the record says `running`: its own. Taken
    * for a run elsewhere, nothing would ever end it (a run's result is

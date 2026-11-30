@@ -531,11 +531,15 @@ export async function createCoreServices(
   // The state services hold a database connection of their own from the
   // moment they start. A graph that fails to build after that point would
   // leave it open with nothing to close it, so it is closed here.
-  const made: { state?: WorkerState } = {};
+  // The settings likewise read their rows again on a timer after a read that
+  // failed: stopped here too, once the state connection that asks them to is
+  // closed.
+  const made: { state?: WorkerState; settings?: DeploymentSettingsService } = {};
   try {
     return await buildCoreServices(config, ports, made);
   } catch (err) {
     await made.state?.stop().catch(() => undefined);
+    await made.settings?.stopReloading().catch(() => undefined);
     throw err;
   }
 }
@@ -543,7 +547,7 @@ export async function createCoreServices(
 async function buildCoreServices(
   config: TenantConfig,
   ports: CorePorts,
-  made: { state?: WorkerState },
+  made: { state?: WorkerState; settings?: DeploymentSettingsService },
 ): Promise<CoreServices> {
   // Fail fast on a runtime whose git is too old for `--no-write-fetch-head`
   // (see `git-version.ts`): every clone, fetch and refresh below depends on it,
@@ -617,6 +621,7 @@ async function buildCoreServices(
     // A save through one server-worker makes the others read the rows again.
     signal: state.signal,
   });
+  made.settings = settings;
   await settings.load();
 
   // The layout variables that were retired this release, folded into their
@@ -760,9 +765,15 @@ async function buildCoreServices(
     repositorySource.putInEffect(mode);
   });
   state.signal.onGap(() => {
+    // Once the settings HAVE been read again, not once the first try is
+    // over: a read that failed is tried again by the settings, and the mode
+    // is taken from what that later read brings. A graph stopped meanwhile
+    // takes nothing.
     void settings
-      .reloaded()
-      .then(() => repositorySource.putInEffect(repositorySource.chosen()))
+      .caughtUp()
+      .then((read) => {
+        if (read) repositorySource.putInEffect(repositorySource.chosen());
+      })
       .catch((err: unknown) =>
         logger('setup').error('could not read the repository settings again after missing announcements:', { err }),
       );

@@ -69,6 +69,8 @@ const KEY = 'knowledge-base';
 const RECORD_TTL_MS = 30 * 24 * 60 * 60_000;
 /** How long a run another worker is about to start is waited for before it is taken not to be coming. It announces itself within milliseconds. */
 const EXPECTED_RUN_MS = 30_000;
+/** How soon a read of the record that failed after a gap is made again, when this worker is asked. */
+const CATCH_UP_RETRY_MS = 5_000;
 /** How long a worker waits for another's run before giving up: a first run may clone every branch. */
 const WAIT_MS = 30 * 60_000;
 
@@ -121,6 +123,11 @@ export class SharedStartupPhase {
   private expectedUntil = 0;
   /** The version of the latest record this worker knows of: its own, or one it took from another. */
   private newest = 0;
+  /** Since when a read of the record after a gap is owed because it failed; null when none is. */
+  private behindSince: number | null = null;
+  /** A read of the record is under way, and whether a further gap arrived during it. */
+  private reading = false;
+  private readAgain = false;
   private readonly now: () => number;
 
   constructor(private readonly opts: SharedStartupPhaseOptions) {
@@ -138,29 +145,68 @@ export class SharedStartupPhase {
     // the later: a "running" read just before the run's end was announced,
     // and answered after it, does not shut this worker again, and a read
     // that is newer than the last announcement heard is not thrown away.
-    state.signal.onGap(() => {
-      void state.shared
-        .store(PHASE_RECORD)
-        .get(KEY)
-        .then((record) => {
-          if (record) this.take(record);
-        })
-        .catch((err: unknown) => log.warn(`could not read the startup phase's record again: ${String(err)}`));
-    });
+    state.signal.onGap(() => this.readRecordAgain());
+  }
+
+  /**
+   * Read the record, after announcements may have been missed. A read that
+   * fails leaves this worker knowing it may be behind (`behindSince`), and
+   * nothing would say so again: the gap has been spent. So the read is made
+   * again when this worker is next ASKED what the phase stands at, no sooner
+   * than {@link CATCH_UP_RETRY_MS} after the last try. On being asked and not
+   * on a timer: a worker nobody asks has nobody to answer wrongly, and a
+   * stopped graph is asked nothing, so nothing of it outlives its pool.
+   */
+  private readRecordAgain(): void {
+    const state = this.opts.state;
+    if (!state) return;
+    if (this.reading) {
+      // A gap during a read: what that read brings may be from before it.
+      this.readAgain = true;
+      return;
+    }
+    this.behindSince = null;
+    this.reading = true;
+    void state.shared
+      .store(PHASE_RECORD)
+      .get(KEY)
+      .then((record) => {
+        if (record) this.take(record);
+      })
+      .catch((err: unknown) => {
+        this.behindSince = this.now();
+        log.warn(`could not read the startup phase's record again; it is read again when next asked for: ${String(err)}`);
+      })
+      .finally(() => {
+        this.reading = false;
+        if (this.readAgain) {
+          this.readAgain = false;
+          this.readRecordAgain();
+        }
+      });
+  }
+
+  /** Make the read a failed one left owing, when it is due (see {@link readRecordAgain}). */
+  private catchUpIfBehind(): void {
+    if (this.behindSince === null || this.now() - this.behindSince < CATCH_UP_RETRY_MS) return;
+    this.readRecordAgain();
   }
 
   /** Why the last run failed, on whichever worker it ran; null when it finished. */
   failure(): string | null {
+    this.catchUpIfBehind();
     return this.failureText;
   }
 
   /** The same failure classified; null when the last run finished. */
   failureKind(): GitFailure | null {
+    this.catchUpIfBehind();
     return this.failureClass;
   }
 
   /** Whether another server-worker is running the phase right now. */
   runningElsewhere(): boolean {
+    this.catchUpIfBehind();
     return this.elsewhere || this.now() < this.expectedUntil;
   }
 

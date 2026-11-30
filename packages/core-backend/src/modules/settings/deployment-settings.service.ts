@@ -636,6 +636,8 @@ export class DeploymentSettingsService {
   /** The wait before a failed reload is tried again, and whether the graph has been stopped (see `stopReloading`). */
   private reloadRetry: NodeJS.Timeout | null = null;
   private reloadingStopped = false;
+  // eslint-disable-next-line bevel/no-worker-local-state -- callers on this worker waiting for its own retry (see `caughtUp`)
+  private readonly retryWaiters: Array<() => void> = [];
 
   constructor(
     private readonly db: Database,
@@ -688,6 +690,27 @@ export class DeploymentSettingsService {
   }
 
   /**
+   * Resolves once this worker's copy is no longer known to be behind: no
+   * reload is running and none is waiting to be tried again after a failed
+   * read. True when the copy was read; false when the graph was stopped
+   * first, and the copy is as it was. For whoever must act on the rows as
+   * they are now, after announcements may have been missed: `reloaded()`
+   * alone also resolves after a read that failed.
+   */
+  async caughtUp(): Promise<boolean> {
+    while (!this.reloadingStopped && (this.reloading || this.reloadRetry)) {
+      if (this.reloading) await this.reloading;
+      else await new Promise<void>((resolve) => this.retryWaiters.push(resolve));
+    }
+    return !this.reloadingStopped;
+  }
+
+  /** Let go of whoever waits for the retry: it has been made, or dropped. */
+  private releaseRetryWaiters(): void {
+    for (const resolve of this.retryWaiters.splice(0)) resolve();
+  }
+
+  /**
    * Stop reading the rows again, for good: the graph is being stopped and its
    * pool is about to end. A retry that was waiting is dropped, no announcement
    * starts a read from here on, and the read in flight is waited for (its
@@ -697,6 +720,7 @@ export class DeploymentSettingsService {
     this.reloadingStopped = true;
     if (this.reloadRetry) clearTimeout(this.reloadRetry);
     this.reloadRetry = null;
+    this.releaseRetryWaiters();
     await this.reloaded();
   }
 
@@ -745,6 +769,7 @@ export class DeploymentSettingsService {
           this.reloadRetry = setTimeout(() => {
             this.reloadRetry = null;
             this.reloadAfterAnotherWorkersWrite();
+            this.releaseRetryWaiters();
           }, this.reloadRetryMs);
           this.reloadRetry.unref?.();
           return;

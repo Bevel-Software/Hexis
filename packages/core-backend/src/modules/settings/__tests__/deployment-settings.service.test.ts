@@ -947,6 +947,58 @@ describe('DeploymentSettingsService — with several server-workers', () => {
     }
   });
 
+  /**
+   * For whoever acts on the rows after announcements may have been missed
+   * (the repository mode in effect): the first try being over is not the rows
+   * having been read. Acting then would act on the old copy, and the retry
+   * that later succeeds would tell it nothing.
+   */
+  it('is caught up only once a failed read has been made again and answered', async () => {
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 40 });
+      const select = table.db.select.bind(table.db);
+      let failures = 1;
+      (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
+        if (failures > 0) {
+          failures--;
+          return { from: () => Promise.reject(new Error('connection refused')) };
+        }
+        return (select as (...a: unknown[]) => unknown)(...args);
+      };
+      await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+      await settled();
+      // The first try is over and failed; the copy is still the old one.
+      expect(b.resolve('kbRepoUrl')).toBe('');
+      let seen: string | undefined;
+      const caughtUp = b.caughtUp().then((read) => {
+        seen = b.resolve('kbRepoUrl');
+        return read;
+      });
+      await expect(caughtUp).resolves.toBe(true);
+      expect(seen).toBe('https://example.com/one.git');
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+
+  it('a worker stopped while it waits to read again is never caught up, and says so', async () => {
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 60_000 });
+      (table.db as unknown as { select: unknown }).select = () => ({
+        from: () => Promise.reject(new Error('connection refused')),
+      });
+      await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+      await settled();
+      const caughtUp = b.caughtUp();
+      await b.stopReloading();
+      await expect(caughtUp).resolves.toBe(false);
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+
   it('a stop waits for the read in flight, whose answer changes nothing and is told to nobody', async () => {
     const { a, b, table } = twoWorkers();
     const select = table.db.select.bind(table.db) as (...args: unknown[]) => { from: (...from: unknown[]) => Promise<unknown[]> };
