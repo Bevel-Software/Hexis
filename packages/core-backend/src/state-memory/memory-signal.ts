@@ -219,11 +219,6 @@ export class MemorySignal implements ISignal {
     for (const follower of [...this.followers]) if (follower.owed) follower.wanted();
   }
 
-  /** Resolves once no followed copy is being read. */
-  async followedIdle(): Promise<void> {
-    await Promise.all([...this.followers].map((follower) => follower.idle()));
-  }
-
   /** Stop every followed copy and wait for the reads under way: for the worker's stop, before what they read through is closed. */
   async stopFollowing(): Promise<void> {
     const followers = [...this.followers];

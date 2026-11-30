@@ -47,21 +47,38 @@ export class MemorySignalHub {
         });
       },
     });
+    // The hub sees every read a worker's followed copy makes, by standing
+    // between the worker and whoever follows through it: so `settled` can
+    // wait for them without the signal offering anything for tests.
+    const follow = worker.follow.bind(worker);
+    worker.follow = (topic, reread) =>
+      follow(topic, () => {
+        const reading = Promise.resolve()
+          .then(reread)
+          .finally(() => this.reading.delete(reading));
+        this.reading.add(reading);
+        return reading;
+      });
     this.workers.push(worker);
     return worker;
   }
 
+  /** The reads of followed copies under way, on any worker. */
+  private readonly reading = new Set<Promise<void>>();
+
   /**
    * Resolves once every signal published so far has reached every worker,
    * and what the workers follow (`ISignal.follow`) has been read. A read may
-   * publish in turn, so both are waited for until neither has anything left.
+   * publish in turn, and a delivery starts a read a moment later, so both
+   * are waited for until a whole turn passes with nothing left of either.
    */
   async settled(): Promise<void> {
-    let seen: Promise<void> | null = null;
-    while (seen !== this.pending) {
-      seen = this.pending;
+    for (;;) {
+      const seen = this.pending;
       await seen;
-      await Promise.all(this.workers.map((worker) => worker.followedIdle()));
+      await Promise.allSettled([...this.reading]);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (seen === this.pending && this.reading.size === 0) return;
     }
   }
 
