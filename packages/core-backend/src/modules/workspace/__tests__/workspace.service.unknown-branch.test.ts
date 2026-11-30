@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { NodeFs } from '../../kb-fs/node-fs.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
 import { WorkspaceService } from '../workspace.service.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
@@ -67,7 +67,7 @@ describe('WorkspaceService — a branch origin does not have', () => {
   const deleteOnHost = (branch: string): Promise<void> => runGit(upstream, ['branch', '-D', branch]);
 
   const service = (repoUrl = upstream): WorkspaceService =>
-    newWorkspaceService(workspacesRoot, repoUrl, testKbContext(), new NodeFs());
+    newWorkspaceService(workspacesRoot, repoUrl, testKbContext(), realDisk());
 
   it('a name nothing has ever cloned or listed is a 404 that names only the branch', async () => {
     const svc = service();
@@ -217,7 +217,7 @@ describe('WorkspaceService — a branch origin does not have', () => {
       return { shared, down, recorded };
     }
     const worker = (shared: ISharedState): WorkspaceService =>
-      newWorkspaceService(workspacesRoot, upstream, testKbContext(), new NodeFs(), undefined, undefined, undefined, undefined, { shared });
+      newWorkspaceService(workspacesRoot, upstream, testKbContext(), realDisk(), undefined, undefined, undefined, undefined, { shared });
 
     it('a name one worker was shown, and origin no longer has, is a 410 on a worker that was never told', async () => {
       const { shared, recorded } = sharedStore();
