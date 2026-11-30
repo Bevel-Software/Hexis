@@ -65,7 +65,9 @@ const KB_LAYOUT_APPLIED: SignalTopic<Required<KbLayout>> = { name: 'kb-layout-ap
 /** A stored secret changed: one person's (`userId`), or a shared one (null, which concerns everyone). */
 const SECRETS_CHANGED: SignalTopic<{ userId: string | null }> = { name: 'secrets-changed' };
 /** A save put a way of having the repository in effect on the server-worker that served it. */
-const REPOSITORY_MODE_IN_EFFECT: SignalTopic<{ mode: GitMode | null }> = { name: 'repository-mode-in-effect' };
+const REPOSITORY_MODE_IN_EFFECT: SignalTopic<{ mode: GitMode | null; revision: number }> = {
+  name: 'repository-mode-in-effect',
+};
 
 /** The hosted MCP endpoint at a deployment address, with any userinfo stripped. */
 function mcpEndpointUrl(publicBackendUrl: string): string {
@@ -752,20 +754,25 @@ async function buildCoreServices(
   // pushed to no address at all. So it is told, as the branch model is; and a
   // worker that may have missed the telling reads the saved settings again
   // and takes what they choose, as a worker started now would.
-  repositorySource.onTookEffect((mode) => state.signal.publish(REPOSITORY_MODE_IN_EFFECT, { mode }));
+  repositorySource.onTookEffect((mode, revision) => state.signal.publish(REPOSITORY_MODE_IN_EFFECT, { mode, revision }));
   const startupRunner = new RunnerYetToBuild();
-  state.signal.on(REPOSITORY_MODE_IN_EFFECT, 'every-worker', ({ mode }, origin) => {
+  state.signal.on(REPOSITORY_MODE_IN_EFFECT, 'every-worker', ({ mode, revision }, origin) => {
     if (origin.local) return;
-    // Shut FIRST, then switched. The save that put a mode in effect runs the
-    // startup phase next, which is what makes this worker's working copies
-    // those of the repository the mode names; its own announcement of that
-    // run arrives a moment after this one. Without this, requests here would
-    // read the new repository through the old working copies in between.
+    // A telling can arrive late, after a newer one from another worker (or
+    // after this worker read the settings again because it may have missed
+    // one). The source takes only a mode later than the one it has; an
+    // older one changes nothing here, and shuts nothing.
+    if (!repositorySource.putInEffect(mode, revision)) return;
+    // Shut in the same turn as it is switched. The save that put a mode in
+    // effect runs the startup phase next, which is what makes this worker's
+    // working copies those of the repository the mode names; its own
+    // announcement of that run arrives a moment after this one. Without
+    // this, requests here would read the new repository through the old
+    // working copies in between.
     // The runner is built further down, after waits, and the signal is
     // listened to from here: a mode told in between is remembered and the
     // runner is shut on it the moment it exists.
     startupRunner.expectRunElsewhere();
-    repositorySource.putInEffect(mode);
   });
   state.signal.onGap(() => {
     // Once the settings HAVE been read again, not once the first try is
@@ -775,7 +782,7 @@ async function buildCoreServices(
     void settings
       .caughtUp()
       .then((read) => {
-        if (read) repositorySource.putInEffect(repositorySource.chosen());
+        if (read) repositorySource.takeFromSettings();
       })
       .catch((err: unknown) =>
         logger('setup').error('could not read the repository settings again after missing announcements:', { err }),

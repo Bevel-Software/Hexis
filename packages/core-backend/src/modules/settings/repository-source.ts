@@ -52,6 +52,8 @@ export interface RepositorySourceOptions {
   fallback?: { username?: string; token?: string };
   managed: ManagedRepository;
   githubApp?: GitHubAppRepository;
+  /** Test seam: this worker's clock. */
+  now?: () => number;
 }
 
 /**
@@ -93,9 +95,13 @@ export class RepositorySource {
   readonly credentials: GitCredentials;
   private inEffect: GitMode | null;
   // eslint-disable-next-line bevel/no-worker-local-state -- callbacks of this worker's own graph
-  private readonly tookEffect = new Set<(mode: GitMode | null) => void>();
+  private readonly tookEffect = new Set<(mode: GitMode | null, revision: number) => void>();
+  /** Which putting-in-effect the mode in effect is from (see `laterRevision`). 0: the one this worker started with. */
+  private revision = 0;
+  private readonly now: () => number;
 
   constructor(private readonly opts: RepositorySourceOptions) {
+    this.now = opts.now ?? Date.now;
     this.inEffect = this.chosen();
     this.credentials = {
       username: () => this.username(),
@@ -128,7 +134,18 @@ export class RepositorySource {
    */
   takeEffect(): void {
     this.inEffect = this.chosen();
-    for (const listener of [...this.tookEffect]) listener(this.inEffect);
+    this.revision = this.laterRevision();
+    for (const listener of [...this.tookEffect]) listener(this.inEffect, this.revision);
+  }
+
+  /**
+   * A revision later than any this worker knows of: one more than the last,
+   * and never less than the clock. So revisions made on different workers
+   * are in the order they were made, as far as the workers' clocks agree,
+   * and one made after another was heard is always later than it.
+   */
+  private laterRevision(): number {
+    return Math.max(this.revision + 1, this.now());
   }
 
   /**
@@ -138,13 +155,31 @@ export class RepositorySource {
    * one of them. Given the mode rather than reading what the settings say:
    * this worker may not have read the saved settings again yet. Tells nobody
    * ({@link onTookEffect}): it is what was told.
+   *
+   * `revision` is the one that worker's {@link takeEffect} made. A mode that
+   * is not later than what is in effect here is not taken, and false is
+   * answered: a telling can arrive late, after a newer one from another
+   * worker, and would put the old mode back.
    */
-  putInEffect(mode: GitMode | null): void {
+  putInEffect(mode: GitMode | null, revision: number): boolean {
+    if (revision <= this.revision) return false;
+    this.revision = revision;
     this.inEffect = mode;
+    return true;
   }
 
-  /** Hear of {@link takeEffect}, with the mode now in effect. Returns the unsubscribe. */
-  onTookEffect(listener: (mode: GitMode | null) => void): () => void {
+  /**
+   * Take the mode the settings say, as they have just been read again: for a
+   * worker that may have missed a telling. It is later than anything told
+   * before now, so a telling from before that arrives afterwards is not taken.
+   */
+  takeFromSettings(): void {
+    this.inEffect = this.chosen();
+    this.revision = this.laterRevision();
+  }
+
+  /** Hear of {@link takeEffect}, with the mode now in effect and its revision. Returns the unsubscribe. */
+  onTookEffect(listener: (mode: GitMode | null, revision: number) => void): () => void {
     this.tookEffect.add(listener);
     return () => this.tookEffect.delete(listener);
   }

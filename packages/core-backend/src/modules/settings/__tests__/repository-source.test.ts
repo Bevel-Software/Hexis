@@ -18,7 +18,10 @@ afterEach(async () => {
 
 const reading = (values: Record<string, string>) => (key: string) => values[key] ?? '';
 
-function source(values: Record<string, string>, extra: { fallbackToken?: string; githubApp?: GitHubAppRepository } = {}) {
+function source(
+  values: Record<string, string>,
+  extra: { fallbackToken?: string; githubApp?: GitHubAppRepository; now?: () => number } = {},
+) {
   const managed = new ManagedRepository(path.join(root, 'managed-repository'));
   return {
     managed,
@@ -27,6 +30,7 @@ function source(values: Record<string, string>, extra: { fallbackToken?: string;
       fallback: { username: 'x-access-token', token: extra.fallbackToken ?? '' },
       managed,
       ...(extra.githubApp ? { githubApp: extra.githubApp } : {}),
+      ...(extra.now ? { now: extra.now } : {}),
     }),
   };
 }
@@ -104,11 +108,59 @@ describe('RepositorySource: the way in effect, on several server-workers', () =>
     const told: Array<string | null> = [];
     other.onTookEffect((mode) => told.push(mode));
 
-    other.putInEffect('managed');
+    expect(other.putInEffect('managed', 1)).toBe(true);
     expect(other.mode()).toBe('managed');
     expect(other.answered()).toBe(true);
     // Told back, two workers would tell each other for ever.
     expect(told).toEqual([]);
+  });
+
+  /**
+   * A telling can be long on its way and arrive after a newer one from
+   * another worker. Taken, it would put the old way back, on a worker that
+   * may hold the commit queue.
+   */
+  it('does not take a way told before the one it has, whichever worker told it', () => {
+    const values: Record<string, string> = {};
+    const { source: first } = source(values);
+    const { source: second } = source(values);
+    const { source: listener } = source({});
+    const told: Array<{ mode: string | null; revision: number }> = [];
+    first.onTookEffect((mode, revision) => told.push({ mode, revision }));
+    second.onTookEffect((mode, revision) => told.push({ mode, revision }));
+
+    values.gitMode = 'managed';
+    first.takeEffect();
+    values.gitMode = 'token';
+    values.kbRepoUrl = HOSTED.kbRepoUrl;
+    // The second worker heard the first before it saved.
+    second.putInEffect(told[0]!.mode as never, told[0]!.revision);
+    second.takeEffect();
+    expect(told[1]!.revision).toBeGreaterThan(told[0]!.revision);
+
+    // The listener hears the newer first, and the older late.
+    expect(listener.putInEffect('token', told[1]!.revision)).toBe(true);
+    expect(listener.putInEffect('managed', told[0]!.revision)).toBe(false);
+    expect(listener.mode()).toBe('token');
+    // And the same telling twice changes nothing the second time.
+    expect(listener.putInEffect('token', told[1]!.revision)).toBe(false);
+  });
+
+  it('after reading the way from the settings again, does not take a way told before that', () => {
+    let clock = 1_000;
+    const values: Record<string, string> = { gitMode: 'managed' };
+    const { source: s } = source(values, { now: () => clock });
+    // A telling this worker missed, made a while ago.
+    const missed = 900;
+    clock = 2_000;
+    values.gitMode = 'token';
+    values.kbRepoUrl = HOSTED.kbRepoUrl;
+    s.takeFromSettings();
+    expect(s.mode()).toBe('token');
+    expect(s.putInEffect('managed', missed)).toBe(false);
+    expect(s.mode()).toBe('token');
+    // One told after it is taken.
+    expect(s.putInEffect('managed', 3_000)).toBe(true);
   });
 });
 
