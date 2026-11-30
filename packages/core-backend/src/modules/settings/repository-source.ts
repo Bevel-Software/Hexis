@@ -52,26 +52,6 @@ export interface RepositorySourceOptions {
   fallback?: { username?: string; token?: string };
   managed: ManagedRepository;
   githubApp?: GitHubAppRepository;
-  /** Test seam: this worker's clock. */
-  now?: () => number;
-  /** This server-worker's id: what tells its revisions from another's made at the same moment. */
-  workerId?: string;
-  /**
-   * When the read of the settings this source is built on BEGAN (epoch ms).
-   * Default: now. A mode told before it is not taken over the one the
-   * source starts with.
-   */
-  settingsReadAt?: number;
-}
-
-/**
- * Which putting-in-effect of a mode is the later one, across server-workers:
- * by the moment it was made, then by the worker that made it. Plain data: it
- * is told with the mode.
- */
-export interface ModeRevision {
-  at: number;
-  by: string;
 }
 
 /**
@@ -89,10 +69,10 @@ export interface ModeRevision {
  *  - The mode IN EFFECT is the one this process is running on. Its working
  *    copies are clones of that mode's repository, and every address and
  *    credential this class hands out is that mode's. It is taken when the
- *    source is built and changes in three places only: {@link takeEffect}
- *    (a save on this worker puts the chosen mode in effect),
- *    {@link putInEffect} (another worker did, and told this one) and
- *    {@link takeFromSettings} (this worker may have missed such a telling).
+ *    source is built and changes in two places only: {@link takeEffect} (a
+ *    save on this worker puts the chosen mode in effect) and
+ *    {@link putInEffect} (a save on another worker did; see
+ *    `shared-repository-mode.ts`).
  *  - The mode CHOSEN is what the settings say. A save changes it at once.
  *
  * They differ between the save that moves a serving deployment and the
@@ -116,27 +96,10 @@ export class RepositorySource {
   readonly credentials: GitCredentials;
   private inEffect: GitMode | null;
   // eslint-disable-next-line bevel/no-worker-local-state -- callbacks of this worker's own graph
-  private readonly tookEffect = new Set<(mode: GitMode | null, revision: ModeRevision) => void>();
-  /** Which putting-in-effect the mode in effect is from (see `laterRevision`). */
-  private revision: ModeRevision;
-  /**
-   * The repository's address as it was when the mode in effect was last
-   * taken. Kept only to tell, when the settings are read again after missed
-   * announcements, whether the repository moved (see `takeFromSettings`):
-   * what git is handed is always {@link url}, read as it is.
-   */
-  private address: string;
-  private readonly now: () => number;
+  private readonly tookEffect = new Set<(mode: GitMode | null) => void | Promise<void>>();
 
   constructor(private readonly opts: RepositorySourceOptions) {
-    this.now = opts.now ?? Date.now;
     this.inEffect = this.chosen();
-    // What this worker starts with is the settings as they were read: later
-    // than anything told before that read began. A telling from before it
-    // that arrives afterwards is not taken over it. (By nobody: a telling of
-    // that very moment, from any worker, is the later one.)
-    this.revision = { at: opts.settingsReadAt ?? this.now(), by: '' };
-    this.address = this.url();
     this.credentials = {
       username: () => this.username(),
       token: () => this.token(),
@@ -166,23 +129,12 @@ export class RepositorySource {
    * startup phase follows. A process that is serving is never moved; it is
    * restarted, and built on the mode chosen.
    */
-  takeEffect(): void {
+  async takeEffect(): Promise<void> {
     this.inEffect = this.chosen();
-    this.revision = this.laterRevision();
-    this.address = this.url();
-    for (const listener of [...this.tookEffect]) listener(this.inEffect, this.revision);
-  }
-
-  /**
-   * A revision later than any this worker knows of: one more than the last,
-   * and never less than the clock. So revisions made on different workers
-   * are in the order they were made, as far as the workers' clocks agree,
-   * and one made after another was heard is always later than it. Two made
-   * at the same moment on two workers are told apart by who made them, the
-   * same way on every worker, so all of them settle on the same one.
-   */
-  private laterRevision(): ModeRevision {
-    return { at: Math.max(this.revision.at + 1, this.now()), by: this.opts.workerId ?? '' };
+    // Waited for, and a failure is the caller's: whoever listens records the
+    // mode where the other server-workers read it, and a save that could not
+    // do that has not finished.
+    for (const listener of [...this.tookEffect]) await listener(this.inEffect);
   }
 
   /**
@@ -192,43 +144,13 @@ export class RepositorySource {
    * one of them. Given the mode rather than reading what the settings say:
    * this worker may not have read the saved settings again yet. Tells nobody
    * ({@link onTookEffect}): it is what was told.
-   *
-   * `revision` is the one that worker's {@link takeEffect} made. A mode that
-   * is not later than what is in effect here is not taken, and false is
-   * answered: a telling can arrive late, after a newer one from another
-   * worker, and would put the old mode back.
    */
-  putInEffect(mode: GitMode | null, revision: ModeRevision): boolean {
-    const later =
-      revision.at > this.revision.at || (revision.at === this.revision.at && revision.by > this.revision.by);
-    if (!later) return false;
-    this.revision = { at: revision.at, by: revision.by };
+  putInEffect(mode: GitMode | null): void {
     this.inEffect = mode;
-    this.address = this.url();
-    return true;
   }
 
-  /**
-   * Take the mode the settings say, as they have just been read again: for a
-   * worker that may have missed a telling. It is later than anything told
-   * before now, so a telling from before that arrives afterwards is not taken.
-   * Answers whether the mode in effect changed: it then changed as it does
-   * when another worker tells it, and whoever acts on that telling acts here.
-   */
-  takeFromSettings(): boolean {
-    const wasMode = this.inEffect;
-    const wasAddress = this.address;
-    this.inEffect = this.chosen();
-    this.revision = this.laterRevision();
-    this.address = this.url();
-    // The repository moved when the mode did, or when the address within one
-    // mode did (another repository under the same token): either is what a
-    // telling from the worker that saved it would have said.
-    return this.inEffect !== wasMode || this.address !== wasAddress;
-  }
-
-  /** Hear of {@link takeEffect}, with the mode now in effect and its revision. Returns the unsubscribe. */
-  onTookEffect(listener: (mode: GitMode | null, revision: ModeRevision) => void): () => void {
+  /** Hear of {@link takeEffect}, with the mode now in effect; a listener's promise is waited for. Returns the unsubscribe. */
+  onTookEffect(listener: (mode: GitMode | null) => void | Promise<void>): () => void {
     this.tookEffect.add(listener);
     return () => this.tookEffect.delete(listener);
   }

@@ -8,7 +8,7 @@ import { MemorySharedState } from '../../state-memory/index.js';
 import { InProcessKeyedLock as MemoryKeyedLock } from '../../shared/in-process-keyed-lock.js';
 import { MemorySignalHub } from '../../__tests__/memory-signal-hub.js';
 import { ClassifiedFailure, failureOf, gitFailure } from '../../shared/git-failure.js';
-import { SharedStartupPhase } from '../../modules/workspace/startup/shared-startup-phase.js';
+import { SharedStartupPhase, STARTUP_PHASE_STATE } from '../../modules/workspace/startup/shared-startup-phase.js';
 import {
   KbRemoteUnreachableError,
   bootMaySurvive,
@@ -146,11 +146,11 @@ describe('startCore with several server-workers', () => {
         cutOff?: MemorySignalHub;
         now?: () => number;
         readsThrough?: (shared: ISharedState) => ISharedState;
-        repository?: () => string;
+        modeVersion?: () => number;
       } = {},
     ) => {
       const phase = new SharedStartupPhase({
-        ...(more.repository ? { repository: more.repository } : {}),
+        ...(more.modeVersion ? { modeVersion: more.modeVersion } : {}),
         state: { locks, shared: more.readsThrough?.(shared) ?? shared, signal: (more.cutOff ?? hub).join(name) },
         ...(bootId === null ? {} : { bootId }),
         ...(more.now ? { now: more.now } : {}),
@@ -380,139 +380,6 @@ describe('startCore with several server-workers', () => {
   });
 
   /**
-   * The read after a gap can fail (the database was away with the
-   * connection). The gap is spent by then, so nothing would make the read
-   * again, and the worker would stay shut on a failure the deployment had
-   * long recovered from. It is made again when the worker is next asked what
-   * the phase stands at, a few seconds on.
-   */
-  it('a worker whose read of what it missed failed reads again when it is next asked', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    let reachable = false;
-    const { worker, hub } = deployment(async () => {
-      if (!reachable) throw new ClassifiedFailure('git fetch failed: could not resolve host', gitFailure('unreachable'));
-    });
-    let down = false;
-    let reads = 0;
-    const failingReads = (shared: ISharedState): ISharedState => ({
-      counter: (declaration) => shared.counter(declaration),
-      sweepExpired: () => shared.sweepExpired(),
-      store: (declaration) => {
-        const store = shared.store(declaration);
-        return new Proxy(store, {
-          get: (target, property) => {
-            const value = target[property as keyof typeof target] as unknown;
-            if (typeof value !== 'function') return value;
-            if (property !== 'get') return (value as (...args: unknown[]) => unknown).bind(target);
-            return async (key: string) => {
-              reads += 1;
-              if (down) throw new Error('connection refused');
-              return target.get(key);
-            };
-          },
-        });
-      },
-    });
-    let later = 0;
-    const bsOwn = new MemorySignalHub();
-    const a = worker('a');
-    const b = worker('b', 'boot-1', { cutOff: bsOwn, readsThrough: failingReads, now: () => Date.now() + later });
-    await startCore(a.core);
-    await startCore(b.core);
-    reachable = true;
-    await a.core.kbStartupRunner.runAll();
-    await hub.settled();
-    // b's connection is back, and its read of what it missed fails.
-    down = true;
-    reads = 0;
-    bsOwn.gapAll();
-    await vi.waitFor(() => expect(reads).toBe(1));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(b.phase.failure()).not.toBeNull();
-    // Asked again at once: not read again yet, however often it is asked.
-    down = false;
-    expect(b.phase.failure()).not.toBeNull();
-    expect(reads).toBe(1);
-    // Asked a few seconds on: read again, and open.
-    later = 6_000;
-    expect(b.phase.failure()).not.toBeNull();
-    await vi.waitFor(() => expect(b.phase.failure()).toBeNull());
-    expect(reads).toBe(2);
-  });
-
-  /**
-   * A read that is never answered (a query hung on a connection that never
-   * says it is gone) must not stand in the way of every later one: the worker
-   * would then never read the record again, whatever it was asked.
-   */
-  it('a worker whose read of what it missed is never answered reads again when asked, half a minute on', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    let reachable = false;
-    const { worker, hub } = deployment(async () => {
-      if (!reachable) throw new ClassifiedFailure('git fetch failed: could not resolve host', gitFailure('unreachable'));
-    });
-    let hung = false;
-    let reads = 0;
-    const unanswered: Array<(err: Error) => void> = [];
-    const hangingReads = (shared: ISharedState): ISharedState => ({
-      counter: (declaration) => shared.counter(declaration),
-      sweepExpired: () => shared.sweepExpired(),
-      store: (declaration) => {
-        const store = shared.store(declaration);
-        return new Proxy(store, {
-          get: (target, property) => {
-            const value = target[property as keyof typeof target] as unknown;
-            if (typeof value !== 'function') return value;
-            if (property !== 'get') return (value as (...args: unknown[]) => unknown).bind(target);
-            return (key: string) => {
-              reads += 1;
-              return hung ? new Promise<never>((_resolve, reject) => void unanswered.push(reject)) : target.get(key);
-            };
-          },
-        });
-      },
-    });
-    let later = 0;
-    const bsOwn = new MemorySignalHub();
-    const a = worker('a');
-    const b = worker('b', 'boot-1', { cutOff: bsOwn, readsThrough: hangingReads, now: () => Date.now() + later });
-    await startCore(a.core);
-    await startCore(b.core);
-    reachable = true;
-    await a.core.kbStartupRunner.runAll();
-    await hub.settled();
-    hung = true;
-    reads = 0;
-    bsOwn.gapAll();
-    await vi.waitFor(() => expect(reads).toBe(1));
-    // Still waited for a few seconds on: asking starts no second read beside it.
-    later = 6_000;
-    expect(b.phase.failure()).not.toBeNull();
-    expect(reads).toBe(1);
-    // Half a minute on it is taken not to be coming, and a second is made. It hangs too.
-    later = 31_000;
-    expect(b.phase.failure()).not.toBeNull();
-    expect(reads).toBe(2);
-    // Each read given up on still holds its query. With two out, no third is
-    // made, however much later the worker is asked: a database that answers
-    // nothing is not handed a connection per question.
-    later = 62_000;
-    expect(b.phase.failure()).not.toBeNull();
-    later = 93_000;
-    expect(b.phase.failure()).not.toBeNull();
-    expect(reads).toBe(2);
-    // The database answers again and one of the old queries ends: asked a few seconds on, it reads.
-    hung = false;
-    unanswered[0]!(new Error('connection terminated'));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    later = 99_000;
-    expect(b.phase.failure()).not.toBeNull();
-    await vi.waitFor(() => expect(b.phase.failure()).toBeNull());
-    expect(reads).toBe(3);
-  });
-
-  /**
    * A worker whose connection drops in the middle of its OWN run reads the
    * record back when it returns, and the record says `running`: its own. Taken
    * for a run elsewhere, nothing would ever end it (a run's result is
@@ -542,12 +409,12 @@ describe('startCore with several server-workers', () => {
 
   /**
    * A worker that may have missed announcements reads the record, and the
-   * read takes a moment. A run that ends during that moment is announced and
-   * heard; the read then comes back saying `running`, which was true when it
-   * was made. Applied, it would shut the worker with nothing left to open it:
-   * the announcement that would have has already been heard.
+   * read takes a moment. A run that ends during that moment is told, and the
+   * read then comes back saying `running`, which was true when it was made.
+   * Left at that, the worker would be shut with nothing to open it. The
+   * telling that arrived during the read makes it read once more.
    */
-  it('a record read before a run ended, and answered after its end was heard, does not shut the worker again', async () => {
+  it('a record read while a run ended is read once more, so the worker is not left shut', async () => {
     let finish: () => void = () => undefined;
     const { worker, hub } = deployment(
       () =>
@@ -589,15 +456,33 @@ describe('startCore with several server-workers', () => {
     // The read was made and is waiting: without that, this would prove nothing.
     await vi.waitFor(() => expect(answer).toBeDefined());
     held = false;
-    // The run ends, and b hears it.
+    // The run ends, and b is told while its read is still out.
     finish();
     await running;
+    // Now the old read is answered: `running`. And then the record is read again.
+    answer!();
     await hub.settled();
     expect(b.phase.runningElsewhere()).toBe(false);
-    // Now the old read is answered.
-    answer!();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+
+  /**
+   * The same when the telling arrives late, twice or out of turn: it carries
+   * nothing, so the worst it does is start a read of the record as it is.
+   */
+  it('a telling that arrives late or again starts a read, and cannot shut a worker on a run that is over', async () => {
+    const { worker, hub } = deployment(() => Promise.resolve());
+    const a = worker('a');
+    const b = worker('b');
+    await a.core.kbStartupRunner.runAll();
+    await hub.settled();
     expect(b.phase.runningElsewhere()).toBe(false);
+    // What was told when the run started, arriving now.
+    const late = hub.join('late');
+    late.publish(STARTUP_PHASE_STATE, null);
+    late.publish(STARTUP_PHASE_STATE, null);
+    await hub.settled();
+    expect(b.phase.runningElsewhere()).toBe(false);
+    expect(b.phase.failure()).toBeNull();
   });
 
   /** A token the host rejected is offered once, not once per worker that was waiting to retry. */
@@ -622,106 +507,113 @@ describe('startCore with several server-workers', () => {
   });
 
   /**
-   * What a worker is told just before another one's run (the repository mode
-   * a save put in effect) reaches it before that run announces itself. It is
-   * shut from the first, and the run's own announcements take over.
+   * A worker that takes a repository mode another one put in effect is shut
+   * in the same turn, before the run that follows says it has started, and
+   * until THAT run has spoken: the one stamped with the mode's number.
    */
-  it('a worker told that a run is about to start elsewhere is shut at once, until that run has ended', async () => {
+  it('a worker that expects the run for a mode put in effect elsewhere is shut at once, until that run has ended', async () => {
     let finish: () => void = () => undefined;
-    const { worker } = deployment(
+    let modeOfA = 1;
+    const { worker, hub } = deployment(
       () =>
         new Promise<void>((resolve) => {
           finish = resolve;
         }),
     );
-    const a = worker('a');
+    const a = worker('a', 'boot-1', { modeVersion: () => modeOfA });
     const b = worker('b');
-    b.phase.expectRunElsewhere();
+    // The mode's second putting-in-effect, on a; b has taken it.
+    modeOfA = 2;
+    b.phase.expectRunFor(2);
     expect(b.phase.runningElsewhere()).toBe(true);
     const running = a.core.kbStartupRunner.runAll();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(b.phase.runningElsewhere()).toBe(true);
     finish();
     await running;
+    await hub.settled();
+    expect(b.phase.runningElsewhere()).toBe(false);
+  });
+
+  /**
+   * The record there is when a worker starts expecting may be of the run
+   * BEFORE the mode was put in effect, finished or still under way. Taken for
+   * the run expected, it would open the worker onto the new repository before
+   * the run that prepares its working copies has begun.
+   */
+  it('a finished run for an earlier mode does not end the wait; nor does one still under way, when it ends', async () => {
+    let finish: (() => void) | null = null;
+    let hold = false;
+    let modeOfA = 1;
+    const { worker, hub } = deployment(() =>
+      hold ? new Promise<void>((resolve) => (finish = resolve)) : Promise.resolve(),
+    );
+    const a = worker('a', 'boot-1', { modeVersion: () => modeOfA });
+    const b = worker('b');
+    // A run for the first putting-in-effect, finished.
+    await a.core.kbStartupRunner.runAll();
+    await hub.settled();
+    // The second is put in effect; b takes it and expects its run. The record is still the old run's.
+    b.phase.expectRunFor(2);
+    await hub.settled();
+    expect(b.phase.runningElsewhere()).toBe(true);
+    // Another run for the FIRST (a retry that was already waiting), under way and then over: still shut.
+    hold = true;
+    const earlier = a.core.kbStartupRunner.runAll();
+    await vi.waitFor(() => expect(finish).not.toBeNull());
+    await hub.settled();
+    expect(b.phase.runningElsewhere()).toBe(true);
+    finish!();
+    await earlier;
+    await hub.settled();
+    expect(b.phase.runningElsewhere()).toBe(true);
+    // The run for the second: over, and the worker opens.
+    hold = false;
+    modeOfA = 2;
+    await a.core.kbStartupRunner.runAll();
+    await hub.settled();
+    expect(b.phase.runningElsewhere()).toBe(false);
+  });
+
+  /** The run expected may have ended before this worker knew to expect it: the record is read, and says so. */
+  it('a run for the expected mode that is already over opens the worker as soon as its record is read', async () => {
+    const { worker, hub } = deployment(() => Promise.resolve());
+    const a = worker('a', 'boot-1', { modeVersion: () => 2 });
+    // b hears nothing of a's run.
+    const b = worker('b', 'boot-1', { cutOff: new MemorySignalHub() });
+    await a.core.kbStartupRunner.runAll();
+    await hub.settled();
+    b.phase.expectRunFor(2);
     await vi.waitFor(() => expect(b.phase.runningElsewhere()).toBe(false));
+  });
+
+  /**
+   * The worker that was expecting a run from another may end up running the
+   * phase itself (the other died; a retry here got the lock). Its own run is
+   * told to the others and not to itself, so it must not go on waiting for
+   * a run that it has just done.
+   */
+  it('a worker that runs the phase itself stops expecting the run from another', async () => {
+    let now = 1_000_000;
+    const { worker } = deployment(() => Promise.resolve());
+    const b = worker('b', 'boot-1', { now: () => now, modeVersion: () => 2 });
+    b.phase.expectRunFor(2);
+    expect(b.phase.runningElsewhere()).toBe(true);
+    await b.core.kbStartupRunner.runAll();
+    expect(b.phase.runningElsewhere()).toBe(false);
+    now += 1;
+    expect(b.phase.runningElsewhere()).toBe(false);
   });
 
   it('and is not kept shut by a run that never comes', () => {
     let now = 1_000_000;
     const { worker } = deployment(async () => undefined);
     const b = worker('b', 'boot-1', { now: () => now });
-    b.phase.expectRunElsewhere();
+    b.phase.expectRunFor(2);
     expect(b.phase.runningElsewhere()).toBe(true);
     now += 29_000;
     expect(b.phase.runningElsewhere()).toBe(true);
     now += 2_000;
-    expect(b.phase.runningElsewhere()).toBe(false);
-  });
-
-  /**
-   * A worker that missed announcements and finds the repository mode changed
-   * expects the run that change is followed by. That run may be over
-   * already, unheard: the record says so, and the worker is not kept shut
-   * for a run that has ended.
-   */
-  it('a run that is expected but may be over already is settled by the record: open when it has ended, shut while it runs', async () => {
-    let finish: () => void = () => undefined;
-    let hold = false;
-    const { worker } = deployment(() => (hold ? new Promise<void>((resolve) => (finish = resolve)) : Promise.resolve()));
-    const a = worker('a');
-    // b hears nothing of a's runs.
-    const b = worker('b', 'boot-1', { cutOff: new MemorySignalHub() });
-    await a.core.kbStartupRunner.runAll();
-    // Over already: expected, and found to have ended.
-    b.phase.expectRunElsewhere(undefined, { mayBeOver: true });
-    await vi.waitFor(() => expect(b.phase.runningElsewhere()).toBe(false));
-    // Under way: expected, and found to be running.
-    hold = true;
-    const running = a.core.kbStartupRunner.runAll();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    b.phase.expectRunElsewhere(undefined, { mayBeOver: true });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(b.phase.runningElsewhere()).toBe(true);
-    finish();
-    await running;
-  });
-
-  /**
-   * The record a worker reads when it finds the repository moved may be of
-   * the run BEFORE the move, finished long ago. Taken for "the run is over",
-   * it would open the worker onto the new repository before the run that
-   * prepares its working copies has begun.
-   */
-  it('a finished run for the repository the deployment was moved from does not end the wait for the run that follows the move', async () => {
-    let repositoryOfA = 'the-old-repository';
-    const { worker } = deployment(() => Promise.resolve());
-    const a = worker('a', 'boot-1', { repository: () => repositoryOfA });
-    const bsOwn = new MemorySignalHub();
-    const b = worker('b', 'boot-1', { cutOff: bsOwn, repository: () => 'the-new-repository' });
-    // The run before the move, finished.
-    await a.core.kbStartupRunner.runAll();
-    // b finds the repository moved, and expects the run that follows.
-    b.phase.expectRunElsewhere(undefined, { mayBeOver: true });
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(b.phase.runningElsewhere()).toBe(true);
-    // That run, for the new repository, and finished: now it is over.
-    repositoryOfA = 'the-new-repository';
-    await a.core.kbStartupRunner.runAll();
-    bsOwn.gapAll();
-    await vi.waitFor(() => expect(b.phase.runningElsewhere()).toBe(false));
-  });
-
-  /** A telling that reached the worker before its runner existed: the wait counts from the telling. */
-  it('and a run told a while ago is waited for from when it was told', () => {
-    let now = 1_000_000;
-    const { worker } = deployment(async () => undefined);
-    const b = worker('b', 'boot-1', { now: () => now });
-    b.phase.expectRunElsewhere(now - 20_000);
-    expect(b.phase.runningElsewhere()).toBe(true);
-    now += 11_000;
-    expect(b.phase.runningElsewhere()).toBe(false);
-    // Told longer ago than a run is waited for: not shut at all.
-    b.phase.expectRunElsewhere(now - 40_000);
     expect(b.phase.runningElsewhere()).toBe(false);
   });
 

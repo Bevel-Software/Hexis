@@ -6,7 +6,6 @@ import type {
   StoreDeclaration,
   StoreWriteOptions,
 } from '../contracts/state/index.js';
-import { answeredByServer } from './answered-by-server.js';
 
 /** The slice of a `pg.Pool` the stores use. */
 export interface StatePool {
@@ -18,8 +17,6 @@ export interface StatePool {
 }
 
 const NAME = /^[a-z][a-z0-9-]*$/;
-/** How long one write may take, its wait for the key included, before its connection is destroyed. */
-const WRITE_MS = 30_000;
 
 /**
  * The database's clock AS IT IS READ, not `now()`. `now()` is the moment the
@@ -44,13 +41,10 @@ const LIVE = `(expires_at is null or expires_at > ${CLOCK})`;
  * knowledge base's schema, so each knowledge base has its own rows.
  */
 export class PgSharedState implements ISharedState {
-  constructor(
-    private readonly pool: StatePool,
-    private readonly opts: { /** How long one write may take, its wait for the key included. Default 30 s. */ writeMs?: number } = {},
-  ) {}
+  constructor(private readonly pool: StatePool) {}
 
   store<V>(declaration: StoreDeclaration<V>): ISharedStore<V> {
-    return new PgStore<V>(this.pool, this.claim(declaration.name), this.opts.writeMs ?? WRITE_MS);
+    return new PgStore<V>(this.pool, this.claim(declaration.name));
   }
 
   counter(declaration: StoreDeclaration<CounterWindow>): ISharedCounter {
@@ -115,7 +109,6 @@ class PgStore<V> implements ISharedStore<V> {
   constructor(
     private readonly pool: StatePool,
     private readonly store: string,
-    private readonly writeMs: number,
   ) {}
 
   async get(key: string): Promise<V | undefined> {
@@ -140,77 +133,25 @@ class PgStore<V> implements ISharedStore<V> {
   private async writing<T>(key: string, work: (client: Awaited<ReturnType<StatePool['connect']>>) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     // Set when the connection can no longer be trusted: the rollback itself
-    // failed, a statement was not answered by the server, or the write ran
-    // out of time. Nobody knows what state its session is in.
+    // failed, so nobody knows what state its session is in.
     let broken: Error | undefined;
-    // The whole write, the wait for the key included, within `writeMs`. A
-    // statement that is never answered would otherwise keep this connection
-    // out of the pool, and the key's lock taken, for as long as the server
-    // keeps the session. Out of time, the connection is destroyed there and
-    // then (which ends its transaction and gives the key back) and the write
-    // has failed; whatever its statement brings later goes nowhere.
-    let timer: NodeJS.Timeout | undefined;
-    let destroyed = false;
-    const outOfTime = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        destroyed = true;
-        const err = new Error(`a write to the shared state was not finished within ${this.writeMs / 1000}s`);
-        client.release(err);
-        reject(err);
-      }, this.writeMs);
-      timer.unref?.();
-    });
-    // The statements of this write, so that a failure of one of them can be
-    // told from a failure of the work itself (a change that refuses, by
-    // throwing, is the caller's own answer and leaves the session sound).
-    let unanswered: unknown;
-    const session: typeof client = {
-      query: async (text, values) => {
-        try {
-          return await client.query(text, values);
-        } catch (err) {
-          if (!answeredByServer(err)) unanswered = err;
-          throw err;
-        }
-      },
-      release: (err) => client.release(err),
-    };
-    const write = (async (): Promise<T> => {
-      try {
-        await session.query('begin');
-        await session.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`shared_state:${this.store}:${key}`]);
-        const result = await work(session);
-        await session.query('commit');
-        return result;
-      } catch (err) {
-        if (destroyed) throw err;
-        if (unanswered !== undefined) {
-          // A statement failed and not with the server's own answer (the
-          // socket broke, the client gave up): whether it ran is unknown,
-          // and so is the session. Not rolled back on it, and not returned
-          // to the pool.
-          broken = unanswered instanceof Error ? unanswered : new Error(String(unanswered));
-          throw err;
-        }
-        try {
-          await client.query('rollback');
-        } catch (rollbackErr) {
-          broken = rollbackErr instanceof Error ? rollbackErr : new Error(String(rollbackErr));
-        }
-        throw err;
-      } finally {
-        // Back to the pool when the rollback ran (or nothing failed);
-        // `release(err)` destroys the connection otherwise. One destroyed
-        // for running out of time has been released already.
-        if (!destroyed) client.release(broken);
-      }
-    })();
-    // The write may fail after the wait has ended: said to nobody then.
-    write.catch(() => undefined);
     try {
-      return await Promise.race([write, outOfTime]);
+      await client.query('begin');
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`shared_state:${this.store}:${key}`]);
+      const result = await work(client);
+      await client.query('commit');
+      return result;
+    } catch (err) {
+      try {
+        await client.query('rollback');
+      } catch (rollbackErr) {
+        broken = rollbackErr instanceof Error ? rollbackErr : new Error(String(rollbackErr));
+      }
+      throw err;
     } finally {
-      clearTimeout(timer);
+      // Back to the pool when the rollback ran (or nothing failed);
+      // `release(err)` destroys the connection otherwise.
+      client.release(broken);
     }
   }
 

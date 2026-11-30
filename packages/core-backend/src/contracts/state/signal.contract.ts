@@ -53,6 +53,22 @@ export interface SignalOrigin {
 
 export type SignalListener<T> = (payload: T, origin: SignalOrigin) => void | Promise<void>;
 
+/**
+ * A copy this worker keeps of something the workers share, kept current (see
+ * {@link ISignal.follow}).
+ */
+export interface Followed {
+  /**
+   * Read now, and resolve once a read that began after this call has
+   * succeeded. Waits for a read under way first, so two never run at once.
+   * Rejects when that read fails; the copy is then also owed a read, which
+   * is made again without being asked.
+   */
+  read(): Promise<void>;
+  /** Stop following: nothing more is read. */
+  stop(): void;
+}
+
 export interface ISignal {
   /** This worker's id: unique per process start, so two runs of the same worker slot never share one. */
   readonly workerId: string;
@@ -78,6 +94,27 @@ export interface ISignal {
    * browser stream is told to refetch. Answers the unsubscribe.
    */
   onGap(listener: () => void): () => void;
+
+  /**
+   * Keep a copy of something the workers share current. THE way a worker
+   * holds state that another worker can change and that it cannot simply
+   * drop: the truth is stored where every worker reads it (a shared store,
+   * a table), `topic` is published by whoever changed it, and `reread` reads
+   * the truth and puts it in this worker's copy.
+   *
+   * `reread` runs when another worker publishes `topic`, when signals may
+   * have been missed ({@link onGap}), and, when it failed, again until it
+   * succeeds. One at a time: a reason to read that arrives during a read
+   * makes it read once more afterwards, so the copy is never left older
+   * than the last reason. Nothing is read for this worker's own publish: it
+   * wrote the truth and has it.
+   *
+   * The topic's payload is not handed to `reread`, and must not be needed:
+   * a signal can arrive late, twice, or after a newer one, and a copy made
+   * from what the signal carried would be set back by it. A copy made by
+   * reading cannot be: every read is of the truth as it is then.
+   */
+  follow<T>(topic: SignalTopic<T>, reread: () => Promise<void>): Followed;
 
   /**
    * Ask the worker that can answer. Tries this worker's own responder first;

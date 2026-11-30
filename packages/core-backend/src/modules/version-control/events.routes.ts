@@ -47,34 +47,39 @@ import express from 'express';
 import { type VersionControlEvent } from '@bevel-software/platform-shared';
 import type { VersionControlEventBus } from './event-bus.js';
 import type { IEventDelivery } from './events-delivery.js';
-import type { AskTopic, ISignal, SignalTopic } from '../../contracts/state/index.js';
+import { randomBytes } from 'node:crypto';
+import type { ISharedState, ISignal, SignalTopic, StoreDeclaration } from '../../contracts/state/index.js';
 
 /**
- * Which of two streams opened for one session id is the later: by the moment
- * it was opened, then by the worker that accepted it. Plain data, told with
- * the opening, so every worker orders two openings the same way.
+ * WHAT THE SERVER-WORKERS MUST AGREE ON ABOUT A SESSION: whose it is, which
+ * of the streams opened for it is the one that stays, and what it is looking
+ * at. One record per session id, where every worker reads it.
+ *
+ * A stream is held by the worker that accepted it, and the requests about it
+ * (a reconnect, a focus) land on any worker. Told to each other as signals
+ * that carried the state, two openings at once each ended the other, and an
+ * older focus that arrived late replaced a newer one. So an opening and a
+ * focus WRITE the record (every write of a key is ordered by the database),
+ * and the signal says only which session's record changed; the worker
+ * holding a stream for it reads the record and does what it says. Late,
+ * repeated or reordered tellings then change nothing: each read is of the
+ * record as it is.
  */
-interface Opening {
-  at: number;
-  by: string;
+interface SessionRecord {
+  userId: string;
+  /** The stream that stays: the one whose opening wrote the record last. */
+  holder: string;
+  focus: string[];
 }
-const laterThan = (a: Opening, b: Opening): boolean => a.at > b.at || (a.at === b.at && a.by > b.by);
-/** A stream opened for a session id: whichever server-worker holds an OLDER stream for it ends that one. */
-const SESSION_OPENED: SignalTopic<{ sessionId: string; opening: Opening }> = { name: 'event-session-opened' };
+const EVENT_SESSIONS: StoreDeclaration<SessionRecord> = { name: 'event-sessions' };
+/** The record of this session changed. Names the session, and carries nothing of its state. */
+const SESSION_CHANGED: SignalTopic<{ sessionId: string }> = { name: 'event-session-changed' };
 /**
- * A session's focus was set through a worker that may not hold its stream.
- * `set` says when and through which worker, ordered as openings are: two
- * settings of one session's focus, accepted by two workers, reach the worker
- * holding the stream in either order, and the later one must be the one that
- * stays.
+ * How long a session's record lives. Longer than a browser tab keeps one
+ * stream; a stream that outlives it is answered 404 at its next focus, which
+ * is the client's cue to open a new one.
  */
-const SESSION_FOCUS: SignalTopic<{ sessionId: string; userId: string; focus: string[]; set: Opening }> = {
-  name: 'event-session-focus',
-};
-/** Whoever holds this user's stream for the session says so. Nobody answers for a session that is another user's. */
-const SESSION_HELD: AskTopic<{ sessionId: string; userId: string }, { held: true }> = { name: 'event-session-held' };
-/** How long the holder of a session is asked for: it answers at once, and nobody answers for a session that is gone. */
-const SESSION_HELD_ASK_MS = 500;
+const SESSION_RECORD_TTL_MS = 24 * 60 * 60_000;
 import '../auth/index.js'; // Express Request augmentation
 
 /** Interval between SSE keep-alive comments (ms). 25 s sits comfortably under
@@ -99,6 +104,8 @@ const MAX_WATCHED_WORKSPACES = 8;
 interface ActiveSession {
   sessionId: string;
   userId: string;
+  /** This stream's own mark: the session's record names the stream that stays by it. */
+  holder: string;
   /**
    * Every workspace this session wants events for, primary first.
    *
@@ -114,10 +121,6 @@ interface ActiveSession {
    * delivery rule (`IEventDelivery`) every event passes on its way to the session.
    */
   focusedWorkspaceIds: string[];
-  /** When this stream was opened and by which worker: what orders it against another opened for the same id. */
-  opening: Opening;
-  /** The setting the focus is from, when it has been set: a setting that is not later than it changes nothing. */
-  focusSet: Opening | null;
   /** Set when the SSE connection closes. Used by the focus POST so a
    *  request that arrives after the connection drops 404s cleanly. */
   closed: boolean;
@@ -140,14 +143,17 @@ export function createEventsRoutes(
   authMiddleware: express.RequestHandler,
   delivery: IEventDelivery,
   /**
-   * The deployment's signal. A session's stream is held by the server-worker
-   * that accepted it, and the request that sets its focus may land on any
-   * other: with the signal that request reaches the worker holding the
-   * stream. Absent (a harness, one worker), a focus is set where it lands.
+   * The deployment's state services. A session's stream is held by the
+   * server-worker that accepted it, and the requests about it land on any
+   * other: with these, what the workers must agree on about a session is a
+   * record they all read (see {@link SessionRecord}). Absent (a harness with
+   * one router), a session is what this router holds and nothing more.
    */
-  signal?: ISignal,
+  state?: { signal: ISignal; shared: ISharedState },
 ): express.Router {
   const router = express.Router();
+  const signal = state?.signal;
+  const records = state?.shared.store(EVENT_SESSIONS);
 
   /**
    * The sessions whose streams THIS server-worker holds. The same map
@@ -186,50 +192,57 @@ export function createEventsRoutes(
     }
   };
 
-  /** Set the focus of this worker's stream for `sessionId`, when it holds one of that user's. */
-  const applyFocus = (sessionId: string, userId: string, next: string[], set: Opening): void => {
-    const session = sessions.get(sessionId);
-    if (!session || session.closed || session.userId !== userId) return;
-    // An older setting that arrives after a newer one (it came through
-    // another worker, and took longer on its way) must not put the old focus
-    // back: the browser has moved on, and would hear the wrong workspace's
-    // events until it next navigated.
-    if (session.focusSet && !laterThan(set, session.focusSet)) return;
-    session.focusSet = set;
+  /** Put `next` in this worker's stream for the session. */
+  const setFocus = (session: ActiveSession, next: string[]): void => {
     const previous = session.focusedWorkspaceIds;
+    if (previous.length === next.length && previous.every((id, i) => id === next[i])) return;
     session.focusedWorkspaceIds = next;
-    log.info(`FOCUS session=${sessionId} user=${userId} ${previous.join(',') || '(none)'} → ${next.join(',')}`);
+    log.info(`FOCUS session=${session.sessionId} user=${session.userId} ${previous.join(',') || '(none)'} → ${next.join(',')}`);
   };
 
-  // A stream opened on another worker under an id this one holds: the OLDER
-  // of the two is ended. Two opened at once on two workers each hear of the
-  // other; without an order both would take theirs for the old one, and the
-  // browser would be left with no stream at all. Ordered, exactly one worker
-  // finds its own to be the older.
-  signal?.on(SESSION_OPENED, 'every-worker', ({ sessionId, opening }, origin) => {
-    if (origin.local) return;
-    const mine = sessions.get(sessionId);
-    if (mine && !mine.closed && laterThan(mine.opening, opening)) return;
-    supersede(sessionId);
-  });
-  /** The moment of this worker's last opening: each is later than the one before it. */
-  let lastOpenedAt = 0;
-  // A focus set through another worker, for a stream this one may hold.
-  signal?.on(SESSION_FOCUS, 'every-worker', ({ sessionId, userId, focus, set }, origin) => {
-    if (!origin.local) applyFocus(sessionId, userId, focus, set);
-  });
-  /** The moment of this worker's last setting of a focus: each is later than the one before it. */
-  let lastFocusSetAt = 0;
-  // "Does anybody hold this session OF THIS USER'S?", asked by the worker a
-  // focus request landed on. Answered only when it is that user's: for
-  // anybody else's session this worker says nothing, as a worker that holds
-  // no such session says nothing.
-  signal?.answer(SESSION_HELD, ({ sessionId, userId }) => {
+  /**
+   * Make this worker's stream for `sessionId`, if it holds one, what the
+   * session's record says: ended when the record names another stream as the
+   * one that stays (a newer one was opened, here or on another worker; two
+   * streams for one id would write every event to that browser twice), and
+   * looking at what the record says otherwise.
+   */
+  const followRecord = async (sessionId: string): Promise<void> => {
+    if (!records) return;
+    const held = sessions.get(sessionId);
+    if (!held || held.closed) return;
+    const record = await records.get(sessionId);
+    // Looked at again: the read took a moment, and the stream may have gone.
     const session = sessions.get(sessionId);
-    return session && !session.closed && session.userId === userId ? { held: true as const } : undefined;
+    if (!record || !session || session.closed) return;
+    if (record.holder !== session.holder) supersede(sessionId);
+    else setFocus(session, record.focus);
+  };
+
+  /**
+   * The sessions of this worker whose record may have changed. Filled by
+   * what says so (another worker's telling, a gap, a request here), emptied
+   * by the one reader below.
+   */
+  const changed = new Set<string>();
+  signal?.on(SESSION_CHANGED, 'every-worker', ({ sessionId }, origin) => {
+    if (!origin.local && sessions.has(sessionId)) changed.add(sessionId);
+  });
+  // Tellings may have been missed: every stream held here is looked at again.
+  signal?.onGap(() => {
+    for (const sessionId of sessions.keys()) changed.add(sessionId);
+  });
+  // Registered AFTER the two above, which run first and name the sessions:
+  // this reads their records, one read at a time, and again until it can.
+  const recordsFollowed = signal?.follow(SESSION_CHANGED, async () => {
+    for (const sessionId of [...changed]) {
+      // Left in the set until it is read: a read that fails is made again.
+      await followRecord(sessionId);
+      changed.delete(sessionId);
+    }
   });
 
-  router.get('/events', authMiddleware, (req, res) => {
+  router.get('/events', authMiddleware, async (req, res) => {
     const sessionId = typeof req.query.session === 'string' ? req.query.session : '';
     if (!sessionId) {
       res.status(400).json({ error: 'session query parameter is required' });
@@ -237,6 +250,31 @@ export function createEventsRoutes(
     }
     const userId = req.userId!;
     const viewer = { userId, email: req.userEmail };
+
+    // The opening is WRITTEN before the stream exists: this stream is the one
+    // that stays for the session until a later opening writes over it. Of two
+    // openings at once, on two workers, the database takes one write last,
+    // and both workers read the same answer to which stream stays.
+    const holder = randomBytes(8).toString('hex');
+    if (records) {
+      try {
+        await records.set(sessionId, { userId, holder, focus: [] }, { ttlMs: SESSION_RECORD_TTL_MS });
+      } catch (err) {
+        // The browser's EventSource opens again by itself.
+        log.warn(`could not record the opening of session=${sessionId}:`, { err });
+        res.status(503).json({ error: 'The event stream could not be opened; try again.' });
+        return;
+      }
+      // The browser went away while the opening was written: there is no
+      // stream to hold, and nothing below would ever hear it close. The
+      // record goes with it, unless a later opening has already replaced it.
+      if (res.destroyed) {
+        void records
+          .update(sessionId, (current) => (current?.holder === holder ? undefined : current))
+          .catch((err: unknown) => log.debug(`could not remove the record of session=${sessionId}:`, { err }));
+        return;
+      }
+    }
 
     // SSE headers. `X-Accel-Buffering: no` tells nginx not to buffer the
     // response (would batch events behind a flush boundary, killing
@@ -250,19 +288,15 @@ export function createEventsRoutes(
 
     // If a previous session with the same id is still registered (e.g.
     // browser refresh that reuses sessionStorage), close it gracefully
-    // before we replace it: here, and on whichever other server-worker
-    // holds it.
+    // before we replace it: here, and, by the telling below, on whichever
+    // other server-worker holds it.
     supersede(sessionId);
-    lastOpenedAt = Math.max(lastOpenedAt + 1, Date.now());
-    const opening: Opening = { at: lastOpenedAt, by: signal?.workerId ?? '' };
-    signal?.publish(SESSION_OPENED, { sessionId, opening });
 
     const session: ActiveSession = {
       sessionId,
       userId,
+      holder,
       focusedWorkspaceIds: [],
-      opening,
-      focusSet: null,
       closed: false,
       queue: Promise.resolve(),
       res,
@@ -270,6 +304,15 @@ export function createEventsRoutes(
       cleanup: () => {},
     };
     sessions.set(sessionId, session);
+    signal?.publish(SESSION_CHANGED, { sessionId });
+    // An opening written AFTER this one may have been told before this
+    // stream was registered here, to a worker that then held nothing for the
+    // id: the record is read once now, so this stream ends if it is not the
+    // one that stays.
+    if (recordsFollowed) {
+      changed.add(sessionId);
+      recordsFollowed.read().catch((err: unknown) => log.warn(`could not read the record of session=${sessionId}:`, { err }));
+    }
 
     // Every event this session hears goes through the delivery rule, in the
     // order it arrived: the verdict is async, the stream must not reorder.
@@ -350,6 +393,12 @@ export function createEventsRoutes(
       if (sessions.get(sessionId) === session) {
         sessions.delete(sessionId);
       }
+      // The record goes with the stream it names, and only with that one: a
+      // later opening's record is not this stream's to remove. Left behind
+      // when this fails, it runs out by its lifetime.
+      void records
+        ?.update(sessionId, (current) => (current?.holder === holder ? undefined : current))
+        .catch((err: unknown) => log.debug(`could not remove the record of session=${sessionId}:`, { err }));
     };
     session.cleanup = cleanup;
 
@@ -366,44 +415,30 @@ export function createEventsRoutes(
       res.status(400).json({ error: 'sessionId is required' });
       return;
     }
-    const askedAt = performance.now();
-    // Is this session THIS USER'S, on any worker? Asked about the two
-    // together, never about the session alone: the worker that holds it
-    // answers only when it is the asker's, here and on the others. A session
-    // that is somebody else's is then exactly a session nobody holds, to the
-    // code below and to the clock: no answer comes, the question runs out.
+    // ONE answer for a session nobody holds and for a session that is
+    // somebody else's. A user must never be able to set the focus of
+    // another user's session (it would mirror that user's events into
+    // their own connection), and must not learn from the refusal that the
+    // session exists either: a 403 here against a 404 there told anyone
+    // who could guess or was shown a session id that its owner is online.
+    // Both are found the same way, by one read of the session's record
+    // (or, without state services, one look at what this router holds), so
+    // the refusal takes the same time for both as well.
+    //
+    // For the caller whose own session has gone, 404 is the signal to open
+    // a new stream and POST focus again on success. (Browser EventSource
+    // auto-reconnects, so this should be rare in practice.)
+    const notFound = (): void => void res.status(404).json({ error: 'Session not found' });
     const local = sessions.get(sessionId);
-    const mine =
-      local && !local.closed && local.userId === userId
-        ? true
-        : // The worker that holds the stream answers in milliseconds. A
-          // session nobody answers for should not wait the question's full
-          // default for its 404.
-          (await signal?.ask(SESSION_HELD, { sessionId, userId }, { timeoutMs: SESSION_HELD_ASK_MS })) !== undefined;
-    if (!mine) {
-      // ONE answer for a session nobody holds and for a session that is
-      // somebody else's. A user must never be able to set the focus of
-      // another user's session (it would mirror that user's events into
-      // their own connection), and must not learn from the refusal that the
-      // session exists either: a 403 here against a 404 there told anyone
-      // who could guess or was shown a session id that its owner is online.
-      //
-      // For the caller whose own session has gone, 404 is the signal to open
-      // a new stream and POST focus again on success. (Browser EventSource
-      // auto-reconnects, so this should be rare in practice.)
-      //
-      // And ONE time to answer, where the workers ask each other: a session
-      // somebody holds is known at once, and one nobody holds only when the
-      // question has run out. Answered as each became known, the refusal's
-      // speed would say what its words no longer do. So every refusal is
-      // given at the moment the slowest one would be.
-      if (signal) {
-        const left = SESSION_HELD_ASK_MS - (performance.now() - askedAt);
-        if (left > 0) await new Promise<void>((resolve) => setTimeout(resolve, left));
-      }
-      res.status(404).json({ error: 'Session not found' });
+    let owner: string | undefined;
+    try {
+      owner = records ? (await records.get(sessionId))?.userId : local && !local.closed ? local.userId : undefined;
+    } catch (err) {
+      log.warn(`could not read the record of session=${sessionId}:`, { err });
+      res.status(503).json({ error: 'The focus could not be set; try again.' });
       return;
     }
+    if (owner !== userId) return notFound();
     const { workspaceId, alsoWatch } = (req.body ?? {}) as {
       workspaceId?: unknown;
       alsoWatch?: unknown;
@@ -421,13 +456,35 @@ export function createEventsRoutes(
       : [];
     // Primary first, de-duplicated: `matches` walks this list per event.
     const next = [...new Set([workspaceId, ...extra])].slice(0, MAX_WATCHED_WORKSPACES);
-    // Set here when this worker holds the stream, and told to the others
-    // either way: the stream may be on one of them, and during a reconnect
-    // briefly on two.
-    lastFocusSetAt = Math.max(lastFocusSetAt + 1, Date.now());
-    const set: Opening = { at: lastFocusSetAt, by: signal?.workerId ?? '' };
-    applyFocus(sessionId, userId, next, set);
-    signal?.publish(SESSION_FOCUS, { sessionId, userId, focus: next, set });
+    if (!records) {
+      if (local && !local.closed) setFocus(local, next);
+      res.json({ status: 'ok', focusedWorkspaceId: workspaceId, focusedWorkspaceIds: next });
+      return;
+    }
+    // WRITTEN to the session's record, whichever worker holds its stream:
+    // of two settings accepted by two workers, the database takes one last,
+    // and that is the focus for every worker. Looked at once more under the
+    // record's lock: the session may have been closed, or reopened by
+    // somebody else, since it was read above.
+    let written = false;
+    try {
+      await records.update(sessionId, (current) => {
+        written = current !== undefined && current.userId === userId;
+        return written ? { ...current!, focus: next } : current;
+      });
+      if (!written) return notFound();
+      // Told to the worker that holds the stream, which reads the record;
+      // and read here too, in case that worker is this one.
+      signal?.publish(SESSION_CHANGED, { sessionId });
+      if (sessions.has(sessionId)) {
+        changed.add(sessionId);
+        await recordsFollowed?.read();
+      }
+    } catch (err) {
+      log.warn(`could not set the focus of session=${sessionId}:`, { err });
+      res.status(503).json({ error: 'The focus could not be set; try again.' });
+      return;
+    }
     res.json({ status: 'ok', focusedWorkspaceId: workspaceId, focusedWorkspaceIds: next });
   });
 

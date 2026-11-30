@@ -4,6 +4,7 @@ import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createEventsRoutes, VersionControlEventBus, type IEventDelivery } from '../index.js';
 import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
+import { MemorySharedState } from '../../../state-memory/index.js';
 
 /**
  * THE BROWSER'S EVENT STREAM, WITH SEVERAL SERVER-WORKERS.
@@ -12,10 +13,11 @@ import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
  * (which workspace it is looking at) as separate requests. With one process
  * both met the same table of sessions. With several, the stream is held by
  * the worker that accepted it and every other request may land on any other:
- * the worker that is asked must reach the worker that holds.
+ * what the workers must agree on about a session is a record they all read.
  *
- * Two workers here are two routers, each with its own event bus, on one hub.
- * Everything is asked over HTTP and read off the stream, as a browser does.
+ * Two workers here are two routers, each with its own event bus, on one hub
+ * and one shared store. Everything is asked over HTTP and read off the
+ * stream, as a browser does.
  */
 
 const pass: IEventDelivery = { judge: async (event) => event };
@@ -43,8 +45,10 @@ afterEach(async () => {
 
 function deployment() {
   const hub = new MemorySignalHub();
-  const worker = (name: string) => {
-    const signal = hub.join(name);
+  const shared = new MemorySharedState();
+  /** `cutOff`: this worker hears nothing of the others, on a hub of its own, until that hub says it may have missed something. */
+  const worker = (name: string, cutOff?: MemorySignalHub) => {
+    const signal = (cutOff ?? hub).join(name);
     const bus = new VersionControlEventBus(signal);
     const app = express();
     // Who is asking, as the session cookie would say it.
@@ -53,13 +57,13 @@ function deployment() {
       req.userEmail = `${req.userId}@example.com`;
       next();
     };
-    app.use('/api', createEventsRoutes(bus, auth, pass, signal));
+    app.use('/api', createEventsRoutes(bus, auth, pass, { signal, shared }));
     const server = app.listen(0);
     servers.push(server);
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     return { bus, base };
   };
-  return { a: worker('a'), b: worker('b'), hub };
+  return { a: worker('a'), b: worker('b'), hub, worker };
 }
 
 /** Open the stream as a browser's EventSource does, and collect what arrives. */
@@ -167,21 +171,15 @@ describe('the event stream, with several server-workers', () => {
     await until(() => a.bus.size() === 1, 'the stream was never registered');
 
     const answers = [];
-    const took: number[] = [];
     for (const base of [a.base, b.base]) {
       for (const session of ['s1', 'no-such-session']) {
-        const startedAt = performance.now();
         const refused = await focus(base, session, 'mallory', 'w1');
-        took.push(performance.now() - startedAt);
         answers.push({ status: refused.status, body: await refused.json() });
       }
     }
+    // (Nor by how long the refusal takes: both are found by the same one
+    // read of the session's record, on whichever worker is asked.)
     expect(answers).toEqual(Array(4).fill({ status: 404, body: { error: 'Session not found' } }));
-    // Nor by how long the refusal takes: the session somebody holds is known
-    // at once, the one nobody holds only when the question to the other
-    // workers has run out, and all four are answered at that same moment.
-    expect(Math.min(...took)).toBeGreaterThanOrEqual(450);
-    expect(Math.max(...took) - Math.min(...took)).toBeLessThan(150);
 
     // And nothing was set: the stream is still looking at nothing.
     a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
@@ -218,57 +216,82 @@ describe('the event stream, with several server-workers', () => {
   });
 
   /**
-   * A browser sets its focus as it navigates, and each setting may be
-   * accepted by another worker. Two of them reach the worker holding the
-   * stream in whichever order the workers' tellings arrive. The later
-   * setting must be the one that stays, or the browser hears the events of a
-   * workspace it has left.
-   */
-  it('a focus setting that arrives after a later one does not put the old focus back', async () => {
-    const { a, b, hub } = deployment();
-    const stream = openStream(a.base, 's1', 'alice');
-    await stream.opened;
-    await until(() => a.bus.size() === 1, 'the stream was never registered');
-    // The later setting, through the other worker.
-    expect((await focus(b.base, 's1', 'alice', 'w2')).status).toBe(200);
-    await until(() => {
-      a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w2', branch: 'draft' });
-      return stream.frames.length > 0;
-    }, 'the worker holding the stream never learned the focus');
-    // An earlier setting, accepted by a third worker ten seconds before, arrives only now.
-    hub.join('c').publish(
-      { name: 'event-session-focus' },
-      { sessionId: 's1', userId: 'alice', focus: ['w1'], set: { at: Date.now() - 10_000, by: 'c' } },
-    );
-    await hub.settled();
-    await aMoment();
-    const before = stream.frames.length;
-    a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
-    a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w2', branch: 'draft' });
-    await until(() => stream.frames.length > before, 'the stream stopped hearing the workspace it is on');
-    await aMoment();
-    expect(stream.frames.slice(before).map((f) => f.data.workspaceId)).toEqual(['w2']);
-  });
-
-  /**
    * A browser that retries quickly can have two streams for one session id
-   * accepted at the same moment, by two workers. Each hears of the other's.
-   * If each took its own for the old one, both would be ended and the
-   * browser would be left with no stream.
+   * accepted at the same moment, by two workers. Told to each other as "a
+   * stream opened", each took its own for the old one, both were ended, and
+   * the browser was left with none. Each opening is written to the session's
+   * record, the database takes one of the two writes last, and both workers
+   * read the same answer to which stream stays.
    */
   it('two streams opened at once for one session on two workers leave exactly one', async () => {
     for (let round = 0; round < 5; round++) {
-      const { a, b } = deployment();
+      const { a, b, hub } = deployment();
       const session = `same-${round}`;
       const onA = openStream(a.base, session, 'alice');
       const onB = openStream(b.base, session, 'alice');
       await Promise.all([onA.opened, onB.opened]);
       await until(() => onA.ended() || onB.ended(), 'both streams were left open for one session');
+      await hub.settled();
       await aMoment();
       // One was ended as the older; the other is the session.
       expect([onA.ended(), onB.ended()].filter(Boolean)).toHaveLength(1);
       expect(a.bus.size() + b.bus.size()).toBe(1);
     }
+  });
+
+  /**
+   * A browser sets its focus as it navigates, and each setting may be
+   * accepted by another worker. The focus is written to the session's
+   * record, so the last setting written is the focus for every worker; a
+   * telling of an earlier one that arrives late starts a read, which finds
+   * the record as it is.
+   */
+  it('a telling of a focus that arrives late, or again, does not put an older focus back', async () => {
+    const { a, b, hub } = deployment();
+    const stream = openStream(a.base, 's1', 'alice');
+    await stream.opened;
+    await until(() => a.bus.size() === 1, 'the stream was never registered');
+    expect((await focus(b.base, 's1', 'alice', 'w1')).status).toBe(200);
+    expect((await focus(b.base, 's1', 'alice', 'w2')).status).toBe(200);
+    await hub.settled();
+    // What was told for the first setting, arriving now; and again.
+    const late = hub.join('late');
+    late.publish({ name: 'event-session-changed' }, { sessionId: 's1' });
+    late.publish({ name: 'event-session-changed' }, { sessionId: 's1' });
+    await hub.settled();
+    // One event for each workspace, the old one first: only the one the stream is on arrives.
+    a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
+    a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w2', branch: 'draft' });
+    await until(() => stream.frames.length > 0, 'the stream stopped hearing the workspace it is on');
+    await aMoment();
+    expect(stream.frames.map((f) => f.data.workspaceId)).toEqual(['w2']);
+  });
+
+  /** A worker that missed the telling of a focus reads the record when it learns it may have missed something. */
+  it('a focus whose telling was missed is in effect once the worker holding the stream catches up', async () => {
+    const { b, hub, worker } = deployment();
+    // This worker's connection to the others is down: it shares the store and hears nothing.
+    const itsOwn = new MemorySignalHub();
+    const cut = worker('cut-off', itsOwn);
+    const stream = openStream(cut.base, 's1', 'alice');
+    await stream.opened;
+    await until(() => cut.bus.size() === 1, 'the stream was never registered');
+    // The focus is set through another worker: written, and told to nobody who hears.
+    expect((await focus(b.base, 's1', 'alice', 'w1')).status).toBe(200);
+    await hub.settled();
+    await itsOwn.settled();
+    cut.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
+    await aMoment();
+    expect(stream.kinds()).toEqual([]);
+    // Its connection is back.
+    itsOwn.gapAll();
+    await itsOwn.settled();
+    cut.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
+    // (The stream is also told to refetch, as every stream is after a gap.)
+    await until(
+      () => stream.frames.some((frame) => frame.data.workspaceId === 'w1'),
+      'the worker holding the stream never caught up with the focus',
+    );
   });
 
   /**

@@ -51,13 +51,23 @@ export class MemorySignalHub {
     return worker;
   }
 
-  /** Resolves once every signal published so far has reached every worker. */
+  /**
+   * Resolves once every signal published so far has reached every worker,
+   * and what the workers follow (`ISignal.follow`) has been read. A read may
+   * publish in turn, so both are waited for until neither has anything left.
+   */
   async settled(): Promise<void> {
     let seen: Promise<void> | null = null;
     while (seen !== this.pending) {
       seen = this.pending;
       await seen;
+      await Promise.all(this.workers.map((worker) => worker.followedIdle()));
     }
+  }
+
+  /** Read again what each worker follows and could not read: what the worker's catch-up job does on its timer. */
+  retryFollowed(): void {
+    for (const worker of this.workers) worker.retryFollowed();
   }
 
   /** Tell every worker it may have missed signals. */

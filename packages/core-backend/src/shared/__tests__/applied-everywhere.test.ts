@@ -1,0 +1,208 @@
+import { describe, expect, it, vi } from 'vitest';
+import { MemorySignalHub } from '../../__tests__/memory-signal-hub.js';
+import type { ISharedState } from '../../contracts/state/index.js';
+import { MemorySharedState } from '../../state-memory/index.js';
+import { AppliedEverywhere } from '../applied-everywhere.js';
+
+/**
+ * A value one server-worker applies to its running graph, applied on all of
+ * them. Workers here are `AppliedEverywhere` objects over one shared store
+ * and one hub, each with the value it has applied.
+ */
+function deployment(opts: { sharedFor?: (name: string, shared: ISharedState) => ISharedState } = {}) {
+  const shared = new MemorySharedState();
+  const hub = new MemorySignalHub();
+  /** `cutOff`: this worker hears nothing of the others, on a hub of its own, until that hub says so. */
+  const worker = (name: string, cutOff?: MemorySignalHub) => {
+    const has: { value: string | null; from: number[] } = { value: null, from: [] };
+    const applied = new AppliedEverywhere<string>(
+      { shared: opts.sharedFor?.(name, shared) ?? shared, signal: (cutOff ?? hub).join(name) },
+      'test-applied',
+      (value, version) => {
+        has.value = value;
+        has.from.push(version);
+      },
+    );
+    return { applied, has };
+  };
+  return { worker, hub, shared };
+}
+
+describe('AppliedEverywhere', () => {
+  it('what one worker applied is applied on the others, once', async () => {
+    const { worker, hub } = deployment();
+    const a = worker('a');
+    const b = worker('b');
+    await Promise.all([a.applied.follow(), b.applied.follow()]);
+    await a.applied.applied('one');
+    await hub.settled();
+    expect(b.has).toEqual({ value: 'one', from: [1] });
+    // The worker that applied it is not handed its own value back.
+    expect(a.has.from).toEqual([]);
+    expect(a.applied.version).toBe(1);
+    expect(b.applied.version).toBe(1);
+  });
+
+  /**
+   * Two saves on two workers: the database puts their writes in an order,
+   * and every worker ends on the later one, the two that wrote included.
+   */
+  it('of two values applied on two workers, every worker ends on the one written last', async () => {
+    const { worker, hub } = deployment();
+    const a = worker('a');
+    const b = worker('b');
+    const c = worker('c');
+    await Promise.all([a.applied.follow(), b.applied.follow(), c.applied.follow()]);
+    await Promise.all([a.applied.applied('from-a'), b.applied.applied('from-b')]);
+    await hub.settled();
+    // Whichever was written last: the same for all three, and the one that
+    // wrote first has taken the other's.
+    const last = c.has.value;
+    expect(['from-a', 'from-b']).toContain(last);
+    const first = last === 'from-a' ? b : a;
+    expect(first.has.value).toBe(last);
+    expect(c.applied.version).toBe(2);
+    expect(a.applied.version).toBe(2);
+    expect(b.applied.version).toBe(2);
+  });
+
+  /**
+   * The signal carries nothing, so there is nothing in it to set a worker
+   * back: a telling that arrives late or twice starts a read, and the read
+   * finds the record as it is.
+   */
+  it('a telling that arrives late, or again, changes nothing', async () => {
+    const { worker, hub } = deployment();
+    const a = worker('a');
+    const b = worker('b');
+    await Promise.all([a.applied.follow(), b.applied.follow()]);
+    await a.applied.applied('one');
+    await a.applied.applied('two');
+    await hub.settled();
+    expect(b.has.value).toBe('two');
+    const taken = b.has.from.length;
+    // The telling of the first, arriving now; and of the second, again.
+    const late = hub.join('late');
+    late.publish({ name: 'test-applied' }, null);
+    late.publish({ name: 'test-applied' }, null);
+    await hub.settled();
+    expect(b.has.value).toBe('two');
+    expect(b.has.from).toHaveLength(taken);
+  });
+
+  it('a worker that missed the telling takes the value when it learns it may have missed something', async () => {
+    const { worker, hub } = deployment();
+    const a = worker('a');
+    // b hears nothing of a.
+    const bsOwn = new MemorySignalHub();
+    const b = worker('b', bsOwn);
+    await Promise.all([a.applied.follow(), b.applied.follow()]);
+    await a.applied.applied('one');
+    await hub.settled();
+    await bsOwn.settled();
+    expect(b.has.value).toBeNull();
+    // Its connection to the others is back.
+    bsOwn.gapAll();
+    await bsOwn.settled();
+    expect(b.has).toEqual({ value: 'one', from: [1] });
+  });
+
+  /**
+   * A worker starts with its own configuration, not with the record: what
+   * was applied before it started is in what it read. Only what is applied
+   * AFTER it began is taken, including while it was still being built.
+   */
+  it('a starting worker takes what was applied after it began, and not what was applied before', async () => {
+    const { worker, hub } = deployment();
+    const a = worker('a');
+    await a.applied.follow();
+    await a.applied.applied('before-b-began');
+    const b = worker('b');
+    await b.applied.begin();
+    // b is being built: it reads its configuration, makes its services.
+    await a.applied.applied('while-b-was-built');
+    await hub.settled();
+    expect(b.has.value).toBeNull();
+    await b.applied.follow();
+    expect(b.has).toEqual({ value: 'while-b-was-built', from: [2] });
+
+    const c = worker('c');
+    await c.applied.begin();
+    await c.applied.follow();
+    // Nothing was applied since c began: it keeps what it started with.
+    expect(c.has.value).toBeNull();
+    expect(c.applied.version).toBe(2);
+  });
+
+  /**
+   * A value that could not be TAKEN (applying it threw) is a read that
+   * failed: it is still there to take when the read is made again.
+   */
+  it('a value whose applying threw is applied by the next catch-up, not skipped', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const shared = new MemorySharedState();
+    const hub = new MemorySignalHub();
+    const a = new AppliedEverywhere<string>({ shared, signal: hub.join('a') }, 'test-take-throws', () => undefined);
+    const taken: string[] = [];
+    let refuse = true;
+    const b = new AppliedEverywhere<string>({ shared, signal: hub.join('b') }, 'test-take-throws', (value) => {
+      if (refuse) throw new Error('not now');
+      taken.push(value);
+    });
+    await Promise.all([a.follow(), b.follow()]);
+    await a.applied('one');
+    await hub.settled();
+    expect(taken).toEqual([]);
+    expect(b.version).toBe(0);
+    refuse = false;
+    hub.retryFollowed();
+    await hub.settled();
+    expect(taken).toEqual(['one']);
+    expect(b.version).toBe(1);
+  });
+
+  /**
+   * A value that could not be written is the failure of whoever applied it,
+   * and stays owed: it is written with the next catch-up, without being
+   * applied again, and the others then take it.
+   */
+  it('a value that could not be recorded fails its caller, and is recorded by the next catch-up', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let down = true;
+    // The same store, whose writes fail while the database is away.
+    const failingWrites = (shared: ISharedState): ISharedState => ({
+      counter: (declaration) => shared.counter(declaration),
+      sweepExpired: () => shared.sweepExpired(),
+      store: (declaration) => {
+        const store = shared.store(declaration);
+        return new Proxy(store, {
+          get: (target, property) => {
+            const value = target[property as keyof typeof target] as unknown;
+            if (typeof value !== 'function') return value;
+            if (property !== 'update') return (value as (...args: unknown[]) => unknown).bind(target);
+            return async (...args: unknown[]) => {
+              if (down) throw new Error('connection refused');
+              return (value as (...a: unknown[]) => unknown).apply(target, args);
+            };
+          },
+        });
+      },
+    });
+    const { worker, hub } = deployment({ sharedFor: (name, shared) => (name === 'a' ? failingWrites(shared) : shared) });
+    const a = worker('a');
+    const b = worker('b');
+    await Promise.all([a.applied.follow(), b.applied.follow()]);
+    await expect(a.applied.applied('one')).rejects.toThrow('connection refused');
+    await hub.settled();
+    expect(b.has.value).toBeNull();
+    // Still down: the catch-up fails too, and it stays owed.
+    hub.retryFollowed();
+    await hub.settled();
+    expect(b.has.value).toBeNull();
+    down = false;
+    hub.retryFollowed();
+    await hub.settled();
+    expect(b.has).toEqual({ value: 'one', from: [1] });
+    expect(a.applied.version).toBe(1);
+  });
+});

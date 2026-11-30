@@ -774,7 +774,7 @@ export async function createCoreServer(
       anyWorkspaceId: async () => (await core.workspaceService.findAnyWorkspaceId()) ?? core.kb.defaultWorkspaceId(),
     },
   }));
-  app.use('/api', createEventsRoutes(core.eventBus, core.authMiddleware, eventDelivery, core.state.signal));
+  app.use('/api', createEventsRoutes(core.eventBus, core.authMiddleware, eventDelivery, core.state));
   app.use('/api', core.authMiddleware, createDiffRoutes(
     core.diffService,
     core.authService,

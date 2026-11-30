@@ -18,8 +18,6 @@ const FIRST_POLL_MS = 15;
 const MAX_POLL_MS = 250;
 /** A waiter says it is waiting at most this often per key. */
 const WANT_EVERY_MS = 500;
-/** How many announcements may be with the database, unanswered, before no further one is sent. */
-const MAX_ANNOUNCEMENTS_OUT = 4;
 /** How long another worker's "I am waiting for this key" is believed without being repeated. */
 const WANT_BELIEVED_MS = 2_000;
 /** After releasing a key another worker waits for, this worker's next caller stands back this long. */
@@ -90,8 +88,6 @@ export class PgKeyedLock implements IKeyedLock {
   /** Lock id → do not ask again before this time (the stand-back after a contended release). */
   private readonly standBackUntil = new Map<string, number>();
   private readonly lastWantSent = new Map<string, number>();
-  /** Announcements sent and not yet answered by the database (see `announce`). */
-  private announcementsOut = 0;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private started: Promise<void> | null = null;
@@ -270,22 +266,10 @@ export class PgKeyedLock implements IKeyedLock {
     this.announce(`want:${id}`);
   }
 
-  /**
-   * Announcements are hints: a waiter that hears none still asks again at its
-   * next poll. So while {@link MAX_ANNOUNCEMENTS_OUT} of them are with the
-   * database and unanswered, a further one is not sent: under contention they
-   * are made twice a second per key, and a database that answers nothing
-   * would otherwise be handed the pool one announcement at a time.
-   */
   private announce(message: string): void {
-    if (this.announcementsOut >= MAX_ANNOUNCEMENTS_OUT) return;
-    this.announcementsOut++;
     void this.opts.notify
       .query('select pg_notify($1, $2)', [this.channel, `${this.opts.workerId} ${message}`])
-      .catch((err: unknown) => log.debug('a lock announcement could not be sent:', { err }))
-      .finally(() => {
-        this.announcementsOut--;
-      });
+      .catch((err: unknown) => log.debug('a lock announcement could not be sent:', { err }));
   }
 
   private onAnnouncement(payload: string): void {

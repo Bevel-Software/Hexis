@@ -673,14 +673,6 @@ export interface CoreStopDeps {
    * Optional: a caller that has not built one passes nothing.
    */
   state?: { jobs: { stop(): Promise<void> }; stop(): Promise<void> };
-  /**
-   * The deployment settings, which read their rows again through the pool
-   * when another server-worker saved one, and try again on a timer when that
-   * read failed: stopped and awaited before the pool goes, so an evicted
-   * graph leaves no read asking an ended pool every few seconds. Optional: a
-   * caller that has not built them passes nothing.
-   */
-  settings?: { stopReloading(): Promise<void> };
   /** The database — its pool is ended last, once nothing above can still need it. */
   db: Pick<Database, '$client'>;
   /**
@@ -810,10 +802,6 @@ async function releaseCore(deps: CoreStopDeps, remaining: () => number, log: (m:
   // After the commit worker, whose commit in flight holds a lock through it,
   // and before the pool, which it sends its last signals on.
   if (deps.state) await bounded(deps.state.stop(), remaining(), 'closing the state connection', log);
-  // After the state connection, which is what tells the settings to read
-  // again: nothing new can ask, the waiting retry is dropped, and the read in
-  // flight is let finish on a pool that is still there.
-  if (deps.settings) await bounded(deps.settings.stopReloading(), remaining(), 'ending the settings reload', log);
   if (deps.secretsScope !== undefined) unregisterBevelSecretsVariableLoader(deps.secretsScope);
   await bounded(closeDb(deps.db), remaining(), 'ending the database pool', log);
 }

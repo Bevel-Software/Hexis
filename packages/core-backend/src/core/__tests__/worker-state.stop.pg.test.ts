@@ -32,9 +32,36 @@ describe.skipIf(!PG_ADMIN_URL)('a worker\'s state, when it is stopped', () => {
     return (rows[0] as { held: number }).held;
   }
 
+  const database = () => ({
+    url: (db.$client as unknown as { options: { connectionString: string } }).options.connectionString,
+    max: 2,
+  });
+
+  /**
+   * THE bound on what the state services take of the database is set where
+   * their handle is made: every statement through it has a time limit. A
+   * database that does not answer costs a state statement that limit, and
+   * the connection is not kept for it.
+   */
+  it('a statement through the state handle that the database does not answer in time fails, and the handle goes on working', async () => {
+    const state = createWorkerState({ backend: 'postgres', database: database(), statementTimeoutMs: 300 });
+    try {
+      await state.start();
+      const started = Date.now();
+      await expect(state.db!.$client.query('select pg_sleep(10)')).rejects.toThrow();
+      expect(Date.now() - started).toBeLessThan(5_000);
+      // Through the shared store as well, which is what the modules hold: a write that waits behind a held key.
+      const store = state.shared.store<{ n: number }>({ name: 'test-bounded' });
+      await store.set('k', { n: 1 });
+      expect(await store.get('k')).toEqual({ n: 1 });
+    } finally {
+      await state.stop();
+    }
+  }, PG_TEST_TIMEOUT);
+
   it('closes its state connection though a job never stops', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const state = createWorkerState({ backend: 'postgres', db, jobsStopMs: 100 });
+    const state = createWorkerState({ backend: 'postgres', database: database(), jobsStopMs: 100 });
     try {
       await state.start();
       let running = false;

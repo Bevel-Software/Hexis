@@ -28,7 +28,6 @@ import { McpAppService, type IMcpAppService } from '../modules/embed/mcp-app.js'
 import { createFileReaderRegistry } from '../modules/workspace/file-readers/file-reader.registry.js';
 import { RoutineWritePolicyService } from '../modules/workspace/routine-write-policy.js';
 import { KbStartupRunner } from '../modules/workspace/startup/kb-startup-runner.js';
-import { RunnerYetToBuild } from '../modules/workspace/startup/runner-yet-to-build.js';
 import { GroupsToPluginsStep } from '../modules/workspace/startup/steps/groups-to-plugins.step.js';
 import { PluginDisplayNamesStep } from '../modules/workspace/startup/steps/plugin-display-names.step.js';
 import { PluginManifestsStep } from '../modules/workspace/startup/steps/plugin-manifests.step.js';
@@ -45,7 +44,8 @@ import { assertKbDirNameFree } from '../modules/kb-fs/repo-path.js';
 import type { IFsProbe, ITreeWalker } from '../shared/fs.contract.js';
 import type { IGitRunner } from '../shared/git.contract.js';
 import { ManagedRepository, MANAGED_DEFAULT_BRANCH } from '../modules/settings/managed-repository.js';
-import { RepositorySource, type GitMode, type ModeRevision } from '../modules/settings/repository-source.js';
+import { RepositorySource, type GitMode } from '../modules/settings/repository-source.js';
+import { AppliedEverywhere } from '../shared/applied-everywhere.js';
 import { GitHubAppConnection } from '../modules/github-app/index.js';
 import { AdvisoryLease, AdvisoryLock } from '../modules/database/advisory-lock.js';
 import {
@@ -56,18 +56,8 @@ import {
   type LeaseLoopHandle,
 } from './lifecycle.js';
 
-/** A branch model was applied to one server-worker's graph (the save that completes setup): the others apply it to theirs. */
-const BRANCH_MODEL_APPLIED: SignalTopic<{ defaultBranch: string; protectedBranches: string[] }> = {
-  name: 'kb-branch-model-applied',
-};
-/** The same for the knowledge base's folder names. */
-const KB_LAYOUT_APPLIED: SignalTopic<Required<KbLayout>> = { name: 'kb-layout-applied' };
 /** A stored secret changed: one person's (`userId`), or a shared one (null, which concerns everyone). */
 const SECRETS_CHANGED: SignalTopic<{ userId: string | null }> = { name: 'secrets-changed' };
-/** A save put a way of having the repository in effect on the server-worker that served it. */
-const REPOSITORY_MODE_IN_EFFECT: SignalTopic<{ mode: GitMode | null; revision: ModeRevision }> = {
-  name: 'repository-mode-in-effect',
-};
 
 /** The hosted MCP endpoint at a deployment address, with any userinfo stripped. */
 function mcpEndpointUrl(publicBackendUrl: string): string {
@@ -534,15 +524,11 @@ export async function createCoreServices(
   // The state services hold a database connection of their own from the
   // moment they start. A graph that fails to build after that point would
   // leave it open with nothing to close it, so it is closed here.
-  // The settings likewise read their rows again on a timer after a read that
-  // failed: stopped here too, once the state connection that asks them to is
-  // closed.
-  const made: { state?: WorkerState; settings?: DeploymentSettingsService } = {};
+  const made: { state?: WorkerState } = {};
   try {
     return await buildCoreServices(config, ports, made);
   } catch (err) {
     await made.state?.stop().catch(() => undefined);
-    await made.settings?.stopReloading().catch(() => undefined);
     throw err;
   }
 }
@@ -550,7 +536,7 @@ export async function createCoreServices(
 async function buildCoreServices(
   config: TenantConfig,
   ports: CorePorts,
-  made: { state?: WorkerState; settings?: DeploymentSettingsService },
+  made: { state?: WorkerState },
 ): Promise<CoreServices> {
   // Fail fast on a runtime whose git is too old for `--no-write-fetch-head`
   // (see `git-version.ts`): every clone, fetch and refresh below depends on it,
@@ -571,10 +557,16 @@ async function buildCoreServices(
   // What one server-worker may take of what the workers share (database
   // connections, extraction threads): see `workerSizingFromEnv`.
   const sizing = workerSizingFromEnv();
+  // With several server-workers the state they share has a handle of its own
+  // (bounded: see `worker-state.ts`). Its connections come OUT of the worker's
+  // allowance, a quarter of it and at least one, so a worker opens no more
+  // connections than it did: what `DB_POOL_MAX` promises the database is the
+  // sum of the two.
+  const statePoolMax = (config.stateBackend ?? 'memory') === 'postgres' ? Math.max(1, Math.round(sizing.dbPoolMax / 4)) : 0;
   const db = getDb(config.databaseUrl, {
     schema: config.dbSchema,
     piiKey: config.secretsEncKey,
-    max: sizing.dbPoolMax,
+    max: Math.max(1, sizing.dbPoolMax - statePoolMax),
   });
   // A schema of its own is created on first use, so a tenant's first
   // activation needs nothing done by hand; `public` always exists. Then the
@@ -608,12 +600,45 @@ async function buildCoreServices(
   // for a deployment of one server-worker, on Postgres for several.
   const state = createWorkerState({
     backend: config.stateBackend ?? 'memory',
-    db,
+    // The state services open a handle of their own on the same database,
+    // with a time limit on every statement and a few connections (see
+    // `worker-state.ts`), and close it when they stop.
+    database: { url: config.databaseUrl, schema: config.dbSchema, piiKey: config.secretsEncKey, max: statePoolMax },
     tenantKey,
     workerSlot: config.workerSlot,
   });
   made.state = state;
   await state.start();
+
+  // WHAT A SAVE APPLIES TO THE RUNNING GRAPH is applied on every server-worker
+  // (see `shared/applied-everywhere.ts`): the way the deployment has its
+  // repository, the branch model, the folder names. Each worker has a graph
+  // of its own, and the save is served by one of them; left there, the
+  // others keep what they started with (no repository and no branch model,
+  // on a deployment being set up), answer that setup is unfinished, and,
+  // holding the commit queue, push to no address at all.
+  //
+  // Begun BEFORE the settings are read, so that whatever another worker
+  // applies from here on is either in what this worker reads or taken when
+  // it starts following, further down (`follow`). What each one takes is
+  // set there too, once the objects it is applied to exist.
+  const takeApplied: {
+    mode?: (mode: GitMode | null, version: number) => void;
+    branchModel?: (model: { defaultBranch: string; protectedBranches: string[] }) => void;
+    layout?: (layout: Required<KbLayout>) => void;
+  } = {};
+  const repositoryModeEverywhere = new AppliedEverywhere<GitMode | null>(state, 'repository-mode-in-effect', (mode, v) =>
+    takeApplied.mode?.(mode, v),
+  );
+  const branchModelEverywhere = new AppliedEverywhere<{ defaultBranch: string; protectedBranches: string[] }>(
+    state,
+    'kb-branch-model-applied',
+    (model) => takeApplied.branchModel?.(model),
+  );
+  const layoutEverywhere = new AppliedEverywhere<Required<KbLayout>>(state, 'kb-layout-applied', (layout) =>
+    takeApplied.layout?.(layout),
+  );
+  await Promise.all([repositoryModeEverywhere.begin(), branchModelEverywhere.begin(), layoutEverywhere.begin()]);
 
   // Deployment settings come next, before ANY service is built: the KB remote
   // is resolved through them, and a fresh install has none of it in the
@@ -621,13 +646,11 @@ async function buildCoreServices(
   // what it saw before — a stored row only answers where a variable is silent.
   const settings = new DeploymentSettingsService(db, config.secretsEncKey, undefined, {
     env: config.settingsEnv,
-    // A save through one server-worker makes the others read the rows again.
+    // A save through one server-worker makes the others read the rows again,
+    // through the state services' handle, whose statements have a time limit.
     signal: state.signal,
+    ...(state.db ? { readThrough: state.db } : {}),
   });
-  made.settings = settings;
-  // Taken BEFORE the read: whatever was saved from here on is either in what
-  // the read brings or told to this worker afterwards.
-  const settingsReadAt = Date.now();
   await settings.load();
 
   // The layout variables that were retired this release, folded into their
@@ -692,19 +715,29 @@ async function buildCoreServices(
   // The save that completes setup applies a branch model and a layout to the
   // graph of the server-worker that serves it (`setup.routes.ts`). Each of
   // the others has a `kb` of its own, still unconfigured: what was applied
-  // there is told to them, and applied to theirs. The flag keeps a worker
-  // that is applying what it was told from telling it back.
+  // there is recorded, and applied to theirs (`AppliedEverywhere`, above).
+  // The flag keeps a worker that is applying what another applied from
+  // recording it as its own.
   let applyingFromAnotherWorker = false;
+  const recordApplied = (recorded: Promise<void>, what: string): void => {
+    // The listener is not waited for by `kb`: a record that could not be
+    // written is said here, and stays owed until it is.
+    recorded.catch((err: unknown) =>
+      logger('setup').error(`could not record the ${what} for the other server-workers; it is recorded again shortly:`, {
+        err,
+      }),
+    );
+  };
   kb.onBranchModelApplied(() => {
     if (applyingFromAnotherWorker) return;
-    state.signal.publish(BRANCH_MODEL_APPLIED, {
-      defaultBranch: kb.defaultBranch,
-      protectedBranches: [...kb.protectedBranches],
-    });
+    recordApplied(
+      branchModelEverywhere.applied({ defaultBranch: kb.defaultBranch, protectedBranches: [...kb.protectedBranches] }),
+      'branch model',
+    );
   });
   kb.onLayoutApplied(() => {
     if (applyingFromAnotherWorker) return;
-    state.signal.publish(KB_LAYOUT_APPLIED, { ...kb.layout });
+    recordApplied(layoutEverywhere.applied({ ...kb.layout }), 'folder names');
   });
   const applyFromAnotherWorker = (apply: () => void, what: string): void => {
     applyingFromAnotherWorker = true;
@@ -716,12 +749,9 @@ async function buildCoreServices(
       applyingFromAnotherWorker = false;
     }
   };
-  state.signal.on(BRANCH_MODEL_APPLIED, 'every-worker', (model, origin) => {
-    if (!origin.local) applyFromAnotherWorker(() => kb.applyBranchModel(model), 'branch model');
-  });
-  state.signal.on(KB_LAYOUT_APPLIED, 'every-worker', (layout, origin) => {
-    if (!origin.local) applyFromAnotherWorker(() => kb.applyLayout(layout), 'folder names');
-  });
+  takeApplied.branchModel = (model) => applyFromAnotherWorker(() => kb.applyBranchModel(model), 'branch model');
+  takeApplied.layout = (layout) => applyFromAnotherWorker(() => kb.applyLayout(layout), 'folder names');
+  await Promise.all([branchModelEverywhere.follow(), layoutEverywhere.follow()]);
   // The disk: one walk, one probe, for every reader below.
   const disk = new NodeFs();
   // What git authenticates with, read on every call: the username and token
@@ -748,58 +778,25 @@ async function buildCoreServices(
     fallback: { username: config.gitUsername, token: config.gitToken },
     managed: managedRepository,
     githubApp,
-    workerId: state.workerId,
-    // The mode it starts with is from settings read no earlier than this.
-    settingsReadAt,
   });
-  // WHICH WAY of having the repository is in effect is held by each
-  // server-worker's own source, and changes only where a save puts it in
-  // effect: on the worker that served the save. Left there, the others kept
-  // the way they started with (none, on a deployment being set up), answered
-  // that setup was unfinished, and — holding the commit queue — would have
-  // pushed to no address at all. So it is told, as the branch model is; and a
-  // worker that may have missed the telling reads the saved settings again
-  // and takes what they choose, as a worker started now would.
-  repositorySource.onTookEffect((mode, revision) => state.signal.publish(REPOSITORY_MODE_IN_EFFECT, { mode, revision }));
-  const startupRunner = new RunnerYetToBuild();
-  state.signal.on(REPOSITORY_MODE_IN_EFFECT, 'every-worker', ({ mode, revision }, origin) => {
-    if (origin.local) return;
-    // A telling can arrive late, after a newer one from another worker (or
-    // after this worker read the settings again because it may have missed
-    // one). The source takes only a mode later than the one it has; an
-    // older one changes nothing here, and shuts nothing.
-    if (!repositorySource.putInEffect(mode, revision)) return;
-    // Shut in the same turn as it is switched. The save that put a mode in
-    // effect runs the startup phase next, which is what makes this worker's
-    // working copies those of the repository the mode names; its own
-    // announcement of that run arrives a moment after this one. Without
-    // this, requests here would read the new repository through the old
-    // working copies in between.
-    // The runner is built further down, after waits, and the signal is
-    // listened to from here: a mode told in between is remembered and the
-    // runner is shut on it the moment it exists.
-    startupRunner.expectRunElsewhere();
-  });
-  state.signal.onGap(() => {
-    // Once the settings HAVE been read again, not once the first try is
-    // over: a read that failed is tried again by the settings, and the mode
-    // is taken from what that later read brings. A graph stopped meanwhile
-    // takes nothing.
-    //
-    // A mode that turns out to have changed was put in effect by a save on
-    // another worker, which this one did not hear of, and that save ran the
-    // startup phase. So this worker is shut in the same turn as it is
-    // switched, exactly as when it is told (above); and because that run may
-    // have ended unheard too, the phase's record is read to say whether it
-    // is still under way.
-    void settings
-      .caughtUp()
-      .then((read) => {
-        if (read && repositorySource.takeFromSettings()) startupRunner.expectRunElsewhere({ mayBeOver: true });
-      })
-      .catch((err: unknown) =>
-        logger('setup').error('could not read the repository settings again after missing announcements:', { err }),
+  // The mode this source puts in effect is recorded for the other
+  // server-workers before the save that did it goes on to run the startup
+  // phase: the phase's record is stamped with the mode record's number.
+  // A record that cannot be written does not fail the save, which has put
+  // the mode in effect here and has its phase to run: it is said, and stays
+  // owed until it is written (the others then wait for the run by the
+  // clock, as they do for a run that never says it started).
+  // (What this worker does with a mode ANOTHER put in effect is set once the
+  // startup runner exists, further down.)
+  repositorySource.onTookEffect(async (mode) => {
+    try {
+      await repositoryModeEverywhere.applied(mode);
+    } catch (err) {
+      logger('setup').error(
+        'could not record the repository mode for the other server-workers; it is recorded again shortly:',
+        { err },
       );
+    }
   });
   const gitCredentialsInEffect = repositorySource.credentials;
   // How git is run, for every module that runs it: one environment, one buffer
@@ -968,6 +965,10 @@ async function buildCoreServices(
     // them to "did the last run finish" (see `shared-startup-phase.ts`).
     state: { locks: state.locks, shared: state.shared, signal: state.signal },
     bootId: config.bootId,
+    // Every run is stamped with the putting-in-effect of the repository mode
+    // it was for, so a worker waiting for the run that follows a move of the
+    // repository can tell it from the run before.
+    modeVersion: () => repositoryModeEverywhere.version,
     // Getters, not values: the remote and the branch model can arrive from the
     // setup screen after this object exists, and the setup-completion run is
     // the first thing that needs them.
@@ -1017,9 +1018,18 @@ async function buildCoreServices(
     // returned every service.
     onCloneCreated: (workspaceId) => gitService.noteWorkspaceFetched(workspaceId),
   });
-  // A repository mode another worker put in effect while this graph was
-  // still being built (see `startupRunner` above): shut on the run it starts.
-  startupRunner.built(kbStartupRunner);
+  // A mode ANOTHER server-worker put in effect: shut in the same turn as it
+  // is switched. The save that did it runs the startup phase next, which is
+  // what makes this worker's working copies those of the repository the mode
+  // names; without the shutting, requests here would read the new repository
+  // through the old working copies in between. Followed from here, where the
+  // runner exists: what was put in effect while this graph was being built
+  // is taken now.
+  takeApplied.mode = (mode, version) => {
+    repositorySource.putInEffect(mode);
+    kbStartupRunner.expectRunFor(version);
+  };
+  await repositoryModeEverywhere.follow();
   // Shared, workspace-independent store for oversized `call_tool_chain` results,
   // read back via `read_file`. Sibling of `workspacesRoot`, never committed.
   const spillStore = new SpillStore(config.spillRoot);

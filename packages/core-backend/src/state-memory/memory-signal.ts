@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type {
   AskTopic,
+  Followed,
   ISignal,
   SignalAudience,
   SignalListener,
@@ -51,6 +52,85 @@ const DEFAULT_ASK_TIMEOUT_MS = 2_000;
 const OUT_OF_TIME: unique symbol = Symbol('out-of-time');
 
 /**
+ * One followed copy (`ISignal.follow`): its reads, one at a time.
+ *
+ * Three things are known about it and nothing else: whether a read is under
+ * way, whether a reason to read arrived during it, and whether its last read
+ * failed. Every reason to read (a publish elsewhere, a gap, the retry of a
+ * failure, a caller that wants it now) comes through {@link wanted} or
+ * {@link read}, so there is one place a second read could start beside the
+ * first, and it does not.
+ */
+class Follower implements Followed {
+  /** The read under way. Never rejects: it is what the others wait on. */
+  private running: Promise<void> | null = null;
+  private again = false;
+  /** The last read failed: the copy may be behind, and nothing else will say so. */
+  owed = false;
+  private stopped = false;
+
+  constructor(
+    private readonly topic: string,
+    private readonly reread: () => Promise<void>,
+    private readonly detach: () => void,
+  ) {}
+
+  /** There is a reason to read. Never throws: a failure is logged, and the read stays owed. */
+  wanted(): void {
+    if (this.stopped) return;
+    if (this.running) {
+      this.again = true;
+      return;
+    }
+    this.start().catch((err: unknown) =>
+      log.warn(`could not read again what the "${this.topic}" signal says changed; it is read again shortly:`, { err }),
+    );
+  }
+
+  async read(): Promise<void> {
+    // Checked again on every turn: of two callers that waited on one read,
+    // the first to go on starts the next, and the second waits on that one.
+    while (this.running) await this.running;
+    if (this.stopped) return;
+    await this.start();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.detach();
+  }
+
+  /** Resolves once no read is under way. */
+  async idle(): Promise<void> {
+    while (this.running) await this.running;
+  }
+
+  private start(): Promise<void> {
+    const read = (async () => {
+      // A turn later, so that `running` is set before anything below can
+      // clear it (a `reread` that throws at once would otherwise clear it
+      // first, and it would then be set to a read that is already over).
+      await Promise.resolve();
+      try {
+        await this.reread();
+        this.owed = false;
+      } catch (err) {
+        this.owed = true;
+        throw err;
+      } finally {
+        this.running = null;
+        if (this.again) {
+          this.again = false;
+          this.wanted();
+        }
+      }
+    })();
+    this.running = read.catch(() => undefined);
+    return read;
+  }
+}
+
+/**
  * The signal inside one process: listeners run where the signal is
  * published. On its own it is the whole signal for a deployment of one
  * worker. An implementation that spans workers builds on it: it passes
@@ -62,6 +142,7 @@ export class MemorySignal implements ISignal {
   private readonly subscriptions = new Map<string, Set<Subscription>>();
   private readonly gapListeners = new Set<() => void>();
   private readonly responders = new Map<string, Set<(question: unknown) => unknown>>();
+  private readonly followers = new Set<Follower>();
 
   constructor(private readonly opts: MemorySignalOptions = {}) {
     this.workerId = opts.workerId ?? newWorkerId();
@@ -92,6 +173,43 @@ export class MemorySignal implements ISignal {
   onGap(listener: () => void): () => void {
     this.gapListeners.add(listener);
     return () => this.gapListeners.delete(listener);
+  }
+
+  follow<T>(topic: SignalTopic<T>, reread: () => Promise<void>): Followed {
+    const offs: Array<() => void> = [];
+    const follower = new Follower(topic.name, reread, () => {
+      for (const off of offs) off();
+      this.followers.delete(follower);
+    });
+    offs.push(
+      this.on(topic, 'every-worker', (_payload, origin) => {
+        if (!origin.local) follower.wanted();
+      }),
+      this.onGap(() => follower.wanted()),
+    );
+    this.followers.add(follower);
+    return follower;
+  }
+
+  /**
+   * Read again every followed copy whose last read failed. The one retry
+   * there is for all of them: the worker's state calls it on a timer (a job,
+   * see `core/worker-state.ts`), so no follower keeps a timer of its own.
+   */
+  retryFollowed(): void {
+    for (const follower of [...this.followers]) if (follower.owed) follower.wanted();
+  }
+
+  /** Resolves once no followed copy is being read. */
+  async followedIdle(): Promise<void> {
+    await Promise.all([...this.followers].map((follower) => follower.idle()));
+  }
+
+  /** Stop every followed copy and wait for the reads under way: for the worker's stop, before what they read through is closed. */
+  async stopFollowing(): Promise<void> {
+    const followers = [...this.followers];
+    for (const follower of followers) follower.stop();
+    await Promise.all(followers.map((follower) => follower.idle()));
   }
 
   async ask<Q, A>(topic: AskTopic<Q, A>, question: Q, opts: { timeoutMs?: number } = {}): Promise<A | undefined> {

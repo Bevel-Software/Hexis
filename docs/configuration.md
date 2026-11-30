@@ -171,7 +171,8 @@ What to know:
   workers keep failing right after starting, the container exits so that its
   restart policy and your monitoring see it.
 - **Database connections.** Each worker opens up to `DB_POOL_MAX` connections
-  and two more, so the database must allow
+  (a quarter of them, at least one, are kept for what the workers share with
+  each other) and two more, so the database must allow
   `SERVER_WORKERS × (DB_POOL_MAX + 2)`. With `DB_POOL_MAX` unset the pool is
   sized so that up to sixteen workers fit the default limit of 100
   connections; with more workers, or a `DB_POOL_MAX` of your own, check that

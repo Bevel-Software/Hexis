@@ -780,19 +780,17 @@ describe('the read-only overrides setting holds only a map of tool names to bool
  * over one table and one hub.
  */
 describe('DeploymentSettingsService — with several server-workers', () => {
-  function twoWorkers(opts: { reloadRetryMs?: number } = {}) {
+  function twoWorkers() {
     const table = makeDb();
     const hub = new MemorySignalHub();
     const signalA = hub.join('a');
     const announced = { count: 0 };
     signalA.on(SETTINGS_CHANGED, 'origin-worker', () => void announced.count++);
     const a = new DeploymentSettingsService(table.db, ENC_KEY, CORE_SETTINGS, { signal: signalA });
-    const b = new DeploymentSettingsService(table.db, ENC_KEY, CORE_SETTINGS, { signal: hub.join('b'), ...opts });
-    const settled = async () => {
-      await hub.settled();
-      await b.reloaded();
-    };
-    return { a, b, table, announced, settled };
+    const b = new DeploymentSettingsService(table.db, ENC_KEY, CORE_SETTINGS, { signal: hub.join('b') });
+    // Told to every worker, and read by each that follows the rows.
+    const settled = () => hub.settled();
+    return { a, b, table, hub, announced, settled };
   }
 
   it('a save through one worker is in effect on the other once it has read the rows again', async () => {
@@ -847,11 +845,6 @@ describe('DeploymentSettingsService — with several server-workers', () => {
   });
 
   /**
-   * The announcement is spent by the read it started. A worker whose read
-   * failed knows its copy is behind and that nothing will say so again, so
-   * it reads again until it can.
-   */
-  /**
    * A worker reads the rows again because another saved, and the read takes
    * a moment. A save of its OWN that finishes in that moment is in its copy,
    * and may not be in what the read brings back (the read can be from before
@@ -894,86 +887,16 @@ describe('DeploymentSettingsService — with several server-workers', () => {
   });
 
   /**
-   * A worker listens from the moment it is built, and reads the rows for the
-   * first time just after. A save elsewhere during that first read is read
-   * again at once; the first read, answered later with what it found before
-   * the save, must not be put over it.
+   * The telling is spent by the read it started. A worker whose read failed
+   * is known to be behind, by the signal it follows the rows through, and is
+   * read again on the worker's catch-up (`hub.retryFollowed()` here, a job
+   * on a timer in a running worker) until it can be. The service keeps no
+   * timer of its own for it.
    */
-  it('the first read of a starting worker does not undo a save it has already read again', async () => {
-    const { a, b, table, settled } = twoWorkers();
-    const select = table.db.select.bind(table.db) as (...args: unknown[]) => { from: (...from: unknown[]) => Promise<unknown[]> };
-    let answer: (() => void) | undefined;
-    let hold = true;
-    (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
-      const real = select(...args);
-      if (!hold) return real;
-      hold = false;
-      return {
-        from: (...from: unknown[]) => {
-          const found = real.from(...from);
-          return found.then(
-            (rows) =>
-              new Promise<unknown[]>((resolve) => {
-                answer = () => resolve(rows);
-              }),
-          );
-        },
-      };
-    };
-    // b's first read is out, with the rows as they were: none.
-    const loaded = b.load();
-    await vi.waitFor(() => expect(answer).toBeDefined());
-    // a saves; b hears of it and reads the rows again.
-    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
-    await settled();
-    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
-    // The first read is answered now.
-    answer!();
-    await loaded;
-    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
-  });
-
-  /**
-   * Reloads are one at a time. A read that is never answered (a query hung
-   * on a connection that never says it is gone) would keep every later save
-   * elsewhere from being read on this worker, for the life of the process.
-   */
-  it('a re-read that is never answered is given up on, and the rows are read again', async () => {
+  it('a worker that could not read the rows again is read again by the catch-up until it can be', async () => {
     const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 10, reloadReadMs: 30 });
-      const select = table.db.select.bind(table.db);
-      let hang = true;
-      const hung: Array<(err: Error) => void> = [];
-      (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
-        if (hang) {
-          return { from: () => new Promise<never>((_resolve, reject) => void hung.push(reject)) };
-        }
-        return (select as (...a: unknown[]) => unknown)(...args);
-      };
-      await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
-      await settled();
-      // The first read hung and was given up on; so was the one made after it.
-      await vi.waitFor(() => expect(hung.length).toBe(2), { timeout: 2000 });
-      expect(b.resolve('kbRepoUrl')).toBe('');
-      // Giving up on a read does not end its query, which still holds a
-      // connection. With two of them out, no third is started, however often
-      // the retry comes round: the pool is not handed over one retry at a time.
-      await new Promise((r) => setTimeout(r, 150));
-      expect(hung.length).toBe(2);
-      // The database answers again, and one of the old queries ends: the next retry reads.
-      hang = false;
-      hung[0]!(new Error('connection terminated'));
-      await vi.waitFor(() => expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git'), { timeout: 2000 });
-    } finally {
-      quiet.mockRestore();
-    }
-  });
-
-  it('a worker that could not read the rows again tries until it can', async () => {
-    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 15 });
+      const { a, b, table, hub, settled } = twoWorkers();
       const select = table.db.select.bind(table.db);
       let failures = 2;
       (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
@@ -986,7 +909,22 @@ describe('DeploymentSettingsService — with several server-workers', () => {
       await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
       await settled();
       expect(b.resolve('kbRepoUrl')).toBe('');
-      await vi.waitFor(() => expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git'), { timeout: 2000 });
+      // The first catch-up fails as well, and leaves the copy as it was.
+      hub.retryFollowed();
+      await settled();
+      expect(b.resolve('kbRepoUrl')).toBe('');
+      hub.retryFollowed();
+      await settled();
+      expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+      // Read, so nothing is owed: a further catch-up reads nothing.
+      let reads = 0;
+      (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
+        reads++;
+        return (select as (...a: unknown[]) => unknown)(...args);
+      };
+      hub.retryFollowed();
+      await settled();
+      expect(reads).toBe(0);
     } finally {
       // Whatever happened above: the next test's warnings are its own to show.
       quiet.mockRestore();
@@ -994,122 +932,44 @@ describe('DeploymentSettingsService — with several server-workers', () => {
   });
 
   /**
-   * A graph that is stopped has its pool ended. A retry still waiting would
-   * ask that pool every few seconds for the life of the process, once per
-   * graph a tenant host has evicted.
+   * A worker listens from the moment it is built, and reads the rows for the
+   * first time just after. A save elsewhere in that moment makes it read
+   * again. Two reads at once could be answered in either order, and the
+   * older one put over the newer; so the first read goes through the same
+   * door, and the two are one after the other.
    */
-  it('a stopped worker drops the retry it was waiting on and reads nothing again', async () => {
-    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 15 });
-      const select = table.db.select.bind(table.db);
-      let reads = 0;
-      (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
-        reads++;
-        if (reads === 1) return { from: () => Promise.reject(new Error('connection refused')) };
-        return (select as (...a: unknown[]) => unknown)(...args);
-      };
-      await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
-      await settled();
-      expect(reads).toBe(1);
-      await b.stopReloading();
-      // Well past the retry's time, and past a further save elsewhere.
-      await a.save({ kbRepoUrl: 'https://example.com/two.git' }, null);
-      await settled();
-      await new Promise((r) => setTimeout(r, 80));
-      expect(reads).toBe(1);
-      expect(b.resolve('kbRepoUrl')).toBe('');
-    } finally {
-      quiet.mockRestore();
-    }
-  });
-
-  /**
-   * For whoever acts on the rows after announcements may have been missed
-   * (the repository mode in effect): the first try being over is not the rows
-   * having been read. Acting then would act on the old copy, and the retry
-   * that later succeeds would tell it nothing.
-   */
-  it('is caught up only once a failed read has been made again and answered', async () => {
-    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 10 });
-      const select = table.db.select.bind(table.db);
-      // The database is away until the test says it is back, however many times it is asked.
-      let away = true;
-      let refused = 0;
-      (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
-        if (away) {
-          refused++;
-          return { from: () => Promise.reject(new Error('connection refused')) };
-        }
-        return (select as (...a: unknown[]) => unknown)(...args);
-      };
-      await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
-      await settled();
-      let seen: string | undefined;
-      let answered = false;
-      const caughtUp = b.caughtUp().then((read) => {
-        answered = true;
-        seen = b.resolve('kbRepoUrl');
-        return read;
-      });
-      // Tried, and tried again, and failed each time: not caught up, the copy still the old one.
-      await vi.waitFor(() => expect(refused).toBeGreaterThanOrEqual(3));
-      expect(answered).toBe(false);
-      expect(b.resolve('kbRepoUrl')).toBe('');
-      away = false;
-      await expect(caughtUp).resolves.toBe(true);
-      expect(seen).toBe('https://example.com/one.git');
-    } finally {
-      quiet.mockRestore();
-    }
-  });
-
-  it('a worker stopped while it waits to read again is never caught up, and says so', async () => {
-    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 60_000 });
-      (table.db as unknown as { select: unknown }).select = () => ({
-        from: () => Promise.reject(new Error('connection refused')),
-      });
-      await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
-      await settled();
-      const caughtUp = b.caughtUp();
-      await b.stopReloading();
-      await expect(caughtUp).resolves.toBe(false);
-    } finally {
-      quiet.mockRestore();
-    }
-  });
-
-  it('a stop waits for the read in flight, whose answer changes nothing and is told to nobody', async () => {
-    const { a, b, table } = twoWorkers();
+  it('the first read of a starting worker and a re-read a save elsewhere starts are never two reads at once', async () => {
+    const { a, b, table, settled } = twoWorkers();
     const select = table.db.select.bind(table.db) as (...args: unknown[]) => { from: (...from: unknown[]) => Promise<unknown[]> };
-    let answer: (() => void) | undefined;
+    let inFlight = 0;
+    let most = 0;
     (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
       const real = select(...args);
       return {
-        from: (...from: unknown[]) =>
-          real.from(...from).then(
-            (rows) =>
-              new Promise<unknown[]>((resolve) => {
-                answer = () => resolve(rows);
-              }),
-          ),
+        from: async (...from: unknown[]) => {
+          inFlight++;
+          most = Math.max(most, inFlight);
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          const rows = await real.from(...from);
+          inFlight--;
+          return rows;
+        },
       };
     };
-    let told = 0;
-    b.onReloaded(() => void told++);
+    const loaded = b.load();
     await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
-    await vi.waitFor(() => expect(answer).toBeDefined());
-    let stopped = false;
-    const stop = b.stopReloading().then(() => void (stopped = true));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(stopped).toBe(false);
-    answer!();
-    await stop;
-    expect(b.resolve('kbRepoUrl')).toBe('');
-    expect(told).toBe(0);
+    await loaded;
+    await settled();
+    expect(most).toBe(1);
+    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+  });
+
+  /** A first read that fails is the boot's failure, not a warning: the worker must not start on no settings. */
+  it('a first read that fails is thrown to whoever asked for it', async () => {
+    const { b, table } = twoWorkers();
+    (table.db as unknown as { select: unknown }).select = () => ({
+      from: () => Promise.reject(new Error('connection refused')),
+    });
+    await expect(b.load()).rejects.toThrow('connection refused');
   });
 });

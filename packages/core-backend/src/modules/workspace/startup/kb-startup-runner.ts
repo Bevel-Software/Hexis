@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { logger } from '../../../shared/logging.js';
@@ -68,6 +67,8 @@ export interface KbStartupRunnerOptions {
   state?: SharedStartupPhaseState;
   /** The start of the deployment this server-worker belongs to, when it is one of several. */
   bootId?: string;
+  /** See `SharedStartupPhaseOptions.modeVersion`. */
+  modeVersion?: () => number;
   kbRepoUrl: () => string;
   workspacesRoot: string;
   /**
@@ -285,7 +286,7 @@ export class KbStartupRunner {
     this.phase = new SharedStartupPhase({
       state: opts.state,
       bootId: opts.bootId,
-      repository: () => createHash('sha256').update(opts.kbRepoUrl()).digest('hex').slice(0, 16),
+      modeVersion: opts.modeVersion,
       redact: (text) => this.redact(text),
       classify: failureOf,
       survivable: bootMaySurvive,
@@ -372,14 +373,9 @@ export class KbStartupRunner {
     return this.phase.runningElsewhere();
   }
 
-  /**
-   * See `SharedStartupPhase.expectRunElsewhere`: shut here from now, until
-   * the other worker's run has ended. `since`: when the run was told, when
-   * that was before now. `mayBeOver`: the run was not told but inferred, and
-   * may have ended unheard; the phase's record is read to find out.
-   */
-  expectRunElsewhere(since?: number, opts?: { mayBeOver?: boolean }): void {
-    this.phase.expectRunElsewhere(since, opts);
+  /** See `SharedStartupPhase.expectRunFor`: shut here from now, until the other worker's run for that putting-in-effect has spoken. */
+  expectRunFor(modeVersion: number): void {
+    this.phase.expectRunFor(modeVersion);
   }
 
   /**

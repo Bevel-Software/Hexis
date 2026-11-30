@@ -1,4 +1,11 @@
-import type { IKeyedLock, ISharedState, ISignal, SignalTopic, StoreDeclaration } from '../../../contracts/state/index.js';
+import type {
+  Followed,
+  IKeyedLock,
+  ISharedState,
+  ISignal,
+  SignalTopic,
+  StoreDeclaration,
+} from '../../../contracts/state/index.js';
 import { LOCKS } from '../../../contracts/locks.js';
 import { ClassifiedFailure, gitFailure, type GitFailure } from '../../../shared/git-failure.js';
 import { logger } from '../../../shared/logging.js';
@@ -42,18 +49,16 @@ export interface StartupPhaseRecord {
   status: 'running' | 'ok' | 'failed';
   /** When this was recorded, in epoch milliseconds. */
   at: number;
-  /**
-   * Which of two records is the later: each one written is higher than the
-   * one before it. A worker that hears two out of order (an announcement and
-   * a read of the record crossing) keeps what the higher one says.
-   */
-  v?: number;
   /** The server-worker that ran it. */
   by: string;
+  /**
+   * Which putting-in-effect of the repository mode the run was for (see
+   * `SharedStartupPhaseOptions.modeVersion`). What tells the run that
+   * follows a move of the repository from the one before it.
+   */
+  modeV?: number;
   /** The start of the deployment it ran for, when the run was a boot's. */
   bootId?: string;
-  /** Which repository it ran for: a mark of its address, never the address (see `SharedStartupPhaseOptions.repository`). */
-  repository?: string;
   /** Why it failed, redacted. */
   failure?: string;
   /** The same failure classified, for the setup screen. */
@@ -63,20 +68,19 @@ export interface StartupPhaseRecord {
 }
 
 const PHASE_RECORD: StoreDeclaration<StartupPhaseRecord> = { name: 'startup-phase-state' };
-/** Announced by the worker that runs the phase: as it starts, and with what it came to. */
-export const STARTUP_PHASE_STATE: SignalTopic<StartupPhaseRecord> = { name: 'startup-phase-state' };
+/**
+ * The record changed: said by the worker that runs the phase, as it starts
+ * and when it ends. Carries nothing. The record is the message, and every
+ * worker reads it (`ISignal.follow`), so a telling that arrives late or
+ * twice finds the record as it is and cannot set a worker back.
+ */
+export const STARTUP_PHASE_STATE: SignalTopic<null> = { name: 'startup-phase-state' };
 /** One knowledge base per graph, so one key. */
 const KEY = 'knowledge-base';
 /** A record outlives any start it could matter to. */
 const RECORD_TTL_MS = 30 * 24 * 60 * 60_000;
 /** How long a run another worker is about to start is waited for before it is taken not to be coming. It announces itself within milliseconds. */
 const EXPECTED_RUN_MS = 30_000;
-/** How soon a read of the record that failed after a gap is made again, when this worker is asked. */
-const CATCH_UP_RETRY_MS = 5_000;
-/** How long a read of the record after a gap is waited for before it is taken not to be coming. */
-const READ_GIVEN_UP_MS = 30_000;
-/** How many reads of the record may be out, unanswered, before no further one is made. */
-const MAX_UNANSWERED_READS = 2;
 /** How long a worker waits for another's run before giving up: a first run may clone every branch. */
 const WAIT_MS = 30 * 60_000;
 
@@ -97,14 +101,13 @@ export interface SharedStartupPhaseOptions {
    */
   bootId?: string;
   /**
-   * A mark of the repository this worker would run the phase for, as it
-   * reads its settings now: the same on every worker for the same repository,
-   * and saying nothing of its address (a digest; an address can carry a
-   * credential, and the record is stored and announced). Stamped on every
-   * record, so a worker can tell a run for the repository it is on from one
-   * for the repository the deployment was moved from.
+   * The number of the putting-in-effect this worker's repository mode is
+   * from (`SharedRepositoryMode.version`). Stamped on every record, so a
+   * worker waiting for the run that follows a move of the repository
+   * ({@link SharedStartupPhase.expectRunFor}) can tell that run from one
+   * that was for the repository before the move.
    */
-  repository?: () => string;
+  modeVersion?: () => number;
   /** Scrubs credentials from a failure's text before it is kept or announced. */
   redact: (text: string) => string;
   /** The classification of a failure, as the setup screen shows it. */
@@ -134,180 +137,82 @@ export class SharedStartupPhase {
   private failureText: string | null = null;
   private failureClass: GitFailure | null = null;
   private elsewhere = false;
-  /** Until when a run that another worker is about to start counts as running (see `expectRunElsewhere`). */
-  private expectedUntil = 0;
-  /** The repository the expected run is for, when the expectation is of a run that may be over (see `expectRunElsewhere`); else null. */
-  private expectedFor: string | null = null;
-  /** The version of the latest record this worker knows of: its own, or one it took from another. */
-  private newest = 0;
-  /** Since when a read of the record after a gap is owed because it failed; null when none is. */
-  private behindSince: number | null = null;
-  /** Since when a read of the record is under way (null: none), which read it is, and whether a further gap arrived during it. */
-  private readingSince: number | null = null;
-  private reads = 0;
-  private readAgain = false;
-  /** Reads of the record whose query has not ended, those given up on included. */
-  private unansweredReads = 0;
+  /**
+   * A run that another worker is about to start, for the putting-in-effect
+   * of this number, counts as running until this time (see `expectRunFor`).
+   * Null: none is expected.
+   */
+  private expected: { modeV: number; until: number } | null = null;
+  /** This worker's copy of the record, kept current. */
+  private readonly followed: Followed | undefined;
   private readonly now: () => number;
 
   constructor(private readonly opts: SharedStartupPhaseOptions) {
     this.now = opts.now ?? Date.now;
     const state = opts.state;
     if (!state) return;
-    state.signal.on(STARTUP_PHASE_STATE, 'every-worker', (record, origin) => {
-      if (origin.local) return;
-      this.take(record);
+    // Read when the worker running the phase says the record changed, when
+    // that may have been missed, and until the read succeeds. One read at a
+    // time, each of the record as it is then: so what this worker knows only
+    // ever moves forward, whatever order the tellings arrive in.
+    this.followed = state.signal.follow(STARTUP_PHASE_STATE, async () => {
+      const record = await state.shared.store(PHASE_RECORD).get(KEY);
+      if (record) this.take(record);
     });
-    // Announcements may have been missed: the record is what they said. The
-    // read takes a moment, and an announcement can arrive during it, older
-    // or newer than what the read brings back. Which of two records is the
-    // later one is said by the records themselves (`v`), and `take` keeps
-    // the later: a "running" read just before the run's end was announced,
-    // and answered after it, does not shut this worker again, and a read
-    // that is newer than the last announcement heard is not thrown away.
-    state.signal.onGap(() => this.readRecordAgain());
-  }
-
-  /**
-   * Read the record, after announcements may have been missed. A read that
-   * fails leaves this worker knowing it may be behind (`behindSince`), and
-   * nothing would say so again: the gap has been spent. So the read is made
-   * again when this worker is next ASKED what the phase stands at, no sooner
-   * than {@link CATCH_UP_RETRY_MS} after the last try. On being asked and not
-   * on a timer: a worker nobody asks has nobody to answer wrongly, and a
-   * stopped graph is asked nothing, so nothing of it outlives its pool.
-   */
-  private readRecordAgain(): void {
-    const state = this.opts.state;
-    if (!state) return;
-    // A read that has not been answered within READ_GIVEN_UP_MS is taken not
-    // to be coming (a query hung on a connection that never says it is gone):
-    // it no longer stands in the way of the next, and whatever it brings
-    // later is still judged by `take`, which keeps only the later record.
-    const readInFlight = this.readingSince !== null && this.now() - this.readingSince < READ_GIVEN_UP_MS;
-    if (readInFlight) {
-      // A gap during a read: what that read brings may be from before it.
-      this.readAgain = true;
-      return;
-    }
-    // A read given up on still holds its query, and with it a connection,
-    // until the database answers or the connection dies. While
-    // MAX_UNANSWERED_READS of them are out no further one is made: it is owed,
-    // and made when the worker is asked again once one of them has ended.
-    if (this.unansweredReads >= MAX_UNANSWERED_READS) {
-      this.readingSince = null;
-      this.behindSince = this.now();
-      return;
-    }
-    this.behindSince = null;
-    this.readAgain = false;
-    this.readingSince = this.now();
-    const read = ++this.reads;
-    this.unansweredReads++;
-    void state.shared
-      .store(PHASE_RECORD)
-      .get(KEY)
-      .then((record) => {
-        if (record) this.take(record);
-      })
-      .catch((err: unknown) => {
-        // Of a read given up on, a failure says nothing new: a later one is out.
-        if (read !== this.reads) return;
-        this.behindSince = this.now();
-        log.warn(`could not read the startup phase's record again; it is read again when next asked for: ${String(err)}`);
-      })
-      .finally(() => {
-        this.unansweredReads--;
-        if (read !== this.reads) return;
-        this.readingSince = null;
-        if (this.readAgain) this.readRecordAgain();
-      });
-  }
-
-  /** Make the read that is owed, when it is due: one that failed, or one never answered (see {@link readRecordAgain}). */
-  private catchUpIfBehind(): void {
-    const failedAndDue = this.behindSince !== null && this.now() - this.behindSince >= CATCH_UP_RETRY_MS;
-    const neverAnswered = this.readingSince !== null && this.now() - this.readingSince >= READ_GIVEN_UP_MS;
-    if (failedAndDue || neverAnswered) this.readRecordAgain();
   }
 
   /** Why the last run failed, on whichever worker it ran; null when it finished. */
   failure(): string | null {
-    this.catchUpIfBehind();
     return this.failureText;
   }
 
   /** The same failure classified; null when the last run finished. */
   failureKind(): GitFailure | null {
-    this.catchUpIfBehind();
     return this.failureClass;
   }
 
   /** Whether another server-worker is running the phase right now. */
   runningElsewhere(): boolean {
-    this.catchUpIfBehind();
-    return this.elsewhere || this.now() < this.expectedUntil;
+    return this.elsewhere || (this.expected !== null && this.now() < this.expected.until);
   }
 
   /**
-   * A run is about to start on ANOTHER worker, which has not said so yet:
-   * count the phase as running there from now. For what changes on this
-   * worker just before the other one's run (the repository mode a setup save
-   * put in effect): the app must already be shut here when this worker starts
-   * reading the new repository, not a moment later when the run announces
-   * itself. Ended by that run's own announcement, which takes over from
-   * here; and by the clock when none comes within {@link EXPECTED_RUN_MS} (a
-   * save that put a mode in effect and then had no phase to run, a worker
-   * that died in between), so an expectation can never keep a worker shut.
+   * Another worker put the repository mode in effect (its putting-in-effect
+   * number is `modeV`) and runs the phase for it next: count the phase as
+   * running there from now. The app must already be shut here when this
+   * worker starts reading the new repository, not a moment later when that
+   * run says it has started.
+   *
+   * Ended by the record of THAT run, under way or finished, and of no
+   * earlier one: the record there is now may be of the run before the move,
+   * and taking it for the answer would open this worker onto a repository
+   * whose working copies nobody has prepared yet. And ended by the clock
+   * when no such record comes within {@link EXPECTED_RUN_MS} (a save that
+   * put a mode in effect and then had no phase to run, a worker that died in
+   * between), so an expectation can never keep a worker shut.
+   *
+   * The run may also have started, or ended, before this worker learned of
+   * the change at all, so the record is read now.
    */
-  expectRunElsewhere(since: number = this.now(), opts: { mayBeOver?: boolean } = {}): void {
-    // `since`: when the run was told, for a telling that reached this worker
-    // before its runner existed. The wait counts from the telling.
-    this.expectedUntil = since + EXPECTED_RUN_MS;
-    this.expectedFor = null;
-    // `mayBeOver`: the change was not told but found (this worker missed
-    // announcements and read the settings again), so the run it expects may
-    // have started, or ended, unheard. The record says which: read now, it
-    // takes over from the expectation, shut while the run is under way and
-    // open once it is over.
-    //
-    // But only a record OF THAT RUN says it is over. The record there is
-    // may be of the run before the repository moved, finished long ago:
-    // taken for the answer, it would open this worker onto the new
-    // repository before the run that prepares its working copies has begun.
-    // So the expectation names the repository it is for (as this worker now
-    // reads it from the settings), and a finished record ends it only when
-    // it is of a run for that same repository.
-    if (opts.mayBeOver) {
-      this.expectedFor = this.opts.repository?.() ?? null;
-      this.readRecordAgain();
-    }
+  expectRunFor(modeV: number): void {
+    this.expected = { modeV, until: this.now() + EXPECTED_RUN_MS };
+    this.followed?.read().catch((err: unknown) =>
+      log.warn(`could not read the startup phase's record; it is read again shortly: ${String(err)}`),
+    );
   }
 
-  /** What another worker recorded becomes what this one knows. */
+  /** What the record says becomes what this worker knows. */
   private take(record: StartupPhaseRecord): void {
-    // A record this worker wrote says nothing about another worker. Read back
-    // after a gap in the middle of its own run, its own `running` would
-    // otherwise be taken for a run elsewhere, and nothing would end it: the
-    // run's result is announced to the others, not to itself.
-    if (record.by === this.opts.state?.signal.workerId) return;
-    // Only the later of two records says what the phase stands at. The same
-    // record heard twice (a run adopted and said again) is taken again,
-    // which changes nothing.
-    const version = record.v ?? 0;
-    if (version < this.newest) return;
-    this.newest = version;
-    // The run that was expected has spoken, or another has: what is known
-    // now is what it says. Except a FINISHED record of a run for another
-    // repository than the one a run is expected for (see
-    // `expectRunElsewhere`): that is the run before the move, and the one
-    // expected is still to come. The expectation stands, until that run
-    // speaks or its time is up.
-    const ofAnEarlierRun =
-      this.expectedFor !== null && record.status !== 'running' && record.repository !== this.expectedFor;
-    if (!ofAnEarlierRun) {
-      this.expectedUntil = 0;
-      this.expectedFor = null;
+    // Of a run for an earlier putting-in-effect than the one a run is
+    // expected for: the run before the move. The expectation stands.
+    if (this.expected && (record.modeV ?? 0) >= this.expected.modeV) this.expected = null;
+    // A record this worker wrote: nothing is running elsewhere, and what its
+    // own run came to it knows already. (Its own `running`, read back in the
+    // middle of its run, must not be taken for a run elsewhere: nothing
+    // would end that, as a run's end is told to the others and not to itself.)
+    if (record.by === this.opts.state?.signal.workerId) {
+      this.elsewhere = false;
+      return;
     }
     this.elsewhere = record.status === 'running';
     if (record.status === 'ok') {
@@ -341,27 +246,21 @@ export class SharedStartupPhase {
     if (!state) return runOnce();
     const askedAt = this.now();
     const store = state.shared.store(PHASE_RECORD);
-    // Each record is later than the one before it: one more than the last,
-    // and never less than the clock, so that the order also holds across a
-    // record that ran out and was written anew. Records are written under
-    // the lock below, one writer at a time.
-    let version = 0;
-    const record = async (entry: Omit<StartupPhaseRecord, 'v'>): Promise<void> => {
-      version = Math.max(version + 1, this.now());
-      const versioned: StartupPhaseRecord = { ...entry, v: version };
-      await store.set(KEY, versioned, { ttlMs: RECORD_TTL_MS });
-      // This worker's own record is the newest it knows of: an older one of
-      // another worker, arriving late, says nothing any more.
-      this.newest = Math.max(this.newest, version);
-      state.signal.publish(STARTUP_PHASE_STATE, versioned);
+    // Records are written under the lock below, one writer at a time; the
+    // others are told the record changed, and read it.
+    const record = async (entry: StartupPhaseRecord): Promise<void> => {
+      await store.set(KEY, entry, { ttlMs: RECORD_TTL_MS });
+      state.signal.publish(STARTUP_PHASE_STATE, null);
     };
     await state.locks.run(
       LOCKS.startupPhase,
       [KEY],
       async () => {
+        // This worker holds the phase's lock: nobody else is running it, and
+        // a run it was expecting from another is not coming before its own.
         this.elsewhere = false;
+        this.expected = null;
         const last = await store.get(KEY);
-        version = last?.v ?? 0;
         // A record still saying `running` is of a run that did not end: this
         // caller holds the lock, so nobody is running. It answers nothing.
         if (last && last.status !== 'running') {
@@ -372,10 +271,9 @@ export class SharedStartupPhase {
           const settledSinceAsked = opts.adoptRecent === true && last.at >= askedAt;
           if (forThisStart || settledSinceAsked) {
             // Said again to the others: a worker that was expecting a run
-            // (see `expectRunElsewhere`) from one that died before running
-            // it hears here what the phase stands at.
-            this.newest = Math.max(this.newest, last.v ?? 0);
-            state.signal.publish(STARTUP_PHASE_STATE, last);
+            // (see `expectRunFor`) from one that died before running it
+            // reads here what the phase stands at.
+            state.signal.publish(STARTUP_PHASE_STATE, null);
             if (last.status === 'ok') {
               log.info('the startup phase was run by another server-worker; not run again');
               return;
@@ -384,11 +282,11 @@ export class SharedStartupPhase {
           }
         }
         const start = opts.bootId ?? this.opts.bootId;
-        const repository = this.opts.repository?.();
+        const modeV = this.opts.modeVersion?.();
         const mine = {
           by: state.signal.workerId,
           ...(start === undefined ? {} : { bootId: start }),
-          ...(repository === undefined ? {} : { repository }),
+          ...(modeV === undefined ? {} : { modeV }),
         };
         await record({ status: 'running', at: this.now(), ...mine });
         try {

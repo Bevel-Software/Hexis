@@ -13,7 +13,7 @@ import {
 } from '@bevel-software/platform-shared';
 import { createHmac } from 'node:crypto';
 import { TokenCrypto } from '../../shared/token-crypto.js';
-import type { ISignal, SignalTopic } from '../../contracts/state/index.js';
+import type { Followed, ISignal, SignalTopic } from '../../contracts/state/index.js';
 import { assertKbDirNameFree, hasControlCharacter } from '../kb-fs/index.js';
 import { parseRetentionWindow } from '../audit/index.js';
 import { normalizeIssuerUrl } from './oidc-check.js';
@@ -570,12 +570,6 @@ export interface ResolvedSetting {
 
 /** A stored setting was written on some server-worker; the others read the rows again. Carries nothing: the rows are the message. */
 export const SETTINGS_CHANGED: SignalTopic<null> = { name: 'deployment-settings-changed' };
-/** How soon a worker that could not read the rows again tries once more. */
-const RELOAD_RETRY_MS = 5_000;
-/** How long a re-read of the rows is waited for before it is taken to have failed. */
-const RELOAD_READ_MS = 30_000;
-/** How many re-reads given up on may still be out before no further one is made. */
-const MAX_UNANSWERED_READS = 2;
 
 /**
  * One worker's copy of the stored rows, telling its owner of every change
@@ -612,7 +606,7 @@ export class DeploymentSettingsService {
    * Counts this worker's own changes to its copy. A re-read of the rows that
    * was under way when one was made may have read from before it, and is
    * made again instead of being put in the copy's place (see
-   * `reloadAfterAnotherWorkersWrite`).
+   * `reread`).
    */
   private ownChanges = 0;
   private readonly noteOwnChange = (): void => void this.ownChanges++;
@@ -631,22 +625,12 @@ export class DeploymentSettingsService {
 
   /** The deployment's signal: a save on one server-worker is told to the others, which read the rows again. */
   private readonly signal: ISignal | undefined;
-  private readonly reloadRetryMs: number;
-  private readonly reloadReadMs: number;
-  /** Re-reads given up on whose query has not ended yet (see `readRowsInTime`). */
-  private unansweredReads = 0;
+  /** This worker's copy of the rows, as a copy that follows the others' saves (`ISignal.follow`). */
+  private readonly followed: Followed | undefined;
+  /** The handle the rows are read through. */
+  private readonly readThrough: Database;
   // eslint-disable-next-line bevel/no-worker-local-state -- callbacks of this worker's own graph, run when its copy was read again
   private readonly reloadListeners = new Set<() => void>();
-  /** The reload in flight after another worker's save, and whether a further save arrived while it ran. */
-  private reloading: Promise<void> | null = null;
-  private reloadAgain = false;
-  /** How many reloads have put their rows in the copy's place (see `load`). */
-  private reloadsApplied = 0;
-  /** The wait before a failed reload is tried again, and whether the graph has been stopped (see `stopReloading`). */
-  private reloadRetry: NodeJS.Timeout | null = null;
-  private reloadingStopped = false;
-  // eslint-disable-next-line bevel/no-worker-local-state -- callers on this worker waiting for its own retry (see `caughtUp`)
-  private readonly retryWaiters: Array<() => void> = [];
 
   constructor(
     private readonly db: Database,
@@ -663,77 +647,38 @@ export class DeploymentSettingsService {
        * single worker), a write stays in this object.
        */
       signal?: ISignal;
-      /** Test seam: how soon a failed re-read is tried again. Default 5 s. */
-      reloadRetryMs?: number;
-      /** Test seam: how long a re-read is waited for. Default 30 s. */
-      reloadReadMs?: number;
+      /**
+       * The handle the rows are READ through, when it is not `db`: the state
+       * services' own, whose statements have a time limit. A re-read after
+       * another worker's save then fails within that limit when the database
+       * does not answer, and is made again, instead of waiting for as long
+       * as the database says nothing.
+       */
+      readThrough?: Database;
     } = {},
   ) {
     this.env = options.env ?? process.env;
     this.signal = options.signal;
-    this.reloadRetryMs = options.reloadRetryMs ?? RELOAD_RETRY_MS;
-    this.reloadReadMs = options.reloadReadMs ?? RELOAD_READ_MS;
+    this.readThrough = options.readThrough ?? db;
     for (const def of defs) this.defs.set(def.key, def);
     // No key configured means secrets cannot be stored — surfaced when someone
     // tries, rather than pretended away by writing plaintext.
     this.crypto = secretsEncKey ? new TokenCrypto(secretsEncKey) : null;
-    this.signal?.on(SETTINGS_CHANGED, 'every-worker', (_nothing, origin) => {
-      // The worker that wrote has the value already.
-      if (!origin.local) this.reloadAfterAnotherWorkersWrite();
-    });
-    // A save elsewhere may have been missed: read the rows again.
-    this.signal?.onGap(() => this.reloadAfterAnotherWorkersWrite());
+    // Read again when another worker saved, when a save may have been missed,
+    // and again until it can be when a read failed: all of that is what
+    // following is. (The worker that wrote has the value already.)
+    this.followed = this.signal?.follow(SETTINGS_CHANGED, () => this.reread());
   }
 
   /**
-   * Be told after this server-worker has read the stored rows again because
-   * ANOTHER worker wrote one. For whoever applied a setting to the running
-   * graph when it was saved here (the branch model, the folder names): the
-   * same must be applied on the workers that did not serve the save.
+   * Be told after this server-worker has read the stored rows again. For
+   * whoever applied a setting to the running graph when it was saved here
+   * (the branch model, the folder names), or keeps something made from the
+   * rows: the same must happen on the workers that did not serve the save.
    */
   onReloaded(listener: () => void): () => void {
     this.reloadListeners.add(listener);
     return () => this.reloadListeners.delete(listener);
-  }
-
-  /** Resolves once no reload after another worker's write is running. */
-  async reloaded(): Promise<void> {
-    while (this.reloading) await this.reloading;
-  }
-
-  /**
-   * Resolves once this worker's copy is no longer known to be behind: no
-   * reload is running and none is waiting to be tried again after a failed
-   * read. True when the copy was read; false when the graph was stopped
-   * first, and the copy is as it was. For whoever must act on the rows as
-   * they are now, after announcements may have been missed: `reloaded()`
-   * alone also resolves after a read that failed.
-   */
-  async caughtUp(): Promise<boolean> {
-    while (!this.reloadingStopped && (this.reloading || this.reloadRetry)) {
-      if (this.reloading) await this.reloading;
-      else await new Promise<void>((resolve) => this.retryWaiters.push(resolve));
-    }
-    return !this.reloadingStopped;
-  }
-
-  /** Let go of whoever waits for the retry: it has been made, or dropped. */
-  private releaseRetryWaiters(): void {
-    for (const resolve of this.retryWaiters.splice(0)) resolve();
-  }
-
-  /**
-   * Stop reading the rows again, for good: the graph is being stopped and its
-   * pool is about to end. A retry that was waiting is dropped, no announcement
-   * starts a read from here on, and the read in flight is waited for (its
-   * answer is not put in the copy's place and no listener is told).
-   */
-  async stopReloading(): Promise<void> {
-    this.reloadingStopped = true;
-    if (this.reloadRetry) clearTimeout(this.reloadRetry);
-    this.reloadRetry = null;
-    this.releaseRetryWaiters();
-    await this.reloaded();
   }
 
   /** Tell the other server-workers that a stored row changed. */
@@ -741,130 +686,46 @@ export class DeploymentSettingsService {
     this.signal?.publish(SETTINGS_CHANGED, null);
   }
 
-  /** Read the rows again, once per burst of announcements, then tell the listeners. */
-  private reloadAfterAnotherWorkersWrite(): void {
-    if (this.reloadingStopped) return;
-    if (this.reloading) {
-      this.reloadAgain = true;
-      return;
+  /** Read the rows into this worker's copy, then tell the listeners. One at a time: only ever run by {@link followed}, or by `load` without one. */
+  private async reread(): Promise<void> {
+    for (;;) {
+      // Read, and put in the copy's place only if this worker changed nothing
+      // meanwhile. A save of its own that finished during the read is in the
+      // copy already and may be missing from what was read (the read can be
+      // from before it): the rows are read again, so what replaces the copy
+      // is never older than the worker's own last save.
+      const changesWhenAsked = this.ownChanges;
+      const rows = await this.readRows();
+      if (this.ownChanges !== changesWhenAsked) continue;
+      this.stored = new StoredRows(this.noteOwnChange, rows);
+      break;
     }
-    this.reloading = (async () => {
-      do {
-        this.reloadAgain = false;
-        try {
-          // Read, and put in the copy's place only if this worker changed
-          // nothing meanwhile. A save of its own that finished during the
-          // read is in the copy already and may be missing from what was
-          // read (the read can be from before it): the rows are read again,
-          // so what replaces the copy is never older than the worker's own
-          // last save.
-          const changesWhenAsked = this.ownChanges;
-          const rows = await this.readRowsInTime();
-          if (this.reloadingStopped) return;
-          if (this.ownChanges !== changesWhenAsked) {
-            this.reloadAgain = true;
-            continue;
-          }
-          this.stored = new StoredRows(this.noteOwnChange, rows);
-          this.reloadsApplied++;
-        } catch (err) {
-          // This worker's copy is now known to be behind, and nothing else
-          // will say so again: the announcement that started this read has
-          // been spent. So it is read again shortly, and again until it can
-          // be, instead of being left stale for the life of the process.
-          // A graph that has been stopped reads nothing again: its pool is ending.
-          if (this.reloadingStopped) return;
-          log.warn(
-            `could not read the deployment settings again after another server-worker changed them; trying again in ${this.reloadRetryMs / 1000}s:`,
-            { err },
-          );
-          if (this.reloadRetry) clearTimeout(this.reloadRetry);
-          this.reloadRetry = setTimeout(() => {
-            this.reloadRetry = null;
-            this.reloadAfterAnotherWorkersWrite();
-            this.releaseRetryWaiters();
-          }, this.reloadRetryMs);
-          this.reloadRetry.unref?.();
-          return;
-        }
-        for (const listener of [...this.reloadListeners]) {
-          try {
-            listener();
-          } catch (err) {
-            log.error('a deployment-settings reload listener failed:', { err });
-          }
-        }
-      } while (this.reloadAgain);
-    })().finally(() => {
-      this.reloading = null;
-    });
+    for (const listener of [...this.reloadListeners]) {
+      try {
+        listener();
+      } catch (err) {
+        log.error('a deployment-settings reload listener failed:', { err });
+      }
+    }
   }
 
   get definitions(): SettingDef[] {
     return [...this.defs.values()];
   }
 
-  /** Read every stored row into memory. Call once, before services are built. */
-  async load(): Promise<void> {
-    // The signal is listened to from construction, so another worker's save
-    // can be read again while this first read is still out. That reload was
-    // started by a save this read may be from before: when one has put its
-    // rows in place meanwhile, they are kept, and what this read brings is
-    // not put over them.
-    const reloadsWhenAsked = this.reloadsApplied;
-    const rows = await this.readRows();
-    if (this.reloadsApplied !== reloadsWhenAsked) return;
-    this.stored = new StoredRows(this.noteOwnChange, rows);
-  }
-
   /**
-   * The rows, for a reload: waited for no longer than `reloadReadMs`. A read
-   * that is never answered (a query hung on a connection that never says it
-   * is gone) would otherwise keep every later save elsewhere, and every gap,
-   * from being read at all: reloads are one at a time. Out of time, it has
-   * failed like any other and is tried again; whatever it brings later is
-   * dropped. The wait ends with the read or with its time, so a stop that
-   * waits for the reload in flight waits no longer than this.
+   * Read every stored row into memory. Call once, before services are built.
+   * Through the same door as every later read, so the first read and one
+   * that another worker's save starts in the same moment are never two reads
+   * at once, of which the older could be answered last.
    */
-  private readRowsInTime(): Promise<Map<string, string>> {
-    // Giving up on a read does not end its query: that goes on holding a
-    // connection of the pool until the database answers or the connection
-    // dies. So reads given up on are counted until they do end, and while
-    // {@link MAX_UNANSWERED_READS} of them are out no further one is made:
-    // a database that answers nothing must not be handed the whole pool, one
-    // retry at a time. The retry comes round again, and reads once one of
-    // them has ended.
-    if (this.unansweredReads >= MAX_UNANSWERED_READS) {
-      return Promise.reject(new Error('earlier reads of the deployment settings are still unanswered'));
-    }
-    return new Promise((resolve, reject) => {
-      let givenUp = false;
-      const timer = setTimeout(() => {
-        givenUp = true;
-        this.unansweredReads++;
-        reject(new Error(`the deployment settings were not read within ${this.reloadReadMs / 1000}s`));
-      }, this.reloadReadMs);
-      timer.unref?.();
-      const ended = (): void => {
-        clearTimeout(timer);
-        if (givenUp) this.unansweredReads--;
-      };
-      this.readRows().then(
-        (rows) => {
-          ended();
-          resolve(rows);
-        },
-        (err: unknown) => {
-          ended();
-          reject(err instanceof Error ? err : new Error(String(err)));
-        },
-      );
-    });
+  async load(): Promise<void> {
+    await (this.followed ? this.followed.read() : this.reread());
   }
 
   /** The stored rows as the database has them now, decrypted. */
   private async readRows(): Promise<Map<string, string>> {
-    const rows = await this.db.select().from(deploymentSettings);
+    const rows = await this.readThrough.select().from(deploymentSettings);
     const next = new Map<string, string>();
     for (const row of rows) {
       if (!this.defs.has(row.key)) continue; // a setting this build no longer has

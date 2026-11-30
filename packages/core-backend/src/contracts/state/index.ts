@@ -29,6 +29,7 @@ export type {
   ISignal,
   SignalAudience,
   SignalListener,
+  Followed,
   SignalOrigin,
   SignalTopic,
 } from './signal.contract.js';
