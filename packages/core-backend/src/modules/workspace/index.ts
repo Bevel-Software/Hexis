@@ -73,6 +73,7 @@ export type { DraftSaveRows, StoreReadFiles, WorkspaceReadPlace, WorkspaceServic
 // The repository's objects a branch with no checkout is read through, built by the composition root (and suites standing in for it).
 export { GitStoreObjects, type StoreObjects } from './startup/store-tree.js';
 export { GitDraftStore, type DraftStore } from './draft-store.js';
-export { StoreLockingFilesystem, type DraftSaveSink, type DraftSaveRecord, type DraftReadNow } from './store-locking-filesystem.js';
+export { StoreLockingFilesystem } from './store-locking-filesystem.js';
+export { DraftWriter, type DraftSaveSink, type DraftSaveRecord, type DraftReadNow, type DraftWriteDeps, type DraftAuthor } from './draft-writer.js';
 export { sessionIdInputOf } from './workspace.tools.js';
 export type { ReadForTool } from './workspace.tools.js';
