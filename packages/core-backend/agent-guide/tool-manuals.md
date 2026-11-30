@@ -209,7 +209,7 @@ invent an endpoint or write a placeholder URL:
    MCP server's `plugin.json` entry, `remote: false` on a `.tool`.
 
 Write it where the person may; propose it on a draft only where they may not
-(see `tools`).
+(see `access-control`).
 
 **Walking an admin through `oauth-manual`:**
 
