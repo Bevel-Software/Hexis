@@ -8,7 +8,8 @@ import AdmZip from 'adm-zip';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import express from 'express';
 import { createGitInternalsRouteGuard } from '../git-internals.middleware.js';
-import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
+import { NodeGitRunner } from '../../version-control/index.js';
+import { GitStoreObjects } from '../index.js';
 import { GitRunError } from '../../../shared/git.contract.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import type { WorkspaceService } from '../workspace.service.js';
@@ -90,9 +91,13 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
+/** The repository the service makes beside the workspaces root, and the objects store reads take from it. */
+const repositoryDir = () => path.join(root, 'workspaces.repository', 'knowledge-base.git');
+const storeObjects = (runner = new NodeGitRunner()) => new GitStoreObjects(runner, repositoryDir());
+
 function service(storeReads = true): WorkspaceService {
   const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
-  if (storeReads) svc.readCheckoutlessFromStore(realDisk());
+  if (storeReads) svc.readCheckoutlessFromStore(realDisk(), storeObjects());
   return svc;
 }
 
@@ -238,7 +243,7 @@ describe('the workspace service reads a draft with no checkout from the reposito
       }) as NodeGitRunner['run'],
     });
     const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), failing);
-    svc.readCheckoutlessFromStore(realDisk());
+    svc.readCheckoutlessFromStore(realDisk(), storeObjects(failing));
     await expect(svc.readFile(WS, 'KnowledgeBase/Guide.md')).rejects.toThrow(/locked/);
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
@@ -253,6 +258,14 @@ describe('the workspace service reads a draft with no checkout from the reposito
     await link('to-git', '.git');
     await link('KnowledgeBase/up', '../.git/config');
     await link('docs', 'KnowledgeBase');
+    // A link to a link to the git folder, and one whose target climbs through another link.
+    await link('hop', 'to-git');
+    await link('deep', 'hop');
+    await link('KnowledgeBase/via', '../hop/hooks');
+    // Links that lead out of the repository or round in a loop: no path into the git folder.
+    await link('loop-a', 'loop-b');
+    await link('loop-b', 'loop-a');
+    await link('out', '../../elsewhere/.gitkeep');
     await git(seed, ['commit', '-qm', 'links']);
     await git(seed, ['push', '-q', 'origin', DRAFT]);
     const svc = service();
@@ -262,6 +275,13 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(await verdict(['to-git/config'])).toBe('GitInternalsError');
     expect(await verdict(['KnowledgeBase/up'])).toBe('GitInternalsError');
     expect(await verdict(['docs/Guide.md', 'KnowledgeBase/Guide.md', 'KnowledgeBase/Nope.md'])).toBe('allowed');
+    expect(await verdict(['deep/config'])).toBe('GitInternalsError');
+    expect(await verdict(['KnowledgeBase/via'])).toBe('GitInternalsError');
+    expect(await verdict(['docs/via/pre-commit'])).toBe('GitInternalsError');
+    // A `..` in the path is read lexically, before any link, as the disk check reads it.
+    expect(await verdict(['docs/../to-git/config'])).toBe('GitInternalsError');
+    expect(await verdict(['to-git/../KnowledgeBase/Guide.md'])).toBe('allowed');
+    expect(await verdict(['loop-a', 'loop-b/x', 'out'])).toBe('allowed');
 
     // Through the guard, as every `/workspace/:id` route sits behind it.
     const app = express();
@@ -282,6 +302,57 @@ describe('the workspace service reads a draft with no checkout from the reposito
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
     }
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  it('lets whatever is at the path of the checkout decide: a full clone of an earlier release is read, not the repository', async () => {
+    // A clone where the draft's checkout goes, with a change it has not committed.
+    await fs.mkdir(path.dirname(checkoutDir()), { recursive: true });
+    await git(root, ['clone', '-q', '-b', DRAFT, upstream, checkoutDir()]);
+    await fs.writeFile(path.join(checkoutDir(), 'KnowledgeBase/Guide.md'), '# Guide, only in the clone\n');
+    expect(await service().readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide, only in the clone\n');
+  }, 120_000);
+
+  it('lets a broken checkout decide too: it is made again, never read past', async () => {
+    // A worktree whose link to the repository leads nowhere.
+    await fs.mkdir(checkoutDir(), { recursive: true });
+    await fs.writeFile(path.join(checkoutDir(), '.git'), 'gitdir: /nowhere/at/all\n');
+    const svc = service();
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+    // Made again as a working copy of the repository.
+    expect((await git(checkoutDir(), ['rev-parse', '--abbrev-ref', 'HEAD'])).trim()).toBe(DRAFT);
+  }, 120_000);
+
+  it('takes a checkout that a write made while the refs were being read', async () => {
+    const real = new NodeGitRunner();
+    // The service the racing write goes through, made once the runner exists.
+    const at: { svc?: WorkspaceService } = {};
+    let made = false;
+    const racing = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
+      run: (async (cwd: string, args: string[], opts?: unknown) => {
+        const out = await (real.run as (...a: unknown[]) => Promise<unknown>)(cwd, args, opts);
+        // Between the ref check and the read of the tip, a write makes the checkout and saves into it.
+        if (args[0] === 'show-ref' && !made) {
+          made = true;
+          await at.svc!.getOrCreateForBranch(DRAFT);
+          await fs.writeFile(path.join(checkoutDir(), 'KnowledgeBase/Guide.md'), '# Guide, just written\n');
+        }
+        return out;
+      }) as NodeGitRunner['run'],
+    });
+    const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), racing);
+    at.svc = svc;
+    svc.readCheckoutlessFromStore(realDisk(), storeObjects());
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide, just written\n');
+    expect(made).toBe(true);
+  }, 120_000);
+
+  it('says a failed fetch, as making the checkout would, rather than reading refs from before it', async () => {
+    const svc = service();
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+    // The remote goes away; a later service (a fresh fetch window) cannot fetch.
+    await fs.rename(upstream, `${upstream}.gone`);
+    await expect(service().readFile(WS, 'KnowledgeBase/Guide.md')).rejects.toThrow(/fetch/);
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 

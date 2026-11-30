@@ -4,13 +4,14 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { NodeGitRunner } from '../../../version-control/git/node-git-runner.js';
+import { NodeGitRunner } from '../../../version-control/index.js';
 import { gitCredentials, type GitRunOptions, type IGitRunner } from '../../../../shared/git.contract.js';
 import { realDisk } from '../../../../__tests__/real-disk.js';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
 import { newKbStartupRunner } from '../../../../__tests__/workspace-service.js';
 import type { OnServerStart, ServerStartContext, StepResult } from '../on-server-start.js';
 import { StartupFs } from '../startup-fs.js';
+import { GitStoreObjects } from '../store-tree.js';
 import { GroupsToPluginsStep } from '../steps/groups-to-plugins.step.js';
 import { PluginManifestsStep } from '../steps/plugin-manifests.step.js';
 import { PluginDisplayNamesStep } from '../steps/plugin-display-names.step.js';
@@ -131,7 +132,7 @@ function makeRunner(
     unfinishedCloneQuietMs: 0,
     steps,
     buildSeedTree: async () => [],
-    ...(extra.startupFs ? { startupFs: extra.startupFs } : {}),
+    ...(extra.startupFs ? { startupFs: extra.startupFs, storeObjects: (dir: string) => new GitStoreObjects(extra.gitRunner ?? new NodeGitRunner(undefined, credentials), dir) } : {}),
     ...(extra.draftCheckouts ? { draftCheckouts: extra.draftCheckouts } : {}),
   });
 }

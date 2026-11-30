@@ -28,6 +28,7 @@ import { createFileReaderRegistry } from '../modules/workspace/file-readers/file
 import { RoutineWritePolicyService } from '../modules/workspace/routine-write-policy.js';
 import { KbStartupRunner } from '../modules/workspace/startup/kb-startup-runner.js';
 import { StartupFs } from '../modules/workspace/startup/startup-fs.js';
+import { GitStoreObjects } from '../modules/workspace/startup/store-tree.js';
 import { GroupsToPluginsStep } from '../modules/workspace/startup/steps/groups-to-plugins.step.js';
 import { PluginDisplayNamesStep } from '../modules/workspace/startup/steps/plugin-display-names.step.js';
 import { PluginManifestsStep } from '../modules/workspace/startup/steps/plugin-manifests.step.js';
@@ -768,7 +769,8 @@ export async function createCoreServices(
   // A draft with no checkout (one the boot never made, one removed with
   // KB_REMOVE_DRAFT_CHECKOUTS) is read from the repository: reading it no
   // longer checks it out. Writing to it still does.
-  workspaceService.readCheckoutlessFromStore(disk);
+  // What it reads through: the one repository's objects, bounded in what they remember.
+  workspaceService.readCheckoutlessFromStore(disk, new GitStoreObjects(gitRunner, kbRepository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 }));
   // The KB startup phase: every seeding, scaffolding and migration concern,
   // run through one runner at the deployment's quiet moments (boot + setup
   // completion) instead of lazily on branch loads. Root folders this
@@ -814,6 +816,8 @@ export async function createCoreServices(
     // instance the workspace service holds (see `kbRepository` above).
     repository: kbRepository,
     startupFs,
+    // What the drafts a run serves from the repository read it through: one per run.
+    storeObjects: (repositoryDir) => new GitStoreObjects(gitRunner, repositoryDir),
     // For the one-time removal of draft checkouts (`KB_REMOVE_DRAFT_CHECKOUTS`):
     // a checkout with anything queued or locked in it stays, and one that went
     // leaves the workspace service's cache. Reaches FORWARD to the services,

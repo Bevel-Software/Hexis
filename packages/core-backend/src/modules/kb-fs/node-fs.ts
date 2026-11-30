@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { readJsonObjectWith } from './json-object.js';
 import {
   isAbsence,
   isSkippedEntry,
@@ -69,20 +70,7 @@ export class NodeFs implements ITreeWalker, IFsProbe {
   }
 
   async readJsonObject(p: string): Promise<Record<string, unknown> | null> {
-    let text: string;
-    try {
-      text = await this.readTextFile(p);
-    } catch (err) {
-      if (isAbsence(err)) return null;
-      throw err;
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      return null;
-    }
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+    return readJsonObjectWith((file) => this.readTextFile(file), p);
   }
 
   async freeBytes(p: string): Promise<number | null> {
