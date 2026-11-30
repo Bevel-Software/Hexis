@@ -69,6 +69,25 @@ interface GitDirs {
   packed?: Promise<Map<string, string> | null>;
 }
 
+/**
+ * Whether `dir` is itself a git directory: a repository with no working tree
+ * (the one every branch workspace is a worktree of), which has no `.git`
+ * inside it because it IS one. Told by the three entries git itself requires
+ * of a git directory (`HEAD`, `objects/`, `refs/`).
+ */
+async function isBareGitDir(dir: string): Promise<boolean> {
+  try {
+    const [head, objects, refs] = await Promise.all([
+      fs.stat(path.join(dir, 'HEAD')),
+      fs.stat(path.join(dir, 'objects')),
+      fs.stat(path.join(dir, 'refs')),
+    ]);
+    return head.isFile() && objects.isDirectory() && refs.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 async function gitDirsOf(repoDir: string): Promise<GitDirs | null> {
   let gitDir: string | null;
   try {
@@ -76,6 +95,9 @@ async function gitDirsOf(repoDir: string): Promise<GitDirs | null> {
   } catch {
     return null;
   }
+  // No `.git` inside: a checkout it is not, and a repository with no working
+  // tree is its own git directory.
+  if (gitDir === null && (await isBareGitDir(repoDir))) gitDir = repoDir;
   if (gitDir === null) return null;
   let commonDir = gitDir;
   try {

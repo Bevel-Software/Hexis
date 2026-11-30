@@ -217,6 +217,25 @@ describe('readRefSha', () => {
     expect(await readRefSha(clone, 'HEAD')).toBe('unreadable');
   });
 
+  /**
+   * The repository every branch workspace is a worktree of has no working
+   * tree: it IS a git directory, with no `.git` inside. A draft that has no
+   * checkout is read there, and its tip is asked for on every read.
+   */
+  it('answers for a repository with no working tree, as git resolves it there', async () => {
+    await expectSha(origin, 'refs/heads/main');
+    await expectSha(origin, 'refs/heads/feature');
+    await expectSha(origin, 'HEAD');
+    expect(await readRefSha(origin, 'refs/heads/nope')).toBe('missing');
+    await git(origin, 'pack-refs', '--all');
+    await expectSha(origin, 'refs/heads/feature');
+    // A folder that merely holds a HEAD file is no repository.
+    const lookalike = path.join(root, 'lookalike');
+    await fs.mkdir(lookalike);
+    await fs.writeFile(path.join(lookalike, 'HEAD'), 'ref: refs/heads/main\n');
+    expect(await readRefSha(lookalike, 'refs/heads/main')).toBe('unreadable');
+  });
+
   it('says unreadable where it cannot decide: not a repository, a corrupt file, a name it will not turn into a path', async () => {
     expect(await readRefSha(path.join(root, 'nowhere'), 'refs/heads/main')).toBe('unreadable');
     await fs.writeFile(path.join(clone, '.git/refs/heads/main'), 'not a sha\n');
