@@ -925,9 +925,19 @@ export function registerVersionControlTools(
   // version-control service's gated methods and takes the per-file read the file
   // itself takes.
 
-  /** The branch's workspace, made when it is not on disk yet, and its id. */
+  /** The branch's workspace, made when it is not on disk yet, and its id: for a tool that writes. */
   const workspaceOf = async (ctx: ToolContext, branch: string): Promise<string> => {
     await ctx.workspaceService.getOrCreateForBranch(branch);
+    return workspaceIdForBranch(branch);
+  };
+
+  /**
+   * The branch's workspace opened to be read, and its id: a branch with no
+   * checkout is read from the repository with none made
+   * (`WorkspaceService.openForReading`); any other answers as `workspaceOf`.
+   */
+  const workspaceToRead = async (ctx: ToolContext, branch: string): Promise<string> => {
+    await ctx.workspaceService.openForReading(branch);
     return workspaceIdForBranch(branch);
   };
 
@@ -991,7 +1001,7 @@ export function registerVersionControlTools(
       const branch = args.branch as string;
       const path = args.path;
       if (typeof path !== 'string' || path.length === 0) throw new ToolError('`path` is required.', 400);
-      const workspaceId = await workspaceOf(ctx, branch);
+      const workspaceId = await workspaceToRead(ctx, branch);
       const rel = await requireRead(ctx, branch, workspaceId, path);
       const limit = typeof args.limit === 'number' ? args.limit : undefined;
       const changes = await ctx.versionControlService.listChangesForFile(workspaceId, path, limit);
@@ -1036,7 +1046,7 @@ export function registerVersionControlTools(
       const at = args.at;
       if (typeof path !== 'string' || path.length === 0) throw new ToolError('`path` is required.', 400);
       if (typeof at !== 'string' || at.length === 0) throw new ToolError('`at` is required: a commit sha or a branch name.', 400);
-      const workspaceId = await workspaceOf(ctx, branch);
+      const workspaceId = await workspaceToRead(ctx, branch);
       // The hook and the workspace gate first, whichever point in history is
       // read: the file is this workspace's file.
       const rel = await requireRead(ctx, branch, workspaceId, path);
@@ -1084,7 +1094,7 @@ export function registerVersionControlTools(
       const branch = args.branch as string;
       const path = args.path;
       if (typeof path !== 'string' || path.length === 0) throw new ToolError('`path` is required.', 400);
-      const workspaceId = await workspaceOf(ctx, branch);
+      const workspaceId = await workspaceToRead(ctx, branch);
       // As the compare route: the workspace's own gate on the path (the
       // checked-out side can be served from the working tree), then each
       // compared side at the commit it was served from.
@@ -1142,7 +1152,7 @@ export function registerVersionControlTools(
     write: false,
     handler: async (args, ctx: ToolContext) => {
       const branch = args.branch as string;
-      const workspaceId = await workspaceOf(ctx, branch);
+      const workspaceId = await workspaceToRead(ctx, branch);
       // Each read below takes the workspace's reservation on its own: this
       // is a REPORT of independent facts, not a range measured across steps,
       // and a save or sync landing between two of them is tolerated — the

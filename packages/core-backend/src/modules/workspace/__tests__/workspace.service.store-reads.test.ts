@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import AdmZip from 'adm-zip';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import express from 'express';
 import { createGitInternalsRouteGuard } from '../git-internals.middleware.js';
@@ -194,6 +195,35 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(await exists(path.join(root, 'workspaces', 'ann'))).toBe(false);
   }, 120_000);
 
+  it('zips a folder and lists what a download would take as the checkout does, and makes no checkout', async () => {
+    const svc = service();
+    const everything = async (paths: string[]) => new Set(paths);
+    const notBeta = async (paths: string[]) => new Set(paths.filter((p) => !p.endsWith('beta.md')));
+    const unzip = (buf: Buffer) =>
+      new AdmZip(buf).getEntries().map((e) => [e.entryName, e.getData().toString('hex')]).sort();
+    const settle = <T>(p: Promise<T>) => p.then((v) => ({ ok: v }), (e: Error & { code?: string }) => ({ err: e.code ?? e.name }));
+    const downloads = async () => ({
+      zipAll: unzip(await svc.createFolderZip(WS, 'KnowledgeBase', everything)),
+      zipSome: unzip(await svc.createFolderZip(WS, 'KnowledgeBase/Team', notBeta)),
+      zipFile: await settle(svc.createFolderZip(WS, 'KnowledgeBase/Guide.md', everything)),
+      zipNothing: await settle(svc.createFolderZip(WS, 'KnowledgeBase/Nope', everything)),
+      zipGit: await settle(svc.createFolderZip(WS, '.git', everything)),
+      folder: await svc.downloadCandidatesAt(WS, 'KnowledgeBase'),
+      file: await svc.downloadCandidatesAt(WS, 'KnowledgeBase/blob.bin'),
+      ignored: await svc.downloadCandidatesAt(WS, 'KnowledgeBase/drafts'),
+      missing: await svc.downloadCandidatesAt(WS, 'KnowledgeBase/Nope.md'),
+    });
+    const fromStore = await downloads();
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(fromStore.zipAll.map(([n]) => n)).toContain('KnowledgeBase/Team/Alpha.md');
+    expect(fromStore.zipSome.map(([n]) => n)).toEqual(['Team/Alpha.md']);
+    expect(fromStore.file).toEqual({ kind: 'file', files: [{ path: 'KnowledgeBase/blob.bin', bytes: BINARY.length }] });
+    expect(fromStore.missing).toEqual({ kind: 'missing' });
+
+    await svc.getOrCreateForBranch(DRAFT);
+    expect(fromStore).toEqual(await downloads());
+  }, 120_000);
+
   it('stages a file beside the draft under either spelling of its id, where its reads look', async () => {
     const svc = service();
     // A route stages under the id as Express decodes it.
@@ -364,6 +394,10 @@ describe('the workspace service reads a draft with no checkout from the reposito
     await expect(svc.readFile(WS, 'kb-link/Guide.md')).rejects.toMatchObject({ name: 'PathTraversalError' });
     await expect(svc.readFile(WS, 'kb-link')).rejects.toMatchObject({ name: 'PathTraversalError' });
     await expect(svc.listFilesUnder(WS, 'kb-link')).rejects.toMatchObject({ name: 'PathTraversalError' });
+    // The agent tools' listing names the link and its target, as a listing on disk does.
+    const agentFs = await svc.readOnlyFilesystemFromStore(WS);
+    const listed = await agentFs!.readdir('knowledge-base');
+    expect(listed.find((e) => e.name === 'kb-link')).toMatchObject({ isSymlink: true, symlinkTarget: 'KnowledgeBase' });
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 
