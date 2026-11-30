@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import AdmZip from 'adm-zip';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import {
   createCoreServices,
@@ -210,6 +211,54 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect(await p.published(draft, 'KnowledgeBase/Team/Notes/a.md')).toBeNull();
       // The folder that held the deleted one was not asked to go.
       expect(await p.published(draft, 'KnowledgeBase/Team/.gitkeep')).toBe('');
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'branches a new draft from one with no checkout, edits its rules and unzips into it, all with no checkout made',
+    async () => {
+      const p = await startPlatform();
+      const draft = 'admin/more-writers';
+      await p.tool('create_branch', { branch: 'main', name: draft });
+      const ws = encodeURIComponent(draft);
+      const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      await p.ok('PUT', file('KnowledgeBase/Team/Page.md'), { content: '# Page\n' });
+
+      // An access edit on the draft: the folder's rules file is the person's save.
+      await p.ok('POST', `/workspace/${ws}/access/grant`, {
+        path: 'KnowledgeBase/Team',
+        kind: 'folder',
+        verb: 'read',
+        principal: { kind: 'user', email: 'reader@example.com', displayName: 'Reader' },
+      });
+      const rules = await p.call('GET', file('KnowledgeBase/Team/access.md'));
+      expect(rules.status).toBe(200);
+      expect(rules.body.content).toContain('reader@example.com');
+
+      // An archive uploaded and extracted: its files and its empty folder land as saves.
+      const zip = new AdmZip();
+      zip.addFile('inner/a.md', Buffer.from('# A\n'));
+      zip.addFile('inner/deeper/b.md', Buffer.from('# B\n'));
+      zip.addFile('empty/', Buffer.alloc(0));
+      const zipPath = `${KB}/KnowledgeBase/Team/bundle.zip`;
+      await p.ok('POST', `/workspace/${ws}/upload?path=${encodeURIComponent(zipPath)}`, undefined, zip.toBuffer());
+      const unzipped = await p.ok('POST', `/workspace/${ws}/unzip`, { path: zipPath });
+      expect(unzipped.extracted).toEqual(expect.arrayContaining([`${KB}/KnowledgeBase/Team/inner/a.md`, `${KB}/KnowledgeBase/Team/inner/deeper/b.md`]));
+      expect((await p.call('GET', file('KnowledgeBase/Team/inner/deeper/b.md'))).body.content).toBe('# B\n');
+
+      // A new draft branched from this one, from the app: it starts from the
+      // saves too (bundled first), and neither draft gets a checkout.
+      const child = (await p.ok('POST', `/workspace/${ws}/workflow/branches`, { name: 'admin/child' })) as { name: string };
+      expect(await p.published(child.name, 'KnowledgeBase/Team/Page.md')).toBe('# Page\n');
+      expect(await p.published(child.name, 'KnowledgeBase/Team/inner/a.md')).toBe('# A\n');
+      expect(await p.published(child.name, 'KnowledgeBase/Team/empty/.gitkeep')).toBe('');
+      expect(await p.published(draft, 'KnowledgeBase/Team/access.md')).toContain('reader@example.com');
+      const authors = (await run('git', ['log', '--format=%ae', `main..${draft}`], { cwd: p.repository })).stdout.trim().split('\n');
+      expect(new Set(authors)).toEqual(new Set(['admin@example.com']));
+      expect(await p.checkedOut(draft)).toBe(false);
+      expect(await p.checkedOut(child.name)).toBe(false);
+      expect(await p.core.pendingCommitsService.hasAnyForWorkspace(draft)).toBe(false);
     },
     PG_TEST_TIMEOUT,
   );

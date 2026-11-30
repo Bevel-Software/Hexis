@@ -861,6 +861,19 @@ export class GitService implements IGitService {
     if (fromBase) assertValidBranchName(fromBase);
 
     return this.mutex.run(workspaceId, async () => {
+      // A workspace with no checkout is branched from in the repository, at
+      // its published tip (or `fromBase`'s), with no checkout made of it.
+      const { cwd: repoCwd, own } = await this.refsPlace(workspaceId);
+      if (own) {
+        const tip = fromBase
+          ? (await this.git(repoCwd, ['rev-parse', '--verify', `refs/remotes/origin/${fromBase}^{commit}`]).catch(() =>
+              this.git(repoCwd, ['rev-parse', '--verify', `${fromBase}^{commit}`]),
+            )).stdout.trim()
+          : own.commit;
+        await this.git(repoCwd, ['push', 'origin', `${tip}:refs/heads/${name}`]);
+        await this.git(repoCwd, ['update-ref', `refs/remotes/origin/${name}`, tip]);
+        return { name, isProtected: false, hasRemote: true };
+      }
       const cwd = await this.repoDir(workspaceId);
       // With no fromBase, git branches from HEAD — i.e. whichever branch the
       // user has currently checked out.

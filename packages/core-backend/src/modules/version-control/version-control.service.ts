@@ -423,9 +423,12 @@ export class VersionControlService implements IVersionControlService {
     // operation that can bring a "gone" branch back, and the retirement's
     // "still gone on origin?" check is only a guarantee if nothing can
     // recreate the branch between that check and the delete.
-    return this.branchLifecycle.run(`branch:${name}`, () =>
-      this.git.createBranch(workspaceId, name, fromBase),
-    );
+    return this.branchLifecycle.run(`branch:${name}`, async () => {
+      // A draft branched from starts from its saves too: held in the
+      // database, they become its commits first.
+      await this.bundleDraft(fromBase ?? branchForWorkspaceId(workspaceId));
+      return this.git.createBranch(workspaceId, name, fromBase);
+    });
   }
 
   /**

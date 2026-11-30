@@ -43,6 +43,8 @@ import { ToolReadOnlyHints } from '../modules/tool-registry/read-only-hints.js';
 import type { IToolReadOnlyHints } from '../modules/tool-registry/read-only-hints.contract.js';
 import { KbSyncService } from '../modules/kb-sync/kb-sync.service.js';
 import { NodeFs } from '../modules/kb-fs/node-fs.js';
+import type { LockingFilesystemContext } from '../modules/kb-fs/index.js';
+import type { LocalFilesystem } from '@mastra/core/workspace';
 import { assertKbDirNameFree } from '../modules/kb-fs/repo-path.js';
 import type { IFsProbe, ITreeWalker } from '../shared/fs.contract.js';
 import type { IGitRunner } from '../shared/git.contract.js';
@@ -220,6 +222,15 @@ import { createCatalogRevisionReader, type CatalogRevisionReader } from './catal
 export interface CoreServices {
   config: TenantConfig;
   db: Database;
+  /**
+   * The lock-aware filesystem of a draft with no checkout, whose changes are
+   * saves held in the database (`StoreLockingFilesystem`), or null when the
+   * draft's checkout decides. The agent tools write through it, and so does
+   * the app's archive landing.
+   */
+  draftWrites: {
+    writerFor(workspaceId: string, lock: LockingFilesystemContext): Promise<LocalFilesystem | null>;
+  };
   /**
    * Reading the disk without locks — the one tree walk and the one path
    * probe (see `shared/fs.contract.ts`). Every core module that reads a
@@ -1714,6 +1725,24 @@ export async function createCoreServices(
     resolveUserEmail: async (userId) => (await authService.getUserById(userId))?.email,
     agentScope: agentScopeService,
   });
+  // A draft with no checkout: a writer's changes to it are saves held in the
+  // database (`draftSaves`), their content in the shared repository, until
+  // the bundler commits them. No checkout is made for them. The agent tools'
+  // filesystem, and the app's archive landing.
+  const draftWrites: NonNullable<CoreServices['draftWrites']> = {
+    writerFor: async (workspaceId, lock) => {
+      const place = await workspaceService.storeWritePlaceOf(workspaceId);
+      return place
+        ? new StoreLockingFilesystem(place.workspaceDir, lock, {
+            repoDir: place.repoDir,
+            store: draftStore,
+            saves: draftSaves,
+            read: place.read,
+            pluginsDir: kb.layout.pluginsDir,
+          })
+        : null;
+    },
+  };
   const resolveToolContext = createToolContextResolver({
     authService,
     workspaceService,
@@ -1723,23 +1752,7 @@ export async function createCoreServices(
     creatorAccess,
     loadActiveGroups,
     agentScope: agentScopeService,
-    // A draft with no checkout: an agent's writes to it are saves held in the
-    // database (`draftSaves`), its content in the shared repository, until
-    // the bundler commits them. No checkout is made for them.
-    draftWrites: {
-      writerFor: async (workspaceId, lock) => {
-        const place = await workspaceService.storeWritePlaceOf(workspaceId);
-        return place
-          ? new StoreLockingFilesystem(place.workspaceDir, lock, {
-              repoDir: place.repoDir,
-              store: draftStore,
-              saves: draftSaves,
-              read: place.read,
-              pluginsDir: kb.layout.pluginsDir,
-            })
-          : null;
-      },
-    },
+    draftWrites,
   });
   const writeAccess = ports.writeAccess ?? alwaysWritable;
   // The branch every tool call runs on is resolved by the handler, before the
@@ -1956,6 +1969,7 @@ export async function createCoreServices(
     config,
     db,
     gitRunner,
+    draftWrites,
     commitWorker,
     whileCommitsHeld: (work) => leased.whileHeld(work),
     startupRetry: null,

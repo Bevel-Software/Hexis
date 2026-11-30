@@ -2426,8 +2426,9 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   async deleteFile(workspaceId: string, wsPath: string, author?: DraftAuthor): Promise<void> {
-    const inStore = author ? await this.storeWriteAt(workspaceId, wsPath) : null;
-    if (inStore) return this.deleteFromStore(inStore, author!);
+    const who = this.authorOf(author);
+    const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
+    if (inStore) return this.deleteFromStore(inStore, who!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
     assertNoGitInternalsSegment(relativePath);
     // Under the path's turn like every other single-file mutation: a delete
@@ -2560,10 +2561,11 @@ export class WorkspaceService implements IWorkspaceService {
    * serializes it against the app's own editors.
    */
   async moveEntry(workspaceId: string, oldWsPath: string, newWsPath: string, author?: DraftAuthor): Promise<void> {
-    const inStore = author ? await this.storeWriteAt(workspaceId, oldWsPath) : null;
+    const who = this.authorOf(author);
+    const inStore = who ? await this.storeWriteAt(workspaceId, oldWsPath) : null;
     if (inStore) {
       const to = await this.resolveInsideRepo(workspaceId, newWsPath, undefined, inStore.workspaceDir);
-      return this.moveInStore(inStore, to, author!);
+      return this.moveInStore(inStore, to, who!);
     }
     const { workspaceDir, relativePath: oldRelativePath, absolutePath: oldAbsolute } =
       await this.resolveInsideRepo(workspaceId, oldWsPath);
@@ -2802,8 +2804,9 @@ export class WorkspaceService implements IWorkspaceService {
     content: string,
     options?: { failIfExists?: boolean; expectedContent?: string; author?: DraftAuthor },
   ): Promise<void> {
-    const inStore = options?.author ? await this.storeWriteAt(workspaceId, wsPath) : null;
-    if (inStore) return this.writeToStore(inStore, Buffer.from(content, 'utf-8'), options!.author!, options);
+    const who = this.authorOf(options?.author);
+    const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
+    if (inStore) return this.writeToStore(inStore, Buffer.from(content, 'utf-8'), who!, options);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
     // A write creates the folders on the way to it, so the reserved root name
     // is refused here too — otherwise `knowledge-base/knowledge-base/x.md`
@@ -2849,8 +2852,9 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   async createDirectory(workspaceId: string, wsPath: string, author?: DraftAuthor): Promise<void> {
-    const inStore = author ? await this.storeWriteAt(workspaceId, wsPath) : null;
-    if (inStore) return this.createDirectoryInStore(inStore, author!);
+    const who = this.authorOf(author);
+    const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
+    if (inStore) return this.createDirectoryInStore(inStore, who!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
     assertRepoRootNameFree(relativePath, this.kbDirName);
     assertNoGitInternalsSegment(relativePath);
@@ -2873,8 +2877,9 @@ export class WorkspaceService implements IWorkspaceService {
    * outside the workspace.
    */
   async writeFolderPlaceholder(workspaceId: string, wsDir: string, author?: DraftAuthor): Promise<boolean> {
-    const inStore = author ? await this.storeWriteAt(workspaceId, wsDir) : null;
-    if (inStore) return this.placeholderIfEmptyInStore(inStore, author!);
+    const who = this.authorOf(author);
+    const inStore = who ? await this.storeWriteAt(workspaceId, wsDir) : null;
+    if (inStore) return this.placeholderIfEmptyInStore(inStore, who!);
     const { workspaceDir, relativePath: relativeDir, absolutePath: absoluteDir } =
       await this.resolveInsideRepo(workspaceId, wsDir);
     assertValidPath(relativeDir);
@@ -2893,8 +2898,9 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   async writeFileBinary(workspaceId: string, wsPath: string, data: Uint8Array, author?: DraftAuthor): Promise<void> {
-    const inStore = author ? await this.storeWriteAt(workspaceId, wsPath) : null;
-    if (inStore) return this.writeToStore(inStore, Buffer.from(data), author!);
+    const who = this.authorOf(author);
+    const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
+    if (inStore) return this.writeToStore(inStore, Buffer.from(data), who!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
     assertRepoRootNameFree(relativePath, this.kbDirName);
     assertNoGitInternalsSegment(relativePath);
@@ -2923,6 +2929,23 @@ export class WorkspaceService implements IWorkspaceService {
   // disk write's, over the draft's files: the git-folder rule, no write
   // through a link, the reserved root name, the path rule. The diff service's
   // baseline is a checkout's, and is not kept for a draft without one.
+
+  /** The person the writes of the current call are made as (`writingAs`). */
+  private readonly writer = new AsyncLocalStorage<DraftAuthor>();
+
+  /**
+   * Run `op` with every write in it made as `author`, unless a write names
+   * its own: on a draft with no checkout each is their save. For a caller
+   * whose writes are made deep inside another service (an access edit, under
+   * the lock `author` holds), so the person need not be passed down by hand.
+   */
+  writingAs<T>(author: DraftAuthor, op: () => Promise<T>): Promise<T> {
+    return this.writer.run({ email: author.email, name: author.name }, op);
+  }
+
+  private authorOf(given: DraftAuthor | undefined): DraftAuthor | undefined {
+    return given ?? this.writer.getStore();
+  }
 
   /** Set by the composition root: the content store, the saves, and the plugins root. */
   writeDraftsToStoreWith(deps: DraftWriteDeps): void {
@@ -3158,6 +3181,11 @@ export class WorkspaceService implements IWorkspaceService {
     /** Where the files land: one call, for every file that passed. */
     landing: ArchiveLanding,
   ): Promise<UnzipResult> {
+    // A draft with no checkout is read, and its archive's files land, where its
+    // files are (its commit with its saves), with no checkout made. Its landing
+    // is then the person's store filesystem (`StoreLockingFilesystem`).
+    const store = await this.storeWritePlaceOf(workspaceId);
+    const files = store ? await store.read.files() : null;
     // Every check about the archive and the destination that reads the disk
     // (the git folder a path resolves into, a link on the way) comes after
     // the judge's question about that path: what is on disk at a path the
@@ -3174,8 +3202,8 @@ export class WorkspaceService implements IWorkspaceService {
         // Extracting an archive reads it: one the caller may not read is
         // refused before its bytes, or the disk at its path, are looked at.
         await judge.archive(relativePath);
-      });
-    await assertNotGitInternals(workspaceDir, zipRelativePath, zipAbsolute);
+      }, store?.workspaceDir);
+    await assertNotGitInternals(workspaceDir, zipRelativePath, zipAbsolute, files ?? undefined);
     // Inferred from the NORMALISED archive path, so an archive named without
     // the prefix extracts beside itself inside the repository rather than at
     // the workspace root.
@@ -3187,12 +3215,18 @@ export class WorkspaceService implements IWorkspaceService {
         assertNoGitInternalsSegment(relativePath);
         await judge.destination(relativePath);
       },
+      store?.workspaceDir,
     );
-    await assertNotGitInternals(workspaceDir, destRel, destAbsolute);
+    await assertNotGitInternals(workspaceDir, destRel, destAbsolute, files ?? undefined);
     // Neither the archive nor the destination may sit behind a link; each
     // entry's own target is checked under its lock, below.
-    await this.assertNotThroughLink(zipAbsolute, workspaceDir);
-    if (destAbsolute !== this.repoRoot(workspaceDir)) await this.assertNotThroughLink(destAbsolute, workspaceDir);
+    if (files) {
+      if (await files.linkAlong(zipAbsolute)) throw new PathTraversalError();
+      if (destAbsolute !== this.repoRoot(workspaceDir) && (await files.linkAlong(destAbsolute))) throw new PathTraversalError();
+    } else {
+      await this.assertNotThroughLink(zipAbsolute, workspaceDir);
+      if (destAbsolute !== this.repoRoot(workspaceDir)) await this.assertNotThroughLink(destAbsolute, workspaceDir);
+    }
 
     // The archive is READ ONCE, here, and the reader is handed those bytes —
     // it is never given the path to open for itself. Two reasons, and the
@@ -3211,7 +3245,8 @@ export class WorkspaceService implements IWorkspaceService {
     // whole file in anyway.
     let zipBytes: Buffer;
     try {
-      zipBytes = await fs.readFile(zipAbsolute);
+      if (files && !(await files.lstatOrNull(zipAbsolute))?.isFile()) throw new PathNotFoundError(zipRelativePath);
+      zipBytes = files ? await files.readBytes(zipAbsolute) : await fs.readFile(zipAbsolute);
     } catch (err) {
       if (isAbsence(err)) throw new PathNotFoundError(zipRelativePath);
       throw err;
@@ -3234,7 +3269,7 @@ export class WorkspaceService implements IWorkspaceService {
     const entryNameAt = new Map<string, string>();
     /** Files the landing dropped because the lock's gates refused their lock. */
     const refusedAtLock = new Set<string>();
-    const directories: { name: string; absolute: string }[] = [];
+    const directories: { name: string; target: string; absolute: string }[] = [];
     const destination = path.relative(workspaceDir, destAbsolute).replace(/\\/g, '/');
 
     /**
@@ -3279,13 +3314,13 @@ export class WorkspaceService implements IWorkspaceService {
       // its lock, in the landing's check below.
       if (step.kind === 'dir') {
         if (!(await allowEntry('dir'))) continue;
-        const obstacle = await landingObstacle(workspaceDir, this.kbDirName, step.target);
+        const obstacle = await landingObstacle(workspaceDir, this.kbDirName, step.target, files ?? undefined);
         if (obstacle !== null) {
           skip(step.name, step.target, obstacleRefusal(obstacle));
           continue;
         }
         // The plan's target is the destination plus the entry's own path.
-        directories.push({ name: step.name, absolute: path.resolve(destAbsolute, step.target.slice(destination.length + 1)) });
+        directories.push({ name: step.name, target: step.target, absolute: path.resolve(destAbsolute, step.target.slice(destination.length + 1)) });
         continue;
       }
 
@@ -3313,7 +3348,7 @@ export class WorkspaceService implements IWorkspaceService {
     ): Promise<{ path: string; content: Buffer }[]> => {
       const kept: { path: string; content: Buffer }[] = [];
       for (const write of pending) {
-        const obstacle = await landingObstacle(workspaceDir, this.kbDirName, write.path);
+        const obstacle = await landingObstacle(workspaceDir, this.kbDirName, write.path, files ?? undefined);
         if (obstacle === null) {
           kept.push(write);
           continue;
@@ -3323,6 +3358,18 @@ export class WorkspaceService implements IWorkspaceService {
       }
       return kept;
     };
+    // A draft with no checkout holds a folder while a file is in it: an empty
+    // folder the archive carries lands as its placeholder, in the same batch.
+    // (On a checkout it is made on disk, below.)
+    if (files) {
+      for (const dir of directories.splice(0)) {
+        const target = dir.target.replace(/\/+$/, '');
+        if (writes.some((w) => w.path.startsWith(`${target}/`))) continue;
+        const placeholder = `${target}/${FOLDER_PLACEHOLDER}`;
+        writes.push({ path: placeholder, content: Buffer.alloc(0) });
+        entryNameAt.set(placeholder, dir.name);
+      }
+    }
     let sharingPending: PushNeedsAgentResolutionError | undefined;
     // In the destination folder's turn, which `delete_folder` takes over the
     // same subtree: a folder delete running between the landing creating the
@@ -3364,7 +3411,8 @@ export class WorkspaceService implements IWorkspaceService {
       }
     });
     const landed = extracted.filter((p) => !refusedAtLock.has(p) && !obstructed.has(p));
-    for (const written of new Set(landed)) await this.diffService?.syncFromDisk(workspaceId, written);
+    // The diff baseline is a checkout's.
+    if (!files) for (const written of new Set(landed)) await this.diffService?.syncFromDisk(workspaceId, written);
     if (sharingPending) throw sharingPending;
 
     return {
