@@ -1062,6 +1062,8 @@ describe('limits', () => {
     const tokenOf = (url: string): string => decodeURIComponent(url.split('/').at(-1)!);
     const theirs = await store.withRequestSlot(ANA, (issue) => issue([artifact]));
     const kept = await store.withRequestSlot(other, (issue) => issue([artifact]));
+    // Both requests have their bytes: what the sweep removes below was really there.
+    expect(await readdir(root)).toHaveLength(2);
 
     // The account goes; the pass that would have removed its request never ran.
     accounts.delete(ANA.id);
@@ -1070,6 +1072,34 @@ describe('limits', () => {
     await expect(store.claim(tokenOf(theirs.downloadUrls[0]!))).rejects.toThrow(DOWNLOAD_TOKEN_REFUSAL);
     expect(await readdir(root)).toHaveLength(1);
     expect(await store.claim(tokenOf(kept.downloadUrls[0]!))).toMatchObject({ filename: 'payslip.txt' });
+  });
+
+  it('a sweep told to stop while it removes a gone account\'s request deletes nothing after that', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agent-dl-erase-stop-'));
+    dirs.push(root);
+    const accounts = new Set([ANA.id]);
+    const stop = new AbortController();
+    let sweeping = false;
+    const store = new AgentDownloadStore({
+      // The stop arrives as the request's record is taken.
+      shared: interruptingSharedState('take', () => {
+        if (sweeping) stop.abort();
+      }),
+      locks: new MemoryKeyedLock(),
+      root,
+      publicBaseUrl: PUBLIC_BASE,
+      accountExists: async (id) => accounts.has(id),
+    });
+    const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'payslip.txt' };
+    await store.withRequestSlot(ANA, (issue) => issue([artifact]));
+
+    accounts.delete(ANA.id);
+    sweeping = true;
+    await store.sweepNow(stop.signal);
+
+    expect(stop.signal.aborted).toBe(true);
+    // The bytes are still there: nothing was deleted after the stop.
+    expect(await readdir(root)).toHaveLength(1);
   });
 
   it('a sweep that cannot ask whether an account exists removes nothing on that account', async () => {

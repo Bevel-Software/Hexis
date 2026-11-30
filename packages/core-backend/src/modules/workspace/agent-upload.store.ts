@@ -589,16 +589,24 @@ export class AgentUploadStore {
    * holding. For account erasure: a record names the account and the file as
    * its sender named it. Idempotent.
    */
-  async forgetUser(userId: string): Promise<void> {
+  async forgetUser(userId: string, signal?: AbortSignal): Promise<void> {
     // In the user's step, the one a token is minted in (`issue`): a mint
     // under way is waited for and its record removed with the rest, and one
     // that comes after finds the account gone and makes none.
+    //
+    // `signal` is the sweep's, when the sweep is the caller: asked after
+    // every wait and before every delete, as in the rest of the sweep. An
+    // erasure passes none and is not cut short.
     await this.slots.run(userId, async () => {
-      for (const [key, record] of await this.records.entries()) {
+      if (signal?.aborted) return;
+      const listed = await this.records.entries();
+      for (const [key, record] of listed) {
         if (record.userId !== userId) continue;
+        if (signal?.aborted) return;
         // Taken, not deleted by what was listed: of this and a sweep or an
         // apply's `consume` reaching the record at once, one removes the bytes.
         const taken = await this.records.take(key);
+        if (signal?.aborted) return;
         if (taken) await this.remove(taken.id);
       }
     });
@@ -632,7 +640,12 @@ export class AgentUploadStore {
     // what that erasure began, on whichever worker runs it next.
     for (const userId of await this.accountsGone()) {
       if (signal?.aborted) return;
-      await this.forgetUser(userId);
+      // One account that cannot be finished now (its step is held, the store
+      // is out of reach) is left for the next sweep; the rest of this one,
+      // and the passes below, still run.
+      await this.forgetUser(userId, signal).catch((err: unknown) =>
+        log.warn('could not remove the uploads of an account that no longer exists; left for the next sweep:', { err }),
+      );
     }
     if (signal?.aborted) return;
     const now = Date.now();

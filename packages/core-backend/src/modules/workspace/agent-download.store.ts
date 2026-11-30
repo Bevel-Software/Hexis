@@ -189,7 +189,7 @@ export interface IAgentDownloadStore {
   /** How many requests `userId` holds open. */
   openRequestsOf(userId: string): Promise<number>;
   /** Delete every request of `userId`, with its links and bytes. For account erasure. */
-  forgetUser(userId: string): Promise<void>;
+  forgetUser(userId: string, signal?: AbortSignal): Promise<void>;
   /** Delete every expired request and every orphaned directory, once. */
   sweepNow(signal?: AbortSignal): Promise<void>;
   /** The work the store wants done on a timer, for the server-worker to run. */
@@ -510,13 +510,21 @@ export class AgentDownloadStore implements IAgentDownloadStore {
    * A request of theirs still being built loses its slot here, and `write`
    * issues nothing over a slot that is gone: it does not come back.
    */
-  async forgetUser(userId: string): Promise<void> {
+  async forgetUser(userId: string, signal?: AbortSignal): Promise<void> {
     // In the user's step, the one a slot is taken in (`withRequestSlot`): a
     // call taking its slot is waited for and the slot removed with the rest,
     // and one that comes after finds the account gone and takes none.
+    //
+    // `signal` is the sweep's, when the sweep is the caller: asked after
+    // every wait and before every delete, as in the rest of the sweep. An
+    // erasure passes none and is not cut short.
     await this.locks.run(LOCKS.downloadSlots, [userId], async () => {
-      for (const [, request] of await this.requests.entries()) {
-        if (request.userId === userId) await this.dropRequest(request);
+      if (signal?.aborted) return;
+      const listed = await this.requests.entries();
+      for (const [, request] of listed) {
+        if (request.userId !== userId) continue;
+        if (signal?.aborted) return;
+        await this.dropRequest(request, signal);
       }
     });
   }
@@ -539,7 +547,12 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     // that erasure began, on whichever worker runs it next.
     for (const userId of await this.accountsGone()) {
       if (signal?.aborted) return;
-      await this.forgetUser(userId);
+      // One account that cannot be finished now (its step is held, the store
+      // is out of reach) is left for the next sweep; the rest of this one,
+      // and the passes below, still run.
+      await this.forgetUser(userId, signal).catch((err: unknown) =>
+        log.warn('could not remove the downloads of an account that no longer exists; left for the next sweep:', { err }),
+      );
     }
     if (signal?.aborted) return;
     const now = Date.now();
@@ -638,15 +651,25 @@ export class AgentDownloadStore implements IAgentDownloadStore {
    * the links removed are the ones the record held at that moment. A build
    * still under way then finds its slot gone and issues nothing (`write`).
    */
-  private async dropRequest(listed: RequestRecord): Promise<void> {
+  private async dropRequest(listed: RequestRecord, signal?: AbortSignal): Promise<void> {
     const taken = (await this.requests.take(listed.id)) ?? listed;
-    for (const key of new Set([...listed.pending, ...taken.pending])) await this.artifacts.delete(key);
+    for (const key of new Set([...listed.pending, ...taken.pending])) {
+      // What a stop leaves half done (links or bytes of a request whose
+      // record is gone) is nobody's any more: the links run out with their
+      // records' lifetime, the bytes go by age in a later sweep.
+      if (signal?.aborted) return;
+      await this.artifacts.delete(key);
+    }
+    if (signal?.aborted) return;
     await this.removeDir(listed.id);
   }
 
   /**
-   * The sweep's removal of one expired request: {@link dropRequest}, unless
-   * a fetch of one of its links is still sending.
+   * The sweep's removal of one expired request, unless a fetch of one of its
+   * links is still sending or the request has been issued anew since it was
+   * listed. Its own path, apart from an erasure's {@link dropRequest}: each
+   * link is judged and removed in one step, then the record is removed if it
+   * is still past its time, then the bytes.
    *
    * Whether a link is being sent is asked in the SAME step that removes it
    * (one `update` of its record), and a fetch takes a link in one step of

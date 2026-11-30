@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import AdmZip from 'adm-zip';
 import express from 'express';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalFilesystem } from '@mastra/core/workspace';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { ToolRegistry } from '../../tool-registry/index.js';
@@ -1954,6 +1954,8 @@ describe('with several server-workers', () => {
     const kept = await store.issue({ id: 'kept' });
     await store.receive(theirs.token, 'payslip.pdf', bytes('theirs'));
     await store.receive(kept.token, 'notes.md', bytes('mine'));
+    // Both uploads are on disk: what the sweep removes below was really there.
+    expect(await readdir(uploadsDir)).toHaveLength(2);
 
     // The account goes; the erasure's last pass, which would have removed its upload, never ran.
     accounts.delete('erased');
@@ -1962,6 +1964,89 @@ describe('with several server-workers', () => {
     await expect(store.claim(theirs.token, 'erased')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
     expect(await readdir(uploadsDir)).toHaveLength(1);
     expect(await readFile((await store.claim(kept.token, 'kept')).absolutePath, 'utf8')).toBe('mine');
+  });
+
+  it('a sweep told to stop while it removes a gone account\'s uploads deletes nothing after that', async () => {
+    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-erase-stop-'));
+    const accounts = new Set(['erased']);
+    const stop = new AbortController();
+    let sweeping = false;
+    const store = new AgentUploadStore({
+      // The stop arrives as the first of the account's records is taken.
+      shared: interruptingSharedState('take', () => {
+        if (sweeping) stop.abort();
+      }),
+      locks: new MemoryKeyedLock(),
+      root: uploadsDir,
+      publicBaseUrl: PUBLIC_BASE,
+      tokenPrefix: 'bevel-up_',
+      accountExists: async (id) => accounts.has(id),
+    });
+    const first = await store.issue({ id: 'erased' });
+    const second = await store.issue({ id: 'erased' });
+    await store.receive(first.token, 'a.pdf', bytes('a'));
+    await store.receive(second.token, 'b.pdf', bytes('b'));
+
+    accounts.delete('erased');
+    sweeping = true;
+    await store.sweepNow(stop.signal);
+    sweeping = false;
+
+    expect(stop.signal.aborted).toBe(true);
+    // No bytes went: not those of the record that was taken, nor the other's.
+    expect(await readdir(uploadsDir)).toHaveLength(2);
+    // The next sweep, not stopped, finishes the account.
+    await store.sweepNow();
+    await expect(store.assertOpen(second.token)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+    await expect(store.assertOpen(first.token)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+  });
+
+  it('a sweep that cannot finish one gone account still does the rest of its work', async () => {
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-erase-stuck-'));
+      const accounts = new Set(['erased']);
+      // The record store refuses the one step an erasure removes in (`take`), and nothing else.
+      let refuseTake = false;
+      const real = new MemorySharedState();
+      const shared: typeof real = Object.assign(Object.create(real) as typeof real, {
+        store: ((declaration: { name: string }) => {
+          const store = real.store(declaration);
+          return new Proxy(store, {
+            get: (target, property) => {
+              const value = target[property as keyof typeof target] as unknown;
+              if (typeof value !== 'function') return value;
+              if (property === 'take' && refuseTake) return async () => Promise.reject(new Error('store out of reach'));
+              return (value as (...args: unknown[]) => unknown).bind(target);
+            },
+          });
+        }) as typeof real.store,
+      });
+      const store = new AgentUploadStore({
+        shared,
+        locks: new MemoryKeyedLock(),
+        root: uploadsDir,
+        publicBaseUrl: PUBLIC_BASE,
+        tokenPrefix: 'bevel-up_',
+        accountExists: async (id) => accounts.has(id),
+      });
+      await store.issue({ id: 'erased' });
+      // A file no record names, old enough for the sweep's last pass to take.
+      const orphan = join(uploadsDir, 'upload-from-a-dead-process');
+      await mkdir(uploadsDir, { recursive: true });
+      await writeFile(orphan, 'orphan');
+      const longAgo = new Date(Date.now() - 60 * 60 * 1000);
+      await utimes(orphan, longAgo, longAgo);
+
+      accounts.delete('erased');
+      refuseTake = true;
+      await store.sweepNow();
+
+      // The gone account could not be finished, and the sweep went on all the same.
+      expect(await readdir(uploadsDir)).toEqual([]);
+    } finally {
+      quiet.mockRestore();
+    }
   });
 
   it('an erasure asks every store, and reports the first that failed', async () => {
