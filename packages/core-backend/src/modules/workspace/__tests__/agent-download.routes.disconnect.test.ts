@@ -1,5 +1,6 @@
 import http, { type Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { ReadStream } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -93,10 +94,14 @@ describe('the download route, when the client leaves while its link is being cla
     const finished: string[] = [];
     let removed: (() => void) | undefined;
     const wasRemoved = new Promise<void>((resolve) => (removed = resolve));
+    // Every file stream the route opens, as it is when the bytes are removed.
+    const destroy = vi.spyOn(ReadStream.prototype, 'destroy');
+    let closedWhenRemoved: boolean[] = [];
     const downloads = {
       claim: async () => ({ absolutePath: file, bytes: 64 * 1024 * 1024, filename: 'large.bin', contentType: 'application/octet-stream' }),
-      // What the store does: remove the bytes. It fails where the file is still held open.
+      // What the store does: remove the bytes.
       finish: async (token: string) => {
+        closedWhenRemoved = (destroy.mock.instances as unknown as ReadStream[]).map((stream) => stream.closed);
         await rm(file);
         finished.push(token);
         removed!();
@@ -121,6 +126,12 @@ describe('the download route, when the client leaves while its link is being cla
     });
     await wasRemoved;
     expect(finished).toEqual(['the-token']);
+    // The route closed the file it was sending, and had seen it closed
+    // before it asked for the bytes to be removed.
+    expect(destroy).toHaveBeenCalled();
+    expect(closedWhenRemoved.length).toBeGreaterThan(0);
+    expect(closedWhenRemoved.every(Boolean)).toBe(true);
+    destroy.mockRestore();
   });
 
   it('serves the bytes, and removes them once, to a client that stayed', async () => {

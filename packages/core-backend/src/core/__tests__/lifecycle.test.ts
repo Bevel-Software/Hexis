@@ -389,7 +389,10 @@ describe('createShutdown', () => {
       await wasAccepted;
       const started = Date.now();
       await createShutdown(core as never, { requestGraceMs: 100 })('SIGTERM');
-      expect(Date.now() - started).toBeLessThan(2_000);
+      // The grace asked for, with room for the scheduler; well under the 1.5 s default, which would mean it was ignored.
+      const took = Date.now() - started;
+      expect(took).toBeGreaterThanOrEqual(90);
+      expect(took).toBeLessThan(1_000);
       // The stream was ended by the server, with or without an error on the client's side.
       expect((await stream).body).toContain(': open');
     });

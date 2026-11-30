@@ -123,8 +123,15 @@ export function createAgentDownloadRoutes(deps: AgentDownloadRouteDeps): express
     const done = (): void => {
       if (finished) return;
       finished = true;
-      sending.stream?.destroy();
-      void downloads.finish(token).catch((err: unknown) => log.warn('could not remove a fetched download:', { err }));
+      const remove = (): void =>
+        void downloads.finish(token).catch((err: unknown) => log.warn('could not remove a fetched download:', { err }));
+      // The removal waits for the file to be CLOSED, not for the close to
+      // have been asked for: where an open file cannot be removed, removing
+      // it a moment early would leave the bytes behind with no record of them.
+      const stream = sending.stream;
+      if (!stream || stream.closed) return remove();
+      stream.once('close', remove);
+      stream.destroy();
     };
     res.on('close', done);
     // A client that left while the link was being claimed (the claim is

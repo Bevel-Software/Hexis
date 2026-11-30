@@ -863,14 +863,15 @@ export function createShutdown(
       const graceMs = Math.min(opts.requestGraceMs ?? DEFAULT_REQUEST_GRACE_MS, remaining());
       await bounded(
         new Promise<void>((resolve) => {
-          let grace: NodeJS.Timeout | undefined;
+          // Set before `close` is called: a server with nothing open may
+          // answer `close` at once, and the timer must be there to clear.
+          const grace = graceMs > 0 ? setTimeout(() => deps.server.closeAllConnections(), graceMs) : undefined;
           deps.server.close(() => {
             clearTimeout(grace);
             resolve();
           });
           deps.server.closeIdleConnections?.();
           if (graceMs <= 0) deps.server.closeAllConnections();
-          else grace = setTimeout(() => deps.server.closeAllConnections(), graceMs);
         }),
         remaining(),
         'closing the server',
