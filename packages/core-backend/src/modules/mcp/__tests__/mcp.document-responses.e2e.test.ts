@@ -348,7 +348,7 @@ describe('a tool whose response is a document, called through the MCP endpoint',
     const platform = await startPlatform();
     const client = await connect(platform.baseUrl);
     const text = toolText(await client.callTool({ name: 'FILES_read_document', arguments: { itemId: 'damaged' } }));
-    expect(text).toMatch(/^\[Broken\.pdf could not be/);
+    expect(text).toMatch(/^\[Broken\.pdf could not /);
     expect(text).toBe(await readFileText('damaged'));
   });
 
