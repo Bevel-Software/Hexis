@@ -81,13 +81,6 @@ export class PgSharedState implements ISharedState {
         );
         return rows[0]!.value as CounterWindow;
       },
-      async peek(key) {
-        const { rows } = await pool.query(
-          `select value from shared_state where store = $1 and key = $2 and (value->>'resetAt')::bigint > ${NOW_MS}`,
-          [store, key],
-        );
-        return rows[0]?.value as CounterWindow | undefined;
-      },
       async reset(key) {
         await pool.query('delete from shared_state where store = $1 and key = $2', [store, key]);
       },
@@ -163,19 +156,6 @@ class PgStore<V> implements ISharedStore<V> {
         [this.store, key, JSON.stringify(value), opts?.ttlMs ?? null],
       ),
     );
-  }
-
-  async setIfAbsent(key: string, value: V, opts?: StoreWriteOptions): Promise<boolean> {
-    // An expired row is absent: the conflict branch replaces it, and only it.
-    const { rowCount } = await this.writing(key, (client) =>
-      client.query(
-        `insert into shared_state (store, key, value, expires_at) values ($1, $2, $3::jsonb, ${expiry(4)})
-         on conflict (store, key) do update set value = excluded.value, expires_at = excluded.expires_at, updated_at = now()
-           where shared_state.expires_at is not null and shared_state.expires_at <= ${CLOCK}`,
-        [this.store, key, JSON.stringify(value), opts?.ttlMs ?? null],
-      ),
-    );
-    return (rowCount ?? 0) > 0;
   }
 
   async delete(key: string): Promise<boolean> {

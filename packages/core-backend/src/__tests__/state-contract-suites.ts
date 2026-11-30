@@ -71,21 +71,13 @@ export function sharedStateContract(workers: () => Promise<{ a: ISharedState; b:
     expect(got.filter((value) => value !== undefined)).toEqual([{ n: 7 }]);
   });
 
-  it('setIfAbsent writes for one caller only', async () => {
-    const { a, b } = await workers();
-    const wrote = await Promise.all(
-      Array.from({ length: 8 }, (_, i) => (i % 2 ? a : b).store(THINGS).setIfAbsent('claim', { n: i })),
-    );
-    expect(wrote.filter(Boolean)).toHaveLength(1);
-  });
-
   it('a record past its lifetime reads as absent and may be written again', async () => {
     const { a, b } = await workers();
     await a.store(THINGS).set('brief', { n: 1 }, { ttlMs: 40 });
     expect(await b.store(THINGS).get('brief')).toEqual({ n: 1 });
     await sleep(80);
     expect(await b.store(THINGS).get('brief')).toBeUndefined();
-    expect(await b.store(THINGS).setIfAbsent('brief', { n: 2 })).toBe(true);
+    await b.store(THINGS).set('brief', { n: 2 });
     expect(await a.store(THINGS).get('brief')).toEqual({ n: 2 });
     await a.store(THINGS).set('gone', { n: 3 }, { ttlMs: 10 });
     await sleep(40);
@@ -139,9 +131,7 @@ export function sharedStateContract(workers: () => Promise<{ a: ISharedState; b:
     );
     expect(windows.map((w) => w.count).sort((x, y) => x - y)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     expect(new Set(windows.map((w) => w.resetAt)).size).toBe(1);
-    expect((await a.counter(COUNTS).peek('who'))?.count).toBe(12);
     await b.counter(COUNTS).reset('who');
-    expect(await a.counter(COUNTS).peek('who')).toBeUndefined();
     expect((await a.counter(COUNTS).increment('who', 60_000)).count).toBe(1);
   });
 
@@ -150,7 +140,6 @@ export function sharedStateContract(workers: () => Promise<{ a: ISharedState; b:
     expect((await a.counter(COUNTS).increment('brief', 30)).count).toBe(1);
     expect((await b.counter(COUNTS).increment('brief', 30)).count).toBe(2);
     await sleep(60);
-    expect(await a.counter(COUNTS).peek('brief')).toBeUndefined();
     expect((await b.counter(COUNTS).increment('brief', 30)).count).toBe(1);
   });
 }

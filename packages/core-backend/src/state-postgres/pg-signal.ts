@@ -12,7 +12,6 @@ const log = logger('signal');
  */
 export interface LocalSignal extends ISignal {
   receive(topic: string, payload: unknown, fromWorkerId: string): void;
-  answerLocally(topic: string, question: unknown): Promise<unknown>;
   gap(): void;
 }
 
@@ -33,10 +32,6 @@ const PARKED_TTL_MS = 5 * 60_000;
 type Envelope =
   /** A published signal. `p` is the payload, or `r` the key it is parked under. */
   | { w: string; t: string; p?: unknown; r?: string }
-  /** A question for whichever worker can answer. */
-  | { w: string; ask: string; id: string; q: unknown }
-  /** An answer, for worker `to`. */
-  | { w: string; re: string; to: string; a: unknown }
   /** Worker `w` could not send some of its signals: the others may have missed them. */
   | { w: string; gap: true };
 
@@ -88,7 +83,6 @@ export class PgSignal {
   /** A signal was given up on: the next notification that leaves says so to the others. */
   private owesGap = false;
   private stopped = false;
-  private readonly waiting = new Map<string, (answer: unknown) => void>();
   private stopListening: (() => void) | null = null;
   private stopRestored: (() => void) | null = null;
 
@@ -104,24 +98,6 @@ export class PgSignal {
   /** What `MemorySignal` is given as `relay`. */
   readonly relay = (signal: { topic: string; payload: unknown }): void => {
     this.send({ w: this.local.workerId, t: signal.topic, p: signal.payload ?? null });
-  };
-
-  /** What `MemorySignal` is given as `askOthers`. */
-  readonly askOthers = (topic: string, question: unknown, timeoutMs: number): Promise<unknown> => {
-    const id = randomBytes(8).toString('hex');
-    return new Promise<unknown>((resolve) => {
-      const timer = setTimeout(() => {
-        this.waiting.delete(id);
-        resolve(undefined);
-      }, timeoutMs);
-      timer.unref?.();
-      this.waiting.set(id, (answer) => {
-        clearTimeout(timer);
-        this.waiting.delete(id);
-        resolve(answer);
-      });
-      this.send({ w: this.local.workerId, ask: topic, id, q: question ?? null });
-    });
   };
 
   /** Begin hearing the other workers. */
@@ -197,7 +173,7 @@ export class PgSignal {
           // never be sent. Dropped and said, so that it does not stand at the
           // head of the queue for ever and hold back every signal behind it.
           const unsendable = this.queue.shift();
-          const what = unsendable && 't' in unsendable ? unsendable.t : unsendable && 'ask' in unsendable ? unsendable.ask : 'an answer';
+          const what = unsendable && 't' in unsendable ? unsendable.t : 'a gap';
           this.owesGap = true;
           log.error(`a signal cannot be sent to the other workers and is dropped (${what}):`, { err });
           continue;
@@ -232,10 +208,8 @@ export class PgSignal {
 
   /** Park a signal's payload and answer the envelope that refers to it; null when it cannot be sent at all. */
   private async park(envelope: Envelope): Promise<string | null> {
-    if (!('t' in envelope)) {
-      log.error('a question or answer between workers is too large to send; it is dropped');
-      return null;
-    }
+    // Only a signal carries a payload; a gap is a few bytes.
+    if (!('t' in envelope)) return JSON.stringify(envelope);
     const key = randomBytes(12).toString('hex');
     try {
       await this.opts.parked.set(key, envelope.p ?? null, { ttlMs: PARKED_TTL_MS });
@@ -260,8 +234,6 @@ export class PgSignal {
       // In its place among the arrivals: before the signals that came with it.
       if ('gap' in envelope) this.arrivals = this.arrivals.then(() => this.local.gap());
       else if ('t' in envelope) void this.onSignal(envelope);
-      else if ('ask' in envelope) void this.onAsk(envelope);
-      else if ('re' in envelope && envelope.to === this.local.workerId) this.waiting.get(envelope.re)?.(envelope.a);
     }
   }
 
@@ -288,11 +260,5 @@ export class PgSignal {
       this.local.receive(envelope.t, payload, envelope.w);
     });
     return this.arrivals;
-  }
-
-  private async onAsk(envelope: { w: string; ask: string; id: string; q: unknown }): Promise<void> {
-    const answer = await this.local.answerLocally(envelope.ask, envelope.q);
-    if (answer === undefined) return;
-    this.send({ w: this.local.workerId, re: envelope.id, to: envelope.w, a: answer });
   }
 }

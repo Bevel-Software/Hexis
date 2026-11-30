@@ -183,8 +183,6 @@ export function createWorkerState(opts: WorkerStateOptions): WorkerState {
     workerId,
     verifyPayloads,
     relay: (outgoing) => wire.transport?.relay(outgoing),
-    askOthers: (topic, question, timeoutMs) =>
-      wire.transport ? wire.transport.askOthers(topic, question, timeoutMs) : Promise.resolve(undefined),
   });
   const transport = new PgSignal(signal, session, pool, { tenantKey, parked: shared.store(PARKED_SIGNAL_PAYLOADS) });
   wire.transport = transport;

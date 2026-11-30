@@ -99,7 +99,6 @@ describe('auth routes — rate limiting', () => {
         increment: async () => {
           throw new Error('connection refused');
         },
-        peek: async () => undefined,
         reset: async () => undefined,
       }),
     } as unknown as AuthRoutesOptions['shared'];
@@ -127,7 +126,6 @@ describe('auth routes — rate limiting', () => {
       counter: (declaration: Parameters<MemorySharedState['counter']>[0]) => ({
         ...real.counter(declaration),
         increment: real.counter(declaration).increment,
-        peek: real.counter(declaration).peek,
         // Never answers: a state connection that stalled.
         reset: () => new Promise<void>(() => undefined),
       }),

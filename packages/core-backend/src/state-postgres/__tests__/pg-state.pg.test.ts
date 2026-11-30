@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { dropScratchDatabases, openMigratedScratchDb, PG_ADMIN_URL, PG_TEST_TIMEOUT } from '../../__tests__/pg-scratch.js';
 import { keyedLockContract, sharedStateContract } from '../../__tests__/state-contract-suites.js';
-import type { AskTopic, SignalTopic } from '../../contracts/state/index.js';
+import type { SignalTopic } from '../../contracts/state/index.js';
 import type { Database } from '../../modules/database/index.js';
 import { MemorySignal } from '../../state-memory/index.js';
 import { InProcessKeyedLock as MemoryKeyedLock } from '../../shared/in-process-keyed-lock.js';
@@ -47,7 +47,6 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
       workerId: id,
       verifyPayloads: true,
       relay: (outgoing) => wire.transport!.relay(outgoing),
-      askOthers: (topic, question, timeoutMs) => wire.transport!.askOthers(topic, question, timeoutMs),
     });
     const transport = new PgSignal(signal, session, pool, {
       tenantKey,
@@ -157,24 +156,16 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
      */
     it('a record that ran out while a write waited for the key is gone to that write', async () => {
       const store = new PgSharedState(db.$client).store<{ n: number }>({ name: 'test-expiry-under-lock' });
-      // One key per write, so that neither depends on which is let in first.
       await store.set('taken', { n: 1 }, { ttlMs: 150 });
-      await store.set('replaced', { n: 1 }, { ttlMs: 150 });
       const holder = await db.$client.connect();
       try {
         await holder.query('begin');
-        for (const key of ['taken', 'replaced']) {
-          await holder.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`shared_state:test-expiry-under-lock:${key}`]);
-        }
-        // Asked while the records are live; answered after they have run out.
+        await holder.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', ['shared_state:test-expiry-under-lock:taken']);
+        // Asked while the record is live; answered after it has run out.
         const taken = store.take('taken');
-        const kept = store.setIfAbsent('replaced', { n: 2 });
         await sleep(400);
         await holder.query('commit');
         expect(await taken).toBeUndefined();
-        // Absent, so the newcomer takes its place.
-        expect(await kept).toBe(true);
-        expect(await store.get('replaced')).toEqual({ n: 2 });
       } finally {
         await holder.query('rollback').catch(() => undefined);
         holder.release();
@@ -234,7 +225,6 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
 
     it.each([
       ['set', (store: ReturnType<PgSharedState['store']>) => store.set('k', { n: 2 })],
-      ['setIfAbsent', (store: ReturnType<PgSharedState['store']>) => store.setIfAbsent('k', { n: 2 })],
       ['delete', (store: ReturnType<PgSharedState['store']>) => store.delete('k')],
       ['take', (store: ReturnType<PgSharedState['store']>) => store.take('k')],
       ['update', (store: ReturnType<PgSharedState['store']>) => store.update('k', () => ({ n: 3 }))],
@@ -309,7 +299,6 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
 
   describe('signal', () => {
     const CHANGED: SignalTopic<{ paths: string[] }> = { name: 'test-changed' };
-    const WHO: AskTopic<{ id: string }, { owner: string }> = { name: 'test-who' };
 
     /**
      * A payload that cannot be written down can never be sent. Left at the
@@ -390,14 +379,6 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
       expect(order).toEqual(['large', 'small']);
     });
 
-    it('a question is answered by the worker that can', async () => {
-      const a = await startWorker('a');
-      const b = await startWorker('b');
-      b.signal.answer(WHO, (q) => (q.id === 'held-by-b' ? { owner: 'b' } : undefined));
-      expect(await a.signal.ask(WHO, { id: 'held-by-b' })).toEqual({ owner: 'b' });
-      expect(await a.signal.ask(WHO, { id: 'nobody' }, { timeoutMs: 150 })).toBeUndefined();
-    });
-
     it('never reaches the workers of another knowledge base in the same database', async () => {
       // `plumless` and `buckeroo` have the same CRC-32: a channel named by a
       // short checksum of the knowledge base would be one channel for both.
@@ -407,11 +388,11 @@ describe.skipIf(!PG_ADMIN_URL)('state on Postgres, across two workers', () => {
       const heard: string[] = [];
       sameKb.signal.on(CHANGED, 'every-worker', () => void heard.push('same'));
       otherKb.signal.on(CHANGED, 'every-worker', () => void heard.push('other'));
-      otherKb.signal.answer(WHO, () => ({ owner: 'other' }));
 
       mine.signal.publish(CHANGED, { paths: ['x.md'] });
       await eventually(() => heard.includes('same'));
-      expect(await mine.signal.ask(WHO, { id: 'anyone' }, { timeoutMs: 300 })).toBeUndefined();
+      // Long enough for the other knowledge base's worker to have heard it, were the channel shared.
+      await sleep(300);
       expect(heard).toEqual(['same']);
     });
 

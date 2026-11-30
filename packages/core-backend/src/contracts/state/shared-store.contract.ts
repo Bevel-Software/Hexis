@@ -26,8 +26,6 @@ export interface StoreWriteOptions {
 export interface ISharedStore<V> {
   get(key: string): Promise<V | undefined>;
   set(key: string, value: V, opts?: StoreWriteOptions): Promise<void>;
-  /** Write only when no live record holds the key. True when this call wrote it. */
-  setIfAbsent(key: string, value: V, opts?: StoreWriteOptions): Promise<boolean>;
   /** True when a live record was removed. */
   delete(key: string): Promise<boolean>;
   /** Read and remove in one step: of two callers, one gets the record. */
@@ -62,8 +60,6 @@ export interface CounterWindow {
 export interface ISharedCounter {
   /** Count one in the key's current window, opening a window of `windowMs` when there is none. Answers the window after counting. */
   increment(key: string, windowMs: number): Promise<CounterWindow>;
-  /** The key's current window, without counting. Undefined when there is none. */
-  peek(key: string): Promise<CounterWindow | undefined>;
   /** Forget the key's window. */
   reset(key: string): Promise<void>;
 }

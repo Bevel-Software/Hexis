@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import type {
-  AskTopic,
   Followed,
   ISignal,
   SignalAudience,
@@ -32,8 +31,6 @@ export interface MemorySignalOptions {
    * the only one, and publishing ends with its own listeners.
    */
   relay?: (signal: OutgoingSignal) => void;
-  /** Asks the other workers a question no responder here answered. Absent: nobody else to ask. */
-  askOthers?: (topic: string, question: unknown, timeoutMs: number) => Promise<unknown>;
   /**
    * Refuse a payload that does not survive JSON, where it is published. On
    * in tests, so a payload that would arrive different on another worker
@@ -46,10 +43,6 @@ interface Subscription {
   audience: SignalAudience;
   listener: SignalListener<unknown>;
 }
-
-const DEFAULT_ASK_TIMEOUT_MS = 2_000;
-/** What a question's time limit resolves to, told apart from every answer. */
-const OUT_OF_TIME: unique symbol = Symbol('out-of-time');
 
 /**
  * One followed copy (`ISignal.follow`): its reads, one at a time.
@@ -153,14 +146,13 @@ class Follower implements Followed {
  * The signal inside one process: listeners run where the signal is
  * published. On its own it is the whole signal for a deployment of one
  * worker. An implementation that spans workers builds on it: it passes
- * `relay` and `askOthers`, and hands what arrives from the others to
- * {@link receive}, {@link answerLocally} and {@link gap}.
+ * `relay`, and hands what arrives from the others to {@link receive} and
+ * {@link gap}.
  */
 export class MemorySignal implements ISignal {
   readonly workerId: string;
   private readonly subscriptions = new Map<string, Set<Subscription>>();
   private readonly gapListeners = new Set<() => void>();
-  private readonly responders = new Map<string, Set<(question: unknown) => unknown>>();
   private readonly followers = new Set<Follower>();
 
   constructor(private readonly opts: MemorySignalOptions = {}) {
@@ -226,69 +218,10 @@ export class MemorySignal implements ISignal {
     await Promise.all(followers.map((follower) => follower.idle()));
   }
 
-  async ask<Q, A>(topic: AskTopic<Q, A>, question: Q, opts: { timeoutMs?: number } = {}): Promise<A | undefined> {
-    // ONE time limit for the whole question, kept HERE: this worker's own
-    // responders are under it, and so are the other workers, whatever carries
-    // the question to them. A responder that never answers, here or there,
-    // would otherwise hold the asker for ever, whatever limit it gave.
-    const timeoutMs = opts.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS;
-    // By a clock that only goes forward: the wall clock can be set back in
-    // the middle of a question, and the time left would then come out longer
-    // than the limit.
-    const startedAt = performance.now();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const outOfTime = new Promise<typeof OUT_OF_TIME>((resolve) => {
-      timer = setTimeout(() => resolve(OUT_OF_TIME), timeoutMs);
-    });
-    const asked = (async (): Promise<unknown> => {
-      const local = await this.answerLocally(topic.name, question);
-      if (local !== undefined || !this.opts.askOthers) return local;
-      // What is left of the limit is all the carrier is told it has.
-      const left = timeoutMs - (performance.now() - startedAt);
-      if (left <= 0) return undefined;
-      try {
-        return await this.opts.askOthers(topic.name, question, left);
-      } catch (err) {
-        log.warn(`asking the other workers "${topic.name}" failed:`, { err });
-        return undefined;
-      }
-    })();
-    try {
-      const answer = await Promise.race([asked, outOfTime]);
-      return answer === OUT_OF_TIME ? undefined : (answer as A | undefined);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  answer<Q, A>(topic: AskTopic<Q, A>, responder: (question: Q) => A | undefined | Promise<A | undefined>): () => void {
-    const set = this.responders.get(topic.name) ?? new Set<(question: unknown) => unknown>();
-    const entry = responder as (question: unknown) => unknown;
-    set.add(entry);
-    this.responders.set(topic.name, set);
-    return () => {
-      set.delete(entry);
-      if (set.size === 0 && this.responders.get(topic.name) === set) this.responders.delete(topic.name);
-    };
-  }
-
   /** A signal another worker published: run this worker's `every-worker` listeners. */
   receive(topic: string, payload: unknown, fromWorkerId: string): void {
     if (fromWorkerId === this.workerId) return;
     this.deliver(topic, payload, { workerId: fromWorkerId, local: false });
-  }
-
-  /** The first defined answer of this worker's responders to a question, or undefined. */
-  async answerLocally(topic: string, question: unknown): Promise<unknown> {
-    for (const responder of this.responders.get(topic) ?? []) {
-      try {
-        const answer = await responder(question);
-        if (answer !== undefined) return answer;
-      } catch (err) {
-        log.error(`a responder for "${topic}" failed:`, { err });
-      }
-    }
-    return undefined;
   }
 
   /** This worker may have missed signals: tell everyone who keeps state fed by them. */

@@ -7,8 +7,8 @@ import { MemorySignal } from '../state-memory/index.js';
  * others is asynchronous, as it is across real workers; {@link settled}
  * waits for it.
  *
- * Built on what a signal offers any carrier (`relay`, `askOthers`, `receive`,
- * `answerLocally`, `gap`), the same way the Postgres carrier is.
+ * Built on what a signal offers any carrier (`relay`, `receive`, `gap`), the
+ * same way the Postgres carrier is.
  */
 export class MemorySignalHub {
   private readonly workers: MemorySignal[] = [];
@@ -24,26 +24,6 @@ export class MemorySignalHub {
         this.pending = this.pending.then(async () => {
           await Promise.resolve();
           for (const other of this.workers) other.receive(topic, JSON.parse(wire), worker.workerId);
-        });
-      },
-      // Every other worker is asked at once and the first answer is taken,
-      // as over the real carrier: one that never answers does not keep the
-      // question from the one that can.
-      askOthers: (topic, question) => {
-        const wire = JSON.stringify(question ?? null);
-        const others = this.workers.filter((other) => other !== worker);
-        return new Promise<unknown>((resolve) => {
-          let left = others.length;
-          if (left === 0) resolve(undefined);
-          for (const other of others) {
-            void other
-              .answerLocally(topic, JSON.parse(wire))
-              .catch(() => undefined)
-              .then((answer) => {
-                if (answer !== undefined) resolve(JSON.parse(JSON.stringify(answer)));
-                else if (--left === 0) resolve(undefined);
-              });
-          }
         });
       },
     });

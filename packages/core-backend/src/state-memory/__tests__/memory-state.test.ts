@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { keyedLockContract, sharedStateContract } from '../../__tests__/state-contract-suites.js';
-import type { AskTopic, ILease, SignalTopic } from '../../contracts/state/index.js';
+import type { ILease, SignalTopic } from '../../contracts/state/index.js';
 import { JobRunner, MemorySharedState, MemorySignal } from '../index.js';
 import { InProcessKeyedLock as MemoryKeyedLock } from '../../shared/in-process-keyed-lock.js';
 import { MemorySignalHub } from '../../__tests__/memory-signal-hub.js';
@@ -67,7 +67,6 @@ describe('keyed lock in memory', () => {
 
 describe('signal in memory', () => {
   const CHANGED: SignalTopic<{ paths: string[] }> = { name: 'test-changed' };
-  const WHO: AskTopic<{ id: string }, { owner: string }> = { name: 'test-who' };
 
   it('runs both audiences on the publishing worker before publish returns', () => {
     const signal = new MemorySignal();
@@ -122,56 +121,6 @@ describe('signal in memory', () => {
     expect(() => a.publish({ name: 'test-date' } as SignalTopic<unknown>, { at: new Date() })).toThrow(/JSON/);
     expect(() => a.publish({ name: 'test-map' } as SignalTopic<unknown>, { m: new Map() })).toThrow(/JSON/);
     expect(() => a.publish({ name: 'test-plain' } as SignalTopic<unknown>, { a: [1, 'x', null], b: undefined })).not.toThrow();
-  });
-
-  it('a question is answered by the worker that can, wherever it is asked', async () => {
-    const hub = new MemorySignalHub();
-    const a = hub.join();
-    const b = hub.join();
-    a.answer(WHO, (q) => (q.id === 'held-by-a' ? { owner: 'a' } : undefined));
-    b.answer(WHO, (q) => (q.id === 'held-by-b' ? { owner: 'b' } : undefined));
-    expect(await a.ask(WHO, { id: 'held-by-a' })).toEqual({ owner: 'a' });
-    expect(await a.ask(WHO, { id: 'held-by-b' })).toEqual({ owner: 'b' });
-    expect(await b.ask(WHO, { id: 'held-by-a' })).toEqual({ owner: 'a' });
-    expect(await b.ask(WHO, { id: 'nobody' })).toBeUndefined();
-  });
-
-  /**
-   * The time limit is the asker's, and covers whoever is asked: this
-   * worker's own responder as much as another worker's. One that never
-   * answers would otherwise hold the asker for ever.
-   */
-  it('a question is given up on at its time limit, even when the responder that stalls is this worker’s own', async () => {
-    const hub = new MemorySignalHub();
-    const a = hub.join();
-    hub.join();
-    a.answer(WHO, () => new Promise<undefined>(() => undefined));
-    const startedAt = performance.now();
-    expect(await a.ask(WHO, { id: 'anyone' }, { timeoutMs: 60 })).toBeUndefined();
-    const took = performance.now() - startedAt;
-    // At the limit it was given: not before it, and not at some longer one
-    // (the default is two seconds). The slack is for a busy machine.
-    expect(took).toBeGreaterThanOrEqual(55);
-    expect(took).toBeLessThan(400);
-  });
-
-  it('what is left of the limit after this worker’s responders is all the other workers are given', async () => {
-    const hub = new MemorySignalHub();
-    const a = hub.join();
-    const b = hub.join();
-    // This worker's responder takes most of the limit and has no answer.
-    a.answer(WHO, async () => {
-      await sleep(80);
-      return undefined;
-    });
-    // The other worker's would answer, but only after more than is left.
-    b.answer(WHO, async () => {
-      await sleep(200);
-      return { owner: 'b' };
-    });
-    const startedAt = performance.now();
-    expect(await a.ask(WHO, { id: 'anyone' }, { timeoutMs: 150 })).toBeUndefined();
-    expect(performance.now() - startedAt).toBeLessThan(260);
   });
 
   it('unsubscribing stops delivery', () => {

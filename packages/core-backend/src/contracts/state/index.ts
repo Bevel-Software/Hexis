@@ -25,7 +25,6 @@
  * here and is handed an implementation by the server-worker's wiring.
  */
 export type {
-  AskTopic,
   ISignal,
   SignalAudience,
   SignalListener,

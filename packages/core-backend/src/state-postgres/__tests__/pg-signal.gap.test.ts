@@ -16,7 +16,6 @@ function carrier(query: (text: string, values?: unknown[]) => Promise<unknown>) 
   const local = new MemorySignal({
     workerId: 'here',
     relay: (outgoing) => wire.transport?.relay(outgoing),
-    askOthers: () => Promise.resolve(undefined),
   });
   let deliver: (payload: string) => void = () => undefined;
   const session = {

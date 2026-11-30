@@ -33,14 +33,6 @@ export interface SignalTopic<T> {
   readonly __payload?: T;
 }
 
-/** A question one worker asks and whichever worker can answer it does. Data only, like {@link SignalTopic}. */
-export interface AskTopic<Q, A> {
-  readonly name: string;
-  /** Never set. Carry the question and answer types. */
-  readonly __question?: Q;
-  readonly __answer?: A;
-}
-
 export type SignalAudience = 'every-worker' | 'origin-worker';
 
 /** Where a signal a listener receives was published. */
@@ -118,19 +110,4 @@ export interface ISignal {
    * reading cannot be: every read is of the truth as it is then.
    */
   follow<T>(topic: SignalTopic<T>, reread: () => Promise<void>): Followed;
-
-  /**
-   * Ask the worker that can answer. Tries this worker's own responder first;
-   * when it has none, or it answers undefined, asks the others and takes the
-   * first answer. Undefined when nobody answered within the time limit
-   * (default 2 s).
-   */
-  ask<Q, A>(topic: AskTopic<Q, A>, question: Q, opts?: { timeoutMs?: number }): Promise<A | undefined>;
-
-  /**
-   * Answer questions on a topic. A responder answers undefined for a
-   * question that is not its to answer (the browser stream it names is held
-   * by another worker). Answers the unsubscribe.
-   */
-  answer<Q, A>(topic: AskTopic<Q, A>, responder: (question: Q) => A | undefined | Promise<A | undefined>): () => void;
 }

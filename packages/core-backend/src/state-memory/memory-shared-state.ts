@@ -52,9 +52,6 @@ export class MemorySharedState implements ISharedState {
         rows.set(key, { json: JSON.stringify(next), expiresAt: next.resetAt });
         return next;
       },
-      async peek(key) {
-        return live(key);
-      },
       async reset(key) {
         rows.delete(key);
       },
@@ -122,12 +119,6 @@ class MemoryStore<V> implements ISharedStore<V> {
 
   async set(key: string, value: V, opts?: StoreWriteOptions): Promise<void> {
     this.write(key, value, opts);
-  }
-
-  async setIfAbsent(key: string, value: V, opts?: StoreWriteOptions): Promise<boolean> {
-    if (this.live(key)) return false;
-    this.write(key, value, opts);
-    return true;
   }
 
   async delete(key: string): Promise<boolean> {
