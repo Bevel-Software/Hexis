@@ -341,17 +341,18 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
   });
 
   it('commits a save of a file the draft had already changed, and a save that leaves a file as the default branch has it, with no merge', async () => {
-    await draftCommits({ 'KnowledgeBase/Guide.md': '# Guide, by the draft\n' });
-    await mainMovesOn();
+    // The draft and the default branch both rewrote Old.md, to the same words: a merge of the two would be clean.
+    await draftCommits({ 'KnowledgeBase/Old.md': '# Old, rewritten\n' });
+    await mainMovesOn({ 'KnowledgeBase/Old.md': '# Old, rewritten\n' });
     const store = new GitDraftStore(new NodeGitRunner(), repo);
     const { saves, record, rows } = savesTable();
-    // The guide is the draft's own already; Added.md is saved as the default branch has it.
-    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide, by the draft, again\n')), ANN);
+    // Old.md is the draft's own already; Added.md is saved as the default branch has it.
+    record('KnowledgeBase/Old.md', await store.putContent(Buffer.from('# Old, rewritten, again\n')), ANN);
     record('KnowledgeBase/Added.md', await store.putContent(Buffer.from('# Added on main\n')), ANN);
     await new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo, defaultBranch }).bundle(WS, DRAFT);
     expect(rows.size).toBe(0);
     expect(await git(upstream, ['rev-list', '--merges', '--count', DRAFT])).toBe('0');
-    expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/Guide.md`])).toBe('# Guide, by the draft, again');
+    expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/Old.md`])).toBe('# Old, rewritten, again');
   });
 
   it('moves a draft with no commit of its own on to the default branch before such a save', async () => {
