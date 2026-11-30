@@ -4567,7 +4567,7 @@ export class GitService implements IGitService {
   private async historyPlace(workspaceId: string): Promise<{ cwd: string; head: string }> {
     if (this.readsFromStore) {
       const place = await this.workspaceService.readPlaceOf(workspaceId);
-      if (place.store) return { cwd: place.gitDir, head: place.store.commit };
+      if (place.store) return { cwd: place.gitDir, head: place.store.tip };
     }
     return { cwd: await this.repoDir(workspaceId), head: 'HEAD' };
   }
@@ -4584,7 +4584,7 @@ export class GitService implements IGitService {
   private async refsPlace(workspaceId: string): Promise<{ cwd: string; own: OwnBranch | null }> {
     if (this.readsFromStore) {
       const place = await this.workspaceService.readPlaceOf(workspaceId);
-      if (place.store) return { cwd: place.gitDir, own: { branch: branchForWorkspaceId(workspaceId), commit: place.store.commit } };
+      if (place.store) return { cwd: place.gitDir, own: { branch: branchForWorkspaceId(workspaceId), commit: place.store.tip } };
     }
     return { cwd: await this.repoDir(workspaceId), own: null };
   }
@@ -4600,7 +4600,7 @@ export class GitService implements IGitService {
     if (this.readsFromStore) {
       const place = await this.workspaceService.readPlaceOf(workspaceId);
       if (place.store) {
-        const anchored = refAtCommit(ref, place.store.commit);
+        const anchored = refAtCommit(ref, place.store.tip);
         if (anchored !== null) return { cwd: place.gitDir, ref: anchored };
       }
     }

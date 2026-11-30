@@ -36,6 +36,12 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
     readonly accessSaved = false,
     /** Which saves the tree holds (their ids), '' for none: what a reader caching what it read keys it by, beside the commit. */
     readonly savesKey = '',
+    /**
+     * The branch's own commit, when the tree is read at another: a draft read
+     * over the default branch as it stands now is read at a commit made for
+     * reading (`FloatingReads`). Null when the tree's commit is the branch's.
+     */
+    readonly tip: string | null = null,
   ) {
     this.workspaceDir = path.dirname(tree.root);
     this.repoName = path.basename(tree.root);

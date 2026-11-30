@@ -42,6 +42,7 @@ import {
 import { workspaceIdForBranch, branchForWorkspaceId, canonicalWorkspaceId } from '../../shared/workspace-id.js';
 import { StoreTree, type StoreObjects } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
+import type { FloatingReads } from './floating-reads.js';
 import { StoreReadFilesystem } from './store-read-filesystem.js';
 import { DraftWriter, EXECUTABLE_MODE, FILE_MODE, type DraftAuthor, type DraftChange, type DraftWriteDeps } from './draft-writer.js';
 import type { LocalFilesystem } from '@mastra/core/workspace';
@@ -429,7 +430,14 @@ export interface WorkspaceReadPlace {
    * Null when the checkout is read.
    */
   readonly store: {
+    /**
+     * The commit the files are read at. For a draft read over the default
+     * branch as it stands now (`readDraftsOverDefaultBranch`), a commit
+     * made for reading (`FloatingReads`): never one of the draft's own.
+     */
     readonly commit: string;
+    /** The draft's own commit, its published tip: what its history, and every read that names it as a branch, starts from. */
+    readonly tip: string;
     readonly files: StoreReadFiles;
     fetch(opts: FetchOptions): Promise<boolean>;
     /**
@@ -581,6 +589,34 @@ export class WorkspaceService implements IWorkspaceService {
   /** Make a draft's saves held in the database its commits now (`bundleSavesBeforeCheckoutWith`). */
   private bundleBeforeCheckout: ((workspaceId: string, branch: string) => Promise<void>) | null = null;
 
+  /** Where a draft with no checkout is read while the default branch moves on (`readDraftsOverDefaultBranch`). */
+  private floating: Pick<FloatingReads, 'at'> | null = null;
+
+  /**
+   * From here on, a draft with no checkout is read OVER THE DEFAULT BRANCH AS
+   * IT STANDS NOW: a file the draft did not change is the default branch's
+   * of today, not of the day the draft left it (`FloatingReads`). The
+   * draft's branch does not move for it. On together with the saves of such
+   * a draft going to the store: before that, its first save made a checkout
+   * at its own commit, and the draft would have gone back to old content.
+   */
+  readDraftsOverDefaultBranch(floating: Pick<FloatingReads, 'at'>): void {
+    this.floating = floating;
+  }
+
+  /**
+   * The default branch's commit as its checkout stands (its local head in
+   * the repository every checkout is a worktree of), else its published tip;
+   * null when the repository knows neither.
+   */
+  private async defaultBranchHead(): Promise<string | null> {
+    const local = `refs/heads/${this.kb.defaultBranch}`;
+    const published = `refs/remotes/origin/${this.kb.defaultBranch}`;
+    const out = (await this.gitRunner.run(this.repository.dir, ['for-each-ref', '--format=%(refname) %(objectname)', local, published])).stdout;
+    const heads = new Map(out.split(/\r?\n/).filter(Boolean).map((line) => line.trim().split(' ') as [string, string]));
+    return heads.get(local) ?? heads.get(published) ?? null;
+  }
+
   /**
    * Before a checkout is made of a draft that holds saves in the database,
    * `bundle` makes them its commits (the bundler, wired by the composition
@@ -644,7 +680,7 @@ export class WorkspaceService implements IWorkspaceService {
     const commit = view?.commit;
     if (view && commit) {
       const repository = this.repository;
-      return { repoDir: this.repoRoot(workspaceDir), gitDir: repository.dir, store: { commit, files: view, fetch: (opts) => repository.fetch(opts), accessSaved: view.accessSaved, savesKey: view.savesKey } };
+      return { repoDir: this.repoRoot(workspaceDir), gitDir: repository.dir, store: { commit, tip: view.tip ?? commit, files: view, fetch: (opts) => repository.fetch(opts), accessSaved: view.accessSaved, savesKey: view.savesKey } };
     }
     const checkoutDir = this.repoRoot(view ? await this.resolveWorkspaceDir(workspaceId) : workspaceDir);
     return { repoDir: checkoutDir, gitDir: checkoutDir, store: null };
@@ -788,13 +824,19 @@ export class WorkspaceService implements IWorkspaceService {
     // A write may have made the checkout while the refs were read: from then
     // on the checkout answers, as it does for every later read.
     if (this.branchDirs.has(branch) || (await besideDisk.exists(repoDir))) return null;
+    // A draft is read over the default branch as it stands now; the default branch is read as it is.
+    let at = { commit, tree };
+    if (this.floating && branch !== this.kb.defaultBranch) {
+      const main = await this.defaultBranchHead();
+      if (main !== null) at = await this.floating.at(commit, tree, main);
+    }
     let read = this.storeTrees.get(branch);
-    if (!read || read.commit !== commit) {
-      read = new StoreTree(repoDir, commit, tree, objects);
+    if (!read || read.commit !== at.commit) {
+      read = new StoreTree(repoDir, at.commit, at.tree, objects);
       this.storeTrees.set(branch, read);
     }
     const saved = await this.withSavesOf(workspaceId, branch, read);
-    return { workspaceDir, view: new StoreWorkspaceView(saved.tree, besideDisk, saved.accessSaved, saved.savesKey) };
+    return { workspaceDir, view: new StoreWorkspaceView(saved.tree, besideDisk, saved.accessSaved, saved.savesKey, commit) };
   }
 
   /**

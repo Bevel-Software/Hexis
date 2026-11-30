@@ -74,6 +74,7 @@ export type { DraftSaveRows, StoreReadFiles, WorkspaceReadPlace, WorkspaceServic
 export { GitStoreObjects, type StoreObjects } from './startup/store-tree.js';
 export { GitDraftStore, type DraftStore } from './draft-store.js';
 export { StoreLockingFilesystem } from './store-locking-filesystem.js';
+export { FloatingReads, type ReadCommit, type ChangedFile } from './floating-reads.js';
 export { DraftWriter, type DraftSaveSink, type DraftSaveRecord, type DraftReadNow, type DraftWriteDeps, type DraftAuthor } from './draft-writer.js';
 export { sessionIdInputOf } from './workspace.tools.js';
 export type { ReadForTool } from './workspace.tools.js';
