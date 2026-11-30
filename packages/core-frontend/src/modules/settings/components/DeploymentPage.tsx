@@ -5,7 +5,7 @@ import { useAdmin } from '../../admin';
 import { useSetupStatus } from '../../setup';
 import { SetupScreen } from '../../setup/components/SetupScreen';
 import { useAppRegistry } from '../../../core/registry';
-import { AgentInstructionsCard } from '../../toolbar/components/AgentInstructionsCard';
+import { AgentInstructionsCard } from './AgentInstructionsCard';
 
 /**
  * Deployment settings, routed at `/deployment` — the first-run setup screen
