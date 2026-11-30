@@ -709,7 +709,7 @@ export class AgentUploadStore {
   /** The accounts that hold a record here and no longer exist (see `gone-accounts.ts`). */
   private async accountsGone(): Promise<string[]> {
     const holders = (await this.records.entries()).map(([, record]) => record.userId);
-    return accountsGone(holders, this.accountExists, 'an upload');
+    return accountsGone(holders, this.accountExists, 'an upload', log);
   }
 
   /**

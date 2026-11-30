@@ -572,6 +572,8 @@ export interface ResolvedSetting {
 export const SETTINGS_CHANGED: SignalTopic<null> = { name: 'deployment-settings-changed' };
 /** How soon a worker that could not read the rows again tries once more. */
 const RELOAD_RETRY_MS = 5_000;
+/** How long a re-read of the rows is waited for before it is taken to have failed. */
+const RELOAD_READ_MS = 30_000;
 
 /**
  * One worker's copy of the stored rows, telling its owner of every change
@@ -628,6 +630,7 @@ export class DeploymentSettingsService {
   /** The deployment's signal: a save on one server-worker is told to the others, which read the rows again. */
   private readonly signal: ISignal | undefined;
   private readonly reloadRetryMs: number;
+  private readonly reloadReadMs: number;
   // eslint-disable-next-line bevel/no-worker-local-state -- callbacks of this worker's own graph, run when its copy was read again
   private readonly reloadListeners = new Set<() => void>();
   /** The reload in flight after another worker's save, and whether a further save arrived while it ran. */
@@ -658,11 +661,14 @@ export class DeploymentSettingsService {
       signal?: ISignal;
       /** Test seam: how soon a failed re-read is tried again. Default 5 s. */
       reloadRetryMs?: number;
+      /** Test seam: how long a re-read is waited for. Default 30 s. */
+      reloadReadMs?: number;
     } = {},
   ) {
     this.env = options.env ?? process.env;
     this.signal = options.signal;
     this.reloadRetryMs = options.reloadRetryMs ?? RELOAD_RETRY_MS;
+    this.reloadReadMs = options.reloadReadMs ?? RELOAD_READ_MS;
     for (const def of defs) this.defs.set(def.key, def);
     // No key configured means secrets cannot be stored — surfaced when someone
     // tries, rather than pretended away by writing plaintext.
@@ -749,7 +755,7 @@ export class DeploymentSettingsService {
           // so what replaces the copy is never older than the worker's own
           // last save.
           const changesWhenAsked = this.ownChanges;
-          const rows = await this.readRows();
+          const rows = await this.readRowsInTime();
           if (this.reloadingStopped) return;
           if (this.ownChanges !== changesWhenAsked) {
             this.reloadAgain = true;
@@ -805,6 +811,35 @@ export class DeploymentSettingsService {
     const rows = await this.readRows();
     if (this.reloadsApplied !== reloadsWhenAsked) return;
     this.stored = new StoredRows(this.noteOwnChange, rows);
+  }
+
+  /**
+   * The rows, for a reload: waited for no longer than `reloadReadMs`. A read
+   * that is never answered (a query hung on a connection that never says it
+   * is gone) would otherwise keep every later save elsewhere, and every gap,
+   * from being read at all: reloads are one at a time. Out of time, it has
+   * failed like any other and is tried again; whatever it brings later is
+   * dropped. The wait ends with the read or with its time, so a stop that
+   * waits for the reload in flight waits no longer than this.
+   */
+  private readRowsInTime(): Promise<Map<string, string>> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`the deployment settings were not read within ${this.reloadReadMs / 1000}s`)),
+        this.reloadReadMs,
+      );
+      timer.unref?.();
+      this.readRows().then(
+        (rows) => {
+          clearTimeout(timer);
+          resolve(rows);
+        },
+        (err: unknown) => {
+          clearTimeout(timer);
+          reject(err instanceof Error ? err : new Error(String(err)));
+        },
+      );
+    });
   }
 
   /** The stored rows as the database has them now, decrypted. */

@@ -592,7 +592,7 @@ export class AgentDownloadStore implements IAgentDownloadStore {
   /** The accounts that hold a request here and no longer exist (see `gone-accounts.ts`). */
   private async accountsGone(): Promise<string[]> {
     const holders = (await this.requests.entries()).map(([, request]) => request.userId);
-    return accountsGone(holders, this.accountExists, 'a download');
+    return accountsGone(holders, this.accountExists, 'a download', log);
   }
 
   /** Whether a fetch of one of `request`'s links is still sending, within its grace. */

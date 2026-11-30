@@ -28,6 +28,7 @@ import { McpAppService, type IMcpAppService } from '../modules/embed/mcp-app.js'
 import { createFileReaderRegistry } from '../modules/workspace/file-readers/file-reader.registry.js';
 import { RoutineWritePolicyService } from '../modules/workspace/routine-write-policy.js';
 import { KbStartupRunner } from '../modules/workspace/startup/kb-startup-runner.js';
+import { RunnerYetToBuild } from '../modules/workspace/startup/runner-yet-to-build.js';
 import { GroupsToPluginsStep } from '../modules/workspace/startup/steps/groups-to-plugins.step.js';
 import { PluginDisplayNamesStep } from '../modules/workspace/startup/steps/plugin-display-names.step.js';
 import { PluginManifestsStep } from '../modules/workspace/startup/steps/plugin-manifests.step.js';
@@ -752,7 +753,7 @@ async function buildCoreServices(
   // worker that may have missed the telling reads the saved settings again
   // and takes what they choose, as a worker started now would.
   repositorySource.onTookEffect((mode) => state.signal.publish(REPOSITORY_MODE_IN_EFFECT, { mode }));
-  const startupRunner: { built?: KbStartupRunner; runExpected: boolean } = { runExpected: false };
+  const startupRunner = new RunnerYetToBuild();
   state.signal.on(REPOSITORY_MODE_IN_EFFECT, 'every-worker', ({ mode }, origin) => {
     if (origin.local) return;
     // Shut FIRST, then switched. The save that put a mode in effect runs the
@@ -763,8 +764,7 @@ async function buildCoreServices(
     // The runner is built further down, after waits, and the signal is
     // listened to from here: a mode told in between is remembered and the
     // runner is shut on it the moment it exists.
-    if (startupRunner.built) startupRunner.built.expectRunElsewhere();
-    else startupRunner.runExpected = true;
+    startupRunner.expectRunElsewhere();
     repositorySource.putInEffect(mode);
   });
   state.signal.onGap(() => {
@@ -999,8 +999,7 @@ async function buildCoreServices(
   });
   // A repository mode another worker put in effect while this graph was
   // still being built (see `startupRunner` above): shut on the run it starts.
-  startupRunner.built = kbStartupRunner;
-  if (startupRunner.runExpected) kbStartupRunner.expectRunElsewhere();
+  startupRunner.built(kbStartupRunner);
   // Shared, workspace-independent store for oversized `call_tool_chain` results,
   // read back via `read_file`. Sibling of `workspacesRoot`, never committed.
   const spillStore = new SpillStore(config.spillRoot);

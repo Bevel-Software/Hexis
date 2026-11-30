@@ -933,6 +933,37 @@ describe('DeploymentSettingsService — with several server-workers', () => {
     expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
   });
 
+  /**
+   * Reloads are one at a time. A read that is never answered (a query hung
+   * on a connection that never says it is gone) would keep every later save
+   * elsewhere from being read on this worker, for the life of the process.
+   */
+  it('a re-read that is never answered is given up on, and the rows are read again', async () => {
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 10, reloadReadMs: 30 });
+      const select = table.db.select.bind(table.db);
+      let hang = true;
+      let hung = 0;
+      (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
+        if (hang) {
+          hung++;
+          return { from: () => new Promise<never>(() => undefined) };
+        }
+        return (select as (...a: unknown[]) => unknown)(...args);
+      };
+      await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+      await settled();
+      // The first read hung and was given up on; so was the one made after it.
+      await vi.waitFor(() => expect(hung).toBeGreaterThanOrEqual(2), { timeout: 2000 });
+      expect(b.resolve('kbRepoUrl')).toBe('');
+      hang = false;
+      await vi.waitFor(() => expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git'), { timeout: 2000 });
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+
   it('a worker that could not read the rows again tries until it can', async () => {
     const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
