@@ -25,7 +25,12 @@ import { GitRunError, type IGitRunner } from '../../shared/git.contract.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import { NodeGitRunner } from '../version-control/index.js';
 import { assertWithinDirectory } from '../../shared/path-containment.js';
-import { assertNoGitInternalsSegment, assertNotGitInternals, hasGitInternalsSegment } from '../../shared/git-internals.js';
+import {
+  assertNoGitInternalsSegment,
+  assertNotGitInternals,
+  hasGitInternalsSegment,
+  type GitInternalsLinks,
+} from '../../shared/git-internals.js';
 import { planZipEntries, type ZipPlanLimits, type ZipPlanSkip } from './zip-entry-rules.js';
 import { landingObstacle, type LandingObstacle } from './landing-obstacle.js';
 import {
@@ -36,7 +41,7 @@ import {
   VersionControlValidationError,
 } from '../../shared/domain-errors.js';
 import { workspaceIdForBranch, branchForWorkspaceId, canonicalWorkspaceId } from '../../shared/workspace-id.js';
-import { GitStoreObjects, StoreTree } from './startup/store-tree.js';
+import { StoreTree, type StoreObjects } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
 import {
   BranchNotFoundError,
@@ -501,7 +506,7 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   /** The repository's objects for workspaces read without a checkout; null until `readCheckoutlessFromStore`. */
-  private storeObjects: GitStoreObjects | null = null;
+  private storeObjects: StoreObjects | null = null;
   /** The tree each checkout-less branch was last read at, kept while its tip does not move. */
   private readonly storeTrees = new Map<string, StoreTree>();
   /** What sits beside a repository folder in a workspace (`tmp/`): read from the disk. */
@@ -515,16 +520,14 @@ export class WorkspaceService implements IWorkspaceService {
    * and the workspace is read from that checkout from then on.
    *
    * `disk` reads what sits beside the repository folder (the staged files
-   * under `tmp/`), as it does for a workspace with a checkout. `limits` bound
-   * what is remembered of the repository's objects across reads (see
-   * `GitStoreObjects`).
+   * under `tmp/`), as it does for a workspace with a checkout. `objects` is
+   * the repository's objects as these reads take them, bounded in what it
+   * remembers (`GitStoreObjects` over this service's repository, built by the
+   * composition root).
    */
-  readCheckoutlessFromStore(
-    disk: IFsProbe & ITreeWalker,
-    limits: { trees: number; blobBytes: number } = { trees: 20_000, blobBytes: 64 * 1024 * 1024 },
-  ): void {
+  readCheckoutlessFromStore(disk: IFsProbe & ITreeWalker, objects: StoreObjects): void {
     this.besideDisk = disk;
-    this.storeObjects = new GitStoreObjects(this.gitRunner, this.repository.dir, limits);
+    this.storeObjects = objects;
   }
 
   /**
@@ -573,42 +576,36 @@ export class WorkspaceService implements IWorkspaceService {
   /**
    * The git-folder guard's resolved check for a branch read from the
    * repository with no checkout (`checkoutDirToGuard` answered null): each of
-   * `inputs`, read every way a spelling can land (a backslash as a separator
-   * or a character, a leading slash or climb dropped, with or without the
-   * repository folder in front), is followed through the links the
-   * repository holds, and is refused (`GitInternalsError`) when one leads
-   * into the git folder or out of the repository. A route that makes the
-   * checkout after the guard then finds no such link on the path it was
-   * given. Nothing to check for a branch that has a checkout: the disk check
-   * covers it.
+   * `inputs` goes through the disk check's own rule (`assertNotGitInternals`:
+   * every way a spelling can land, a backslash as a separator or a
+   * character, a leading slash or climb dropped), with the links the
+   * repository holds followed in place of the disk's, and once more with
+   * the repository folder in front, as a route names a path inside it. It is
+   * refused (`GitInternalsError`) when one leads into the git folder. A link
+   * that leads out of the repository, or round in a loop, is no path into
+   * it, as on disk: whether it may be followed is the read's business, and
+   * the read refuses it. Nothing to check for a branch that has a checkout:
+   * the disk check covers it.
    */
   async assertStoreInputsNotGitInternals(workspaceId: string, inputs: readonly string[]): Promise<void> {
     const place = this.storeObjects ? await this.storeViewOf(workspaceId) : null;
     if (!place) return;
     const { workspaceDir, view } = place;
+    const repoDir = this.repoRoot(workspaceDir);
+    const links: GitInternalsLinks = {
+      realPath: async (abs) => {
+        if (!view.holds(abs)) return undefined;
+        const resolved = await view.resolvedPath(abs);
+        return resolved === null ? null : path.join(repoDir, resolved);
+      },
+    };
     for (const input of inputs) {
+      await assertNotGitInternals(workspaceDir, input, undefined, links);
       for (const spelling of new Set([input, input.replace(/\\/g, '/')])) {
         const anchored = spelling.replace(/^[\\/]+/, '').replace(/^(\.\.?[\\/])+/, '');
-        const inRepo = anchored === this.kbDirName || anchored.startsWith(`${this.kbDirName}/`) ? anchored : `${this.kbDirName}/${anchored}`;
-        for (const rel of new Set([anchored, inRepo])) {
-          // Joined, not resolved: what lands outside the repository folder is no path it holds, and is passed over.
-          const abs = path.join(workspaceDir, rel);
-          if (!view.holds(abs)) continue;
-          const resolved = await view.resolvedPath(abs);
-          if (resolved === null || hasGitInternalsSegment(resolved)) throw new GitInternalsError();
-        }
+        if (anchored === this.kbDirName || anchored.startsWith(`${this.kbDirName}/`)) continue;
+        await assertNotGitInternals(workspaceDir, `${this.kbDirName}/${anchored}`, undefined, links);
       }
-    }
-  }
-
-  /** Whether anything is at `p`: only absence is no; a probe that fails otherwise is said. */
-  private async anythingAt(p: string): Promise<boolean> {
-    try {
-      await fs.lstat(p);
-      return true;
-    } catch (err) {
-      if (isAbsence(err)) return false;
-      throw err;
     }
   }
 
@@ -627,12 +624,16 @@ export class WorkspaceService implements IWorkspaceService {
     // checkout of it is made in (`getOrCreateForBranch`).
     const workspaceDir = this.workspaceDirWithinRoot(workspaceIdForBranch(branch));
     const repoDir = this.repoRoot(workspaceDir);
-    if (await this.anythingAt(repoDir)) return null;
+    // Anything at the checkout's path (only absence is no; a probe that fails otherwise is said).
+    if (await besideDisk.exists(repoDir)) return null;
     // As fresh as any other read of the remote's refs: one fetch for every
     // workspace, within the window (a repository not made yet is made by it).
-    // One that fails leaves the refs as they were, which is what a checkout
-    // made now would be made from too.
-    await this.repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS });
+    // One that fails is said, as making the checkout would say it (it asks
+    // the remote for the branch): refs from before it are never served as
+    // the branch's.
+    if (!(await this.repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS }))) {
+      throw new Error(`git fetch origin failed: ${this.repository.lastFetchFailure() ?? 'unknown failure'}`);
+    }
     const tip = `refs/remotes/origin/${branch}`;
     try {
       await this.gitRunner.run(this.repository.dir, ['show-ref', '--verify', '--quiet', tip]);
@@ -648,7 +649,7 @@ export class WorkspaceService implements IWorkspaceService {
     if (!commit || !tree) throw new Error(`git rev-parse gave no commit and tree for ${tip}`);
     // A write may have made the checkout while the refs were read: from then
     // on the checkout answers, as it does for every later read.
-    if (this.branchDirs.has(branch) || (await this.anythingAt(repoDir))) return null;
+    if (this.branchDirs.has(branch) || (await besideDisk.exists(repoDir))) return null;
     let read = this.storeTrees.get(branch);
     if (!read || read.commit !== commit) {
       read = new StoreTree(repoDir, commit, tree, objects);

@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { realDisk } from '../../../../__tests__/real-disk.js';
-import { NodeGitRunner } from '../../../version-control/git/node-git-runner.js';
+import { NodeGitRunner } from '../../../version-control/index.js';
 import { gitCredentials } from '../../../../shared/git.contract.js';
 import type { WalkedEntry } from '../../../../shared/fs.contract.js';
 import { GitStoreObjects, StoreTree } from '../store-tree.js';
@@ -200,6 +200,24 @@ describe('StoreTree applies a step\'s ops as a checkout takes them', () => {
     expect(byPath.get('tools/run.sh')).toMatchObject({ mode: '100755' });
   });
 
+  it('keeps a folder an op emptied, as the disk keeps it, until the commit (which holds no empty folder)', async () => {
+    const tree = newTree();
+    const at = (rel: string) => path.join(storeRoot(), rel);
+    // Every file of Plugins/beta-two removed, the one file of `Knowledge/a b` moved out.
+    await tree.remove('Plugins/beta-two/access.md');
+    await tree.remove('Plugins/beta-two/broken.json');
+    await tree.move('Knowledge/a b/c.md', 'Moved.md');
+    expect(await tree.listDir(at('Plugins/beta-two'))).toEqual([]);
+    expect(shape(await tree.listDir(at('Plugins')))).toContain('beta-two:d');
+    expect((await tree.lstatOrNull(at('Knowledge/a b')))?.isDirectory()).toBe(true);
+    // A folder lands on an empty one, as `rename` lands it, and takes its place.
+    await tree.move('Knowledge/a-b', 'Plugins/beta-two');
+    expect(shape(await tree.listDir(at('Plugins/beta-two')))).toEqual(['d.md:f']);
+    // What reaches the commit is files only.
+    expect((await tree.changes()).every((c) => !c.path.endsWith('/'))).toBe(true);
+    expect((await tree.changes()).map((c) => c.path)).not.toContain('Knowledge/a b');
+  });
+
   it('counts a file moved away and back, or a removal of nothing, as no change', async () => {
     const tree = newTree();
     await tree.move('README.md', 'Elsewhere.md');
@@ -245,6 +263,11 @@ describe('StoreTree and links', () => {
     await run(['update-index', '--add', '--cacheinfo', `120000,${toReadme},readme-link`]);
     await run(['update-index', '--add', '--cacheinfo', `120000,${toPlugins},plugins-link`]);
     await run(['update-index', '--add', '--cacheinfo', `120000,${outside},Knowledge/out-link`]);
+    // Two links that lead to each other: a loop.
+    const toLoopB = await run(['hash-object', '-w', '--stdin'], 'loop-b');
+    const toLoopA = await run(['hash-object', '-w', '--stdin'], 'loop-a');
+    await run(['update-index', '--add', '--cacheinfo', `120000,${toLoopB},loop-a`]);
+    await run(['update-index', '--add', '--cacheinfo', `120000,${toLoopA},loop-b`]);
     const tree = await run(['write-tree']);
     const linkCommit = await run(['commit-tree', tree, '-p', commit, '-m', 'links']);
     linked = new StoreTree(storeRoot(), linkCommit, tree, new GitStoreObjects(runner, repo));
@@ -258,6 +281,10 @@ describe('StoreTree and links', () => {
     expect(await linked.readTextFile(at('readme-link'))).toBe('# Readme\n');
     expect(await linked.statOrNull(at('Knowledge/out-link'))).toBeNull();
     await expect(linked.readTextFile(at('Knowledge/out-link'))).rejects.toMatchObject({ code: 'ENOENT' });
+    // A loop is a broken tree, as the disk says (ELOOP), never an absent file.
+    await expect(linked.readTextFile(at('loop-a'))).rejects.toMatchObject({ code: 'ELOOP' });
+    await expect(linked.statOrNull(at('loop-a'))).rejects.toMatchObject({ code: 'ELOOP' });
+    await expect(linked.readJsonObject(at('loop-a'))).rejects.toMatchObject({ code: 'ELOOP' });
     // A walk lists a link as neither file nor folder, as the disk does.
     expect(shape(await linked.listDir(storeRoot()))).toContain('readme-link:l');
   });
@@ -303,35 +330,93 @@ describe('what the repository tree refuses', () => {
   });
 });
 
-describe('the blob cache when reads finish out of order', () => {
-  it('counts each remembered blob once, when one evicted in flight is read again', async () => {
-    const A = 'a'.repeat(40);
-    const B = 'b'.repeat(40);
-    // A git that answers each `cat-file --batch` only when the test says so.
+describe('what the repository objects remember, and for how long', () => {
+  /**
+   * A git that answers each 'cat-file --batch' and 'ls-tree' only when the test
+   * says so, and counts what it was asked: what the objects still remember is
+   * what they read without asking again.
+   */
+  function fakeGit() {
+    const asked: string[] = [];
     const waiting: Array<{ id: string; answer: (bytes: Buffer) => void }> = [];
-    const slow = {
+    const git = {
       ...runner,
-      run: ((_cwd: string, _args: string[], opts?: { input?: string }) =>
-        new Promise((resolve) => {
-          const id = String(opts?.input ?? '').trim();
-          waiting.push({ id, answer: (bytes) => resolve({ stdout: Buffer.concat([Buffer.from(`${id} blob ${bytes.length}\n`), bytes, Buffer.from('\n')]), stderr: '' }) });
-        })) as unknown as typeof runner.run,
+      run: ((_cwd: string, args: string[], opts?: { input?: string }) => {
+        if (args.includes('ls-tree')) {
+          const id = args[args.length - 1]!;
+          asked.push('tree ' + id);
+          return Promise.resolve({ stdout: '', stderr: '' });
+        }
+        const id = String(opts?.input ?? '').trim();
+        asked.push('blob ' + id);
+        return new Promise((resolve) => {
+          waiting.push({ id, answer: (bytes) => resolve({ stdout: Buffer.concat([Buffer.from(id + ' blob ' + bytes.length + '\n'), bytes, Buffer.from('\n')]), stderr: '' }) });
+        });
+      }) as unknown as typeof runner.run,
     };
-    const objects = new GitStoreObjects(slow, repo, { trees: 10, blobBytes: 10 });
-    const held = objects as unknown as { blobBytes: number; blobSize: Map<string, number> };
-    const first = objects.blob(A);
-    const big = objects.blob(B);
-    waiting.find((w) => w.id === B)!.answer(Buffer.alloc(12));
+    const answer = (id: string, bytes: Buffer, nth = 0) => waiting.filter((w) => w.id === id)[nth]!.answer(bytes);
+    return { git, asked, answer };
+  }
+  const settle = () => new Promise((r) => setImmediate(r));
+  const ids = { A: 'a'.repeat(40), B: 'b'.repeat(40), C: 'c'.repeat(40) };
+
+  it('keeps folders up to its bound, the least recently read going first', async () => {
+    const { git, asked } = fakeGit();
+    const objects = new GitStoreObjects(git, repo, { trees: 2, blobBytes: 100 });
+    await objects.tree(ids.A);
+    await objects.tree(ids.B);
+    await objects.tree(ids.A); // A read again: B is now the least recently read
+    await objects.tree(ids.C); // over the bound: B goes
+    asked.length = 0;
+    await objects.tree(ids.A);
+    await objects.tree(ids.C);
+    expect(asked).toEqual([]);
+    await objects.tree(ids.B);
+    expect(asked).toEqual(['tree ' + ids.B]);
+  });
+
+  it('keeps file bytes up to its bound, the least recently read going first', async () => {
+    const { git, asked, answer } = fakeGit();
+    const objects = new GitStoreObjects(git, repo, { trees: 10, blobBytes: 10 });
+    const a = objects.blob(ids.A);
+    answer(ids.A, Buffer.alloc(4));
+    await a;
+    const b = objects.blob(ids.B);
+    answer(ids.B, Buffer.alloc(4));
+    await b;
+    await objects.blob(ids.A); // A read again: B is now the least recently read
+    const c = objects.blob(ids.C);
+    answer(ids.C, Buffer.alloc(4)); // 12 bytes, over the bound: B goes
+    await c;
+    await settle();
+    asked.length = 0;
+    await objects.blob(ids.A);
+    await objects.blob(ids.C);
+    expect(asked).toEqual([]);
+    void objects.blob(ids.B);
+    expect(asked).toEqual(['blob ' + ids.B]);
+  });
+
+  it('counts a blob once when one evicted in flight is read again, so it evicts no more than its bound asks', async () => {
+    const { git, asked, answer } = fakeGit();
+    const objects = new GitStoreObjects(git, repo, { trees: 10, blobBytes: 10 });
+    const first = objects.blob(ids.A);
+    const big = objects.blob(ids.B);
+    answer(ids.B, Buffer.alloc(12)); // over the bound alone: evicts A, still in flight
     await big;
-    // B (over the bound) evicted A, still in flight; A is asked for again.
-    const again = objects.blob(A);
-    waiting.filter((w) => w.id === A)[0]!.answer(Buffer.alloc(4));
+    const again = objects.blob(ids.A); // A asked for again: a second read
+    answer(ids.A, Buffer.alloc(4), 0);
     await first;
-    waiting.filter((w) => w.id === A)[1]!.answer(Buffer.alloc(4));
+    answer(ids.A, Buffer.alloc(4), 1);
     await again;
-    await new Promise((r) => setImmediate(r));
-    const sum = [...held.blobSize.values()].reduce((a, b) => a + b, 0);
-    expect(held.blobBytes).toBe(sum);
-    expect(held.blobBytes).toBeLessThanOrEqual(10);
+    await settle();
+    // 4 bytes held. A third blob of 4 fits beside A: A stays. Counted twice, A would have gone.
+    const c = objects.blob(ids.C);
+    answer(ids.C, Buffer.alloc(4));
+    await c;
+    await settle();
+    asked.length = 0;
+    await objects.blob(ids.A);
+    expect(asked).toEqual([]);
   });
 });

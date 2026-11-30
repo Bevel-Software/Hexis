@@ -4,10 +4,10 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { NodeFs } from '../../kb-fs/node-fs.js';
-import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
+import { NodeGitRunner } from '../../version-control/index.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
-import type { WorkspaceService } from '../../workspace/index.js';
+import { GitStoreObjects, type WorkspaceService } from '../../workspace/index.js';
 import { AccessControlService, refAtCommit, type AccessModel } from '../access-control.service.js';
 import type { IHeadMaps } from '../head-access-map.js';
 
@@ -101,8 +101,8 @@ afterEach(async () => {
 });
 
 function workspaces(): WorkspaceService {
-  const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, new NodeFs(), new NodeGitRunner());
-  ws.readCheckoutlessFromStore(new NodeFs());
+  const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
+  ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')));
   return ws;
 }
 
@@ -110,7 +110,7 @@ function workspaces(): WorkspaceService {
 const NO_MAPS: IHeadMaps<AccessModel> = { headOf: async () => null, at: async () => null };
 
 function accessOf(ws: WorkspaceService, maps?: IHeadMaps<AccessModel>): AccessControlService {
-  const svc = new AccessControlService(ws, KB.kbDirName, new NodeFs(), [], new NodeGitRunner(), undefined, {}, undefined, undefined, maps);
+  const svc = new AccessControlService(ws, KB.kbDirName, realDisk(), [], new NodeGitRunner(), undefined, {}, undefined, undefined, maps);
   svc.readCheckoutlessFromStore();
   return svc;
 }
@@ -188,4 +188,46 @@ describe('the access check reads a draft with no checkout at its commit', () => 
     expect(refAtCommit('origin/HEAD', c)).toBe('origin/HEAD');
     expect(refAtCommit('refs/heads/ann/draft', c)).toBe('refs/heads/ann/draft');
   });
+
+  it('anchors every revision step after HEAD to the draft commit, and refuses every other suffix', () => {
+    const c = 'a'.repeat(40);
+    // Peels and chained steps stay on the draft's commit, never reach the repository's HEAD.
+    expect(refAtCommit('HEAD^{commit}', c)).toBe(`${c}^{commit}`);
+    expect(refAtCommit('HEAD^{}', c)).toBe(`${c}^{}`);
+    expect(refAtCommit('@^{commit}', c)).toBe(`${c}^{commit}`);
+    expect(refAtCommit('HEAD~1^{tree}', c)).toBe(`${c}~1^{tree}`);
+    expect(refAtCommit('HEAD^2~3', c)).toBe(`${c}^2~3`);
+    expect(refAtCommit('@~', c)).toBe(`${c}~`);
+    // A path, a range, a reflog, a search: refused.
+    expect(refAtCommit('HEAD:Open/Doc.md', c)).toBeNull();
+    expect(refAtCommit('HEAD~1:Open/Doc.md', c)).toBeNull();
+    expect(refAtCommit('HEAD..main', c)).toBeNull();
+    expect(refAtCommit('HEAD~1..main', c)).toBeNull();
+    expect(refAtCommit('HEAD^@', c)).toBeNull();
+    expect(refAtCommit('HEAD^{/fix}', c)).toBeNull();
+    expect(refAtCommit('@{1}', c)).toBeNull();
+    expect(refAtCommit('@{u}', c)).toBeNull();
+    // A per-checkout name with a suffix is still the checkout's.
+    expect(refAtCommit('ORIG_HEAD^{}', c)).toBeNull();
+    expect(refAtCommit('MERGE_HEAD~1', c)).toBeNull();
+    expect(refAtCommit('FETCH_HEAD:x', c)).toBeNull();
+    // A branch that only begins with the letters is a name like any other.
+    expect(refAtCommit('HEADquarters', c)).toBe('HEADquarters');
+    expect(refAtCommit('HEAD-notes', c)).toBe('HEAD-notes');
+  });
+
+  it('answers HEAD with a peel at the draft commit, not the default branch', async () => {
+    const ws = workspaces();
+    await ws.getOrCreateForBranch('main');
+    await git(root, ['-C', path.join(root, 'workspaces.repository', 'knowledge-base.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+    for (const maps of [undefined, NO_MAPS]) {
+      const svc = accessOf(ws, maps);
+      for (const ref of ['HEAD^{commit}', 'HEAD^{}', '@^{commit}']) {
+        const at = await svc.canReadBatchAtRef(WS, ref, 'out@x.io', PATHS);
+        expect(at && Object.fromEntries(at), ref).toMatchObject({ 'Hidden/Plan.md': true, 'Open/Doc.md': false, 'Team/Notes.md': true });
+      }
+      expect(await svc.canReadBatchAtRef(WS, 'HEAD:Open/Doc.md', 'out@x.io', PATHS)).toBeNull();
+    }
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
 });
