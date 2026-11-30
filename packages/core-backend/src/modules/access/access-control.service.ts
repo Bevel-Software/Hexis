@@ -402,8 +402,25 @@ const CHECKOUT_ONLY_NAMES = new Set([
   'NOTES_MERGE_REF',
 ]);
 
-/** Ref namespaces kept per checkout, and the spellings that reach another checkout's own refs. */
-const CHECKOUT_ONLY_PREFIXES = ['refs/worktree/', 'refs/bisect/', 'refs/rewritten/', 'worktrees/', 'main-worktree/'];
+/** Ref namespaces kept per checkout. */
+const CHECKOUT_ONLY_PREFIXES = ['refs/worktree/', 'refs/bisect/', 'refs/rewritten/'];
+
+/** Whether `name` is one a checkout keeps for itself: `HEAD`, a per-worktree name, or one of its namespaces. */
+function isCheckoutOwn(name: string): boolean {
+  return name === 'HEAD' || CHECKOUT_ONLY_NAMES.has(name) || CHECKOUT_ONLY_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
+
+/**
+ * Whether `name` is a checkout's own ref, read directly or through git's
+ * spellings for another checkout's (`worktrees/<id>/<ref>`,
+ * `main-worktree/<ref>`). Those spellings reach another checkout only for
+ * such a ref: git reads `worktrees/x/notes` as an ordinary branch of that
+ * name, which the shared repository answers alike for every checkout.
+ */
+function isCheckoutOnly(name: string): boolean {
+  const other = /^(?:worktrees\/[^/]+|main-worktree)\/(.+)$/.exec(name);
+  return isCheckoutOwn(other ? other[1]! : name);
+}
 
 /** `~n`, `^n` and `^{type}` steps, chained, and nothing else. */
 const REVISION_STEPS = /^(?:~\d*|\^\d*|\^\{[a-z]*\})+$/;
@@ -421,8 +438,9 @@ const REVISION_STEPS = /^(?:~\d*|\^\d*|\^\{[a-z]*\})+$/;
  *   So is any other suffix on `HEAD` (`^@`, `^{/text}`).
  * - A name only a checkout has (`ORIG_HEAD`, `AUTO_MERGE` and git's other
  *   per-worktree names, `refs/worktree/`, `refs/bisect/`, `refs/rewritten/`,
- *   another checkout's `worktrees/<name>/…` and `main-worktree/…`), with or
- *   without steps after it, is refused.
+ *   and those of another checkout through `worktrees/<id>/…` and
+ *   `main-worktree/…`), with or without steps after it, is refused. A branch
+ *   merely named `worktrees/<x>` is a name like any other.
  * - Any other name (a branch, a tag, `origin/main`, a commit, and a branch
  *   that merely starts with the letters: `HEAD.notes`, `HEADquarters`,
  *   `MYHEAD`) is the repository's alike for every checkout, and is asked as
@@ -438,7 +456,7 @@ export function refAtCommit(ref: string, commit: string): string | null {
     if (/^[~^]/.test(rest)) return null;
   }
   const name = ref.split(/[~^]/, 1)[0]!;
-  if (CHECKOUT_ONLY_NAMES.has(name) || CHECKOUT_ONLY_PREFIXES.some((prefix) => name.startsWith(prefix))) return null;
+  if (isCheckoutOnly(name)) return null;
   return ref;
 }
 
