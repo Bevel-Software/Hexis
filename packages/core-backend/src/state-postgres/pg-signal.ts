@@ -43,14 +43,18 @@ type Envelope =
   /**
    * A published signal. `p` is the payload, or `r` the key it is parked
    * under. `n` counts worker `w`'s signals: each is one more than the last.
+   * `at` is when it was published, by the publisher's clock (epoch ms).
    */
-  | { w: string; t: string; n?: number; p?: unknown; r?: string }
+  | { w: string; t: string; n?: number; at?: number; p?: unknown; r?: string }
   /** A question for whichever worker can answer. */
   | { w: string; ask: string; id: string; q: unknown }
   /** An answer, for worker `to`. */
   | { w: string; re: string; to: string; a: unknown }
-  /** Signals of worker `w` may be missing or late: what is kept from them is stale. */
-  | { w: string; gap: true };
+  /**
+   * Signals of worker `w` may be missing or late: what is kept from them is
+   * stale. `n`: the highest number among the signals it gave up on.
+   */
+  | { w: string; gap: true; n?: number };
 
 /**
  * The channel one knowledge base's workers talk on. Everything heard on it
@@ -68,6 +72,17 @@ export interface PgSignalOptions {
   ioMs?: number;
   /** How long a stop waits for the queue to leave. Default 5 s. */
   stopFlushMs?: number;
+  /** How many workers' latest signal numbers are kept. Default 1,000. */
+  maxWorkersHeard?: number;
+  /**
+   * How long after it was published a signal is still delivered. Default: 30
+   * s, or three times `ioMs` when that is longer. The workers' clocks must
+   * agree to well within it; past it every signal is treated as missed,
+   * which is correct and slow.
+   */
+  staleMs?: number;
+  /** Test seam: this worker's clock. */
+  now?: () => number;
 }
 
 /**
@@ -104,6 +119,8 @@ export class PgSignal {
   private unansweredIo = 0;
   /** How many signals this worker has published; each carries its number. */
   private sent = 0;
+  /** The highest number among the signals this worker gave up on sending. */
+  private gaveUpThrough = 0;
   /** The number of the latest signal heard from each other worker (see `onNotification`). */
   private readonly heardFrom = new Map<string, number>();
   private readonly waiting = new Map<string, (answer: unknown) => void>();
@@ -119,14 +136,21 @@ export class PgSignal {
     this.channel = signalChannel(opts.tenantKey ?? '');
     this.ioMs = opts.ioMs ?? IO_MS;
     this.stopFlushMs = opts.stopFlushMs ?? STOP_FLUSH_MS;
+    this.now = opts.now ?? Date.now;
+    // Three times what a send is waited for: well past any notification that
+    // was not given up on, and room for the workers' clocks to differ.
+    this.staleMs = opts.staleMs ?? Math.max(3 * this.ioMs, 30_000);
   }
+
+  private readonly now: () => number;
+  private readonly staleMs: number;
 
   private readonly ioMs: number;
   private readonly stopFlushMs: number;
 
   /** What `MemorySignal` is given as `relay`. */
   readonly relay = (signal: { topic: string; payload: unknown }): void => {
-    this.send({ w: this.local.workerId, t: signal.topic, n: ++this.sent, p: signal.payload ?? null });
+    this.send({ w: this.local.workerId, t: signal.topic, n: ++this.sent, at: this.now(), p: signal.payload ?? null });
   };
 
   /** What `MemorySignal` is given as `askOthers`. */
@@ -229,10 +253,12 @@ export class PgSignal {
       // as stale first, then hear these.
       const saysGap = this.owesGap;
       if (saysGap) {
-        const wire = JSON.stringify({ w: this.local.workerId, gap: true } satisfies Envelope);
+        const wire = JSON.stringify({ w: this.local.workerId, gap: true, n: this.gaveUpThrough } satisfies Envelope);
         batch.push(wire);
         bytes += Buffer.byteLength(wire) + 1;
       }
+      /** The highest number among the signals in this batch. */
+      let batchThrough = 0;
       while (this.queue.length > 0) {
         let wire: string;
         try {
@@ -258,7 +284,8 @@ export class PgSignal {
         if (batch.length > 0 && bytes + size > MAX_NOTIFY_BYTES) break;
         batch.push(wire);
         bytes += size;
-        this.queue.shift();
+        const left = this.queue.shift();
+        if (left && 't' in left && left.n !== undefined) batchThrough = Math.max(batchThrough, left.n);
       }
       // (A signal given up on while this batch was built, one that could not
       // be parked, is said with the batch after: with the next signal.)
@@ -271,6 +298,7 @@ export class PgSignal {
         // Given up on, not cancelled: the database may still take it, after
         // what is sent next. The next notification that leaves says so.
         this.owesGap = true;
+        this.gaveUpThrough = Math.max(this.gaveUpThrough, batchThrough);
         log.error(
           `could not send ${signals} signal(s) to the other workers in time; they are given up on, and may be missing or arrive late:`,
           { err },
@@ -290,10 +318,26 @@ export class PgSignal {
       await this.io(() => this.opts.parked.set(key, envelope.p ?? null, { ttlMs: PARKED_TTL_MS }));
     } catch (err) {
       this.owesGap = true;
+      this.gaveUpThrough = Math.max(this.gaveUpThrough, envelope.n ?? 0);
       log.error(`could not park the payload of a "${envelope.t}" signal; it is dropped:`, { err });
       return null;
     }
-    return JSON.stringify({ w: envelope.w, t: envelope.t, n: envelope.n, r: key });
+    return JSON.stringify({ w: envelope.w, t: envelope.t, n: envelope.n, at: envelope.at, r: key });
+  }
+
+  /** The latest signal number known of worker `w` is at least `n`. */
+  private noteHeard(w: string, n: number): void {
+    const heard = this.heardFrom.get(w) ?? 0;
+    // Kept in the order they were last heard from, so the one let go of when
+    // there are too many is the worker silent for longest: one that
+    // restarted (a worker has a new id at every start) long enough ago that
+    // nothing of it can still be on its way. The others keep their numbers.
+    this.heardFrom.delete(w);
+    this.heardFrom.set(w, Math.max(heard, n));
+    if (this.heardFrom.size > (this.opts.maxWorkersHeard ?? MAX_WORKERS_HEARD)) {
+      const silentLongest = this.heardFrom.keys().next().value;
+      if (silentLongest !== undefined) this.heardFrom.delete(silentLongest);
+    }
   }
 
   private onNotification(payload: string): void {
@@ -307,6 +351,10 @@ export class PgSignal {
     for (const envelope of envelopes) {
       if (envelope.w === this.local.workerId) continue;
       if ('gap' in envelope) {
+        // The signals given up on are numbered up to `n`: none of them is
+        // delivered if it still arrives, whatever else has been heard from
+        // that worker since (a question or an answer carries no number).
+        if (envelope.n !== undefined) this.noteHeard(envelope.w, envelope.n);
         // In its place among the arrivals: before the signals that came with it.
         this.arrivals = this.arrivals.then(() => this.local.gap());
       } else if ('t' in envelope) {
@@ -316,13 +364,22 @@ export class PgSignal {
         // and have read things again since: what this one says is from
         // before that, and acting on it now would put the old back.
         if (envelope.n !== undefined) {
-          const heard = this.heardFrom.get(envelope.w) ?? 0;
-          if (envelope.n <= heard) {
+          if (envelope.n <= (this.heardFrom.get(envelope.w) ?? 0)) {
             log.warn(`a "${envelope.t}" signal arrived after later ones of the same worker and is not delivered`);
             continue;
           }
-          if (this.heardFrom.size >= MAX_WORKERS_HEARD && !this.heardFrom.has(envelope.w)) this.heardFrom.clear();
-          this.heardFrom.set(envelope.w, envelope.n);
+          this.noteHeard(envelope.w, envelope.n);
+        }
+        // And one that was long on its way, with nothing of its worker heard
+        // since to tell it by, may be behind what ANOTHER worker has said
+        // meanwhile. A notification arrives within milliseconds; one that
+        // took longer than a send is waited for was given up on by its
+        // sender. Not delivered: what is kept is treated as stale instead,
+        // and read again as it is now.
+        if (envelope.at !== undefined && this.now() - envelope.at > this.staleMs) {
+          log.warn(`a "${envelope.t}" signal was ${Math.round((this.now() - envelope.at) / 1000)}s on its way and is not delivered; treating it as missed`);
+          this.arrivals = this.arrivals.then(() => this.local.gap());
+          continue;
         }
         void this.onSignal(envelope);
       } else if ('ask' in envelope) void this.onAsk(envelope);

@@ -4,6 +4,11 @@ import { logger } from '../shared/logging.js';
 
 const log = logger('state-session');
 
+/** Whether a statement's failure is the server's own answer (it names a severity), as opposed to no answer at all. */
+function answeredByServer(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && typeof (err as { severity?: unknown }).severity === 'string';
+}
+
 /** The slice of a `pg.Client` the session uses, so a suite can hand in a double. */
 export interface SessionClient {
   query(text: string, values?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }>;
@@ -78,8 +83,20 @@ export class PgStateSession {
   /** Run one statement on the session's connection, connecting first if need be. */
   async query(text: string, values?: unknown[]): Promise<Array<Record<string, unknown>>> {
     const client = await this.ready();
-    const { rows } = await client.query(text, values);
-    return rows;
+    try {
+      const { rows } = await client.query(text, values);
+      return rows;
+    } catch (err) {
+      // A failure the SERVER answered with (it has a severity) leaves the
+      // connection as it was: the statement did not run. Any other (the
+      // statement's time ran out, the socket broke) leaves it unknown whether
+      // the statement ran: an advisory lock asked for may be granted a moment
+      // later, on a connection whose caller has been told it failed, and
+      // nobody would ever give it back. Such a connection is retired: ended,
+      // which releases whatever it holds, and reported lost like any other.
+      if (!answeredByServer(err)) this.markLost(client);
+      throw err;
+    }
   }
 
   /**
