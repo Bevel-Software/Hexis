@@ -36,7 +36,7 @@ import {
   VersionControlValidationError,
 } from '../../shared/domain-errors.js';
 import { workspaceIdForBranch, branchForWorkspaceId, canonicalWorkspaceId } from '../../shared/workspace-id.js';
-import { GitStoreObjects, StoreTree } from './startup/store-tree.js';
+import { StoreTree, type StoreObjects } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
 import {
   BranchNotFoundError,
@@ -485,7 +485,7 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   /** The repository's objects for workspaces read without a checkout; null until `readCheckoutlessFromStore`. */
-  private storeObjects: GitStoreObjects | null = null;
+  private storeObjects: StoreObjects | null = null;
   /** The tree each checkout-less branch was last read at, kept while its tip does not move. */
   private readonly storeTrees = new Map<string, StoreTree>();
   /** What sits beside a repository folder in a workspace (`tmp/`): read from the disk. */
@@ -499,16 +499,14 @@ export class WorkspaceService implements IWorkspaceService {
    * and the workspace is read from that checkout from then on.
    *
    * `disk` reads what sits beside the repository folder (the staged files
-   * under `tmp/`), as it does for a workspace with a checkout. `limits` bound
-   * what is remembered of the repository's objects across reads (see
-   * `GitStoreObjects`).
+   * under `tmp/`), as it does for a workspace with a checkout. `objects` is
+   * the repository's objects as these reads take them, bounded in what it
+   * remembers (`GitStoreObjects` over this service's repository, built by the
+   * composition root).
    */
-  readCheckoutlessFromStore(
-    disk: IFsProbe & ITreeWalker,
-    limits: { trees: number; blobBytes: number } = { trees: 20_000, blobBytes: 64 * 1024 * 1024 },
-  ): void {
+  readCheckoutlessFromStore(disk: IFsProbe & ITreeWalker, objects: StoreObjects): void {
     this.besideDisk = disk;
-    this.storeObjects = new GitStoreObjects(this.gitRunner, this.repository.dir, limits);
+    this.storeObjects = objects;
   }
 
   /**
@@ -526,17 +524,6 @@ export class WorkspaceService implements IWorkspaceService {
     return { workspaceDir: await this.resolveWorkspaceDir(workspaceId), view: null };
   }
 
-  /** Whether anything is at `p`: only absence is no; a probe that fails otherwise is said. */
-  private async anythingAt(p: string): Promise<boolean> {
-    try {
-      await fs.lstat(p);
-      return true;
-    } catch (err) {
-      if (isAbsence(err)) return false;
-      throw err;
-    }
-  }
-
   /** The repository's answer for a branch with no checkout, or null when the checkout path must decide. */
   private async storeViewOf(workspaceId: string): Promise<{ workspaceDir: string; view: StoreWorkspaceView } | null> {
     const objects = this.storeObjects;
@@ -552,12 +539,16 @@ export class WorkspaceService implements IWorkspaceService {
     // checkout of it is made in (`getOrCreateForBranch`).
     const workspaceDir = this.workspaceDirWithinRoot(workspaceIdForBranch(branch));
     const repoDir = this.repoRoot(workspaceDir);
-    if (await this.anythingAt(repoDir)) return null;
+    // Anything at the checkout's path (only absence is no; a probe that fails otherwise is said).
+    if (await besideDisk.exists(repoDir)) return null;
     // As fresh as any other read of the remote's refs: one fetch for every
     // workspace, within the window (a repository not made yet is made by it).
-    // One that fails leaves the refs as they were, which is what a checkout
-    // made now would be made from too.
-    await this.repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS });
+    // One that fails is said, as making the checkout would say it (it asks
+    // the remote for the branch): refs from before it are never served as
+    // the branch's.
+    if (!(await this.repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS }))) {
+      throw new Error(`git fetch origin failed: ${this.repository.lastFetchFailure() ?? 'unknown failure'}`);
+    }
     const tip = `refs/remotes/origin/${branch}`;
     try {
       await this.gitRunner.run(this.repository.dir, ['show-ref', '--verify', '--quiet', tip]);
@@ -573,7 +564,7 @@ export class WorkspaceService implements IWorkspaceService {
     if (!commit || !tree) throw new Error(`git rev-parse gave no commit and tree for ${tip}`);
     // A write may have made the checkout while the refs were read: from then
     // on the checkout answers, as it does for every later read.
-    if (this.branchDirs.has(branch) || (await this.anythingAt(repoDir))) return null;
+    if (this.branchDirs.has(branch) || (await besideDisk.exists(repoDir))) return null;
     let read = this.storeTrees.get(branch);
     if (!read || read.commit !== commit) {
       read = new StoreTree(repoDir, commit, tree, objects);
