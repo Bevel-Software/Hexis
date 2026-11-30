@@ -28,6 +28,8 @@ import { McpAppService, type IMcpAppService } from '../modules/embed/mcp-app.js'
 import { createFileReaderRegistry } from '../modules/workspace/file-readers/file-reader.registry.js';
 import { RoutineWritePolicyService } from '../modules/workspace/routine-write-policy.js';
 import { KbStartupRunner } from '../modules/workspace/startup/kb-startup-runner.js';
+import { StartupFs } from '../modules/workspace/startup/startup-fs.js';
+import { GitStoreObjects } from '../modules/workspace/startup/store-tree.js';
 import { GroupsToPluginsStep } from '../modules/workspace/startup/steps/groups-to-plugins.step.js';
 import { PluginDisplayNamesStep } from '../modules/workspace/startup/steps/plugin-display-names.step.js';
 import { PluginManifestsStep } from '../modules/workspace/startup/steps/plugin-manifests.step.js';
@@ -933,6 +935,11 @@ async function buildCoreServices(
     // What it keeps beyond a request, shared with the other server-workers.
     { locks: state.locks, signal: state.signal },
   );
+  // A draft with no checkout (one the boot never made, one removed with
+  // KB_REMOVE_DRAFT_CHECKOUTS) is read from the repository: reading it no
+  // longer checks it out. Writing to it still does.
+  // What it reads through: the one repository's objects, bounded in what they remember.
+  workspaceService.readCheckoutlessFromStore(disk, new GitStoreObjects(gitRunner, kbRepository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 }));
   // The KB startup phase: every seeding, scaffolding and migration concern,
   // run through one runner at the deployment's quiet moments (boot + setup
   // completion) instead of lazily on branch loads. Root folders this
@@ -943,19 +950,24 @@ async function buildCoreServices(
   // Core's steps first, in dependency order — the Groups→Plugins migration
   // reshapes trees the template top-up would otherwise re-scaffold — then
   // whatever the distribution appends.
+  // The disk the steps that visit every branch read through: a draft with no
+  // working copy is read from the repository, so a boot makes no checkout of
+  // it (see `startup-fs.ts`). The steps that visit only protected branches,
+  // which keep their checkouts, read the plain disk.
+  const startupFs = new StartupFs(disk);
   const kbStartupSteps = [
     // (The note about anything sitting BESIDE a checkout is not a step: it is
     // read-only, needs no remote, and must be said even on a deployment whose
     // setup never finished — so `noteBesideCheckout` runs once from the server
     // builder, ahead of this gated phase.)
-    new GroupsToPluginsStep(disk, kb),
-    new PluginManifestsStep(disk, kb),
+    new GroupsToPluginsStep(startupFs, kb),
+    new PluginManifestsStep(startupFs, kb),
     // After the manifests step: a folder that only just got its manifest got
     // one the renderer wrote, which already carries the display name — the
     // backfill then has nothing to do for it. Ordered the other way, the
     // backfill would walk a tree still missing those manifests.
-    new PluginDisplayNamesStep(disk, kb),
-    new PersonalSpacesStep(disk, kb),
+    new PluginDisplayNamesStep(startupFs, kb),
+    new PersonalSpacesStep(startupFs, kb),
     new TemplateFilesStep(disk, kb, extraDirs),
     new RolesYamlStep(disk, [config.adminEmail]),
     ...(ports.kbStartupSteps ?? []),
@@ -976,6 +988,18 @@ async function buildCoreServices(
     // The one repository every branch workspace is a worktree of — the same
     // instance the workspace service holds (see `kbRepository` above).
     repository: kbRepository,
+    startupFs,
+    // What the drafts a run serves from the repository read it through: one per run.
+    storeObjects: (repositoryDir) => new GitStoreObjects(gitRunner, repositoryDir),
+    // For the one-time removal of draft checkouts (`KB_REMOVE_DRAFT_CHECKOUTS`):
+    // a checkout with anything queued or locked in it stays, and one that went
+    // leaves the workspace service's cache. Reaches FORWARD to the services,
+    // like `onCloneDiscarded` below.
+    draftCheckouts: {
+      inUse: async (workspaceId) =>
+        (await pendingCommitsService.hasAnyForWorkspace(workspaceId)) || (await fileLockService.hasAnyActive(workspaceId)),
+      forget: (workspaceId) => workspaceService.forgetClone(workspaceId),
+    },
     kbDirName,
     templateDir: config.kbTemplateDir,
     defaultBranch: () => kb.defaultBranch,
@@ -1111,6 +1135,8 @@ async function buildCoreServices(
     // So a checkout reported changed to this server-worker is reported to the others.
     state.signal,
   );
+  // And checked where it is read: at its commit, with no checkout made to check it.
+  accessControl.readCheckoutlessFromStore();
   // Creator read-grant on creation: read is default-deny and the roots grant
   // it to nobody, so every surface that starts a new folder at a root (human
   // routes, agent tools, upload apply) consults this planner to keep the new
@@ -1130,6 +1156,8 @@ async function buildCoreServices(
   // (Each of the four catalogs below is given the signal, so a drop made on
   // one server-worker reaches the copy every other worker keeps.)
   const skillService = new SkillService(workspaceService, accessControl, kb, disk, Date.now, state.signal);
+  // A draft's skills, named by branch, are read from the repository when it has no checkout.
+  skillService.readCheckoutlessFromStore();
   // Tool manuals: user-authored `*.tool` files under `Plugins/` in the default
   // branch — access-controlled like Skills, served to external agents via
   // `GET /api/agent/all-tools` and registered on the MCP proxy's UTCP client.
@@ -1223,6 +1251,8 @@ async function buildCoreServices(
     // which accounts are live.
     authService,
   );
+  // A draft page's branch status and branch list, for a draft with no checkout, make none.
+  gitService.readCheckoutlessFromStore();
   // `get_skill` with a `version` reads the skill out of the default branch's
   // history; the skill service is built before git exists, so git is handed
   // to it here.
@@ -1251,6 +1281,8 @@ async function buildCoreServices(
     kbDirName,
     disk,
   );
+  // The review panel a draft opens with reads a draft with no checkout from the repository too.
+  diffService.readCheckoutlessFromStore();
   // Late-bind the diff service into WorkspaceService so file writes/moves
   // trigger backup updates. (GitService used to take a diffService too — for
   // the post-switch backup reseed — but switchBranch is gone with the

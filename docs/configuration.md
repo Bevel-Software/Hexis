@@ -51,6 +51,7 @@ are entered in the app and nowhere else; see the *retired* rows below.
 | `SERVER_WORKERS` | no | How many server processes answer requests (default `1`, at most `64`). See [Several server-workers](#several-server-workers) |
 | `STATE_BACKEND` | no | Where the server keeps what its processes must agree on: `memory` or `postgres`. Unset, it is `memory` for one worker and `postgres` for several; `memory` with several is refused |
 | `DB_POOL_MAX` | no | The most database connections each server-worker opens (default `10`, lowered automatically above eight workers) |
+| `KB_REMOVE_DRAFT_CHECKOUTS` | no | Set to `1` for one start to give back the disk that drafts' working copies take. A draft's working copy is removed only when it holds nothing the repository does not (no unpushed commit, no unsaved file, nothing queued or locked); the draft itself is untouched and gets a working copy again when someone writes to it. Remove the setting afterwards |
 
 ## Generating the two secrets
 

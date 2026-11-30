@@ -518,7 +518,9 @@ export function createWorkspaceRoutes(
       const branch = typeof req.query.branch === 'string' && req.query.branch.length > 0
         ? req.query.branch
         : kb.defaultBranch;
-      const workspace = await workspaceService.getOrCreateForBranch(branch);
+      // Opening a branch reads it: a draft with no checkout is read from the
+      // repository, and gets none made for it here.
+      const workspace = await workspaceService.openForReading(branch);
       // Bootstrap must use the same read-filtered tree as GET /workspace/:id/files.
       // Otherwise the first sidebar render can expose restricted nodes until the
       // next explicit tree refresh, and clicking one then correctly 403s.

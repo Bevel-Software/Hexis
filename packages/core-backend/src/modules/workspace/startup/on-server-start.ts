@@ -57,6 +57,12 @@ export interface ServerStartContext {
    * to the user's own changes. (The lazy era's read-only rule guarded
    * against ASYMMETRIC application; uniform application inverts it — a
    * stale draft against a migrated target diffs by the whole rename.)
+   *
+   * A draft with no checkout is served from the repository: its `repoDir()`
+   * names no folder on disk. A step that walks every branch reads each one
+   * through the disk the composition root hands the core steps (`StartupFs`),
+   * never through `node:fs` at `repoDir()`: read there, such a draft looks
+   * empty, and an op declared on that reading would write over its files.
    */
   allBranches(): Promise<KbBranch[]>;
 }
@@ -74,11 +80,18 @@ export interface KbBranch {
   readonly name: string;
   readonly isProtected: boolean;
   /**
-   * Absolute path of the checked-out clone; clone-if-absent happens here.
+   * Absolute path of the branch's repository folder. For a protected branch,
+   * or a draft that has a checkout, it is the checked-out clone, and
+   * clone-if-absent happens here.
    * This is the READ seam: writing through the returned path is a contract
    * violation by the step — steps are first-party trusted code, and the
    * buffered-ops contract is a convention the runner enforces structurally,
    * not a sandbox it defends.
+   *
+   * A draft with no working copy is not checked out: the path names no folder
+   * on disk, and the disk the step was given answers reads below it from the
+   * repository (`StartupFs`). So a step reads every branch through that disk
+   * and nothing else: node's `fs` below this path finds nothing there.
    */
   repoDir(): Promise<string>;
   /** Declare a file's full content at a repo-relative path. */

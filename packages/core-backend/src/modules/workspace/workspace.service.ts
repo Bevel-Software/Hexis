@@ -14,7 +14,7 @@ import {
   entryExistsMessage,
   type ExistingEntryKind,
 } from '@bevel-software/platform-shared';
-import { isAbsence, type IgnoreRules, type ITreeWalker, type TreeWalkOptions } from '../../shared/fs.contract.js';
+import { isAbsence, type IFsProbe, type IgnoreRules, type ITreeWalker, type TreeWalkOptions } from '../../shared/fs.contract.js';
 import { BevelIgnoreStack, PathHeldError, WorkspaceMutex, assertRepoRootNameFree, normalizeWorkspacePath, assertValidBranchName, normalizeRepositoryAddress, sameRepository } from '../kb-fs/index.js';
 import type { IKeyedLock, ISignal, JobDeclaration } from '../../contracts/state/index.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
@@ -28,7 +28,11 @@ import { GitRunError, type IGitRunner } from '../../shared/git.contract.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import { NodeGitRunner } from '../version-control/index.js';
 import { assertWithinDirectory } from '../../shared/path-containment.js';
-import { assertNoGitInternalsSegment, assertNotGitInternals, hasGitInternalsSegment } from '../../shared/git-internals.js';
+import {
+  assertNoGitInternalsSegment,
+  assertNotGitInternals,
+  hasGitInternalsSegment,
+} from '../../shared/git-internals.js';
 import { planZipEntries, type ZipPlanLimits, type ZipPlanSkip } from './zip-entry-rules.js';
 import { landingObstacle, type LandingObstacle } from './landing-obstacle.js';
 import {
@@ -38,7 +42,11 @@ import {
   UnreadableArchiveError,
   VersionControlValidationError,
 } from '../../shared/domain-errors.js';
-import { workspaceIdForBranch, branchForWorkspaceId } from '../../shared/workspace-id.js';
+import { workspaceIdForBranch, branchForWorkspaceId, canonicalWorkspaceId } from '../../shared/workspace-id.js';
+import { StoreTree, type StoreObjects } from './startup/store-tree.js';
+import { StoreWorkspaceView } from './store-workspace-view.js';
+import { StoreReadFilesystem } from './store-read-filesystem.js';
+import type { LocalFilesystem } from '@mastra/core/workspace';
 import {
   BranchNotFoundError,
   PushNeedsAgentResolutionError,
@@ -58,7 +66,7 @@ import {
   TMP_SWEEP_INTERVAL_MS,
   type TmpFileStat,
 } from './workspace-tmp.js';
-import type { IKbRepository } from './kb-repository.contract.js';
+import type { FetchOptions, IKbRepository } from './kb-repository.contract.js';
 import {
   cloneCredentialConfigArgs,
   credentialHelperValue,
@@ -379,6 +387,36 @@ async function assertConditionalWriteMatches(
  */
 export type ReadTreeFilter = (wsRelPaths: string[]) => Promise<Map<string, boolean>>;
 
+/** What a branch with no checkout is read from (`WorkspaceService.readPlaceOf`). */
+export interface StoreReadFiles extends IFsProbe, ITreeWalker {
+  /** The bytes of a file below the repository folder. */
+  readBytes(p: string): Promise<Buffer>;
+  /** At most the first `n` bytes of a file below the repository folder, never holding more of it. */
+  readHead(p: string, n: number): Promise<Buffer>;
+  /** `readHead` of many files below the repository folder, in order, read together: one git process for the small ones. */
+  readHeads(paths: readonly string[], n: number): Promise<Buffer[]>;
+  /** Whether a link the repository holds lies along `p` (the path itself included). */
+  linkAlong(p: string): Promise<boolean>;
+}
+
+/** Where a workspace is read by a reader that runs git itself (`WorkspaceService.readPlaceOf`). */
+export interface WorkspaceReadPlace {
+  /** The repository folder of the workspace: its checkout's path, whether or not a checkout is there. */
+  readonly repoDir: string;
+  /** Where git runs for it: the checkout, or the shared repository when there is none. */
+  readonly gitDir: string;
+  /**
+   * For a branch with no checkout: the commit it is read at, its files, and
+   * the repository's fetch (its remote-tracking refs are the repository's).
+   * Null when the checkout is read.
+   */
+  readonly store: {
+    readonly commit: string;
+    readonly files: StoreReadFiles;
+    fetch(opts: FetchOptions): Promise<boolean>;
+  } | null;
+}
+
 /** The state contracts the workspace service is handed (see `contracts/state`). */
 export interface WorkspaceState {
   /** The deployment's lock: checkout setup, per-file writes and folder structure changes. */
@@ -517,6 +555,188 @@ export class WorkspaceService implements IWorkspaceService {
         for (const branch of [...this.branchDirs.keys()]) this.forgetCloneLocal(workspaceIdForBranch(branch));
       },
     );
+  }
+
+  /** The repository's objects for workspaces read without a checkout; null until `readCheckoutlessFromStore`. */
+  private storeObjects: StoreObjects | null = null;
+  /** The tree each checkout-less branch was last read at, kept while its tip does not move. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- a cache checked against the branch's tip on every read: a worker whose entry is behind makes a new one
+  private readonly storeTrees = new Map<string, StoreTree>();
+  /** What sits beside a repository folder in a workspace (`tmp/`): read from the disk. */
+  private besideDisk: IFsProbe & ITreeWalker | null = null;
+
+  /**
+   * From here on, a workspace whose branch has no checkout is READ from the
+   * repository, at its remote-tracking tip, instead of being checked out to
+   * be read: listing its files, reading one, asking whether one is there,
+   * reading every page. Writing still makes the checkout (`getOrCreateForBranch`),
+   * and the workspace is read from that checkout from then on.
+   *
+   * `disk` reads what sits beside the repository folder (the staged files
+   * under `tmp/`), as it does for a workspace with a checkout. `objects` is
+   * the repository's objects as these reads take them, bounded in what it
+   * remembers (`GitStoreObjects` over this service's repository, built by the
+   * composition root).
+   */
+  readCheckoutlessFromStore(disk: IFsProbe & ITreeWalker, objects: StoreObjects): void {
+    this.besideDisk = disk;
+    this.storeObjects = objects;
+  }
+
+  /**
+   * Where a READ of the workspace is answered from: its checkout, made if it
+   * is missing (as every read was answered before), or, when reads of
+   * checkout-less branches are on and the branch has none, the repository
+   * (`view`). The checkout decides whenever anything is at its path: one
+   * being made, one whose link is broken, a clone of an earlier release.
+   */
+  private async readPlace(workspaceId: string): Promise<{ workspaceDir: string; view: StoreWorkspaceView | null }> {
+    // A failure to tell (git, the disk) is the caller's, not a reason to make
+    // a checkout: `storeViewOf` answers null only for what the checkout decides.
+    const view = this.storeObjects ? await this.storeViewOf(workspaceId) : null;
+    if (view) return view;
+    return { workspaceDir: await this.resolveWorkspaceDir(workspaceId), view: null };
+  }
+
+  /**
+   * Where a reader that runs git itself (the access check) reads a workspace:
+   * its checkout, made if it is missing, or, when reads of checkout-less
+   * branches are on and the branch has none, the repository at the branch's
+   * remote-tracking tip. `repoDir` is the checkout's path either way, so a
+   * path under it names the same file. For a branch with no checkout, git runs
+   * in the repository (`gitDir`) and `store` holds the commit and the files:
+   * never the repository's `HEAD`, which is the default branch's.
+   */
+  async readPlaceOf(workspaceId: string): Promise<WorkspaceReadPlace> {
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
+    const commit = view?.commit;
+    if (view && commit) {
+      const repository = this.repository;
+      return { repoDir: this.repoRoot(workspaceDir), gitDir: repository.dir, store: { commit, files: view, fetch: (opts) => repository.fetch(opts) } };
+    }
+    const checkoutDir = this.repoRoot(view ? await this.resolveWorkspaceDir(workspaceId) : workspaceDir);
+    return { repoDir: checkoutDir, gitDir: checkoutDir, store: null };
+  }
+
+  /** When each commit read from the repository was made, for the dates its entries report. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- a cache by commit id: a commit's date never changes, and a miss asks git
+  private readonly commitDates = new Map<string, Promise<Date>>();
+
+  /**
+   * The agent tools' read-only filesystem for a branch read from the
+   * repository with no checkout (`StoreReadFilesystem`), or null when the
+   * branch has a checkout, or is not read that way: the caller then takes the
+   * checkout's filesystem, as before. Nothing is made on disk for it.
+   */
+  async readOnlyFilesystemFromStore(workspaceId: string): Promise<LocalFilesystem | null> {
+    // A branch the checkout decides for is the caller's `getFilesystem`; a
+    // failure to read the repository is said, not turned into a checkout.
+    const view = this.storeObjects ? (await this.storeViewOf(workspaceId))?.view : null;
+    const commit = view?.commit;
+    if (!view || !commit) return null;
+    let date = this.commitDates.get(commit);
+    if (!date) {
+      date = this.gitRunner.run(this.repository.dir, ['show', '-s', '--format=%cI', commit]).then((r) => new Date(r.stdout.trim()));
+      date.catch(() => this.commitDates.delete(commit));
+      this.commitDates.set(commit, date);
+      if (this.commitDates.size > 1_024) this.commitDates.delete(this.commitDates.keys().next().value!);
+    }
+    return new StoreReadFilesystem(view, await date);
+  }
+
+  /**
+   * The workspace folder the git-folder guard follows links in
+   * (`createGitInternalsRouteGuard`), or null for a branch read from the
+   * repository with no checkout, which has none on disk. Anything else is
+   * `getWorkspacePath`, which makes a missing checkout.
+   */
+  async checkoutDirToGuard(workspaceId: string): Promise<string | null> {
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
+    return view ? null : workspaceDir;
+  }
+
+  /**
+   * The git-folder guard's resolved check for a branch read from the
+   * repository with no checkout (`checkoutDirToGuard` answered null): each of
+   * `inputs` goes through the disk check's own rule (`assertNotGitInternals`:
+   * every way a spelling can land, a backslash as a separator or a
+   * character, a leading slash or climb dropped), with the links the
+   * repository holds followed in place of the disk's, and once more with
+   * the repository folder in front, as a route names a path inside it. It is
+   * refused (`GitInternalsError`) when one leads into a git folder: the
+   * repository's own, by a link that climbs out and back in too, or another
+   * one outside it, judged on the target's path, as the disk check judges
+   * it. A loop is no path into it, as on disk. Nothing to check for a branch that has a checkout:
+   * the disk check covers it.
+   */
+  async assertStoreInputsNotGitInternals(workspaceId: string, inputs: readonly string[]): Promise<void> {
+    const place = this.storeObjects ? await this.storeViewOf(workspaceId) : null;
+    if (!place) return;
+    // The view answers where the repository's links lead (`StoreWorkspaceView.realPath`).
+    const { workspaceDir, view: links } = place;
+    for (const input of inputs) {
+      await assertNotGitInternals(workspaceDir, input, undefined, links);
+      for (const spelling of new Set([input, input.replace(/\\/g, '/')])) {
+        const anchored = spelling.replace(/^[\\/]+/, '').replace(/^(\.\.?[\\/])+/, '');
+        if (anchored === this.kbDirName || anchored.startsWith(`${this.kbDirName}/`)) continue;
+        await assertNotGitInternals(workspaceDir, `${this.kbDirName}/${anchored}`, undefined, links);
+      }
+    }
+  }
+
+  /** The repository's answer for a branch with no checkout, or null when the checkout path must decide. */
+  private async storeViewOf(workspaceId: string): Promise<{ workspaceDir: string; view: StoreWorkspaceView } | null> {
+    const objects = this.storeObjects;
+    const besideDisk = this.besideDisk;
+    if (!objects || !besideDisk || !workspaceId) return null;
+    const branch = branchForWorkspaceId(workspaceId);
+    assertValidBranchName(branch);
+    if (this.branchDirs.has(branch)) return null;
+    await this.awaitBootstrapOrEvict(branch).catch(() => undefined);
+    if (this.branchDirs.has(branch)) return null;
+    // The branch's own folder name, whichever spelling of its id arrived (a
+    // route's decoded `alice/feature`, a tool's `alice%2Ffeature`): the one a
+    // checkout of it is made in (`getOrCreateForBranch`).
+    const workspaceDir = this.workspaceDirWithinRoot(workspaceIdForBranch(branch));
+    const repoDir = this.repoRoot(workspaceDir);
+    // Anything at the checkout's path (only absence is no; a probe that fails otherwise is said).
+    if (await besideDisk.exists(repoDir)) return null;
+    // As fresh as any other read of the remote's refs: one fetch for every
+    // workspace, within the window (a repository not made yet is made by it).
+    // One that fails is said, as making the checkout would say it (it asks
+    // the remote for the branch): refs from before it are never served as
+    // the branch's.
+    if (!(await this.repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS }))) {
+      throw new Error(`git fetch origin failed: ${this.repository.lastFetchFailure() ?? 'unknown failure'}`);
+    }
+    const tip = `refs/remotes/origin/${branch}`;
+    // Read with no lock, on purpose: these git calls only read the
+    // repository's refs and objects, and an object never changes. A tip that
+    // moves while it is read is the staleness every read of a draft
+    // tolerates: the next read is of the new tip. A branch pruned between
+    // the two calls below fails this one read with git's error, and the next
+    // read finds it gone and is answered by the checkout path.
+    try {
+      await this.gitRunner.run(this.repository.dir, ['show-ref', '--verify', '--quiet', tip]);
+    } catch (err) {
+      // Not on the remote (`show-ref` says so with exit 1 and nothing else):
+      // the checkout path answers it, as it always has. Any other failure is
+      // git's, and is said.
+      if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut) return null;
+      throw err;
+    }
+    const out = (await this.gitRunner.run(this.repository.dir, ['rev-parse', `${tip}^{commit}`, `${tip}^{tree}`])).stdout;
+    const [commit, tree] = out.trim().split('\n').map((line) => line.trim());
+    if (!commit || !tree) throw new Error(`git rev-parse gave no commit and tree for ${tip}`);
+    // A write may have made the checkout while the refs were read: from then
+    // on the checkout answers, as it does for every later read.
+    if (this.branchDirs.has(branch) || (await besideDisk.exists(repoDir))) return null;
+    let read = this.storeTrees.get(branch);
+    if (!read || read.commit !== commit) {
+      read = new StoreTree(repoDir, commit, tree, objects);
+      this.storeTrees.set(branch, read);
+    }
+    return { workspaceDir, view: new StoreWorkspaceView(read, besideDisk) };
   }
 
   /** Tells the other server-workers when a working copy this one knew is taken away. */
@@ -1124,6 +1344,19 @@ export class WorkspaceService implements IWorkspaceService {
     return this.getOrCreateForBranch(branch ?? this.kb.defaultBranch);
   }
 
+  /**
+   * The workspace of `branch`, for a caller that only reads it (opening a
+   * branch to look at it): a branch read from the repository
+   * (`readCheckoutlessFromStore`) is answered with no checkout made. Anything
+   * else is `getOrCreateForBranch`, with its answers and its errors.
+   */
+  async openForReading(branch: string): Promise<WorkspaceInfo> {
+    assertValidBranchName(branch);
+    const read = this.storeObjects ? await this.storeViewOf(workspaceIdForBranch(branch)) : null;
+    if (read) return this.buildWorkspaceInfo(branch, read.workspaceDir);
+    return this.getOrCreateForBranch(branch);
+  }
+
   private buildWorkspaceInfo(branch: string, workspaceDir: string): WorkspaceInfo {
     return {
       id: workspaceIdForBranch(branch),
@@ -1623,8 +1856,8 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   async listFiles(workspaceId: string, readFilter?: ReadTreeFilter): Promise<FileTreeEntry> {
-    const workspaceDir = await this.resolveWorkspaceDir(workspaceId);
-    return this.buildFileTree(workspaceDir, workspaceDir, readFilter);
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
+    return this.buildFileTree(workspaceDir, workspaceDir, readFilter, undefined, view ?? this.disk);
   }
 
   /**
@@ -1644,32 +1877,32 @@ export class WorkspaceService implements IWorkspaceService {
     wsPath: string,
     options: { readFilter?: ReadTreeFilter } = {},
   ): Promise<FileTreeEntry | null> {
-    return this.entryUnder(await this.located(workspaceId, wsPath), options);
+    return this.entryUnder(await this.readLocated(workspaceId, wsPath), options);
   }
 
   /** {@link listFilesUnder}, for the place its path resolved to. */
   private async entryUnder(
-    at: { workspaceDir: string; relativePath: string; absolutePath: string },
+    at: { workspaceDir: string; relativePath: string; absolutePath: string; view?: StoreWorkspaceView | null },
     options: { readFilter?: ReadTreeFilter },
   ): Promise<FileTreeEntry | null> {
     const { workspaceDir, relativePath, absolutePath } = at;
-    assertNoGitInternalsSegment(relativePath);
-    await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
-    await this.assertNotThroughLink(absolutePath, workspaceDir);
+    const view = at.view ?? null;
+    await this.guardRead({ ...at, view });
     let stat;
     try {
-      stat = await fs.lstat(absolutePath);
+      stat = view ? await view.lstatOrNull(absolutePath) : await fs.lstat(absolutePath);
     } catch (err) {
       if (isAbsence(err)) return null;
       throw err;
     }
+    if (!stat) return null;
     if (!stat.isFile() && !stat.isDirectory()) return null;
     const repoRoot = path.join(workspaceDir, this.kbDirName);
     const inRepo = (relativePath === this.kbDirName ? '' : relativePath.slice(this.kbDirName.length + 1)).replace(/\/+$/, '');
     // The rules above the entry, and whether one of them hides it or a folder
     // on the way to it.
     const parent = inRepo.includes('/') ? inRepo.slice(0, inRepo.lastIndexOf('/')) : '';
-    const above = await ignoreRulesAbove(repoRoot, stat.isDirectory() ? inRepo : parent);
+    const above = await ignoreRulesAbove(repoRoot, stat.isDirectory() ? inRepo : parent, view ? (file) => view.readTextFile(file) : undefined);
     if (!above) return null;
     if (stat.isFile()) {
       const rules = await above.extendedWith(path.dirname(absolutePath));
@@ -1679,7 +1912,7 @@ export class WorkspaceService implements IWorkspaceService {
       if (options.readFilter && (await options.readFilter([relativePath])).get(relativePath) !== true) return null;
       return { name, relativePath, type: 'file' };
     }
-    return this.buildFileTree(absolutePath, workspaceDir, options.readFilter, above);
+    return this.buildFileTree(absolutePath, workspaceDir, options.readFilter, above, view ?? this.disk);
   }
 
   /** The repository inside a workspace directory: `<workspaceDir>/<kbDirName>`. */
@@ -1714,14 +1947,17 @@ export class WorkspaceService implements IWorkspaceService {
    * checking the repository root; a drift-guard test now fails if one returns.
    *
    * `gate` is for a caller that asks who may have the path looked at HERE and
-   * not at its door (`unzipFile`): see {@link gitRuleThenGate}.
+   * not at its door (`unzipFile`): see {@link gitRuleThenGate}. `at` is the
+   * workspace directory when the caller already knows where it is read from
+   * (`readLocated`): one with no checkout is not checked out by asking.
    */
   private async resolveInsideRepo(
     workspaceId: string,
     wsPath: string,
     gate?: (relativePath: string) => Promise<void>,
+    at?: string,
   ): Promise<{ workspaceDir: string; relativePath: string; absolutePath: string }> {
-    const workspaceDir = await this.resolveWorkspaceDir(workspaceId);
+    const workspaceDir = at ?? (await this.resolveWorkspaceDir(workspaceId));
     if (gate) await this.gitRuleThenGate(workspaceDir, wsPath, gate);
     else await assertNotGitInternals(workspaceDir, wsPath); // The RAW spelling, first — see above.
     const relativePath = normalizeWorkspacePath(wsPath, this.kbDirName);
@@ -1756,25 +1992,41 @@ export class WorkspaceService implements IWorkspaceService {
     await assertNotGitInternals(workspaceDir, wsPath);
   }
 
-  /** The resolution above, for a method this file declares before it. */
-  private located(workspaceId: string, wsPath: string): Promise<{ workspaceDir: string; relativePath: string; absolutePath: string }> {
-    return this.resolveInsideRepo(workspaceId, wsPath);
+
+  /**
+   * `resolveInsideRepo` for a read: the same rules, in the same order, on the
+   * place `readPlace` answers. A path read from the repository is also
+   * refused when a link the repository holds lies along it, as one on disk is.
+   */
+  private async readLocated(
+    workspaceId: string,
+    wsPath: string,
+  ): Promise<{ workspaceDir: string; relativePath: string; absolutePath: string; view: StoreWorkspaceView | null }> {
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
+    return { ...(await this.resolveInsideRepo(workspaceId, wsPath, undefined, workspaceDir)), view };
+  }
+
+  /** The guards every read of one path passes, on disk or in the repository. */
+  private async guardRead(at: { workspaceDir: string; relativePath: string; absolutePath: string; view: StoreWorkspaceView | null }): Promise<void> {
+    assertNoGitInternalsSegment(at.relativePath);
+    await assertNotGitInternals(at.workspaceDir, at.relativePath, at.absolutePath);
+    if (at.view) {
+      if (await at.view.linkAlong(at.absolutePath)) throw new PathTraversalError();
+      return;
+    }
+    await this.assertNotThroughLink(at.absolutePath, at.workspaceDir);
   }
 
   async readFile(workspaceId: string, wsPath: string): Promise<string> {
-    const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
-    assertNoGitInternalsSegment(relativePath);
-    await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
-    await this.assertNotThroughLink(absolutePath, workspaceDir);
-    return fs.readFile(absolutePath, 'utf-8');
+    const at = await this.readLocated(workspaceId, wsPath);
+    await this.guardRead(at);
+    return at.view ? at.view.readTextFile(at.absolutePath) : fs.readFile(at.absolutePath, 'utf-8');
   }
 
   async readFileBinary(workspaceId: string, wsPath: string): Promise<Buffer> {
-    const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
-    assertNoGitInternalsSegment(relativePath);
-    await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
-    await this.assertNotThroughLink(absolutePath, workspaceDir);
-    return fs.readFile(absolutePath);
+    const at = await this.readLocated(workspaceId, wsPath);
+    await this.guardRead(at);
+    return at.view ? at.view.readBytes(at.absolutePath) : fs.readFile(at.absolutePath);
   }
 
   /**
@@ -1783,10 +2035,10 @@ export class WorkspaceService implements IWorkspaceService {
    * mint), on a file that may be hundreds of megabytes.
    */
   async isFile(workspaceId: string, wsPath: string): Promise<boolean> {
-    const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
-    assertNoGitInternalsSegment(relativePath);
-    await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
-    await this.assertNotThroughLink(absolutePath, workspaceDir);
+    const at = await this.readLocated(workspaceId, wsPath);
+    await this.guardRead(at);
+    const { absolutePath } = at;
+    if (at.view) return (await at.view.statOrNull(absolutePath))?.isFile() ?? false;
     try {
       return (await fs.stat(absolutePath)).isFile();
     } catch (err) {
@@ -1865,15 +2117,16 @@ export class WorkspaceService implements IWorkspaceService {
    * connection pool).
    */
   async readAllKbFiles(workspaceId: string): Promise<Record<string, string>> {
-    const workspaceDir = await this.resolveWorkspaceDir(workspaceId);
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
     const repoRoot = path.join(workspaceDir, this.kbDirName);
     const files: Record<string, string> = {};
-    await this.disk.walk(repoRoot, explorerWalk(), [
+    const read = (abs: string) => (view ? view.readTextFile(abs) : fs.readFile(abs, 'utf-8'));
+    await (view ?? this.disk).walk(repoRoot, explorerWalk(), [
       {
         async onFile(dir, name) {
           if (!name.endsWith('.md')) return;
           const repoPath = dir ? `${dir}/${name}` : name;
-          files[repoPath] = await fs.readFile(path.join(repoRoot, dir, name), 'utf-8');
+          files[repoPath] = await read(path.join(repoRoot, dir, name));
         },
       },
     ]);
@@ -1910,11 +2163,21 @@ export class WorkspaceService implements IWorkspaceService {
    * files packed; a withheld file costs nothing and reveals nothing.
    */
   async createFolderZip(workspaceId: string, wsPath: string, include: ZipEntryFilter): Promise<Buffer> {
-    const { workspaceDir, relativePath, absolutePath: absoluteRoot } = await this.resolveInsideRepo(workspaceId, wsPath);
+    // A branch with no checkout is zipped from the repository (`readLocated`).
+    const { workspaceDir, relativePath, absolutePath: absoluteRoot, view } = await this.readLocated(workspaceId, wsPath);
     assertNoGitInternalsSegment(relativePath);
     await assertNotGitInternals(workspaceDir, relativePath, absoluteRoot);
-    const stat = await fs.stat(absoluteRoot);
-    if (!stat.isDirectory()) {
+    if (view && (await view.linkAlong(absoluteRoot))) throw new PathTraversalError();
+    let isDirectory: boolean;
+    if (view) {
+      const found = await view.statOrNull(absoluteRoot);
+      // As the disk's stat fails for nothing there.
+      if (found === null) throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${relativePath}'`), { code: 'ENOENT' });
+      isDirectory = found.isDirectory();
+    } else {
+      isDirectory = (await fs.stat(absoluteRoot)).isDirectory();
+    }
+    if (!isDirectory) {
       throw new Error('Not a directory');
     }
 
@@ -1926,7 +2189,7 @@ export class WorkspaceService implements IWorkspaceService {
     // filter would then withhold the whole folder in silence.
     const folderInRepo = (relativePath === this.kbDirName ? '' : relativePath.slice(this.kbDirName.length + 1)).replace(/\/+$/, '');
     const found: { dir: string; name: string; repoRelative: string }[] = [];
-    await this.disk.walk(absoluteRoot, explorerWalk(), [
+    await (view ?? this.disk).walk(absoluteRoot, explorerWalk(), [
       {
         async onFile(dir, name) {
           found.push({ dir, name, repoRelative: [folderInRepo, dir, name].filter(Boolean).join('/') });
@@ -1946,11 +2209,11 @@ export class WorkspaceService implements IWorkspaceService {
       // buffer before the throw — defeating the cap as a peak-heap
       // bound. `stat.size` is an upper bound that we re-verify after
       // the read in case the file grew between stat and readFile.
-      const stat = await fs.stat(childAbs);
-      if (totalBytes + stat.size > ZIP_DOWNLOAD_MAX_BYTES) {
+      const size = view ? ((await view.sizeOf(childAbs)) ?? 0) : (await fs.stat(childAbs)).size;
+      if (totalBytes + size > ZIP_DOWNLOAD_MAX_BYTES) {
         throw new FolderTooLargeError(ZIP_DOWNLOAD_MAX_BYTES);
       }
-      const data = await fs.readFile(childAbs);
+      const data = view ? await view.readBytes(childAbs) : await fs.readFile(childAbs);
       if (totalBytes + data.byteLength > ZIP_DOWNLOAD_MAX_BYTES) {
         throw new FolderTooLargeError(ZIP_DOWNLOAD_MAX_BYTES);
       }
@@ -1985,29 +2248,40 @@ export class WorkspaceService implements IWorkspaceService {
     workspaceId: string,
     wsPath: string,
   ): Promise<{ kind: 'missing' } | { kind: 'file' | 'folder'; files: { path: string; bytes: number }[] }> {
-    const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
-    assertNoGitInternalsSegment(relativePath);
-    await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
-    await this.assertNotThroughLink(absolutePath, workspaceDir);
-    let stat;
-    try {
-      stat = await fs.lstat(absolutePath);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') {
-        return { kind: 'missing' };
+    // A branch with no checkout is answered from the repository (`readLocated`), through the same guards (`guardRead`).
+    const at = await this.readLocated(workspaceId, wsPath);
+    const { workspaceDir, relativePath, absolutePath, view } = at;
+    await this.guardRead(at);
+    let stat: { isFile(): boolean; isDirectory(): boolean };
+    if (view) {
+      const found = await view.lstatOrNull(absolutePath);
+      if (found === null) return { kind: 'missing' };
+      stat = found;
+    } else {
+      try {
+        stat = await fs.lstat(absolutePath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') {
+          return { kind: 'missing' };
+        }
+        throw err;
       }
-      throw err;
     }
+    const sizeAt = async (abs: string): Promise<number> => (view ? ((await view.sizeOf(abs)) ?? 0) : (await fs.lstat(abs)).size);
     const inRepo = (relativePath === this.kbDirName ? '' : relativePath.slice(this.kbDirName.length + 1)).replace(/\/+$/, '');
-    if (stat.isFile()) return { kind: 'file', files: [{ path: inRepo, bytes: stat.size }] };
+    if (stat.isFile()) return { kind: 'file', files: [{ path: inRepo, bytes: await sizeAt(absolutePath) }] };
     if (!stat.isDirectory()) return { kind: 'missing' };
     const files: { path: string; bytes: number }[] = [];
-    const rules = await ignoreRulesAbove(path.join(workspaceDir, this.kbDirName), inRepo);
+    const rules = await ignoreRulesAbove(
+      path.join(workspaceDir, this.kbDirName),
+      inRepo,
+      view ? (file) => view.readTextFile(file) : undefined,
+    );
     if (!rules) return { kind: 'folder', files };
-    await this.disk.walk(absolutePath, { ...explorerWalk(), ignore: rules }, [
+    await (view ?? this.disk).walk(absolutePath, { ...explorerWalk(), ignore: rules }, [
       {
         async onFile(dir, name) {
-          const size = (await fs.lstat(path.join(absolutePath, dir, name))).size;
+          const size = await sizeAt(path.join(absolutePath, dir, name));
           files.push({ path: [inRepo, dir, name].filter(Boolean).join('/'), bytes: size });
         },
       },
@@ -2064,9 +2338,11 @@ export class WorkspaceService implements IWorkspaceService {
     workspaceId: string,
     opts: { strict?: boolean; force?: boolean } = {},
   ): Promise<void> {
-    const workspaceDir = await this.resolveWorkspaceDir(workspaceId);
+    // A branch read from the repository has its refs there: the repository's
+    // fetch, as for a worktree, and no checkout made to ask.
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
     const repoDir = path.join(workspaceDir, this.kbDirName);
-    if (await this.isWorktree(repoDir)) {
+    if (view || (await this.isWorktree(repoDir))) {
       // ONE fetch for every workspace: the repository's, throttled and joined
       // there.
       const ok = await this.repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS, force: opts.force });
@@ -2235,7 +2511,10 @@ export class WorkspaceService implements IWorkspaceService {
    * itself, which that rule allows — `<root>/tmp` is no workspace's folder.
    */
   private workspaceDirForTmp(workspaceId: string): string {
-    const dir = this.workspaceDirWithinRoot(workspaceId);
+    // The branch's own folder, whichever spelling of its id arrived (a route's
+    // decoded `alice/feature`, a tool's `alice%2Ffeature`): the one its
+    // checkout is made in and the repository's reads look beside.
+    const dir = this.workspaceDirWithinRoot(canonicalWorkspaceId(workspaceId));
     if (dir === path.resolve(this.workspacesRoot)) {
       throw new Error(`Invalid workspace ID "${workspaceId}": a tmp ref resolves inside one workspace directory.`);
     }
@@ -2255,7 +2534,7 @@ export class WorkspaceService implements IWorkspaceService {
     // Guard against a malicious/odd workspaceId (e.g. "..") escaping the root
     // and force-removing an unintended directory.
     const root = path.resolve(this.workspacesRoot);
-    const tmpDir = path.resolve(root, workspaceId, 'tmp');
+    const tmpDir = path.resolve(root, canonicalWorkspaceId(workspaceId), 'tmp');
     if (!tmpDir.startsWith(root + path.sep)) {
       throw new Error(`clearTmp: refusing to remove a path outside the workspaces root (workspaceId="${workspaceId}").`);
     }
@@ -3212,6 +3491,7 @@ export class WorkspaceService implements IWorkspaceService {
     workspaceRoot: string,
     readFilter?: ReadTreeFilter,
     ignore?: IgnoreRules,
+    disk: ITreeWalker = this.disk,
   ): Promise<FileTreeEntry> {
     /** A folder while the tree is built: whether the caller may read it decides, once its subtree is known, whether it stays. */
     interface DirNode {
@@ -3232,7 +3512,7 @@ export class WorkspaceService implements IWorkspaceService {
     const nodes = new Map<string, DirNode>([['', top]]);
     const walk: TreeWalkOptions = { ...explorerWalk(), ...(ignore ? { ignore } : {}) };
 
-    await this.disk.walk(root, walk, [
+    await disk.walk(root, walk, [
       {
         async onDir(rel, entries) {
           const node = nodes.get(rel)!;
@@ -3313,8 +3593,12 @@ export class WorkspaceService implements IWorkspaceService {
  * one of those rules hides the folder or an ancestor, as the explorer's walk
  * from the root would never enter it.
  */
-async function ignoreRulesAbove(repoRoot: string, inRepo: string): Promise<IgnoreRules | null> {
-  let rules: IgnoreRules = BevelIgnoreStack.empty();
+async function ignoreRulesAbove(
+  repoRoot: string,
+  inRepo: string,
+  read?: (file: string) => Promise<string>,
+): Promise<IgnoreRules | null> {
+  let rules: IgnoreRules = read ? BevelIgnoreStack.empty(read) : BevelIgnoreStack.empty();
   let dir = repoRoot;
   for (const segment of inRepo.split('/').filter(Boolean)) {
     rules = await rules.extendedWith(dir);
