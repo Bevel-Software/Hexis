@@ -247,6 +247,7 @@ describe('StoreTree applies a step\'s ops as a checkout takes them', () => {
 
 describe('StoreTree and links', () => {
   let linked: StoreTree;
+  let fresh: () => StoreTree;
   beforeAll(async () => {
     // A commit with links in it, made with plumbing so it needs no filesystem that can hold one.
     const index = path.join(root, 'link-index');
@@ -268,9 +269,20 @@ describe('StoreTree and links', () => {
     const toLoopA = await run(['hash-object', '-w', '--stdin'], 'loop-a');
     await run(['update-index', '--add', '--cacheinfo', `120000,${toLoopB},loop-a`]);
     await run(['update-index', '--add', '--cacheinfo', `120000,${toLoopA},loop-b`]);
+    // Chains with no loop: 30 links (Linux follows them) and 41 (one past its limit).
+    for (const [name, length] of [['short', 30], ['long', 41]] as const) {
+      for (let i = 1; i <= length; i++) {
+        const target = i === length ? 'README.md' : `${name}-${i + 1}`;
+        const id = await run(['hash-object', '-w', '--stdin'], target);
+        await run(['update-index', '--add', '--cacheinfo', `120000,${id},${name}-${i}`]);
+      }
+    }
+    // A submodule: a gitlink to a commit the repository need not hold.
+    await run(['update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},Plugins/sub`]);
     const tree = await run(['write-tree']);
     const linkCommit = await run(['commit-tree', tree, '-p', commit, '-m', 'links']);
-    linked = new StoreTree(storeRoot(), linkCommit, tree, new GitStoreObjects(runner, repo));
+    fresh = () => new StoreTree(storeRoot(), linkCommit, tree, new GitStoreObjects(runner, repo));
+    linked = fresh();
   });
 
   it('is a link to lstat, its target to stat and to a read; a link leading out of the tree leads nowhere', async () => {
@@ -285,8 +297,23 @@ describe('StoreTree and links', () => {
     await expect(linked.readTextFile(at('loop-a'))).rejects.toMatchObject({ code: 'ELOOP' });
     await expect(linked.statOrNull(at('loop-a'))).rejects.toMatchObject({ code: 'ELOOP' });
     await expect(linked.readJsonObject(at('loop-a'))).rejects.toMatchObject({ code: 'ELOOP' });
+    // A long chain with no loop reads as the disk reads it; one past the disk's limit is ELOOP there too.
+    expect(await linked.readTextFile(at('short-1'))).toBe('# Readme\n');
+    await expect(linked.readTextFile(at('long-1'))).rejects.toMatchObject({ code: 'ELOOP' });
     // A walk lists a link as neither file nor folder, as the disk does.
     expect(shape(await linked.listDir(storeRoot()))).toContain('readme-link:l');
+  });
+
+  it('lands a folder on a submodule as on disk: the files take its place, and the gitlink goes', async () => {
+    const tree = fresh();
+    const at = (rel: string) => path.join(storeRoot(), rel);
+    // A submodule is an empty folder, so a folder lands on it.
+    expect(await tree.listDir(at('Plugins/sub'))).toEqual([]);
+    await tree.move('Knowledge/a-b', 'Plugins/sub');
+    expect(shape(await tree.listDir(at('Plugins/sub')))).toEqual(['d.md:f']);
+    const byPath = new Map((await tree.changes()).map((c) => [c.path, c]));
+    expect(byPath.get('Plugins/sub')).toMatchObject({ deleted: true, before: { mode: '160000' } });
+    expect(byPath.get('Plugins/sub/d.md')).toMatchObject({ mode: '100644' });
   });
 
   it('refuses an op through a link, as the write layer does on disk', async () => {

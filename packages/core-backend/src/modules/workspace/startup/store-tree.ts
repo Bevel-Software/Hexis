@@ -215,8 +215,12 @@ const LINK_MODE = '120000';
 const SUBMODULE_MODE = '160000';
 const EXECUTABLE_MODE = '100755';
 const FILE_MODE = '100644';
-/** How many links a read follows before it gives up, as the disk does (`ELOOP`). */
-const MAX_LINK_HOPS = 16;
+/**
+ * How many links a read follows before it gives up with `ELOOP`: Linux's own
+ * limit (`MAXSYMLINKS`), which the disk applies to any chain, a loop or not.
+ * A chain the disk reads, this reads.
+ */
+const MAX_LINK_HOPS = 40;
 
 function kindOfMode(mode: string): Kind {
   if (mode === LINK_MODE) return 'link';
@@ -442,6 +446,13 @@ export class StoreTree implements IFsProbe, ITreeWalker {
       // A folder lands on an empty one as `rename` lands it, and is refused by one that holds something.
       if (toKind === 'dir' && (await this.children(to)).size > 0) {
         throw failure('ENOTEMPTY', `cannot move "${fromRel}" onto "${toRel}": it is not empty`);
+      }
+      // A submodule there is an empty folder on disk too: the folder lands in
+      // its place and `git add` then stages files where the gitlink was, so
+      // the gitlink goes, never left with files below it.
+      if (own.get(to)?.mode === SUBMODULE_MODE) {
+        own.delete(to);
+        this.touched.add(to);
       }
       this.emptiedFolders.delete(to);
       for (const [p, file] of [...own]) {
