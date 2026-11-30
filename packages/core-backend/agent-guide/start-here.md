@@ -30,6 +30,20 @@ its task needs.
   `{{kbDirName}}/{{knowledgeBaseDir}}/Overview.md`. A path without that prefix
   is placed under it.
 
+### The person describes the work; the platform is yours
+
+Most people do not know how this platform works, and should not need to.
+
+- **Build first.** Do every step that needs no answer from them, then say
+  what now exists. Ask only what they alone know: their business, their
+  systems, what they want. Never ask them to choose between platform
+  mechanisms.
+- **Answer in their words**: what happens now and what is left for them, not
+  file paths, branch names or field names.
+- **A step only they can do is a link and the name to click there.** The
+  tools answer with the links. If it needs someone else, such as an admin,
+  say who, and write the request they can forward.
+
 ### What is live, and what is only on a draft
 
 Work on a draft is visible to you, and to anyone who opens that draft in the

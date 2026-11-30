@@ -46,4 +46,27 @@ describe('dispatchToolCall', () => {
     expect(result.isError).toBe(true);
     expect((result.content[0] as { text: string }).text).toMatch(/read_file.*failed.*boom/);
   });
+
+  describe('a note for a failure a credential could explain', () => {
+    const NOTE = 'Check what your credential may reach.';
+    const failing = (error: Error) => dispatchToolCall(clientYielding([], error), tool, {}, undefined, { accessFailureNote: NOTE });
+    const text = (r: Awaited<ReturnType<typeof failing>>) => (r.content[0] as { text: string }).text;
+
+    it("follows the service's own words on 401, 403 and 404, whether the status is stated or carried", async () => {
+      for (const status of [401, 403, 404]) {
+        const stated = text(await failing(new Error(`HTTP ${status} calling tool 'github.get_repo': Not Found`)));
+        expect(stated).toBe(`The "read_file" tool failed: HTTP ${status} calling tool 'github.get_repo': Not Found ${NOTE}`);
+        const carried = text(await failing(Object.assign(new Error('Not Found'), { status })));
+        expect(carried).toBe(`The "read_file" tool failed: Not Found ${NOTE}`);
+      }
+    });
+
+    it('is not added to any other failure, nor when the surface gives none', async () => {
+      expect(text(await failing(new Error("HTTP 500 calling tool 'github.get_repo': Server Error")))).not.toContain(NOTE);
+      expect(text(await failing(Object.assign(new Error('HTTP 404 Not Found'), { status: 502 })))).not.toContain(NOTE);
+      expect(text(await failing(new Error('boom')))).not.toContain(NOTE);
+      const none = await dispatchToolCall(clientYielding([], new Error('HTTP 404 Not Found')), tool, {});
+      expect((none.content[0] as { text: string }).text).toBe('The "read_file" tool failed: HTTP 404 Not Found');
+    });
+  });
 });

@@ -2,7 +2,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { CodeModeUtcpClient } from '@utcp/code-mode';
 import type { CallTemplate } from '@utcp/sdk';
 import type { ProxiedTool } from './proxied-tool.js';
-import { toCallToolResult, toolError, describeToolFailure, renderProgress } from './results.js';
+import { toCallToolResult, toolError, describeToolFailure, isAccessFailure, renderProgress } from './results.js';
 import { installCallGuards } from './call-guards.js';
 import { installGetHasNoBody } from './get-has-no-body.js';
 import { DownstreamToolError } from './downstream-tool-errors.js';
@@ -100,8 +100,17 @@ export async function dispatchToolCall(
   tool: ProxiedTool,
   args: Record<string, unknown>,
   onProgress?: (progress: number, message: string) => Promise<void>,
-  /** See {@link toCallToolResult}'s `structured`. */
-  options?: { structured?: boolean },
+  options?: {
+    /** See {@link toCallToolResult}'s `structured`. */
+    structured?: boolean;
+    /**
+     * A sentence the surface adds after the service's own words when the call
+     * fails with a status a credential could explain (see `isAccessFailure`).
+     * The service's answer is passed on unchanged; this follows it. Given only
+     * for a tool that calls its service with the caller's own credential.
+     */
+    accessFailureNote?: string;
+  },
 ): Promise<CallToolResult> {
   let prev: unknown;
   let hasPrev = false;
@@ -122,7 +131,9 @@ export async function dispatchToolCall(
     // The downstream server answered and said the call failed: pass its own
     // answer on as the success path below would, marked as the failure it is.
     if (err instanceof DownstreamToolError) return err.toCallToolResult(options);
-    return toolError(`The "${tool.mcpName}" tool failed: ${describeToolFailure(err)}`);
+    const said = describeToolFailure(err);
+    const note = options?.accessFailureNote && isAccessFailure(err, said) ? ` ${options.accessFailureNote}` : '';
+    return toolError(`The "${tool.mcpName}" tool failed: ${said}${note}`);
   }
 
   // A stream that closes without ever yielding is a transport fault, not an

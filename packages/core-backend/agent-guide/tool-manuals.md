@@ -201,7 +201,10 @@ invent an endpoint or write a placeholder URL:
    live, `list_tool_setup` answers `setup.kind` and `setup.reason` for it.
 4. **For a key, use `variables`**, never a key in the file:
    `Authorization: Bearer ${NOTION_TOKEN}` and a `variables` entry with its
-   scope.
+   scope. A service that signs in with two values (Jira's REST API: email and
+   API token) takes two variables and, on each call's template,
+   `auth: { auth_type: basic, username: "${EMAIL}", password: "${TOKEN}" }`:
+   the platform encodes them, so the person enters plain values.
 5. **Mark tools that only work on the person's machine**: `local: true` on an
    MCP server's `plugin.json` entry, `remote: false` on a `.tool`.
 

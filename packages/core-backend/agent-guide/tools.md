@@ -51,10 +51,24 @@ server's log: ask an admin.
 role. To hand a tool to someone, grant them `write` there.
 
 **Agents never handle secret values.** Never ask for an API key, token or
-client secret in the conversation; there is no tool to set one. Point the
-person at the right place: shared values and OAuth client secrets are pasted on
-the tool's page in the app by someone who may edit the tool; personal values
-and sign-ins are entered on the Connect page by each person.
+client secret in the conversation; there is no tool to set one. Hand the step
+over as a link and the name to look for there, never as a file path.
+`list_tool_setup` answers both links: `connectUrl`, where each person enters
+their own value or signs in under the variable's `label`, and each tool's
+`pageUrl`, where someone who may edit the tool pastes a shared value or an
+OAuth client secret.
+
+**When they say it is done, test it** with a call that only works signed in,
+such as "who am I". A search proves nothing: some services answer a bad
+credential as a stranger, with an empty list and no error. A check that runs
+unattended makes that call first, so a bad credential fails where someone
+sees it.
+
+**A service the person needs that has no tool is yours to add**, not theirs
+to set up (see `tool-manuals`): add it, then hand over the one step left. If
+its sign-in needs an admin of that service and the person is not one, say so,
+write the request they can forward, and offer the route that needs no admin
+where the service has one, such as a personal API token.
 
 **Tools that only run on the person's machine** (a `.tool` with
 `remote: false`, an MCP server with `local: true` or `type: "stdio"`) are not

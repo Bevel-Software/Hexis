@@ -245,6 +245,32 @@ function statesStatus(message: string, status: number): boolean {
 }
 
 /**
+ * The statuses a service answers a credential with when it is missing, expired
+ * or too narrow. 404 is among them: a service that will not confirm a private
+ * item exists (GitHub, Jira) answers "not found" to a credential that may not
+ * see it.
+ */
+const ACCESS_STATUSES = [401, 403, 404];
+
+/**
+ * Whether a tool failure is one a credential could explain: the transport's
+ * own status, or the status `message` states, is one of
+ * {@link ACCESS_STATUSES}. Reads `err` under a guard, as every reader in this
+ * file does, since it runs inside catch paths.
+ */
+export function isAccessFailure(err: unknown, message: string): boolean {
+  let status: unknown;
+  try {
+    const e = err as { status?: unknown; response?: { status?: unknown } };
+    status = e?.status ?? e?.response?.status;
+  } catch {
+    status = undefined;
+  }
+  if (Number.isInteger(status)) return ACCESS_STATUSES.includes(status as number);
+  return ACCESS_STATUSES.some((s) => statesStatus(message, s));
+}
+
+/**
  * `message` with the transport's own `status` and body folded INTO it, for a
  * surface that can only answer with text.
  *

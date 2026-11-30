@@ -2116,6 +2116,7 @@ export class McpService {
     structured = false,
   ): Promise<CallToolResult> {
     const progressToken = request.params._meta?.progressToken;
+    const accessFailureNote = await this.accessFailureNote(tool.manualName);
     return dispatchToolCall(
       client,
       tool,
@@ -2129,7 +2130,27 @@ export class McpService {
             message,
           },
         }),
-      { structured },
+      { structured, ...(accessFailureNote ? { accessFailureNote } : {}) },
+    );
+  }
+
+  /**
+   * What follows a service's own answer when a call fails with 401, 403 or
+   * 404, for a tool that calls its service with the caller's OWN credential.
+   * An agent reads a bare "Not Found" as "the item does not exist" and tells
+   * the person so (a private GitHub repository their token was not given,
+   * 2026-11-30); the service says the same words for "this credential may not
+   * see it". Undefined for a tool with no personal credential, the platform's
+   * own tools among them, so their refusals stay as they are.
+   */
+  private async accessFailureNote(manualName: string): Promise<string | undefined> {
+    if (!this.toolManuals || !manualName) return undefined;
+    const userVars = await this.toolManuals.userScopedKeysForManual(manualName);
+    if (userVars.length === 0) return undefined;
+    return (
+      'This tool calls the service with your own credential, and a service answers 401, 403 or 404 when that ' +
+      'credential is expired or may not reach the item, not only when the item is missing. Before telling the ' +
+      `person it does not exist, check what the credential may reach; it is set on ${this.opts.publicFrontendUrl}/connect.`
     );
   }
 

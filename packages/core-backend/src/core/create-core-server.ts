@@ -589,6 +589,7 @@ export async function createCoreServer(
     // What the proxy's schema check found when each server's tools were last
     // loaded — reported to a caller who may write the tool, nobody else.
     hiddenTools: core.mcpService.hiddenTools,
+    publicFrontendUrl: core.config.publicFrontendUrl,
   });
   // Overlay tool registrations (defs + module-hosted endpoints).
   ext.tools?.({

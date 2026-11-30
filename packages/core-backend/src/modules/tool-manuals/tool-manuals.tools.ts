@@ -66,8 +66,20 @@ export function registerToolManualsTools(
      * `hiddenTools` is then empty everywhere.
      */
     hiddenTools?: HiddenToolSource;
+    /**
+     * The app's own address (`PUBLIC_FRONTEND_URL`), for the two places a
+     * person finishes a tool's setup: the Connect page, and a tool's page.
+     * An agent told only "the Connect page" passes those words on, and the
+     * person does not know where that is.
+     */
+    publicFrontendUrl: string;
   },
 ): void {
+  const appUrl = deps.publicFrontendUrl.replace(/\/+$/, '');
+  const connectUrl = `${appUrl}/connect`;
+  // The address the app itself hands out for a tool by slug (the sign-in's
+  // `returnTo`): it lands on the tool's page, wherever its file is.
+  const toolPageUrl = (slug: string) => `${appUrl}/skills-and-tools/tools/${encodeURIComponent(slug)}`;
   registry.registerExternalTool((ctx) =>
     buildListLocalToolsDef(toolManualService, ctx.userEmail, ctx.connectionScope?.connectorFilter()),
   );
@@ -154,6 +166,12 @@ export function registerToolManualsTools(
               name: { type: 'string', description: 'The manual id — the namespace secrets bind to.' },
               path: { type: 'string' },
               type: { type: 'string' },
+              pageUrl: {
+                type: 'string',
+                description:
+                  "The tool's page in the app, where someone who may edit it sets a shared value. Give the person " +
+                  'this link, not the file path.',
+              },
               setup: {
                 type: ['object', 'null'],
                 description: "An MCP server's sign-in requirement; null for non-mcp tools.",
@@ -232,8 +250,14 @@ export function registerToolManualsTools(
                 },
               },
             },
-            required: ['slug', 'name', 'path', 'type', 'canWrite', 'hiddenTools', 'variables'],
+            required: ['slug', 'name', 'path', 'type', 'pageUrl', 'canWrite', 'hiddenTools', 'variables'],
           },
+        },
+        connectUrl: {
+          type: 'string',
+          description:
+            'The Connect page, where each person enters their own value or signs in. Give the person this link ' +
+            "and the variable's `label`, which is what the entry is called there.",
         },
         invalid: {
           type: 'array',
@@ -274,7 +298,7 @@ export function registerToolManualsTools(
             'tools that need your own value or sign-in to work.',
         },
       },
-      required: ['tools', 'invalid', 'onBranchOnly'],
+      required: ['tools', 'invalid', 'onBranchOnly', 'connectUrl'],
     },
     tags: ['tools'],
   });
@@ -309,6 +333,7 @@ export function registerToolManualsTools(
             name: m.name,
             path: m.path,
             type: m.type,
+            pageUrl: toolPageUrl(m.slug),
             setup: m.setup ?? null,
             canWrite,
             // The marker goes only to the people who manage the server — the
@@ -372,12 +397,12 @@ export function registerToolManualsTools(
       if (needYou.length > 0) {
         notes.push(
           `${needYou.map((t) => `\`${t.name}\``).join(', ')} ${needYou.length === 1 ? 'needs' : 'need'} your own value or sign-in. ` +
-            'Set it yourself on the Connect page, never in the chat; then reconnect your assistant, or start a new chat, ' +
-            'so the tool is listed.',
+            `Set it yourself on the Connect page (${connectUrl}), never in the chat; then reconnect your assistant, or ` +
+            'start a new chat, so the tool is listed.',
         );
       }
-      if (notes.length === 0) return { tools, invalid, onBranchOnly };
-      return { tools, invalid, onBranchOnly, note: notes.join(' ') };
+      if (notes.length === 0) return { tools, invalid, onBranchOnly, connectUrl };
+      return { tools, invalid, onBranchOnly, connectUrl, note: notes.join(' ') };
     }),
   );
 }
