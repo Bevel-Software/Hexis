@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { ISharedStore, ISignal } from '../contracts/state/index.js';
 import { logger } from '../shared/logging.js';
-import { withinLoopTime } from '../shared/loop-time-limit.js';
+import { LoopTimeLimitError, withinLoopTime } from '../shared/loop-time-limit.js';
 import { tenantChannel, type PgStateSession } from './pg-state-session.js';
 
 const log = logger('signal');
@@ -34,6 +34,8 @@ const PARKED_TTL_MS = 5 * 60_000;
 const IO_MS = 10_000;
 /** How long a stop waits for what is queued to leave. */
 const STOP_FLUSH_MS = 5_000;
+/** How many sends, parks and fetches given up on may still be out before nothing further is started. */
+const MAX_UNANSWERED_IO = 4;
 
 type Envelope =
   /** A published signal. `p` is the payload, or `r` the key it is parked under. */
@@ -41,7 +43,9 @@ type Envelope =
   /** A question for whichever worker can answer. */
   | { w: string; ask: string; id: string; q: unknown }
   /** An answer, for worker `to`. */
-  | { w: string; re: string; to: string; a: unknown };
+  | { w: string; re: string; to: string; a: unknown }
+  /** Signals of worker `w` may be missing or late: what is kept from them is stale. */
+  | { w: string; gap: true };
 
 /**
  * The channel one knowledge base's workers talk on. Everything heard on it
@@ -68,18 +72,31 @@ export interface PgSignalOptions {
  * ORDER. One worker's signals reach every other worker in the order they
  * were published: they leave through one queue, one notification at a time.
  * Signals of different workers interleave as the database commits them.
+ * This holds while the database takes each notification within the time one
+ * is waited for (`ioMs`). A send given up on is not cancelled (there is no
+ * handle to cancel it by), so it may still arrive, after the ones sent
+ * behind it; the others are told so (see LOSS).
  *
  * LOSS. `NOTIFY` is not stored: a worker whose listening connection was down
  * misses what was sent meanwhile. The session reports the reconnect and this
  * tells every listener that keeps state fed by signals to treat it as stale
- * (`ISignal.onGap`). A signal that cannot be SENT (the pool is down) is
- * logged and dropped; the caches it would have dropped fall back on their
- * own lifetimes.
+ * (`ISignal.onGap`). A signal that cannot be SENT (the pool is down, or does
+ * not answer in time) is logged and given up on, and the next notification
+ * that does leave tells the other workers that signals of this worker may be
+ * missing or late: they treat what they keep as stale, as after a reconnect.
+ *
+ * TIME. The waits here (`ioMs`, `stopFlushMs`) are spent in ticks of the
+ * event loop (`withinLoopTime`), so they run on the clock while the loop
+ * turns, and a stretch the loop is held for spends one tick of them.
  */
 export class PgSignal {
   private readonly channel: string;
   private readonly queue: Envelope[] = [];
   private flushing: Promise<void> | null = null;
+  /** A signal was given up on: the next notification that leaves says so to the others. */
+  private owesGap = false;
+  /** Sends, parks and fetches given up on whose query has not ended yet (see `io`). */
+  private unansweredIo = 0;
   private readonly waiting = new Map<string, (answer: unknown) => void>();
   private stopListening: (() => void) | null = null;
   private stopRestored: (() => void) | null = null;
@@ -128,8 +145,8 @@ export class PgSignal {
   }
 
   /**
-   * Stop hearing, and wait for what is queued to leave, for no longer than
-   * `stopFlushMs`: what follows this in a worker's stop is the closing of its
+   * Stop hearing, and wait for what is queued to leave, within `stopFlushMs`
+   * (spent in ticks of the event loop, see TIME above): what follows this in a worker's stop is the closing of its
    * state connection, and a database that takes nothing must not keep that
    * from being reached. What has not left by then is dropped, as a signal
    * that cannot be sent always is.
@@ -144,6 +161,35 @@ export class PgSignal {
       const left = this.queue.splice(0).length;
       log.warn(`the signals still queued when the worker stopped were not sent in time${left > 0 ? ` (${left} dropped)` : ''}`);
     }
+  }
+
+  /**
+   * One send, park or fetch, waited for within `ioMs`. Giving up on it does
+   * not end its query, which goes on holding a connection of the pool until
+   * the database answers or the connection dies. So what was given up on is
+   * counted until it does end, and while {@link MAX_UNANSWERED_IO} of them
+   * are out nothing further is started: it fails at once, like a database
+   * that is down. A database that answers nothing is not handed the pool,
+   * one signal at a time.
+   */
+  private io<T>(start: () => Promise<T>): Promise<T> {
+    if (this.unansweredIo >= MAX_UNANSWERED_IO) {
+      return Promise.reject(new Error('earlier sends or fetches of signals are still unanswered by the database'));
+    }
+    const work = start();
+    let givenUp = false;
+    void work
+      .catch(() => undefined)
+      .then(() => {
+        if (givenUp) this.unansweredIo--;
+      });
+    return withinLoopTime(work, this.ioMs).catch((err: unknown) => {
+      if (err instanceof LoopTimeLimitError) {
+        givenUp = true;
+        this.unansweredIo++;
+      }
+      throw err;
+    });
   }
 
   /** Resolves once everything published so far has been handed to the database. */
@@ -170,6 +216,14 @@ export class PgSignal {
     while (this.queue.length > 0) {
       const batch: string[] = [];
       let bytes = 2;
+      // Ahead of the signals it leaves with: the others treat what they keep
+      // as stale first, then hear these.
+      const saysGap = this.owesGap;
+      if (saysGap) {
+        const wire = JSON.stringify({ w: this.local.workerId, gap: true } satisfies Envelope);
+        batch.push(wire);
+        bytes += Buffer.byteLength(wire) + 1;
+      }
       while (this.queue.length > 0) {
         let wire: string;
         try {
@@ -197,11 +251,21 @@ export class PgSignal {
         bytes += size;
         this.queue.shift();
       }
+      // (A signal given up on while this batch was built, one that could not
+      // be parked, is said with the batch after: with the next signal.)
       if (batch.length === 0) continue;
+      const signals = batch.length - (saysGap ? 1 : 0);
       try {
-        await withinLoopTime(this.pool.query('select pg_notify($1, $2)', [this.channel, `[${batch.join(',')}]`]), this.ioMs);
+        await this.io(() => this.pool.query('select pg_notify($1, $2)', [this.channel, `[${batch.join(',')}]`]));
+        if (saysGap) this.owesGap = false;
       } catch (err) {
-        log.error(`could not send ${batch.length} signal(s) to the other workers; they are dropped:`, { err });
+        // Given up on, not cancelled: the database may still take it, after
+        // what is sent next. The next notification that leaves says so.
+        this.owesGap = true;
+        log.error(
+          `could not send ${signals} signal(s) to the other workers in time; they are given up on, and may be missing or arrive late:`,
+          { err },
+        );
       }
     }
   }
@@ -214,8 +278,9 @@ export class PgSignal {
     }
     const key = randomBytes(12).toString('hex');
     try {
-      await withinLoopTime(this.opts.parked.set(key, envelope.p ?? null, { ttlMs: PARKED_TTL_MS }), this.ioMs);
+      await this.io(() => this.opts.parked.set(key, envelope.p ?? null, { ttlMs: PARKED_TTL_MS }));
     } catch (err) {
+      this.owesGap = true;
       log.error(`could not park the payload of a "${envelope.t}" signal; it is dropped:`, { err });
       return null;
     }
@@ -232,7 +297,10 @@ export class PgSignal {
     }
     for (const envelope of envelopes) {
       if (envelope.w === this.local.workerId) continue;
-      if ('t' in envelope) void this.onSignal(envelope);
+      if ('gap' in envelope) {
+        // In its place among the arrivals: before the signals that came with it.
+        this.arrivals = this.arrivals.then(() => this.local.gap());
+      } else if ('t' in envelope) void this.onSignal(envelope);
       else if ('ask' in envelope) void this.onAsk(envelope);
       else if ('re' in envelope && envelope.to === this.local.workerId) this.waiting.get(envelope.re)?.(envelope.a);
     }
@@ -246,11 +314,12 @@ export class PgSignal {
       let payload = envelope.p;
       if (envelope.r !== undefined) {
         try {
-          // Waited for no longer than `ioMs`: arrivals are delivered in
+          // Waited for within `ioMs` (see TIME above): arrivals are delivered in
           // order, so a fetch that is never answered would hold back every
           // signal after it, for the life of the process. Out of time it is
           // a signal missed, like one whose fetch failed.
-          payload = await withinLoopTime(this.opts.parked.get(envelope.r), this.ioMs);
+          const key = envelope.r;
+          payload = await this.io(() => this.opts.parked.get(key));
         } catch (err) {
           log.error(`could not fetch the payload of a "${envelope.t}" signal; treating it as missed:`, { err });
           this.local.gap();

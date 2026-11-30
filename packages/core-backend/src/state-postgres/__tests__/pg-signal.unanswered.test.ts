@@ -77,6 +77,77 @@ describe('PgSignal, when the database does not answer', () => {
     expect(Date.now() - started).toBeLessThan(1_000);
   });
 
+  /**
+   * A send given up on is not cancelled: it may be lost, or arrive after the
+   * signals sent behind it. Either way the other workers cannot trust what
+   * they keep from this one, and are told so with the next notification.
+   */
+  it('after a send that was given up on, the next notification tells the others that signals may be missing or late', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sent: unknown[][] = [];
+    let answer = false;
+    const query = (_text?: string, values?: unknown[]): Promise<unknown> => {
+      if (!answer) return never();
+      sent.push(JSON.parse(String(values?.[1])) as unknown[]);
+      return Promise.resolve();
+    };
+    const { local, transport } = carrier({ query: query as () => Promise<unknown> });
+    await transport.start();
+    local.publish(TOPIC, { n: 1 });
+    await transport.flushed();
+    expect(sent).toEqual([]);
+    answer = true;
+    local.publish(TOPIC, { n: 2 });
+    await transport.flushed();
+    expect(sent).toEqual([[{ w: 'here', gap: true }, { w: 'here', t: TOPIC.name, p: { n: 2 } }]]);
+    // Said once: the notification after it is the signal alone.
+    local.publish(TOPIC, { n: 3 });
+    await transport.flushed();
+    expect(sent[1]).toEqual([{ w: 'here', t: TOPIC.name, p: { n: 3 } }]);
+  });
+
+  it('a worker told that another\'s signals may be missing treats what it keeps as stale, before the signals that came with the telling', async () => {
+    const { local, transport, fromElsewhere } = carrier({});
+    await transport.start();
+    const order: string[] = [];
+    local.on(TOPIC, 'every-worker', ({ n }) => void order.push(`signal ${n}`));
+    local.onGap(() => void order.push('gap'));
+    fromElsewhere([{ w: 'there', gap: true }, { w: 'there', t: TOPIC.name, p: { n: 2 } }]);
+    await vi.waitFor(() => expect(order).toEqual(['gap', 'signal 2']));
+  });
+
+  /**
+   * Giving up on a send does not end its query, which still holds a
+   * connection of the pool. A database that answers nothing must not be
+   * handed the pool one signal at a time.
+   */
+  it('with four sends out and unanswered, no further one is started until one of them ends', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out: Array<() => void> = [];
+    let answer = false;
+    let started = 0;
+    const query = (): Promise<unknown> => {
+      started++;
+      if (answer) return Promise.resolve();
+      return new Promise<void>((resolve) => void out.push(resolve));
+    };
+    const { local, transport } = carrier({ query });
+    await transport.start();
+    for (let n = 1; n <= 6; n++) {
+      local.publish(TOPIC, { n });
+      await transport.flushed();
+    }
+    // Four were started and given up on; the fifth and sixth were not started at all.
+    expect(started).toBe(4);
+    // One of the old queries ends: the next signal is sent.
+    answer = true;
+    out[0]!();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    local.publish(TOPIC, { n: 7 });
+    await transport.flushed();
+    expect(started).toBe(5);
+  });
+
   /** The same for the state connection itself: an `end` the server never answers. */
   it('closing the state connection does not wait for ever for an end that is never answered', async () => {
     const client = { on: () => undefined, query: async () => ({ rows: [] }), end: never };
