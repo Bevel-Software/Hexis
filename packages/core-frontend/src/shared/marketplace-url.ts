@@ -4,9 +4,9 @@
  * (see `shared/mcp/connect-snippets.ts` for why a module-scope constant would
  * snapshot the wrong value).
  *
- * The URL never carries a credential: the person adds their own connection
- * key when they paste the command, and `withConnectionKey` is how the
- * settings card composes that.
+ * The URL never carries a credential. The commands that need one carry a key
+ * made for them (`withConnectionKey`): External agent access makes the key and
+ * shows them once, with the key in.
  */
 
 const GIT_PATH = '/git/marketplace.git';
@@ -41,14 +41,12 @@ export function marketplaceGitUrl(): string {
 /**
  * The remote with a connection key in the userinfo — what git sends as HTTP
  * Basic, and what Claude Code's background refresh needs because it disables
- * credential helpers. `key` is the placeholder when the person has not
- * minted one yet.
+ * credential helpers. `key` is a key minted for the command.
  *
  * Spliced as TEXT, not set through `URL.password`: the URL parser
- * percent-encodes what it is given, and the placeholder `<external-api-key>`
- * came out as `%3Cexternal-api-key%3E` — a thing to paste that looks like a
- * secret. A real key never needs encoding: it is a tenant prefix plus base64url,
- * all of it URL-safe by construction.
+ * percent-encodes what it is given, which once turned a placeholder into a
+ * thing to paste that looked like a secret. A real key never needs encoding:
+ * it is a tenant prefix plus base64url, all of it URL-safe by construction.
  */
 export function withConnectionKey(key: string): string {
   const { protocol, host, pathname } = new URL(marketplaceGitUrl());
@@ -84,9 +82,9 @@ export const MCP_SERVER_NAME = 'hexis';
 export const GITHUB_LINK_KIND = 'github-link';
 
 /**
- * The commands the settings page shows, with the key in the URL — Claude
- * Code's background refresh disables credential helpers, so the key has
- * nowhere else to live. `key` may be a placeholder.
+ * The commands External agent access shows once a key is made for them, with
+ * the key in the URL: Claude Code's background refresh disables credential
+ * helpers, so the key has nowhere else to live.
  *
  * Codex's is a four-line block, in the forms checked against Codex CLI
  * 0.154.0: adding a marketplace installs nothing, so the plugin is added by

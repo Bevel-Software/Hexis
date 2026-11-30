@@ -69,9 +69,9 @@ they can add the marketplace.
    Claude you are offered the connector for yourself instead, which works the
    same for you; ask an admin to add it for the team.
 
-Your connection appears under **Your Claude connections** in those same steps
-(**External agent access → Install skills as native plugins → show the
-steps**), where you can disconnect it. Disconnecting stops updates; connecting again
+Your connection appears under **Your Claude connections** in the **API keys**
+row of **External agent access**, where you can disconnect it whether or not
+the deployment is marked registered. Disconnecting stops updates; connecting again
 from Claude resumes them. "Repository not found" or "GitHub access is
 required" on the marketplace means Claude has no usable connection for your
 account: step 1 has not happened, or the connection it made was since

@@ -38,7 +38,7 @@ export type DialogSize = keyof typeof SIZE_CLASS;
 interface DialogProps {
   open: boolean;
   onClose(): void;
-  /** Rendered in the header bar next to the close button. */
+  /** Rendered in the header bar, before the header actions and the close button (when there is one). */
   title: ReactNode;
   /**
    * Id of the element that describes the dialog (`aria-describedby`): the
@@ -48,7 +48,7 @@ interface DialogProps {
   children: ReactNode;
   /** Pinned footer (e.g. action buttons). Omit for a bodyless dialog. */
   footer?: ReactNode;
-  /** Extra controls in the header, left of the close button. */
+  /** Extra controls in the header, left of the close button (when there is one). */
   headerActions?: ReactNode;
   size?: DialogSize;
   /**

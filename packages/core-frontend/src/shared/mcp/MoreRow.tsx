@@ -26,9 +26,10 @@ const VARIANT = {
 /**
  * A closed row: something only some readers need, waiting until asked for.
  * Another way in, a second place a key goes, what to do when it fails, a
- * page's optional task. Every row that opens is this component: one arrow,
- * turned a quarter when the row is open, before the title on an inline row
- * and at the right edge of a card.
+ * page's optional task. Every row that opens on External agent access and in
+ * the connect-your-agent picker is this component: one arrow, turned a
+ * quarter when the row is open, before the title on an inline row and at the
+ * right edge of a card.
  */
 export function MoreRow({
   summary,

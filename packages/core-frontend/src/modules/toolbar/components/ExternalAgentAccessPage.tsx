@@ -102,9 +102,10 @@ export function ExternalAgentAccessPage() {
   const workspaceUrl = workspaceBaseUrl();
 
   const [coworkOpen, setCoworkOpen] = useState(false);
-  // Whether this deployment is registered with Claude: asked, once, when the
-  // plugins row is opened, and the one answer decides whether the Cowork
-  // steps are offered. Until it is in, the row says it is checking.
+  // Whether this deployment is registered with Claude: asked each time the
+  // plugins row is opened, and that read alone decides whether the Cowork
+  // steps are offered (opening them asks nothing more). Until the first
+  // answer is in, the row says it is checking.
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const registration = useMarketplaceRegistration(pluginsOpen);
   const [keyUse, setKeyUse] = useState<KeyUse>('key');
