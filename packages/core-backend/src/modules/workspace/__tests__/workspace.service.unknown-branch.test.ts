@@ -273,13 +273,16 @@ describe('WorkspaceService — a branch origin does not have', () => {
       const b = worker(shared);
       down.reads = true;
 
+      // The plain failure a 500 is made of, as for a clone probe that cannot
+      // be read: neither of the two branch answers, and no status of its own.
       const err = await b.getOrCreateForBranch('alice/draft').then(
         () => null,
-        (e: unknown) => e as { name?: string; status?: number },
+        (e: unknown) => e as { name?: string; status?: number; message?: string },
       );
       expect(err).not.toBeNull();
-      expect(err!.name).not.toBe('BranchNotFoundError');
-      expect(err!.status).not.toBe(404);
+      expect(err!.name).toBe('Error');
+      expect(err!.status).toBeUndefined();
+      expect(err!.message).toContain('Failed to clone process map');
     });
   });
 
