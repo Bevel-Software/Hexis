@@ -436,6 +436,62 @@ describe('startCore with several server-workers', () => {
   });
 
   /**
+   * A read that is never answered (a query hung on a connection that never
+   * says it is gone) must not stand in the way of every later one: the worker
+   * would then never read the record again, whatever it was asked.
+   */
+  it('a worker whose read of what it missed is never answered reads again when asked, half a minute on', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let reachable = false;
+    const { worker, hub } = deployment(async () => {
+      if (!reachable) throw new ClassifiedFailure('git fetch failed: could not resolve host', gitFailure('unreachable'));
+    });
+    let hung = false;
+    let reads = 0;
+    const hangingReads = (shared: ISharedState): ISharedState => ({
+      counter: (declaration) => shared.counter(declaration),
+      sweepExpired: () => shared.sweepExpired(),
+      store: (declaration) => {
+        const store = shared.store(declaration);
+        return new Proxy(store, {
+          get: (target, property) => {
+            const value = target[property as keyof typeof target] as unknown;
+            if (typeof value !== 'function') return value;
+            if (property !== 'get') return (value as (...args: unknown[]) => unknown).bind(target);
+            return (key: string) => {
+              reads += 1;
+              return hung ? new Promise<never>(() => undefined) : target.get(key);
+            };
+          },
+        });
+      },
+    });
+    let later = 0;
+    const bsOwn = new MemorySignalHub();
+    const a = worker('a');
+    const b = worker('b', 'boot-1', { cutOff: bsOwn, readsThrough: hangingReads, now: () => Date.now() + later });
+    await startCore(a.core);
+    await startCore(b.core);
+    reachable = true;
+    await a.core.kbStartupRunner.runAll();
+    await hub.settled();
+    hung = true;
+    reads = 0;
+    bsOwn.gapAll();
+    await vi.waitFor(() => expect(reads).toBe(1));
+    hung = false;
+    // Still waited for a few seconds on: asking starts no second read beside it.
+    later = 6_000;
+    expect(b.phase.failure()).not.toBeNull();
+    expect(reads).toBe(1);
+    // Half a minute on it is taken not to be coming.
+    later = 31_000;
+    expect(b.phase.failure()).not.toBeNull();
+    await vi.waitFor(() => expect(b.phase.failure()).toBeNull());
+    expect(reads).toBe(2);
+  });
+
+  /**
    * A worker whose connection drops in the middle of its OWN run reads the
    * record back when it returns, and the record says `running`: its own. Taken
    * for a run elsewhere, nothing would ever end it (a run's result is

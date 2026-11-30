@@ -7,6 +7,7 @@ import type { IKeyedLock, ISharedState, ISharedStore, JobDeclaration, StoreDecla
 import { LOCKS } from '../../contracts/locks.js';
 import { WorkspaceMutex } from '../kb-fs/index.js';
 import { MAX_UPLOAD_BYTES } from './upload-limits.js';
+import { accountsGone } from './gone-accounts.js';
 
 const log = logger('agent-uploads');
 
@@ -705,22 +706,10 @@ export class AgentUploadStore {
     }
   }
 
-  /**
-   * The accounts that hold a record here and no longer exist. An account
-   * that cannot be asked about (the database is out of reach) is taken to
-   * exist: nothing is removed on a question that was not answered.
-   */
+  /** The accounts that hold a record here and no longer exist (see `gone-accounts.ts`). */
   private async accountsGone(): Promise<string[]> {
-    const holders = new Set((await this.records.entries()).map(([, record]) => record.userId));
-    const gone: string[] = [];
-    for (const userId of holders) {
-      try {
-        if (!(await this.accountExists(userId))) gone.push(userId);
-      } catch (err) {
-        log.warn('could not ask whether an account with an upload still exists; left for the next sweep:', { err });
-      }
-    }
-    return gone;
+    const holders = (await this.records.entries()).map(([, record]) => record.userId);
+    return accountsGone(holders, this.accountExists, 'an upload');
   }
 
   /**

@@ -893,6 +893,46 @@ describe('DeploymentSettingsService — with several server-workers', () => {
     expect(b.resolve('kbDirName')).toBe('company-brain');
   });
 
+  /**
+   * A worker listens from the moment it is built, and reads the rows for the
+   * first time just after. A save elsewhere during that first read is read
+   * again at once; the first read, answered later with what it found before
+   * the save, must not be put over it.
+   */
+  it('the first read of a starting worker does not undo a save it has already read again', async () => {
+    const { a, b, table, settled } = twoWorkers();
+    const select = table.db.select.bind(table.db) as (...args: unknown[]) => { from: (...from: unknown[]) => Promise<unknown[]> };
+    let answer: (() => void) | undefined;
+    let hold = true;
+    (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
+      const real = select(...args);
+      if (!hold) return real;
+      hold = false;
+      return {
+        from: (...from: unknown[]) => {
+          const found = real.from(...from);
+          return found.then(
+            (rows) =>
+              new Promise<unknown[]>((resolve) => {
+                answer = () => resolve(rows);
+              }),
+          );
+        },
+      };
+    };
+    // b's first read is out, with the rows as they were: none.
+    const loaded = b.load();
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    // a saves; b hears of it and reads the rows again.
+    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+    await settled();
+    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+    // The first read is answered now.
+    answer!();
+    await loaded;
+    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+  });
+
   it('a worker that could not read the rows again tries until it can', async () => {
     const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -956,25 +996,32 @@ describe('DeploymentSettingsService — with several server-workers', () => {
   it('is caught up only once a failed read has been made again and answered', async () => {
     const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 40 });
+      const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 10 });
       const select = table.db.select.bind(table.db);
-      let failures = 1;
+      // The database is away until the test says it is back, however many times it is asked.
+      let away = true;
+      let refused = 0;
       (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
-        if (failures > 0) {
-          failures--;
+        if (away) {
+          refused++;
           return { from: () => Promise.reject(new Error('connection refused')) };
         }
         return (select as (...a: unknown[]) => unknown)(...args);
       };
       await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
       await settled();
-      // The first try is over and failed; the copy is still the old one.
-      expect(b.resolve('kbRepoUrl')).toBe('');
       let seen: string | undefined;
+      let answered = false;
       const caughtUp = b.caughtUp().then((read) => {
+        answered = true;
         seen = b.resolve('kbRepoUrl');
         return read;
       });
+      // Tried, and tried again, and failed each time: not caught up, the copy still the old one.
+      await vi.waitFor(() => expect(refused).toBeGreaterThanOrEqual(3));
+      expect(answered).toBe(false);
+      expect(b.resolve('kbRepoUrl')).toBe('');
+      away = false;
       await expect(caughtUp).resolves.toBe(true);
       expect(seen).toBe('https://example.com/one.git');
     } finally {

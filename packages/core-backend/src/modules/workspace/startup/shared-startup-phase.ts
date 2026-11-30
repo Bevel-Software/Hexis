@@ -71,6 +71,8 @@ const RECORD_TTL_MS = 30 * 24 * 60 * 60_000;
 const EXPECTED_RUN_MS = 30_000;
 /** How soon a read of the record that failed after a gap is made again, when this worker is asked. */
 const CATCH_UP_RETRY_MS = 5_000;
+/** How long a read of the record after a gap is waited for before it is taken not to be coming. */
+const READ_GIVEN_UP_MS = 30_000;
 /** How long a worker waits for another's run before giving up: a first run may clone every branch. */
 const WAIT_MS = 30 * 60_000;
 
@@ -125,8 +127,9 @@ export class SharedStartupPhase {
   private newest = 0;
   /** Since when a read of the record after a gap is owed because it failed; null when none is. */
   private behindSince: number | null = null;
-  /** A read of the record is under way, and whether a further gap arrived during it. */
-  private reading = false;
+  /** Since when a read of the record is under way (null: none), which read it is, and whether a further gap arrived during it. */
+  private readingSince: number | null = null;
+  private reads = 0;
   private readAgain = false;
   private readonly now: () => number;
 
@@ -160,13 +163,20 @@ export class SharedStartupPhase {
   private readRecordAgain(): void {
     const state = this.opts.state;
     if (!state) return;
-    if (this.reading) {
+    // A read that has not been answered within READ_GIVEN_UP_MS is taken not
+    // to be coming (a query hung on a connection that never says it is gone):
+    // it no longer stands in the way of the next, and whatever it brings
+    // later is still judged by `take`, which keeps only the later record.
+    const readInFlight = this.readingSince !== null && this.now() - this.readingSince < READ_GIVEN_UP_MS;
+    if (readInFlight) {
       // A gap during a read: what that read brings may be from before it.
       this.readAgain = true;
       return;
     }
     this.behindSince = null;
-    this.reading = true;
+    this.readAgain = false;
+    this.readingSince = this.now();
+    const read = ++this.reads;
     void state.shared
       .store(PHASE_RECORD)
       .get(KEY)
@@ -174,22 +184,23 @@ export class SharedStartupPhase {
         if (record) this.take(record);
       })
       .catch((err: unknown) => {
+        // Of a read given up on, a failure says nothing new: a later one is out.
+        if (read !== this.reads) return;
         this.behindSince = this.now();
         log.warn(`could not read the startup phase's record again; it is read again when next asked for: ${String(err)}`);
       })
       .finally(() => {
-        this.reading = false;
-        if (this.readAgain) {
-          this.readAgain = false;
-          this.readRecordAgain();
-        }
+        if (read !== this.reads) return;
+        this.readingSince = null;
+        if (this.readAgain) this.readRecordAgain();
       });
   }
 
-  /** Make the read a failed one left owing, when it is due (see {@link readRecordAgain}). */
+  /** Make the read that is owed, when it is due: one that failed, or one never answered (see {@link readRecordAgain}). */
   private catchUpIfBehind(): void {
-    if (this.behindSince === null || this.now() - this.behindSince < CATCH_UP_RETRY_MS) return;
-    this.readRecordAgain();
+    const failedAndDue = this.behindSince !== null && this.now() - this.behindSince >= CATCH_UP_RETRY_MS;
+    const neverAnswered = this.readingSince !== null && this.now() - this.readingSince >= READ_GIVEN_UP_MS;
+    if (failedAndDue || neverAnswered) this.readRecordAgain();
   }
 
   /** Why the last run failed, on whichever worker it ran; null when it finished. */

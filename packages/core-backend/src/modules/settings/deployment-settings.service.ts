@@ -633,6 +633,8 @@ export class DeploymentSettingsService {
   /** The reload in flight after another worker's save, and whether a further save arrived while it ran. */
   private reloading: Promise<void> | null = null;
   private reloadAgain = false;
+  /** How many reloads have put their rows in the copy's place (see `load`). */
+  private reloadsApplied = 0;
   /** The wait before a failed reload is tried again, and whether the graph has been stopped (see `stopReloading`). */
   private reloadRetry: NodeJS.Timeout | null = null;
   private reloadingStopped = false;
@@ -754,6 +756,7 @@ export class DeploymentSettingsService {
             continue;
           }
           this.stored = new StoredRows(this.noteOwnChange, rows);
+          this.reloadsApplied++;
         } catch (err) {
           // This worker's copy is now known to be behind, and nothing else
           // will say so again: the announcement that started this read has
@@ -793,7 +796,15 @@ export class DeploymentSettingsService {
 
   /** Read every stored row into memory. Call once, before services are built. */
   async load(): Promise<void> {
-    this.stored = new StoredRows(this.noteOwnChange, await this.readRows());
+    // The signal is listened to from construction, so another worker's save
+    // can be read again while this first read is still out. That reload was
+    // started by a save this read may be from before: when one has put its
+    // rows in place meanwhile, they are kept, and what this read brings is
+    // not put over them.
+    const reloadsWhenAsked = this.reloadsApplied;
+    const rows = await this.readRows();
+    if (this.reloadsApplied !== reloadsWhenAsked) return;
+    this.stored = new StoredRows(this.noteOwnChange, rows);
   }
 
   /** The stored rows as the database has them now, decrypted. */

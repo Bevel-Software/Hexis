@@ -11,6 +11,7 @@ import type {
   StoreDeclaration,
 } from '../../contracts/state/index.js';
 import { LOCKS } from '../../contracts/locks.js';
+import { accountsGone } from './gone-accounts.js';
 
 const log = logger('agent-downloads');
 
@@ -588,22 +589,10 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     }
   }
 
-  /**
-   * The accounts that hold a request here and no longer exist. An account
-   * that cannot be asked about (the database is out of reach) is taken to
-   * exist: nothing is removed on a question that was not answered.
-   */
+  /** The accounts that hold a request here and no longer exist (see `gone-accounts.ts`). */
   private async accountsGone(): Promise<string[]> {
-    const holders = new Set((await this.requests.entries()).map(([, request]) => request.userId));
-    const gone: string[] = [];
-    for (const userId of holders) {
-      try {
-        if (!(await this.accountExists(userId))) gone.push(userId);
-      } catch (err) {
-        log.warn('could not ask whether an account with a download still exists; left for the next sweep:', { err });
-      }
-    }
-    return gone;
+    const holders = (await this.requests.entries()).map(([, request]) => request.userId);
+    return accountsGone(holders, this.accountExists, 'a download');
   }
 
   /** Whether a fetch of one of `request`'s links is still sending, within its grace. */

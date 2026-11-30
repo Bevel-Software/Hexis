@@ -752,6 +752,7 @@ async function buildCoreServices(
   // worker that may have missed the telling reads the saved settings again
   // and takes what they choose, as a worker started now would.
   repositorySource.onTookEffect((mode) => state.signal.publish(REPOSITORY_MODE_IN_EFFECT, { mode }));
+  const startupRunner: { built?: KbStartupRunner; runExpected: boolean } = { runExpected: false };
   state.signal.on(REPOSITORY_MODE_IN_EFFECT, 'every-worker', ({ mode }, origin) => {
     if (origin.local) return;
     // Shut FIRST, then switched. The save that put a mode in effect runs the
@@ -759,9 +760,11 @@ async function buildCoreServices(
     // those of the repository the mode names; its own announcement of that
     // run arrives a moment after this one. Without this, requests here would
     // read the new repository through the old working copies in between.
-    // (Reaches forward to the runner, which is built further down and long
-    // before any signal can arrive.)
-    kbStartupRunner.expectRunElsewhere();
+    // The runner is built further down, after waits, and the signal is
+    // listened to from here: a mode told in between is remembered and the
+    // runner is shut on it the moment it exists.
+    if (startupRunner.built) startupRunner.built.expectRunElsewhere();
+    else startupRunner.runExpected = true;
     repositorySource.putInEffect(mode);
   });
   state.signal.onGap(() => {
@@ -994,6 +997,10 @@ async function buildCoreServices(
     // returned every service.
     onCloneCreated: (workspaceId) => gitService.noteWorkspaceFetched(workspaceId),
   });
+  // A repository mode another worker put in effect while this graph was
+  // still being built (see `startupRunner` above): shut on the run it starts.
+  startupRunner.built = kbStartupRunner;
+  if (startupRunner.runExpected) kbStartupRunner.expectRunElsewhere();
   // Shared, workspace-independent store for oversized `call_tool_chain` results,
   // read back via `read_file`. Sibling of `workspacesRoot`, never committed.
   const spillStore = new SpillStore(config.spillRoot);
