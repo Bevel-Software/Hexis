@@ -90,9 +90,9 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-function services() {
+function services(objectsRunner: NodeGitRunner = new NodeGitRunner()) {
   const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
-  ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')));
+  ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(objectsRunner, path.join(root, 'workspaces.repository', 'knowledge-base.git')));
   const access = new AccessControlService(ws, KB_DIR, realDisk(), [], new NodeGitRunner());
   access.readCheckoutlessFromStore();
   const skills = new SkillService(ws, access, testKbContext({ kbDirName: KB_DIR }), realDisk());
@@ -169,5 +169,26 @@ describe('the skills of a draft with no checkout', () => {
     await ws.getOrCreateForBranch(DRAFT);
     expect(await exists(checkoutDir())).toBe(true);
     expect(fromStore).toEqual(await earlier());
+  }, 120_000);
+
+  it('say a failed read of the repository, never taking it for a missing file', async () => {
+    // Object reads that start failing once the skills are listed, as in an outage.
+    const real = new NodeGitRunner();
+    let broken = false;
+    const flaky = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
+      run: (async (cwd: string, args: string[], opts?: unknown) => {
+        if (broken && args[0] === 'cat-file') throw new Error('git cat-file failed: the object store is unreadable');
+        return (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as NodeGitRunner['run'],
+    });
+    const { ws, skills } = services(flaky);
+    await ws.getOrCreateForBranch('main');
+    expect(JSON.stringify(await skills.listSkills(ME, { branch: DRAFT }))).toContain('deploy');
+    broken = true;
+    await expect(skills.getSkill(ME, 'deploy', 'notes.txt', { branch: DRAFT })).rejects.toThrow(/unreadable/);
+    broken = false;
+    // A file the skill does not have is still not found.
+    expect(await skills.getSkill(ME, 'deploy', 'nope.txt', { branch: DRAFT })).toMatchObject({ ok: false, error: 'not_found' });
+    expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 });

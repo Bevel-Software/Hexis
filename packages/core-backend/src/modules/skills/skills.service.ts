@@ -9,7 +9,7 @@ import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { IAccessControl } from '../access/index.js';
 import { extractFrontmatter, resolveDeclaredId, dedupeById } from '../../shared/frontmatter-id.js';
-import type { IgnoreRules, ITreeWalker } from '../../shared/fs.contract.js';
+import { isAbsence, type IgnoreRules, type ITreeWalker } from '../../shared/fs.contract.js';
 import { TtlCache } from '../../shared/ttl-cache.js';
 import type {
   GetSkillOptions,
@@ -20,6 +20,14 @@ import type {
   SkillHistorySource,
   SkillSummary,
 } from './skills.contract.js';
+
+/** A bundled file read from the repository through a link: refused, as a checkout's read refuses it. */
+class LinkNotRead extends Error {
+  constructor() {
+    super('a path through a link is not read');
+    this.name = 'LinkNotRead';
+  }
+}
 
 const CACHE_TTL_MS = 60_000;
 
@@ -228,7 +236,11 @@ export class SkillService implements ISkillService {
           ? await catalog.files.readPinned(path.join(catalog.kbRoot, ...repoPath.split('/')))
           : await this.workspaceService.readFile(catalog.wsId, `${this.kbDirName}/${repoPath}`);
         return { ok: true, kind: 'file', file: { name, file, path: repoPath, content } };
-      } catch {
+      } catch (err) {
+        // From the repository, only a file that is not there or a path through
+        // a link is not found: a git or object failure is said, never taken for
+        // a missing file. (The checkout's read answers as it always has.)
+        if (catalog.files.readPinned && !isAbsence(err) && !(err instanceof LinkNotRead)) throw err;
         return { ok: false, error: 'not_found' };
       }
     }
@@ -404,7 +416,7 @@ export class SkillService implements ISkillService {
             walker: store.files,
             read: (abs) => store.files.readBytes(abs),
             readPinned: async (abs) => {
-              if (await store.files.linkAlong(abs)) throw new Error('a path through a link is not read');
+              if (await store.files.linkAlong(abs)) throw new LinkNotRead();
               return (await store.files.readBytes(abs)).toString('utf-8');
             },
           }
