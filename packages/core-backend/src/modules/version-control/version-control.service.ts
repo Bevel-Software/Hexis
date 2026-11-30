@@ -552,7 +552,7 @@ export class VersionControlService implements IVersionControlService {
       if (!opts?.systemCleanup && !opts?.onlyIfNoRemote) {
         let open = await this.openChangeRequestOn(name);
         if (open !== null && !this.kb.isProtectedBranch(name) && (await this.mayDelete(workspaceId, name, user))) {
-          closed = await this.closeEmptyRequestsOn(name, user.id, { workspaceId, fresh: false });
+          closed = await this.closeRequestsOnDelete(name, user.id, { workspaceId, fresh: false });
           open = await this.openChangeRequestOn(name);
         }
         if (open !== null) {
@@ -684,51 +684,76 @@ export class VersionControlService implements IVersionControlService {
     const summary = await this.prs.getPr(number);
     if (!summary || summary.state !== 'open') return null;
     if (!(await this.proposesNothing(summary, opts))) return null;
+    const closed = await this.closeOpenRequest(summary, `by ${opts.actor}: it proposes nothing (${opts.reason})`);
+    return closed ? { base: summary.base } : null;
+  }
+
+  /**
+   * The one write that closes an open change request without merging it:
+   * closed state and closing time, guarded on `state = 'open'` so a
+   * concurrent merge or withdrawal wins, then the cache, the event and the
+   * log line every such close owes. `why` ends that line. Answers whether
+   * this call closed it.
+   */
+  private async closeOpenRequest(
+    summary: { number: number; branch: string; base: string },
+    why: string,
+  ): Promise<boolean> {
     const now = new Date();
     const updated = await this.db
       .update(changeRequests)
       .set({ state: 'closed', closedAt: now, updatedAt: now })
-      .where(and(eq(changeRequests.number, number), eq(changeRequests.state, 'open')))
+      .where(and(eq(changeRequests.number, summary.number), eq(changeRequests.state, 'open')))
       .returning({ id: changeRequests.id });
-    if (updated.length === 0) return null;
-    this.prs.invalidateDetailCache(number);
-    this.events?.emit({ kind: 'change-request-rejected', number });
-    crLog.info(
-      `closed change request #${number} ("${summary.branch}" into "${summary.base}") by ${opts.actor}: ` +
-        `it proposes nothing (${opts.reason})`,
-    );
-    return { base: summary.base };
+    if (updated.length === 0) return false;
+    this.prs.invalidateDetailCache(summary.number);
+    this.events?.emit({ kind: 'change-request-rejected', number: summary.number });
+    crLog.info(`closed change request #${summary.number} ("${summary.branch}" into "${summary.base}") ${why}`);
+    return true;
   }
 
   /**
-   * The deletion's close-empty move: every open request from or into
-   * `branch` that proposes nothing is closed. Best effort per request — one
-   * that cannot be judged or closed stays open, and the open-request check
-   * after this refuses on it. Never retires a branch: the caller holds
-   * `branch`'s lifecycle lock, and the deletion itself removes it. Answers
-   * the numbers it closed, so a deletion that then fails can reopen them
+   * The deletion's close move. A request FROM `branch` is withdrawn, whatever
+   * it proposes: deleting a draft is how its change request is taken back, and
+   * who may delete the branch (its author, or an Admin) is who may withdraw or
+   * decline it. A request INTO `branch` is someone else's proposal and is
+   * closed only when it proposes nothing. Best effort per request — one that
+   * cannot be judged or closed stays open, and the open-request check after
+   * this refuses on it. Never retires a branch: the caller holds `branch`'s
+   * lifecycle lock, and the deletion itself removes it. Answers the numbers
+   * it closed, so a deletion that then fails can reopen them
    * ({@link reopenAfterFailedDelete}).
    */
-  private async closeEmptyRequestsOn(
+  private async closeRequestsOnDelete(
     branch: string,
     actor: string,
-    opts: { workspaceId?: string; fresh?: boolean },
+    // `withdraw` is the agent's delete. The app's own delete leaves a request
+    // that proposes something open: its page has a Withdraw button for that.
+    opts: { workspaceId?: string; fresh?: boolean; withdraw?: boolean },
   ): Promise<number[]> {
     const closed: number[] = [];
     for (const cr of await this.openChangeRequestsOn(branch)) {
       try {
         if (await this.closeIfEmpty(cr.number, { ...opts, actor, reason: `empty when "${branch}" was deleted` })) {
           closed.push(cr.number);
+        } else if (opts.withdraw && cr.end === 'source') {
+          const summary = await this.prs.getPr(cr.number);
+          if (
+            summary?.state === 'open' &&
+            (await this.closeOpenRequest(summary, `by ${actor}: withdrawn when "${branch}" was deleted`))
+          ) {
+            closed.push(cr.number);
+          }
         }
       } catch (err) {
-        crLog.warn(`could not close empty change request #${cr.number} before deleting "${branch}":`, { err });
+        crLog.warn(`could not close change request #${cr.number} before deleting "${branch}":`, { err });
       }
     }
     return closed;
   }
 
   /**
-   * Undo {@link closeEmptyRequestsOn} for a deletion that failed after it: a
+   * Undo {@link closeRequestsOnDelete} for a deletion that failed after it: a
    * refused deletion changes nothing, and the requests it closed are open
    * again. Still under the branch's lifecycle lock, so nothing can have
    * merged, withdrawn or declined them in between; guarded on `closed` all
@@ -796,7 +821,13 @@ export class VersionControlService implements IVersionControlService {
       'open-change-request',
       branch,
       `Change request #${cr.number} (${cr.url}) is open ${cr.end === 'source' ? 'from' : 'into'} "${branch}" and still ` +
-        `proposes changes. Its author can withdraw it, or an Admin can decline it, in the app; then the branch can be deleted.`,
+        `proposes changes. ` +
+        // One FROM the branch is withdrawn by the deletion, so it is named here
+        // only when that withdrawal did not go through.
+        (cr.end === 'source'
+          ? `It could not be withdrawn just now: try again, or an Admin can decline it in the app; `
+          : `Its author withdraws it by deleting its own source branch, or an Admin can decline it in the app; `) +
+        `then the branch can be deleted.`,
       { number: cr.number, url: cr.url },
     );
   }
@@ -883,10 +914,14 @@ export class VersionControlService implements IVersionControlService {
           ...cr,
           url: summary?.url ?? `/change-requests/${cr.number}`,
           proposesNothing: empty,
+          // Only a request that could be read can be withdrawn: the deletion
+          // closes it from that reading, so one it cannot read still blocks.
+          withdrawn: !empty && cr.end === 'source' && summary !== null,
           visible,
         });
       }
-      const blocking = open.find((cr) => !cr.proposesNothing);
+      // A request FROM the branch does not block: the deletion withdraws it.
+      const blocking = open.find((cr) => !cr.proposesNothing && !cr.withdrawn);
       if (blocking) refusals.push(this.openRequestRefusal(name, blocking, blocking.visible));
       // Not coverable by `discardUnmerged`: these are a person's saves on
       // their way into the branch, not work already on it.
@@ -914,7 +949,13 @@ export class VersionControlService implements IVersionControlService {
           canDelete: refusals.length === 0,
           refusals: refusals.map((r) => r.message),
           unmergedCommits: state.unmergedCommits,
-          openChangeRequests: open.map(({ number, end, url, proposesNothing }) => ({ number, end, url, proposesNothing })),
+          openChangeRequests: open.map(({ number, end, url, proposesNothing, withdrawn }) => ({
+            number,
+            end,
+            url,
+            proposesNothing,
+            withdrawn,
+          })),
           lastCommit: state.lastCommit,
         };
       }
@@ -924,6 +965,7 @@ export class VersionControlService implements IVersionControlService {
       // The saves check above is a snapshot; a save could take its file lock
       // since. With no lock grantable on the branch, it is made again and
       // nothing can start landing between it and the deletion.
+      let closedChangeRequests: number[] = [];
       const { lastCommit } = await this.fileLocks.whileNoneAcquired(name, async () => {
         if (await this.savesInFlight(workspaceIdForBranch(name))) throw this.savesLandingRefusal(name);
         // Every open request proposes nothing: close them, each re-judged at
@@ -932,7 +974,7 @@ export class VersionControlService implements IVersionControlService {
         // lifecycle lock, so a request whose source IS this branch cannot make
         // the deletion wait on itself. Should the deletion still fail (the
         // leased push below), the requests closed here are reopened.
-        const closed = await this.closeEmptyRequestsOn(name, user.id, { workspaceId: wsId, fresh: true });
+        const closed = await this.closeRequestsOnDelete(name, user.id, { workspaceId: wsId, fresh: true, withdraw: true });
         try {
           const still = (await this.openChangeRequestsOn(name))[0];
           if (still) {
@@ -945,9 +987,11 @@ export class VersionControlService implements IVersionControlService {
           }
           // Leased on the tip the checks above were made against, so a commit
           // pushed since is refused by the host instead of deleted unseen.
-          return await this.deleteBranchUnlocked(wsId, name, user, {
+          const deleted = await this.deleteBranchUnlocked(wsId, name, user, {
             ...(state.lastCommit ? { expectTip: state.lastCommit } : {}),
           });
+          closedChangeRequests = closed;
+          return deleted;
         } catch (err) {
           await this.reopenAfterFailedDelete(closed, name, user.id);
           throw err;
@@ -958,6 +1002,7 @@ export class VersionControlService implements IVersionControlService {
         branch: name,
         lastCommit: lastCommit ?? state.lastCommit ?? '',
         discardedCommits: state.unmergedCommits,
+        closedChangeRequests,
       };
     });
   }

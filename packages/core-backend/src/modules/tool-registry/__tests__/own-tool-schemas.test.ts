@@ -110,6 +110,7 @@ const MODULES: ReadonlyArray<{ name: string; register: (registry: ToolRegistry) 
     name: 'registerToolManualsTools',
     register: (registry) =>
       registerToolManualsTools(registry, express.Router(), pass, handler, nothing, {
+        publicFrontendUrl: 'https://kb.example',
         accessControl: nothing,
         variableStatus: nothing,
         kb: testKbContext(),

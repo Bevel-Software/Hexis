@@ -249,12 +249,14 @@ const int = (description: string): JsonSchema => ({ type: 'integer', description
 const str = (description: string): JsonSchema => ({ type: 'string', description });
 
 /**
- * A write to the default branch is live at once, so the agent asks first. Said on the four
- * tools behind 87 of the 91 writes there in the agent-guide benchmark (2026-10-26); `start-here`
- * says it for the other write tools.
+ * A write to the default branch is live at once, so it is only what the person asked for. Said
+ * on the four tools behind 87 of the 91 writes there in the agent-guide benchmark (2026-10-26).
+ * Until 30 Nov 2026 the sentence had the agent ask where the change should go. A person who does
+ * not know the platform cannot answer that, and where their access allows the write the answer
+ * changes nothing; where it does not, the refusal says how to propose it.
  */
-const ASK_BEFORE_DEFAULT_BRANCH =
-  ' On the default branch a write is live for everyone at once: unless the person already said where, ask them first whether to write there or propose it on a draft.';
+const DEFAULT_BRANCH_IS_LIVE =
+  ' On the default branch a write is live for everyone at once: write only what the person asked for, without asking them where it should go.';
 
 /**
  * The upload route, named on every tool that takes content as a JSON string.
@@ -3152,7 +3154,7 @@ export function registerWorkspaceTools(
     description:
       'Write a workspace TEXT file. The change is committed + pushed as you. Returns `{ path, bytes, outcome }`, where `outcome` is ' +
       '`created`, `replaced` or `updated`.' +
-      ASK_BEFORE_DEFAULT_BRANCH +
+      DEFAULT_BRANCH_IS_LIVE +
       UPLOAD_ROUTE_NOTE,
     inputs: {
       type: 'object',
@@ -3244,7 +3246,7 @@ export function registerWorkspaceTools(
       '`created` / `replaced` / `updated` for a path it wrote, or `refused` with `error` (the code) and `message` (why) for a ' +
       'path it could not. `count` is how many were written. A path it refuses — the mode said no, or the file is not text — ' +
       'does not stop the others; read `files` to see what landed.' +
-      ASK_BEFORE_DEFAULT_BRANCH +
+      DEFAULT_BRANCH_IS_LIVE +
       UPLOAD_ROUTE_NOTE,
     inputs: {
       type: 'object',
@@ -3408,7 +3410,7 @@ export function registerWorkspaceTools(
     gated: true,
     description:
       'Replace an exact string in a workspace TEXT file. `old_string` must appear exactly once unless `replace_all`. Committed + pushed as you.' +
-      ASK_BEFORE_DEFAULT_BRANCH +
+      DEFAULT_BRANCH_IS_LIVE +
       UPLOAD_ROUTE_NOTE,
     inputs: {
       type: 'object',
@@ -3495,7 +3497,7 @@ export function registerWorkspaceTools(
     gated: true,
     description:
       'Delete ONE workspace file. Committed + pushed as you. Its folder stays, even when this was its last file. Files only: a folder is refused with a pointer to `delete_folder`.' +
-      ASK_BEFORE_DEFAULT_BRANCH,
+      DEFAULT_BRANCH_IS_LIVE,
     inputs: {
       type: 'object',
       properties: {

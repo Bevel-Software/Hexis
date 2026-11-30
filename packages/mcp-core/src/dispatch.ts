@@ -2,7 +2,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { CodeModeUtcpClient } from '@utcp/code-mode';
 import type { CallTemplate } from '@utcp/sdk';
 import type { ProxiedTool } from './proxied-tool.js';
-import { toCallToolResult, toolError, describeToolFailure, renderProgress } from './results.js';
+import { toCallToolResult, toolError, describeToolFailure, isAccessFailure, renderProgress } from './results.js';
 import { installCallGuards } from './call-guards.js';
 import { installGetHasNoBody } from './get-has-no-body.js';
 import { DownstreamToolError } from './downstream-tool-errors.js';
@@ -100,8 +100,18 @@ export async function dispatchToolCall(
   tool: ProxiedTool,
   args: Record<string, unknown>,
   onProgress?: (progress: number, message: string) => Promise<void>,
-  /** See {@link toCallToolResult}'s `structured`. */
-  options?: { structured?: boolean },
+  options?: {
+    /** See {@link toCallToolResult}'s `structured`. */
+    structured?: boolean;
+    /**
+     * A sentence the surface adds after the service's own words when the call
+     * fails with a status a credential could explain (see `isAccessFailure`).
+     * The service's answer is passed on unchanged; this follows it. Asked for
+     * only on such a failure, and answers nothing for a tool that does not
+     * call its service with the caller's own credential.
+     */
+    accessFailureNote?: () => Promise<string | undefined>;
+  },
 ): Promise<CallToolResult> {
   let prev: unknown;
   let hasPrev = false;
@@ -119,10 +129,28 @@ export async function dispatchToolCall(
       hasPrev = true;
     }
   } catch (err) {
+    // One rule for both kinds of failure: the surface's note follows a status a
+    // credential could explain, and is looked up only then.
+    // The note is an addition: a lookup that fails leaves the failure as it is.
+    const noteFor = async (said: string): Promise<string | undefined> => {
+      if (!options?.accessFailureNote || !isAccessFailure(err, said)) return undefined;
+      try {
+        return await options.accessFailureNote();
+      } catch {
+        return undefined;
+      }
+    };
     // The downstream server answered and said the call failed: pass its own
     // answer on as the success path below would, marked as the failure it is.
-    if (err instanceof DownstreamToolError) return err.toCallToolResult(options);
-    return toolError(`The "${tool.mcpName}" tool failed: ${describeToolFailure(err)}`);
+    // The note is a block of its own after it, so the answer stays as sent.
+    if (err instanceof DownstreamToolError) {
+      const result = err.toCallToolResult(options);
+      const note = await noteFor(err.message);
+      return note ? { ...result, content: [...result.content, { type: 'text', text: note }] } : result;
+    }
+    const said = describeToolFailure(err);
+    const note = await noteFor(said);
+    return toolError(`The "${tool.mcpName}" tool failed: ${said}${note ? ` ${note}` : ''}`);
   }
 
   // A stream that closes without ever yielding is a transport fault, not an
