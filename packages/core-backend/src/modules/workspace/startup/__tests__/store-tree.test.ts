@@ -459,6 +459,39 @@ describe('what the repository objects remember, and for how long', () => {
     expect(asked).toEqual([]);
   });
 
+  it('reads many blobs in one process, in order, and remembers them; reads the heads of many files the same way', async () => {
+    const asked: string[] = [];
+    const counting = Object.assign(Object.create(Object.getPrototypeOf(runner)) as typeof runner, runner, {
+      run: ((cwd: string, args: string[], opts?: unknown) => {
+        if (args[0] === 'cat-file') asked.push(args.join(' '));
+        return (runner.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as typeof runner.run,
+    });
+    const objects = new GitStoreObjects(counting, repo);
+    const files = await new GitStoreObjects(runner, repo).files(commit);
+    const readme = files.get('README.md')!.id;
+    const notes = files.get('Plugins/alpha/notes.md')!.id;
+    const many = await objects.blobsMany([notes, readme, notes]);
+    expect(many.map((b) => b.toString())).toEqual([...(await Promise.all([notes, readme, notes].map((id) => new GitStoreObjects(runner, repo).blob(id))))].map((b) => b.toString()));
+    expect(asked).toEqual(['cat-file --batch']);
+    // Remembered: asked again, no git.
+    asked.length = 0;
+    await objects.blobsMany([readme, notes]);
+    await objects.blob(readme);
+    expect(asked).toEqual([]);
+
+    // A tree's heads, through links, with one process for the small files.
+    const tree = new StoreTree(storeRoot(), commit, (await git(repo, ['rev-parse', `${commit}^{tree}`])).trim(), new GitStoreObjects(counting, repo));
+    asked.length = 0;
+    const at = (rel: string) => path.join(storeRoot(), rel);
+    const heads = await tree.readHeads([at('README.md'), at('Plugins/alpha/notes.md'), at('tools/run.sh')], 4);
+    expect(heads.map((b) => b.toString())).toEqual(
+      await Promise.all(['README.md', 'Plugins/alpha/notes.md', 'tools/run.sh'].map(async (rel) => (await tree.readHead(at(rel), 4)).toString())),
+    );
+    expect(asked.filter((a) => a === 'cat-file --batch')).toHaveLength(1);
+    await expect(tree.readHeads([at('README.md'), at('Plugins')], 4)).rejects.toMatchObject({ code: 'EISDIR' });
+  });
+
   it('counts a blob once when one evicted in flight is read again, so it evicts no more than its bound asks', async () => {
     const { git, asked, answer } = fakeGit();
     const objects = new GitStoreObjects(git, repo, { trees: 10, blobBytes: 10 });
