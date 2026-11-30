@@ -1,0 +1,128 @@
+import { and, asc, eq, lt, or, sql } from 'drizzle-orm';
+import type { Database } from '../database/index.js';
+import { draftSaves } from '../database/index.js';
+import { canonicalEmail } from '../../shared/email-identity.js';
+import { canonicalWorkspaceId } from '../../shared/workspace-id.js';
+
+/** A file's git mode: a file, an executable file, or a link. */
+export type DraftFileMode = '100644' | '100755' | '120000';
+
+/** One save of a draft with no checkout that is not in a commit yet: what the file now is, and who made it so. */
+export interface DraftSave {
+  readonly path: string;
+  /** The content's object id in the shared repository; null when the save removed the file. */
+  readonly blobId: string | null;
+  readonly mode: DraftFileMode | null;
+  readonly authorEmail: string;
+  readonly authorName: string;
+  readonly savedAt: Date;
+  /** New with every save of the file: what a bundle names to remove only the save it committed. */
+  readonly saveId: string;
+}
+
+export interface RecordDraftSaveInput {
+  readonly workspaceId: string;
+  readonly branch: string;
+  readonly path: string;
+  /** The content, already in the store (`DraftStore.putContent`); null to remove the file. */
+  readonly blobId: string | null;
+  readonly mode: DraftFileMode | null;
+  readonly authorEmail: string;
+  readonly authorName: string;
+}
+
+const MODES: ReadonlySet<string> = new Set(['100644', '100755', '120000']);
+
+/**
+ * The rows of a draft's saves that are not in a commit yet (`draft_saves`):
+ * one per file, the latest save of it. A save replaces the row of its file,
+ * with a new `saveId`; a bundle removes only the rows whose `saveId` it
+ * committed, so a save that lands while the bundle is made stays for the
+ * next one.
+ */
+export class DraftSavesService {
+  constructor(private readonly db: Database) {}
+
+  /** Record a save: the file at `path` is now `blobId` (or removed), saved by the author. Replaces any earlier save of it. */
+  async record(input: RecordDraftSaveInput): Promise<void> {
+    assertRepoPath(input.path);
+    if ((input.blobId === null) !== (input.mode === null)) throw new Error('a save has both content and a mode, or neither (a removal)');
+    if (input.mode !== null && !MODES.has(input.mode)) throw new Error(`not a file mode git knows: ${input.mode}`);
+    const email = canonicalEmail(input.authorEmail);
+    const row = {
+      blobId: input.blobId,
+      mode: input.mode,
+      authorEmail: email,
+      authorEmailBidx: email,
+      authorName: input.authorName,
+      savedAt: new Date(),
+      saveId: sql`gen_random_uuid()`,
+    };
+    await this.db
+      .insert(draftSaves)
+      .values({ workspaceId: canonicalWorkspaceId(input.workspaceId), branch: input.branch, path: input.path, ...row })
+      .onConflictDoUpdate({ target: [draftSaves.workspaceId, draftSaves.path], set: row });
+  }
+
+  /** Every save of the draft not in a commit yet, by path. */
+  async savesOf(workspaceId: string): Promise<DraftSave[]> {
+    const rows = await this.db
+      .select()
+      .from(draftSaves)
+      .where(eq(draftSaves.workspaceId, canonicalWorkspaceId(workspaceId)))
+      .orderBy(asc(draftSaves.path));
+    return rows.map(toSave);
+  }
+
+  /** The save of one file of the draft not in a commit yet, or null. */
+  async saveAt(workspaceId: string, path: string): Promise<DraftSave | null> {
+    const [row] = await this.db
+      .select()
+      .from(draftSaves)
+      .where(and(eq(draftSaves.workspaceId, canonicalWorkspaceId(workspaceId)), eq(draftSaves.path, path)));
+    return row ? toSave(row) : null;
+  }
+
+  /** The drafts with a save made before `savedBefore`: the ones a bundle is due for. */
+  async draftsWithSavesBefore(savedBefore: Date): Promise<Array<{ workspaceId: string; branch: string }>> {
+    return this.db
+      .selectDistinct({ workspaceId: draftSaves.workspaceId, branch: draftSaves.branch })
+      .from(draftSaves)
+      .where(lt(draftSaves.savedAt, savedBefore))
+      .orderBy(asc(draftSaves.workspaceId));
+  }
+
+  /** Remove the saves a bundle committed, each only if it is still that save. Answers how many went. */
+  async removeBundled(workspaceId: string, saves: ReadonlyArray<{ path: string; saveId: string }>): Promise<number> {
+    if (saves.length === 0) return 0;
+    const removed = await this.db
+      .delete(draftSaves)
+      .where(
+        and(
+          eq(draftSaves.workspaceId, canonicalWorkspaceId(workspaceId)),
+          or(...saves.map((s) => and(eq(draftSaves.path, s.path), eq(draftSaves.saveId, s.saveId)))),
+        ),
+      )
+      .returning({ path: draftSaves.path });
+    return removed.length;
+  }
+}
+
+function toSave(row: typeof draftSaves.$inferSelect): DraftSave {
+  return {
+    path: row.path,
+    blobId: row.blobId,
+    mode: row.mode as DraftFileMode | null,
+    authorEmail: row.authorEmail,
+    authorName: row.authorName,
+    savedAt: row.savedAt,
+    saveId: row.saveId,
+  };
+}
+
+/** A path from the repository root, as git names a file in a tree: `/`-separated, no empty, `.` or `..` part. */
+function assertRepoPath(p: string): void {
+  if (!p || p.startsWith('/') || p.endsWith('/') || p.includes('\\') || p.split('/').some((part) => part === '' || part === '.' || part === '..')) {
+    throw new Error(`not a path from the repository root: ${JSON.stringify(p)}`);
+  }
+}

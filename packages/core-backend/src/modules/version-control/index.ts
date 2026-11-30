@@ -19,3 +19,4 @@ export type { IChangeRequestReviewService } from './change-request-review/change
 export { sanitizeError } from './sanitize-error.js';
 export type { VersionControlHooks } from './version-control-hooks.js';
 export type { VersionControlService } from './version-control.service.js';
+export { DraftSavesService, type DraftSave, type DraftFileMode, type RecordDraftSaveInput } from './draft-saves.service.js';

@@ -413,6 +413,46 @@ export const pendingCommits = pgTable('pending_commits', {
 }));
 
 /**
+ * The saves of a draft with no checkout that are not in a commit yet: one row
+ * per file, holding what the file now is. The content itself is in the
+ * shared repository (`DraftStore.putContent`); the row names it. A later save
+ * of the same file replaces the row. Reads of the draft see these rows first.
+ * A bundle makes each person's rows of a draft into one commit of theirs and
+ * then removes exactly the rows it committed (`save_id`), so a save that
+ * lands while the bundle is made stays for the next one.
+ *
+ * `pending_commits` is the queue of a draft WITH a checkout, whose saves are
+ * on its disk; this table is for a draft without one.
+ */
+export const draftSaves = pgTable('draft_saves', {
+  workspaceId: text('workspace_id').notNull(),
+  branch: text('branch').notNull(),
+  /** The file's path from the repository root. */
+  path: text('path').notNull(),
+  /** The content's object id in the shared repository; null when the save removed the file. */
+  blobId: text('blob_id'),
+  /** The file's git mode (`100644`, `100755`, `120000` for a link); null when the save removed it. */
+  mode: text('mode'),
+  /** Who saved it, for the commit's author. Encrypted, as `pending_commits`' author. */
+  authorEmail: encryptedText('author_email').notNull(),
+  /** Blind index of `author_email` — GDPR-erasure lookup. */
+  authorEmailBidx: blindIndexText('author_email_bidx').notNull(),
+  authorName: encryptedText('author_name').notNull(),
+  savedAt: timestamp('saved_at').defaultNow().notNull(),
+  /** New with every save of the row, so a bundle removes only the saves it made a commit of. */
+  saveId: uuid('save_id').defaultRandom().notNull(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.workspaceId, t.path] }),
+  // The bundler's question: which drafts have saves older than the window.
+  bySavedAt: index('draft_saves_by_saved_at').on(t.savedAt),
+  // A removal has no content and no mode; a file has both, and a mode git knows.
+  contentCheck: check(
+    'draft_saves_content',
+    sql`(${t.blobId} IS NULL AND ${t.mode} IS NULL) OR (${t.blobId} IS NOT NULL AND ${t.mode} IN ('100644', '100755', '120000'))`,
+  ),
+}));
+
+/**
  * Secrets Vault — the per-user store of credentials that back UTCP tool
  * variables (`${FOO_API_KEY}`). Distinct from `vault_sources` (which holds
  * connector+URL POINTERS and no credentials): this table holds the actual

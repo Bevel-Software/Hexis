@@ -8,6 +8,7 @@ import type { Database } from '../database/index.js';
 import type { IChangeRequestReviewService } from '../version-control/index.js';
 import {
   changeRequests,
+  draftSaves,
   externalApiKeys,
   fileLocks,
   oauthAuthCodes,
@@ -264,6 +265,12 @@ export class AccountErasureService implements IAccountErasureService {
         .update(pendingCommits)
         .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
         .where(eq(pendingCommits.authorEmailBidx, emailBidx));
+      // The same for a draft's saves held in the database (a draft with no
+      // checkout): its bundle's commit is authored with the placeholder.
+      await tx
+        .update(draftSaves)
+        .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
+        .where(eq(draftSaves.authorEmailBidx, emailBidx));
 
       // Module-owned rows, before the users delete so FKs onto users are
       // still satisfiable — and so a participant that MISSES rows makes the

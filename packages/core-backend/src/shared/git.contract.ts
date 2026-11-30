@@ -150,7 +150,7 @@ export interface GitRunOptions {
    * batch never has to ride the argv (Windows caps a command line at ~32K
    * characters), and by `cat-file --batch` to name the objects it wants.
    */
-  input?: string;
+  input?: string | Buffer;
   /**
    * Override the runner's default deadline for this one call. For an operation
    * whose legitimate duration is unlike the rest — a first clone of a large
