@@ -620,10 +620,10 @@ export class WorkspaceService implements IWorkspaceService {
    * character, a leading slash or climb dropped), with the links the
    * repository holds followed in place of the disk's, and once more with
    * the repository folder in front, as a route names a path inside it. It is
-   * refused (`GitInternalsError`) when one leads into the git folder. A link
-   * that leads out of the repository, or round in a loop, is no path into
-   * it, as on disk: whether it may be followed is the read's business, and
-   * the read refuses it. Nothing to check for a branch that has a checkout:
+   * refused (`GitInternalsError`) when one leads into a git folder: the
+   * repository's own, by a link that climbs out and back in too, or another
+   * one outside it, judged on the target's path, as the disk check judges
+   * it. A loop is no path into it, as on disk. Nothing to check for a branch that has a checkout:
    * the disk check covers it.
    */
   async assertStoreInputsNotGitInternals(workspaceId: string, inputs: readonly string[]): Promise<void> {

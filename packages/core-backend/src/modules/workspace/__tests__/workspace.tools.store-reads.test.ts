@@ -267,6 +267,9 @@ describe('the read tools on a draft with no checkout', () => {
     await link('KnowledgeBase/Team/to-git', '../../.git');
     await link('KnowledgeBase/Team/hooks', '../../.git/hooks');
     await link('KnowledgeBase/Team/to-guide', '../Guide.md');
+    // Out of the repository folder and back into its git folder, and out to another checkout's.
+    await link('KnowledgeBase/Team/round-trip', `../../../${KB_DIR}/.git`);
+    await link('KnowledgeBase/Team/next-door', `../../../../other/${KB_DIR}/.git`);
     await git(seed, ['commit', '-qm', 'links']);
     await git(seed, ['push', '-q', 'origin', DRAFT]);
     const service = workspaces();
@@ -278,6 +281,8 @@ describe('the read tools on a draft with no checkout', () => {
     expect(text).toContain('Notes.md');
     expect(text).not.toContain('to-git');
     expect(text).not.toContain('hooks');
+    expect(text).not.toContain('round-trip');
+    expect(text).not.toContain('next-door');
     // And a read through the link is refused as the git folder.
     expect(((await call(base, 'read_file', { path: 'KnowledgeBase/Team/to-git/config' })) as { status: number }).status).toBe(403);
     expect(await exists(workspaceDir())).toBe(false);

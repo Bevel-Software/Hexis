@@ -74,14 +74,12 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
 
   /**
    * The git-folder rule's view of this workspace's links (`GitInternalsLinks`):
-   * where `p` lands with every link the repository holds followed, null when
-   * one leads out of it or round in a loop, and undefined beside the
-   * repository folder, where the disk answers.
+   * where `p` lands with every link the repository holds followed, inside the
+   * repository folder or not (`StoreTree.landing`), null for a loop, and
+   * undefined beside the repository folder, where the disk answers.
    */
-  async realPath(p: string): Promise<string | null | undefined> {
-    if (!this.tree.holds(p)) return undefined;
-    const resolved = await this.tree.resolvedPath(p);
-    return resolved === null ? null : path.join(this.tree.root, resolved);
+  realPath(p: string): Promise<string | null | undefined> {
+    return this.tree.holds(p) ? this.tree.landing(p) : Promise.resolve(undefined);
   }
 
   /** Whether a link the repository holds lies along `p` (the path itself included). */
