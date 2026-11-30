@@ -103,7 +103,7 @@ export const AGENT_CLIENTS: AgentClient[] = [
         '',
         'If you are Claude Code, run this command. It adds the server for all my projects:',
         '',
-        hexisMcpClaudeCommand(workspaceBaseUrl(), undefined, { scope: 'user' }),
+        hexisMcpClaudeCommand(workspaceBaseUrl()).replace('claude mcp add ', 'claude mcp add --scope user '),
         '',
         'If you are another agent, merge this into your own MCP settings file (Cursor: ~/.cursor/mcp.json, Windsurf: ~/.codeium/windsurf/mcp_config.json, Cline: its MCP settings), keeping what is already there:',
         '',
