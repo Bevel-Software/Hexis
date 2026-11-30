@@ -452,10 +452,11 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     if (!record || record.claimedAt !== undefined) throw refusal();
     const request = await this.requests.get(record.requestId);
     if (!request || request.state !== 'issued') throw refusal();
-    if (request.expiresAt <= Date.now()) {
-      this.forgetLater(key);
-      throw refusal();
-    }
+    // Refused, and nothing is removed here: another link of the same request
+    // may be in the middle of being sent, and its bytes are in the same
+    // place. What goes when is the sweep's to decide, link by link, in the
+    // step that asks whether a link is being sent (`dropUnlessSending`).
+    if (request.expiresAt <= Date.now()) throw refusal();
     if (fetcherIds.some((id) => id !== request.userId)) throw refusal();
     // Checked again and taken in one step: of two fetches arriving at once,
     // one has the link. The expiry is asked again here too, at the moment
@@ -463,19 +464,12 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     // and a link whose time ran out during that wait must not be served on
     // the strength of the look above.
     let taken = false;
-    let expired = false;
     await this.artifacts.update(key, (current) => {
       taken = false;
-      expired = false;
-      if (!current || current.claimedAt !== undefined) return current;
-      if (request.expiresAt <= Date.now()) {
-        expired = true;
-        return current;
-      }
+      if (!current || current.claimedAt !== undefined || request.expiresAt <= Date.now()) return current;
       taken = true;
       return { ...current, claimedAt: Date.now() };
     });
-    if (expired) this.forgetLater(key);
     if (!taken) throw refusal();
     return {
       absolutePath: path.join(this.root, record.requestId, record.file),
@@ -539,6 +533,15 @@ export class AgentDownloadStore implements IAgentDownloadStore {
    */
   async sweepNow(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) return;
+    // First, what an erasure left behind: its last pass runs after the
+    // account is gone, and a server-worker that died between the two never
+    // made it. Every request names its account, so the sweep finishes what
+    // that erasure began, on whichever worker runs it next.
+    for (const userId of await this.accountsGone()) {
+      if (signal?.aborted) return;
+      await this.forgetUser(userId);
+    }
+    if (signal?.aborted) return;
     const now = Date.now();
     for (const [, request] of await this.requests.entries()) {
       if (signal?.aborted) return;
@@ -572,6 +575,24 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     }
   }
 
+  /**
+   * The accounts that hold a request here and no longer exist. An account
+   * that cannot be asked about (the database is out of reach) is taken to
+   * exist: nothing is removed on a question that was not answered.
+   */
+  private async accountsGone(): Promise<string[]> {
+    const holders = new Set((await this.requests.entries()).map(([, request]) => request.userId));
+    const gone: string[] = [];
+    for (const userId of holders) {
+      try {
+        if (!(await this.accountExists(userId))) gone.push(userId);
+      } catch (err) {
+        log.warn('could not ask whether an account with a download still exists; left for the next sweep:', { err });
+      }
+    }
+    return gone;
+  }
+
   /** Whether a fetch of one of `request`'s links is still sending, within its grace. */
   private async sending(request: RequestRecord, now: number): Promise<boolean> {
     for (const key of request.pending) {
@@ -579,15 +600,6 @@ export class AgentDownloadStore implements IAgentDownloadStore {
       if (claimedAt !== undefined && now - claimedAt < SEND_GRACE_MS) return true;
     }
     return false;
-  }
-
-  /**
-   * {@link forget} for a caller that does not wait for it: a refusal is
-   * answered at once and the tidying follows. A store that cannot be
-   * reached then is logged, and the sweep takes what was left.
-   */
-  private forgetLater(key: string): void {
-    void this.forget(key).catch((err: unknown) => log.warn('could not remove an expired download link; the sweep will:', { err }));
   }
 
   /** Drop one artifact's link and bytes; the request goes with its last one. */
@@ -617,20 +629,19 @@ export class AgentDownloadStore implements IAgentDownloadStore {
   }
 
   /**
-   * Delete one request: its links, its record, its bytes. With a `signal`,
-   * it is asked before each of those, and the answer is false when the drop
-   * stopped short because the signal had aborted.
+   * Delete one request whatever state it is in: its record, its links, its
+   * bytes. For an account's erasure.
+   *
+   * `listed` is the request as a listing showed it, which may be behind: a
+   * slot listed as reserved can have been issued since, with links the
+   * listing does not name. So the record is TAKEN first, in one step, and
+   * the links removed are the ones the record held at that moment. A build
+   * still under way then finds its slot gone and issues nothing (`write`).
    */
-  private async dropRequest(request: RequestRecord, signal?: AbortSignal): Promise<boolean> {
-    for (const key of request.pending) {
-      if (signal?.aborted) return false;
-      await this.artifacts.delete(key);
-    }
-    if (signal?.aborted) return false;
-    await this.requests.delete(request.id);
-    if (signal?.aborted) return false;
-    await this.removeDir(request.id);
-    return true;
+  private async dropRequest(listed: RequestRecord): Promise<void> {
+    const taken = (await this.requests.take(listed.id)) ?? listed;
+    for (const key of new Set([...listed.pending, ...taken.pending])) await this.artifacts.delete(key);
+    await this.removeDir(listed.id);
   }
 
   /**
@@ -649,7 +660,7 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     request: RequestRecord,
     now: number,
     signal?: AbortSignal,
-  ): Promise<'dropped' | 'sending' | 'stopped'> {
+  ): Promise<'dropped' | 'kept' | 'stopped'> {
     for (const key of request.pending) {
       if (signal?.aborted) return 'stopped';
       let sending = false;
@@ -662,10 +673,24 @@ export class AgentDownloadStore implements IAgentDownloadStore {
         }
         return undefined;
       });
-      if (sending) return 'sending';
+      if (sending) return 'kept';
     }
     if (signal?.aborted) return 'stopped';
-    await this.requests.delete(request.id);
+    // The record goes only if it is still past its time. `request` is what
+    // a listing showed, and a slot listed as reserved and lapsed may have
+    // been issued since, with links good for their whole life: that request
+    // is the caller's, and stays.
+    let renewed = false;
+    await this.requests.update(request.id, (current) => {
+      renewed = false;
+      if (!current) return current;
+      if (current.expiresAt > now) {
+        renewed = true;
+        return current;
+      }
+      return undefined;
+    });
+    if (renewed) return 'kept';
     if (signal?.aborted) return 'stopped';
     await this.removeDir(request.id);
     return 'dropped';

@@ -626,6 +626,15 @@ export class AgentUploadStore {
    */
   async sweepNow(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) return;
+    // First, what an erasure left behind: its last pass runs after the
+    // account is gone, and a server-worker that died between the two never
+    // made it. Every record here names its account, so the sweep finishes
+    // what that erasure began, on whichever worker runs it next.
+    for (const userId of await this.accountsGone()) {
+      if (signal?.aborted) return;
+      await this.forgetUser(userId);
+    }
+    if (signal?.aborted) return;
     const now = Date.now();
     for (const [key] of await this.records.entries()) {
       if (signal?.aborted) return;
@@ -681,6 +690,24 @@ export class AgentUploadStore {
       // and the grace an apply holding it is given.
       await this.remove(name);
     }
+  }
+
+  /**
+   * The accounts that hold a record here and no longer exist. An account
+   * that cannot be asked about (the database is out of reach) is taken to
+   * exist: nothing is removed on a question that was not answered.
+   */
+  private async accountsGone(): Promise<string[]> {
+    const holders = new Set((await this.records.entries()).map(([, record]) => record.userId));
+    const gone: string[] = [];
+    for (const userId of holders) {
+      try {
+        if (!(await this.accountExists(userId))) gone.push(userId);
+      } catch (err) {
+        log.warn('could not ask whether an account with an upload still exists; left for the next sweep:', { err });
+      }
+    }
+    return gone;
   }
 
   /**

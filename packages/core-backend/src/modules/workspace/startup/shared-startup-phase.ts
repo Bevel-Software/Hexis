@@ -42,6 +42,12 @@ export interface StartupPhaseRecord {
   status: 'running' | 'ok' | 'failed';
   /** When this was recorded, in epoch milliseconds. */
   at: number;
+  /**
+   * Which of two records is the later: each one written is higher than the
+   * one before it. A worker that hears two out of order (an announcement and
+   * a read of the record crossing) keeps what the higher one says.
+   */
+  v?: number;
   /** The server-worker that ran it. */
   by: string;
   /** The start of the deployment it ran for, when the run was a boot's. */
@@ -113,8 +119,8 @@ export class SharedStartupPhase {
   private elsewhere = false;
   /** Until when a run that another worker is about to start counts as running (see `expectRunElsewhere`). */
   private expectedUntil = 0;
-  /** Counts what this worker has learned of the phase: each record taken, each run of its own that ended. */
-  private learned = 0;
+  /** The version of the latest record this worker knows of: its own, or one it took from another. */
+  private newest = 0;
   private readonly now: () => number;
 
   constructor(private readonly opts: SharedStartupPhaseOptions) {
@@ -126,19 +132,18 @@ export class SharedStartupPhase {
       this.take(record);
     });
     // Announcements may have been missed: the record is what they said. The
-    // read takes a moment, and what is learned during it is newer than what
-    // it brings back: an announcement that arrives meanwhile, or a run of
-    // this worker's own that ends meanwhile. A "running" read just before the
-    // run's end was announced, and applied after it, would leave this worker
-    // shut with nothing left to open it. So the read is dropped when anything
-    // was learned since it was asked.
+    // read takes a moment, and an announcement can arrive during it, older
+    // or newer than what the read brings back. Which of two records is the
+    // later one is said by the records themselves (`v`), and `take` keeps
+    // the later: a "running" read just before the run's end was announced,
+    // and answered after it, does not shut this worker again, and a read
+    // that is newer than the last announcement heard is not thrown away.
     state.signal.onGap(() => {
-      const learnedWhenAsked = this.learned;
       void state.shared
         .store(PHASE_RECORD)
         .get(KEY)
         .then((record) => {
-          if (record && this.learned === learnedWhenAsked) this.take(record);
+          if (record) this.take(record);
         })
         .catch((err: unknown) => log.warn(`could not read the startup phase's record again: ${String(err)}`));
     });
@@ -181,7 +186,12 @@ export class SharedStartupPhase {
     // otherwise be taken for a run elsewhere, and nothing would end it: the
     // run's result is announced to the others, not to itself.
     if (record.by === this.opts.state?.signal.workerId) return;
-    this.learned++;
+    // Only the later of two records says what the phase stands at. The same
+    // record heard twice (a run adopted and said again) is taken again,
+    // which changes nothing.
+    const version = record.v ?? 0;
+    if (version < this.newest) return;
+    this.newest = version;
     // The run that was expected has spoken, or another has: what is known
     // now is what it says.
     this.expectedUntil = 0;
@@ -203,11 +213,9 @@ export class SharedStartupPhase {
   async run(runOnce: () => Promise<void>, opts: PhaseRunOptions = {}): Promise<void> {
     try {
       await this.runShared(runOnce, opts);
-      this.learned++;
       this.failureText = null;
       this.failureClass = null;
     } catch (err) {
-      this.learned++;
       this.failureText = this.opts.redact(err instanceof Error ? err.message : String(err));
       this.failureClass = this.opts.classify(err);
       throw err;
@@ -219,9 +227,19 @@ export class SharedStartupPhase {
     if (!state) return runOnce();
     const askedAt = this.now();
     const store = state.shared.store(PHASE_RECORD);
-    const record = async (entry: StartupPhaseRecord): Promise<void> => {
-      await store.set(KEY, entry, { ttlMs: RECORD_TTL_MS });
-      state.signal.publish(STARTUP_PHASE_STATE, entry);
+    // Each record is later than the one before it: one more than the last,
+    // and never less than the clock, so that the order also holds across a
+    // record that ran out and was written anew. Records are written under
+    // the lock below, one writer at a time.
+    let version = 0;
+    const record = async (entry: Omit<StartupPhaseRecord, 'v'>): Promise<void> => {
+      version = Math.max(version + 1, this.now());
+      const versioned: StartupPhaseRecord = { ...entry, v: version };
+      await store.set(KEY, versioned, { ttlMs: RECORD_TTL_MS });
+      // This worker's own record is the newest it knows of: an older one of
+      // another worker, arriving late, says nothing any more.
+      this.newest = Math.max(this.newest, version);
+      state.signal.publish(STARTUP_PHASE_STATE, versioned);
     };
     await state.locks.run(
       LOCKS.startupPhase,
@@ -229,6 +247,7 @@ export class SharedStartupPhase {
       async () => {
         this.elsewhere = false;
         const last = await store.get(KEY);
+        version = last?.v ?? 0;
         // A record still saying `running` is of a run that did not end: this
         // caller holds the lock, so nobody is running. It answers nothing.
         if (last && last.status !== 'running') {
@@ -241,6 +260,7 @@ export class SharedStartupPhase {
             // Said again to the others: a worker that was expecting a run
             // (see `expectRunElsewhere`) from one that died before running
             // it hears here what the phase stands at.
+            this.newest = Math.max(this.newest, last.v ?? 0);
             state.signal.publish(STARTUP_PHASE_STATE, last);
             if (last.status === 'ok') {
               log.info('the startup phase was run by another server-worker; not run again');

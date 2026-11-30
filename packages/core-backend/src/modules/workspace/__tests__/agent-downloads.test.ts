@@ -619,6 +619,115 @@ describe('a download link answers once', () => {
     expect(await readdir(root)).toEqual([]);
   });
 
+  /**
+   * Two links of one request, and its time runs out while a fetch of the
+   * first is still sending. A fetch of the second arrives late and is
+   * refused. Refusing it must remove nothing: the bytes of the first are in
+   * the same place, and the fetch sending them is still reading.
+   */
+  it('a fetch refused because its link ran out removes nothing a fetch of another link is sending', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agent-dl-late-fetch-'));
+    dirs.push(root);
+    const store = new AgentDownloadStore({
+      accountExists: everyAccount,
+      shared: new MemorySharedState(),
+      locks: new MemoryKeyedLock(),
+      root,
+      publicBaseUrl: PUBLIC_BASE,
+      ttlMs: 40,
+    });
+    const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'x.txt' };
+    const tokenOf = (url: string): string => decodeURIComponent(url.split('/').at(-1)!);
+    const issued = await store.withRequestSlot(ANA, (issue) => issue([artifact, artifact]));
+    const sending = await store.claim(tokenOf(issued.downloadUrls[0]!));
+    await new Promise((r) => setTimeout(r, 80));
+
+    await expect(store.claim(tokenOf(issued.downloadUrls[1]!))).rejects.toThrow(DOWNLOAD_TOKEN_REFUSAL);
+    // Given a moment, in case anything was set off to tidy up.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await readFile(sending.absolutePath, 'utf8')).toBe('bytes');
+    expect(await store.openRequestsOf(ANA.id)).toBe(1);
+  });
+
+  /**
+   * An erasure lists the account's requests and removes each. Between the
+   * listing and the removal a slot it listed as reserved can be issued,
+   * gaining links the listing does not name. Removed by what was listed, the
+   * request and its bytes would go and the records of its links stay.
+   */
+  it('an erasure that listed a slot before it was issued removes the links it gained since', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agent-dl-erase-stale-'));
+    dirs.push(root);
+    const real = new MemorySharedState();
+    // The erasure's listing of the requests is answered when the test says so, with what it found when it was made.
+    let answer: (() => void) | undefined;
+    let hold = false;
+    const shared: typeof real = Object.assign(Object.create(real) as typeof real, {
+      store: ((declaration: { name: string }) => {
+        const store = real.store(declaration);
+        if (declaration.name !== 'agent-download-requests') return store;
+        return new Proxy(store, {
+          get: (target, property) => {
+            const value = target[property as keyof typeof target] as unknown;
+            if (typeof value !== 'function') return value;
+            if (property !== 'entries' || !hold) return (value as (...args: unknown[]) => unknown).bind(target);
+            return async () => {
+              hold = false;
+              const found = await target.entries();
+              await new Promise<void>((resolve) => {
+                answer = resolve;
+              });
+              return found;
+            };
+          },
+        });
+      }) as typeof real.store,
+    });
+    const store = new AgentDownloadStore({
+      accountExists: everyAccount,
+      shared,
+      locks: new MemoryKeyedLock(),
+      root,
+      publicBaseUrl: PUBLIC_BASE,
+    });
+    const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'payslip.txt' };
+
+    let listed: () => void = () => undefined;
+    const whenListed = new Promise<void>((resolve) => (listed = resolve));
+    let erasure: Promise<void> = Promise.resolve();
+    // The erasure is another request's: begun from out here, once the slot is taken.
+    let slotTaken: () => void = () => undefined;
+    const begun = new Promise<void>((resolve) => (slotTaken = resolve)).then(() => {
+      hold = true;
+      erasure = store.forgetUser(ANA.id);
+      // The listing is made at once and held; say so when it has been.
+      void (async () => {
+        while (answer === undefined) await new Promise((r) => setTimeout(r, 2));
+        listed();
+      })();
+    });
+    const built = store
+      .withRequestSlot(ANA, async (issue) => {
+        slotTaken();
+        await begun;
+        await whenListed;
+        // Issued after the erasure listed the slot as reserved.
+        return issue([artifact]);
+      })
+      .then(
+        () => 'issued',
+        () => 'refused',
+      );
+    await whenListed;
+    expect(await built).toBe('issued');
+    answer!();
+    await erasure;
+
+    expect(await real.store({ name: 'agent-download-requests' }).entries()).toEqual([]);
+    expect(await real.store({ name: 'agent-download-artifacts' }).entries()).toEqual([]);
+    expect(await readdir(root)).toEqual([]);
+  });
+
   it('declares its sweep as a job that runs once across the deployment', async () => {
     const h = await start();
     expect(h.store.jobs().map(({ name, runs, everyMs }) => ({ name, runs, everyMs }))).toEqual([
@@ -929,6 +1038,64 @@ describe('limits', () => {
     expect(built).toBe(false);
     expect(await shared.store({ name: 'agent-download-requests' }).entries()).toEqual([]);
     expect(await readdir(root)).toEqual([]);
+  });
+
+  /**
+   * An erasure's last pass runs after the account is gone. A server-worker
+   * that dies between the two never makes it, and what a call issued in that
+   * moment stays. The sweep finishes it: a request whose account no longer
+   * exists goes at the next one, on whichever worker runs it.
+   */
+  it('the sweep removes what an erasure that was cut short left behind, and nobody else\'s', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agent-dl-erase-cut-'));
+    dirs.push(root);
+    const other = { id: 'user-other' };
+    const accounts = new Set([ANA.id, other.id]);
+    const store = new AgentDownloadStore({
+      shared: new MemorySharedState(),
+      locks: new MemoryKeyedLock(),
+      root,
+      publicBaseUrl: PUBLIC_BASE,
+      accountExists: async (id) => accounts.has(id),
+    });
+    const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'payslip.txt' };
+    const tokenOf = (url: string): string => decodeURIComponent(url.split('/').at(-1)!);
+    const theirs = await store.withRequestSlot(ANA, (issue) => issue([artifact]));
+    const kept = await store.withRequestSlot(other, (issue) => issue([artifact]));
+
+    // The account goes; the pass that would have removed its request never ran.
+    accounts.delete(ANA.id);
+    await store.sweepNow();
+
+    await expect(store.claim(tokenOf(theirs.downloadUrls[0]!))).rejects.toThrow(DOWNLOAD_TOKEN_REFUSAL);
+    expect(await readdir(root)).toHaveLength(1);
+    expect(await store.claim(tokenOf(kept.downloadUrls[0]!))).toMatchObject({ filename: 'payslip.txt' });
+  });
+
+  it('a sweep that cannot ask whether an account exists removes nothing on that account', async () => {
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const root = await mkdtemp(join(tmpdir(), 'agent-dl-erase-unasked-'));
+      dirs.push(root);
+      let reachable = true;
+      const store = new AgentDownloadStore({
+        shared: new MemorySharedState(),
+        locks: new MemoryKeyedLock(),
+        root,
+        publicBaseUrl: PUBLIC_BASE,
+        accountExists: async () => {
+          if (!reachable) throw new Error('connection refused');
+          return true;
+        },
+      });
+      const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'x.txt' };
+      await store.withRequestSlot(ANA, (issue) => issue([artifact]));
+      reachable = false;
+      await store.sweepNow();
+      expect(await readdir(root)).toHaveLength(1);
+    } finally {
+      quiet.mockRestore();
+    }
   });
 
   it('an erasure waits for a slot being taken, and removes it', async () => {

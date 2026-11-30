@@ -1939,6 +1939,31 @@ describe('with several server-workers', () => {
     expect(await shared.store({ name: 'agent-upload-records' }).entries()).toEqual([]);
   });
 
+  it('the sweep removes what an erasure that was cut short left behind, and nobody else\'s', async () => {
+    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-erase-cut-'));
+    const accounts = new Set(['erased', 'kept']);
+    const store = new AgentUploadStore({
+      shared: new MemorySharedState(),
+      locks: new MemoryKeyedLock(),
+      root: uploadsDir,
+      publicBaseUrl: PUBLIC_BASE,
+      tokenPrefix: 'bevel-up_',
+      accountExists: async (id) => accounts.has(id),
+    });
+    const theirs = await store.issue({ id: 'erased' });
+    const kept = await store.issue({ id: 'kept' });
+    await store.receive(theirs.token, 'payslip.pdf', bytes('theirs'));
+    await store.receive(kept.token, 'notes.md', bytes('mine'));
+
+    // The account goes; the erasure's last pass, which would have removed its upload, never ran.
+    accounts.delete('erased');
+    await store.sweepNow();
+
+    await expect(store.claim(theirs.token, 'erased')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+    expect(await readdir(uploadsDir)).toHaveLength(1);
+    expect(await readFile((await store.claim(kept.token, 'kept')).absolutePath, 'utf8')).toBe('mine');
+  });
+
   it('an erasure asks every store, and reports the first that failed', async () => {
     const asked: string[] = [];
     const slice = agentTransferErasure([
