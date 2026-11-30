@@ -406,6 +406,15 @@ export interface WorkspaceReadPlace {
   } | null;
 }
 
+/**
+ * A draft's saves not in a commit yet, as the reads of a branch with no
+ * checkout take them (`readCheckoutlessFromStore`): the version-control
+ * module's `DraftSavesService` answers it, wired by the composition root.
+ */
+export interface DraftSaveRows {
+  savesOf(workspaceId: string): Promise<ReadonlyArray<{ path: string; blobId: string | null; mode: string | null; saveId: string }>>;
+}
+
 export class WorkspaceService implements IWorkspaceService {
   /** Maps branch → absolute directory path. Lazily populated. */
   private readonly branchDirs = new Map<string, string>();
@@ -526,6 +535,10 @@ export class WorkspaceService implements IWorkspaceService {
   private readonly storeTrees = new Map<string, StoreTree>();
   /** What sits beside a repository folder in a workspace (`tmp/`): read from the disk. */
   private besideDisk: IFsProbe & ITreeWalker | null = null;
+  /** A draft's saves not in a commit yet, read over its commit (`readCheckoutlessFromStore`). */
+  private draftSaveRows: DraftSaveRows | null = null;
+  /** Each branch's commit with its saves on it, kept until a save or a new commit changes them. */
+  private readonly savedTrees = new Map<string, { base: StoreTree; saves: string; tree: StoreTree }>();
 
   /**
    * From here on, a workspace whose branch has no checkout is READ from the
@@ -539,10 +552,15 @@ export class WorkspaceService implements IWorkspaceService {
    * the repository's objects as these reads take them, bounded in what it
    * remembers (`GitStoreObjects` over this service's repository, built by the
    * composition root).
+   *
+   * `saves`, when given, are the draft's saves not in a commit yet
+   * (`draft_saves`): every read of a branch with no checkout sees them over
+   * its commit, as a read of a checkout sees a save before its commit.
    */
-  readCheckoutlessFromStore(disk: IFsProbe & ITreeWalker, objects: StoreObjects): void {
+  readCheckoutlessFromStore(disk: IFsProbe & ITreeWalker, objects: StoreObjects, saves?: DraftSaveRows): void {
     this.besideDisk = disk;
     this.storeObjects = objects;
+    this.draftSaveRows = saves ?? null;
   }
 
   /**
@@ -691,7 +709,26 @@ export class WorkspaceService implements IWorkspaceService {
       read = new StoreTree(repoDir, commit, tree, objects);
       this.storeTrees.set(branch, read);
     }
-    return { workspaceDir, view: new StoreWorkspaceView(read, besideDisk) };
+    return { workspaceDir, view: new StoreWorkspaceView(await this.withSavesOf(workspaceId, branch, read), besideDisk) };
+  }
+
+  /**
+   * `commitTree` with the branch's saves not in a commit yet on it, when it
+   * has any: built once per set of saves (each save is a new `saveId`) and
+   * per commit, and kept for the next read until either changes.
+   */
+  private async withSavesOf(workspaceId: string, branch: string, commitTree: StoreTree): Promise<StoreTree> {
+    const rows = this.draftSaveRows ? await this.draftSaveRows.savesOf(workspaceId) : [];
+    if (rows.length === 0) {
+      this.savedTrees.delete(branch);
+      return commitTree;
+    }
+    const saves = rows.map((r) => r.saveId).join(',');
+    const kept = this.savedTrees.get(branch);
+    if (kept && kept.base === commitTree && kept.saves === saves) return kept.tree;
+    const tree = await commitTree.withSaves(rows);
+    this.savedTrees.set(branch, { base: commitTree, saves, tree });
+    return tree;
   }
 
 

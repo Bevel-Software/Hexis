@@ -147,7 +147,7 @@ import { assertGitVersion } from '../modules/version-control/git/git-version.js'
 import { DiffService } from '../modules/diff/diff.service.js';
 import { ChangeRequestReviewService } from '../modules/version-control/change-request-review/change-request-review.service.js';
 import { FileLockService } from '../modules/version-control/file-lock.service.js';
-import { VersionControlEventBus } from '../modules/version-control/index.js';
+import { DraftSavesService, VersionControlEventBus } from '../modules/version-control/index.js';
 import { FileChangeNotifier } from '../modules/kb-fs/file-change-notifier.js';
 import { StarterPackService } from '../modules/onboarding/starter-pack.service.js';
 import { VersionControlService } from '../modules/version-control/version-control.service.js';
@@ -770,7 +770,9 @@ export async function createCoreServices(
   // KB_REMOVE_DRAFT_CHECKOUTS) is read from the repository: reading it no
   // longer checks it out. Writing to it still does.
   // What it reads through: the one repository's objects, bounded in what they remember.
-  workspaceService.readCheckoutlessFromStore(disk, new GitStoreObjects(gitRunner, kbRepository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 }));
+  // A draft's saves not in a commit yet (`draft_saves`), read over its commit by every read of a branch with no checkout.
+  const draftSaves = new DraftSavesService(db);
+  workspaceService.readCheckoutlessFromStore(disk, new GitStoreObjects(gitRunner, kbRepository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 }), draftSaves);
   // The KB startup phase: every seeding, scaffolding and migration concern,
   // run through one runner at the deployment's quiet moments (boot + setup
   // completion) instead of lazily on branch loads. Root folders this

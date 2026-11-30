@@ -10,6 +10,7 @@ import { gitCredentials } from '../../../../shared/git.contract.js';
 import type { WalkedEntry } from '../../../../shared/fs.contract.js';
 import { GitStoreObjects, StoreTree } from '../store-tree.js';
 import { StartupFs } from '../startup-fs.js';
+import { GitDraftStore } from '../../draft-store.js';
 
 /**
  * A branch read from the repository answers as the disk answers for a
@@ -367,6 +368,60 @@ describe('what the repository tree refuses', () => {
       run: (async () => ({ stdout: '100644 blob 0123456789abcdef0123456789abcdef01234567\tname.md\0', stderr: '' })) as typeof runner.run,
     };
     await expect(new GitStoreObjects(noSize, repo).sizes('0123456789abcdef0123456789abcdef01234567')).rejects.toThrow(/unexpected/);
+  });
+});
+
+describe('a tree of the commit with the saves of a draft on it', () => {
+  it('reads each save over the commit, leaves the tree of the commit as it was, and keeps an emptied folder', async () => {
+    const store = new GitDraftStore(runner, repo);
+    const changed = await store.putContent(Buffer.from('# Readme, saved\n'));
+    const added = await store.putContent(Buffer.from('new page'));
+    const script = await store.putContent(Buffer.from('#!/bin/sh\necho saved\n'));
+    const base = newTree();
+    const at = (rel: string) => path.join(storeRoot(), rel);
+    const saved = await base.withSaves([
+      { path: 'README.md', blobId: changed, mode: '100644' },
+      { path: 'Knowledge/New/page.md', blobId: added, mode: '100644' },
+      { path: 'tools/run.sh', blobId: script, mode: '100755' },
+      { path: 'Plugins/alpha/notes.md', blobId: null, mode: null },
+      { path: 'Knowledge/a-b/d.md', blobId: null, mode: null },
+    ]);
+    expect(await saved.readTextFile(at('README.md'))).toBe('# Readme, saved\n');
+    expect(await saved.readTextFile(at('Knowledge/New/page.md'))).toBe('new page');
+    expect(await saved.exists(at('Plugins/alpha/notes.md'))).toBe(false);
+    expect(shape(await saved.listDir(at('Knowledge')))).toContain('New:d');
+    // The folder a removal emptied stays, empty, as on disk until the next commit.
+    expect(await saved.listDir(at('Knowledge/a-b'))).toEqual([]);
+    expect((await saved.readHeads([at('README.md'), at('tools/run.sh'), at('Knowledge/kept.md')], 6)).map((b) => b.toString())).toEqual(['# Read', '#!/bin', 'kept']);
+    // The commit's own tree is untouched: other readers of the commit see the commit.
+    expect(await base.readTextFile(at('README.md'))).toBe('# Readme\n');
+    expect(await base.exists(at('Plugins/alpha/notes.md'))).toBe(true);
+    // No saves: the commit as it is.
+    expect(await (await base.withSaves([])).readTextFile(at('README.md'))).toBe('# Readme\n');
+  });
+
+  it('answers the sizes of the files a save did not touch from the listings of the commit, reading no file', async () => {
+    const asked: string[] = [];
+    const counting = Object.assign(Object.create(Object.getPrototypeOf(runner)) as typeof runner, runner, {
+      run: ((cwd: string, args: string[], opts?: unknown) => {
+        asked.push(args.slice(0, 2).join(' '));
+        return (runner.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as typeof runner.run,
+    });
+    const blob = await new GitDraftStore(runner, repo).putContent(Buffer.from('twelve bytes'));
+    const saved = await new StoreTree(storeRoot(), commit, rootTree, new GitStoreObjects(counting, repo)).withSaves([
+      { path: 'README.md', blobId: blob, mode: '100644' },
+    ]);
+    asked.length = 0;
+    expect(await saved.sizeOf(path.join(storeRoot(), 'Knowledge/kept.md'))).toBe(4);
+    expect(asked.some((a) => a.startsWith('cat-file'))).toBe(false);
+    // The saved file's own size is its content's.
+    expect(await saved.sizeOf(path.join(storeRoot(), 'README.md'))).toBe(12);
+  });
+
+  it('refuses saves no tree can hold: a file where a folder of files is', async () => {
+    const blob = await new GitDraftStore(runner, repo).putContent(Buffer.from('x'));
+    await expect(newTree().withSaves([{ path: 'Plugins/alpha', blobId: blob, mode: '100644' }])).rejects.toThrow(/conflicts/);
   });
 });
 

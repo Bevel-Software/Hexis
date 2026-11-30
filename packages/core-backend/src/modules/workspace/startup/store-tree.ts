@@ -325,6 +325,37 @@ export class StoreTree implements IFsProbe, ITreeWalker {
     private readonly objects: StoreObjects,
   ) {}
 
+  /**
+   * A tree of the same commit with `saves` on it: each a file now holding
+   * the object `blobId` with `mode`, or removed (`blobId` null). What a draft
+   * with no checkout reads, its saves not in a commit yet over its commit.
+   * This tree is left as it is (it is the commit's, and shared). A removed
+   * file's folders stay, emptied, as they do on disk until the next commit.
+   */
+  async withSaves(
+    saves: ReadonlyArray<{ path: string; blobId: string | null; mode: string | null }>,
+  ): Promise<StoreTree> {
+    const tree = new StoreTree(this.root, this.commit, this.rootTree, this.objects);
+    if (saves.length === 0) return tree;
+    await tree.makeOwn();
+    const own = tree.own!;
+    for (const save of saves) {
+      if (save.blobId === null || save.mode === null) {
+        if (own.delete(save.path)) tree.keepFoldersAbove(save.path);
+      } else {
+        own.set(save.path, { mode: save.mode, id: save.blobId, content: null });
+        // A file where a folder of the commit was, or a folder where a file was, is not a tree git can hold.
+        for (const other of own.keys()) {
+          if (other.startsWith(`${save.path}/`) || save.path.startsWith(`${other}/`)) {
+            throw new Error(`a save of ${save.path} conflicts with ${other}: one is a file, the other a folder holding it`);
+          }
+        }
+      }
+    }
+    tree.indexFolders();
+    return tree;
+  }
+
   /** Whether `abs` is the root or under it: the paths this tree answers. */
   holds(abs: string): boolean {
     return this.rel(abs) !== null;
@@ -374,7 +405,7 @@ export class StoreTree implements IFsProbe, ITreeWalker {
           return;
         }
         const id = own ? own.id! : ((await this.baseEntry(target)) as TreeEntry).id;
-        const size = this.own ? null : await this.baseSize(target);
+        const size = await this.listedSize(target);
         if (size !== null && size <= Math.max(n, WHOLE_HEAD_BYTES) && this.objects.blobsMany) small.push({ at, id });
         else out[at] = await this.headOf(id, n);
       }),
@@ -384,6 +415,22 @@ export class StoreTree implements IFsProbe, ITreeWalker {
       small.forEach((s, i) => (out[s.at] = bytes[i]!.subarray(0, n)));
     }
     return out as Buffer[];
+  }
+
+  /**
+   * The size of the file at `target`, from its folder's listing in the commit
+   * (`StoreObjects.sizes`), when the file is still the commit's: null when it
+   * is not, or the objects cannot list sizes. A tree with saves on it
+   * (`withSaves`) still answers most of its files from the listings.
+   */
+  private async listedSize(target: string): Promise<number | null> {
+    if (this.own) {
+      const now = this.own.get(target);
+      if (!now || now.content !== null) return null;
+      const before = await this.baseEntry(target);
+      if (before === null || before === 'root' || before.type !== 'blob' || before.id !== now.id) return null;
+    }
+    return this.baseSize(target);
   }
 
   /** The size of a file of the commit, from its folder's listing (`StoreObjects.sizes`); null when the objects cannot list sizes. */
@@ -404,13 +451,8 @@ export class StoreTree implements IFsProbe, ITreeWalker {
     const rel = this.rel(p);
     const target = rel === null ? null : await this.followLinks(rel);
     if (target === null || (await this.kind(target)) !== 'file') return null;
-    if (!this.own && this.objects.sizes) {
-      const cut = target.lastIndexOf('/');
-      const parent = cut < 0 ? 'root' : await this.baseEntry(target.slice(0, cut));
-      const treeId = parent === 'root' ? this.rootTree : parent?.type === 'tree' ? parent.id : null;
-      const size = treeId === null ? undefined : (await this.objects.sizes(treeId)).get(target.slice(cut + 1));
-      if (size !== undefined) return size;
-    }
+    const listed = await this.listedSize(target);
+    if (listed !== null) return listed;
     return (await this.bytes(target)).length;
   }
 

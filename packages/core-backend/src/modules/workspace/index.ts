@@ -69,7 +69,7 @@ export { assertRipgrep } from './ripgrep-version.js';
 export { isTextBytes } from './file-readers/text-reader.js';
 export { isUntouchedStarterPage, knowledgeFolderIsNew } from './first-run.js';
 export type { FirstRunStarter, FirstRunStarterSource, MayRead } from './first-run.js';
-export type { StoreReadFiles, WorkspaceReadPlace, WorkspaceService } from './workspace.service.js';
+export type { DraftSaveRows, StoreReadFiles, WorkspaceReadPlace, WorkspaceService } from './workspace.service.js';
 // The repository's objects a branch with no checkout is read through, built by the composition root (and suites standing in for it).
 export { GitStoreObjects, type StoreObjects } from './startup/store-tree.js';
 export { GitDraftStore, type DraftStore } from './draft-store.js';

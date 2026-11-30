@@ -9,7 +9,7 @@ import { realDisk } from '../../../__tests__/real-disk.js';
 import express from 'express';
 import { createGitInternalsRouteGuard } from '../git-internals.middleware.js';
 import { NodeGitRunner } from '../../version-control/index.js';
-import { GitStoreObjects } from '../index.js';
+import { GitDraftStore, GitStoreObjects } from '../index.js';
 import { GitRunError } from '../../../shared/git.contract.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import type { WorkspaceService } from '../workspace.service.js';
@@ -159,6 +159,37 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(JSON.stringify(fromStore.tree)).toContain('staged.txt');
     expect(fromStore.missing).toEqual({ err: 'Error: ENOENT' });
     expect(fromStore.folder).toEqual({ err: 'Error: EISDIR' });
+  }, 120_000);
+
+  it('reads its saves not in a commit yet over its commit, as its checkout reads the same edits on disk, and makes no checkout', async () => {
+    const rows: Array<{ path: string; blobId: string | null; mode: string | null; saveId: string }> = [];
+    const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
+    svc.readCheckoutlessFromStore(realDisk(), storeObjects(), { savesOf: async (id) => (id === WS ? rows : []) });
+    const before = await everyRead(svc);
+    const store = new GitDraftStore(new NodeGitRunner(), repositoryDir());
+    const put = (text: string) => store.putContent(Buffer.from(text));
+    rows.push(
+      { path: 'KnowledgeBase/Guide.md', blobId: await put('# Guide, saved\n'), mode: '100644', saveId: 's1' },
+      { path: 'KnowledgeBase/Team/New.md', blobId: await put('# New\n'), mode: '100644', saveId: 's2' },
+      { path: 'KnowledgeBase/Team/beta.md', blobId: null, mode: null, saveId: 's3' },
+    );
+    const fromStore = await everyRead(svc);
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(fromStore.guide).toBe('# Guide, saved\n');
+    expect(Object.keys(fromStore.all).sort()).toEqual(['KnowledgeBase/Guide.md', 'KnowledgeBase/Team/Alpha.md', 'KnowledgeBase/Team/New.md', 'Plugins/GTM/skills/one/SKILL.md']);
+    expect(fromStore).not.toEqual(before);
+
+    // A later save is read at once: the file's row is a new save.
+    rows[0] = { ...rows[0]!, blobId: await put('# Guide, saved again\n'), saveId: 's4' };
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide, saved again\n');
+    rows[0] = { ...rows[0]!, blobId: await put('# Guide, saved\n'), saveId: 's5' };
+
+    // The same edits on the draft's checkout: every read the same.
+    await svc.getOrCreateForBranch(DRAFT);
+    await fs.writeFile(path.join(checkoutDir(), 'KnowledgeBase/Guide.md'), '# Guide, saved\n');
+    await fs.writeFile(path.join(checkoutDir(), 'KnowledgeBase/Team/New.md'), '# New\n');
+    await fs.rm(path.join(checkoutDir(), 'KnowledgeBase/Team/beta.md'));
+    expect(fromStore).toEqual(await everyRead(svc));
   }, 120_000);
 
   it('answers the same with nothing of the workspace on disk at all, as after the clean-up', async () => {
