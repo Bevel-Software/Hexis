@@ -529,8 +529,10 @@ describe('startCore with several server-workers', () => {
     let fail = true;
     let answer: (() => void) | undefined;
     let hold = false;
+    let ranClean = false;
     const { worker, hub, recorded } = deployment(async () => {
       if (fail) throw new ClassifiedFailure('git fetch failed: could not resolve host', gitFailure('unreachable'));
+      ranClean = true;
     });
     const slowReads = (shared: ISharedState): ISharedState => ({
       counter: (declaration) => shared.counter(declaration),
@@ -561,14 +563,63 @@ describe('startCore with several server-workers', () => {
     // b runs the phase itself, and it finishes clean.
     fail = false;
     const own = b.core.kbStartupRunner.runAll();
-    // Until b's run has ENDED and said so in the record: only then is the
-    // read that is still out a read from before the run's end.
-    await vi.waitFor(async () => expect(await recorded()).toBe('ok'));
+    // Until b's phase has run clean: the read that is still out is then a
+    // read from before the end of b's run. (The end is recorded through the
+    // same one queue as the reads, so it waits behind that read.)
+    await vi.waitFor(() => expect(ranClean).toBe(true));
     // The old read is answered now: a's failure.
     answer!();
     await own;
     await hub.settled();
     expect(b.phase.failure()).toBeNull();
+    expect(await recorded()).toBe('ok');
+  });
+
+  /**
+   * A run that ended while the database could not take its record would
+   * leave the record at `running`: every other worker shut on a run that is
+   * over, with nothing to open them, and the worker that ran it told that a
+   * run which finished had failed. The end is owed until it is recorded.
+   */
+  it('a run whose end could not be recorded still finished, and its end is recorded by the catch-up, which opens the others', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let down = false;
+    const { worker, hub, recorded } = deployment(async () => {
+      // The database goes away while the phase runs.
+      down = true;
+    });
+    const failingUpdates = (shared: ISharedState): ISharedState => ({
+      counter: (declaration) => shared.counter(declaration),
+      sweepExpired: () => shared.sweepExpired(),
+      store: (declaration) => {
+        const store = shared.store(declaration);
+        return new Proxy(store, {
+          get: (target, property) => {
+            const value = target[property as keyof typeof target] as unknown;
+            if (typeof value !== 'function') return value;
+            if (property !== 'update') return (value as (...args: unknown[]) => unknown).bind(target);
+            return async (...args: unknown[]) => {
+              if (down) throw new Error('connection refused');
+              return (value as (...a: unknown[]) => unknown).apply(target, args);
+            };
+          },
+        });
+      },
+    });
+    const a = worker('a', null, { readsThrough: failingUpdates });
+    const b = worker('b', null);
+    // The run finishes clean, and says so to its caller, though the record could not be written.
+    await expect(a.core.kbStartupRunner.runAll()).resolves.toBeUndefined();
+    expect(a.phase.failure()).toBeNull();
+    await hub.settled();
+    expect(await recorded()).toBe('running');
+    expect(b.phase.runningElsewhere()).toBe(true);
+    // The database is back, and the catch-up comes round.
+    down = false;
+    hub.retryFollowed();
+    await hub.settled();
+    expect(await recorded()).toBe('ok');
+    expect(b.phase.runningElsewhere()).toBe(false);
   });
 
   /** A token the host rejected is offered once, not once per worker that was waiting to retry. */

@@ -145,6 +145,8 @@ export class SharedStartupPhase {
   private expected: { modeV: number; until: number } | null = null;
   /** This worker's copy of the record, kept current. */
   private readonly followed: Followed | undefined;
+  /** How this worker's last run ended, while that is not in the record yet (see `recordEnd`). */
+  private owedEnd: StartupPhaseRecord | null = null;
   private readonly now: () => number;
 
   constructor(private readonly opts: SharedStartupPhaseOptions) {
@@ -156,9 +158,40 @@ export class SharedStartupPhase {
     // time, each of the record as it is then: so what this worker knows only
     // ever moves forward, whatever order the tellings arrive in.
     this.followed = state.signal.follow(STARTUP_PHASE_STATE, async () => {
-      const record = await state.shared.store(PHASE_RECORD).get(KEY);
+      const store = state.shared.store(PHASE_RECORD);
+      // What this worker's own run came to, when that is still to be
+      // recorded (see `recordEnd`): written first, and only over this
+      // worker's own `running`, never over a record a later run has left.
+      const owed = this.owedEnd;
+      if (owed) {
+        await store.update(
+          KEY,
+          (current) => (!current || (current.by === owed.by && current.status === 'running') ? owed : current),
+          { ttlMs: RECORD_TTL_MS },
+        );
+        if (this.owedEnd === owed) this.owedEnd = null;
+        state.signal.publish(STARTUP_PHASE_STATE, null);
+      }
+      const record = await store.get(KEY);
       if (record) this.take(record);
     });
+  }
+
+  /**
+   * Record how this worker's run ended. THE END OF A RUN IS OWED UNTIL IT IS
+   * RECORDED: a run that ended and could not say so would leave the record
+   * at `running`, and every other worker shut on a run that is over, with
+   * nothing to open them. So the end is kept, written through the same door
+   * as every read of the record, and written again by the catch-up until it
+   * is in the record. It never fails the run: a database that cannot take
+   * the record must not turn a run that finished into one that did not, nor
+   * hide why one failed.
+   */
+  private async recordEnd(entry: StartupPhaseRecord): Promise<void> {
+    this.owedEnd = entry;
+    await this.followed?.read().catch((err: unknown) =>
+      log.warn(`could not record how the startup phase ended; it is recorded again shortly: ${String(err)}`),
+    );
   }
 
   /** Why the last run failed, on whichever worker it ran; null when it finished. */
@@ -306,24 +339,24 @@ export class SharedStartupPhase {
           ...(start === undefined ? {} : { bootId: start }),
           ...(modeV === undefined ? {} : { modeV }),
         };
+        // An end still owed from an earlier run of this worker is that run's:
+        // this one starts over, and says how it ends itself.
+        this.owedEnd = null;
         await record({ status: 'running', at: this.now(), ...mine });
         try {
           await runOnce();
         } catch (err) {
-          // Recorded on the way out and never instead of the failure: a
-          // database that cannot take the record must not hide why the phase
-          // failed.
-          await record({
+          await this.recordEnd({
             status: 'failed',
             at: this.now(),
             ...mine,
             failure: this.opts.redact(err instanceof Error ? err.message : String(err)),
             kind: this.opts.classify(err),
             survivable: this.opts.survivable(err),
-          }).catch((recordErr: unknown) => log.warn(`could not record the startup phase's failure: ${String(recordErr)}`));
+          });
           throw err;
         }
-        await record({ status: 'ok', at: this.now(), ...mine });
+        await this.recordEnd({ status: 'ok', at: this.now(), ...mine });
       },
       { waitMs: WAIT_MS },
     );
