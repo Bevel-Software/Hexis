@@ -247,6 +247,137 @@ describe('the bundling window and its worker', () => {
   });
 });
 
+describe('DraftBundler, for a draft read over the default branch as it stands now', () => {
+  /** The default branch moves on after the draft left it: it edits the guide and adds a file. Fetched, as the service fetches. */
+  async function mainMovesOn(extra: Record<string, string> = {}): Promise<string> {
+    await git(seed, ['checkout', '-q', 'main']);
+    await fs.writeFile(path.join(seed, 'KnowledgeBase', 'Guide.md'), '# Guide, by main\n');
+    await fs.writeFile(path.join(seed, 'KnowledgeBase', 'Added.md'), '# Added on main\n');
+    for (const [rel, content] of Object.entries(extra)) await fs.writeFile(path.join(seed, rel), content);
+    await git(seed, ['add', '-A']);
+    await git(seed, ['commit', '-qm', 'news on main']);
+    await git(seed, ['push', '-q', 'origin', 'main']);
+    await git(repo, ['fetch', '-q', 'origin']);
+    return git(seed, ['rev-parse', 'HEAD']);
+  }
+  /** A commit of the draft's own, published and fetched. */
+  async function draftCommits(files: Record<string, string>): Promise<void> {
+    await git(seed, ['checkout', '-q', DRAFT]);
+    for (const [rel, content] of Object.entries(files)) await fs.writeFile(path.join(seed, rel), content);
+    await git(seed, ['add', '-A']);
+    await git(seed, ['commit', '-qm', 'the draft’s own']);
+    await git(seed, ['push', '-q', 'origin', DRAFT]);
+    await git(repo, ['fetch', '-q', 'origin']);
+  }
+  const defaultBranch = { name: () => 'main', head: async () => git(repo, ['rev-parse', 'refs/remotes/origin/main']) };
+  /** A runner that counts the fetches made through it. */
+  function counting() {
+    const real = new NodeGitRunner();
+    const seen = { fetches: 0 };
+    const runner = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
+      run: (async (cwd: string, args: string[], opts?: unknown) => {
+        if (args[0] === 'fetch') seen.fetches++;
+        return (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as NodeGitRunner['run'],
+    });
+    return { runner, seen };
+  }
+
+  it('merges the default branch in before a save that puts a file back to what it was when the draft left, so the save is kept', async () => {
+    await draftCommits({ 'Mine.md': '# Mine\n' });
+    const main = await mainMovesOn();
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record, rows } = savesTable();
+    // Ann removes the file the default branch added, and puts the guide back to what it was when the draft left.
+    record('KnowledgeBase/Added.md', null, ANN);
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide\n')), ANN);
+    // Bob's save is an ordinary one.
+    record('KnowledgeBase/New.md', await store.putContent(Buffer.from('# New\n')), BOB);
+    const landed: Array<{ paths: string[] }> = [];
+    const bundler = new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo, defaultBranch, landed: (e) => landed.push(e) });
+
+    const outcome = await bundler.bundle(WS, DRAFT);
+    expect(outcome).toMatchObject({ kind: 'committed', paths: ['KnowledgeBase/Added.md', 'KnowledgeBase/Guide.md', 'KnowledgeBase/New.md'] });
+    expect(outcome).not.toHaveProperty('held');
+    expect(rows.size).toBe(0);
+    // Bob's ordinary save, then the default branch merged in as Ann, then Ann's saves over it.
+    expect((await git(upstream, ['log', '--first-parent', '--format=%an|%s', '-4', DRAFT])).split('\n')).toEqual([
+      'Ann|Update 2 files',
+      `Ann|Merge branch 'main' into ${DRAFT}`,
+      'Bob|Update KnowledgeBase/New.md',
+      'Seed|the draft’s own',
+    ]);
+    expect(await git(upstream, ['merge-base', DRAFT, 'main'])).toBe(main);
+    // The draft now holds what Ann saved, as a change against the default branch of today.
+    expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/Guide.md`])).toBe('# Guide');
+    expect(await git(upstream, ['ls-tree', DRAFT, 'KnowledgeBase/Added.md'])).toBe('');
+    expect((await git(upstream, ['diff', '--name-only', 'main', DRAFT])).split('\n').sort()).toEqual([
+      'KnowledgeBase/Added.md',
+      'KnowledgeBase/Guide.md',
+      'KnowledgeBase/New.md',
+      'Mine.md',
+    ]);
+    // The merge is announced as nobody's change; each person's saves as theirs.
+    expect(landed.map((e) => e.paths)).toEqual([['KnowledgeBase/New.md'], ['KnowledgeBase/Added.md', 'KnowledgeBase/Guide.md']]);
+  });
+
+  it('commits an ordinary save of a file the default branch changed with no merge', async () => {
+    await mainMovesOn();
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record, rows } = savesTable();
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide, by main, edited by Ann\n')), ANN);
+    await new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo, defaultBranch }).bundle(WS, DRAFT);
+    expect(rows.size).toBe(0);
+    expect((await git(upstream, ['log', '--format=%s|%p', '-1', DRAFT])).split('|')[0]).toBe('Update KnowledgeBase/Guide.md');
+    expect(await git(upstream, ['rev-list', '--merges', '--count', DRAFT])).toBe('0');
+  });
+
+  it('moves a draft with no commit of its own on to the default branch before such a save', async () => {
+    const main = await mainMovesOn();
+    const { saves, record, rows } = savesTable();
+    record('KnowledgeBase/Added.md', null, ANN);
+    expect((await new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo, defaultBranch }).bundle(WS, DRAFT)).kind).toBe('committed');
+    expect(rows.size).toBe(0);
+    expect(await git(upstream, ['rev-parse', `${DRAFT}~1`])).toBe(main);
+    expect(await git(upstream, ['ls-tree', DRAFT, 'KnowledgeBase/Added.md'])).toBe('');
+  });
+
+  it('keeps such a save a save while the merge has a conflict, lands the rest, and does not fetch again for the same', async () => {
+    // The draft and the default branch both rewrote Old.md: no merge without a person.
+    await draftCommits({ 'KnowledgeBase/Old.md': '# Old, by the draft\n' });
+    await mainMovesOn({ 'KnowledgeBase/Old.md': '# Old, by main\n' });
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record, rows } = savesTable();
+    record('KnowledgeBase/Added.md', null, ANN);
+    record('KnowledgeBase/New.md', await store.putContent(Buffer.from('# New\n')), ANN);
+    const { runner, seen } = counting();
+    const bundler = new DraftBundler({ saves, runner, repoDir: repo, defaultBranch });
+
+    expect(await bundler.bundle(WS, DRAFT)).toMatchObject({ kind: 'committed', paths: ['KnowledgeBase/New.md'], held: ['KnowledgeBase/Added.md'] });
+    expect([...rows.values()].map((r) => r.path)).toEqual(['KnowledgeBase/Added.md']);
+    expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/New.md`])).toBe('# New');
+    expect(await git(upstream, ['rev-list', '--merges', '--count', DRAFT])).toBe('0');
+
+    // The same again: held, with no fetch spent on it.
+    const fetched = seen.fetches;
+    expect(await bundler.bundle(WS, DRAFT)).toEqual({ kind: 'held', paths: ['KnowledgeBase/Added.md'] });
+    expect(seen.fetches).toBe(fetched);
+    expect(rows.size).toBe(1);
+
+    // Before a checkout is made no save may stay one: it is committed as it is (here it changes nothing), and removed.
+    expect(await bundler.bundle(WS, DRAFT, { settle: true })).toEqual({ kind: 'unchanged' });
+    expect(rows.size).toBe(0);
+  });
+
+  it('weighs no save against the default branch when it is not told of one, as before', async () => {
+    await mainMovesOn();
+    const { saves, record, rows } = savesTable();
+    record('KnowledgeBase/Added.md', null, ANN);
+    expect(await new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo }).bundle(WS, DRAFT)).toEqual({ kind: 'unchanged' });
+    expect(rows.size).toBe(0);
+  });
+});
+
 describe('a bundle’s commit, announced', () => {
   it('goes out from the git service, as a save’s commit does: the person, and the paths under the repository folder', () => {
     const hooks = new VersionControlHooks();

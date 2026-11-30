@@ -609,7 +609,7 @@ export class WorkspaceService implements IWorkspaceService {
    * the repository every checkout is a worktree of), else its published tip;
    * null when the repository knows neither.
    */
-  private async defaultBranchHead(): Promise<string | null> {
+  async defaultBranchHead(): Promise<string | null> {
     const local = `refs/heads/${this.kb.defaultBranch}`;
     const published = `refs/remotes/origin/${this.kb.defaultBranch}`;
     const out = (await this.gitRunner.run(this.repository.dir, ['for-each-ref', '--format=%(refname) %(objectname)', local, published])).stdout;

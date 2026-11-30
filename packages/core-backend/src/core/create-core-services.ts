@@ -1849,6 +1849,8 @@ export async function createCoreServices(
     saves: draftSaves,
     runner: gitRunner,
     repoDir: kbRepository.dir,
+    // What the draft's reads follow: a save is weighed against it (see `DraftBundler`).
+    defaultBranch: { name: () => kb.defaultBranch, head: () => workspaceService.defaultBranchHead() },
     landed: ({ workspaceId, branch, paths, authorEmail }) => {
       void authService.getUserByEmail(authorEmail).then(
         (byUser) => {
@@ -1872,7 +1874,8 @@ export async function createCoreServices(
   // A person's writes to a draft with no checkout (the app's routes) are saves too, as the agent's are.
   workspaceService.writeDraftsToStoreWith({ store: draftStore, saves: draftSaves, pluginsDir: kb.layout.pluginsDir });
   workspaceService.bundleSavesBeforeCheckoutWith(async (workspaceId, branch) => {
-    await draftBundler.bundle(workspaceId, branch);
+    // A checkout reads no save: every one becomes a commit now (`settle`).
+    await draftBundler.bundle(workspaceId, branch, { settle: true });
   });
   const draftBundleWorker = new DraftBundleWorker(draftBundler, bundleWindowMs(process.env.KB_SAVE_BUNDLE_WINDOW_MS));
   const leased = holdable(

@@ -27,7 +27,13 @@ export interface BundledCommit {
 /** What a bundle did. */
 export type BundleOutcome =
   | { kind: 'nothing' }
-  | { kind: 'committed'; commits: string[]; paths: string[] }
+  | { kind: 'committed'; commits: string[]; paths: string[]; held?: string[] }
+  /**
+   * Nothing was committed, and these saves stay as saves: each needs the
+   * default branch merged into the draft first, and that merge has a conflict
+   * (see {@link DraftBundler}).
+   */
+  | { kind: 'held'; paths: string[] }
   /** The saves made no difference to the draft (it already holds them): removed, nothing committed. */
   | { kind: 'unchanged' }
   /** The draft is not on the remote: its saves stay until it is. */
@@ -38,6 +44,12 @@ export interface DraftBundlerOptions {
   readonly runner: IGitRunner;
   /** The shared repository (`KbRepository.dir`). */
   readonly repoDir: string;
+  /**
+   * The default branch, as the draft's reads follow it (`FloatingReads`):
+   * its name, and its commit as its checkout stands. Without it no save is
+   * weighed against the default branch, as before drafts were read over it.
+   */
+  readonly defaultBranch?: { name(): string; head(): Promise<string | null> };
   /** Told of each person's commit once its bundle landed, as a save's commit tells (`commitLanded`). */
   readonly landed?: (event: BundledCommit & { workspaceId: string; branch: string }) => void;
 }
@@ -52,6 +64,20 @@ export interface DraftBundlerOptions {
  * says what a file now is, so it lands the same on either). Only once the
  * push has landed are the saves it committed removed, each only if no newer
  * save of the file came meanwhile.
+ *
+ * A draft is read over the default branch as it stands now
+ * (`FloatingReads`): a file it did not change is the default branch's of
+ * today. One kind of save cannot be kept by a commit on the draft alone: a
+ * save that puts a file back to exactly what it was when the draft left the
+ * default branch, where the default branch has changed it since (the removal
+ * of a file the default branch added is one: the file was not there then).
+ * Committed as it is, the draft would again hold no change to the file, and
+ * read the default branch's. So such a save is committed AFTER the default
+ * branch is merged into the draft, in the store: the draft then holds the
+ * default branch's version, and the save is a change to it. When that merge
+ * has a conflict, the save stays a save (read as before) and the rest of the
+ * bundle lands; `settle` (before a checkout is made, where a save cannot
+ * stay) commits it as it is instead, and the file follows the default branch.
  */
 export class DraftBundler {
   /** One bundle of a draft at a time in this process. */
@@ -59,10 +85,17 @@ export class DraftBundler {
 
   constructor(private readonly opts: DraftBundlerOptions) {}
 
-  /** Bundle the draft's saves now: on a change request, a merge, a save of an access rule, or the window's end. */
-  bundle(workspaceId: string, branch: string): Promise<BundleOutcome> {
+  /** What a pass left held, by draft: its tip, the default branch's and the saves then. The same again is not tried again. */
+  private readonly heldAt = new Map<string, string>();
+
+  /**
+   * Bundle the draft's saves now: on a change request, a merge, a save of an
+   * access rule, or the window's end. `settle`: no save may stay a save
+   * (a checkout is about to be made of the draft).
+   */
+  bundle(workspaceId: string, branch: string, opts: { settle?: boolean } = {}): Promise<BundleOutcome> {
     const prior = this.running.get(workspaceId) ?? Promise.resolve<BundleOutcome>({ kind: 'nothing' });
-    const next = prior.catch(() => undefined).then(() => this.bundleOnce(workspaceId, branch));
+    const next = prior.catch(() => undefined).then(() => this.bundleOnce(workspaceId, branch, opts.settle ?? false));
     this.running.set(workspaceId, next);
     void next.finally(() => {
       if (this.running.get(workspaceId) === next) this.running.delete(workspaceId);
@@ -81,19 +114,50 @@ export class DraftBundler {
     }
   }
 
-  private async bundleOnce(workspaceId: string, branch: string): Promise<BundleOutcome> {
+  private async bundleOnce(workspaceId: string, branch: string, settle: boolean): Promise<BundleOutcome> {
     const saves = await this.opts.saves.savesOf(workspaceId);
-    if (saves.length === 0) return { kind: 'nothing' };
+    if (saves.length === 0) {
+      this.heldAt.delete(workspaceId);
+      return { kind: 'nothing' };
+    }
     const ref = `refs/remotes/origin/${branch}`;
+    const main = (await this.opts.defaultBranch?.head()) ?? null;
+    // What was held stays held while nothing it was weighed against has moved: no fetch is spent on it.
+    const heldBefore = this.heldAt.get(workspaceId);
+    if (heldBefore !== undefined && !settle) {
+      const known = (await this.git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).catch(() => '')).trim();
+      if (heldBefore === heldKey(known, main, saves)) return { kind: 'held', paths: saves.map((s) => s.path) };
+    }
     for (let attempt = 1; ; attempt++) {
       const tip = await this.publishedTip(branch);
       if (tip === null) return { kind: 'no-branch' };
-      const commits = await this.commitsFor(tip, saves);
-      if (commits.length === 0) {
-        await this.opts.saves.removeBundled(workspaceId, saves);
-        return { kind: 'unchanged' };
+      const { plain, after, base } = main === null ? { plain: saves, after: [], base: null } : await this.split(tip, main, saves);
+      const commits = await this.commitsFor(tip, plain);
+      let head = commits.length > 0 ? commits[commits.length - 1]!.commit : tip;
+      let held: readonly DraftSave[] = [];
+      if (after.length > 0) {
+        const merged = await this.mergedWith(head, main!, base === head, branch, after[0]!);
+        if (merged === null && !settle) held = after;
+        else {
+          if (merged === null) {
+            log.warn(
+              `${branch}: ${after.length} save(s) put a file back to what it was before the default branch changed it, and the default branch ` +
+                `cannot be merged in without a conflict; a checkout is being made, so they are committed as they are and those files follow the default branch: ${after.map((s) => s.path).join(', ')}`,
+            );
+          }
+          const over = await this.commitsFor(merged ?? head, after);
+          commits.push(...over);
+          head = over.length > 0 ? over[over.length - 1]!.commit : (merged ?? head);
+        }
       }
-      const head = commits[commits.length - 1]!.commit;
+      const landing = held.length === 0 ? saves : saves.filter((s) => !held.includes(s));
+      const heldPaths = held.map((s) => s.path);
+      if (held.length > 0) this.heldAt.set(workspaceId, heldKey(head, main, held));
+      else this.heldAt.delete(workspaceId);
+      if (head === tip) {
+        await this.opts.saves.removeBundled(workspaceId, landing);
+        return held.length > 0 ? { kind: 'held', paths: heldPaths } : { kind: 'unchanged' };
+      }
       try {
         await this.git(['push', 'origin', `${head}:refs/heads/${branch}`]);
       } catch (err) {
@@ -104,9 +168,14 @@ export class DraftBundler {
       }
       // What the remote now holds, so every read of the draft is at it; the next fetch says the same.
       await this.git(['update-ref', ref, head, tip]).catch(() => undefined);
-      await this.opts.saves.removeBundled(workspaceId, saves);
+      await this.opts.saves.removeBundled(workspaceId, landing);
       for (const made of commits) this.opts.landed?.({ workspaceId, branch, ...made });
-      return { kind: 'committed', commits: commits.map((c) => c.commit), paths: saves.map((s) => s.path) };
+      return {
+        kind: 'committed',
+        commits: commits.map((c) => c.commit),
+        paths: landing.map((s) => s.path),
+        ...(held.length > 0 ? { held: heldPaths } : {}),
+      };
     }
   }
 
@@ -123,11 +192,82 @@ export class DraftBundler {
   }
 
   /**
+   * `saves` in two: those a commit on the draft keeps (`plain`), and those
+   * that need the default branch merged in first (`after`): a save that
+   * leaves the file exactly as the commit the draft and the default branch
+   * share (`base`) has it, where the default branch has changed it since.
+   */
+  private async split(
+    tip: string,
+    main: string,
+    saves: readonly DraftSave[],
+  ): Promise<{ plain: readonly DraftSave[]; after: readonly DraftSave[]; base: string | null }> {
+    if (tip === main) return { plain: saves, after: [], base: tip };
+    let base: string | null;
+    try {
+      base = (await this.opts.runner.run(this.opts.repoDir, ['merge-base', tip, main])).stdout.trim() || null;
+    } catch (err) {
+      // No commit shared (exit 1, nothing else): the draft is read as it is, and so are its saves.
+      if (!(err instanceof GitRunError) || err.exitCode !== 1 || err.timedOut) throw err;
+      base = null;
+    }
+    if (base === null || base === main) return { plain: saves, after: [], base };
+    const paths = saves.map((s) => s.path);
+    const [then, now] = await Promise.all([this.entriesAt(base, paths), this.entriesAt(main, paths)]);
+    const saved = (s: DraftSave) => (s.blobId === null ? undefined : `${s.mode} ${s.blobId}`);
+    const after = saves.filter((s) => saved(s) === then.get(s.path) && then.get(s.path) !== now.get(s.path));
+    return { plain: after.length === 0 ? saves : saves.filter((s) => !after.includes(s)), after, base };
+  }
+
+  /** What `commit` holds at each of `paths`, as `<mode> <id>`; a path with nothing there has no entry. */
+  private async entriesAt(commit: string, paths: readonly string[]): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
+    for (let from = 0; from < paths.length; from += 100) {
+      const out = await this.git(['ls-tree', '-z', commit, '--', ...paths.slice(from, from + 100)]);
+      for (const record of out.split('\0')) {
+        const tab = record.indexOf('\t');
+        if (tab < 0) continue;
+        const [mode, , id] = record.slice(0, tab).split(' ');
+        found.set(record.slice(tab + 1), `${mode} ${id}`);
+      }
+    }
+    return found;
+  }
+
+  /**
+   * The default branch (`main`) merged into the draft at `head`, in the
+   * store, as `by`: the commit, or null when the merge has a conflict (or
+   * this git cannot merge without a checkout). A draft with no commit of its
+   * own (`behind`) simply moves on to the default branch's.
+   */
+  private async mergedWith(head: string, main: string, behind: boolean, branch: string, by: DraftSave): Promise<string | null> {
+    if (behind) return main;
+    let tree: string;
+    try {
+      const { stdout } = await this.opts.runner.run(this.opts.repoDir, ['merge-tree', '--write-tree', '--no-messages', head, main]);
+      tree = (stdout.split('\n')[0] ?? '').trim();
+    } catch (err) {
+      // Exit 1 is a conflict; 129 is a git from before `merge-tree --write-tree`.
+      if (err instanceof GitRunError && !err.timedOut && (err.exitCode === 1 || err.exitCode === 129)) return null;
+      throw err;
+    }
+    if (!/^[0-9a-f]{40,64}$/.test(tree)) throw new Error(`git merge-tree answered no tree: ${tree}`);
+    const name = this.opts.defaultBranch?.name() ?? 'the default branch';
+    return (
+      await this.git(['commit-tree', tree, '-p', head, '-p', main, '-F', '-'], {
+        env: { GIT_AUTHOR_NAME: by.authorName, GIT_AUTHOR_EMAIL: by.authorEmail },
+        input: `Merge branch '${name}' into ${branch}\n`,
+      })
+    ).trim();
+  }
+
+  /**
    * The commits of `saves` over `tip`, one per person in the order of each
    * person's first save, each over the one before; a person whose saves
    * change nothing gets no commit.
    */
   private async commitsFor(tip: string, saves: readonly DraftSave[]): Promise<BundledCommit[]> {
+    if (saves.length === 0) return [];
     const byPerson = new Map<string, DraftSave[]>();
     for (const save of [...saves].sort((a, b) => a.savedAt.getTime() - b.savedAt.getTime())) {
       const own = byPerson.get(save.authorEmail);
@@ -171,6 +311,11 @@ export class DraftBundler {
       throw err;
     }
   }
+}
+
+/** What a held bundle was weighed against: the draft's tip, the default branch's, and the saves. */
+function heldKey(tip: string, main: string | null, saves: readonly DraftSave[]): string {
+  return `${tip} ${main ?? ''} ${saves.map((s) => s.saveId).join(',')}`;
 }
 
 /** As a save's own commit says it (`Update <path>`), or `Update N files` with each named in the body. */
