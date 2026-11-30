@@ -247,10 +247,16 @@ export class SharedStartupPhase {
    * save that put a mode in effect and then had no phase to run, a worker
    * that died in between), so an expectation can never keep a worker shut.
    */
-  expectRunElsewhere(since: number = this.now()): void {
+  expectRunElsewhere(since: number = this.now(), opts: { mayBeOver?: boolean } = {}): void {
     // `since`: when the run was told, for a telling that reached this worker
     // before its runner existed. The wait counts from the telling.
     this.expectedUntil = since + EXPECTED_RUN_MS;
+    // `mayBeOver`: the change was not told but found (this worker missed
+    // announcements and read the settings again), so the run it expects may
+    // have started, or ended, unheard. The record says which: read now, it
+    // takes over from the expectation, shut while the run is under way and
+    // open once it is over.
+    if (opts.mayBeOver) this.readRecordAgain();
   }
 
   /** What another worker recorded becomes what this one knows. */

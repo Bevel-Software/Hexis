@@ -1,3 +1,8 @@
+/** What of the startup runner is told that a run is about to start elsewhere. */
+interface ExpectsRuns {
+  expectRunElsewhere(since?: number, opts?: { mayBeOver?: boolean }): void;
+}
+
 /**
  * The startup runner, for whoever must tell it that a run is about to start
  * on another server-worker BEFORE the runner exists.
@@ -11,16 +16,26 @@
  * it goes straight on.
  */
 export class RunnerYetToBuild {
-  private runner: { expectRunElsewhere(since?: number): void } | null = null;
+  private runner: ExpectsRuns | null = null;
   /** When a run was last told before the runner existed; null when none was. */
   private toldAt: number | null = null;
+  /** Whether any of those tellings was of a run that may be over already. */
+  private mayBeOver = false;
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  /** A run is about to start on another worker. */
-  expectRunElsewhere(): void {
-    if (this.runner) this.runner.expectRunElsewhere();
-    else this.toldAt = this.now();
+  /**
+   * A run is about to start on another worker. `mayBeOver`: it was not told
+   * but inferred (this worker found the mode changed after missing
+   * announcements), so it may have started or ended unheard.
+   */
+  expectRunElsewhere(opts: { mayBeOver?: boolean } = {}): void {
+    if (this.runner) {
+      this.runner.expectRunElsewhere(undefined, opts);
+      return;
+    }
+    this.toldAt = this.now();
+    this.mayBeOver ||= opts.mayBeOver === true;
   }
 
   /**
@@ -29,11 +44,13 @@ export class RunnerYetToBuild {
    * here, so a long build does not keep this worker shut for longer than a
    * run that never comes is waited for.
    */
-  built(runner: { expectRunElsewhere(since?: number): void }): void {
+  built(runner: ExpectsRuns): void {
     this.runner = runner;
     if (this.toldAt === null) return;
     const since = this.toldAt;
+    const opts = this.mayBeOver ? { mayBeOver: true } : undefined;
     this.toldAt = null;
-    runner.expectRunElsewhere(since);
+    this.mayBeOver = false;
+    runner.expectRunElsewhere(since, opts);
   }
 }

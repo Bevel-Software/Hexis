@@ -49,8 +49,18 @@ import type { VersionControlEventBus } from './event-bus.js';
 import type { IEventDelivery } from './events-delivery.js';
 import type { AskTopic, ISignal, SignalTopic } from '../../contracts/state/index.js';
 
-/** A stream opened for a session id: whichever server-worker held an older stream for it ends that one. */
-const SESSION_OPENED: SignalTopic<{ sessionId: string }> = { name: 'event-session-opened' };
+/**
+ * Which of two streams opened for one session id is the later: by the moment
+ * it was opened, then by the worker that accepted it. Plain data, told with
+ * the opening, so every worker orders two openings the same way.
+ */
+interface Opening {
+  at: number;
+  by: string;
+}
+const laterThan = (a: Opening, b: Opening): boolean => a.at > b.at || (a.at === b.at && a.by > b.by);
+/** A stream opened for a session id: whichever server-worker holds an OLDER stream for it ends that one. */
+const SESSION_OPENED: SignalTopic<{ sessionId: string; opening: Opening }> = { name: 'event-session-opened' };
 /** A session's focus was set through a worker that may not hold its stream. */
 const SESSION_FOCUS: SignalTopic<{ sessionId: string; userId: string; focus: string[] }> = { name: 'event-session-focus' };
 /** Whoever holds this user's stream for the session says so. Nobody answers for a session that is another user's. */
@@ -96,6 +106,8 @@ interface ActiveSession {
    * delivery rule (`IEventDelivery`) every event passes on its way to the session.
    */
   focusedWorkspaceIds: string[];
+  /** When this stream was opened and by which worker: what orders it against another opened for the same id. */
+  opening: Opening;
   /** Set when the SSE connection closes. Used by the focus POST so a
    *  request that arrives after the connection drops 404s cleanly. */
   closed: boolean;
@@ -173,10 +185,19 @@ export function createEventsRoutes(
     log.info(`FOCUS session=${sessionId} user=${userId} ${previous.join(',') || '(none)'} → ${next.join(',')}`);
   };
 
-  // A stream opened on another worker under an id this one holds: ours is the old one.
-  signal?.on(SESSION_OPENED, 'every-worker', ({ sessionId }, origin) => {
-    if (!origin.local) supersede(sessionId);
+  // A stream opened on another worker under an id this one holds: the OLDER
+  // of the two is ended. Two opened at once on two workers each hear of the
+  // other; without an order both would take theirs for the old one, and the
+  // browser would be left with no stream at all. Ordered, exactly one worker
+  // finds its own to be the older.
+  signal?.on(SESSION_OPENED, 'every-worker', ({ sessionId, opening }, origin) => {
+    if (origin.local) return;
+    const mine = sessions.get(sessionId);
+    if (mine && !mine.closed && laterThan(mine.opening, opening)) return;
+    supersede(sessionId);
   });
+  /** The moment of this worker's last opening: each is later than the one before it. */
+  let lastOpenedAt = 0;
   // A focus set through another worker, for a stream this one may hold.
   signal?.on(SESSION_FOCUS, 'every-worker', ({ sessionId, userId, focus }, origin) => {
     if (!origin.local) applyFocus(sessionId, userId, focus);
@@ -214,12 +235,15 @@ export function createEventsRoutes(
     // before we replace it: here, and on whichever other server-worker
     // holds it.
     supersede(sessionId);
-    signal?.publish(SESSION_OPENED, { sessionId });
+    lastOpenedAt = Math.max(lastOpenedAt + 1, Date.now());
+    const opening: Opening = { at: lastOpenedAt, by: signal?.workerId ?? '' };
+    signal?.publish(SESSION_OPENED, { sessionId, opening });
 
     const session: ActiveSession = {
       sessionId,
       userId,
       focusedWorkspaceIds: [],
+      opening,
       closed: false,
       queue: Promise.resolve(),
       res,

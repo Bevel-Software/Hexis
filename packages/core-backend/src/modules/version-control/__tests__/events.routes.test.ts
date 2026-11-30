@@ -218,6 +218,27 @@ describe('the event stream, with several server-workers', () => {
   });
 
   /**
+   * A browser that retries quickly can have two streams for one session id
+   * accepted at the same moment, by two workers. Each hears of the other's.
+   * If each took its own for the old one, both would be ended and the
+   * browser would be left with no stream.
+   */
+  it('two streams opened at once for one session on two workers leave exactly one', async () => {
+    for (let round = 0; round < 5; round++) {
+      const { a, b } = deployment();
+      const session = `same-${round}`;
+      const onA = openStream(a.base, session, 'alice');
+      const onB = openStream(b.base, session, 'alice');
+      await Promise.all([onA.opened, onB.opened]);
+      await until(() => onA.ended() || onB.ended(), 'both streams were left open for one session');
+      await aMoment();
+      // One was ended as the older; the other is the session.
+      expect([onA.ended(), onB.ended()].filter(Boolean)).toHaveLength(1);
+      expect(a.bus.size() + b.bus.size()).toBe(1);
+    }
+  });
+
+  /**
    * `Last-Event-ID` is a number in ONE worker's count. Brought to another
    * worker it means nothing there, and replaying "everything after it" would
    * skip or repeat events. That worker says so, and the browser refetches.

@@ -785,10 +785,17 @@ async function buildCoreServices(
     // over: a read that failed is tried again by the settings, and the mode
     // is taken from what that later read brings. A graph stopped meanwhile
     // takes nothing.
+    //
+    // A mode that turns out to have changed was put in effect by a save on
+    // another worker, which this one did not hear of, and that save ran the
+    // startup phase. So this worker is shut in the same turn as it is
+    // switched, exactly as when it is told (above); and because that run may
+    // have ended unheard too, the phase's record is read to say whether it
+    // is still under way.
     void settings
       .caughtUp()
       .then((read) => {
-        if (read) repositorySource.takeFromSettings();
+        if (read && repositorySource.takeFromSettings()) startupRunner.expectRunElsewhere({ mayBeOver: true });
       })
       .catch((err: unknown) =>
         logger('setup').error('could not read the repository settings again after missing announcements:', { err }),

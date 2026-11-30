@@ -35,27 +35,34 @@ describe.skipIf(!PG_ADMIN_URL)('a worker\'s state, when it is stopped', () => {
   it('closes its state connection though a job never stops', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const state = createWorkerState({ backend: 'postgres', db, jobsStopMs: 100 });
-    await state.start();
-    let running = false;
-    state.jobs.register({
-      name: 'test-never-stops',
-      runs: 'every-worker',
-      // Stuck in one call that does not answer, deaf to the stop.
-      run: () => {
-        running = true;
-        return new Promise<void>(() => undefined);
-      },
-    });
-    state.jobs.start();
-    await vi.waitFor(() => expect(running).toBe(true));
-    // Something held through the state connection, by work that is not over.
-    void state.locks.run({ name: 'test-kind', rank: 1 }, ['held-at-stop'], () => new Promise<void>(() => undefined)).catch(() => undefined);
-    await vi.waitFor(async () => expect(await sessionLocksHeld()).toBe(1), { timeout: 5_000 });
+    try {
+      await state.start();
+      let running = false;
+      state.jobs.register({
+        name: 'test-never-stops',
+        runs: 'every-worker',
+        // Stuck in one call that does not answer, deaf to the stop.
+        run: () => {
+          running = true;
+          return new Promise<void>(() => undefined);
+        },
+      });
+      state.jobs.start();
+      await vi.waitFor(() => expect(running).toBe(true));
+      // Something held through the state connection, by work that is not over.
+      void state.locks
+        .run({ name: 'test-kind', rank: 1 }, ['held-at-stop'], () => new Promise<void>(() => undefined))
+        .catch(() => undefined);
+      await vi.waitFor(async () => expect(await sessionLocksHeld()).toBe(1), { timeout: 5_000 });
 
-    const started = Date.now();
-    await state.stop();
-    expect(Date.now() - started).toBeLessThan(5_000);
-    // The connection is gone, and with it what it held.
-    await vi.waitFor(async () => expect(await sessionLocksHeld()).toBe(0), { timeout: 5_000 });
+      const started = Date.now();
+      await state.stop();
+      expect(Date.now() - started).toBeLessThan(5_000);
+      // The connection is gone, and with it what it held.
+      await vi.waitFor(async () => expect(await sessionLocksHeld()).toBe(0), { timeout: 5_000 });
+    } finally {
+      // Whatever failed above: no state connection is left behind, connecting again. (A second stop is the first.)
+      await state.stop();
+    }
   }, PG_TEST_TIMEOUT);
 });

@@ -202,10 +202,14 @@ export class RepositorySource {
    * Take the mode the settings say, as they have just been read again: for a
    * worker that may have missed a telling. It is later than anything told
    * before now, so a telling from before that arrives afterwards is not taken.
+   * Answers whether the mode in effect changed: it then changed as it does
+   * when another worker tells it, and whoever acts on that telling acts here.
    */
-  takeFromSettings(): void {
+  takeFromSettings(): boolean {
+    const was = this.inEffect;
     this.inEffect = this.chosen();
     this.revision = this.laterRevision();
+    return this.inEffect !== was;
   }
 
   /** Hear of {@link takeEffect}, with the mode now in effect and its revision. Returns the unsubscribe. */

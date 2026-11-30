@@ -373,10 +373,11 @@ export class KbStartupRunner {
   /**
    * See `SharedStartupPhase.expectRunElsewhere`: shut here from now, until
    * the other worker's run has ended. `since`: when the run was told, when
-   * that was before now.
+   * that was before now. `mayBeOver`: the run was not told but inferred, and
+   * may have ended unheard; the phase's record is read to find out.
    */
-  expectRunElsewhere(since?: number): void {
-    this.phase.expectRunElsewhere(since);
+  expectRunElsewhere(since?: number, opts?: { mayBeOver?: boolean }): void {
+    this.phase.expectRunElsewhere(since, opts);
   }
 
   /**

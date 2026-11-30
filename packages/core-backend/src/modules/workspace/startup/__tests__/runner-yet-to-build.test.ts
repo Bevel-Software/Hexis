@@ -9,8 +9,32 @@ import { RunnerYetToBuild } from '../runner-yet-to-build.js';
 describe('RunnerYetToBuild', () => {
   function runner() {
     const told: Array<number | undefined> = [];
-    return { told, expectRunElsewhere: (since?: number) => void told.push(since) };
+    const mayBeOver: boolean[] = [];
+    return {
+      told,
+      mayBeOver,
+      expectRunElsewhere: (since?: number, opts?: { mayBeOver?: boolean }) => {
+        told.push(since);
+        mayBeOver.push(opts?.mayBeOver === true);
+      },
+    };
   }
+
+  /** A run that was inferred and not told may be over already: the runner is told so, then or later. */
+  it('says that a run may be over already, whether the runner exists yet or not', () => {
+    const before = new RunnerYetToBuild(() => 1_000);
+    const r1 = runner();
+    before.expectRunElsewhere({ mayBeOver: true });
+    before.built(r1);
+    expect(r1.mayBeOver).toEqual([true]);
+
+    const after = new RunnerYetToBuild();
+    const r2 = runner();
+    after.built(r2);
+    after.expectRunElsewhere({ mayBeOver: true });
+    after.expectRunElsewhere();
+    expect(r2.mayBeOver).toEqual([true, false]);
+  });
 
   it('a run told before the runner is built is told to it once, when it is built, as of when it was told', () => {
     let clock = 1_000;

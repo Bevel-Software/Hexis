@@ -652,6 +652,34 @@ describe('startCore with several server-workers', () => {
     expect(b.phase.runningElsewhere()).toBe(false);
   });
 
+  /**
+   * A worker that missed announcements and finds the repository mode changed
+   * expects the run that change is followed by. That run may be over
+   * already, unheard: the record says so, and the worker is not kept shut
+   * for a run that has ended.
+   */
+  it('a run that is expected but may be over already is settled by the record: open when it has ended, shut while it runs', async () => {
+    let finish: () => void = () => undefined;
+    let hold = false;
+    const { worker } = deployment(() => (hold ? new Promise<void>((resolve) => (finish = resolve)) : Promise.resolve()));
+    const a = worker('a');
+    // b hears nothing of a's runs.
+    const b = worker('b', 'boot-1', { cutOff: new MemorySignalHub() });
+    await a.core.kbStartupRunner.runAll();
+    // Over already: expected, and found to have ended.
+    b.phase.expectRunElsewhere(undefined, { mayBeOver: true });
+    await vi.waitFor(() => expect(b.phase.runningElsewhere()).toBe(false));
+    // Under way: expected, and found to be running.
+    hold = true;
+    const running = a.core.kbStartupRunner.runAll();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    b.phase.expectRunElsewhere(undefined, { mayBeOver: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(b.phase.runningElsewhere()).toBe(true);
+    finish();
+    await running;
+  });
+
   /** A telling that reached the worker before its runner existed: the wait counts from the telling. */
   it('and a run told a while ago is waited for from when it was told', () => {
     let now = 1_000_000;
