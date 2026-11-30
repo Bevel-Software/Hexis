@@ -58,7 +58,7 @@ import { bevelSecretsLoaderConfig, type ForcedRefreshOutcome, type ISecretsVault
 import { EXTERNAL_KB_MANUAL_NAME } from '../tool-manuals/index.js';
 import type { IToolManualService } from '../tool-manuals/index.js';
 import type { SpillStore } from '../workspace/index.js';
-import { installFileBodies } from '../code-mode/index.js';
+import { installDocumentResponses, installFileBodies, type DocumentResponseRead } from '../code-mode/index.js';
 import type { HiddenToolSource } from '../../shared/hidden-tools.js';
 import { seedBevelHostedManualVars } from '../../shared/utcp-namespace.js';
 import type { InternalTokenService } from '../tool-auth/index.js';
@@ -168,6 +168,14 @@ export interface McpProxyOptions {
    * the agent wrote it.
    */
   readFileBody?: (userId: string, ref: string) => Promise<Uint8Array>;
+  /**
+   * Reads a file a tool call answered with into what `read_file` returns for
+   * such a file, by the name it is read under. Set, a call to an `http` tool
+   * whose `outputs` are declared `format: document` answers with the file's
+   * extracted text (`installDocumentResponses` in `modules/code-mode`). Absent,
+   * the response comes back as the protocol decoded it.
+   */
+  readDocumentResponse?: DocumentResponseRead;
   /**
    * Reads a caller's catalog revision in process: the same computation
    * `GET /api/agent/catalog-revision` answers with (`core/catalog-revision.ts`),
@@ -1489,6 +1497,12 @@ export class McpService {
     // carries a third-party MCP server's tools alone.
     const readFileBody = this.opts.readFileBody;
     if (readFileBody) installFileBodies(client, (ref) => readFileBody(userId, ref));
+    // A tool whose response is declared a document answers with its text, read
+    // by the readers `read_file` uses. Installed over the swap above, under the
+    // same argument checks, so a call's paging inputs are checked as given and
+    // then taken off before it is sent.
+    const readDocumentResponse = this.opts.readDocumentResponse;
+    if (readDocumentResponse) installDocumentResponses(client, readDocumentResponse);
     return client;
   }
 

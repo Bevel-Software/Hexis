@@ -5,6 +5,7 @@ import type { ProxiedTool } from './proxied-tool.js';
 import { toCallToolResult, toolError, describeToolFailure, renderProgress } from './results.js';
 import { installCallGuards } from './call-guards.js';
 import { installGetHasNoBody } from './get-has-no-body.js';
+import { installBinaryResponses } from './binary-responses.js';
 import { DownstreamToolError } from './downstream-tool-errors.js';
 import { EXCLUDE_TOOLS_KEY, excludedTools, removeExcludedTools } from './excluded-tools.js';
 
@@ -31,7 +32,9 @@ export async function registerManual(
   // one point every tool of every surface passes through — and therefore where
   // the client's guards are installed. A deployment that registers manuals of
   // its own gets the argument check and the GET-sends-no-body rule for its
-  // tools without writing a line for either. Both are idempotent.
+  // tools without writing a line for either. All three are idempotent, and the
+  // third (an http response kept as bytes) acts only inside a caller's
+  // `captureBinaryResponse`.
   //
   // The client checks the tools with no route HERE — a connected server's, and
   // an http tool that calls another service. A tool this server hosts as a
@@ -39,6 +42,7 @@ export async function registerManual(
   // the same answer and the route's answer is what comes back
   // (`call-guards.ts`).
   installGetHasNoBody();
+  installBinaryResponses();
   installCallGuards(client);
   // The same one point is where the tools a manual leaves out (`excludeTools`)
   // come off the client: a session recovery or a catalog refresh registers

@@ -131,6 +131,14 @@ export {
 export { installCallGuards, argumentRefusal, ArgumentsDoNotMatchError } from './call-guards.js';
 
 export { installGetHasNoBody, withoutBodyOnGet, NO_BODY_FIELD } from './get-has-no-body.js';
+export {
+  BINARY_RESPONSE_MAX_BYTES,
+  captureBinaryResponse,
+  fileNameFromDisposition,
+  installBinaryResponses,
+  type BinaryResponseCapture,
+  type BinaryResponseMeta,
+} from './binary-responses.js';
 
 export { EXCLUDE_TOOLS_KEY, excludeListOf } from './excluded-tools.js';
 
