@@ -40,6 +40,9 @@ const RESERVATION_TTL_MS = 30 * 60 * 1000;
 /** How much longer than its last possible use a record may stay stored before the store itself drops it. */
 const RECORD_MARGIN_MS = 5 * 60 * 1000;
 
+/** What a call is told when its account was erased while it was being served. */
+const ACCOUNT_GONE = 'This account no longer exists.';
+
 /**
  * THE one refusal for every way a download link can fail to be usable: it was
  * never issued, it has already been fetched, it has expired, or it belongs to
@@ -48,9 +51,6 @@ const RECORD_MARGIN_MS = 5 * 60 * 1000;
  * has, and an answer that told the cases apart would let a guesser learn which
  * guesses exist.
  */
-/** What a call is told when its account was erased while it was being served. */
-const ACCOUNT_GONE = 'This account no longer exists.';
-
 export const DOWNLOAD_TOKEN_REFUSAL =
   'That download link cannot be used: it is unknown, already fetched, expired, or was issued to someone else. ' +
   'Call `request_file_download` for a new one.';
@@ -160,9 +160,11 @@ export interface AgentDownloadStoreOptions {
    * Whether `userId` is still an account, asked as a request's slot is
    * taken, in the same step: a call admitted just before its account was
    * erased must not leave a request after the erasure removed that account's
-   * (see {@link AgentDownloadStore.forgetUser}). Absent, every id is taken to be one.
+   * (see {@link AgentDownloadStore.forgetUser}). Required, like `shared` and
+   * `locks` and for the same reason: a store made without it would leave
+   * such a request behind, and say nothing.
    */
-  accountExists?: (userId: string) => Promise<boolean>;
+  accountExists: (userId: string) => Promise<boolean>;
 }
 
 /**
@@ -236,7 +238,7 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     this.tokenPrefix = options.tokenPrefix ?? '';
     this.ttlMs = options.ttlMs ?? DOWNLOAD_TOKEN_TTL_MS;
     this.maxOpenPerUser = options.maxOpenPerUser ?? MAX_OPEN_DOWNLOADS_PER_USER;
-    this.accountExists = options.accountExists ?? (async () => true);
+    this.accountExists = options.accountExists;
   }
 
   private readonly accountExists: (userId: string) => Promise<boolean>;
@@ -542,12 +544,15 @@ export class AgentDownloadStore implements IAgentDownloadStore {
       if (signal?.aborted) return;
       if (request.expiresAt > now) continue;
       // A reserved slot past its time was abandoned by a server-worker that
-      // died while building: the slot goes, and what it wrote with it.
-      if (request.state === 'issued' && (await this.sending(request, now))) continue;
-      // Asked again after every wait, before every delete. A request dropped
-      // half way (its links gone, its record or bytes still there) is past
-      // its time all the same, and the next sweep finishes it.
-      if (!(await this.dropRequest(request, signal))) return;
+      // died while building: the slot goes, and what it wrote with it. An
+      // issued request goes unless a fetch of one of its links is still
+      // sending, which is asked of each link in the step that removes it.
+      //
+      // The signal is asked again after every wait, before every delete. A
+      // request dropped half way (some links gone, its record or bytes still
+      // there) is past its time all the same, and the next sweep finishes it.
+      const outcome = await this.dropUnlessSending(request, now, signal);
+      if (outcome === 'stopped') return;
     }
     if (signal?.aborted) return;
     let names: string[];
@@ -626,6 +631,44 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     if (signal?.aborted) return false;
     await this.removeDir(request.id);
     return true;
+  }
+
+  /**
+   * The sweep's removal of one expired request: {@link dropRequest}, unless
+   * a fetch of one of its links is still sending.
+   *
+   * Whether a link is being sent is asked in the SAME step that removes it
+   * (one `update` of its record), and a fetch takes a link in one step of
+   * the same record (`claim`). So of a fetch and this sweep reaching a link
+   * at once, either the fetch has it and the request and its bytes stay, or
+   * the link is gone and the fetch is refused: a fetch never loses the bytes
+   * it is in the middle of sending. Looked at first and removed afterwards,
+   * a fetch could take the link in between.
+   */
+  private async dropUnlessSending(
+    request: RequestRecord,
+    now: number,
+    signal?: AbortSignal,
+  ): Promise<'dropped' | 'sending' | 'stopped'> {
+    for (const key of request.pending) {
+      if (signal?.aborted) return 'stopped';
+      let sending = false;
+      await this.artifacts.update(key, (current) => {
+        sending = false;
+        if (!current) return current;
+        if (current.claimedAt !== undefined && now - current.claimedAt < SEND_GRACE_MS) {
+          sending = true;
+          return current;
+        }
+        return undefined;
+      });
+      if (sending) return 'sending';
+    }
+    if (signal?.aborted) return 'stopped';
+    await this.requests.delete(request.id);
+    if (signal?.aborted) return 'stopped';
+    await this.removeDir(request.id);
+    return 'dropped';
   }
 
   private async outlivedEveryLink(name: string, now: number): Promise<boolean> {

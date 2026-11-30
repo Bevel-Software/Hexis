@@ -417,7 +417,7 @@ describe('startCore with several server-workers', () => {
         }),
     );
     // b's reads of the record are answered when the test says so, with what they found when they were made.
-    let answer: () => void = () => undefined;
+    let answer: (() => void) | undefined;
     let held = false;
     const slowReads = (shared: ISharedState): ISharedState => ({
       counter: (declaration) => shared.counter(declaration),
@@ -447,7 +447,8 @@ describe('startCore with several server-workers', () => {
     // b asks what it missed; the read finds `running` and is not answered yet.
     held = true;
     hub.gapAll();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The read was made and is waiting: without that, this would prove nothing.
+    await vi.waitFor(() => expect(answer).toBeDefined());
     held = false;
     // The run ends, and b hears it.
     finish();
@@ -455,7 +456,7 @@ describe('startCore with several server-workers', () => {
     await hub.settled();
     expect(b.phase.runningElsewhere()).toBe(false);
     // Now the old read is answered.
-    answer();
+    answer!();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(b.phase.runningElsewhere()).toBe(false);
   });

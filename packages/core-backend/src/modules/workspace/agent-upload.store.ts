@@ -179,9 +179,11 @@ export interface AgentUploadStoreOptions {
    * Whether `userId` is still an account, asked as a token is minted, in the
    * same step: a request admitted just before its account was erased must
    * not leave a record after the erasure removed that account's (see
-   * {@link AgentUploadStore.forgetUser}). Absent, every id is taken to be one.
+   * {@link AgentUploadStore.forgetUser}). Required, like `shared` and `locks`
+   * and for the same reason: a store made without it would leave such a
+   * record behind, and say nothing.
    */
-  accountExists?: (userId: string) => Promise<boolean>;
+  accountExists: (userId: string) => Promise<boolean>;
   /**
    * How the staging root is listed. Test seam — defaults to `fs.readdir`.
    *
@@ -254,7 +256,7 @@ export class AgentUploadStore {
     this.listRoot = options.listRoot ?? ((root) => fs.readdir(root));
     this.maxBytes = options.maxBytes ?? MAX_UPLOAD_BYTES;
     this.maxOpenPerUser = options.maxOpenPerUser ?? MAX_OPEN_UPLOADS_PER_USER;
-    this.accountExists = options.accountExists ?? (async () => true);
+    this.accountExists = options.accountExists;
   }
 
   private readonly accountExists: (userId: string) => Promise<boolean>;

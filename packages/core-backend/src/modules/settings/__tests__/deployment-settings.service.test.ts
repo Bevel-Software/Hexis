@@ -851,6 +851,48 @@ describe('DeploymentSettingsService — with several server-workers', () => {
    * failed knows its copy is behind and that nothing will say so again, so
    * it reads again until it can.
    */
+  /**
+   * A worker reads the rows again because another saved, and the read takes
+   * a moment. A save of its OWN that finishes in that moment is in its copy,
+   * and may not be in what the read brings back (the read can be from before
+   * it). Put in the copy's place, the read would undo the worker's own save
+   * until something else was saved.
+   */
+  it('a read begun before this worker\'s own save does not undo that save when it is answered', async () => {
+    const { a, b, table, settled } = twoWorkers();
+    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+    // b's next read of the rows is answered when the test says so, with what it found when it was made.
+    const select = table.db.select.bind(table.db) as (...args: unknown[]) => { from: (...from: unknown[]) => Promise<unknown[]> };
+    let answer: (() => void) | undefined;
+    let hold = true;
+    (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
+      const real = select(...args);
+      if (!hold) return real;
+      hold = false;
+      return {
+        from: (...from: unknown[]) => {
+          const found = real.from(...from);
+          return found.then(
+            (rows) =>
+              new Promise<unknown[]>((resolve) => {
+                answer = () => resolve(rows);
+              }),
+          );
+        },
+      };
+    };
+    // a's save reaches b, which starts reading.
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    // b saves something of its own while that read is out.
+    await b.save({ kbDirName: 'company-brain' }, null);
+    expect(b.resolve('kbDirName')).toBe('company-brain');
+    // The old read is answered: it knows a's save and not b's.
+    answer!();
+    await settled();
+    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+    expect(b.resolve('kbDirName')).toBe('company-brain');
+  });
+
   it('a worker that could not read the rows again tries until it can', async () => {
     const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {

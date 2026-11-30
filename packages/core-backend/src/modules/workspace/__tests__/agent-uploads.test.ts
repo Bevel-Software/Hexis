@@ -57,6 +57,8 @@ const DRAFT = 'draft';
 /** A branch the test context protects, where the lock gate's write rules apply. */
 const PROTECTED = 'target-company-state';
 const PUBLIC_BASE = 'https://kb.example.com';
+/** Every id names an account: for the suites that are not about an account going away. */
+const everyAccount = async (): Promise<boolean> => true;
 
 const allowAll = {
   canRead: async () => true,
@@ -237,6 +239,7 @@ async function start(options: StartOptions = {}): Promise<string> {
   uploads =
     options.store ??
     new AgentUploadStore({
+      accountExists: everyAccount,
       shared: new MemorySharedState(),
       locks: new MemoryKeyedLock(),
       root: uploadsDir,
@@ -1790,6 +1793,7 @@ describe('the sweep', () => {
     const stop = new AbortController();
     let sweeping = false;
     const store = new AgentUploadStore({
+      accountExists: everyAccount,
       // The stop arrives while the sweep waits for the record store.
       shared: interruptingSharedState('update', () => {
         if (sweeping) stop.abort();
@@ -1834,7 +1838,7 @@ describe('with several server-workers', () => {
     const shared = new MemorySharedState();
     const locks = new MemoryKeyedLock();
     const make = (): AgentUploadStore =>
-      new AgentUploadStore({ shared, locks, root: uploadsDir, publicBaseUrl: PUBLIC_BASE, tokenPrefix: 'bevel-up_', ...options });
+      new AgentUploadStore({ accountExists: everyAccount, shared, locks, root: uploadsDir, publicBaseUrl: PUBLIC_BASE, tokenPrefix: 'bevel-up_', ...options });
     return { a: make(), b: make() };
   }
 

@@ -573,11 +573,46 @@ export const SETTINGS_CHANGED: SignalTopic<null> = { name: 'deployment-settings-
 /** How soon a worker that could not read the rows again tries once more. */
 const RELOAD_RETRY_MS = 5_000;
 
+/**
+ * One worker's copy of the stored rows, telling its owner of every change
+ * the worker itself makes to it (a save, a removal), and of none made while
+ * it is being filled from the database.
+ */
+class StoredRows extends Map<string, string> {
+  private filled = false;
+
+  constructor(
+    private readonly changed: () => void,
+    rows?: Iterable<readonly [string, string]>,
+  ) {
+    // `Map` fills itself through `set`, before `filled` is set: those do not count.
+    super(rows);
+    this.filled = true;
+  }
+
+  override set(key: string, value: string): this {
+    if (this.filled) this.changed();
+    return super.set(key, value);
+  }
+
+  override delete(key: string): boolean {
+    if (this.filled) this.changed();
+    return super.delete(key);
+  }
+}
+
 export class DeploymentSettingsService {
   // eslint-disable-next-line bevel/no-worker-local-state -- the setting definitions the graph was built with: code, the same on every worker
   private readonly defs = new Map<string, SettingDef>();
-  // eslint-disable-next-line bevel/no-worker-local-state -- this worker's copy of the rows, read again when another worker saves (SETTINGS_CHANGED, above)
-  private stored = new Map<string, string>();
+  /**
+   * Counts this worker's own changes to its copy. A re-read of the rows that
+   * was under way when one was made may have read from before it, and is
+   * made again instead of being put in the copy's place (see
+   * `reloadAfterAnotherWorkersWrite`).
+   */
+  private ownChanges = 0;
+  private readonly noteOwnChange = (): void => void this.ownChanges++;
+  private stored = new StoredRows(this.noteOwnChange);
   private readonly crypto: TokenCrypto | null;
 
   /**
@@ -664,7 +699,19 @@ export class DeploymentSettingsService {
       do {
         this.reloadAgain = false;
         try {
-          await this.load();
+          // Read, and put in the copy's place only if this worker changed
+          // nothing meanwhile. A save of its own that finished during the
+          // read is in the copy already and may be missing from what was
+          // read (the read can be from before it): the rows are read again,
+          // so what replaces the copy is never older than the worker's own
+          // last save.
+          const changesWhenAsked = this.ownChanges;
+          const rows = await this.readRows();
+          if (this.ownChanges !== changesWhenAsked) {
+            this.reloadAgain = true;
+            continue;
+          }
+          this.stored = new StoredRows(this.noteOwnChange, rows);
         } catch (err) {
           // This worker's copy is now known to be behind, and nothing else
           // will say so again: the announcement that started this read has
@@ -697,6 +744,11 @@ export class DeploymentSettingsService {
 
   /** Read every stored row into memory. Call once, before services are built. */
   async load(): Promise<void> {
+    this.stored = new StoredRows(this.noteOwnChange, await this.readRows());
+  }
+
+  /** The stored rows as the database has them now, decrypted. */
+  private async readRows(): Promise<Map<string, string>> {
     const rows = await this.db.select().from(deploymentSettings);
     const next = new Map<string, string>();
     for (const row of rows) {
@@ -718,7 +770,7 @@ export class DeploymentSettingsService {
       }
       next.set(row.key, row.value);
     }
-    this.stored = next;
+    return next;
   }
 
   /**

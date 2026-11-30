@@ -1,7 +1,7 @@
 import type { Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rm, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import AdmZip from 'adm-zip';
@@ -48,6 +48,8 @@ import { agentTransferErasure } from '../agent-transfer-erasure.js';
 const KB = 'knowledge-base';
 const BRANCH = 'draft';
 const PUBLIC_BASE = 'https://kb.example.com';
+/** Every id names an account: for the suites that are not about an account going away. */
+const everyAccount = async (): Promise<boolean> => true;
 const ANA = { id: 'user-ana', email: 'ana@x.io', name: 'Ana' };
 const JWT_SECRET = 'test-secret';
 /** An app session, signed as `/auth/login` signs one. */
@@ -141,6 +143,7 @@ async function start(options: StartOptions = {}): Promise<Started> {
   );
   const accessControl = new AccessControlService(workspaceService, KB, realDisk());
   const store = new AgentDownloadStore({
+    accountExists: everyAccount,
     shared: new MemorySharedState(),
     locks: new MemoryKeyedLock(),
     root: downloadsRoot,
@@ -542,14 +545,17 @@ describe('a download link answers once', () => {
     expect((await readdir(h.downloadsRoot)).length).toBe(1);
   });
 
-  it('deletes nothing after a stop that lands while it is judging a request', async () => {
+  it('removes nothing more after a stop that lands while it is judging a link', async () => {
     const root = await mkdtemp(join(tmpdir(), 'agent-dl-stop-'));
     dirs.push(root);
     const stop = new AbortController();
     let sweeping = false;
     const store = new AgentDownloadStore({
-      // The stop arrives while the sweep asks whether a fetch is still sending.
-      shared: interruptingSharedState('get', () => {
+      accountExists: everyAccount,
+      // The stop arrives in the step that asks whether a fetch is still
+      // sending and removes the link when none is: that step is one, and
+      // nothing after it is done.
+      shared: interruptingSharedState('update', () => {
         if (sweeping) stop.abort();
       }),
       locks: new MemoryKeyedLock(),
@@ -569,6 +575,47 @@ describe('a download link answers once', () => {
     expect(await readdir(root)).toHaveLength(1);
     // Nothing was half removed: the same sweep, not stopped, takes all of it.
     await store.sweepNow();
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  /**
+   * A request's time is up while a fetch of one of its links is still
+   * sending. The sweep must leave the request and its bytes whole: the fetch
+   * is reading them. Whether a link is being sent is asked in the step that
+   * removes it, so a fetch that took the link first keeps everything, and
+   * one that comes after the sweep removed it is refused.
+   */
+  it('leaves an expired request whole while a fetch is sending, and refuses a fetch of a link it removed', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agent-dl-sending-'));
+    dirs.push(root);
+    const store = new AgentDownloadStore({
+      accountExists: everyAccount,
+      shared: new MemorySharedState(),
+      locks: new MemoryKeyedLock(),
+      root,
+      publicBaseUrl: PUBLIC_BASE,
+      ttlMs: 40,
+    });
+    const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'x.txt' };
+    const tokenOf = (url: string): string => decodeURIComponent(url.split('/').at(-1)!);
+
+    // Taken by a fetch before its time ran out, and still being sent after.
+    const sent = await store.withRequestSlot(ANA, (issue) => issue([artifact, artifact]));
+    const claimed = await store.claim(tokenOf(sent.downloadUrls[0]!));
+    await new Promise((r) => setTimeout(r, 80));
+    await store.sweepNow();
+    expect(await readFile(claimed.absolutePath, 'utf8')).toBe('bytes');
+    expect(await readdir(root)).toHaveLength(1);
+    // The fetch ends; the request has no fetch left and goes at the next sweep.
+    await store.finish(tokenOf(sent.downloadUrls[0]!));
+    await store.sweepNow();
+    expect(await readdir(root)).toEqual([]);
+
+    // Nobody fetching: the sweep removes the link, and a fetch after it is refused.
+    const idle = await store.withRequestSlot(ANA, (issue) => issue([artifact]));
+    await new Promise((r) => setTimeout(r, 80));
+    await store.sweepNow();
+    await expect(store.claim(tokenOf(idle.downloadUrls[0]!))).rejects.toThrow(DOWNLOAD_TOKEN_REFUSAL);
     expect(await readdir(root)).toEqual([]);
   });
 
@@ -700,6 +747,7 @@ describe('limits', () => {
     const root = await mkdtemp(join(tmpdir(), 'agent-dl-slot-'));
     dirs.push(root);
     const store = new AgentDownloadStore({
+      accountExists: everyAccount,
       shared: new MemorySharedState(),
       locks: new MemoryKeyedLock(),
       root,
@@ -774,7 +822,7 @@ describe('limits', () => {
     dirs.push(root);
     const shared = new MemorySharedState();
     const locks = new MemoryKeyedLock();
-    const make = (): AgentDownloadStore => new AgentDownloadStore({ shared, locks, root, publicBaseUrl: PUBLIC_BASE });
+    const make = (): AgentDownloadStore => new AgentDownloadStore({ accountExists: everyAccount, shared, locks, root, publicBaseUrl: PUBLIC_BASE });
     const a = make();
     const b = make();
     const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'x.txt' };
@@ -801,7 +849,7 @@ describe('limits', () => {
     dirs.push(root);
     const shared = new MemorySharedState();
     const locks = new MemoryKeyedLock();
-    const make = (): AgentDownloadStore => new AgentDownloadStore({ shared, locks, root, publicBaseUrl: PUBLIC_BASE });
+    const make = (): AgentDownloadStore => new AgentDownloadStore({ accountExists: everyAccount, shared, locks, root, publicBaseUrl: PUBLIC_BASE });
     const a = make();
     const b = make();
     const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'payslip.txt' };
@@ -824,7 +872,7 @@ describe('limits', () => {
     dirs.push(root);
     const shared = new MemorySharedState();
     const locks = new MemoryKeyedLock();
-    const make = (): AgentDownloadStore => new AgentDownloadStore({ shared, locks, root, publicBaseUrl: PUBLIC_BASE });
+    const make = (): AgentDownloadStore => new AgentDownloadStore({ accountExists: everyAccount, shared, locks, root, publicBaseUrl: PUBLIC_BASE });
     const a = make();
     const b = make();
     const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'payslip.txt' };
@@ -938,6 +986,7 @@ describe('limits', () => {
     let claiming = false;
     try {
       const store = new AgentDownloadStore({
+        accountExists: everyAccount,
         shared: interruptingSharedState(
           'update',
           () => {
@@ -966,7 +1015,7 @@ describe('limits', () => {
     const shared = new MemorySharedState();
     const locks = new MemoryKeyedLock();
     const make = (): AgentDownloadStore =>
-      new AgentDownloadStore({ shared, locks, root, publicBaseUrl: PUBLIC_BASE, maxOpenPerUser: 2 });
+      new AgentDownloadStore({ accountExists: everyAccount, shared, locks, root, publicBaseUrl: PUBLIC_BASE, maxOpenPerUser: 2 });
     const a = make();
     const b = make();
     const artifact = { data: Buffer.from('x'), contentType: 'text/plain', filename: 'x.txt' };
@@ -1067,6 +1116,7 @@ describe('what agents are told', () => {
       undefined,
       undefined,
       new AgentDownloadStore({
+        accountExists: everyAccount,
         shared: new MemorySharedState(),
         locks: new MemoryKeyedLock(),
         root: tmpdir(),
