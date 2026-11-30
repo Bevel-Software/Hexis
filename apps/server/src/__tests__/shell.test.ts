@@ -100,7 +100,8 @@ describe('runShell', () => {
     });
     p.signal('SIGTERM');
     await exited(p.exit);
-    expect(order).toEqual(['server.close', 'server.closeAllConnections', 'host.stop']);
+    // This server has closed as soon as it is asked: no connection is left to cut.
+    expect(order).toEqual(['server.close', 'host.stop']);
     expect(p.exit).toHaveBeenCalledWith(0);
   });
 
@@ -129,7 +130,7 @@ describe('runShell', () => {
     });
     p.signal('SIGTERM');
     await exited(p.exit);
-    expect(core.order).toEqual(['server.close', 'server.closeAllConnections', ...RELEASE_ORDER]);
+    expect(core.order).toEqual(['server.close', ...RELEASE_ORDER]);
     expect(p.exit).toHaveBeenCalledWith(0);
   });
 
