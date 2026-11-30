@@ -146,11 +146,9 @@ describe('startCore with several server-workers', () => {
         cutOff?: MemorySignalHub;
         now?: () => number;
         readsThrough?: (shared: ISharedState) => ISharedState;
-        modeVersion?: () => number;
       } = {},
     ) => {
       const phase = new SharedStartupPhase({
-        ...(more.modeVersion ? { modeVersion: more.modeVersion } : {}),
         state: { locks, shared: more.readsThrough?.(shared) ?? shared, signal: (more.cutOff ?? hub).join(name) },
         ...(bootId === null ? {} : { bootId }),
         ...(more.now ? { now: more.now } : {}),
@@ -714,117 +712,6 @@ describe('startCore with several server-workers', () => {
     expect(ran).toHaveLength(1);
     expect(b.phase.failureKind()).toEqual(gitFailure('credentials-rejected'));
     expect(a.phase.failureKind()).toEqual(gitFailure('credentials-rejected'));
-  });
-
-  /**
-   * A worker that takes a repository mode another one put in effect is shut
-   * in the same turn, before the run that follows says it has started, and
-   * until THAT run has spoken: the one stamped with the mode's number.
-   */
-  it('a worker that expects the run for a mode put in effect elsewhere is shut at once, until that run has ended', async () => {
-    let finish: () => void = () => undefined;
-    let modeOfA = 1;
-    const { worker, hub } = deployment(
-      () =>
-        new Promise<void>((resolve) => {
-          finish = resolve;
-        }),
-    );
-    const a = worker('a', 'boot-1', { modeVersion: () => modeOfA });
-    const b = worker('b');
-    // The mode's second putting-in-effect, on a; b has taken it.
-    modeOfA = 2;
-    b.phase.expectRunFor(2);
-    expect(b.phase.runningElsewhere()).toBe(true);
-    const running = a.core.kbStartupRunner.runAll();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(b.phase.runningElsewhere()).toBe(true);
-    finish();
-    await running;
-    await hub.settled();
-    expect(b.phase.runningElsewhere()).toBe(false);
-  });
-
-  /**
-   * The record there is when a worker starts expecting may be of the run
-   * BEFORE the mode was put in effect, finished or still under way. Taken for
-   * the run expected, it would open the worker onto the new repository before
-   * the run that prepares its working copies has begun.
-   */
-  it('a finished run for an earlier mode does not end the wait; nor does one still under way, when it ends', async () => {
-    let finish: (() => void) | null = null;
-    let hold = false;
-    let modeOfA = 1;
-    const { worker, hub } = deployment(() =>
-      hold ? new Promise<void>((resolve) => (finish = resolve)) : Promise.resolve(),
-    );
-    const a = worker('a', 'boot-1', { modeVersion: () => modeOfA });
-    const b = worker('b');
-    // A run for the first putting-in-effect, finished.
-    await a.core.kbStartupRunner.runAll();
-    await hub.settled();
-    // The second is put in effect; b takes it and expects its run. The record is still the old run's.
-    b.phase.expectRunFor(2);
-    await hub.settled();
-    expect(b.phase.runningElsewhere()).toBe(true);
-    // Another run for the FIRST (a retry that was already waiting), under way and then over: still shut.
-    hold = true;
-    const earlier = a.core.kbStartupRunner.runAll();
-    await vi.waitFor(() => expect(finish).not.toBeNull());
-    await hub.settled();
-    expect(b.phase.runningElsewhere()).toBe(true);
-    finish!();
-    await earlier;
-    await hub.settled();
-    expect(b.phase.runningElsewhere()).toBe(true);
-    // The run for the second: over, and the worker opens.
-    hold = false;
-    modeOfA = 2;
-    await a.core.kbStartupRunner.runAll();
-    await hub.settled();
-    expect(b.phase.runningElsewhere()).toBe(false);
-  });
-
-  /** The run expected may have ended before this worker knew to expect it: the record is read, and says so. */
-  it('a run for the expected mode that is already over opens the worker as soon as its record is read', async () => {
-    const { worker, hub } = deployment(() => Promise.resolve());
-    const a = worker('a', 'boot-1', { modeVersion: () => 2 });
-    // b hears nothing of a's run.
-    const b = worker('b', 'boot-1', { cutOff: new MemorySignalHub() });
-    await a.core.kbStartupRunner.runAll();
-    await hub.settled();
-    b.phase.expectRunFor(2);
-    await vi.waitFor(() => expect(b.phase.runningElsewhere()).toBe(false));
-  });
-
-  /**
-   * The worker that was expecting a run from another may end up running the
-   * phase itself (the other died; a retry here got the lock). Its own run is
-   * told to the others and not to itself, so it must not go on waiting for
-   * a run that it has just done.
-   */
-  it('a worker that runs the phase itself stops expecting the run from another', async () => {
-    let now = 1_000_000;
-    const { worker } = deployment(() => Promise.resolve());
-    const b = worker('b', 'boot-1', { now: () => now, modeVersion: () => 2 });
-    b.phase.expectRunFor(2);
-    expect(b.phase.runningElsewhere()).toBe(true);
-    await b.core.kbStartupRunner.runAll();
-    expect(b.phase.runningElsewhere()).toBe(false);
-    now += 1;
-    expect(b.phase.runningElsewhere()).toBe(false);
-  });
-
-  it('and is not kept shut by a run that never comes', () => {
-    let now = 1_000_000;
-    const { worker } = deployment(async () => undefined);
-    const b = worker('b', 'boot-1', { now: () => now });
-    b.phase.expectRunFor(2);
-    expect(b.phase.runningElsewhere()).toBe(true);
-    now += 29_000;
-    expect(b.phase.runningElsewhere()).toBe(true);
-    now += 2_000;
-    expect(b.phase.runningElsewhere()).toBe(false);
   });
 
   it('without a boot id (a deployment of one worker) the phase runs at every start, as it always did', async () => {

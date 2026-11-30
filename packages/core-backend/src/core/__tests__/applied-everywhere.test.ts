@@ -14,13 +14,14 @@ function deployment(opts: { sharedFor?: (name: string, shared: ISharedState) => 
   const hub = new MemorySignalHub();
   /** `cutOff`: this worker hears nothing of the others, on a hub of its own, until that hub says so. */
   const worker = (name: string, cutOff?: MemorySignalHub) => {
-    const has: { value: string | null; from: number[] } = { value: null, from: [] };
+    /** The value it was last handed, and how many times it was handed one. */
+    const has: { value: string | null; times: number } = { value: null, times: 0 };
     const applied = new AppliedEverywhere<string>(
       { shared: opts.sharedFor?.(name, shared) ?? shared, signal: (cutOff ?? hub).join(name) },
       'test-applied',
-      (value, version) => {
+      (value) => {
         has.value = value;
-        has.from.push(version);
+        has.times++;
       },
     );
     return { applied, has };
@@ -28,19 +29,22 @@ function deployment(opts: { sharedFor?: (name: string, shared: ISharedState) => 
   return { worker, hub, shared };
 }
 
+/** How many times the record was written: its number, as the store has it. */
+const writes = async (shared: ISharedState, name = 'test-applied'): Promise<number> =>
+  (await shared.store<{ v: number }>({ name }).get('knowledge-base'))?.v ?? 0;
+
 describe('AppliedEverywhere', () => {
   it('what one worker applied is applied on the others, once', async () => {
-    const { worker, hub } = deployment();
+    const { worker, hub, shared } = deployment();
     const a = worker('a');
     const b = worker('b');
     await Promise.all([a.applied.follow(), b.applied.follow()]);
     await a.applied.applied('one');
     await hub.settled();
-    expect(b.has).toEqual({ value: 'one', from: [1] });
+    expect(b.has).toEqual({ value: 'one', times: 1 });
     // The worker that applied it is not handed its own value back.
-    expect(a.has.from).toEqual([]);
-    expect(a.applied.version).toBe(1);
-    expect(b.applied.version).toBe(1);
+    expect(a.has.times).toBe(0);
+    expect(await writes(shared)).toBe(1);
   });
 
   /**
@@ -48,7 +52,7 @@ describe('AppliedEverywhere', () => {
    * and every worker ends on the later one, the two that wrote included.
    */
   it('of two values applied on two workers, every worker ends on the one written last', async () => {
-    const { worker, hub } = deployment();
+    const { worker, hub, shared } = deployment();
     const a = worker('a');
     const b = worker('b');
     const c = worker('c');
@@ -61,9 +65,7 @@ describe('AppliedEverywhere', () => {
     expect(['from-a', 'from-b']).toContain(last);
     const first = last === 'from-a' ? b : a;
     expect(first.has.value).toBe(last);
-    expect(c.applied.version).toBe(2);
-    expect(a.applied.version).toBe(2);
-    expect(b.applied.version).toBe(2);
+    expect(await writes(shared)).toBe(2);
   });
 
   /**
@@ -80,14 +82,14 @@ describe('AppliedEverywhere', () => {
     await a.applied.applied('two');
     await hub.settled();
     expect(b.has.value).toBe('two');
-    const taken = b.has.from.length;
+    const taken = b.has.times;
     // The telling of the first, arriving now; and of the second, again.
     const late = hub.join('late');
     late.publish({ name: 'test-applied' }, null);
     late.publish({ name: 'test-applied' }, null);
     await hub.settled();
     expect(b.has.value).toBe('two');
-    expect(b.has.from).toHaveLength(taken);
+    expect(b.has.times).toBe(taken);
   });
 
   it('a worker that missed the telling takes the value when it learns it may have missed something', async () => {
@@ -104,7 +106,7 @@ describe('AppliedEverywhere', () => {
     // Its connection to the others is back.
     bsOwn.gapAll();
     await bsOwn.settled();
-    expect(b.has).toEqual({ value: 'one', from: [1] });
+    expect(b.has).toEqual({ value: 'one', times: 1 });
   });
 
   /**
@@ -124,14 +126,13 @@ describe('AppliedEverywhere', () => {
     await hub.settled();
     expect(b.has.value).toBeNull();
     await b.applied.follow();
-    expect(b.has).toEqual({ value: 'while-b-was-built', from: [2] });
+    expect(b.has).toEqual({ value: 'while-b-was-built', times: 1 });
 
     const c = worker('c');
     await c.applied.begin();
     await c.applied.follow();
     // Nothing was applied since c began: it keeps what it started with.
     expect(c.has.value).toBeNull();
-    expect(c.applied.version).toBe(2);
   });
 
   /**
@@ -163,7 +164,7 @@ describe('AppliedEverywhere', () => {
         });
       },
     });
-    const { worker, hub } = deployment({ sharedFor: (name, shared) => (name === 'b' ? slowReads(shared) : shared) });
+    const { worker, hub, shared } = deployment({ sharedFor: (name, inner) => (name === 'b' ? slowReads(inner) : inner) });
     const a = worker('a');
     const b = worker('b');
     await Promise.all([a.applied.follow(), b.applied.follow()]);
@@ -178,9 +179,9 @@ describe('AppliedEverywhere', () => {
     await mine;
     await hub.settled();
     // b was never handed a's value: its own is the later, on b and in the record.
-    expect(b.has.from).toEqual([]);
+    expect(b.has.times).toBe(0);
     expect(a.has.value).toBe('from-b');
-    expect(b.applied.version).toBe(2);
+    expect(await writes(shared)).toBe(2);
   });
 
   /**
@@ -226,7 +227,6 @@ describe('AppliedEverywhere', () => {
     await hub.settled();
     expect(most).toBe(1);
     expect(seen.at(-1)).toBe('second');
-    expect(early.version).toBe(other.version);
   });
 
   /**
@@ -248,12 +248,10 @@ describe('AppliedEverywhere', () => {
     await a.applied('one');
     await hub.settled();
     expect(taken).toEqual([]);
-    expect(b.version).toBe(0);
     refuse = false;
     hub.retryFollowed();
     await hub.settled();
     expect(taken).toEqual(['one']);
-    expect(b.version).toBe(1);
   });
 
   /**
@@ -283,7 +281,7 @@ describe('AppliedEverywhere', () => {
         });
       },
     });
-    const { worker, hub } = deployment({ sharedFor: (name, shared) => (name === 'a' ? failingWrites(shared) : shared) });
+    const { worker, hub, shared } = deployment({ sharedFor: (name, inner) => (name === 'a' ? failingWrites(inner) : inner) });
     const a = worker('a');
     const b = worker('b');
     await Promise.all([a.applied.follow(), b.applied.follow()]);
@@ -297,7 +295,7 @@ describe('AppliedEverywhere', () => {
     down = false;
     hub.retryFollowed();
     await hub.settled();
-    expect(b.has).toEqual({ value: 'one', from: [1] });
-    expect(a.applied.version).toBe(1);
+    expect(b.has).toEqual({ value: 'one', times: 1 });
+    expect(await writes(shared)).toBe(1);
   });
 });

@@ -67,8 +67,6 @@ export interface KbStartupRunnerOptions {
   state?: SharedStartupPhaseState;
   /** The start of the deployment this server-worker belongs to, when it is one of several. */
   bootId?: string;
-  /** See `SharedStartupPhaseOptions.modeVersion`. */
-  modeVersion?: () => number;
   kbRepoUrl: () => string;
   workspacesRoot: string;
   /**
@@ -286,7 +284,6 @@ export class KbStartupRunner {
     this.phase = new SharedStartupPhase({
       state: opts.state,
       bootId: opts.bootId,
-      modeVersion: opts.modeVersion,
       redact: (text) => this.redact(text),
       classify: failureOf,
       survivable: bootMaySurvive,
@@ -371,11 +368,6 @@ export class KbStartupRunner {
    */
   runningElsewhere(): boolean {
     return this.phase.runningElsewhere();
-  }
-
-  /** See `SharedStartupPhase.expectRunFor`: shut here from now, until the other worker's run for that putting-in-effect has spoken. */
-  expectRunFor(modeVersion: number): void {
-    this.phase.expectRunFor(modeVersion);
   }
 
   /**

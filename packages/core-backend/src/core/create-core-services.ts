@@ -623,12 +623,12 @@ async function buildCoreServices(
   // it starts following, further down (`follow`). What each one takes is
   // set there too, once the objects it is applied to exist.
   const takeApplied: {
-    mode?: (mode: GitMode | null, version: number) => void;
+    mode?: (mode: GitMode | null) => void;
     branchModel?: (model: { defaultBranch: string; protectedBranches: string[] }) => void;
     layout?: (layout: Required<KbLayout>) => void;
   } = {};
-  const repositoryModeEverywhere = new AppliedEverywhere<GitMode | null>(state, 'repository-mode-in-effect', (mode, v) =>
-    takeApplied.mode?.(mode, v),
+  const repositoryModeEverywhere = new AppliedEverywhere<GitMode | null>(state, 'repository-mode-in-effect', (mode) =>
+    takeApplied.mode?.(mode),
   );
   const branchModelEverywhere = new AppliedEverywhere<{ defaultBranch: string; protectedBranches: string[] }>(
     state,
@@ -965,10 +965,6 @@ async function buildCoreServices(
     // them to "did the last run finish" (see `shared-startup-phase.ts`).
     state: { locks: state.locks, shared: state.shared, signal: state.signal },
     bootId: config.bootId,
-    // Every run is stamped with the putting-in-effect of the repository mode
-    // it was for, so a worker waiting for the run that follows a move of the
-    // repository can tell it from the run before.
-    modeVersion: () => repositoryModeEverywhere.version,
     // Getters, not values: the remote and the branch model can arrive from the
     // setup screen after this object exists, and the setup-completion run is
     // the first thing that needs them.
@@ -1018,17 +1014,12 @@ async function buildCoreServices(
     // returned every service.
     onCloneCreated: (workspaceId) => gitService.noteWorkspaceFetched(workspaceId),
   });
-  // A mode ANOTHER server-worker put in effect: shut in the same turn as it
-  // is switched. The save that did it runs the startup phase next, which is
-  // what makes this worker's working copies those of the repository the mode
-  // names; without the shutting, requests here would read the new repository
-  // through the old working copies in between. Followed from here, where the
-  // runner exists: what was put in effect while this graph was being built
-  // is taken now.
-  takeApplied.mode = (mode, version) => {
-    repositorySource.putInEffect(mode);
-    kbStartupRunner.expectRunFor(version);
-  };
+  // A mode ANOTHER server-worker put in effect is switched to here. The save
+  // that did it runs the startup phase next, and this worker is shut from
+  // when that run says it has started (a moment later; see
+  // `SharedStartupPhase.runningElsewhere`). Followed from here, where the
+  // graph is built: what was put in effect meanwhile is taken now.
+  takeApplied.mode = (mode) => repositorySource.putInEffect(mode);
   await repositoryModeEverywhere.follow();
   // Shared, workspace-independent store for oversized `call_tool_chain` results,
   // read back via `read_file`. Sibling of `workspacesRoot`, never committed.

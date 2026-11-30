@@ -45,19 +45,14 @@ export class AppliedEverywhere<T> {
 
   /**
    * @param name What is applied, as the name of its record and of its signal: lowercase words and dashes.
-   * @param take Apply a value another worker applied; `version` is its record's number. Must not throw for a value it will not apply: a throw is a read that failed, and is made again.
+   * @param take Apply a value another worker applied. Must not throw for a value it will not apply: a throw is a read that failed, and is made again.
    */
   constructor(
     private readonly state: { shared: ISharedState; signal: ISignal },
     private readonly name: string,
-    private readonly take: (value: T, version: number) => void,
+    private readonly take: (value: T) => void,
   ) {
     this.followed = state.signal.follow({ name }, () => this.catchUp());
-  }
-
-  /** The number of the record this worker's value is from. For whoever stamps work with what it was done under. */
-  get version(): number {
-    return this.known;
   }
 
   /**
@@ -81,7 +76,7 @@ export class AppliedEverywhere<T> {
 
   /**
    * This worker applied `value`: write it where the others read it, and tell
-   * them. Resolves once it is written, with {@link version} its number.
+   * them. Resolves once it is written.
    * Rejects when it could not be written; it then stays owed, and is written
    * with the next catch-up, without being asked again.
    */
@@ -113,7 +108,7 @@ export class AppliedEverywhere<T> {
     if (!latest || latest.v <= this.known) return;
     // Known only once it has been taken: a `take` that throws is a read that
     // failed, and the value must still be there to take when it is made again.
-    this.take(latest.value, latest.v);
+    this.take(latest.value);
     this.known = latest.v;
   }
 }
