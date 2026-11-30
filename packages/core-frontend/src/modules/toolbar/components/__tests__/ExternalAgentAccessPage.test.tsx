@@ -20,20 +20,36 @@ import * as keysApi from '../../services/external-api-keys.api';
  * the whole app is its own origin.
  */
 
-const { listMock, createMock, authFetchMock, registrationMock, adminState, agentChoicesMock, agentState, copyMock } = vi.hoisted(() => ({
-  // What `useAgentConnection` answers: nothing connected unless a case says so.
-  agentState: { value: { connected: false, settled: true } as { connected: boolean; settled: boolean; at?: string; client?: string } },
-  copyMock: vi.fn<(text: string) => Promise<boolean>>(async () => true),
-  agentChoicesMock: vi.fn(),
-  listMock: vi.fn(),
-  createMock: vi.fn(),
-  // Every request that reaches the network layer, recorded and answered 404.
-  authFetchMock: vi.fn(async () => new Response('{}', { status: 404 })),
-  registrationMock: vi.fn(),
-  // Mutable so one file can mount the page as both roles: the tutorial must
-  // be identical for both, and only the "not set up" notice may differ.
-  adminState: { isAdmin: false },
-}));
+const { listMock, createMock, authFetchMock, registrationMock, adminState, agentChoicesMock, agentState, copyMock } = vi.hoisted(() => {
+  // Whether the deployment is registered with Claude, as the server answers
+  // it: resolves to the answer, or rejects for a failed check.
+  const registrationMock = vi.fn<() => Promise<boolean>>();
+  /** The pathname of whatever `authFetch` was handed: a path, an absolute URL, a URL, a Request. */
+  const pathOf = (input: unknown) =>
+    new URL(input instanceof Request ? input.url : String(input), window.location.origin).pathname;
+  return {
+    // What `useAgentConnection` answers: nothing connected unless a case says so.
+    agentState: { value: { connected: false, settled: true } as { connected: boolean; settled: boolean; at?: string; client?: string } },
+    copyMock: vi.fn<(text: string) => Promise<boolean>>(async () => true),
+    agentChoicesMock: vi.fn(),
+    listMock: vi.fn(),
+    createMock: vi.fn(),
+    registrationMock,
+    // Every request that reaches the network layer, recorded. The registration
+    // is answered from `registrationMock`; everything else is answered 404.
+    authFetchMock: vi.fn(async (input: unknown) => {
+      if (pathOf(input) !== '/api/github-facade/registration') return new Response('{}', { status: 404 });
+      try {
+        return new Response(JSON.stringify({ registered: await registrationMock() }), { status: 200 });
+      } catch (err) {
+        return new Response(JSON.stringify({ error: (err as Error).message }), { status: 503 });
+      }
+    }),
+    // Mutable so one file can mount the page as both roles: the tutorial must
+    // be identical for both, and only the "not set up" notice may differ.
+    adminState: { isAdmin: false },
+  };
+});
 
 // The other modules this page reaches, replaced at their entries: that is
 // where the page imports them from, and the one surface a mock may stand in
@@ -43,13 +59,8 @@ vi.mock('../../../admin', async (importOriginal) => ({
   useAdmin: () => ({ isAdmin: adminState.isAdmin }),
 }));
 
-// The registration state the Cowork drawer reads.
-vi.mock('../../../settings', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../settings')>()),
-  fetchMarketplaceRegistration: registrationMock,
-}));
-
-// The network layer, observed rather than any module's files: the admin
+// The network layer, observed rather than any module's files: the
+// registration the settings module reads is answered here, and the admin
 // credentials endpoint is asserted below never to be asked, by whatever path.
 vi.mock('../../../../lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api')>()),
@@ -165,10 +176,12 @@ describe('the first screen: one open task, everything else a closed row', () => 
 
   /**
    * API keys and skills as plugins close each other the way every closed row
-   * here does: they are `<details>` of ONE `name` group, and the browser
-   * shuts the open one when another of the group opens (the HTML exclusive
-   * accordion). The test DOM does not implement that closing, so this pins
-   * what the page owns: both rows in the same group, and no other row in it.
+   * here does: they are `MoreRow`s of ONE group, `<details>` sharing a
+   * `name`, and the browser shuts the open one when another of the group
+   * opens (the HTML exclusive accordion). The test DOM does not implement
+   * that closing, so this pins what the page owns: both rows in the same
+   * group, and no other row in it. That the browser then closes one is
+   * asserted in Chromium (`browser/more-row-group.browser.ts`).
    */
   it('puts API keys and skills as plugins in one group, so opening one closes the other', async () => {
     mount(PUBLIC_URL);
@@ -187,6 +200,38 @@ describe('the first screen: one open task, everything else a closed row', () => 
     link.addEventListener('click', (e) => e.preventDefault());
     await user.click(link);
     expect(screen.getByText('Waiting for your agent…')).toBeInTheDocument();
+  });
+
+  /**
+   * A live region that appears together with its text is often not read, so
+   * the status is there, empty, before anything happens, nothing hides it,
+   * and the agent's arrival changes the text of that same region rather than
+   * mounting a new one that already holds "Connected".
+   */
+  it('keeps one live region from waiting to connected, so the change is announced', async () => {
+    const user = userEvent.setup();
+    const rendered = mount(PUBLIC_URL);
+    const card = screen.getByTestId('agent-connection-section');
+    const region = within(card).getByTestId('agent-connection-status');
+    expect(region).toHaveAttribute('role', 'status');
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    expect(region).toBeEmptyDOMElement();
+    expect(region.className).not.toMatch(/hidden/);
+
+    const link = screen.getByRole('link', { name: /Add to Claude/ });
+    link.addEventListener('click', (e) => e.preventDefault());
+    await user.click(link);
+    expect(region).toHaveTextContent('Waiting for your agent…');
+
+    agentState.value = { connected: true, settled: true, client: 'Claude', at: new Date().toISOString() };
+    rendered.rerender(
+      <MemoryRouter>
+        <ExternalAgentAccessPage />
+      </MemoryRouter>,
+    );
+    expect(region.isConnected).toBe(true);
+    expect(region).toHaveTextContent(/^Connected\. Claude reached this knowledge base/);
+    expect(within(card).getAllByTestId('agent-connection-status')).toEqual([region]);
   });
 
   it('shows the connection, and no button for a job that is done, once an agent has connected', async () => {
@@ -390,6 +435,61 @@ describe('API keys', () => {
     expect(within(row('plugins-row')).queryByRole('alert')).not.toBeInTheDocument();
     expect(field).toHaveValue('CI');
   });
+
+  it('says on the closed row that the keys could not be loaded, not that there are none', async () => {
+    listMock.mockRejectedValueOnce(new Error('boom'));
+    mount(PUBLIC_URL);
+    const summary = row('keys-section').querySelector('summary')!;
+    expect(await within(summary as HTMLElement).findByText('Could not load')).toBeInTheDocument();
+  });
+});
+
+/**
+ * A Claude account connected for Cowork and claude.ai holds a key of its own.
+ * Its owner can always see it and end it on this page: it is listed in the
+ * API keys row, which every reader can open, whatever the deployment's
+ * registration says and whether or not that could be checked.
+ */
+describe('Claude connections: always listed, always disconnectable', () => {
+  const CLAUDE_LINK = { ...KEY_ROW, id: 'c1', label: 'Claude: Ada', kind: GITHUB_LINK_KIND };
+
+  it('lists a live Claude connection on an unregistered deployment, and disconnects it only after asking', async () => {
+    registrationMock.mockResolvedValue(false);
+    listMock.mockResolvedValue([CLAUDE_LINK]);
+    const user = userEvent.setup();
+    mount(PUBLIC_URL);
+    await user.click(within(row('plugins-row')).getByText('Install skills as native plugins'));
+    await waitFor(() => expect(registrationMock).toHaveBeenCalled());
+
+    const list = await within(row('keys-section')).findByRole('list', { name: 'Your Claude connections' });
+    expect(list).toHaveTextContent('Claude: Ada');
+    // A Claude connection is not an API key: told apart by its stored kind, never its label.
+    expect(screen.queryByRole('list', { name: 'Your API keys' })).not.toBeInTheDocument();
+
+    await user.click(within(list).getByRole('button', { name: 'Disconnect' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Disconnect Claude account' });
+    expect(confirm).toHaveTextContent('Connect again from Claude to resume');
+    expect(keysApi.disconnectExternalApiKey).not.toHaveBeenCalled();
+    await user.click(within(confirm).getByRole('button', { name: 'Disconnect' }));
+    expect(keysApi.disconnectExternalApiKey).toHaveBeenCalledWith('c1');
+  });
+
+  it('still lists it when the registration could not be checked', async () => {
+    registrationMock.mockRejectedValue(new Error('down'));
+    listMock.mockResolvedValue([CLAUDE_LINK]);
+    const user = userEvent.setup();
+    mount(PUBLIC_URL);
+    await user.click(within(row('plugins-row')).getByText('Install skills as native plugins'));
+    expect(await within(row('plugins-row')).findByRole('alert')).toHaveTextContent('Could not check');
+    expect(within(row('keys-section')).getByRole('list', { name: 'Your Claude connections' })).toHaveTextContent('Claude: Ada');
+  });
+
+  it('says so when the list could not be loaded, rather than showing no connections', async () => {
+    listMock.mockRejectedValueOnce(new Error('boom'));
+    mount(PUBLIC_URL);
+    expect(await within(row('keys-section')).findByRole('alert')).toHaveTextContent('Could not load your keys. boom');
+    expect(screen.queryByRole('list', { name: 'Your Claude connections' })).not.toBeInTheDocument();
+  });
 });
 
 describe('minting a key as an agent ("Connect as")', () => {
@@ -408,7 +508,7 @@ describe('minting a key as an agent ("Connect as")', () => {
     const user = userEvent.setup();
     mount(PUBLIC_URL);
     await user.click(within(row('keys-section')).getByText('API keys'));
-    const choice = await screen.findByRole('group', { name: 'Connect as' });
+    const choice = await within(row('keys-section')).findByRole('group', { name: 'Connect as' });
     const create = within(row('keys-section')).getByRole('button', { name: 'Create key' });
     expect(choice.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
@@ -434,8 +534,9 @@ describe('skills as native plugins: optional, and never a command that cannot ru
     const user = userEvent.setup();
     mount(PUBLIC_URL);
     await user.click(within(row('plugins-row')).getByText('Install skills as native plugins'));
-    await waitFor(() => expect(agentChoicesMock).toHaveBeenCalled());
-    await user.click(within(row('plugins-row')).getByRole('button', { name: 'Create install command' }));
+    const create = within(row('plugins-row')).getByRole('button', { name: 'Create install command' });
+    await waitFor(() => expect(create).toBeEnabled());
+    await user.click(create);
 
     const dialog = await screen.findByRole('dialog', { name: 'Install your skills' });
     expect(createMock).toHaveBeenCalledWith(expect.stringMatching(/^Plugins, /), null);
@@ -452,17 +553,63 @@ describe('skills as native plugins: optional, and never a command that cannot ru
     expect(row('keys-section').open).toBe(false);
   });
 
-  it('makes the plugin key for everything, whatever the API keys row has picked, and even when agents failed to load', async () => {
+  /**
+   * The plugin key is made the way every key here is: through the "Connect
+   * as" gate. It waits for the agents to answer, and when they could not be
+   * loaded, for Everything to be confirmed.
+   */
+  it('makes no plugin key before the agents answer', async () => {
+    agentChoicesMock.mockReturnValue(new Promise(() => {}));
+    const user = userEvent.setup();
+    mount(PUBLIC_URL);
+    await user.click(within(row('plugins-row')).getByText('Install skills as native plugins'));
+    const create = within(row('plugins-row')).getByRole('button', { name: 'Create install command' });
+    expect(create).toBeDisabled();
+    await user.click(create);
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('asks for Everything to be confirmed when the agents could not be loaded, then makes the key for it', async () => {
     agentChoicesMock.mockRejectedValue(new Error('agents down'));
     const user = userEvent.setup();
     mount(PUBLIC_URL);
     await user.click(within(row('plugins-row')).getByText('Install skills as native plugins'));
-    await waitFor(() => expect(agentChoicesMock).toHaveBeenCalled());
+    const confirm = await within(row('plugins-row')).findByRole('checkbox', { name: 'Connect as Everything anyway' });
     const create = within(row('plugins-row')).getByRole('button', { name: 'Create install command' });
+    expect(create).toBeDisabled();
+
+    await user.click(confirm);
     expect(create).toBeEnabled();
     await user.click(create);
     await screen.findByRole('dialog', { name: 'Install your skills' });
     expect(createMock).toHaveBeenCalledWith(expect.stringMatching(/^Plugins, /), null);
+  });
+
+  it('makes the plugin key as the agent picked before its button', async () => {
+    agentChoicesMock.mockResolvedValue([{ path: 'Agents/Support.agent', name: 'Support', description: 'Answers customers.' }]);
+    const user = userEvent.setup();
+    mount(PUBLIC_URL);
+    await user.click(within(row('plugins-row')).getByText('Install skills as native plugins'));
+    const choice = await within(row('plugins-row')).findByRole('group', { name: 'Connect as' });
+    const create = within(row('plugins-row')).getByRole('button', { name: 'Create install command' });
+    expect(choice.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.click(within(choice).getByRole('radio', { name: /Support/ }));
+    await user.click(create);
+    await screen.findByRole('dialog', { name: 'Install your skills' });
+    expect(createMock).toHaveBeenCalledWith(expect.stringMatching(/^Plugins, /), 'Agents/Support.agent');
+  });
+
+  it('keeps a failed install command beside its own button', async () => {
+    createMock.mockRejectedValueOnce(new Error('nope'));
+    const user = userEvent.setup();
+    mount(PUBLIC_URL);
+    await user.click(within(row('plugins-row')).getByText('Install skills as native plugins'));
+    const create = within(row('plugins-row')).getByRole('button', { name: 'Create install command' });
+    await waitFor(() => expect(create).toBeEnabled());
+    await user.click(create);
+    expect(await within(row('plugins-row')).findByRole('alert')).toHaveTextContent('nope');
+    expect(within(row('keys-section')).queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('says when the Cowork check failed, and asks again on request', async () => {
@@ -495,12 +642,17 @@ describe('skills as native plugins: optional, and never a command that cannot ru
     expect(asked.filter((path) => path.startsWith('/api/admin/github-facade'))).toEqual([]);
   });
 
-  it('shows a member nothing about Cowork until the deployment is registered', async () => {
+  it('says it is checking, then shows a member nothing about Cowork until the deployment is registered', async () => {
+    let answer!: (registered: boolean) => void;
+    registrationMock.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
     const user = userEvent.setup();
     mount(PUBLIC_URL);
     await user.click(within(row('plugins-row')).getByText('Install skills as native plugins'));
     await waitFor(() => expect(registrationMock).toHaveBeenCalled());
-    expect(within(row('plugins-row')).queryByText(/Cowork/)).not.toBeInTheDocument();
+    // Unknown is not "not registered": an admin is not sent to set up what may be set up.
+    expect(within(row('plugins-row')).getByText('Checking whether Cowork and claude.ai are set up…')).toBeInTheDocument();
+    answer(false);
+    await waitFor(() => expect(within(row('plugins-row')).queryByText(/Cowork/)).not.toBeInTheDocument());
   });
 
   it('sends an admin to Deployment while the deployment is not registered', async () => {
@@ -514,18 +666,17 @@ describe('skills as native plugins: optional, and never a command that cannot ru
     );
   });
 
-  it('opens the Cowork steps, with the Claude connections, once registered', async () => {
+  it('opens the Cowork steps once registered, on the one registration read', async () => {
     registrationMock.mockResolvedValue(true);
-    listMock.mockResolvedValue([{ ...KEY_ROW, id: 'c1', label: 'Claude: Ada', kind: GITHUB_LINK_KIND }]);
     const user = userEvent.setup();
     mount(PUBLIC_URL);
     await user.click(within(row('plugins-row')).getByText('Install skills as native plugins'));
     await user.click(await within(row('plugins-row')).findByRole('button', { name: 'show the steps' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Skills in Cowork and claude.ai' });
-    expect(within(dialog).getByText('Your Claude connections')).toBeInTheDocument();
-    expect(within(dialog).getByText('Claude: Ada')).toBeInTheDocument();
-    // A Claude connection is not an API key: it is told apart by its stored kind, never its label.
-    expect(screen.queryByRole('list', { name: 'Your API keys' })).not.toBeInTheDocument();
+    expect(within(dialog).getByText('Marketplace URL')).toBeInTheDocument();
+    expect(within(dialog).getByText(/listed under API keys on this page/)).toBeInTheDocument();
+    // Opening the steps asks nothing more: the row's answer is the one answer.
+    expect(registrationMock).toHaveBeenCalledTimes(1);
   });
 });
