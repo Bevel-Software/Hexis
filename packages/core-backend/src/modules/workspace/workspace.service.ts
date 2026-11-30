@@ -710,6 +710,10 @@ export class WorkspaceService implements IWorkspaceService {
       throw new Error(`git fetch origin failed: ${this.repository.lastFetchFailure() ?? 'unknown failure'}`);
     }
     const tip = `refs/remotes/origin/${branch}`;
+    // Read with no lock, on purpose: these git calls only read the
+    // repository's refs and objects, and an object never changes. A tip that
+    // moves while it is read is the staleness every read of a draft
+    // tolerates: the next read is of the new tip.
     try {
       await this.gitRunner.run(this.repository.dir, ['show-ref', '--verify', '--quiet', tip]);
     } catch (err) {

@@ -92,10 +92,25 @@ export class GitGuardedFilesystem extends LocalFilesystem {
    * Same order and naming as the base (each directory followed by its
    * `dir/child` entries), with the git folder and links into it filtered first.
    */
+  /**
+   * The entries of ONE folder, as they are, not filtered and not gone down
+   * into: the disk's. A filesystem that lists from somewhere else (a branch
+   * read from the repository) answers here, and gets from {@link readdir}
+   * the one filtering of the git folder and the one way of going down.
+   */
+  protected listFlat(inputPath: string, options?: ListOptions): Promise<FileEntry[]> {
+    return super.readdir(inputPath, options);
+  }
+
+  /** Whether a recursive listing goes down into `entry`. A folder, here; a filesystem that never follows links says so. */
+  protected goesInto(entry: FileEntry): boolean {
+    return entry.type === 'directory';
+  }
+
   override async readdir(inputPath: string, options?: ListOptions): Promise<FileEntry[]> {
     await this.assertNotGitInternals(inputPath);
     const { recursive, maxDepth, ...flat } = options ?? {};
-    const entries = await super.readdir(inputPath, flat);
+    const entries = await this.listFlat(inputPath, flat);
     const dir = inputPath.replace(/\\/g, '/');
     const visible: FileEntry[] = [];
     for (const entry of entries) {
@@ -111,7 +126,7 @@ export class GitGuardedFilesystem extends LocalFilesystem {
       }
       visible.push(entry);
       const depth = maxDepth ?? 100;
-      if (recursive && entry.type === 'directory' && depth > 0) {
+      if (recursive && this.goesInto(entry) && depth > 0) {
         const children = await this.readdir(childPath, { ...options, maxDepth: depth - 1 });
         visible.push(...children.map((child) => ({ ...child, name: `${entry.name}/${child.name}` })));
       }

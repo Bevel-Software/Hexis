@@ -174,6 +174,42 @@ describe('the access check reads a draft with no checkout at its commit', () => 
     expect(fromStore).toEqual(fromCheckout);
   }, 180_000);
 
+  /**
+   * `Open/Doc.md` denies everyone but the admins in its own frontmatter, in a
+   * folder everyone may read. When git cannot be asked for the file, "it has
+   * no rules of its own" would open it: the check fails instead.
+   */
+  it('does not drop a file\'s own deny when git cannot be asked for the file: the check fails', async () => {
+    const repository = path.join(root, 'workspaces.repository', 'knowledge-base.git');
+    const objects = new GitStoreObjects(new NodeGitRunner(), repository);
+    // Every read of this one file's bytes fails once `down`, whichever way it is read; everything else reads.
+    const down = { file: '' };
+    const refuse = () => Promise.reject(new Error('the object store is unavailable'));
+    const failing = new Proxy(objects, {
+      get(target, property, receiver) {
+        const value = Reflect.get(target, property, receiver) as unknown;
+        if (typeof value !== 'function') return value;
+        const real = (value as (...args: unknown[]) => unknown).bind(target);
+        if (property === 'head' || property === 'blob') return (id: string, ...rest: unknown[]) => (id === down.file ? refuse() : real(id, ...rest));
+        if (property === 'blobsMany') return (ids: readonly string[]) => (ids.includes(down.file) ? refuse() : real(ids));
+        return real;
+      },
+    });
+    const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
+    ws.readCheckoutlessFromStore(realDisk(), failing);
+    await ws.getOrCreateForBranch('main');
+    const svc = accessOf(ws, NO_MAPS);
+    // Readable git: the file's own deny holds.
+    expect(await svc.canRead(WS, 'out@x.io', 'Open/Doc.md')).toBe(false);
+    down.file = (await git(root, ['-C', repository, 'rev-parse', `refs/remotes/origin/${DRAFT}:Open/Doc.md`])).trim();
+    const answer = await accessOf(ws, NO_MAPS).canRead(WS, 'out@x.io', 'Open/Doc.md').then(
+      (allowed) => allowed,
+      () => 'failed' as const,
+    );
+    expect(answer).not.toBe(true);
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 180_000);
+
   it('takes HEAD for the draft commit, and refuses what only a checkout has', () => {
     const c = 'a'.repeat(40);
     expect(refAtCommit('HEAD', c)).toBe(c);

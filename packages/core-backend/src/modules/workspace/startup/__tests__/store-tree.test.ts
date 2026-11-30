@@ -269,8 +269,8 @@ describe('StoreTree and links', () => {
     const toLoopA = await run(['hash-object', '-w', '--stdin'], 'loop-a');
     await run(['update-index', '--add', '--cacheinfo', `120000,${toLoopB},loop-a`]);
     await run(['update-index', '--add', '--cacheinfo', `120000,${toLoopA},loop-b`]);
-    // Chains with no loop: 30 links (Linux follows them) and 41 (one past its limit).
-    for (const [name, length] of [['short', 30], ['long', 41]] as const) {
+    // Chains with no loop: 30 links, 40 (the most Linux follows) and 41 (one past its limit).
+    for (const [name, length] of [['short', 30], ['most', 40], ['long', 41]] as const) {
       for (let i = 1; i <= length; i++) {
         const target = i === length ? 'README.md' : `${name}-${i + 1}`;
         const id = await run(['hash-object', '-w', '--stdin'], target);
@@ -299,6 +299,8 @@ describe('StoreTree and links', () => {
     await expect(linked.readJsonObject(at('loop-a'))).rejects.toMatchObject({ code: 'ELOOP' });
     // A long chain with no loop reads as the disk reads it; one past the disk's limit is ELOOP there too.
     expect(await linked.readTextFile(at('short-1'))).toBe('# Readme\n');
+    // Exactly at the limit: 40 links are followed, and the file they lead to is read.
+    expect(await linked.readTextFile(at('most-1'))).toBe('# Readme\n');
     await expect(linked.readTextFile(at('long-1'))).rejects.toMatchObject({ code: 'ELOOP' });
     // The head of a file is read through a link as the file is; a folder has none.
     expect((await linked.readHead(at('readme-link'), 3)).toString()).toBe('# R');

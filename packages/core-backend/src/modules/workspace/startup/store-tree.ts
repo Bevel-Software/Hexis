@@ -733,15 +733,17 @@ export class StoreTree implements IFsProbe, ITreeWalker {
    */
   private async followLinks(rel: string): Promise<string | null> {
     let at = rel;
-    for (let hop = 0; hop < MAX_LINK_HOPS; hop++) {
+    // `MAX_LINK_HOPS` links are followed, as the disk follows them, and what
+    // the last one leads to is looked at: one link more is too many.
+    for (let followed = 0; ; followed++) {
       if ((await this.kind(at)) !== 'link') return at;
+      if (followed === MAX_LINK_HOPS) throw failure('ELOOP', `too many levels of symbolic links: ${rel}`);
       const target = (await this.bytes(at)).toString('utf-8');
       if (path.posix.isAbsolute(target)) return null;
       const next = path.posix.normalize(path.posix.join(path.posix.dirname(at), target));
       if (next === '..' || next.startsWith('../')) return null;
       at = next === '.' ? '' : next;
     }
-    throw failure('ELOOP', `too many levels of symbolic links: ${rel}`);
   }
 
   // ── Changing the tree ─────────────────────────────────────────────────────

@@ -81,7 +81,7 @@ import {
 import { OwnEntriesMemo, type IOwnEntriesMemo, type WorkspaceOwnEntries } from './own-entries-memo.js';
 import { TreeIndexer, type CommitPaths, type ITreeIndexer } from './tree-index.js';
 import { visitTreeListing, type ListedFile } from './commit-listing.js';
-import { frontmatterHead, frontmatterHeadOfBytes } from './frontmatter-head.js';
+import { frontmatterHead, frontmatterHeadByStarts } from './frontmatter-head.js';
 import { DISK_READS_AT_ONCE, HEAD_MAP_LIMITS, HeadMaps, type HeadMap, type HeadModelSource, type IHeadMaps } from './head-access-map.js';
 import { mapPooled } from '../../shared/map-pooled.js';
 
@@ -392,7 +392,10 @@ export { refAtCommit } from '../../shared/ref-at-commit.js';
 function storeFiles(files: StoreReadFiles): PlaceFiles {
   return {
     readText: (file) => files.readTextFile(file),
-    frontmatterHead: async (file) => frontmatterHeadOfBytes(await files.readBytes(file)),
+    // By its start, never the whole file: a transcript beside the pages may be
+    // larger than git hands over in one read, and a read that failed must not
+    // be what decides a file has no rules of its own (`readOwnEntries`).
+    frontmatterHead: (file) => frontmatterHeadByStarts((n) => files.readHead(file, n)),
     lstatOrNull: (file) => files.lstatOrNull(file),
     statOrNull: (file) => files.statOrNull(file),
     walkKb: (root, listeners) => files.walkKb(root, listeners),
@@ -3082,7 +3085,7 @@ export class AccessControlService implements IAccessControl {
    * over a tree of megabyte transcripts reads a line of each, not the tree.
    */
   private async readOwnEntries(
-    { repoDir, files }: AccessPlace,
+    { repoDir, files, commit }: AccessPlace,
     relativePath: string,
   ): Promise<OwnEntries | null> {
     if (relativePath === 'roles.yaml') return null;
@@ -3090,7 +3093,14 @@ export class AccessControlService implements IAccessControl {
     let text: string;
     try {
       text = isAccessMdPath(relativePath) ? await files.readText(file) : await files.frontmatterHead(file);
-    } catch {
+    } catch (err) {
+      // A branch read from the repository: only "there is no such file to
+      // read" (nothing there, a folder, a link that leads nowhere or round)
+      // says the path has no rules of its own. Any other failure is git's,
+      // and a deny must not be dropped because git could not be asked: it is
+      // said, and the check fails.
+      const code = (err as { code?: unknown } | null)?.code;
+      if (commit !== null && !isAbsence(err) && code !== 'EISDIR' && code !== 'ELOOP') throw err;
       return null;
     }
     return ownEntriesFromText(text, relativePath);
