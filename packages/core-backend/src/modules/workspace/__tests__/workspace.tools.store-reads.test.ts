@@ -168,7 +168,15 @@ async function call(base: string, tool: string, body: Record<string, unknown>): 
 
 /** The dates aside, which are the disk's in a checkout: what every read tool answers about the draft. */
 function withoutDates(v: unknown): unknown {
-  return JSON.parse(JSON.stringify(v, (k, x) => (k === 'createdAt' || k === 'modifiedAt' ? undefined : x)));
+  // A listing's order is the filesystem's own on a checkout (alphabetical on
+  // Windows, hash order on Linux), never a promise, so entries compare as a set.
+  return JSON.parse(
+    JSON.stringify(v, (k, x) => {
+      if (k === 'createdAt' || k === 'modifiedAt') return undefined;
+      if (k === 'entries' && Array.isArray(x)) return [...x].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      return x;
+    }),
+  );
 }
 
 const READS: Array<[string, Record<string, unknown>]> = [
