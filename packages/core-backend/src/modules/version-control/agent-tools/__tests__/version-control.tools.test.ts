@@ -108,6 +108,7 @@ const workspaceService = {
   getOrCreateForUser: async () => ({ id: WS }),
   getWorkspacePath: async () => '/tmp/ws',
   getOrCreateForBranch: async (b: string) => ({ id: b }),
+  openForReading: async (b: string) => ({ id: b }),
   // Repo-global tools resolve any existing clone instead of cloning a named branch.
   findAnyWorkspaceId: async () => 'existing-ws',
 } as never;
