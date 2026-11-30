@@ -264,12 +264,45 @@ export function createEventsRoutes(
     }
   });
 
-  router.get('/events', authMiddleware, async (req, res) => {
+  /**
+   * Openings of ONE session on THIS worker, one at a time. Which stream stays
+   * is what the record says, and the record says the opening written last.
+   * Two openings whose writes were out at once could be answered in the
+   * other order than they were written: the one written last would register
+   * first and be ended by the other as "the older one here", and the other
+   * would then be ended by the record. In turn, an opening is written and
+   * registered before the next one of its session is written, so the order
+   * streams are registered in here is the order the record was written in.
+   * (Openings on different workers need no turn: each worker holds one of
+   * the streams, and reads the record to learn whether it stays.)
+   */
+  const openingTurns = new Map<string, Promise<void>>();
+  const inTurn = (key: string, opening: () => Promise<void>): Promise<void> => {
+    const before = openingTurns.get(key) ?? Promise.resolve();
+    const turn = before.then(opening);
+    const settled = turn.catch(() => undefined);
+    openingTurns.set(key, settled);
+    void settled.then(() => {
+      if (openingTurns.get(key) === settled) openingTurns.delete(key);
+    });
+    return turn;
+  };
+
+  router.get('/events', authMiddleware, (req, res) => {
     const sessionId = typeof req.query.session === 'string' ? req.query.session : '';
     if (!sessionId) {
       res.status(400).json({ error: 'session query parameter is required' });
       return;
     }
+    void inTurn(sessionKey(req.userId!, sessionId), () => open(req, res, sessionId)).catch((err: unknown) => {
+      log.error(`opening session=${sessionId} failed:`, { err });
+      if (!res.headersSent) res.status(500).json({ error: 'The event stream could not be opened.' });
+      else res.destroy();
+    });
+  });
+
+  /** Open one stream: write the opening, then register the stream. Run in the session's turn (see {@link inTurn}). */
+  const open = async (req: express.Request, res: Response, sessionId: string): Promise<void> => {
     const userId = req.userId!;
     const viewer = { userId, email: req.userEmail };
     const key = sessionKey(userId, sessionId);
@@ -430,7 +463,7 @@ export function createEventsRoutes(
     res.on('error', cleanup);
 
     log.info(`open session=${sessionId} user=${userId} subscribers=${bus.size()}`);
-  });
+  };
 
   router.post('/events/:sessionId/focus', authMiddleware, express.json(), async (req, res) => {
     const sessionId = String(req.params.sessionId ?? '');

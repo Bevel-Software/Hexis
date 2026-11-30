@@ -1,10 +1,11 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEventsRoutes, VersionControlEventBus, type IEventDelivery } from '../index.js';
 import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
 import { MemorySharedState } from '../../../state-memory/index.js';
+import type { ISharedState } from '../../../contracts/state/index.js';
 
 /**
  * THE BROWSER'S EVENT STREAM, WITH SEVERAL SERVER-WORKERS.
@@ -43,9 +44,34 @@ afterEach(async () => {
   );
 });
 
-function deployment() {
+/**
+ * The store the workers share, with what a test needs to place a failure or a
+ * delay inside one call of it: `before` runs as each call of a store method is
+ * made, and may wait or throw.
+ */
+function deployment(before: (method: string, n: number) => void | Promise<void> = () => undefined) {
   const hub = new MemorySignalHub();
-  const shared = new MemorySharedState();
+  const real = new MemorySharedState();
+  const calls = new Map<string, number>();
+  const shared: ISharedState = {
+    counter: (declaration) => real.counter(declaration),
+    sweepExpired: () => real.sweepExpired(),
+    store: (declaration) => {
+      const store = real.store(declaration);
+      return new Proxy(store, {
+        get: (target, property) => {
+          const value = target[property as keyof typeof target] as unknown;
+          if (typeof value !== 'function') return value;
+          return async (...args: unknown[]) => {
+            const n = (calls.get(String(property)) ?? 0) + 1;
+            calls.set(String(property), n);
+            await before(String(property), n);
+            return (value as (...a: unknown[]) => unknown).apply(target, args);
+          };
+        },
+      });
+    },
+  };
   /** `cutOff`: this worker hears nothing of the others, on a hub of its own, until that hub says it may have missed something. */
   const worker = (name: string, cutOff?: MemorySignalHub) => {
     const signal = (cutOff ?? hub).join(name);
@@ -237,6 +263,104 @@ describe('the event stream, with several server-workers', () => {
       expect([onA.ended(), onB.ended()].filter(Boolean)).toHaveLength(1);
       expect(a.bus.size() + b.bus.size()).toBe(1);
     }
+  });
+
+  /**
+   * Two openings of one session on the SAME worker. Which stays is what the
+   * record says: the one written last. Their writes could be answered in the
+   * other order than they were written, and registered in that order the
+   * stream the record names would be ended as "the older one here", and the
+   * other then ended by the record: both gone. So one session's openings on
+   * a worker take turns, and the worker registers them in the order they
+   * were written.
+   */
+  it('two streams opened at once for one session on one worker leave exactly one, though the first write is answered last', async () => {
+    let releaseFirst: (() => void) | undefined;
+    // The first opening's write is held; nothing else is.
+    const { a, hub } = deployment(async (method, n) => {
+      if (method === 'set' && n === 1) await new Promise<void>((resolve) => (releaseFirst = resolve));
+    });
+    const first = openStream(a.base, 's1', 'alice');
+    await until(() => releaseFirst !== undefined, 'the first opening never reached its write');
+    const second = openStream(a.base, 's1', 'alice');
+    // Long enough for the second to have been written and registered first, were openings not taken in turn.
+    await aMoment();
+    releaseFirst!();
+    await Promise.all([first.opened, second.opened]);
+    await until(() => first.ended() || second.ended(), 'both streams were left open for one session');
+    await hub.settled();
+    await aMoment();
+    expect([first.ended(), second.ended()]).toEqual([true, false]);
+    expect(a.bus.size()).toBe(1);
+  });
+
+  /**
+   * The session's record is written when a stream is opened and when a focus
+   * is set, and read to learn whether a session is the caller's. Each of
+   * those can fail (the database is away): the caller is told to try again,
+   * and nothing is left half done.
+   */
+  describe('when the session record cannot be read or written', () => {
+    it('an opening that cannot be written is answered 503, and no stream is held', async () => {
+      const { a } = deployment((method) => {
+        if (method === 'set') throw new Error('connection refused');
+      });
+      const answered = await fetch(`${a.base}/api/events?session=s1`, { headers: { 'x-user': 'alice' } });
+      expect(answered.status).toBe(503);
+      expect(a.bus.size()).toBe(0);
+    });
+
+    it('a focus whose session cannot be read is answered 503, and one that cannot be written is answered 503 and not set', async () => {
+      let fail: string | null = null;
+      const { a } = deployment((method) => {
+        if (method === fail) throw new Error('connection refused');
+      });
+      const stream = openStream(a.base, 's1', 'alice');
+      await stream.opened;
+      await until(() => a.bus.size() === 1, 'the stream was never registered');
+      fail = 'get';
+      expect((await focus(a.base, 's1', 'alice', 'w1')).status).toBe(503);
+      fail = 'update';
+      expect((await focus(a.base, 's1', 'alice', 'w1')).status).toBe(503);
+      fail = null;
+      a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
+      await aMoment();
+      expect(stream.kinds()).toEqual([]);
+      // And once the database is back the same request sets it.
+      expect((await focus(a.base, 's1', 'alice', 'w1')).status).toBe(200);
+      a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
+      await until(() => stream.frames.length === 1, 'the focus was not set after the database came back');
+    });
+
+    it('a focus that was written is answered 200 though this worker\'s own read of it failed, and is in effect after the catch-up', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      // Which read of the record fails: counted from when the test says so.
+      let readsLeftBeforeFailing = Infinity;
+      let failing = false;
+      const { a, hub } = deployment((method) => {
+        if (method !== 'get') return;
+        if (failing) throw new Error('connection refused');
+        if (--readsLeftBeforeFailing === 0) failing = true;
+      });
+      const stream = openStream(a.base, 's1', 'alice');
+      await stream.opened;
+      await until(() => a.bus.size() === 1, 'the stream was never registered');
+      await hub.settled();
+      // The read that asks whether the session is the caller's succeeds; every read after it fails.
+      readsLeftBeforeFailing = 1;
+      expect((await focus(a.base, 's1', 'alice', 'w1')).status).toBe(200);
+      // Written, and not in effect on this worker yet: its read of the record failed.
+      a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
+      await aMoment();
+      expect(stream.kinds()).toEqual([]);
+      // The database is back, and the catch-up comes round.
+      failing = false;
+      readsLeftBeforeFailing = Infinity;
+      hub.retryFollowed();
+      await hub.settled();
+      a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
+      await until(() => stream.frames.length === 1, 'the focus that was written is not in effect after the catch-up');
+    });
   });
 
   /**
