@@ -25,7 +25,8 @@ import type { WorkspaceService } from '../workspace.service.js';
  * draft with no checkout: through the real context resolver, the real
  * workspace service on real git and the real access check, every answer is
  * the one the same tool gives once the draft is checked out, but the dates a
- * stat reports (the commit's, where a checkout's are the disk's), and no
+ * stat reports (the commit's, where a checkout's are the disk's) and a folder's
+ * size (the disk's own, on a checkout), and no
  * answer makes the checkout.
  */
 
@@ -173,6 +174,10 @@ function withoutDates(v: unknown): unknown {
   return JSON.parse(
     JSON.stringify(v, (k, x) => {
       if (k === 'createdAt' || k === 'modifiedAt') return undefined;
+      // A folder's size is the disk's (4096 on Linux, 0 on Windows), never the folder's content.
+      if (x && typeof x === 'object' && (x as { type?: unknown }).type === 'directory' && 'size' in x) {
+        return Object.fromEntries(Object.entries(x as Record<string, unknown>).filter(([key]) => key !== 'size'));
+      }
       if (k === 'entries' && Array.isArray(x)) return [...x].sort((a, b) => String(a.name).localeCompare(String(b.name)));
       return x;
     }),
