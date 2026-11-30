@@ -236,6 +236,10 @@ describe('the workspace service reads a draft with no checkout from the reposito
     await link('loop-a', 'loop-b');
     await link('loop-b', 'loop-a');
     await link('out', '../../elsewhere/.gitkeep');
+    // A link that climbs out of the repository folder and back into its git folder, and one into another git folder outside it.
+    await link('alias', '../knowledge-base/.git');
+    await link('KnowledgeBase/deep-alias', '../../knowledge-base/.git/config');
+    await link('next-door', '../../other/knowledge-base/.git');
     await git(seed, ['commit', '-qm', 'links']);
     await git(seed, ['push', '-q', 'origin', DRAFT]);
     const svc = service();
@@ -252,6 +256,10 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(await verdict(['docs/../to-git/config'])).toBe('GitInternalsError');
     expect(await verdict(['to-git/../KnowledgeBase/Guide.md'])).toBe('allowed');
     expect(await verdict(['loop-a', 'loop-b/x', 'out'])).toBe('allowed');
+    expect(await verdict(['alias/config'])).toBe('GitInternalsError');
+    expect(await verdict(['knowledge-base/alias/config'])).toBe('GitInternalsError');
+    expect(await verdict(['KnowledgeBase/deep-alias'])).toBe('GitInternalsError');
+    expect(await verdict(['next-door/config'])).toBe('GitInternalsError');
 
     // Through the guard, as every `/workspace/:id` route sits behind it.
     const app = express();

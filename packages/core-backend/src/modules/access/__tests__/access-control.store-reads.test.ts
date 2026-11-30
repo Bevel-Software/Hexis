@@ -214,6 +214,38 @@ describe('the access check reads a draft with no checkout at its commit', () => 
     // A branch that only begins with the letters is a name like any other.
     expect(refAtCommit('HEADquarters', c)).toBe('HEADquarters');
     expect(refAtCommit('HEAD-notes', c)).toBe('HEAD-notes');
+    expect(refAtCommit('HEAD.notes', c)).toBe('HEAD.notes');
+    expect(refAtCommit('HEAD@x', c)).toBe('HEAD@x');
+    expect(refAtCommit('MYHEAD', c)).toBe('MYHEAD');
+    expect(refAtCommit('MYHEAD~1', c)).toBe('MYHEAD~1');
+    expect(refAtCommit('@x', c)).toBe('@x');
+  });
+
+  it('refuses every name only a checkout has, and every range, path and reflog', () => {
+    const c = 'a'.repeat(40);
+    for (const ref of [
+      'AUTO_MERGE',
+      'AUTO_MERGE^{tree}',
+      'CHERRY_PICK_HEAD',
+      'REBASE_HEAD~1',
+      'BISECT_EXPECTED_REV',
+      'worktrees/other/HEAD',
+      'worktrees/other/refs/bisect/bad',
+      'main-worktree/HEAD',
+      'main-worktree/HEAD~1',
+      'refs/rewritten/onto',
+      'refs/bisect/bad',
+      'main..HEAD',
+      'main...feature',
+      'main:Open/Doc.md',
+      'main@{1}',
+      'feature@{u}',
+    ]) {
+      expect(refAtCommit(ref, c), ref).toBeNull();
+    }
+    // Shared names, with steps, are asked as they are.
+    expect(refAtCommit('main^{commit}', c)).toBe('main^{commit}');
+    expect(refAtCommit('origin/ann/draft~2', c)).toBe('origin/ann/draft~2');
   });
 
   it('answers HEAD with a peel at the draft commit, not the default branch', async () => {

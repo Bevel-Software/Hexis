@@ -236,10 +236,14 @@ export class StoreTree implements IFsProbe, ITreeWalker {
   }
 
   /**
-   * `p` as a path relative to the root with every link along it followed, as
-   * the disk resolves a path through a checkout of the same commit (what is
-   * past the last existing component is kept as written). Null when a link
-   * leads outside the tree or round in a loop.
+   * Where `p` lands, as an absolute path, with every link along it followed
+   * as the disk resolves a path through a checkout of the same commit (what
+   * is past the last existing component is kept as written). A link may lead
+   * out of the tree: it is followed to where it points, and on inside again
+   * when it climbs back in (`alias -> ../<root>/.git` lands in the root's
+   * `.git`, as on disk). Outside the tree nothing is read, so the rest of the
+   * path is joined on as written. Null when the links go round in a loop, or
+   * past the disk's own limit (`MAX_LINK_HOPS`).
    *
    * `p` itself is read LEXICALLY first: a `..` in it drops the component
    * before it, link or not (`link/../x` is `x`), where the disk would climb
@@ -248,9 +252,10 @@ export class StoreTree implements IFsProbe, ITreeWalker {
    * `candidateTargets`), so the two agree on the paths they are given. A
    * `..` inside a link's TARGET is taken where the link stands, as on disk.
    */
-  async resolvedPath(p: string): Promise<string | null> {
+  async landing(p: string): Promise<string | null> {
     const rel = this.rel(p);
-    if (rel === null) return null;
+    if (rel === null) return path.resolve(p);
+    const inTree = (r: string) => path.join(this.root, ...(r === '' ? [] : r.split('/')));
     const queue = rel === '' ? [] : rel.split('/');
     let at = '';
     let hops = 0;
@@ -262,14 +267,15 @@ export class StoreTree implements IFsProbe, ITreeWalker {
       }
       if (++hops > MAX_LINK_HOPS) return null;
       const target = (await this.bytes(next)).toString('utf-8');
-      if (path.posix.isAbsolute(target)) return null;
-      const joined = path.posix.normalize(path.posix.join(at, target));
-      if (joined === '..' || joined.startsWith('../')) return null;
-      // The target's own components are resolved in turn, then what followed the link.
-      queue.unshift(...(joined === '.' ? [] : joined.split('/')));
+      // Taken where the link stands, as the disk takes it: an absolute target as it is.
+      const lands = path.resolve(inTree(at), target);
+      const back = this.rel(lands);
+      if (back === null) return path.join(lands, ...queue);
+      // Inside the tree (again): the target's own components are resolved in turn, then what followed the link.
+      queue.unshift(...(back === '' ? [] : back.split('/')));
       at = '';
     }
-    return at;
+    return inTree(at);
   }
 
   /** Whether any component of `p` below the root, `p` itself included, is a link. */

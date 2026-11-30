@@ -56,9 +56,9 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker {
     return this.tree.holds(p);
   }
 
-  /** `p` relative to the repository folder with every link along it followed; null when one leads out or round (`StoreTree.resolvedPath`). */
-  resolvedPath(p: string): Promise<string | null> {
-    return this.tree.resolvedPath(p);
+  /** Where `p` lands with every link the repository holds followed, inside the repository folder or not; null for a loop (`StoreTree.landing`). */
+  landing(p: string): Promise<string | null> {
+    return this.tree.landing(p);
   }
 
   /** Whether a link the repository holds lies along `p` (the path itself included). */

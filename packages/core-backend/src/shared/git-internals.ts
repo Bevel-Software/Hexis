@@ -107,9 +107,9 @@ async function resolvedRealPath(absolutePath: string): Promise<string | null> {
  * Where the links of a place NOT on disk lead: a branch read from the
  * repository with no checkout holds its links in its commit, not in a folder.
  * `realPath` answers the place a path lands with every link along it
- * followed, under the same root (which has no links of its own above it);
- * null when nothing resolvable is there (a link that leads out of what it
- * holds, or round in a loop, as `realpath` answers a loop on disk); and
+ * followed, as an absolute path under the same root (which has no links of
+ * its own above it), or wherever a link leading out of it points; null when
+ * the links go round in a loop, as `realpath` answers a loop on disk; and
  * undefined for a path it does not hold, which is then resolved on disk.
  */
 export interface GitInternalsLinks {
