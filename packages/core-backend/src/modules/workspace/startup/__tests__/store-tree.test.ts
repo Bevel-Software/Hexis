@@ -300,6 +300,12 @@ describe('StoreTree and links', () => {
     // A long chain with no loop reads as the disk reads it; one past the disk's limit is ELOOP there too.
     expect(await linked.readTextFile(at('short-1'))).toBe('# Readme\n');
     await expect(linked.readTextFile(at('long-1'))).rejects.toMatchObject({ code: 'ELOOP' });
+    // The head of a file is read through a link as the file is; a folder has none.
+    expect((await linked.readHead(at('readme-link'), 3)).toString()).toBe('# R');
+    expect((await linked.readHead(at('README.md'), 100)).toString()).toBe('# Readme\n');
+    await expect(linked.readHead(at('Plugins'), 3)).rejects.toMatchObject({ code: 'EISDIR' });
+    await expect(linked.readHead(at('Nope.md'), 3)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(linked.readHead(at('loop-a'), 3)).rejects.toMatchObject({ code: 'ELOOP' });
     // A walk lists a link as neither file nor folder, as the disk does.
     expect(shape(await linked.listDir(storeRoot()))).toContain('readme-link:l');
   });
@@ -354,5 +360,158 @@ describe('what the repository tree refuses', () => {
       run: (async () => ({ stdout: '100644 blob 0123456789abcdef0123456789abcdef01234567\tname.md', stderr: '' })) as typeof runner.run,
     };
     await expect(new GitStoreObjects(cut, repo).tree('0123456789abcdef0123456789abcdef01234567')).rejects.toThrow(/incomplete/);
+    // The size listing the same: cut short, or a record with no size, is refused.
+    await expect(new GitStoreObjects(cut, repo).sizes('0123456789abcdef0123456789abcdef01234567')).rejects.toThrow(/incomplete/);
+    const noSize = {
+      ...runner,
+      run: (async () => ({ stdout: '100644 blob 0123456789abcdef0123456789abcdef01234567\tname.md\0', stderr: '' })) as typeof runner.run,
+    };
+    await expect(new GitStoreObjects(noSize, repo).sizes('0123456789abcdef0123456789abcdef01234567')).rejects.toThrow(/unexpected/);
+  });
+});
+
+describe('what the repository objects remember, and for how long', () => {
+  /**
+   * A git that answers each 'cat-file --batch' and 'ls-tree' only when the test
+   * says so, and counts what it was asked: what the objects still remember is
+   * what they read without asking again.
+   */
+  function fakeGit() {
+    const asked: string[] = [];
+    const waiting: Array<{ id: string; answer: (bytes: Buffer) => void }> = [];
+    const git = {
+      ...runner,
+      run: ((_cwd: string, args: string[], opts?: { input?: string }) => {
+        if (args.includes('ls-tree')) {
+          const id = args[args.length - 1]!;
+          asked.push('tree ' + id);
+          return Promise.resolve({ stdout: '', stderr: '' });
+        }
+        const id = String(opts?.input ?? '').trim();
+        asked.push('blob ' + id);
+        return new Promise((resolve) => {
+          waiting.push({ id, answer: (bytes) => resolve({ stdout: Buffer.concat([Buffer.from(id + ' blob ' + bytes.length + '\n'), bytes, Buffer.from('\n')]), stderr: '' }) });
+        });
+      }) as unknown as typeof runner.run,
+    };
+    const answer = (id: string, bytes: Buffer, nth = 0) => waiting.filter((w) => w.id === id)[nth]!.answer(bytes);
+    return { git, asked, answer };
+  }
+  const settle = () => new Promise((r) => setImmediate(r));
+  const ids = { A: 'a'.repeat(40), B: 'b'.repeat(40), C: 'c'.repeat(40) };
+
+  it('keeps folders up to its bound, the least recently read going first', async () => {
+    const { git, asked } = fakeGit();
+    const objects = new GitStoreObjects(git, repo, { trees: 2, blobBytes: 100 });
+    await objects.tree(ids.A);
+    await objects.tree(ids.B);
+    await objects.tree(ids.A); // A read again: B is now the least recently read
+    await objects.tree(ids.C); // over the bound: B goes
+    asked.length = 0;
+    await objects.tree(ids.A);
+    await objects.tree(ids.C);
+    expect(asked).toEqual([]);
+    await objects.tree(ids.B);
+    expect(asked).toEqual(['tree ' + ids.B]);
+  });
+
+  it('keeps file bytes up to its bound, the least recently read going first', async () => {
+    const { git, asked, answer } = fakeGit();
+    const objects = new GitStoreObjects(git, repo, { trees: 10, blobBytes: 10 });
+    const a = objects.blob(ids.A);
+    answer(ids.A, Buffer.alloc(4));
+    await a;
+    const b = objects.blob(ids.B);
+    answer(ids.B, Buffer.alloc(4));
+    await b;
+    await objects.blob(ids.A); // A read again: B is now the least recently read
+    const c = objects.blob(ids.C);
+    answer(ids.C, Buffer.alloc(4)); // 12 bytes, over the bound: B goes
+    await c;
+    await settle();
+    asked.length = 0;
+    await objects.blob(ids.A);
+    await objects.blob(ids.C);
+    expect(asked).toEqual([]);
+    void objects.blob(ids.B);
+    expect(asked).toEqual(['blob ' + ids.B]);
+  });
+
+  it('reads the head of a blob without remembering it, and from the remembered bytes when it has them', async () => {
+    const asked: string[] = [];
+    const counting = Object.assign(Object.create(Object.getPrototypeOf(runner)) as typeof runner, runner, {
+      run: ((cwd: string, args: string[], opts?: unknown) => {
+        asked.push(args.join(' '));
+        return (runner.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as typeof runner.run,
+    });
+    const objects = new GitStoreObjects(counting, repo);
+    const id = (await new GitStoreObjects(runner, repo).files(commit)).get('README.md')!.id;
+    expect((await objects.head(id, 3)).toString()).toBe('# R');
+    expect(asked).toEqual([`cat-file blob ${id}`]);
+    // Not remembered: the whole blob is read for itself.
+    asked.length = 0;
+    expect((await objects.blob(id)).toString()).toBe('# Readme\n');
+    expect(asked).toEqual(['cat-file --batch']);
+    // Remembered now: a head is cut from it, with no git.
+    asked.length = 0;
+    expect((await objects.head(id, 4)).toString()).toBe('# Re');
+    expect(asked).toEqual([]);
+  });
+
+  it('reads many blobs in one process, in order, and remembers them; reads the heads of many files the same way', async () => {
+    const asked: string[] = [];
+    const counting = Object.assign(Object.create(Object.getPrototypeOf(runner)) as typeof runner, runner, {
+      run: ((cwd: string, args: string[], opts?: unknown) => {
+        if (args[0] === 'cat-file') asked.push(args.join(' '));
+        return (runner.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as typeof runner.run,
+    });
+    const objects = new GitStoreObjects(counting, repo);
+    const files = await new GitStoreObjects(runner, repo).files(commit);
+    const readme = files.get('README.md')!.id;
+    const notes = files.get('Plugins/alpha/notes.md')!.id;
+    const many = await objects.blobsMany([notes, readme, notes]);
+    expect(many.map((b) => b.toString())).toEqual([...(await Promise.all([notes, readme, notes].map((id) => new GitStoreObjects(runner, repo).blob(id))))].map((b) => b.toString()));
+    expect(asked).toEqual(['cat-file --batch']);
+    // Remembered: asked again, no git.
+    asked.length = 0;
+    await objects.blobsMany([readme, notes]);
+    await objects.blob(readme);
+    expect(asked).toEqual([]);
+
+    // A tree's heads, through links, with one process for the small files.
+    const tree = new StoreTree(storeRoot(), commit, (await git(repo, ['rev-parse', `${commit}^{tree}`])).trim(), new GitStoreObjects(counting, repo));
+    asked.length = 0;
+    const at = (rel: string) => path.join(storeRoot(), rel);
+    const heads = await tree.readHeads([at('README.md'), at('Plugins/alpha/notes.md'), at('tools/run.sh')], 4);
+    expect(heads.map((b) => b.toString())).toEqual(
+      await Promise.all(['README.md', 'Plugins/alpha/notes.md', 'tools/run.sh'].map(async (rel) => (await tree.readHead(at(rel), 4)).toString())),
+    );
+    expect(asked.filter((a) => a === 'cat-file --batch')).toHaveLength(1);
+    await expect(tree.readHeads([at('README.md'), at('Plugins')], 4)).rejects.toMatchObject({ code: 'EISDIR' });
+  });
+
+  it('counts a blob once when one evicted in flight is read again, so it evicts no more than its bound asks', async () => {
+    const { git, asked, answer } = fakeGit();
+    const objects = new GitStoreObjects(git, repo, { trees: 10, blobBytes: 10 });
+    const first = objects.blob(ids.A);
+    const big = objects.blob(ids.B);
+    answer(ids.B, Buffer.alloc(12)); // over the bound alone: evicts A, still in flight
+    await big;
+    const again = objects.blob(ids.A); // A asked for again: a second read
+    answer(ids.A, Buffer.alloc(4), 0);
+    await first;
+    answer(ids.A, Buffer.alloc(4), 1);
+    await again;
+    await settle();
+    // 4 bytes held. A third blob of 4 fits beside A: A stays. Counted twice, A would have gone.
+    const c = objects.blob(ids.C);
+    answer(ids.C, Buffer.alloc(4));
+    await c;
+    await settle();
+    asked.length = 0;
+    await objects.blob(ids.A);
+    expect(asked).toEqual([]);
   });
 });
