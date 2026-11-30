@@ -633,6 +633,9 @@ export class DeploymentSettingsService {
   /** The reload in flight after another worker's save, and whether a further save arrived while it ran. */
   private reloading: Promise<void> | null = null;
   private reloadAgain = false;
+  /** The wait before a failed reload is tried again, and whether the graph has been stopped (see `stopReloading`). */
+  private reloadRetry: NodeJS.Timeout | null = null;
+  private reloadingStopped = false;
 
   constructor(
     private readonly db: Database,
@@ -679,9 +682,22 @@ export class DeploymentSettingsService {
     return () => this.reloadListeners.delete(listener);
   }
 
-  /** Resolves once no reload after another worker's write is running. For tests and shutdown. */
+  /** Resolves once no reload after another worker's write is running. */
   async reloaded(): Promise<void> {
     while (this.reloading) await this.reloading;
+  }
+
+  /**
+   * Stop reading the rows again, for good: the graph is being stopped and its
+   * pool is about to end. A retry that was waiting is dropped, no announcement
+   * starts a read from here on, and the read in flight is waited for (its
+   * answer is not put in the copy's place and no listener is told).
+   */
+  async stopReloading(): Promise<void> {
+    this.reloadingStopped = true;
+    if (this.reloadRetry) clearTimeout(this.reloadRetry);
+    this.reloadRetry = null;
+    await this.reloaded();
   }
 
   /** Tell the other server-workers that a stored row changed. */
@@ -691,6 +707,7 @@ export class DeploymentSettingsService {
 
   /** Read the rows again, once per burst of announcements, then tell the listeners. */
   private reloadAfterAnotherWorkersWrite(): void {
+    if (this.reloadingStopped) return;
     if (this.reloading) {
       this.reloadAgain = true;
       return;
@@ -707,6 +724,7 @@ export class DeploymentSettingsService {
           // last save.
           const changesWhenAsked = this.ownChanges;
           const rows = await this.readRows();
+          if (this.reloadingStopped) return;
           if (this.ownChanges !== changesWhenAsked) {
             this.reloadAgain = true;
             continue;
@@ -717,12 +735,18 @@ export class DeploymentSettingsService {
           // will say so again: the announcement that started this read has
           // been spent. So it is read again shortly, and again until it can
           // be, instead of being left stale for the life of the process.
+          // A graph that has been stopped reads nothing again: its pool is ending.
+          if (this.reloadingStopped) return;
           log.warn(
             `could not read the deployment settings again after another server-worker changed them; trying again in ${this.reloadRetryMs / 1000}s:`,
             { err },
           );
-          const retry = setTimeout(() => this.reloadAfterAnotherWorkersWrite(), this.reloadRetryMs);
-          retry.unref?.();
+          if (this.reloadRetry) clearTimeout(this.reloadRetry);
+          this.reloadRetry = setTimeout(() => {
+            this.reloadRetry = null;
+            this.reloadAfterAnotherWorkersWrite();
+          }, this.reloadRetryMs);
+          this.reloadRetry.unref?.();
           return;
         }
         for (const listener of [...this.reloadListeners]) {

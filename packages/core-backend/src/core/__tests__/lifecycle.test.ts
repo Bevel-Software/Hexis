@@ -595,6 +595,20 @@ describe('stopCore', () => {
     expect(closed).toBeLessThan(g.order.indexOf('db.end'));
   });
 
+  it('ends the settings reload after the state connection and before the pool', async () => {
+    const g = graph();
+    const settings = {
+      async stopReloading() {
+        g.order.push('settings.stopReloading');
+      },
+    };
+    await stopCore({ ...g.core, settings } as never);
+    // The state connection is what tells the settings to read their rows
+    // again, so once it is closed nothing new asks; the read in flight and
+    // the retry of a failed one both use the pool, so they end before it.
+    expect(g.order.slice(-3)).toEqual(['state.stop', 'settings.stopReloading', 'db.end']);
+  });
+
   it('forgets the graph\'s secrets scope, so a descriptor that outlives it resolves nothing', async () => {
     const g = graph();
     registerBevelSecretsVariableLoader(

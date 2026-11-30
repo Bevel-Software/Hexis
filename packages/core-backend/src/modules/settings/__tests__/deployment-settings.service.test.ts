@@ -915,4 +915,65 @@ describe('DeploymentSettingsService — with several server-workers', () => {
       quiet.mockRestore();
     }
   });
+
+  /**
+   * A graph that is stopped has its pool ended. A retry still waiting would
+   * ask that pool every few seconds for the life of the process, once per
+   * graph a tenant host has evicted.
+   */
+  it('a stopped worker drops the retry it was waiting on and reads nothing again', async () => {
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 15 });
+      const select = table.db.select.bind(table.db);
+      let reads = 0;
+      (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
+        reads++;
+        if (reads === 1) return { from: () => Promise.reject(new Error('connection refused')) };
+        return (select as (...a: unknown[]) => unknown)(...args);
+      };
+      await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+      await settled();
+      expect(reads).toBe(1);
+      await b.stopReloading();
+      // Well past the retry's time, and past a further save elsewhere.
+      await a.save({ kbRepoUrl: 'https://example.com/two.git' }, null);
+      await settled();
+      await new Promise((r) => setTimeout(r, 80));
+      expect(reads).toBe(1);
+      expect(b.resolve('kbRepoUrl')).toBe('');
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+
+  it('a stop waits for the read in flight, whose answer changes nothing and is told to nobody', async () => {
+    const { a, b, table } = twoWorkers();
+    const select = table.db.select.bind(table.db) as (...args: unknown[]) => { from: (...from: unknown[]) => Promise<unknown[]> };
+    let answer: (() => void) | undefined;
+    (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
+      const real = select(...args);
+      return {
+        from: (...from: unknown[]) =>
+          real.from(...from).then(
+            (rows) =>
+              new Promise<unknown[]>((resolve) => {
+                answer = () => resolve(rows);
+              }),
+          ),
+      };
+    };
+    let told = 0;
+    b.onReloaded(() => void told++);
+    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    let stopped = false;
+    const stop = b.stopReloading().then(() => void (stopped = true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(stopped).toBe(false);
+    answer!();
+    await stop;
+    expect(b.resolve('kbRepoUrl')).toBe('');
+    expect(told).toBe(0);
+  });
 });
