@@ -57,7 +57,14 @@ export class DraftSearchFolders {
   constructor(private readonly root: string) {}
 
   private dirOf(workspaceId: string): string {
-    return path.join(this.root, encodeURIComponent(decodeURIComponent(workspaceId)));
+    // One folder for either spelling of a draft's id (`ann/draft`, `ann%2Fdraft`); an id that is no encoding is taken as written.
+    let branch = workspaceId;
+    try {
+      branch = decodeURIComponent(workspaceId);
+    } catch {
+      // As written.
+    }
+    return path.join(this.root, encodeURIComponent(branch));
   }
 
   /**

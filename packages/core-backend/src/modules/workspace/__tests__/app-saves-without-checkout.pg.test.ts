@@ -121,7 +121,15 @@ async function startPlatform() {
   /** `path` on the published draft, or null when it is not there. */
   const published = (draft: string, path: string) =>
     run('git', ['show', `${draft}:${path}`], { cwd: repository }).then((r) => r.stdout, () => null);
-  return { call, ok, tool, checkedOut, published, repository, core };
+  /** Someone else's commit on the default branch: pushed to the remote, then taken in by the default branch's checkout. */
+  const mainMovesOn = async (files: Record<string, string>) => {
+    for (const [path, content] of Object.entries(files)) await writeFile(join(seed, path), content);
+    await run('git', ['add', '.'], { cwd: seed });
+    await run('git', [...identity, 'commit', '-qm', 'News on main'], { cwd: seed });
+    await run('git', ['push', '-q', repository, 'HEAD:main'], { cwd: seed });
+    await core.gitService.pull('main');
+  };
+  return { call, ok, tool, checkedOut, published, repository, core, mainMovesOn };
 }
 
 describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with no checkout", () => {
@@ -190,6 +198,61 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const authors = (await run('git', ['log', '--format=%ae', `main..${draft}`], { cwd: p.repository })).stdout.trim().split('\n');
       expect(authors.length).toBeGreaterThan(0);
       expect(new Set(authors)).toEqual(new Set(['admin@example.com']));
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    "is read over the default branch as it stands now, and a save that removes the default branch's new file is kept by the bundle",
+    async () => {
+      const p = await startPlatform();
+      const draft = 'admin/floating';
+      await p.tool('create_branch', { branch: 'main', name: draft });
+      const ws = encodeURIComponent(draft);
+      const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      const read = async (path: string) => {
+        const res = await p.call('GET', file(path));
+        return res.status === 200 ? (res.body.content as string) : null;
+      };
+      // The draft's own work: one file changed, one added.
+      await p.ok('PUT', file('KnowledgeBase/Old.md'), { content: '# Old, by the draft\n' });
+      await p.ok('PUT', file('KnowledgeBase/Mine.md'), { content: '# Mine\n' });
+
+      // The default branch moves on after the draft left it.
+      await p.mainMovesOn({
+        'KnowledgeBase/Guide.md': '# Guide\n\nAs main has it today.\n',
+        'KnowledgeBase/News.md': '# News\n',
+      });
+
+      // The draft reads the default branch's news in the files it did not change, and its own in those it did.
+      expect(await read('KnowledgeBase/Guide.md')).toBe('# Guide\n\nAs main has it today.\n');
+      expect(await read('KnowledgeBase/News.md')).toBe('# News\n');
+      expect(await read('KnowledgeBase/Old.md')).toBe('# Old, by the draft\n');
+      expect(await read('KnowledgeBase/Mine.md')).toBe('# Mine\n');
+      // The agent reads the same.
+      expect(((await p.tool('read_file', { branch: draft, path: 'KnowledgeBase/News.md' })) as { content: string }).content).toBe('# News\n');
+
+      // An edit of the default branch's version of today, checked against it, and the removal of its new file.
+      await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nEdited in the draft.\n', ifMatch: '# Guide\n\nAs main has it today.\n' });
+      await p.ok('DELETE', file('KnowledgeBase/News.md'));
+      expect(await read('KnowledgeBase/News.md')).toBeNull();
+
+      // A bundle (a new draft branched from this one bundles it first): the
+      // removal is kept, because the default branch was merged in before it.
+      const child = (await p.ok('POST', `/workspace/${ws}/workflow/branches`, { name: 'admin/floating-child' })) as { name: string };
+      expect(await p.core.pendingCommitsService.hasAnyForWorkspace(draft)).toBe(false);
+      expect(await read('KnowledgeBase/News.md')).toBeNull();
+      expect(await read('KnowledgeBase/Guide.md')).toBe('# Guide\n\nEdited in the draft.\n');
+      expect(await read('KnowledgeBase/Old.md')).toBe('# Old, by the draft\n');
+      expect(await p.published(draft, 'KnowledgeBase/News.md')).toBeNull();
+      expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nEdited in the draft.\n');
+      expect(await p.published(child.name, 'KnowledgeBase/News.md')).toBeNull();
+      const mainTip = (await run('git', ['rev-parse', 'main'], { cwd: p.repository })).stdout.trim();
+      expect((await run('git', ['merge-base', draft, 'main'], { cwd: p.repository })).stdout.trim()).toBe(mainTip);
+      // The default branch itself is untouched, and neither draft has a checkout.
+      expect((await run('git', ['show', 'main:KnowledgeBase/News.md'], { cwd: p.repository })).stdout).toBe('# News\n');
+      expect(await p.checkedOut(draft)).toBe(false);
+      expect(await p.checkedOut(child.name)).toBe(false);
     },
     PG_TEST_TIMEOUT,
   );
