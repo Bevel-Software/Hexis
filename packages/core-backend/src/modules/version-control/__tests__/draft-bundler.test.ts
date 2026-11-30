@@ -321,15 +321,37 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
     expect(landed.map((e) => e.paths)).toEqual([['KnowledgeBase/New.md'], ['KnowledgeBase/Added.md', 'KnowledgeBase/Guide.md']]);
   });
 
-  it('commits an ordinary save of a file the default branch changed with no merge', async () => {
-    await mainMovesOn();
+  it("merges the default branch in before an edit of its version of a file, so the edit meets no conflict later", async () => {
+    await draftCommits({ 'Mine.md': '# Mine\n' });
+    const main = await mainMovesOn();
     const store = new GitDraftStore(new NodeGitRunner(), repo);
     const { saves, record, rows } = savesTable();
+    // Ann edited the guide as the default branch has it today: the very line the default branch changed.
     record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide, by main, edited by Ann\n')), ANN);
     await new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo, defaultBranch }).bundle(WS, DRAFT);
     expect(rows.size).toBe(0);
-    expect((await git(upstream, ['log', '--format=%s|%p', '-1', DRAFT])).split('|')[0]).toBe('Update KnowledgeBase/Guide.md');
+    expect((await git(upstream, ['log', '--first-parent', '--format=%s', '-2', DRAFT])).split('\n')).toEqual([
+      'Update KnowledgeBase/Guide.md',
+      `Merge branch 'main' into ${DRAFT}`,
+    ]);
+    expect(await git(upstream, ['merge-base', DRAFT, 'main'])).toBe(main);
+    // Against the default branch, the draft changed the guide by Ann's edit alone, and a merge of the two is clean.
+    expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/Guide.md`])).toBe('# Guide, by main, edited by Ann');
+    await git(upstream, ['merge-tree', '--write-tree', 'main', DRAFT]);
+  });
+
+  it('commits a save of a file the draft had already changed, and a save that leaves a file as the default branch has it, with no merge', async () => {
+    await draftCommits({ 'KnowledgeBase/Guide.md': '# Guide, by the draft\n' });
+    await mainMovesOn();
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record, rows } = savesTable();
+    // The guide is the draft's own already; Added.md is saved as the default branch has it.
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide, by the draft, again\n')), ANN);
+    record('KnowledgeBase/Added.md', await store.putContent(Buffer.from('# Added on main\n')), ANN);
+    await new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo, defaultBranch }).bundle(WS, DRAFT);
+    expect(rows.size).toBe(0);
     expect(await git(upstream, ['rev-list', '--merges', '--count', DRAFT])).toBe('0');
+    expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/Guide.md`])).toBe('# Guide, by the draft, again');
   });
 
   it('moves a draft with no commit of its own on to the default branch before such a save', async () => {
@@ -350,12 +372,19 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
     const { saves, record, rows } = savesTable();
     record('KnowledgeBase/Added.md', null, ANN);
     record('KnowledgeBase/New.md', await store.putContent(Buffer.from('# New\n')), ANN);
+    // An edit of the default branch's version of the guide: it would have gone after the merge, and lands without it.
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide, by main, edited by Ann\n')), ANN);
     const { runner, seen } = counting();
     const bundler = new DraftBundler({ saves, runner, repoDir: repo, defaultBranch });
 
-    expect(await bundler.bundle(WS, DRAFT)).toMatchObject({ kind: 'committed', paths: ['KnowledgeBase/New.md'], held: ['KnowledgeBase/Added.md'] });
+    expect(await bundler.bundle(WS, DRAFT)).toMatchObject({
+      kind: 'committed',
+      paths: ['KnowledgeBase/Guide.md', 'KnowledgeBase/New.md'],
+      held: ['KnowledgeBase/Added.md'],
+    });
     expect([...rows.values()].map((r) => r.path)).toEqual(['KnowledgeBase/Added.md']);
     expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/New.md`])).toBe('# New');
+    expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/Guide.md`])).toBe('# Guide, by main, edited by Ann');
     expect(await git(upstream, ['rev-list', '--merges', '--count', DRAFT])).toBe('0');
 
     // The same again: held, with no fetch spent on it.

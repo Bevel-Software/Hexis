@@ -67,17 +67,24 @@ export interface DraftBundlerOptions {
  *
  * A draft is read over the default branch as it stands now
  * (`FloatingReads`): a file it did not change is the default branch's of
- * today. One kind of save cannot be kept by a commit on the draft alone: a
- * save that puts a file back to exactly what it was when the draft left the
- * default branch, where the default branch has changed it since (the removal
- * of a file the default branch added is one: the file was not there then).
- * Committed as it is, the draft would again hold no change to the file, and
- * read the default branch's. So such a save is committed AFTER the default
- * branch is merged into the draft, in the store: the draft then holds the
- * default branch's version, and the save is a change to it. When that merge
- * has a conflict, the save stays a save (read as before) and the rest of the
- * bundle lands; `settle` (before a checkout is made, where a save cannot
- * stay) commits it as it is instead, and the file follows the default branch.
+ * today. So a save of a file the default branch has changed since the draft
+ * left it, and the draft had not, was made over the default branch's
+ * version, which the draft's own history does not hold. Such a save is
+ * committed AFTER the default branch is merged into the draft, in the store:
+ * the draft then holds the version the person edited, and the save is a
+ * change to it. Committed on the draft alone it would read as the draft's
+ * rewrite of the old version, and meet the default branch's change as a
+ * conflict when the two are merged.
+ *
+ * One kind of save cannot be kept without that merge at all: one that puts a
+ * file back to exactly what it was when the draft left the default branch
+ * (the removal of a file the default branch added is one: the file was not
+ * there then). On the draft alone the draft would again hold no change to
+ * the file, and read the default branch's. When the merge has a conflict,
+ * such a save stays a save (read as before) and the rest of the bundle
+ * lands on the draft as it is; `settle` (before a checkout is made, where a
+ * save cannot stay) commits it as it is too, and the file follows the
+ * default branch.
  */
 export class DraftBundler {
   /** One bundle of a draft at a time in this process. */
@@ -131,24 +138,24 @@ export class DraftBundler {
     for (let attempt = 1; ; attempt++) {
       const tip = await this.publishedTip(branch);
       if (tip === null) return { kind: 'no-branch' };
-      const { plain, after, base } = main === null ? { plain: saves, after: [], base: null } : await this.split(tip, main, saves);
+      const { plain, after, must, base } =
+        main === null ? { plain: saves, after: [], must: [], base: null } : await this.split(tip, main, saves);
       const commits = await this.commitsFor(tip, plain);
       let head = commits.length > 0 ? commits[commits.length - 1]!.commit : tip;
       let held: readonly DraftSave[] = [];
       if (after.length > 0) {
         const merged = await this.mergedWith(head, main!, base === head, branch, after[0]!);
-        if (merged === null && !settle) held = after;
-        else {
-          if (merged === null) {
-            log.warn(
-              `${branch}: ${after.length} save(s) put a file back to what it was before the default branch changed it, and the default branch ` +
-                `cannot be merged in without a conflict; a checkout is being made, so they are committed as they are and those files follow the default branch: ${after.map((s) => s.path).join(', ')}`,
-            );
-          }
-          const over = await this.commitsFor(merged ?? head, after);
-          commits.push(...over);
-          head = over.length > 0 ? over[over.length - 1]!.commit : (merged ?? head);
+        // No merge without a conflict: only the saves that cannot be kept without one wait for it.
+        if (merged === null && !settle) held = must;
+        if (merged === null && settle && must.length > 0) {
+          log.warn(
+            `${branch}: ${must.length} save(s) put a file back to what it was before the default branch changed it, and the default branch ` +
+              `cannot be merged in without a conflict; a checkout is being made, so they are committed as they are and those files follow the default branch: ${must.map((s) => s.path).join(', ')}`,
+          );
         }
+        const over = await this.commitsFor(merged ?? head, held.length === 0 ? after : after.filter((s) => !held.includes(s)));
+        commits.push(...over);
+        head = over.length > 0 ? over[over.length - 1]!.commit : (merged ?? head);
       }
       const landing = held.length === 0 ? saves : saves.filter((s) => !held.includes(s));
       const heldPaths = held.map((s) => s.path);
@@ -192,17 +199,19 @@ export class DraftBundler {
   }
 
   /**
-   * `saves` in two: those a commit on the draft keeps (`plain`), and those
-   * that need the default branch merged in first (`after`): a save that
-   * leaves the file exactly as the commit the draft and the default branch
-   * share (`base`) has it, where the default branch has changed it since.
+   * `saves` in two: those committed on the draft as it is (`plain`), and
+   * those committed after the default branch is merged in (`after`): a save
+   * of a file the default branch has changed since the commit the two share
+   * (`base`), where the draft had not changed it, or the save puts it back
+   * to exactly what `base` has. The latter (`must`) cannot be kept without
+   * the merge.
    */
   private async split(
     tip: string,
     main: string,
     saves: readonly DraftSave[],
-  ): Promise<{ plain: readonly DraftSave[]; after: readonly DraftSave[]; base: string | null }> {
-    if (tip === main) return { plain: saves, after: [], base: tip };
+  ): Promise<{ plain: readonly DraftSave[]; after: readonly DraftSave[]; must: readonly DraftSave[]; base: string | null }> {
+    if (tip === main) return { plain: saves, after: [], must: [], base: tip };
     let base: string | null;
     try {
       base = (await this.opts.runner.run(this.opts.repoDir, ['merge-base', tip, main])).stdout.trim() || null;
@@ -211,12 +220,17 @@ export class DraftBundler {
       if (!(err instanceof GitRunError) || err.exitCode !== 1 || err.timedOut) throw err;
       base = null;
     }
-    if (base === null || base === main) return { plain: saves, after: [], base };
+    if (base === null || base === main) return { plain: saves, after: [], must: [], base };
     const paths = saves.map((s) => s.path);
-    const [then, now] = await Promise.all([this.entriesAt(base, paths), this.entriesAt(main, paths)]);
+    const [then, now, own] = await Promise.all([this.entriesAt(base, paths), this.entriesAt(main, paths), this.entriesAt(tip, paths)]);
     const saved = (s: DraftSave) => (s.blobId === null ? undefined : `${s.mode} ${s.blobId}`);
-    const after = saves.filter((s) => saved(s) === then.get(s.path) && then.get(s.path) !== now.get(s.path));
-    return { plain: after.length === 0 ? saves : saves.filter((s) => !after.includes(s)), after, base };
+    const changedOnMain = (s: DraftSave) => then.get(s.path) !== now.get(s.path);
+    const must = saves.filter((s) => changedOnMain(s) && saved(s) === then.get(s.path));
+    // A save that leaves the file as the default branch has it today changes nothing there: it needs no merge.
+    const after = saves.filter(
+      (s) => changedOnMain(s) && (must.includes(s) || (own.get(s.path) === then.get(s.path) && saved(s) !== now.get(s.path))),
+    );
+    return { plain: after.length === 0 ? saves : saves.filter((s) => !after.includes(s)), after, must, base };
   }
 
   /** What `commit` holds at each of `paths`, as `<mode> <id>`; a path with nothing there has no entry. */
