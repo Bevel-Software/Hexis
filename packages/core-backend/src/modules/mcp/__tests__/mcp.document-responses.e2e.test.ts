@@ -338,8 +338,7 @@ describe('a tool whose response is a document, called through the MCP endpoint',
     const platform = await startPlatform();
     const client = await connect(platform.baseUrl);
     const image = toolText(await client.callTool({ name: 'FILES_read_document', arguments: { itemId: 'image' } }));
-    expect(image.split('\n')).toHaveLength(1);
-    expect(image).toContain('logo.png');
+    expect(image).toMatch(/^\[image: logo\.png — image\/png, \d+ bytes, 1×1 px\]$/);
     expect(image).not.toContain('iVBOR');
     const video = toolText(await client.callTool({ name: 'FILES_read_document', arguments: { itemId: 'video' } }));
     expect(video).toBe('[clip.mp4 is a binary file (video/mp4, 10 bytes) — not readable as text.]');

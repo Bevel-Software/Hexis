@@ -144,11 +144,15 @@ export function documentResponseName(meta: BinaryResponseMeta, bytes: Buffer): s
   return `${given || 'document'}${ext}`;
 }
 
-/** The text the agent gets for one read: `read_file`'s answer for the same file, an image as its one-line note. */
+/**
+ * The text the agent gets for one read: `read_file`'s answer for the same file, and for an image the one-line note
+ * `read_file` puts beside the picture (`[image: name — type, bytes, size]`), never the picture: a tool's answer is
+ * text, and inside a chain it could not be shown anyway.
+ */
 function textOf(result: ReadResult): string {
   if (result.kind === 'text') return result.text;
   if (result.kind === 'refusal') return result.message;
-  return `[${result.note} It is an image, so this tool returns this description, not the picture.]`;
+  return result.note;
 }
 
 /** `text` sliced the way `read_file` slices: characters from `offset` (default 0), at most `limit` of them. */
