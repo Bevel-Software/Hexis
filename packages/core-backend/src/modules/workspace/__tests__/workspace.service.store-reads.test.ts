@@ -4,9 +4,12 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import AdmZip from 'adm-zip';
 import { realDisk } from '../../../__tests__/real-disk.js';
+import express from 'express';
+import { createGitInternalsRouteGuard } from '../git-internals.middleware.js';
 import { NodeGitRunner } from '../../version-control/index.js';
-import { GitStoreObjects } from '../startup/store-tree.js';
+import { GitStoreObjects } from '../index.js';
 import { GitRunError } from '../../../shared/git.contract.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import type { WorkspaceService } from '../workspace.service.js';
@@ -158,6 +161,28 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(fromStore.folder).toEqual({ err: 'Error: EISDIR' });
   }, 120_000);
 
+  it('answers the same with nothing of the workspace on disk at all, as after the clean-up', async () => {
+    const svc = service();
+    expect(await exists(path.join(root, 'workspaces', WS))).toBe(false);
+    const fromStore = await everyRead(svc);
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(JSON.stringify(fromStore.tree)).toContain('Guide.md');
+    await svc.getOrCreateForBranch(DRAFT);
+    expect(fromStore).toEqual(await everyRead(svc));
+  }, 120_000);
+
+  it('gives the git-folder guard no folder to follow for a draft with no checkout, and the checkout once there is one', async () => {
+    const svc = service();
+    expect(await svc.checkoutDirToGuard(WS)).toBeNull();
+    expect(await exists(checkoutDir())).toBe(false);
+    await svc.getOrCreateForBranch(DRAFT);
+    expect(await svc.checkoutDirToGuard(WS)).toBe(await svc.getWorkspacePath(WS));
+    // Off: the guard's folder is the checkout, made as before.
+    await fs.rm(path.join(root, 'workspaces'), { recursive: true, force: true });
+    expect(await service(false).checkoutDirToGuard(WS)).toBe(path.join(root, 'workspaces', WS));
+    expect(await exists(checkoutDir())).toBe(true);
+  }, 120_000);
+
   it('reads the same draft under either spelling of its id, as a route decodes it and as a tool sends it', async () => {
     const svc = service();
     const encoded = await svc.readFile(WS, 'KnowledgeBase/Guide.md');
@@ -165,8 +190,38 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(decoded).toBe(encoded);
     expect(await svc.listFilesUnder(DRAFT, 'KnowledgeBase/Team')).toEqual(await svc.listFilesUnder(WS, 'KnowledgeBase/Team'));
     expect(JSON.stringify((await svc.listFiles(DRAFT)).children)).toBe(JSON.stringify((await svc.listFiles(WS)).children));
+    expect(await svc.checkoutDirToGuard(DRAFT)).toBeNull();
     expect(await exists(checkoutDir())).toBe(false);
     expect(await exists(path.join(root, 'workspaces', 'ann'))).toBe(false);
+  }, 120_000);
+
+  it('zips a folder and lists what a download would take as the checkout does, and makes no checkout', async () => {
+    const svc = service();
+    const everything = async (paths: string[]) => new Set(paths);
+    const notBeta = async (paths: string[]) => new Set(paths.filter((p) => !p.endsWith('beta.md')));
+    const unzip = (buf: Buffer) =>
+      new AdmZip(buf).getEntries().map((e) => [e.entryName, e.getData().toString('hex')]).sort();
+    const settle = <T>(p: Promise<T>) => p.then((v) => ({ ok: v }), (e: Error & { code?: string }) => ({ err: e.code ?? e.name }));
+    const downloads = async () => ({
+      zipAll: unzip(await svc.createFolderZip(WS, 'KnowledgeBase', everything)),
+      zipSome: unzip(await svc.createFolderZip(WS, 'KnowledgeBase/Team', notBeta)),
+      zipFile: await settle(svc.createFolderZip(WS, 'KnowledgeBase/Guide.md', everything)),
+      zipNothing: await settle(svc.createFolderZip(WS, 'KnowledgeBase/Nope', everything)),
+      zipGit: await settle(svc.createFolderZip(WS, '.git', everything)),
+      folder: await svc.downloadCandidatesAt(WS, 'KnowledgeBase'),
+      file: await svc.downloadCandidatesAt(WS, 'KnowledgeBase/blob.bin'),
+      ignored: await svc.downloadCandidatesAt(WS, 'KnowledgeBase/drafts'),
+      missing: await svc.downloadCandidatesAt(WS, 'KnowledgeBase/Nope.md'),
+    });
+    const fromStore = await downloads();
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(fromStore.zipAll.map(([n]) => n)).toContain('KnowledgeBase/Team/Alpha.md');
+    expect(fromStore.zipSome.map(([n]) => n)).toEqual(['Team/Alpha.md']);
+    expect(fromStore.file).toEqual({ kind: 'file', files: [{ path: 'KnowledgeBase/blob.bin', bytes: BINARY.length }] });
+    expect(fromStore.missing).toEqual({ kind: 'missing' });
+
+    await svc.getOrCreateForBranch(DRAFT);
+    expect(fromStore).toEqual(await downloads());
   }, 120_000);
 
   it('stages a file beside the draft under either spelling of its id, where its reads look', async () => {
@@ -190,6 +245,71 @@ describe('the workspace service reads a draft with no checkout from the reposito
     const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), failing);
     svc.readCheckoutlessFromStore(realDisk(), storeObjects(failing));
     await expect(svc.readFile(WS, 'KnowledgeBase/Guide.md')).rejects.toThrow(/locked/);
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  it('has the git-folder guard follow the links the repository holds, for a draft with no checkout', async () => {
+    // Links committed to the draft, made with plumbing so the test needs no filesystem that holds one.
+    const seed = path.join(root, 'seed');
+    const link = async (at: string, target: string) => {
+      const id = (await git(seed, ['hash-object', '-w', '--stdin'], target)).trim();
+      await git(seed, ['update-index', '--add', '--cacheinfo', `120000,${id},${at}`]);
+    };
+    await link('to-git', '.git');
+    await link('KnowledgeBase/up', '../.git/config');
+    await link('docs', 'KnowledgeBase');
+    // A link to a link to the git folder, and one whose target climbs through another link.
+    await link('hop', 'to-git');
+    await link('deep', 'hop');
+    await link('KnowledgeBase/via', '../hop/hooks');
+    // Links that lead out of the repository or round in a loop: no path into the git folder.
+    await link('loop-a', 'loop-b');
+    await link('loop-b', 'loop-a');
+    await link('out', '../../elsewhere/.gitkeep');
+    // A link that climbs out of the repository folder and back into its git folder, and one into another git folder outside it.
+    await link('alias', '../knowledge-base/.git');
+    await link('KnowledgeBase/deep-alias', '../../knowledge-base/.git/config');
+    await link('next-door', '../../other/knowledge-base/.git');
+    await git(seed, ['commit', '-qm', 'links']);
+    await git(seed, ['push', '-q', 'origin', DRAFT]);
+    const svc = service();
+    const verdict = (inputs: string[]) =>
+      svc.assertStoreInputsNotGitInternals(WS, inputs).then(() => 'allowed', (e: Error) => e.name);
+    expect(await verdict(['knowledge-base/to-git/config'])).toBe('GitInternalsError');
+    expect(await verdict(['to-git/config'])).toBe('GitInternalsError');
+    expect(await verdict(['KnowledgeBase/up'])).toBe('GitInternalsError');
+    expect(await verdict(['docs/Guide.md', 'KnowledgeBase/Guide.md', 'KnowledgeBase/Nope.md'])).toBe('allowed');
+    expect(await verdict(['deep/config'])).toBe('GitInternalsError');
+    expect(await verdict(['KnowledgeBase/via'])).toBe('GitInternalsError');
+    expect(await verdict(['docs/via/pre-commit'])).toBe('GitInternalsError');
+    // A `..` in the path is read lexically, before any link, as the disk check reads it.
+    expect(await verdict(['docs/../to-git/config'])).toBe('GitInternalsError');
+    expect(await verdict(['to-git/../KnowledgeBase/Guide.md'])).toBe('allowed');
+    expect(await verdict(['loop-a', 'loop-b/x', 'out'])).toBe('allowed');
+    expect(await verdict(['alias/config'])).toBe('GitInternalsError');
+    expect(await verdict(['knowledge-base/alias/config'])).toBe('GitInternalsError');
+    expect(await verdict(['KnowledgeBase/deep-alias'])).toBe('GitInternalsError');
+    expect(await verdict(['next-door/config'])).toBe('GitInternalsError');
+
+    // Through the guard, as every `/workspace/:id` route sits behind it.
+    const app = express();
+    app.use((req, _res, next) => {
+      (req as express.Request & { userId?: string }).userId = 'u1';
+      next();
+    });
+    app.use('/api/workspace/:id', createGitInternalsRouteGuard(svc));
+    app.get('/api/workspace/:id/file', (_req, res) => void res.json({ reached: true }));
+    const server = await new Promise<import('node:http').Server>((r) => {
+      const s = app.listen(0, () => r(s));
+    });
+    try {
+      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/workspace/${encodeURIComponent(WS)}/file`;
+      expect((await fetch(`${base}?path=to-git/config`)).status).toBe(403);
+      expect((await fetch(`${base}?path=KnowledgeBase/up`)).status).toBe(403);
+      expect((await fetch(`${base}?path=docs/Guide.md`)).status).toBe(200);
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 
@@ -274,7 +394,29 @@ describe('the workspace service reads a draft with no checkout from the reposito
     await expect(svc.readFile(WS, 'kb-link/Guide.md')).rejects.toMatchObject({ name: 'PathTraversalError' });
     await expect(svc.readFile(WS, 'kb-link')).rejects.toMatchObject({ name: 'PathTraversalError' });
     await expect(svc.listFilesUnder(WS, 'kb-link')).rejects.toMatchObject({ name: 'PathTraversalError' });
+    // The agent tools' listing names the link and its target, as a listing on disk does.
+    const agentFs = await svc.readOnlyFilesystemFromStore(WS);
+    const listed = await agentFs!.readdir('knowledge-base');
+    expect(listed.find((e) => e.name === 'kb-link')).toMatchObject({ isSymlink: true, symlinkTarget: 'KnowledgeBase' });
     expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  it('opens a draft to read it with no checkout made, and answers everything else as getOrCreateForBranch does', async () => {
+    const svc = service();
+    const opened = await svc.openForReading(DRAFT);
+    expect(opened).toMatchObject({ id: WS, name: DRAFT, kbDirName: 'knowledge-base' });
+    expect(await exists(checkoutDir())).toBe(false);
+    // The same record a checkout's opening gives.
+    const checkedOut = await service().getOrCreateForBranch(DRAFT);
+    expect(opened).toEqual(checkedOut);
+    // A branch the remote does not have: the same refusal.
+    const why = (p: Promise<unknown>) => p.then(() => 'opened', (e: Error) => `${e.name}: ${e.message}`);
+    expect(await why(service().openForReading('nobody/missing'))).toBe(await why(service().getOrCreateForBranch('nobody/missing')));
+    // Off: opening checks the draft out, as before.
+    await fs.rm(path.join(root, 'workspaces'), { recursive: true, force: true });
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(await service(false).openForReading(DRAFT)).toEqual(checkedOut);
+    expect(await exists(checkoutDir())).toBe(true);
   }, 120_000);
 
   it('answers a branch the remote does not have as it always has, and reads nothing from the repository when it is off', async () => {

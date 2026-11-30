@@ -942,6 +942,8 @@ export async function createCoreServices(
       Date.now,
     ),
   );
+  // And checked where it is read: at its commit, with no checkout made to check it.
+  accessControl.readCheckoutlessFromStore();
   // Creator read-grant on creation: read is default-deny and the roots grant
   // it to nobody, so every surface that starts a new folder at a root (human
   // routes, agent tools, upload apply) consults this planner to keep the new
@@ -959,6 +961,8 @@ export async function createCoreServices(
   const routineWritePolicy = new RoutineWritePolicyService();
   // Skills: discovered from the default-branch workspace only (global catalog).
   const skillService = new SkillService(workspaceService, accessControl, kb, disk);
+  // A draft's skills, named by branch, are read from the repository when it has no checkout.
+  skillService.readCheckoutlessFromStore();
   // Tool manuals: user-authored `*.tool` files under `Plugins/` in the default
   // branch — access-controlled like Skills, served to external agents via
   // `GET /api/agent/all-tools` and registered on the MCP proxy's UTCP client.
@@ -1035,6 +1039,8 @@ export async function createCoreServices(
     // which accounts are live.
     authService,
   );
+  // A draft page's branch status and branch list, for a draft with no checkout, make none.
+  gitService.readCheckoutlessFromStore();
   // `get_skill` with a `version` reads the skill out of the default branch's
   // history; the skill service is built before git exists, so git is handed
   // to it here.
@@ -1061,6 +1067,8 @@ export async function createCoreServices(
     kbDirName,
     disk,
   );
+  // The review panel a draft opens with reads a draft with no checkout from the repository too.
+  diffService.readCheckoutlessFromStore();
   // Late-bind the diff service into WorkspaceService so file writes/moves
   // trigger backup updates. (GitService used to take a diffService too — for
   // the post-switch backup reseed — but switchBranch is gone with the

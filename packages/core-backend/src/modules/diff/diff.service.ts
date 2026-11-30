@@ -10,6 +10,7 @@ import { isDiffable } from './diff.config.js';
 import { assertWithinDirectory } from '../../shared/path-containment.js';
 import { assertNotGitInternals, hasGitInternalsSegment } from '../../shared/git-internals.js';
 import { countLineChanges } from './line-diff.js';
+import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 
 /**
  * On-disk backup ledger. Owns `<backupsRoot>/<userId>/<repoName>/...` and
@@ -46,15 +47,13 @@ export class DiffService implements IDiffService {
       // — BEFORE the ledger is seeded: the seed copies the whole tree, which
       // a refused request must not set in motion, and a seed that failed
       // would otherwise mask the refusal. The pair needs no ledger to resolve.
-      const { fileAbs, backupAbs } = await this.resolvePair(workspaceId, relativePath);
+      const side = await this.readSide(workspaceId);
+      const { fileAbs, backupAbs } = await this.resolvePair(workspaceId, relativePath, side.workspaceDir);
       // Seed the backup ledger if this is the first call on a fresh workspace
       // — otherwise every untouched file would surface as `kind: 'added'`
       // because the backup side is empty.
-      await this.ensureSeededUnlocked(workspaceId);
-      const [diskBuf, backupBuf] = await Promise.all([
-        fs.readFile(fileAbs).catch(() => null),
-        fs.readFile(backupAbs).catch(() => null),
-      ]);
+      await this.ensureSeededUnlocked(workspaceId, side);
+      const [diskBuf, backupBuf] = await Promise.all([side.read(fileAbs), fs.readFile(backupAbs).catch(() => null)]);
       if (diskBuf === null && backupBuf === null) {
         // Path doesn't exist on either side — the caller asked for a diff of
         // a path that was never tracked. Fail fast instead of returning a
@@ -131,7 +130,8 @@ export class DiffService implements IDiffService {
 
   async acceptAll(workspaceId: string, paths?: string[]): Promise<void> {
     return this.mutex.run(workspaceId, async () => {
-      const changes = await this.listPendingUnlocked(workspaceId);
+      // Accepting changes the ledger: read from the checkout, made if missing, as before.
+      const changes = await this.listPendingUnlocked(workspaceId, this.checkoutSide(await this.workspaceService.getWorkspacePath(workspaceId)));
       // Optional allow-list (the route passes the caller's READABLE paths so
       // restricted nodes stay pending). One mutex hold + ONE pending-list walk
       // for the whole batch — accepting N of M workspace files is O(M + N).
@@ -180,9 +180,11 @@ export class DiffService implements IDiffService {
   // ── internals (mutex assumed held) ──────────────────────────────────────
 
   private async sessionUnlocked(workspaceId: string): Promise<ReviewSession | null> {
-    const changes = await this.listPendingUnlocked(workspaceId);
+    const side = await this.readSide(workspaceId);
+    const changes = await this.listPendingUnlocked(workspaceId, side);
     if (changes.length === 0) return null;
-    const branchName = await this.tryReadCurrentBranch(workspaceId);
+    // A branch read from the repository is on no checkout's HEAD: its name is the workspace's.
+    const branchName = side.fromStore ? branchForWorkspaceId(workspaceId) : await this.tryReadCurrentBranch(workspaceId);
     return {
       branchName,
       baselineRef: '',
@@ -191,31 +193,77 @@ export class DiffService implements IDiffService {
     };
   }
 
-  private async listPendingUnlocked(workspaceId: string): Promise<PendingChange[]> {
-    await this.ensureSeededUnlocked(workspaceId);
-    const workspaceDir = await this.workspaceService.getWorkspacePath(workspaceId);
-    const backupDir = await this.getBackupDir(workspaceId);
+  private async listPendingUnlocked(workspaceId: string, side: WorkspaceSide): Promise<PendingChange[]> {
+    await this.ensureSeededUnlocked(workspaceId, side);
+    const { workspaceDir } = side;
+    const backupDir = this.backupDirOf(workspaceDir);
     const candidates = new Set<string>();
-    await walkDiffable(this.disk, workspaceDir, candidates);
+    await walkDiffable(side.walker, workspaceDir, candidates);
     await walkAll(this.disk, backupDir, candidates);
     const pending: PendingChange[] = [];
     for (const rel of candidates) {
-      const change = await computePending(workspaceDir, backupDir, rel);
+      const change = await computePending(side, backupDir, rel);
       if (change) pending.push(change);
     }
     pending.sort((a, b) => a.path.localeCompare(b.path));
     return pending;
   }
 
-  private async ensureSeededUnlocked(workspaceId: string): Promise<void> {
-    const backupDir = await this.getBackupDir(workspaceId);
+  private readsFromStore = false;
+
+  /**
+   * From here on, the review session and a file's diff read a branch with no
+   * checkout from the repository (`WorkspaceService.readPlaceOf`, which must
+   * be on too), with no checkout made for them. Accepting and rejecting still
+   * make it. Off, every review reads the checkout, made if it is missing.
+   */
+  readCheckoutlessFromStore(): void {
+    this.readsFromStore = true;
+  }
+
+  /** Where a review READS the workspace: its checkout (made if missing), or, for a branch with no checkout, the repository. */
+  private async readSide(workspaceId: string): Promise<WorkspaceSide> {
+    if (this.readsFromStore) {
+      const place = await this.workspaceService.readPlaceOf(workspaceId);
+      const store = place.store;
+      if (store) {
+        const repoDir = place.repoDir;
+        const under = (abs: string) => {
+          const rel = path.relative(repoDir, abs);
+          return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+        };
+        return {
+          workspaceDir: path.dirname(repoDir),
+          walker: store.files,
+          // Nothing there, or a folder, is no file to diff; any other failure
+          // (git, the object store) is said, never read as an added or deleted file.
+          read: (abs) =>
+            (under(abs) ? store.files.readBytes(abs) : fs.readFile(abs)).catch((err: unknown) => {
+              if (isAbsence(err) || (err as { code?: unknown }).code === 'EISDIR') return null;
+              throw err;
+            }),
+          fromStore: true,
+        };
+      }
+      return this.checkoutSide(path.dirname(place.repoDir));
+    }
+    return this.checkoutSide(await this.workspaceService.getWorkspacePath(workspaceId));
+  }
+
+  private checkoutSide(workspaceDir: string): WorkspaceSide {
+    return { workspaceDir, walker: this.disk, read: (abs) => fs.readFile(abs).catch(() => null), fromStore: false };
+  }
+
+  private async ensureSeededUnlocked(workspaceId: string, side?: WorkspaceSide): Promise<void> {
+    const at = side ?? this.checkoutSide(await this.workspaceService.getWorkspacePath(workspaceId));
+    const backupDir = this.backupDirOf(at.workspaceDir);
     try {
       await fs.access(backupDir);
       return;
     } catch {
       // missing → seed
     }
-    const workspaceDir = await this.workspaceService.getWorkspacePath(workspaceId);
+    const workspaceDir = at.workspaceDir;
     // **Stage into a tmp dir, then rename.** If `copyDiffableTree` throws
     // mid-stream (out-of-space, a transient EACCES on one file, etc.) we
     // must NOT leave a half-populated `backupDir` behind: future calls
@@ -233,7 +281,7 @@ export class DiffService implements IDiffService {
     const stagingDir = `${backupDir}.seed-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     try {
       await fs.mkdir(stagingDir, { recursive: true });
-      await this.copyDiffableTree(workspaceDir, stagingDir, workspaceDir);
+      await this.copyDiffableTree(workspaceDir, stagingDir, workspaceDir, at);
       try {
         await fs.rename(stagingDir, backupDir);
       } catch (renameErr) {
@@ -331,7 +379,11 @@ export class DiffService implements IDiffService {
   // ── path + walk helpers ─────────────────────────────────────────────────
 
   private async getBackupDir(workspaceId: string): Promise<string> {
-    const workspaceDir = await this.workspaceService.getWorkspacePath(workspaceId);
+    return this.backupDirOf(await this.workspaceService.getWorkspacePath(workspaceId));
+  }
+
+  /** The ledger of the workspace at `workspaceDir`. */
+  private backupDirOf(workspaceDir: string): string {
     const rel = path.relative(this.workspacesRoot, workspaceDir);
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
       throw new Error('Workspace lives outside workspacesRoot');
@@ -342,9 +394,11 @@ export class DiffService implements IDiffService {
   private async resolvePair(
     workspaceId: string,
     relativePath: string,
+    /** Where the caller reads the workspace (`readSide`); the checkout, made if missing, when not given. */
+    at?: string,
   ): Promise<{ workspaceDir: string; backupDir: string; fileAbs: string; backupAbs: string }> {
-    const workspaceDir = await this.workspaceService.getWorkspacePath(workspaceId);
-    const backupDir = await this.getBackupDir(workspaceId);
+    const workspaceDir = at ?? (await this.workspaceService.getWorkspacePath(workspaceId));
+    const backupDir = this.backupDirOf(workspaceDir);
     const fileAbs = path.resolve(workspaceDir, relativePath);
     const backupAbs = path.resolve(backupDir, relativePath);
     // Every review operation resolves its pair here — the file diff, accept,
@@ -363,15 +417,26 @@ export class DiffService implements IDiffService {
   }
 
   /** Mirror every diffable file under `currentDir` into `backupDir`, at the same path relative to `workspaceDir`. */
-  private async copyDiffableTree(workspaceDir: string, backupDir: string, currentDir: string): Promise<void> {
-    await this.disk.walk(currentDir, diffableWalk(), [
+  private async copyDiffableTree(
+    workspaceDir: string,
+    backupDir: string,
+    currentDir: string,
+    side: WorkspaceSide = this.checkoutSide(workspaceDir),
+  ): Promise<void> {
+    await side.walker.walk(currentDir, diffableWalk(), [
       {
         async onFile(dir, name) {
           if (!isDiffable(name)) return;
           const srcPath = path.join(currentDir, dir, name);
           const dstPath = path.join(backupDir, path.relative(workspaceDir, srcPath));
           await fs.mkdir(path.dirname(dstPath), { recursive: true });
-          await fs.copyFile(srcPath, dstPath);
+          if (!side.fromStore) {
+            await fs.copyFile(srcPath, dstPath);
+            return;
+          }
+          // Read from the repository: the bytes a checkout would hold.
+          const bytes = await side.read(srcPath);
+          if (bytes !== null) await fs.writeFile(dstPath, bytes);
         },
       },
     ]);
@@ -457,18 +522,24 @@ async function walkAll(disk: ITreeWalker, root: string, out: Set<string>): Promi
   ]);
 }
 
+/** Where a review reads the workspace side of the ledger: the checkout, or the repository for a branch with none. */
+interface WorkspaceSide {
+  readonly workspaceDir: string;
+  readonly walker: ITreeWalker;
+  /** A file's bytes; null when it cannot be read (absent, a folder), as the checkout's read answers. */
+  read(abs: string): Promise<Buffer | null>;
+  readonly fromStore: boolean;
+}
+
 async function computePending(
-  workspaceDir: string,
+  side: WorkspaceSide,
   backupDir: string,
   relativePath: string,
 ): Promise<PendingChange | null> {
   if (!isDiffable(relativePath)) return null;
-  const fileAbs = path.resolve(workspaceDir, relativePath);
+  const fileAbs = path.resolve(side.workspaceDir, relativePath);
   const backupAbs = path.resolve(backupDir, relativePath);
-  const [diskBuf, backupBuf] = await Promise.all([
-    fs.readFile(fileAbs).catch(() => null),
-    fs.readFile(backupAbs).catch(() => null),
-  ]);
+  const [diskBuf, backupBuf] = await Promise.all([side.read(fileAbs), fs.readFile(backupAbs).catch(() => null)]);
   if (diskBuf === null && backupBuf === null) return null;
   if (diskBuf !== null && backupBuf !== null && diskBuf.equals(backupBuf)) return null;
 

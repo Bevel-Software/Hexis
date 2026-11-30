@@ -175,6 +175,16 @@ export interface GitRunOptions {
    * ASCII. Default `'utf8'`.
    */
   encoding?: 'utf8' | 'buffer';
+  /**
+   * Read at most this many bytes of stdout: once they are in, git is stopped
+   * and the run answers with them, whatever the exit. Fewer bytes means the
+   * output ended there. For the start of a file that may be large (a
+   * transcript beside the knowledge graph's pages), where only its first
+   * kilobytes decide anything and the rest must never be held in memory. A
+   * runner that ignores it answers with all of stdout, so a caller cuts what
+   * it was given to the length it asked for.
+   */
+  stdoutLimit?: number;
 }
 
 /**

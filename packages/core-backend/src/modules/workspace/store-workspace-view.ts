@@ -10,6 +10,7 @@ import type {
 } from '../../shared/fs.contract.js';
 import { isSkippedEntry } from '../../shared/fs.contract.js';
 import { comparePathComponents } from '../../shared/path-order.js';
+import type { GitInternalsLinks } from '../../shared/git-internals.js';
 import { BevelIgnoreStack, walkFiles, walkTree } from '../kb-fs/index.js';
 import type { StoreTree } from './startup/store-tree.js';
 
@@ -21,7 +22,7 @@ import type { StoreTree } from './startup/store-tree.js';
  * lists both, as it would were the checkout there. Read only: a write makes
  * the checkout, and from then on the workspace is read from it.
  */
-export class StoreWorkspaceView implements IFsProbe, ITreeWalker {
+export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLinks {
   private readonly workspaceDir: string;
   private readonly repoName: string;
 
@@ -41,9 +42,54 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker {
     return this.tree.holds(p) ? this.tree : this.disk;
   }
 
+  /** The commit the repository folder is read at. */
+  get commit(): string | null {
+    return this.tree.commit;
+  }
+
+  /** The workspace folder: no folder may be there yet, and none is made. */
+  get root(): string {
+    return this.workspaceDir;
+  }
+
+  /** Whether `p` is the repository folder or below it: the paths the repository answers. */
+  holds(p: string): boolean {
+    return this.tree.holds(p);
+  }
+
+  /** The size of the file at `p` below the repository folder, following a link; null for a folder or nothing. */
+  sizeOf(p: string): Promise<number | null> {
+    return this.tree.sizeOf(p);
+  }
+
   /** The bytes of a file below the repository folder, as the repository holds them. */
   readBytes(p: string): Promise<Buffer> {
     return this.tree.readBytes(p);
+  }
+
+  /** At most the first `n` bytes of a file below the repository folder, never holding more of it (`StoreTree.readHead`). */
+  readHead(p: string, n: number): Promise<Buffer> {
+    return this.tree.readHead(p, n);
+  }
+
+  /** {@link readHead} of many files below the repository folder, in order, read together (`StoreTree.readHeads`). */
+  readHeads(paths: readonly string[], n: number): Promise<Buffer[]> {
+    return this.tree.readHeads(paths, n);
+  }
+
+  /** What the link at `p` holds; null when `p` is no link (`StoreTree.linkTarget`). */
+  linkTarget(p: string): Promise<string | null> {
+    return this.tree.linkTarget(p);
+  }
+
+  /**
+   * The git-folder rule's view of this workspace's links (`GitInternalsLinks`):
+   * where `p` lands with every link the repository holds followed, inside the
+   * repository folder or not (`StoreTree.landing`), null for a loop or past the hop limit, and
+   * undefined beside the repository folder, where the disk answers.
+   */
+  realPath(p: string): Promise<string | null | undefined> {
+    return this.tree.holds(p) ? this.tree.landing(p) : Promise.resolve(undefined);
   }
 
   /** Whether a link the repository holds lies along `p` (the path itself included). */
