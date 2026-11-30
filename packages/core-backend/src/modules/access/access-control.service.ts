@@ -3097,10 +3097,13 @@ export class AccessControlService implements IAccessControl {
       // A branch read from the repository: only "there is no such file to
       // read" (nothing there, a folder, a link that leads nowhere or round)
       // says the path has no rules of its own. Any other failure is git's,
-      // and a deny must not be dropped because git could not be asked: it is
-      // said, and the check fails.
+      // and a deny must not be dropped because git could not be asked: the
+      // check fails closed, the way every other git read of the rules does
+      // (`AccessUnreadableError`, a 503).
       const code = (err as { code?: unknown } | null)?.code;
-      if (commit !== null && !isAbsence(err) && code !== 'EISDIR' && code !== 'ELOOP') throw err;
+      if (commit !== null && !isAbsence(err) && code !== 'EISDIR' && code !== 'ELOOP') {
+        throw new AccessUnreadableError(commit, relativePath);
+      }
       return null;
     }
     return ownEntriesFromText(text, relativePath);

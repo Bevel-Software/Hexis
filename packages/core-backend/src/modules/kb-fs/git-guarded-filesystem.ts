@@ -86,13 +86,6 @@ export class GitGuardedFilesystem extends LocalFilesystem {
   }
 
   /**
-   * The recursion is done HERE, not in `LocalFilesystem`: its recursive walk
-   * calls back into this override for every child directory, and the git
-   * folder would refuse the whole listing instead of being left out of it.
-   * Same order and naming as the base (each directory followed by its
-   * `dir/child` entries), with the git folder and links into it filtered first.
-   */
-  /**
    * The entries of ONE folder, as they are, not filtered and not gone down
    * into: the disk's. A filesystem that lists from somewhere else (a branch
    * read from the repository) answers here, and gets from {@link readdir}
@@ -107,6 +100,13 @@ export class GitGuardedFilesystem extends LocalFilesystem {
     return entry.type === 'directory';
   }
 
+  /**
+   * The recursion is done HERE, not in `LocalFilesystem`: its recursive walk
+   * calls back into this override for every child directory, and the git
+   * folder would refuse the whole listing instead of being left out of it.
+   * Same order and naming as the base (each directory followed by its
+   * `dir/child` entries), with the git folder and links into it filtered first.
+   */
   override async readdir(inputPath: string, options?: ListOptions): Promise<FileEntry[]> {
     await this.assertNotGitInternals(inputPath);
     const { recursive, maxDepth, ...flat } = options ?? {};

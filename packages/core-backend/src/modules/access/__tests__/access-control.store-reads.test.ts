@@ -202,11 +202,11 @@ describe('the access check reads a draft with no checkout at its commit', () => 
     // Readable git: the file's own deny holds.
     expect(await svc.canRead(WS, 'out@x.io', 'Open/Doc.md')).toBe(false);
     down.file = (await git(root, ['-C', repository, 'rev-parse', `refs/remotes/origin/${DRAFT}:Open/Doc.md`])).trim();
-    const answer = await accessOf(ws, NO_MAPS).canRead(WS, 'out@x.io', 'Open/Doc.md').then(
-      (allowed) => allowed,
-      () => 'failed' as const,
-    );
-    expect(answer).not.toBe(true);
+    // Not an answer at all, neither yes nor no: the rules could not be read (a 503).
+    await expect(accessOf(ws, NO_MAPS).canRead(WS, 'out@x.io', 'Open/Doc.md')).rejects.toMatchObject({
+      name: 'AccessUnreadableError',
+      status: 503,
+    });
     expect(await exists(checkoutDir())).toBe(false);
   }, 180_000);
 
