@@ -461,10 +461,13 @@ export function hexisMcpJsonSnippet(baseUrl: string, bearer?: string): string {
  * carry `$` or backtick, and quoting only the value that looks dangerous is
  * how the other one bites later. Keyless = interactive sign-in, same as
  * {@link hexisMcpJsonSnippet}.
+ *
+ * `scope: 'user'` adds the server for every project of the person rather
+ * than the folder the command runs in (`claude mcp add --scope user`).
  */
-export function hexisMcpClaudeCommand(baseUrl: string, bearer?: string): string {
+export function hexisMcpClaudeCommand(baseUrl: string, bearer?: string, options: { scope?: 'user' } = {}): string {
   return (
-    `claude mcp add ${MCP_SERVER_KEY}` +
+    `claude mcp add${options.scope ? ` --scope ${options.scope}` : ''} ${MCP_SERVER_KEY}` +
     ` --env HEXIS_URL="${escapeForDoubleQuotes(baseUrl)}"` +
     (bearer ? ` --env HEXIS_CONNECTION_KEY="${escapeForDoubleQuotes(bearer)}"` : '') +
     ` -- npx -y @bevel-software/hexis-mcp@latest`

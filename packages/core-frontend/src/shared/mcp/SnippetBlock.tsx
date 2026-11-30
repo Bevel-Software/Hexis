@@ -8,17 +8,21 @@ import { useCopyFeedback } from './useCopyFeedback';
  * One snippet and the button that copies it: the copy rides the block it
  * copies. Its own component so one view can carry several (Other tools shows
  * the bare address AND the configuration), each with its own checkmark.
+ * `CopyBlock` renders this too, so every snippet with a copy button in
+ * `shared/mcp` answers a copy the same way.
  *
  * Copying says so as a checkmark for anyone watching and as a live-region
  * announcement for anyone not. A failure is reported, never swallowed: the
- * icon turns into a cross, the live region says so, and `onCopyFailed` lets a
- * page with a toast name the alternative (select the text) as well.
+ * icon turns into a cross, the live region says so, the text is selected and
+ * a line says how to copy it by hand, and `onCopyFailed` lets a page with a
+ * toast name the alternative as well.
  */
 export function SnippetBlock({
   value,
   copyLabel,
   label,
   wrap = false,
+  rows,
   onCopyFailed,
   className,
 }: {
@@ -29,11 +33,19 @@ export function SnippetBlock({
   label?: string;
   /** Show the whole value on several lines instead of scrolling it sideways: for the one command a dialog exists to hand over. */
   wrap?: boolean;
+  /**
+   * Show the value in a read-only field this many rows tall instead of a
+   * block: for values handed over one by one to fill a form elsewhere
+   * (credentials, a token). A field can be focused and selected from the
+   * keyboard, and it selects itself when it is.
+   */
+  rows?: number;
   onCopyFailed?: () => void;
   className?: string;
 }) {
   const { status, copy } = useCopyFeedback();
   const textRef = useRef<HTMLDivElement>(null);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
 
   async function copyValue() {
     if ((await copy(value)) !== 'failed') return;
@@ -41,6 +53,12 @@ export function SnippetBlock({
     // A refused copy stays said until the next try, and the text is selected,
     // so the way round (the keyboard's own copy) is one key away. A cross that
     // flashed for a second and a half looked the same as nothing happening.
+    const field = fieldRef.current;
+    if (field) {
+      field.focus();
+      field.select();
+      return;
+    }
     const text = textRef.current;
     const selection = typeof window.getSelection === 'function' ? window.getSelection() : null;
     if (text && selection) selection.selectAllChildren(text);
@@ -54,16 +72,28 @@ export function SnippetBlock({
           copies it. */}
       <div className="relative">
         <div className="rounded-lg border border-line bg-sunken">
-          <div
-            ref={textRef}
-            className={cn(
-              'mr-10 overflow-x-auto py-2.5 pl-3',
-              'font-mono text-detail text-ink',
-              wrap ? 'whitespace-pre-wrap break-all' : value.includes('\n') ? 'whitespace-pre' : 'whitespace-nowrap',
-            )}
-          >
-            {value}
-          </div>
+          {rows !== undefined ? (
+            <textarea
+              ref={fieldRef}
+              readOnly
+              value={value}
+              rows={rows}
+              aria-label={label}
+              onFocus={(e) => e.currentTarget.select()}
+              className="block w-full resize-none bg-transparent py-2.5 pl-3 pr-10 font-mono text-detail text-ink"
+            />
+          ) : (
+            <div
+              ref={textRef}
+              className={cn(
+                'mr-10 overflow-x-auto py-2.5 pl-3',
+                'font-mono text-detail text-ink',
+                wrap ? 'whitespace-pre-wrap break-all' : value.includes('\n') ? 'whitespace-pre' : 'whitespace-nowrap',
+              )}
+            >
+              {value}
+            </div>
+          )}
         </div>
         <IconButton
           size={24}

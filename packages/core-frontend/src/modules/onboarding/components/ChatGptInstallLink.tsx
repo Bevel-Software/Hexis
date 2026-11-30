@@ -1,24 +1,24 @@
 import { ExternalLink } from 'lucide-react';
-import { buttonClasses } from '../components';
-import { canDeepLink, chatgptInstallUrl } from './connect-snippets';
+import { buttonClasses } from '../../../shared/components';
+import { canDeepLink, chatgptInstallUrl } from '../../../shared/mcp';
 
 /**
- * The ChatGPT counterpart of {@link ClaudeInstallLink} — with one honest
+ * The ChatGPT counterpart of `ClaudeInstallLink`, with one honest
  * difference. Claude's link PREFILLS the connector; ChatGPT publishes no
  * such link, so this one only opens ChatGPT's settings. The person still
  * opens Plugins, turns on Developer Mode, presses Create, types the name and
- * pastes the URL. It is a shortcut through a menu
- * nobody finds on the first try, not a grant of anything — which is why it
- * carries no warning, and why every surface that shows it also shows the
- * name and the URL to paste.
+ * pastes the URL. It is a shortcut through a menu nobody finds on the first
+ * try, not a grant of anything, which is why it carries no warning.
+ *
+ * `AgentClientPicker` is its one surface: it renders the link after the
+ * address to paste, and the name to type is in that option's "Step by step"
+ * row.
  *
  * Same gate as the Claude link: ChatGPT fetches the server from OpenAI's
  * infrastructure, so an endpoint Anthropic could not reach (plain http,
- * localhost, private ranges — see `canDeepLink`) is one OpenAI cannot reach
+ * localhost, private ranges, see `canDeepLink`) is one OpenAI cannot reach
  * either, and a button that opens a dialog you cannot complete is worse than
- * none. No `showHint` variant: on the one surface that wants the operator
- * hint, this renders next to the Claude link, whose hint already names both
- * products and the variable that fixes them.
+ * none. Where it renders nothing, the picker says in one line why.
  */
 export function ChatGptInstallLink({
   mcpUrl,

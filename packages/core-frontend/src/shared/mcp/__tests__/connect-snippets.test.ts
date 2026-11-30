@@ -496,6 +496,13 @@ describe('snippets: one builder per client, keyed or not', () => {
       );
     });
 
+    it('adds the server for every project when asked for the user scope, and only then', () => {
+      expect(hexisMcpClaudeCommand(BASE, undefined, { scope: 'user' })).toBe(
+        `claude mcp add --scope user skills-tools-knowledge --env HEXIS_URL="${BASE}" -- npx -y @bevel-software/hexis-mcp@latest`,
+      );
+      expect(hexisMcpClaudeCommand(BASE)).not.toContain('--scope');
+    });
+
     /**
      * The env values sit inside double quotes on a POSIX shell, where `"`,
      * `$`, backtick and backslash are still read. A key carrying one of them

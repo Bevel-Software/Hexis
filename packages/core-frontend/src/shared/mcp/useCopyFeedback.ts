@@ -5,11 +5,12 @@ import { copyToClipboard } from '../../lib/clipboard';
 export type CopyStatus = 'idle' | 'copied' | 'failed';
 
 /**
- * The one copy-feedback policy every copy button here follows: the
- * clipboard write, the "Copied" that fades after 1500ms, the refusal that
- * stays said until the next try, and a repeat copy that is announced again.
- * `CopyBlock`, `SnippetBlock` and the onboarding module's "Copy prompt"
- * button are presentations of THIS; none keeps a timer or a status of its own.
+ * One copy-feedback policy: the clipboard write, the "Copied" that fades
+ * after 1500ms, the refusal that stays said until the next try, and a repeat
+ * copy that is announced again. `SnippetBlock` (and `CopyBlock`, which renders
+ * it) and the onboarding module's "Copy prompt" button are presentations of
+ * THIS and keep no timer or status of their own. Older copy buttons elsewhere
+ * in the app still keep their own and are not covered by this sentence.
  *
  * - `copy(text)` resolves to the status that copy left: `copied`, `failed`
  *   (so a caller can add its own answer to a refusal: select the text, show
@@ -38,9 +39,17 @@ export function useCopyFeedback(): {
   const [status, setStatus] = useState<CopyStatus>('idle');
   // One timer, cleared before it is replaced and when the page unmounts.
   const resetTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(resetTimer.current), []);
   // Which copy is the latest; an answer from any other is dropped.
   const latest = useRef(0);
+  // Unmounting retires every copy still on its way, so an answer that lands
+  // afterwards is dropped like any other stale one and arms no timer.
+  useEffect(
+    () => () => {
+      latest.current++;
+      window.clearTimeout(resetTimer.current);
+    },
+    [],
+  );
 
   const copy = useCallback(async (text: string): Promise<CopyStatus> => {
     const request = ++latest.current;

@@ -1,11 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { ChatGptInstallLink } from '../ChatGptInstallLink';
+import { ChatGptInstallLink } from '../components/ChatGptInstallLink';
 
 /**
- * Two states, not three: a live button on a reachable address and nothing on
- * a dead one. There is no hint variant — the Claude link next to it on the
- * settings page carries the operator hint for both.
+ * Two states: a live button on a reachable address and nothing on a dead
+ * one. Saying why there is none is the picker's job, not the link's.
  */
 describe('ChatGptInstallLink', () => {
   it('opens ChatGPT’s connector settings for a reachable https address', () => {

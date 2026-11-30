@@ -1,14 +1,9 @@
 import { useState } from 'react';
-import {
-  ChatGptInstallLink,
-  ClaudeInstallLink,
-  MoreRow,
-  SegmentedChoice,
-  SnippetBlock,
-  canDeepLink,
-} from '../../../shared/mcp';
+import { ClaudeInstallLink, MoreRow, SnippetBlock, canDeepLink } from '../../../shared/mcp';
 import { AGENT_CLIENTS, type AgentClient } from '../agent-clients';
+import { ChatGptInstallLink } from './ChatGptInstallLink';
 import { CopyPromptButton } from './CopyPromptButton';
+import { SegmentedChoice } from './SegmentedChoice';
 
 /** Instructions are read to act on, so they get the reading size and colour, not the size of a date. */
 const HINT = 'text-detail leading-normal text-ink-muted';
@@ -18,11 +13,11 @@ const HINT = 'text-detail leading-normal text-ink-muted';
  *
  * A reader meets a choice, then a single action: a button where the agent can
  * be connected in one click, otherwise one short line and one thing to copy.
- * Every other way in, and every "if it fails", is a closed row underneath.
- * The page never shows two things to copy at once.
+ * Every other way in, and every "if it fails", is a closed row underneath,
+ * and the rows share one group, so at most one of them is open at a time.
  *
- * The welcome page and the External agent access page both render THIS, so
- * connecting an agent looks and reads the same wherever it is offered.
+ * `ConnectYourAgent` renders this on the welcome page and on External agent
+ * access, so connecting an agent looks and reads the same on both.
  */
 export function AgentClientPicker({
   mcpUrl,

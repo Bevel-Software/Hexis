@@ -164,6 +164,22 @@ describe('useCopyFeedback', () => {
     expect(result.current.status).toBe('idle');
   });
 
+  /** A copy still on its way when the page goes: its answer changes nothing and leaves no timer behind. */
+  it('arms no timer for an answer that lands after unmount', async () => {
+    vi.useFakeTimers();
+    let land!: () => void;
+    stubClipboard({ writeText: vi.fn().mockReturnValueOnce(new Promise<void>((resolve) => (land = resolve))) });
+    const { result, unmount } = renderHook(() => useCopyFeedback());
+    let pending!: Promise<string>;
+    act(() => {
+      pending = result.current.copy('hello');
+    });
+    unmount();
+    land();
+    expect(await pending).toBe('idle');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('clears the checkmark when a copy fails right after one succeeded', async () => {
     const writeText = vi
       .fn()

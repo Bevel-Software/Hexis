@@ -1,10 +1,9 @@
 import { useRef } from 'react';
-import { cn } from '../../lib/utils';
+import { cn } from '../../../lib/utils';
 
 /**
- * One choice out of a few, as a segmented row: the control the welcome page
- * picks an agent with, shared so every "which one are you?" on the connection
- * pages looks and drives the same.
+ * One choice out of a few, as a segmented row: the control `AgentClientPicker`
+ * picks an agent with, on the welcome page and on External agent access.
  *
  * A radiogroup, not a row of `aria-pressed` toggles: the options are mutually
  * exclusive and one is always chosen, which is what `radio` means and what
