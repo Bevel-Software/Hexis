@@ -425,6 +425,15 @@ export class GitService implements IGitService {
    * commit is announced from — a new way of committing reports here or it is
    * not announced at all, which a test pins.
    */
+  /**
+   * A commit landed elsewhere in the git layer, announced as this service
+   * announces its own (`landed`): a draft's bundle of saves held in the
+   * database (`DraftBundler`), one commit per person, as that person.
+   */
+  reportBundleLanded(workspaceId: string, branch: string, user: AuthUser, repoRelativePaths: readonly string[]): void {
+    this.landed(workspaceId, branch, user, repoRelativePaths);
+  }
+
   private landed(workspaceId: string, branch: string, user: AuthUser, repoRelativePaths: readonly string[]): void {
     this.hooks.commitLanded({
       workspaceId,

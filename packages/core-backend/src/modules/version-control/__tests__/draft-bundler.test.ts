@@ -7,6 +7,9 @@ import path from 'node:path';
 import { NodeGitRunner } from '../index.js';
 import { GitDraftStore } from '../../workspace/index.js';
 import { DraftBundleWorker, DraftBundler, bundleWindowMs, commitMessage } from '../draft-bundler.js';
+import { VersionControlHooks } from '../version-control-hooks.js';
+import { realGitService } from '../../../__tests__/real-version-control.js';
+import { testKbContext } from '../../../__tests__/kb-context.js';
 import type { DraftSave, DraftSavesService } from '../draft-saves.service.js';
 
 /**
@@ -241,5 +244,16 @@ describe('the bundling window and its worker', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('a bundle’s commit, announced', () => {
+  it('goes out from the git service, as a save’s commit does: the person, and the paths under the repository folder', () => {
+    const hooks = new VersionControlHooks();
+    const heard: unknown[] = [];
+    hooks.onCommitLanded((change) => heard.push(change));
+    const ann = { id: 'u-ann', email: 'ann@x.io', name: 'Ann', role: 'member' } as never;
+    realGitService({} as never, hooks, testKbContext({ kbDirName: 'knowledge-base' })).reportBundleLanded(WS, DRAFT, ann, ['KnowledgeBase/Guide.md']);
+    expect(heard).toEqual([{ workspaceId: WS, branch: DRAFT, paths: ['knowledge-base/KnowledgeBase/Guide.md'], byUser: ann }]);
   });
 });

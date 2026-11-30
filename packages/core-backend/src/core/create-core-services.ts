@@ -1810,7 +1810,7 @@ export async function createCoreServices(
   // A draft with no checkout: its saves held in the database become one commit
   // per person on the draft, published, once its oldest is older than the
   // bundling window (`KB_SAVE_BUNDLE_WINDOW_MS`, three minutes by default).
-  // Each person's commit is announced as a save's is, as that person.
+  // Each person's commit is announced by the git service, as a save's is, as that person.
   const draftBundler = new DraftBundler({
     saves: draftSaves,
     runner: gitRunner,
@@ -1819,7 +1819,7 @@ export async function createCoreServices(
       void authService.getUserByEmail(authorEmail).then(
         (byUser) => {
           // An address with no account (erased since the save) has no one for a reaction to act as.
-          if (byUser) versionControlHooks.commitLanded({ workspaceId, branch, paths: paths.map((p) => `${kbDirName}/${p}`), byUser });
+          if (byUser) gitService.reportBundleLanded(workspaceId, branch, byUser, paths);
         },
         () => undefined,
       );
