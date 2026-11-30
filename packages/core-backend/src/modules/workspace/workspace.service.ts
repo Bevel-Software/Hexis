@@ -15,7 +15,7 @@ import {
   type ExistingEntryKind,
 } from '@bevel-software/platform-shared';
 import { isAbsence, type IFsProbe, type IgnoreRules, type ITreeWalker, type TreeWalkOptions } from '../../shared/fs.contract.js';
-import { BevelIgnoreStack, PathHeldError, WorkspaceMutex, assertRepoRootNameFree, normalizeWorkspacePath, assertValidBranchName, normalizeRepositoryAddress, sameRepository } from '../kb-fs/index.js';
+import { BevelIgnoreStack, PathHeldError, WorkspaceMutex, assertRepoRootNameFree, normalizeWorkspacePath, assertValidBranchName, normalizeRepositoryAddress, readRefSha, sameRepository } from '../kb-fs/index.js';
 import type { IKeyedLock, ISignal, JobDeclaration } from '../../contracts/state/index.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import { LOCKS } from '../../contracts/locks.js';
@@ -710,32 +710,56 @@ export class WorkspaceService implements IWorkspaceService {
       throw new Error(`git fetch origin failed: ${this.repository.lastFetchFailure() ?? 'unknown failure'}`);
     }
     const tip = `refs/remotes/origin/${branch}`;
-    // Read with no lock, on purpose: these git calls only read the
-    // repository's refs and objects, and an object never changes. A tip that
-    // moves while it is read is the staleness every read of a draft
-    // tolerates: the next read is of the new tip. A branch pruned between
-    // the two calls below fails this one read with git's error, and the next
-    // read finds it gone and is answered by the checkout path.
-    try {
-      await this.gitRunner.run(this.repository.dir, ['show-ref', '--verify', '--quiet', tip]);
-    } catch (err) {
-      // Not on the remote (`show-ref` says so with exit 1 and nothing else):
-      // the checkout path answers it, as it always has. Any other failure is
-      // git's, and is said.
-      if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut) return null;
-      throw err;
+    // Read with no lock, on purpose: only the repository's refs and objects
+    // are read, and an object never changes. A tip that moves while it is
+    // read is the staleness every read of a draft tolerates: the next read
+    // is of the new tip.
+    //
+    // WHERE THE TIP IS READ FROM: the ref files, with no process. This is
+    // asked several times by every read of the draft (the tool's filesystem,
+    // the read itself, the git-folder guard, the access check), and asked of
+    // git it was two processes each time: under 750 readers the server spent
+    // its time starting git, and answered in seconds where a checkout
+    // answers in milliseconds (the rig, 2026-11-30). Git is asked only for
+    // what the files cannot say, and once for the tree of a commit this
+    // worker has not read the draft at before.
+    const fromFiles = await readRefSha(this.repository.dir, tip);
+    // Not on the remote: the checkout path answers it, as it always has.
+    if (fromFiles === 'missing') return null;
+    let commit: string;
+    let tree: string | undefined;
+    if (fromFiles !== 'unreadable') {
+      commit = fromFiles.sha;
+    } else {
+      // The files could not decide (a ref format this reader does not know):
+      // git does. A branch pruned between the two calls fails this one read
+      // with git's error, and the next read finds it gone.
+      try {
+        await this.gitRunner.run(this.repository.dir, ['show-ref', '--verify', '--quiet', tip]);
+      } catch (err) {
+        // Not on the remote (`show-ref` says so with exit 1 and nothing
+        // else). Any other failure is git's, and is said.
+        if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut) return null;
+        throw err;
+      }
+      const out = (await this.gitRunner.run(this.repository.dir, ['rev-parse', `${tip}^{commit}`, `${tip}^{tree}`])).stdout;
+      const [askedCommit, askedTree] = out.trim().split('\n').map((line) => line.trim());
+      if (!askedCommit || !askedTree) throw new Error(`git rev-parse gave no commit and tree for ${tip}`);
+      commit = askedCommit;
+      tree = askedTree;
     }
-    const out = (await this.gitRunner.run(this.repository.dir, ['rev-parse', `${tip}^{commit}`, `${tip}^{tree}`])).stdout;
-    const [commit, tree] = out.trim().split('\n').map((line) => line.trim());
-    if (!commit || !tree) throw new Error(`git rev-parse gave no commit and tree for ${tip}`);
-    // A write may have made the checkout while the refs were read: from then
-    // on the checkout answers, as it does for every later read.
-    if (this.branchDirs.has(branch) || (await besideDisk.exists(repoDir))) return null;
     let read = this.storeTrees.get(branch);
     if (!read || read.commit !== commit) {
+      // A commit's tree never changes: asked once, when the tip is new here.
+      tree ??= (await this.gitRunner.run(this.repository.dir, ['rev-parse', `${commit}^{tree}`])).stdout.trim();
+      if (!tree) throw new Error(`git rev-parse gave no tree for ${commit}`);
       read = new StoreTree(repoDir, commit, tree, objects);
-      this.storeTrees.set(branch, read);
     }
+    // A write may have made the checkout while the refs were read: from then
+    // on the checkout answers, as it does for every later read. Looked at
+    // last, after everything this read waited for.
+    if (this.branchDirs.has(branch) || (await besideDisk.exists(repoDir))) return null;
+    this.storeTrees.set(branch, read);
     return { workspaceDir, view: new StoreWorkspaceView(read, besideDisk) };
   }
 
@@ -907,6 +931,17 @@ export class WorkspaceService implements IWorkspaceService {
   private async hasHeardOfBranch(branch: string): Promise<boolean> {
     if (this.branchDirs.has(branch)) return true;
     if (this.branchesEverHeardOf.has(branch)) return true;
+    // The repository's own record of the remote: a branch whose tip a fetch
+    // brought is one the platform has heard of, whether or not it has a
+    // checkout. This is what answers for a draft that is read from the
+    // repository and never checked out: without it every tool call on such a
+    // draft asked the remote whether the branch exists (`isBranchMissing`),
+    // a process and a network round trip each (the rig, 2026-11-30).
+    const tip = await readRefSha(this.repository.dir, `refs/remotes/origin/${branch}`);
+    if (tip !== 'missing' && tip !== 'unreadable') {
+      this.branchesEverHeardOf.add(branch);
+      return true;
+    }
     try {
       await fs.access(path.join(this.workspacesRoot, workspaceIdForBranch(branch), this.kbDirName, '.git'));
       return true;

@@ -238,13 +238,83 @@ describe('the workspace service reads a draft with no checkout from the reposito
     const real = new NodeGitRunner();
     const failing = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
       run: (async (cwd: string, args: string[], opts?: unknown) => {
-        if (args[0] === 'show-ref') throw new GitRunError('git show-ref failed: the repository is locked', { exitCode: 128, stderr: 'fatal: locked' });
+        // The one thing git is asked about the draft's tip: the tree of its commit.
+        if (args[0] === 'rev-parse' && String(args[1]).endsWith('^{tree}')) {
+          throw new GitRunError('git rev-parse failed: the repository is locked', { exitCode: 128, stderr: 'fatal: locked' });
+        }
         return (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
       }) as NodeGitRunner['run'],
     });
     const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), failing);
     svc.readCheckoutlessFromStore(realDisk(), storeObjects(failing));
     await expect(svc.readFile(WS, 'KnowledgeBase/Guide.md')).rejects.toThrow(/locked/);
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  /**
+   * When the ref files cannot say where the draft's tip is (here: a marker of
+   * a ref format the reader does not know), git is asked, as before the files
+   * were read at all: the read works, and a failure of git's is still said.
+   */
+  it('asks git for the tip when the ref files cannot say, and says its failure', async () => {
+    // Make the repository, then leave the marker that makes the ref reader step aside.
+    expect(await service().readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+    await fs.mkdir(path.join(repositoryDir(), 'reftable'));
+    const real = new NodeGitRunner();
+    const asked: string[] = [];
+    let locked = false;
+    const watching = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
+      run: (async (cwd: string, args: string[], opts?: unknown) => {
+        if (args[0] === 'show-ref') {
+          asked.push('show-ref');
+          if (locked) throw new GitRunError('git show-ref failed: the repository is locked', { exitCode: 128, stderr: 'fatal: locked' });
+        }
+        return (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as NodeGitRunner['run'],
+    });
+    const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), watching);
+    svc.readCheckoutlessFromStore(realDisk(), storeObjects());
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+    expect(asked).toContain('show-ref');
+    locked = true;
+    await expect(svc.readFile(WS, 'KnowledgeBase/Guide.md')).rejects.toThrow(/locked/);
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  /**
+   * Where a draft is read from is asked several times by every read of it
+   * (the read, the git-folder guard, the access check, the tool's filesystem).
+   * Asked of git each time, 750 readers of one draft kept the server starting
+   * processes and it answered in seconds (the rig, 2026-11-30). The tip is
+   * read from the ref files, and git is asked once for the tree of a commit.
+   */
+  it('finds the draft\'s tip without starting git: many reads ask git for the tip once', async () => {
+    const real = new NodeGitRunner();
+    const asked: string[] = [];
+    const counting = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
+      run: (async (cwd: string, args: string[], opts?: unknown) => {
+        if (args[0] === 'show-ref' || args[0] === 'rev-parse') asked.push(args.join(' '));
+        // The question a tool call asks before it runs: does the branch exist on the remote?
+        if (args.includes('ls-remote')) asked.push('ls-remote');
+        return (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as NodeGitRunner['run'],
+    });
+    const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), counting);
+    svc.readCheckoutlessFromStore(realDisk(), storeObjects());
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+    const afterFirst = asked.length;
+    expect(asked.filter((a) => a.startsWith('show-ref'))).toEqual([]);
+    expect(asked.filter((a) => a.endsWith('^{tree}'))).toHaveLength(1);
+    for (let i = 0; i < 10; i++) {
+      // A tool call, as the handler makes it: is the branch there at all, then the read.
+      expect(await svc.isBranchMissing(DRAFT)).toBe(false);
+      await svc.readFile(WS, 'KnowledgeBase/Guide.md');
+      await svc.isFile(WS, 'KnowledgeBase/Team');
+      await svc.readPlaceOf(WS);
+      await svc.checkoutDirToGuard(WS);
+    }
+    // Neither the tip nor the branch's existence was asked of git or of the remote again.
+    expect(asked.slice(afterFirst)).toEqual([]);
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 
@@ -339,8 +409,8 @@ describe('the workspace service reads a draft with no checkout from the reposito
     const racing = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
       run: (async (cwd: string, args: string[], opts?: unknown) => {
         const out = await (real.run as (...a: unknown[]) => Promise<unknown>)(cwd, args, opts);
-        // Between the ref check and the read of the tip, a write makes the checkout and saves into it.
-        if (args[0] === 'show-ref' && !made) {
+        // While the tip's tree is being asked for, a write makes the checkout and saves into it.
+        if (args[0] === 'rev-parse' && String(args[1]).endsWith('^{tree}') && !made) {
           made = true;
           await at.svc!.getOrCreateForBranch(DRAFT);
           await fs.writeFile(path.join(checkoutDir(), 'KnowledgeBase/Guide.md'), '# Guide, just written\n');
