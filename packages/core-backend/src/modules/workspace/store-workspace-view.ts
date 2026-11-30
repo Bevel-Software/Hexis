@@ -75,7 +75,7 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
   /**
    * The git-folder rule's view of this workspace's links (`GitInternalsLinks`):
    * where `p` lands with every link the repository holds followed, inside the
-   * repository folder or not (`StoreTree.landing`), null for a loop, and
+   * repository folder or not (`StoreTree.landing`), null for a loop or past the hop limit, and
    * undefined beside the repository folder, where the disk answers.
    */
   realPath(p: string): Promise<string | null | undefined> {

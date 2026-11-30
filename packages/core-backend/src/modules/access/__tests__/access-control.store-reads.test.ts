@@ -243,6 +243,14 @@ describe('the access check reads a draft with no checkout at its commit', () => 
     ]) {
       expect(refAtCommit(ref, c), ref).toBeNull();
     }
+    // Another checkout's own refs through git's spellings for them, refused...
+    for (const ref of ['worktrees/other/AUTO_MERGE', 'worktrees/other/refs/rewritten/x', 'main-worktree/ORIG_HEAD', 'main-worktree/refs/worktree/y']) {
+      expect(refAtCommit(ref, c), ref).toBeNull();
+    }
+    // ...but a branch merely named under those words is a branch.
+    expect(refAtCommit('worktrees/notes', c)).toBe('worktrees/notes');
+    expect(refAtCommit('worktrees/team/plan', c)).toBe('worktrees/team/plan');
+    expect(refAtCommit('main-worktree/draft~1', c)).toBe('main-worktree/draft~1');
     // Shared names, with steps, are asked as they are.
     expect(refAtCommit('main^{commit}', c)).toBe('main^{commit}');
     expect(refAtCommit('origin/ann/draft~2', c)).toBe('origin/ann/draft~2');
