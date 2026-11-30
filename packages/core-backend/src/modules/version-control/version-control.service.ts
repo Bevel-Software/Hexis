@@ -914,12 +914,14 @@ export class VersionControlService implements IVersionControlService {
           ...cr,
           url: summary?.url ?? `/change-requests/${cr.number}`,
           proposesNothing: empty,
-          withdrawn: !empty && cr.end === 'source',
+          // Only a request that could be read can be withdrawn: the deletion
+          // closes it from that reading, so one it cannot read still blocks.
+          withdrawn: !empty && cr.end === 'source' && summary !== null,
           visible,
         });
       }
-      // A request FROM the branch never blocks: the deletion withdraws it.
-      const blocking = open.find((cr) => !cr.proposesNothing && cr.end !== 'source');
+      // A request FROM the branch does not block: the deletion withdraws it.
+      const blocking = open.find((cr) => !cr.proposesNothing && !cr.withdrawn);
       if (blocking) refusals.push(this.openRequestRefusal(name, blocking, blocking.visible));
       // Not coverable by `discardUnmerged`: these are a person's saves on
       // their way into the branch, not work already on it.

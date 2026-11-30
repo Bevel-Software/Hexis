@@ -131,14 +131,14 @@ export function registerToolManualsTools(
     // hidden tool's entry CONTAINS is on the field below rather than here.
     description:
       'Configuration status of every `.tool` the current user can access: what each needs set up and what is ' +
-      'configured, as `{ tools, invalid, onBranchOnly, note? }`. Scoped to the CALLER: a `.tool` it cannot READ is ' +
+      'configured, as `{ tools, invalid, onBranchOnly, connectUrl, note? }`. Scoped to the CALLER: a `.tool` it cannot READ is ' +
       "absent, and a `user` variable's flags are the caller's own. An `admin` variable with `oauth` is a WORKSPACE " +
       "connection: `authorized` is the owner's connection, which only a writer of the tool can make or remake. " +
       'Secret VALUES are never returned or set through a tool: an admin enters them in the tool editor; users sign ' +
       'in on /connect. Setting shared secrets is gated by `canWrite` on the `.tool` FILE (its frontmatter verbs and ' +
       'the access.md chain), not by a platform role. `hiddenTools` names the tools Hexis hides for an invalid ' +
       'schema. The listing is the RELEASED catalog (default branch only): a server or `.tool` declared on a draft is ' +
-      'not listed, callable or signed-in-able until merged. Pass `branch` and `onBranchOnly` names every tool ' +
+      'not listed, callable or signed in to until merged. Pass `branch`: `onBranchOnly` names each tool ' +
       'declared there that the default branch does not serve yet — open a change request and ask the user to merge it.',
     path: '/api/agent/tools/list_tool_setup',
     inputs: {

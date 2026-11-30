@@ -253,20 +253,14 @@ function statesStatus(message: string, status: number): boolean {
 const ACCESS_STATUSES = [401, 403, 404];
 
 /**
- * Whether a tool failure is one a credential could explain: the transport's
- * own status, or the status `message` states, is one of
- * {@link ACCESS_STATUSES}. Reads `err` under a guard, as every reader in this
- * file does, since it runs inside catch paths.
+ * Whether a tool failure is one a credential could explain. The transport's
+ * own status decides when it carries one, read as {@link nonJsonFailure}
+ * reads it; only a failure that carries none is judged by the status its
+ * `message` states. The status is one of {@link ACCESS_STATUSES}.
  */
 export function isAccessFailure(err: unknown, message: string): boolean {
-  let status: unknown;
-  try {
-    const e = err as { status?: unknown; response?: { status?: unknown } };
-    status = e?.status ?? e?.response?.status;
-  } catch {
-    status = undefined;
-  }
-  if (Number.isInteger(status)) return ACCESS_STATUSES.includes(status as number);
+  const status = readNumber(err, ['response', 'status']) ?? readNumber(err, ['status']);
+  if (status !== undefined) return ACCESS_STATUSES.includes(status);
   return ACCESS_STATUSES.some((s) => statesStatus(message, s));
 }
 

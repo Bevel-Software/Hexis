@@ -695,10 +695,15 @@ export function registerVersionControlTools(
               number: { type: 'integer' },
               end: { type: 'string', enum: ['source', 'target'] },
               url: { type: 'string', description: 'Link to the request in the app.' },
-              proposesNothing: { type: 'boolean', description: 'True when the delete would close it rather than be refused by it.' },
+              proposesNothing: {
+                type: 'boolean',
+                description: 'True for a request that proposes nothing any more: the delete closes it.',
+              },
               withdrawn: {
                 type: 'boolean',
-                description: 'True for a request from this branch that still proposes something: the delete withdraws it.',
+                description:
+                  'True for a request from this branch that still proposes something: the delete withdraws it. ' +
+                  'A request with both false refuses the delete.',
               },
             },
             required: ['number', 'end', 'url', 'proposesNothing', 'withdrawn'],

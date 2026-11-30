@@ -84,7 +84,10 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
 });
 
 /**
- * Every core section at once: what `section: "all"` returns. 23,900 since
+ * Every core section at once: what `section: "all"` returns. 23,950 since
+ * `drafts-and-change-requests` says deleting a draft withdraws its change
+ * request, and what the preview and the answer say of it (about 45: it is
+ * the one way an agent takes a request back); 23,900 since
  * the guide says the agent carries a setup for the person (about 420:
  * `start-here` on building first and handing over a step as a link, `tools`
  * on testing a credential and adding a missing service, `tool-manuals` on a
@@ -104,7 +107,7 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
  * README); 23,000 since the `onboarding` section (about 1,200) was added;
  * 21,500 before.
  */
-export const WHOLE_GUIDE_TOKEN_BUDGET = 23_900;
+export const WHOLE_GUIDE_TOKEN_BUDGET = 23_950;
 
 /** One task: the start section plus the sections it routes the task to. */
 export const TASK_TOKEN_BUDGET = 6_000;

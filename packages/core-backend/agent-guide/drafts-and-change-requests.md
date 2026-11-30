@@ -92,8 +92,10 @@ finish.
   last commit. A draft holding such commits is refused unless you pass
   `discardUnmerged: true`, only when the person wants that work gone.
   **Deleting a draft withdraws its change request**: an open request from it is
-  closed by the delete. One into it is closed only if it proposes nothing;
-  otherwise it refuses the delete, with a link. A request you cannot see
+  closed by the delete. The preview marks it `withdrawn`, and the delete
+  answers what it closed in `closedChangeRequests`. One into it is closed only
+  if it proposes nothing; otherwise it refuses the delete, with a link. A
+  request you cannot see
   is not named, even in a preview, so a delete can still be refused after a
   clean preview. Hand the person the `lastCommit` it answers, so the draft can
   be restored.

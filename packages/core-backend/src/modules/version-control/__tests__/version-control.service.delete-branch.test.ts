@@ -138,6 +138,8 @@ function harness(opts: {
   changes?: Record<string, string[] | 'error'>;
   /** Branches whose deletion fails at the host (the leased push is refused). */
   deleteFails?: string[];
+  /** Change requests that cannot be read just now. */
+  unreadable?: number[];
   /** Hold locks in a real (in-memory) lock store instead of answering from `savesLanding`. */
   realLocks?: boolean;
 }): Harness {
@@ -189,6 +191,7 @@ function harness(opts: {
     {
       invalidateDetailCache: vi.fn(),
       getPr: vi.fn(async (n: number) => {
+        if (opts.unreadable?.includes(n)) throw new Error(`change request #${n} could not be read`);
         const row = rows.find((r) => r.number === n);
         return row
           ? { number: n, branch: row.source_branch, base: row.target_branch, state: row.state, url: `https://hexis.test/change-requests/${n}` }
@@ -301,6 +304,20 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
     expect(lines.filter((l) => l.includes('closed change request #'))).toEqual([
       '[cr] closed change request #12 ("ali/draft" into "target-company-state") by u-ana: withdrawn when "ali/draft" was deleted',
     ]);
+  });
+
+  it('a request FROM the branch that cannot be read is not promised a withdrawal: the preview and the delete both refuse on it', async () => {
+    const rows = [open(12, 'ali/draft', DEFAULT)];
+    const h = harness({ rows, branches: { 'ali/draft': clean('a1') }, unreadable: [12] });
+    const preview = (await h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { dryRun: true })) as DeleteBranchPreview;
+    expect(preview.canDelete).toBe(false);
+    expect(preview.openChangeRequests).toMatchObject([{ number: 12, end: 'source', proposesNothing: false, withdrawn: false }]);
+    expect(preview.refusals.join(' ')).toContain('#12');
+    expect(preview.refusals.join(' ')).toContain('It could not be withdrawn just now');
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft'));
+    expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'open-change-request', number: 12 });
+    expect(rows[0]!.state).toBe('open');
+    expect(h.deleted).toEqual([]);
   });
 
   it('refuses while a change request is open INTO the branch, naming it and saying who can act on it', async () => {
