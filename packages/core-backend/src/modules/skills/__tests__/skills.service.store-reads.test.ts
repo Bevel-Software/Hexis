@@ -4,10 +4,12 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { NodeFs } from '../../kb-fs/node-fs.js';
-import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
+import { NodeGitRunner } from '../../version-control/index.js';
+import { GitStoreObjects } from '../../workspace/index.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { realGitService, realVersionControlHooks } from '../../../__tests__/real-version-control.js';
 import { AccessControlService } from '../../../__tests__/tool-wiring.js';
 import { SkillService } from '../skills.service.js';
 
@@ -89,12 +91,15 @@ afterEach(async () => {
 });
 
 function services() {
-  const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, new NodeFs(), new NodeGitRunner());
-  ws.readCheckoutlessFromStore(new NodeFs());
-  const access = new AccessControlService(ws, KB_DIR, new NodeFs(), [], new NodeGitRunner());
+  const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
+  ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')));
+  const access = new AccessControlService(ws, KB_DIR, realDisk(), [], new NodeGitRunner());
   access.readCheckoutlessFromStore();
-  const skills = new SkillService(ws, access, testKbContext({ kbDirName: KB_DIR }), new NodeFs());
+  const skills = new SkillService(ws, access, testKbContext({ kbDirName: KB_DIR }), realDisk());
   skills.readCheckoutlessFromStore();
+  const gitService = realGitService(ws, realVersionControlHooks(), testKbContext({ kbDirName: KB_DIR }));
+  gitService.readCheckoutlessFromStore();
+  skills.setHistory(gitService);
   return { ws, skills };
 }
 
@@ -130,5 +135,39 @@ describe('the skills of a draft with no checkout', () => {
     await ws.getOrCreateForBranch(DRAFT);
     expect(await exists(checkoutDir())).toBe(true);
     expect(fromStore).toEqual(await skillsOf(skills));
+  }, 120_000);
+
+  it('load an earlier version from the history of the draft, and make no checkout', async () => {
+    // The draft declares deploy at version 2 and then 3; main never had either.
+    const seed = path.join(root, 'seed');
+    await git(seed, ['checkout', '-q', DRAFT]);
+    for (const v of ['2', '3']) {
+      await writeAll(seed, {
+        'Skills/deploy/SKILL.md': `---\nname: deploy\ndescription: Ship it\nversion: "${v}"\n---\n# Deploy v${v}\n`,
+        'Skills/deploy/notes.txt': `notes of v${v}\n`,
+      });
+      await git(seed, ['add', '-A']);
+      await git(seed, ['commit', '-qm', `deploy v${v}`]);
+    }
+    await git(seed, ['push', '-q', 'origin', DRAFT]);
+    const { ws, skills } = services();
+    await ws.getOrCreateForBranch('main');
+    // Where git's default branch is `main`, the repository's HEAD names it: history read from HEAD has no v2.
+    await git(root, ['-C', path.join(root, 'workspaces.repository', 'knowledge-base.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+
+    const earlier = async () => ({
+      skill: await skills.getSkill(ME, 'deploy', undefined, { branch: DRAFT, version: '2' }),
+      file: await skills.getSkill(ME, 'deploy', 'notes.txt', { branch: DRAFT, version: '2' }),
+      none: await skills.getSkill(ME, 'deploy', undefined, { branch: DRAFT, version: '9' }),
+    });
+    const fromStore = await earlier();
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(JSON.stringify(fromStore.skill)).toContain('# Deploy v2');
+    expect(JSON.stringify(fromStore.file)).toContain('notes of v2');
+    expect(fromStore.none).toMatchObject({ ok: false, error: 'version_not_found' });
+
+    await ws.getOrCreateForBranch(DRAFT);
+    expect(await exists(checkoutDir())).toBe(true);
+    expect(fromStore).toEqual(await earlier());
   }, 120_000);
 });

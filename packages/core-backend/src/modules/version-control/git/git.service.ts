@@ -1,3 +1,4 @@
+import { refAtCommit } from '../../../shared/ref-at-commit.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { logger } from '../../../shared/logging.js';
@@ -4527,6 +4528,24 @@ export class GitService implements IGitService {
     return { cwd: await this.repoDir(workspaceId), head: 'HEAD' };
   }
 
+  /**
+   * Where a read "at `ref`" is asked: the checkout, or, for a branch read
+   * from the repository, the repository with `ref` anchored to the branch's
+   * commit (`refAtCommit`: `HEAD` and its steps are the branch's, any other
+   * name is the repository's alike for every checkout). A name only a
+   * checkout has is asked of the checkout, as before.
+   */
+  private async atRefPlace(workspaceId: string, ref: string): Promise<{ cwd: string; ref: string }> {
+    if (this.readsFromStore) {
+      const place = await this.workspaceService.readPlaceOf(workspaceId);
+      if (place.store) {
+        const anchored = refAtCommit(ref, place.store.commit);
+        if (anchored !== null) return { cwd: place.gitDir, ref: anchored };
+      }
+    }
+    return { cwd: await this.repoDir(workspaceId), ref };
+  }
+
   private async statusInternal(workspaceId: string): Promise<WorkingTreeStatus> {
     // A branch read from the repository is read at its remote-tracking tip: a
     // checkout made now would stand there, clean, with origin no further on.
@@ -4696,7 +4715,8 @@ export class GitService implements IGitService {
     ref: string,
     repoRelativePath: string,
   ): Promise<string | null> {
-    return this.showAtRefIn(await this.repoDir(workspaceId), ref, repoRelativePath);
+    const at = await this.atRefPlace(workspaceId, ref);
+    return this.showAtRefIn(at.cwd, at.ref, repoRelativePath);
   }
 
   /** {@link readFileAtRef}, in a given repository folder (a checkout, or the repository for a branch with none). */
@@ -4854,11 +4874,11 @@ export class GitService implements IGitService {
     repoRelativePath: string,
     limit: number,
   ): Promise<string[]> {
-    const cwd = await this.repoDir(workspaceId);
-    const { stdout } = await this.git(cwd, [
+    const at = await this.atRefPlace(workspaceId, ref);
+    const { stdout } = await this.git(at.cwd, [
       'rev-list',
       `--max-count=${Math.max(1, Math.trunc(limit))}`,
-      ref,
+      at.ref,
       '--',
       repoRelativePath,
     ]);
@@ -4872,8 +4892,8 @@ export class GitService implements IGitService {
    * a leading or trailing space keeps it.
    */
   async listFilesAtRef(workspaceId: string, ref: string, folder: string): Promise<string[]> {
-    const cwd = await this.repoDir(workspaceId);
-    const { stdout } = await this.git(cwd, ['ls-tree', '-r', '-z', '--name-only', ref, '--', folder]);
+    const at = await this.atRefPlace(workspaceId, ref);
+    const { stdout } = await this.git(at.cwd, ['ls-tree', '-r', '-z', '--name-only', at.ref, '--', folder]);
     return stdout.split('\0').filter((line) => line.length > 0);
   }
 

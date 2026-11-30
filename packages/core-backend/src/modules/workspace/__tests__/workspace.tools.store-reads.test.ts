@@ -10,8 +10,9 @@ import { testKbContext } from '../../../__tests__/kb-context.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { AccessControlService, createToolContextResolver, createToolHandlerFactory, VersionControlHooks } from '../../../__tests__/tool-wiring.js';
 import { ToolRegistry } from '../../tool-registry/index.js';
-import { NodeFs } from '../../kb-fs/node-fs.js';
-import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
+import { NodeGitRunner } from '../../version-control/index.js';
+import { GitStoreObjects } from '../startup/store-tree.js';
 import { registerWorkspaceTools } from '../workspace.tools.js';
 import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { ToolDescriptionNotes } from '../agent-access.gate.js';
@@ -111,7 +112,7 @@ afterEach(async () => {
 
 /** The read tools over a real workspace service, through the composition root's own context resolver. */
 async function start(service: WorkspaceService): Promise<string> {
-  const accessControl = new AccessControlService(service, KB_DIR, new NodeFs(), [], new NodeGitRunner());
+  const accessControl = new AccessControlService(service, KB_DIR, realDisk(), [], new NodeGitRunner());
   accessControl.readCheckoutlessFromStore();
   extractor = new WorkerDocumentExtractor();
   const resolve = createToolContextResolver({
@@ -150,8 +151,8 @@ async function start(service: WorkspaceService): Promise<string> {
 }
 
 function workspaces(): WorkspaceService {
-  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, new NodeFs(), new NodeGitRunner());
-  svc.readCheckoutlessFromStore(new NodeFs());
+  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
+  svc.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')));
   return svc;
 }
 
@@ -251,6 +252,34 @@ describe('the read tools on a draft with no checkout', () => {
     const stat = (await call(base, 'file_stat', { path: 'KnowledgeBase/Guide.md' })) as { body: { modifiedAt: string } };
     const committed = (await git(path.join(root, 'seed'), ['show', '-s', '--format=%cI', DRAFT])).trim();
     expect(new Date(stat.body.modifiedAt).getTime()).toBe(new Date(committed).getTime());
+    expect(await exists(workspaceDir())).toBe(false);
+  }, 120_000);
+
+  it('leaves a link into the git folder out of a listing, as on a checkout, and lists an ordinary link', async () => {
+    // Links committed with plumbing, so the test needs no filesystem that holds one.
+    const seed = path.join(root, 'seed');
+    const link = async (at: string, target: string) => {
+      const held = path.join(root, 'link-target');
+      await fs.writeFile(held, target);
+      const id = (await git(seed, ['hash-object', '-w', held])).trim();
+      await git(seed, ['update-index', '--add', '--cacheinfo', `120000,${id},${at}`]);
+    };
+    await link('KnowledgeBase/Team/to-git', '../../.git');
+    await link('KnowledgeBase/Team/hooks', '../../.git/hooks');
+    await link('KnowledgeBase/Team/to-guide', '../Guide.md');
+    await git(seed, ['commit', '-qm', 'links']);
+    await git(seed, ['push', '-q', 'origin', DRAFT]);
+    const service = workspaces();
+    const base = await start(service);
+    const listed = (await call(base, 'list_files', { path: 'KnowledgeBase/Team' })) as { status: number; body: unknown };
+    expect(listed.status).toBe(200);
+    const text = JSON.stringify(listed.body);
+    expect(text).toContain('to-guide');
+    expect(text).toContain('Notes.md');
+    expect(text).not.toContain('to-git');
+    expect(text).not.toContain('hooks');
+    // And a read through the link is refused as the git folder.
+    expect(((await call(base, 'read_file', { path: 'KnowledgeBase/Team/to-git/config' })) as { status: number }).status).toBe(403);
     expect(await exists(workspaceDir())).toBe(false);
   }, 120_000);
 });

@@ -4,9 +4,10 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { NodeFs } from '../../kb-fs/node-fs.js';
-import { WorkspaceMutex } from '../../kb-fs/mutex.js';
-import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
+import { WorkspaceMutex } from '../../kb-fs/index.js';
+import { NodeGitRunner } from '../../version-control/index.js';
+import { GitStoreObjects } from '../../workspace/index.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { DiffService } from '../diff.service.js';
 
@@ -79,9 +80,9 @@ afterEach(async () => {
 function services() {
   const workspacesRoot = path.join(root, 'workspaces');
   const backupsRoot = path.join(root, 'backups');
-  const ws = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, new NodeFs(), new NodeGitRunner());
-  ws.readCheckoutlessFromStore(new NodeFs());
-  const diff = new DiffService(ws, new WorkspaceMutex(), workspacesRoot, backupsRoot, KB_DIR, new NodeFs());
+  const ws = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
+  ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(`${workspacesRoot}.repository`, 'knowledge-base.git')));
+  const diff = new DiffService(ws, new WorkspaceMutex(), workspacesRoot, backupsRoot, KB_DIR, realDisk());
   diff.readCheckoutlessFromStore();
   return { ws, diff, backupDir: path.join(backupsRoot, WS) };
 }

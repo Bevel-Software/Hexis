@@ -29,7 +29,6 @@ import {
   assertNoGitInternalsSegment,
   assertNotGitInternals,
   hasGitInternalsSegment,
-  type GitInternalsLinks,
 } from '../../shared/git-internals.js';
 import { planZipEntries, type ZipPlanLimits, type ZipPlanSkip } from './zip-entry-rules.js';
 import { landingObstacle, type LandingObstacle } from './landing-obstacle.js';
@@ -630,15 +629,8 @@ export class WorkspaceService implements IWorkspaceService {
   async assertStoreInputsNotGitInternals(workspaceId: string, inputs: readonly string[]): Promise<void> {
     const place = this.storeObjects ? await this.storeViewOf(workspaceId) : null;
     if (!place) return;
-    const { workspaceDir, view } = place;
-    const repoDir = this.repoRoot(workspaceDir);
-    const links: GitInternalsLinks = {
-      realPath: async (abs) => {
-        if (!view.holds(abs)) return undefined;
-        const resolved = await view.resolvedPath(abs);
-        return resolved === null ? null : path.join(repoDir, resolved);
-      },
-    };
+    // The view answers where the repository's links lead (`StoreWorkspaceView.realPath`).
+    const { workspaceDir, view: links } = place;
     for (const input of inputs) {
       await assertNotGitInternals(workspaceDir, input, undefined, links);
       for (const spelling of new Set([input, input.replace(/\\/g, '/')])) {

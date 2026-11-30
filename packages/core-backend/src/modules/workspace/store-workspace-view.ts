@@ -10,6 +10,7 @@ import type {
 } from '../../shared/fs.contract.js';
 import { isSkippedEntry } from '../../shared/fs.contract.js';
 import { comparePathComponents } from '../../shared/path-order.js';
+import type { GitInternalsLinks } from '../../shared/git-internals.js';
 import { BevelIgnoreStack, walkFiles, walkTree } from '../kb-fs/index.js';
 import type { StoreTree } from './startup/store-tree.js';
 
@@ -21,7 +22,7 @@ import type { StoreTree } from './startup/store-tree.js';
  * lists both, as it would were the checkout there. Read only: a write makes
  * the checkout, and from then on the workspace is read from it.
  */
-export class StoreWorkspaceView implements IFsProbe, ITreeWalker {
+export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLinks {
   private readonly workspaceDir: string;
   private readonly repoName: string;
 
@@ -66,14 +67,21 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker {
     return this.tree.readBytes(p);
   }
 
-  /** `p` relative to the repository folder with every link along it followed; null when one leads out or round (`StoreTree.resolvedPath`). */
-  resolvedPath(p: string): Promise<string | null> {
-    return this.tree.resolvedPath(p);
-  }
-
   /** What the link at `p` holds; null when `p` is no link (`StoreTree.linkTarget`). */
   linkTarget(p: string): Promise<string | null> {
     return this.tree.linkTarget(p);
+  }
+
+  /**
+   * The git-folder rule's view of this workspace's links (`GitInternalsLinks`):
+   * where `p` lands with every link the repository holds followed, null when
+   * one leads out of it or round in a loop, and undefined beside the
+   * repository folder, where the disk answers.
+   */
+  async realPath(p: string): Promise<string | null | undefined> {
+    if (!this.tree.holds(p)) return undefined;
+    const resolved = await this.tree.resolvedPath(p);
+    return resolved === null ? null : path.join(this.tree.root, resolved);
   }
 
   /** Whether a link the repository holds lies along `p` (the path itself included). */

@@ -4,12 +4,12 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { NodeFs } from '../../../kb-fs/node-fs.js';
+import { realDisk } from '../../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../node-git-runner.js';
 import { newWorkspaceService } from '../../../../__tests__/workspace-service.js';
 import { realGitService, realVersionControlHooks } from '../../../../__tests__/real-version-control.js';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
-import type { WorkspaceService } from '../../../workspace/index.js';
+import { GitStoreObjects, type WorkspaceService } from '../../../workspace/index.js';
 
 /**
  * A draft page's branch status and branch list, for a draft with no checkout:
@@ -70,8 +70,8 @@ afterEach(async () => {
 });
 
 function services() {
-  const ws: WorkspaceService = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, new NodeFs(), new NodeGitRunner());
-  ws.readCheckoutlessFromStore(new NodeFs());
+  const ws: WorkspaceService = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
+  ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')));
   const gitService = realGitService(ws, realVersionControlHooks(), testKbContext({ kbDirName: KB_DIR }));
   gitService.readCheckoutlessFromStore();
   return { ws, gitService };
@@ -131,13 +131,60 @@ describe('branch status and branch list of a draft with no checkout', () => {
     await ws.getOrCreateForBranch('main');
     await ws.getOrCreateForBranch('bob/other');
 
-    const fromStore = { status: await gitService.status(WS), branches: await gitService.listBranches(WS) };
+    const answers = async () => ({ status: await gitService.status(WS), counts: await gitService.branchCounts(WS), branches: await gitService.listBranches(WS) });
+    const fromStore = await answers();
     expect(await exists(checkoutDir())).toBe(false);
     expect(fromStore.status).toEqual({ branch: DRAFT, hasUpstream: true, unmergedFromUpstream: false });
+    expect(fromStore.counts).toEqual({ ahead: 0, behind: 0 });
     expect(fromStore.branches.map((b) => b.name)).toEqual(expect.arrayContaining(['main', DRAFT, 'bob/other', 'zed/last']));
 
     await ws.getOrCreateForBranch(DRAFT);
     expect(await exists(checkoutDir())).toBe(true);
-    expect(fromStore).toEqual({ status: await gitService.status(WS), branches: await gitService.listBranches(WS) });
+    expect(fromStore).toEqual(await answers());
+  }, 120_000);
+});
+
+describe('the history of a binary file on a draft with no checkout', () => {
+  it('serves the bytes of each side of a save exactly, and makes no checkout', async () => {
+    const seed = path.join(root, 'seed');
+    const v1 = Buffer.from([0, 1, 2, 255, 254, 10, 13, 0]);
+    const v2 = Buffer.from([0, 9, 8, 7, 0, 13, 10, 255]);
+    await git(seed, ['checkout', '-q', DRAFT]);
+    for (const bytes of [v1, v2]) {
+      await fs.writeFile(path.join(seed, 'blob.bin'), bytes);
+      await git(seed, ['add', '-A']);
+      await git(seed, ['commit', '-qm', 'blob']);
+    }
+    await git(seed, ['rm', '-q', 'blob.bin']);
+    await git(seed, ['commit', '-qm', 'no blob']);
+    await git(seed, ['push', '-q', 'origin', DRAFT]);
+    const [removed, second, first] = (await git(seed, ['log', '--format=%H', DRAFT, '--', 'blob.bin'])).trim().split('\n');
+
+    const { ws, gitService } = services();
+    await ws.getOrCreateForBranch('main');
+    const bytesOf = async () => {
+      const read = async (sha: string, side: 'after' | 'before') => {
+        const got = await gitService.fileBytesAtCommit(WS, `${KB_DIR}/blob.bin`, sha, side);
+        return got && { hex: got.bytes.toString('hex'), blobId: got.blobId };
+      };
+      return {
+        first: await read(first!, 'after'),
+        second: await read(second!, 'after'),
+        secondBefore: await read(second!, 'before'),
+        removed: await read(removed!, 'after'),
+        removedBefore: await read(removed!, 'before'),
+      };
+    };
+    const fromStore = await bytesOf();
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(fromStore.first?.hex).toBe(v1.toString('hex'));
+    expect(fromStore.second?.hex).toBe(v2.toString('hex'));
+    expect(fromStore.secondBefore?.hex).toBe(v1.toString('hex'));
+    expect(fromStore.removed).toBeNull();
+    expect(fromStore.removedBefore?.hex).toBe(v2.toString('hex'));
+
+    await ws.getOrCreateForBranch(DRAFT);
+    expect(await exists(checkoutDir())).toBe(true);
+    expect(fromStore).toEqual(await bytesOf());
   }, 120_000);
 });

@@ -10,7 +10,8 @@ import {
   type ListOptions,
   type ReadOptions,
 } from '@mastra/core/workspace';
-import { hasGitInternalsSegment } from '../../shared/git-internals.js';
+import { GitInternalsError } from '../../shared/domain-errors.js';
+import { assertNotGitInternals, hasGitInternalsSegment } from '../../shared/git-internals.js';
 import { ReadOnlyFilesystem } from '../kb-fs/index.js';
 import type { StoreWorkspaceView } from './store-workspace-view.js';
 
@@ -28,7 +29,8 @@ import type { StoreWorkspaceView } from './store-workspace-view.js';
  * rather than the branch's:
  *
  * - a file's dates are the commit's (a checkout's are when it wrote the file);
- * - a path through a link the repository holds is refused (`PermissionError`):
+ * - a path through a link the repository holds is refused (`PermissionError`),
+ *   once the git-folder rule has judged where the link leads (as on disk):
  *   the tools never follow links, and a link is read from the repository only
  *   once the branch is checked out.
  */
@@ -44,6 +46,15 @@ export class StoreReadFilesystem extends ReadOnlyFilesystem {
   /** `abs` relative to the workspace folder, as the base class reports a path. */
   private relativeOf(abs: string): string {
     return path.relative(this.basePath, abs).replace(/\\/g, '/');
+  }
+
+  /**
+   * The git-folder rule of every agent filesystem (`GitGuardedFilesystem`),
+   * with the links the repository holds followed where the base class follows
+   * the disk's: a checkout of the same commit would have them on disk.
+   */
+  override async assertNotGitInternals(inputPath: string): Promise<void> {
+    await assertNotGitInternals(this.basePath, inputPath, this.resolveAbsolutePath(inputPath), this.view);
   }
 
   /** The base class makes its folder on first use; this one has none to make, and makes none. */
@@ -89,6 +100,15 @@ export class StoreReadFilesystem extends ReadOnlyFilesystem {
       if (hasGitInternalsSegment(entry.name)) continue;
       const child = path.join(abs, entry.name);
       const isSymlink = entry.isSymbolicLink();
+      // A link into the git folder is left out too, as on a checkout (`GitGuardedFilesystem.readdir`).
+      if (isSymlink) {
+        try {
+          await this.assertNotGitInternals(path.posix.join(dir, entry.name));
+        } catch (err) {
+          if (err instanceof GitInternalsError) continue;
+          throw err;
+        }
+      }
       const type: FileEntry['type'] = isSymlink
         ? (await this.view.statOrNull(child))?.isDirectory() ? 'directory' : 'file'
         : entry.isDirectory() ? 'directory' : 'file';
