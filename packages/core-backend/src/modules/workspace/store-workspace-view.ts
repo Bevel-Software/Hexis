@@ -67,6 +67,16 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
     return this.tree.readBytes(p);
   }
 
+  /** At most the first `n` bytes of a file below the repository folder, never holding more of it (`StoreTree.readHead`). */
+  readHead(p: string, n: number): Promise<Buffer> {
+    return this.tree.readHead(p, n);
+  }
+
+  /** {@link readHead} of many files below the repository folder, in order, read together (`StoreTree.readHeads`). */
+  readHeads(paths: readonly string[], n: number): Promise<Buffer[]> {
+    return this.tree.readHeads(paths, n);
+  }
+
   /** What the link at `p` holds; null when `p` is no link (`StoreTree.linkTarget`). */
   linkTarget(p: string): Promise<string | null> {
     return this.tree.linkTarget(p);

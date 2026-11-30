@@ -380,6 +380,10 @@ export type ReadTreeFilter = (wsRelPaths: string[]) => Promise<Map<string, boole
 export interface StoreReadFiles extends IFsProbe, ITreeWalker {
   /** The bytes of a file below the repository folder. */
   readBytes(p: string): Promise<Buffer>;
+  /** At most the first `n` bytes of a file below the repository folder, never holding more of it. */
+  readHead(p: string, n: number): Promise<Buffer>;
+  /** `readHead` of many files below the repository folder, in order, read together: one git process for the small ones. */
+  readHeads(paths: readonly string[], n: number): Promise<Buffer[]>;
   /** Whether a link the repository holds lies along `p` (the path itself included). */
   linkAlong(p: string): Promise<boolean>;
 }
