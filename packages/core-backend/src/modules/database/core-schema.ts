@@ -441,6 +441,14 @@ export const draftSaves = pgTable('draft_saves', {
   savedAt: timestamp('saved_at').defaultNow().notNull(),
   /** New with every save of the row, so a bundle removes only the saves it made a commit of. */
   saveId: uuid('save_id').defaultRandom().notNull(),
+  /**
+   * Whether the save changed the access rules: a rules file (`access.md`,
+   * `roles.yaml`, a groups file, a plugin manifest), or a file whose own
+   * frontmatter carries rules before or after the save. While a draft holds
+   * one, its access is read from its files with the saves, never from its
+   * commit alone.
+   */
+  touchesAccess: boolean('touches_access').notNull().default(false),
 }, (t) => ({
   pk: primaryKey({ columns: [t.workspaceId, t.path] }),
   // The bundler's question: which drafts have saves older than the window.

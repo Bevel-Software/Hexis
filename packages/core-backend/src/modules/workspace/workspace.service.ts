@@ -403,6 +403,14 @@ export interface WorkspaceReadPlace {
     readonly commit: string;
     readonly files: StoreReadFiles;
     fetch(opts: FetchOptions): Promise<boolean>;
+    /**
+     * The draft holds a save not in a commit yet that changed its access
+     * rules: its access is read from `files` (the commit with its saves), not
+     * from the commit alone, until the save is in a commit.
+     */
+    readonly accessSaved: boolean;
+    /** Which saves `files` holds over the commit (their ids), '' for none: a cache of what was read keys on it beside the commit. */
+    readonly savesKey: string;
   } | null;
 }
 
@@ -412,7 +420,9 @@ export interface WorkspaceReadPlace {
  * module's `DraftSavesService` answers it, wired by the composition root.
  */
 export interface DraftSaveRows {
-  savesOf(workspaceId: string): Promise<ReadonlyArray<{ path: string; blobId: string | null; mode: string | null; saveId: string }>>;
+  savesOf(
+    workspaceId: string,
+  ): Promise<ReadonlyArray<{ path: string; blobId: string | null; mode: string | null; saveId: string; touchesAccess: boolean }>>;
 }
 
 export class WorkspaceService implements IWorkspaceService {
@@ -592,7 +602,7 @@ export class WorkspaceService implements IWorkspaceService {
     const commit = view?.commit;
     if (view && commit) {
       const repository = this.repository;
-      return { repoDir: this.repoRoot(workspaceDir), gitDir: repository.dir, store: { commit, files: view, fetch: (opts) => repository.fetch(opts) } };
+      return { repoDir: this.repoRoot(workspaceDir), gitDir: repository.dir, store: { commit, files: view, fetch: (opts) => repository.fetch(opts), accessSaved: view.accessSaved, savesKey: view.savesKey } };
     }
     const checkoutDir = this.repoRoot(view ? await this.resolveWorkspaceDir(workspaceId) : workspaceDir);
     return { repoDir: checkoutDir, gitDir: checkoutDir, store: null };
@@ -709,7 +719,8 @@ export class WorkspaceService implements IWorkspaceService {
       read = new StoreTree(repoDir, commit, tree, objects);
       this.storeTrees.set(branch, read);
     }
-    return { workspaceDir, view: new StoreWorkspaceView(await this.withSavesOf(workspaceId, branch, read), besideDisk) };
+    const saved = await this.withSavesOf(workspaceId, branch, read);
+    return { workspaceDir, view: new StoreWorkspaceView(saved.tree, besideDisk, saved.accessSaved, saved.savesKey) };
   }
 
   /**
@@ -717,18 +728,23 @@ export class WorkspaceService implements IWorkspaceService {
    * has any: built once per set of saves (each save is a new `saveId`) and
    * per commit, and kept for the next read until either changes.
    */
-  private async withSavesOf(workspaceId: string, branch: string, commitTree: StoreTree): Promise<StoreTree> {
+  private async withSavesOf(
+    workspaceId: string,
+    branch: string,
+    commitTree: StoreTree,
+  ): Promise<{ tree: StoreTree; accessSaved: boolean; savesKey: string }> {
     const rows = this.draftSaveRows ? await this.draftSaveRows.savesOf(workspaceId) : [];
     if (rows.length === 0) {
       this.savedTrees.delete(branch);
-      return commitTree;
+      return { tree: commitTree, accessSaved: false, savesKey: '' };
     }
+    const accessSaved = rows.some((r) => r.touchesAccess);
     const saves = rows.map((r) => r.saveId).join(',');
     const kept = this.savedTrees.get(branch);
-    if (kept && kept.base === commitTree && kept.saves === saves) return kept.tree;
+    if (kept && kept.base === commitTree && kept.saves === saves) return { tree: kept.tree, accessSaved, savesKey: saves };
     const tree = await commitTree.withSaves(rows);
     this.savedTrees.set(branch, { base: commitTree, saves, tree });
-    return tree;
+    return { tree, accessSaved, savesKey: saves };
   }
 
 

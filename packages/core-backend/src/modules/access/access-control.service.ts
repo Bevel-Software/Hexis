@@ -381,6 +381,14 @@ interface AccessPlace {
   /** For a branch with no checkout, the commit it is read at, which stands in for `HEAD`. Null for a checkout. */
   readonly commit: string | null;
   readonly files: PlaceFiles;
+  /**
+   * For a branch with no checkout, whether it holds a save not in a commit
+   * yet that changed its access rules: it is then answered from `files` (its
+   * commit with its saves), never from a map of the commit alone.
+   */
+  readonly fromFiles: boolean;
+  /** What a model read from `files` answers for: the commit, with the saves it holds. Null for a checkout. */
+  readonly snapshot: string | null;
 }
 
 /** Re-exported where the access check's callers and tests have always found it. */
@@ -1795,6 +1803,10 @@ export class AccessControlService implements IAccessControl {
    * first map still being read, or a checkout just reported changed.
    */
   private async headMapOf(workspaceId: string, place: AccessPlace): Promise<HeadMap<AccessModel> | null> {
+    // A save of a draft with no checkout that changed its rules and is not in
+    // a commit yet: its files (the commit with its saves) answer, as a
+    // checkout's do while its save waits for its commit.
+    if (place.fromFiles) return null;
     // A branch with no checkout stands on its commit: the repository's own
     // `HEAD` is the default branch's, and is never read for it.
     const commit = place.commit ?? (await this.headMaps.headOf(place.repoDir));
@@ -2882,7 +2894,7 @@ export class AccessControlService implements IAccessControl {
     const cached = this.cache.get(workspaceId);
     // A model read at a commit answers only for that commit, and one read
     // from the checkout only for the checkout.
-    if (cached && cached.commit === place.commit && this.now() - cached.loadedAt < AccessControlService.CACHE_TTL_MS) {
+    if (cached && cached.commit === place.snapshot && this.now() - cached.loadedAt < AccessControlService.CACHE_TTL_MS) {
       return cached.model;
     }
     // Taken before the first read of the checkout; see `generation`.
@@ -2978,7 +2990,7 @@ export class AccessControlService implements IAccessControl {
     // An invalidation landed mid-load: this model describes a tree that is
     // already gone, so it is returned to this caller but never stored.
     if (this.generation === generation) {
-      this.cache.set(workspaceId, { model, loadedAt: this.now(), commit: place.commit });
+      this.cache.set(workspaceId, { model, loadedAt: this.now(), commit: place.snapshot });
     }
     return model;
   }
@@ -3006,11 +3018,18 @@ export class AccessControlService implements IAccessControl {
   private async place(workspaceId: string): Promise<AccessPlace> {
     if (!this.readsFromStore) {
       const repoDir = path.join(await this.workspaceService.getWorkspacePath(workspaceId), this.kbDirName);
-      return { repoDir, gitDir: repoDir, commit: null, files: this.checkoutFiles };
+      return { repoDir, gitDir: repoDir, commit: null, files: this.checkoutFiles, fromFiles: false, snapshot: null };
     }
     const at = await this.workspaceService.readPlaceOf(workspaceId);
-    if (!at.store) return { repoDir: at.repoDir, gitDir: at.gitDir, commit: null, files: this.checkoutFiles };
-    return { repoDir: at.repoDir, gitDir: at.gitDir, commit: at.store.commit, files: storeFiles(at.store.files) };
+    if (!at.store) return { repoDir: at.repoDir, gitDir: at.gitDir, commit: null, files: this.checkoutFiles, fromFiles: false, snapshot: null };
+    return {
+      repoDir: at.repoDir,
+      gitDir: at.gitDir,
+      commit: at.store.commit,
+      files: storeFiles(at.store.files),
+      fromFiles: at.store.accessSaved,
+      snapshot: at.store.savesKey ? `${at.store.commit}+${at.store.savesKey}` : at.store.commit,
+    };
   }
 
   /** The checkout's files, read from the disk as they always were. */

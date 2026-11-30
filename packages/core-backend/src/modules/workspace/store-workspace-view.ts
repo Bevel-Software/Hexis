@@ -29,6 +29,13 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
   constructor(
     private readonly tree: StoreTree,
     private readonly disk: IFsProbe & ITreeWalker,
+    /**
+     * Whether the draft holds a save not in a commit yet that changed its
+     * access rules: its access is then read from these files, not its commit.
+     */
+    readonly accessSaved = false,
+    /** Which saves the tree holds (their ids), '' for none: what a reader caching what it read keys it by, beside the commit. */
+    readonly savesKey = '',
   ) {
     this.workspaceDir = path.dirname(tree.root);
     this.repoName = path.basename(tree.root);

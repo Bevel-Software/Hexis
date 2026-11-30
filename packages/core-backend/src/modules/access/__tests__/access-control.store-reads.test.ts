@@ -7,7 +7,7 @@ import path from 'node:path';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
-import { GitStoreObjects, type WorkspaceService } from '../../workspace/index.js';
+import { GitDraftStore, GitStoreObjects, type WorkspaceService } from '../../workspace/index.js';
 import { AccessControlService, refAtCommit, type AccessModel } from '../access-control.service.js';
 import type { IHeadMaps } from '../head-access-map.js';
 
@@ -144,6 +144,38 @@ async function answers(svc: AccessControlService): Promise<Record<string, unknow
   out.restoreDraftRules = await svc.canRestorePlatformFile(WS, 'admin@x.io', 'Draft/access.md');
   return out;
 }
+
+describe('the access check of a draft with no checkout and a save not in a commit yet', () => {
+  type Row = { path: string; blobId: string | null; mode: string | null; saveId: string; touchesAccess: boolean };
+  const closed = '---\nread:\n  - deny everyone\n  - Admin\n---\n# new, closed\n';
+
+  async function withSave(touchesAccess: boolean) {
+    const rows: Row[] = [];
+    const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
+    const repo = path.join(root, 'workspaces.repository', 'knowledge-base.git');
+    ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), repo), { savesOf: async (id) => (id === WS ? rows : []) });
+    return { ws, rows, repo };
+  }
+
+  it.each([
+    ['with commit maps', undefined],
+    ['without commit maps', NO_MAPS],
+  ] as const)('answers by the rules the save wrote, at once, %s, and makes no checkout', async (_label, maps) => {
+    const { ws, rows, repo } = await withSave(true);
+    const svc = accessOf(ws, maps);
+    // Before the save: the draft's page is everyone's.
+    expect(await svc.canRead(WS, 'out@x.io', 'Draft/New.md')).toBe(true);
+    // The save closes it to all but the admins, and is not in a commit yet.
+    rows.push({ path: 'Draft/New.md', blobId: await new GitDraftStore(new NodeGitRunner(), repo).putContent(Buffer.from(closed)), mode: '100644', saveId: 's1', touchesAccess: true });
+    expect(await svc.canRead(WS, 'out@x.io', 'Draft/New.md')).toBe(false);
+    expect(Object.fromEntries(await svc.canReadBatch(WS, 'mem@x.io', ['Draft/New.md', 'Hidden/Plan.md']))).toEqual({ 'Draft/New.md': false, 'Hidden/Plan.md': true });
+    expect(await svc.canRead(WS, 'admin@x.io', 'Draft/New.md')).toBe(true);
+    // Bundled: its commit answers the same (here, the save is simply gone again).
+    rows.length = 0;
+    expect(await svc.canRead(WS, 'out@x.io', 'Draft/New.md')).toBe(true);
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+});
 
 describe('the access check reads a draft with no checkout at its commit', () => {
   it.each([

@@ -18,6 +18,8 @@ export interface DraftSave {
   readonly savedAt: Date;
   /** New with every save of the file: what a bundle names to remove only the save it committed. */
   readonly saveId: string;
+  /** Whether the save changed the access rules (see `draft_saves.touches_access`). */
+  readonly touchesAccess: boolean;
 }
 
 export interface RecordDraftSaveInput {
@@ -29,6 +31,8 @@ export interface RecordDraftSaveInput {
   readonly mode: DraftFileMode | null;
   readonly authorEmail: string;
   readonly authorName: string;
+  /** Whether the save changed the access rules; false when not said. */
+  readonly touchesAccess?: boolean;
 }
 
 const MODES: ReadonlySet<string> = new Set(['100644', '100755', '120000']);
@@ -57,6 +61,7 @@ export class DraftSavesService {
       authorName: input.authorName,
       savedAt: new Date(),
       saveId: sql`gen_random_uuid()`,
+      touchesAccess: input.touchesAccess ?? false,
     };
     await this.db
       .insert(draftSaves)
@@ -117,6 +122,7 @@ function toSave(row: typeof draftSaves.$inferSelect): DraftSave {
     authorName: row.authorName,
     savedAt: row.savedAt,
     saveId: row.saveId,
+    touchesAccess: row.touchesAccess,
   };
 }
 
