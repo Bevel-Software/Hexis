@@ -59,7 +59,7 @@ beforeAll(async () => {
     await mkdir(dirname(abs), { recursive: true });
     await writeFile(abs, text);
   }
-  const workspaceService = { getWorkspacePath: async () => root, ensureRemotesFetched: async () => undefined } as unknown as WorkspaceService;
+  const workspaceService = { getWorkspacePath: async () => root, readPlaceOf: async () => ({ repoDir: `${root}/knowledge-base`, gitDir: `${root}/knowledge-base`, store: null }), ensureRemotesFetched: async () => undefined } as unknown as WorkspaceService;
   service = new AccessControlService(workspaceService, KB, new NodeFs());
   const fs = new LocalFilesystem({ basePath: root, contained: true });
 

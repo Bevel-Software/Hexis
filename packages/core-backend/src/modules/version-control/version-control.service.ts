@@ -1717,6 +1717,10 @@ export class VersionControlService implements IVersionControlService {
         { kind: 'coordination-hold', branch, path: targetPath },
       );
     }
+    // A draft with no checkout: each save is already held as the holder's, and
+    // the bundler makes the commits. A checkpoint has nothing to commit, as
+    // for a file with no edits; committing here would make a checkout.
+    if (await this.writesToStore(workspaceId)) return null;
     const change = await this.git.commitFile(workspaceId, user, targetPath, summary);
     // Set when the push below had to pull first: see `pushWithRecovery`.
     let pulled = false;

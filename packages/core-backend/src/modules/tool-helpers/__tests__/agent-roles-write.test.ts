@@ -49,6 +49,7 @@ async function start(): Promise<string> {
   const workspaceService = {
     getOrCreateForUser: async () => ({ id: WS }),
     getWorkspacePath: async () => root,
+    readPlaceOf: async () => ({ repoDir: `${root}/knowledge-base`, gitDir: `${root}/knowledge-base`, store: null }),
   } as never;
   const versionControlService = {
     acquireLock: async () => ({ acquired: true, lock: { holderUserId: 'user-A', holderName: 'Admin' } }),

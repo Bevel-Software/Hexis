@@ -257,6 +257,7 @@ async function start(options: StartOptions = {}): Promise<string> {
         kbDirName: KB_DIR,
       }),
       getWorkspacePath: async () => tempDir,
+      readPlaceOf: async () => ({ repoDir: `${tempDir}/knowledge-base`, gitDir: `${tempDir}/knowledge-base`, store: null }),
       hasBootstrappedWorkspace: async () => false,
       // Stands in for `WorkspaceService.withFolderTurn`: records the folder
       // whose turn was taken, and waits on `folderTurnGate` on the way in so a

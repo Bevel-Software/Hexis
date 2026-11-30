@@ -15,7 +15,7 @@ import {
   defaultStarterPacksDir,
   type TenantConfig,
 } from '../../../index.js';
-import { PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../../__tests__/pg-scratch.js';
+import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../../__tests__/pg-scratch.js';
 
 /**
  * A person's saves through the app (the editor, the file explorer, an upload)
@@ -123,7 +123,7 @@ async function startPlatform() {
   return { call, ok, tool, checkedOut, published, repository, core };
 }
 
-describe("a person's saves through the app to a draft with no checkout", () => {
+describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with no checkout", () => {
   it(
     'are saves of that person, read at once, made with no checkout, and committed as theirs by the bundle',
     async () => {
@@ -161,6 +161,15 @@ describe("a person's saves through the app to a draft with no checkout", () => {
       const listing = await p.ok('GET', `/workspace/${ws}/files?path=${encodeURIComponent(`${KB}/KnowledgeBase`)}`);
       expect(JSON.stringify(listing)).toContain('Folder');
 
+      // The editor's lock: taken on Edit, saves under it, the minute's
+      // checkpoint (nothing to commit: the bundler commits), released on Save.
+      const locked = { branch: draft, path: `${KB}/KnowledgeBase/Edited.md` };
+      expect((await p.ok('POST', `/workspace/${ws}/workflow/locks`, locked)).acquired).toBe(true);
+      await p.ok('PUT', file('KnowledgeBase/Edited.md'), { content: '# Edited in the editor\n' });
+      expect((await p.ok('POST', `/workspace/${ws}/workflow/locks/checkpoint`, locked)).change).toBeNull();
+      await p.ok('DELETE', `/workspace/${ws}/workflow/locks`, locked);
+      expect(await read('KnowledgeBase/Edited.md')).toBe('# Edited in the editor\n');
+
       // None of it made a checkout, none of it is a commit yet, and no commit is
       // queued for a checkout to make: the bundler commits the saves.
       expect(await p.checkedOut(draft)).toBe(false);
@@ -172,6 +181,7 @@ describe("a person's saves through the app to a draft with no checkout", () => {
       await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'App saves' });
       expect(await p.published(draft, 'KnowledgeBase/New.md')).toBe('# New\n');
       expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nEdited.\n');
+      expect(await p.published(draft, 'KnowledgeBase/Edited.md')).toBe('# Edited in the editor\n');
       expect(await p.published(draft, 'KnowledgeBase/Renamed.md')).toBe('# Old\n');
       expect(await p.published(draft, 'KnowledgeBase/Old.md')).toBeNull();
       expect(await p.published(draft, 'KnowledgeBase/Folder/.gitkeep')).toBe('');

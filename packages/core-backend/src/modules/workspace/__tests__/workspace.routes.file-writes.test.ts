@@ -275,6 +275,8 @@ describe('PUT /workspace/:id/file — ifMatch', () => {
     expect(h.writeFileMock).toHaveBeenCalledWith(WS, FILE, 'After.', {
       failIfExists: false,
       expectedContent: 'CONTENT',
+      // As the signed-in person: on a draft with no checkout the write is their save.
+      author: expect.objectContaining({ email: USER.email }),
     });
     expect(h.lockedPaths).toEqual([FILE]);
     // The plan still runs on a save that is going ahead.
@@ -290,6 +292,7 @@ describe('PUT /workspace/:id/file — ifMatch', () => {
     expect(h.writeFileMock).toHaveBeenCalledWith(WS, FILE, 'After.', {
       failIfExists: false,
       expectedContent: undefined,
+      author: expect.objectContaining({ email: USER.email }),
     });
   });
 
@@ -330,6 +333,8 @@ describe('PUT /workspace/:id/file — ifMatch', () => {
     expect(h.writeFileMock).toHaveBeenCalledWith(WS, FILE, 'After.', {
       failIfExists: false,
       expectedContent: 'CONTENT',
+      // As the signed-in person: on a draft with no checkout the write is their save.
+      author: expect.objectContaining({ email: USER.email }),
     });
   });
 
@@ -439,7 +444,7 @@ describe('the mutating verbs share one file identity', () => {
     });
 
     expect(res.status).toBe(200);
-    expect(h.moveEntryMock).toHaveBeenCalledWith(WS, `${KB}/old.md`, `${KB}/new.md`);
+    expect(h.moveEntryMock).toHaveBeenCalledWith(WS, `${KB}/old.md`, `${KB}/new.md`, expect.objectContaining({ email: USER.email }));
     expect(h.lockedPaths.sort()).toEqual([`${KB}/new.md`, `${KB}/old.md`]);
   });
 
