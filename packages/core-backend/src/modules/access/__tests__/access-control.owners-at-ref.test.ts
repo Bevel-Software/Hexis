@@ -8,6 +8,7 @@ import os from 'node:os';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import { AccessControlService } from '../access-control.service.js';
+import { DIRECTORY_SYNC_BOT_EMAIL } from '../directory-sync-bot.js';
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
@@ -103,7 +104,7 @@ describe('AccessControlService.eligibleOwnersForPathsAtRef', () => {
 
   it('the machine-owned `synced-groups.yaml` keeps the sync bot as its one owner', async () => {
     const owners = await svc.eligibleOwnersForPathsAtRef(workspaceId, 'main', ['synced-groups.yaml']);
-    expect(owners!.get('synced-groups.yaml')!.emails.size).toBe(1);
+    expect([...owners!.get('synced-groups.yaml')!.emails]).toEqual([DIRECTORY_SYNC_BOT_EMAIL]);
   });
 
   it('answers null for a ref that cannot be resolved', async () => {

@@ -813,11 +813,11 @@ describe('registerVersionControlTools', () => {
       expect(quiet).not.toHaveProperty('unownedPaths');
       expect(quiet).not.toHaveProperty('unownedPathsTotal');
       expect(quiet).not.toHaveProperty('ownersNote');
-      opened = { ...BIG(), notified: [], unownedPaths: ['KnowledgeBase/Pilot/Plan.md'], unownedPathsTotal: 1, ownersNote: 'Nobody was notified about 1 changed file that has no owner.' };
+      opened = { ...BIG(), notified: [], unownedPaths: ['KnowledgeBase/Pilot/Plan.md'], unownedPathsTotal: 1, ownersNote: 'No owner was notified about 1 changed file because it has no owner.' };
       expect(await open(base)).toMatchObject({
         unownedPaths: ['KnowledgeBase/Pilot/Plan.md'],
         unownedPathsTotal: 1,
-        ownersNote: 'Nobody was notified about 1 changed file that has no owner.',
+        ownersNote: 'No owner was notified about 1 changed file because it has no owner.',
       });
       opened = { ...BIG(), notified: [], ownersNote: 'The owners of the changed files could not be resolved.' };
       const unresolved = await open(base);

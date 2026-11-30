@@ -2111,7 +2111,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       expect(event.owners).toEqual([]);
       expect(event.unresolvedOwners).toBe(0);
       expect(answer).toMatchObject({ notified: [], unownedPaths: [LEGAL, SALES], unownedPathsTotal: 2 });
-      expect(answer.ownersNote).toContain('Nobody was notified about 2 changed files that have no owner');
+      expect(answer.ownersNote).toContain('No owner was notified about 2 changed files because they have no owner');
       expect(answer.ownersNote).toContain("Name an owner in their folder's access.md, or share the request's link with a reviewer.");
     });
 
@@ -2124,7 +2124,7 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       const [event] = h.run.mock.calls[0]!;
       expect(event.owners.map((o) => o.email)).toEqual(['dana@acme.test', 'Lena@acme.test']);
       expect(answer).toMatchObject({ unownedPaths: [LEGAL], unownedPathsTotal: 1 });
-      expect(answer.ownersNote).toContain('Nobody was notified about 1 changed file that has no owner');
+      expect(answer.ownersNote).toContain('No owner was notified about 1 changed file because it has no owner');
     });
 
     it('the author as the only owner: on the event (the listener leaves them out), and the file counts as owned', async () => {
@@ -2210,13 +2210,33 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       }
     });
 
+    it('changed paths git cannot list are answered as unresolved owners, never as a request that changes nothing', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const h = makeNotifyHarness({
+          eligible: writers,
+          owners: eligibility({ [LEGAL]: { emails: [] } }),
+          workspace: path.join(os.tmpdir(), `hexis-no-checkout-${process.pid}-${Date.now()}`),
+        });
+        const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
+        const [event] = h.run.mock.calls[0]!;
+        expect(event.owners).toEqual([]);
+        expect(event.unresolvedOwners).toBe(0);
+        expect(h.access.eligibleOwnersForPathsAtRef).not.toHaveBeenCalled();
+        expect(answer).not.toHaveProperty('unownedPaths');
+        expect(answer.ownersNote).toContain('could not be resolved');
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
     it('names the first 25 unowned paths in diff order, with the total', async () => {
       const owners = eligibility(Object.fromEntries(MANY.map((p) => [p, { emails: [] as string[] }])));
       const h = makeNotifyHarness({ eligible: null, owners, workspace: manyWorkspace });
       const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
       expect(answer.unownedPaths).toEqual(MANY.slice(0, 25));
       expect(answer.unownedPathsTotal).toBe(65);
-      expect(answer.ownersNote).toContain('Nobody was notified about 65 changed files that have no owner');
+      expect(answer.ownersNote).toContain('No owner was notified about 65 changed files because they have no owner');
     });
   });
 

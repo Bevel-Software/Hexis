@@ -5,6 +5,7 @@ import type {
   FileApproval,
   PrFileStatus,
 } from '@bevel-software/platform-shared';
+import { CHANGE_REQUEST_PATH_LIMIT, type ChangeRequestOwnership } from '../change-request-ownership.js';
 
 /**
  * What `open_change_request` answers, and why it is not the detail the app's
@@ -29,24 +30,6 @@ export type ChangeRequestInclude = 'patches' | 'all-paths';
 
 /** The two `include` values, for the tool's input schema and its validation. */
 export const CHANGE_REQUEST_INCLUDES: readonly ChangeRequestInclude[] = ['patches', 'all-paths'];
-
-/** How many paths the answer lists before it cuts; `all-paths` lifts the cut. */
-export const CHANGE_REQUEST_PATH_LIMIT = 25;
-
-/**
- * What the open's answer says of the changed files' owners, beside
- * `notified`: the files nobody owns — nobody can be told of those — or that
- * the owners could not be resolved at all. Empty when every file has an
- * owner, or the request changes nothing.
- */
-export interface ChangeRequestOwnership {
-  /** The first {@link CHANGE_REQUEST_PATH_LIMIT} changed paths with no owner, in diff order. */
-  unownedPaths?: string[];
-  /** How many changed paths have no owner, cut or not. */
-  unownedPathsTotal?: number;
-  /** One sentence for the author: who was not notified, and what to do. */
-  ownersNote?: string;
-}
 
 /**
  * The kind of change to one path, in the four words the answer speaks. Git's

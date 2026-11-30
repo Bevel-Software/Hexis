@@ -68,7 +68,7 @@ import {
   ownDraftPrefixFor,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
-import { CHANGE_REQUEST_PATH_LIMIT, type ChangeRequestOwnership } from './agent-tools/change-request-summary.js';
+import { ownershipOf, type ChangeRequestOwnership, type EligibleHoldersAtRef } from './change-request-ownership.js';
 import { readableAtCommits, ReadOnBranchDeniedError } from './read-on-branch.js';
 import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../database/index.js';
@@ -246,39 +246,6 @@ function assertEditable(state: string): void {
       409,
     );
   }
-}
-
-/** What the access layer answers for the changed paths of a request, or null when it cannot. */
-type EligibleHoldersAtRef = Awaited<ReturnType<IAccessControl['eligibleWritersForPathsAtRef']>>;
-
-/**
- * The open's word on the owners of `touched`. A path with no owner is one
- * whose owner set names nobody and holds no `everyone` grant; null
- * eligibility is an access tree that could not be resolved, which says
- * nothing about whether a file has an owner, and is answered as that.
- */
-function ownershipOf(touched: string[], owners: EligibleHoldersAtRef, targetBranch: string): ChangeRequestOwnership {
-  if (touched.length === 0) return {};
-  if (!owners) {
-    return {
-      ownersNote:
-        `The owners of the changed files could not be resolved on "${targetBranch}", so nobody was notified as their owner. ` +
-        "Share the request's link with a reviewer.",
-    };
-  }
-  const unowned = touched.filter((p) => {
-    const info = owners.get(p);
-    return !info || (info.emails.size === 0 && !info.roles.includes(EVERYONE_CANONICAL));
-  });
-  if (unowned.length === 0) return {};
-  const files = unowned.length === 1 ? '1 changed file that has no owner' : `${unowned.length} changed files that have no owner`;
-  return {
-    unownedPaths: unowned.slice(0, CHANGE_REQUEST_PATH_LIMIT),
-    unownedPathsTotal: unowned.length,
-    ownersNote:
-      `Nobody was notified about ${files} (\`unownedPaths\`). ` +
-      "Name an owner in their folder's access.md, or share the request's link with a reviewer.",
-  };
 }
 
 /** The state contracts the version-control service is handed (see `contracts/state`). */
@@ -5306,14 +5273,14 @@ export class VersionControlService implements IVersionControlService {
    * Names of files changed between the target branch (on origin) and the
    * source (HEAD) — the diff the CR will surface. Three-dot range so
    * commits that exist only on origin/target but not on source don't
-   * inflate the list. Failures fall back to an empty list — a missing
-   * affected-owners block is cosmetic, not a reason to abort CR creation.
+   * inflate the list. Null when git cannot list them, never an empty list,
+   * which would read as a request that changes nothing; the open goes on.
    */
   private async listChangedPathsBetweenBranches(
     cwd: string,
     targetBranch: string,
     sourceBranch: string,
-  ): Promise<string[]> {
+  ): Promise<string[] | null> {
     try {
       const { stdout } = await execFileAsync(
         'git',
@@ -5325,7 +5292,7 @@ export class VersionControlService implements IVersionControlService {
       log.warn('listChangedPathsBetweenBranches failed:', {
         detail: redactTokens(err instanceof Error ? err.message : String(err), this.git.credentials?.token()),
       });
-      return [];
+      return null;
     }
   }
 
@@ -5334,16 +5301,16 @@ export class VersionControlService implements IVersionControlService {
    * (`write`) or the owners — per the access tree on `origin/<targetBranch>`,
    * the same tree the approval gate uses server-side, so what the listeners
    * are told matches who can actually approve at merge time. Null when there
-   * are no touched paths or the tree cannot be resolved: telling nobody is
-   * not a reason to abort the open.
+   * are no touched paths, they could not be listed, or the tree cannot be
+   * resolved: telling nobody is not a reason to abort the open.
    */
   private async holdersAtTarget(
     verb: 'write' | 'owner',
     workspaceId: string,
     targetBranch: string,
-    paths: string[],
+    paths: string[] | null,
   ): Promise<EligibleHoldersAtRef> {
-    if (paths.length === 0) return null;
+    if (!paths?.length) return null;
     const ref = `origin/${targetBranch}`;
     try {
       return verb === 'write'

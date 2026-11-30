@@ -12,10 +12,10 @@ import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { assertInsideRepo, normalizePathArgs } from '../../kb-fs/index.js';
 import {
   CHANGE_REQUEST_INCLUDES,
-  CHANGE_REQUEST_PATH_LIMIT,
   parseInclude,
   summarizeChangeRequest,
 } from './change-request-summary.js';
+import { CHANGE_REQUEST_PATH_LIMIT } from '../change-request-ownership.js';
 import { APPLY_FAILURE_REASON_WITHHELD, fileIsReadable, pathsOf } from './change-request-read-shape.js';
 import { VersionControlDomainError } from '../../../shared/domain-errors.js';
 
@@ -138,7 +138,7 @@ const changeRequestSummarySchema: JsonSchema = {
     unownedPaths: {
       type: 'array',
       items: { type: 'string' },
-      description: `On the answer to an open only, when some changed file has no owner: those files, the first ${CHANGE_REQUEST_PATH_LIMIT} in diff order. Nobody was notified about them.`,
+      description: `On the answer to an open only, when some changed file has no owner: those files, the first ${CHANGE_REQUEST_PATH_LIMIT} in diff order. No owner was notified about them.`,
     },
     unownedPathsTotal: { type: 'integer', description: 'How many changed files have no owner, cut or not; with `unownedPaths` only.' },
     ownersNote: {
@@ -466,8 +466,9 @@ export function registerVersionControlTools(
       `change (\`added\` / \`changed\` / \`deleted\` / \`moved\`), cut to ${CHANGE_REQUEST_PATH_LIMIT} of \`totalFiles\`. ` +
       'No patches and no file content: ask for the diffs with `include: ["patches"]` and for every path ' +
       'with `include: ["all-paths"]`. ' +
-      'Hand the user its `url`, and relay `ownersNote` when there is one: the files in `unownedPaths` have no ' +
-      'owner, so nobody was notified about them. `merge_change_request` applies it once its approvals allow.',
+      'Hand the user its `url`, and relay `ownersNote` when there is one: it names the changed files that have no ' +
+      'owner (`unownedPaths`), or says their owners could not be resolved and were not notified. ' +
+      '`merge_change_request` applies it once its approvals allow.',
     inputs: {
       type: 'object',
       properties: {
