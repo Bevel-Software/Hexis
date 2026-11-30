@@ -944,20 +944,26 @@ describe('DeploymentSettingsService — with several server-workers', () => {
       const { a, b, table, settled } = twoWorkers({ reloadRetryMs: 10, reloadReadMs: 30 });
       const select = table.db.select.bind(table.db);
       let hang = true;
-      let hung = 0;
+      const hung: Array<(err: Error) => void> = [];
       (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
         if (hang) {
-          hung++;
-          return { from: () => new Promise<never>(() => undefined) };
+          return { from: () => new Promise<never>((_resolve, reject) => void hung.push(reject)) };
         }
         return (select as (...a: unknown[]) => unknown)(...args);
       };
       await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
       await settled();
       // The first read hung and was given up on; so was the one made after it.
-      await vi.waitFor(() => expect(hung).toBeGreaterThanOrEqual(2), { timeout: 2000 });
+      await vi.waitFor(() => expect(hung.length).toBe(2), { timeout: 2000 });
       expect(b.resolve('kbRepoUrl')).toBe('');
+      // Giving up on a read does not end its query, which still holds a
+      // connection. With two of them out, no third is started, however often
+      // the retry comes round: the pool is not handed over one retry at a time.
+      await new Promise((r) => setTimeout(r, 150));
+      expect(hung.length).toBe(2);
+      // The database answers again, and one of the old queries ends: the next retry reads.
       hang = false;
+      hung[0]!(new Error('connection terminated'));
       await vi.waitFor(() => expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git'), { timeout: 2000 });
     } finally {
       quiet.mockRestore();

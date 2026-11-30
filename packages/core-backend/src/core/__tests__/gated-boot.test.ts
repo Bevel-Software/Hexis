@@ -448,6 +448,7 @@ describe('startCore with several server-workers', () => {
     });
     let hung = false;
     let reads = 0;
+    const unanswered: Array<(err: Error) => void> = [];
     const hangingReads = (shared: ISharedState): ISharedState => ({
       counter: (declaration) => shared.counter(declaration),
       sweepExpired: () => shared.sweepExpired(),
@@ -460,7 +461,7 @@ describe('startCore with several server-workers', () => {
             if (property !== 'get') return (value as (...args: unknown[]) => unknown).bind(target);
             return (key: string) => {
               reads += 1;
-              return hung ? new Promise<never>(() => undefined) : target.get(key);
+              return hung ? new Promise<never>((_resolve, reject) => void unanswered.push(reject)) : target.get(key);
             };
           },
         });
@@ -479,16 +480,30 @@ describe('startCore with several server-workers', () => {
     reads = 0;
     bsOwn.gapAll();
     await vi.waitFor(() => expect(reads).toBe(1));
-    hung = false;
     // Still waited for a few seconds on: asking starts no second read beside it.
     later = 6_000;
     expect(b.phase.failure()).not.toBeNull();
     expect(reads).toBe(1);
-    // Half a minute on it is taken not to be coming.
+    // Half a minute on it is taken not to be coming, and a second is made. It hangs too.
     later = 31_000;
     expect(b.phase.failure()).not.toBeNull();
-    await vi.waitFor(() => expect(b.phase.failure()).toBeNull());
     expect(reads).toBe(2);
+    // Each read given up on still holds its query. With two out, no third is
+    // made, however much later the worker is asked: a database that answers
+    // nothing is not handed a connection per question.
+    later = 62_000;
+    expect(b.phase.failure()).not.toBeNull();
+    later = 93_000;
+    expect(b.phase.failure()).not.toBeNull();
+    expect(reads).toBe(2);
+    // The database answers again and one of the old queries ends: asked a few seconds on, it reads.
+    hung = false;
+    unanswered[0]!(new Error('connection terminated'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    later = 99_000;
+    expect(b.phase.failure()).not.toBeNull();
+    await vi.waitFor(() => expect(b.phase.failure()).toBeNull());
+    expect(reads).toBe(3);
   });
 
   /**
@@ -634,6 +649,20 @@ describe('startCore with several server-workers', () => {
     now += 29_000;
     expect(b.phase.runningElsewhere()).toBe(true);
     now += 2_000;
+    expect(b.phase.runningElsewhere()).toBe(false);
+  });
+
+  /** A telling that reached the worker before its runner existed: the wait counts from the telling. */
+  it('and a run told a while ago is waited for from when it was told', () => {
+    let now = 1_000_000;
+    const { worker } = deployment(async () => undefined);
+    const b = worker('b', 'boot-1', { now: () => now });
+    b.phase.expectRunElsewhere(now - 20_000);
+    expect(b.phase.runningElsewhere()).toBe(true);
+    now += 11_000;
+    expect(b.phase.runningElsewhere()).toBe(false);
+    // Told longer ago than a run is waited for: not shut at all.
+    b.phase.expectRunElsewhere(now - 40_000);
     expect(b.phase.runningElsewhere()).toBe(false);
   });
 

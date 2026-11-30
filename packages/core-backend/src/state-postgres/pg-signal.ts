@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { ISharedStore, ISignal } from '../contracts/state/index.js';
 import { logger } from '../shared/logging.js';
+import { withinLoopTime } from '../shared/loop-time-limit.js';
 import { tenantChannel, type PgStateSession } from './pg-state-session.js';
 
 const log = logger('signal');
@@ -29,6 +30,10 @@ export interface NotifyPool {
 const MAX_NOTIFY_BYTES = 7_000;
 /** How long a parked payload waits to be fetched by every worker. */
 const PARKED_TTL_MS = 5 * 60_000;
+/** How long one send, park or fetch is waited for before it is counted as failed. */
+const IO_MS = 10_000;
+/** How long a stop waits for what is queued to leave. */
+const STOP_FLUSH_MS = 5_000;
 
 type Envelope =
   /** A published signal. `p` is the payload, or `r` the key it is parked under. */
@@ -50,6 +55,10 @@ export interface PgSignalOptions {
   tenantKey?: string;
   /** Where payloads too large for a notification are parked. */
   parked: ISharedStore<unknown>;
+  /** How long one send, park or fetch is waited for. Default 10 s. */
+  ioMs?: number;
+  /** How long a stop waits for the queue to leave. Default 5 s. */
+  stopFlushMs?: number;
 }
 
 /**
@@ -82,7 +91,12 @@ export class PgSignal {
     private readonly opts: PgSignalOptions,
   ) {
     this.channel = signalChannel(opts.tenantKey ?? '');
+    this.ioMs = opts.ioMs ?? IO_MS;
+    this.stopFlushMs = opts.stopFlushMs ?? STOP_FLUSH_MS;
   }
+
+  private readonly ioMs: number;
+  private readonly stopFlushMs: number;
 
   /** What `MemorySignal` is given as `relay`. */
   readonly relay = (signal: { topic: string; payload: unknown }): void => {
@@ -113,12 +127,23 @@ export class PgSignal {
     this.stopRestored = this.session.onRestored(() => this.local.gap());
   }
 
-  /** Stop hearing, and wait for what is queued to leave. */
+  /**
+   * Stop hearing, and wait for what is queued to leave, for no longer than
+   * `stopFlushMs`: what follows this in a worker's stop is the closing of its
+   * state connection, and a database that takes nothing must not keep that
+   * from being reached. What has not left by then is dropped, as a signal
+   * that cannot be sent always is.
+   */
   async stop(): Promise<void> {
     this.stopListening?.();
     this.stopRestored?.();
     this.stopListening = this.stopRestored = null;
-    await this.flushed();
+    try {
+      await withinLoopTime(this.flushed(), this.stopFlushMs);
+    } catch {
+      const left = this.queue.splice(0).length;
+      log.warn(`the signals still queued when the worker stopped were not sent in time${left > 0 ? ` (${left} dropped)` : ''}`);
+    }
   }
 
   /** Resolves once everything published so far has been handed to the database. */
@@ -174,7 +199,7 @@ export class PgSignal {
       }
       if (batch.length === 0) continue;
       try {
-        await this.pool.query('select pg_notify($1, $2)', [this.channel, `[${batch.join(',')}]`]);
+        await withinLoopTime(this.pool.query('select pg_notify($1, $2)', [this.channel, `[${batch.join(',')}]`]), this.ioMs);
       } catch (err) {
         log.error(`could not send ${batch.length} signal(s) to the other workers; they are dropped:`, { err });
       }
@@ -189,7 +214,7 @@ export class PgSignal {
     }
     const key = randomBytes(12).toString('hex');
     try {
-      await this.opts.parked.set(key, envelope.p ?? null, { ttlMs: PARKED_TTL_MS });
+      await withinLoopTime(this.opts.parked.set(key, envelope.p ?? null, { ttlMs: PARKED_TTL_MS }), this.ioMs);
     } catch (err) {
       log.error(`could not park the payload of a "${envelope.t}" signal; it is dropped:`, { err });
       return null;
@@ -221,7 +246,11 @@ export class PgSignal {
       let payload = envelope.p;
       if (envelope.r !== undefined) {
         try {
-          payload = await this.opts.parked.get(envelope.r);
+          // Waited for no longer than `ioMs`: arrivals are delivered in
+          // order, so a fetch that is never answered would hold back every
+          // signal after it, for the life of the process. Out of time it is
+          // a signal missed, like one whose fetch failed.
+          payload = await withinLoopTime(this.opts.parked.get(envelope.r), this.ioMs);
         } catch (err) {
           log.error(`could not fetch the payload of a "${envelope.t}" signal; treating it as missed:`, { err });
           this.local.gap();

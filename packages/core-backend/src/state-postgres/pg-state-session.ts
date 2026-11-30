@@ -131,8 +131,23 @@ export class PgStateSession {
     const client = this.client;
     this.client = null;
     const connecting = this.connecting;
-    await client?.end().catch(() => undefined);
-    await connecting?.then((c) => c.end()).catch(() => undefined);
+    // Waited for no longer than a lost connection's end is: an `end` that is
+    // never answered (the server is out of reach) must not hold up the stop
+    // of the worker, whose pool is ended after this.
+    const inTime = (ending: Promise<unknown> | undefined): Promise<void> =>
+      new Promise<void>((resolve) => {
+        if (!ending) return resolve();
+        const timer = setTimeout(resolve, this.opts.endWaitMs ?? 2_000);
+        timer.unref?.();
+        void ending
+          .catch(() => undefined)
+          .then(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+      });
+    await inTime(client?.end());
+    await inTime(connecting?.then((c) => c.end()));
   }
 
   private ready(): Promise<SessionClient> {

@@ -574,6 +574,8 @@ export const SETTINGS_CHANGED: SignalTopic<null> = { name: 'deployment-settings-
 const RELOAD_RETRY_MS = 5_000;
 /** How long a re-read of the rows is waited for before it is taken to have failed. */
 const RELOAD_READ_MS = 30_000;
+/** How many re-reads given up on may still be out before no further one is made. */
+const MAX_UNANSWERED_READS = 2;
 
 /**
  * One worker's copy of the stored rows, telling its owner of every change
@@ -631,6 +633,8 @@ export class DeploymentSettingsService {
   private readonly signal: ISignal | undefined;
   private readonly reloadRetryMs: number;
   private readonly reloadReadMs: number;
+  /** Re-reads given up on whose query has not ended yet (see `readRowsInTime`). */
+  private unansweredReads = 0;
   // eslint-disable-next-line bevel/no-worker-local-state -- callbacks of this worker's own graph, run when its copy was read again
   private readonly reloadListeners = new Set<() => void>();
   /** The reload in flight after another worker's save, and whether a further save arrived while it ran. */
@@ -823,19 +827,35 @@ export class DeploymentSettingsService {
    * waits for the reload in flight waits no longer than this.
    */
   private readRowsInTime(): Promise<Map<string, string>> {
+    // Giving up on a read does not end its query: that goes on holding a
+    // connection of the pool until the database answers or the connection
+    // dies. So reads given up on are counted until they do end, and while
+    // {@link MAX_UNANSWERED_READS} of them are out no further one is made:
+    // a database that answers nothing must not be handed the whole pool, one
+    // retry at a time. The retry comes round again, and reads once one of
+    // them has ended.
+    if (this.unansweredReads >= MAX_UNANSWERED_READS) {
+      return Promise.reject(new Error('earlier reads of the deployment settings are still unanswered'));
+    }
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error(`the deployment settings were not read within ${this.reloadReadMs / 1000}s`)),
-        this.reloadReadMs,
-      );
+      let givenUp = false;
+      const timer = setTimeout(() => {
+        givenUp = true;
+        this.unansweredReads++;
+        reject(new Error(`the deployment settings were not read within ${this.reloadReadMs / 1000}s`));
+      }, this.reloadReadMs);
       timer.unref?.();
+      const ended = (): void => {
+        clearTimeout(timer);
+        if (givenUp) this.unansweredReads--;
+      };
       this.readRows().then(
         (rows) => {
-          clearTimeout(timer);
+          ended();
           resolve(rows);
         },
         (err: unknown) => {
-          clearTimeout(timer);
+          ended();
           reject(err instanceof Error ? err : new Error(String(err)));
         },
       );

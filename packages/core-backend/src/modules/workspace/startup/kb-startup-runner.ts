@@ -370,9 +370,13 @@ export class KbStartupRunner {
     return this.phase.runningElsewhere();
   }
 
-  /** See `SharedStartupPhase.expectRunElsewhere`: shut here from now, until the other worker's run has ended. */
-  expectRunElsewhere(): void {
-    this.phase.expectRunElsewhere();
+  /**
+   * See `SharedStartupPhase.expectRunElsewhere`: shut here from now, until
+   * the other worker's run has ended. `since`: when the run was told, when
+   * that was before now.
+   */
+  expectRunElsewhere(since?: number): void {
+    this.phase.expectRunElsewhere(since);
   }
 
   /**

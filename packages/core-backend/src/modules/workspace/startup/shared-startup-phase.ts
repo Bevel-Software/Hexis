@@ -73,6 +73,8 @@ const EXPECTED_RUN_MS = 30_000;
 const CATCH_UP_RETRY_MS = 5_000;
 /** How long a read of the record after a gap is waited for before it is taken not to be coming. */
 const READ_GIVEN_UP_MS = 30_000;
+/** How many reads of the record may be out, unanswered, before no further one is made. */
+const MAX_UNANSWERED_READS = 2;
 /** How long a worker waits for another's run before giving up: a first run may clone every branch. */
 const WAIT_MS = 30 * 60_000;
 
@@ -131,6 +133,8 @@ export class SharedStartupPhase {
   private readingSince: number | null = null;
   private reads = 0;
   private readAgain = false;
+  /** Reads of the record whose query has not ended, those given up on included. */
+  private unansweredReads = 0;
   private readonly now: () => number;
 
   constructor(private readonly opts: SharedStartupPhaseOptions) {
@@ -173,10 +177,20 @@ export class SharedStartupPhase {
       this.readAgain = true;
       return;
     }
+    // A read given up on still holds its query, and with it a connection,
+    // until the database answers or the connection dies. While
+    // MAX_UNANSWERED_READS of them are out no further one is made: it is owed,
+    // and made when the worker is asked again once one of them has ended.
+    if (this.unansweredReads >= MAX_UNANSWERED_READS) {
+      this.readingSince = null;
+      this.behindSince = this.now();
+      return;
+    }
     this.behindSince = null;
     this.readAgain = false;
     this.readingSince = this.now();
     const read = ++this.reads;
+    this.unansweredReads++;
     void state.shared
       .store(PHASE_RECORD)
       .get(KEY)
@@ -190,6 +204,7 @@ export class SharedStartupPhase {
         log.warn(`could not read the startup phase's record again; it is read again when next asked for: ${String(err)}`);
       })
       .finally(() => {
+        this.unansweredReads--;
         if (read !== this.reads) return;
         this.readingSince = null;
         if (this.readAgain) this.readRecordAgain();
@@ -232,8 +247,10 @@ export class SharedStartupPhase {
    * save that put a mode in effect and then had no phase to run, a worker
    * that died in between), so an expectation can never keep a worker shut.
    */
-  expectRunElsewhere(): void {
-    this.expectedUntil = this.now() + EXPECTED_RUN_MS;
+  expectRunElsewhere(since: number = this.now()): void {
+    // `since`: when the run was told, for a telling that reached this worker
+    // before its runner existed. The wait counts from the telling.
+    this.expectedUntil = since + EXPECTED_RUN_MS;
   }
 
   /** What another worker recorded becomes what this one knows. */
