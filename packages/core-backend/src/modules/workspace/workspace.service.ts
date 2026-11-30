@@ -16,7 +16,14 @@ import {
 } from '@bevel-software/platform-shared';
 import { isAbsence, type IgnoreRules, type ITreeWalker, type TreeWalkOptions } from '../../shared/fs.contract.js';
 import { BevelIgnoreStack, PathHeldError, WorkspaceMutex, assertRepoRootNameFree, normalizeWorkspacePath, assertValidBranchName, normalizeRepositoryAddress, sameRepository } from '../kb-fs/index.js';
-import type { IKeyedLock, ISignal, JobDeclaration, SignalTopic } from '../../contracts/state/index.js';
+import type {
+  IKeyedLock,
+  ISharedState,
+  ISharedStore,
+  ISignal,
+  JobDeclaration,
+  StoreDeclaration,
+} from '../../contracts/state/index.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import { LOCKS } from '../../contracts/locks.js';
 import {
@@ -379,13 +386,20 @@ async function assertConditionalWriteMatches(
  */
 export type ReadTreeFilter = (wsRelPaths: string[]) => Promise<Map<string, boolean>>;
 
-/** Branch names one server-worker has just been shown to be real; the others record them too. */
-const BRANCHES_HEARD_OF: SignalTopic<string[]> = { name: 'workspace-branches-heard-of' };
+/**
+ * The branch names shown to be real, one record per name, kept until deleted:
+ * what the DEPLOYMENT has heard of, whichever server-worker learned it. A
+ * record, not a message between workers: a worker that was not listening
+ * when a name was learned, or that started afterwards, reads the same answer.
+ */
+const BRANCHES_HEARD_OF: StoreDeclaration<true> = { name: 'workspace-branches-heard-of' };
 
 /** The state contracts the workspace service is handed (see `contracts/state`). */
 export interface WorkspaceState {
   /** The deployment's lock: checkout setup, per-file writes and folder structure changes. */
   locks?: IKeyedLock;
+  /** The deployment's shared store: the branch names it has heard of. */
+  shared?: ISharedState;
   /** The deployment's signal: a working copy taken away on one server-worker is forgotten by the others. */
   signal?: ISignal;
 }
@@ -510,10 +524,7 @@ export class WorkspaceService implements IWorkspaceService {
     this.checkoutSetup = new WorkspaceMutex(LOCKS.checkoutSetup, state.locks);
     this.fileTurns = new WorkspaceMutex(LOCKS.filePath, state.locks);
     this.folderStructure = new WorkspaceMutex(LOCKS.folderStructure, state.locks);
-    this.signal = state.signal;
-    state.signal?.on(BRANCHES_HEARD_OF, 'every-worker', (names, origin) => {
-      if (!origin.local) for (const name of names) this.branchesEverHeardOf.add(name);
-    });
+    this.heardOf = state.shared?.store(BRANCHES_HEARD_OF);
     this.checkoutGone = new InvalidationRelay<string>(
       state.signal,
       { name: 'workspace-checkout-gone' },
@@ -528,7 +539,8 @@ export class WorkspaceService implements IWorkspaceService {
 
   /** Tells the other server-workers when a working copy this one knew is taken away. */
   private readonly checkoutGone: InvalidationRelay<string>;
-  private readonly signal: ISignal | undefined;
+  /** The deployment's record of the branch names it has heard of; absent in a harness, where this object's own memory is all there is. */
+  private readonly heardOf: ISharedStore<true> | undefined;
 
   /**
    * The work this service wants done on a timer, for the server-worker to
@@ -645,14 +657,26 @@ export class WorkspaceService implements IWorkspaceService {
    * into "never existed"; dropping a clone's name when its workspace is swept
    * would do that to a branch we cloned ourselves. So nothing here is ever
    * dropped. Growth is one short string per distinct branch name origin has
-   * ever shown this process — kilobytes for any real repository, and reset
-   * by a restart.
+   * ever shown the platform.
    *
-   * In memory only, by the spec's decision — no new persistence. A restart
-   * forgets a deleted branch whose clone was already retired, and that name
-   * then reads as unknown, which is exactly what the platform then knows.
+   * THIS SET IS WHAT THIS PROCESS HAS SEEN, and a shortcut only. What the
+   * deployment has heard of is the shared store's record per name
+   * ({@link BRANCHES_HEARD_OF}): every name that enters this set is written
+   * there, and a name that is not in this set is asked of the store
+   * ({@link hasHeardOfBranch}). So which names are known does not depend on
+   * which server-worker a listing happened to reach, on what a worker was
+   * told while it was listening, or on when it started: one link reads
+   * "deleted" on every worker or "never existed" on every worker.
+   *
+   * With no shared store (a harness) this set is all there is, and a restart
+   * forgets a deleted branch whose clone was already retired: that name then
+   * reads as unknown, which is exactly what the platform then knows.
    */
   private readonly branchesEverHeardOf = new Set<string>();
+
+  /** Names in {@link branchesEverHeardOf} whose record is not written yet: owed, and written with the next ones. */
+  private readonly unrecorded = new Set<string>();
+  private recording: Promise<void> | undefined;
 
   /**
    * Record the branch names a listing returned. Called by the git layer after
@@ -660,13 +684,39 @@ export class WorkspaceService implements IWorkspaceService {
    * place the platform ever sees origin's set of branches.
    */
   noteBranchesListed(names: readonly string[]): void {
-    const fresh = names.filter((name) => !this.branchesEverHeardOf.has(name));
-    for (const name of fresh) this.branchesEverHeardOf.add(name);
-    // What this server-worker has just learned, the others learn too: which
-    // names are known must not depend on which worker a listing happened to
-    // reach, or one link would read "deleted" on one and "never existed" on
-    // another.
-    if (fresh.length > 0) this.signal?.publish(BRANCHES_HEARD_OF, fresh);
+    for (const name of names) {
+      if (this.branchesEverHeardOf.has(name)) continue;
+      this.branchesEverHeardOf.add(name);
+      if (this.heardOf) this.unrecorded.add(name);
+    }
+    // Also when nothing is new: a record that could not be written before
+    // is still owed, and every listing is a chance to write it.
+    if (this.unrecorded.size > 0) void this.recordHeardOf();
+  }
+
+  /**
+   * Writes the names owed to the shared store, one writer at a time on this
+   * worker. A name stays owed until its record is written: a store that
+   * cannot be reached now is tried again at the next listing.
+   */
+  private recordHeardOf(): Promise<void> {
+    const store = this.heardOf;
+    if (!store) return Promise.resolve();
+    this.recording ??= (async () => {
+      try {
+        // A Set visits what is added while it is walked: names learned
+        // meanwhile are written by this same pass.
+        for (const name of this.unrecorded) {
+          await store.setIfAbsent(name, true);
+          this.unrecorded.delete(name);
+        }
+      } catch (err) {
+        log.warn(`could not record ${this.unrecorded.size} branch name(s) as heard of; they are tried again at the next listing:`, { err });
+      } finally {
+        this.recording = undefined;
+      }
+    })();
+    return this.recording;
   }
 
   /**
@@ -679,7 +729,7 @@ export class WorkspaceService implements IWorkspaceService {
    */
   private registerBranchDir(branch: string, workspaceDir: string): void {
     this.branchDirs.set(branch, workspaceDir);
-    // Recorded here and, through the signal, on every other server-worker.
+    // Recorded here and, in the shared store, for every other server-worker.
     this.noteBranchesListed([branch]);
   }
 
@@ -696,15 +746,24 @@ export class WorkspaceService implements IWorkspaceService {
     if (this.branchesEverHeardOf.has(branch)) return true;
     try {
       await fs.access(path.join(this.workspacesRoot, workspaceIdForBranch(branch), this.kbDirName, '.git'));
+      // A clone no worker has opened since it started: its name is recorded
+      // now, so it outlives the clone on every worker.
+      this.noteBranchesListed([branch]);
       return true;
     } catch (err) {
       // Only "there is nothing there" answers the question. A permission or
       // I/O fault means we could not look, and a storage failure of ours must
       // not be reported to the caller as a branch that never existed: it
       // stays the 500 the operator reads.
-      if (isAbsence(err)) return false;
-      throw err;
+      if (!isAbsence(err)) throw err;
     }
+    // Nothing this worker has seen. What ANOTHER worker was shown is in the
+    // deployment's record, read here and not waited for as a message. A store
+    // that cannot be read is the same storage fault as above: it propagates.
+    if (!this.heardOf) return false;
+    if ((await this.heardOf.get(branch)) === undefined) return false;
+    this.branchesEverHeardOf.add(branch);
+    return true;
   }
 
   /**

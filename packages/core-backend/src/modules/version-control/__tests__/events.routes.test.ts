@@ -32,6 +32,8 @@ const servers: http.Server[] = [];
 const streams: Array<{ close(): void }> = [];
 
 afterEach(async () => {
+  // Also when a test failed: a spy left on would silence the next test's warnings.
+  vi.restoreAllMocks();
   for (const stream of streams.splice(0)) stream.close();
   await Promise.all(
     servers.splice(0).map(

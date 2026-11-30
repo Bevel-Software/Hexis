@@ -5,7 +5,7 @@ import type { ITreeWalker } from '../shared/fs.contract.js';
 import type { KbContext } from '../shared/kb-context.js';
 import { KbRepository, repositoryDirFor } from '../modules/workspace/kb-repository.js';
 import type { IKbRepository } from '../modules/workspace/kb-repository.contract.js';
-import { WorkspaceService } from '../modules/workspace/workspace.service.js';
+import { WorkspaceService, type WorkspaceState } from '../modules/workspace/workspace.service.js';
 import { KbStartupRunner, type KbStartupRunnerOptions } from '../modules/workspace/startup/kb-startup-runner.js';
 import { recordTestRepositoryRoot } from './test-repositories.js';
 
@@ -45,6 +45,7 @@ export function newWorkspaceService(
   setAsideRoot?: string,
   aroundSetAside?: (workspaceId: string, move: () => Promise<void>) => Promise<void>,
   repository?: IKbRepository,
+  state?: WorkspaceState,
 ): WorkspaceService {
   return new WorkspaceService(
     workspacesRoot,
@@ -55,6 +56,7 @@ export function newWorkspaceService(
     setAsideRoot,
     aroundSetAside,
     repository ?? testKbRepository(workspacesRoot, kb.kbDirName, kbRepoUrl, gitRunner),
+    state,
   );
 }
 

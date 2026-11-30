@@ -9,6 +9,8 @@ import { NodeFs } from '../../kb-fs/node-fs.js';
 import { WorkspaceService } from '../workspace.service.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { MemorySharedState } from '../../../state-memory/index.js';
+import type { ISharedState, StoreDeclaration } from '../../../contracts/state/index.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -182,6 +184,102 @@ describe('WorkspaceService — a branch origin does not have', () => {
       name: 'BranchNotFoundError',
       status: 404,
       message: 'There is no branch named alice/draft.',
+    });
+  });
+
+  /**
+   * Several server-workers answer for one deployment, and a link must read
+   * the same on each. What the deployment has heard of is a record in the
+   * store they share: the two services here share NOTHING else (no signal
+   * between them), which is a worker that missed every message, or that
+   * started after the name was learned.
+   */
+  describe('on several server-workers', () => {
+    /** A shared store whose writes and reads the test can fail. */
+    function sharedStore() {
+      const inner = new MemorySharedState();
+      const down = { writes: false, reads: false };
+      const shared = {
+        store: (declaration: StoreDeclaration<unknown>) => {
+          const store = inner.store(declaration);
+          return new Proxy(store, {
+            get(target, prop, receiver) {
+              if (prop === 'setIfAbsent' && down.writes) return async () => Promise.reject(new Error('store unreachable'));
+              if (prop === 'get' && down.reads) return async () => Promise.reject(new Error('store unreachable'));
+              const value = Reflect.get(target, prop, receiver) as unknown;
+              return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+            },
+          });
+        },
+      } as unknown as ISharedState;
+      const recorded = async (): Promise<string[]> =>
+        (await inner.store<true>({ name: 'workspace-branches-heard-of' }).entries()).map(([name]) => name).sort();
+      return { shared, down, recorded };
+    }
+    const worker = (shared: ISharedState): WorkspaceService =>
+      newWorkspaceService(workspacesRoot, upstream, testKbContext(), new NodeFs(), undefined, undefined, undefined, undefined, { shared });
+
+    it('a name one worker was shown, and origin no longer has, is a 410 on a worker that was never told', async () => {
+      const { shared, recorded } = sharedStore();
+      const a = worker(shared);
+      a.noteBranchesListed(['target-company-state', 'alice/draft']);
+      await vi.waitFor(async () => expect(await recorded()).toEqual(['alice/draft', 'target-company-state']));
+      await deleteOnHost('alice/draft');
+
+      // Built after the listing, and sharing only the store.
+      const b = worker(shared);
+      await expect(b.getOrCreateForBranch('alice/draft')).rejects.toMatchObject({ name: 'RemoteBranchGoneError', status: 410 });
+      await expect(a.getOrCreateForBranch('alice/draft')).rejects.toMatchObject({ name: 'RemoteBranchGoneError', status: 410 });
+      // And a name nobody was shown is a 404 on both.
+      await expect(a.getOrCreateForBranch('nobody/never-made-this')).rejects.toMatchObject({ status: 404 });
+      await expect(b.getOrCreateForBranch('nobody/never-made-this')).rejects.toMatchObject({ status: 404 });
+    });
+
+    it('a branch one worker cloned is a 410 on another once its clone is swept', async () => {
+      const { shared, recorded } = sharedStore();
+      const a = worker(shared);
+      await a.getOrCreateForBranch('alice/draft');
+      await vi.waitFor(async () => expect(await recorded()).toContain('alice/draft'));
+      await deleteOnHost('alice/draft');
+      await a.deleteWorkspace(workspaceIdForBranch('alice/draft'));
+
+      await expect(worker(shared).getOrCreateForBranch('alice/draft')).rejects.toMatchObject({
+        name: 'RemoteBranchGoneError',
+        status: 410,
+      });
+    });
+
+    it('a name whose record could not be written is written at the next listing', async () => {
+      const { shared, down, recorded } = sharedStore();
+      const a = worker(shared);
+      down.writes = true;
+      a.noteBranchesListed(['target-company-state', 'alice/draft']);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(await recorded()).toEqual([]);
+
+      // The store is back. The next listing shows nothing new, and still writes what is owed.
+      down.writes = false;
+      a.noteBranchesListed(['target-company-state', 'alice/draft']);
+      await vi.waitFor(async () => expect(await recorded()).toEqual(['alice/draft', 'target-company-state']));
+      await deleteOnHost('alice/draft');
+      await expect(worker(shared).getOrCreateForBranch('alice/draft')).rejects.toMatchObject({ status: 410 });
+    });
+
+    it('a record that cannot be read is our failure, not a branch that never existed', async () => {
+      const { shared, down } = sharedStore();
+      const a = worker(shared);
+      a.noteBranchesListed(['alice/draft']);
+      await deleteOnHost('alice/draft');
+      const b = worker(shared);
+      down.reads = true;
+
+      const err = await b.getOrCreateForBranch('alice/draft').then(
+        () => null,
+        (e: unknown) => e as { name?: string; status?: number },
+      );
+      expect(err).not.toBeNull();
+      expect(err!.name).not.toBe('BranchNotFoundError');
+      expect(err!.status).not.toBe(404);
     });
   });
 

@@ -23,6 +23,8 @@ describe('the download route, when the client leaves while its link is being cla
   const dirs: string[] = [];
 
   afterEach(async () => {
+    // Also when a test failed: the spy on every file stream must not outlive it.
+    vi.restoreAllMocks();
     await Promise.all(servers.splice(0).map((s) => new Promise<void>((r) => (s.closeAllConnections(), s.close(() => r())))));
     await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })));
   });
@@ -131,7 +133,6 @@ describe('the download route, when the client leaves while its link is being cla
     expect(destroy).toHaveBeenCalled();
     expect(closedWhenRemoved.length).toBeGreaterThan(0);
     expect(closedWhenRemoved.every(Boolean)).toBe(true);
-    destroy.mockRestore();
   });
 
   it('serves the bytes, and removes them once, to a client that stayed', async () => {
