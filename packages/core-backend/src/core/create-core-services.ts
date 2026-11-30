@@ -77,6 +77,7 @@ import { createDownloadFetcherIdentifier } from '../modules/workspace/agent-down
 import type { Request } from 'express';
 import {
   assertRipgrep,
+  DraftSearchFolders,
   FloatingReads,
   DocExtractService,
   RipgrepPatternMatcher,
@@ -1871,6 +1872,8 @@ export async function createCoreServices(
   // With its saves in the store, a draft with no checkout is read over the default branch as it stands now.
   const floatingReads = new FloatingReads(gitRunner, kbRepository.dir);
   workspaceService.readDraftsOverDefaultBranch(floatingReads);
+  // And searched there: the default branch's folder, with the files the draft reads differently kept beside the repository, outside the workspaces root.
+  workspaceService.searchDraftsIn(new DraftSearchFolders(path.join(config.backupsRoot, '.draft-search')));
   // A person's writes to a draft with no checkout (the app's routes) are saves too, as the agent's are.
   workspaceService.writeDraftsToStoreWith({ store: draftStore, saves: draftSaves, pluginsDir: kb.layout.pluginsDir });
   workspaceService.bundleSavesBeforeCheckoutWith(async (workspaceId, branch) => {

@@ -359,6 +359,28 @@ export class StoreTree implements IFsProbe, ITreeWalker {
     return tree;
   }
 
+  /**
+   * Every regular file of the tree (no link, no submodule) with its content
+   * id, by repo-relative path: one listing of the commit, with what the tree
+   * holds over it. Not remembered: it names every file, and a caller that
+   * needs it (a search) asks once.
+   */
+  async regularFiles(): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const regular = (mode: string) => mode === FILE_MODE || mode === EXECUTABLE_MODE;
+    if (this.own) {
+      for (const [p, file] of this.own) if (regular(file.mode) && file.id !== null) out.set(p, file.id);
+    } else if (this.commit !== null) {
+      for (const [p, entry] of await this.objects.files(this.commit)) if (entry.type === 'blob' && regular(entry.mode)) out.set(p, entry.id);
+    }
+    return out;
+  }
+
+  /** The bytes of many objects, in order, read together where the objects can (`StoreObjects.blobsMany`). */
+  contentOfMany(ids: readonly string[]): Promise<Buffer[]> {
+    return this.objects.blobsMany ? this.objects.blobsMany(ids) : Promise.all(ids.map((id) => this.objects.blob(id)));
+  }
+
   /** The git mode of the entry at `p` itself (`100644`, `100755`, `120000`), links not followed; null when no file is there. */
   async modeOf(p: string): Promise<string | null> {
     const rel = this.rel(p);

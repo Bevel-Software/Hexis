@@ -90,6 +90,16 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
     return this.tree.readHeads(paths, n);
   }
 
+  /** Every regular file of the repository folder with its content id, by repo-relative path (`StoreTree.regularFiles`). */
+  regularFiles(): Promise<Map<string, string>> {
+    return this.tree.regularFiles();
+  }
+
+  /** The bytes of many objects of the repository, in order (`StoreTree.contentOfMany`). */
+  contentOfMany(ids: readonly string[]): Promise<Buffer[]> {
+    return this.tree.contentOfMany(ids);
+  }
+
   /** What the link at `p` holds; null when `p` is no link (`StoreTree.linkTarget`). */
   linkTarget(p: string): Promise<string | null> {
     return this.tree.linkTarget(p);

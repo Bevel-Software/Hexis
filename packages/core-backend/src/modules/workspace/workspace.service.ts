@@ -43,6 +43,7 @@ import { workspaceIdForBranch, branchForWorkspaceId, canonicalWorkspaceId } from
 import { StoreTree, type StoreObjects } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
 import type { FloatingReads } from './floating-reads.js';
+import type { DraftSearchFolders, DraftSearchPlace } from './draft-search.js';
 import { StoreReadFilesystem } from './store-read-filesystem.js';
 import { DraftWriter, EXECUTABLE_MODE, FILE_MODE, type DraftAuthor, type DraftChange, type DraftWriteDeps } from './draft-writer.js';
 import type { LocalFilesystem } from '@mastra/core/workspace';
@@ -590,7 +591,54 @@ export class WorkspaceService implements IWorkspaceService {
   private bundleBeforeCheckout: ((workspaceId: string, branch: string) => Promise<void>) | null = null;
 
   /** Where a draft with no checkout is read while the default branch moves on (`readDraftsOverDefaultBranch`). */
-  private floating: Pick<FloatingReads, 'at'> | null = null;
+  private floating: Pick<FloatingReads, 'at' | 'changes'> | null = null;
+  /** Where the files a draft reads differently from the default branch are kept to be searched (`searchDraftsIn`). */
+  private searchFolders: DraftSearchFolders | null = null;
+
+  /**
+   * From here on, a draft with no checkout that is read over the default
+   * branch (`readDraftsOverDefaultBranch`) is SEARCHED with none made
+   * (`searchPlaceOf`): the default branch's folder for the files it reads
+   * as the default branch has them, and `folders` for the rest.
+   */
+  searchDraftsIn(folders: DraftSearchFolders): void {
+    this.searchFolders = folders;
+  }
+
+  /**
+   * Where a search of the workspace runs when its branch is a draft with no
+   * checkout, read over the default branch: see {@link DraftSearchPlace}.
+   * The draft's own folder is brought to what the draft holds now first.
+   * Null when the checkout is searched, as before: the branch has one, it is
+   * the default branch, or drafts are not read or searched this way.
+   */
+  async searchPlaceOf(workspaceId: string): Promise<DraftSearchPlace | null> {
+    const folders = this.searchFolders;
+    const floating = this.floating;
+    if (!folders || !floating || !this.storeObjects) return null;
+    const branch = branchForWorkspaceId(workspaceId);
+    if (branch === this.kb.defaultBranch) return null;
+    const at = await this.storeViewOf(workspaceId);
+    const commit = at?.view.commit;
+    if (!at || !commit) return null;
+    const main = await this.defaultBranchHead();
+    if (main === null) return null;
+    const [files, differing, saves, mainDir] = await Promise.all([
+      at.view.regularFiles(),
+      floating.changes(main, commit),
+      this.draftSaveRows ? this.draftSaveRows.savesOf(workspaceId) : [],
+      this.getWorkspacePath(workspaceIdForBranch(this.kb.defaultBranch)).then((dir) => fs.realpath(dir)),
+    ]);
+    // What the draft reads differently from the default branch's commit: its
+    // own changes, in a commit or saved since. Only those still files are kept.
+    const own = new Map<string, string>();
+    for (const p of [...differing.map((c) => c.path), ...saves.map((s) => s.path)]) {
+      const id = files.get(p);
+      if (id !== undefined) own.set(p, id);
+    }
+    const ownDir = await folders.sync(workspaceId, this.kbDirName, own, (paths) => at.view.contentOfMany(paths.map((p) => own.get(p)!)));
+    return { workspaceDir: at.workspaceDir, mainDir, ownDir, kbDirName: this.kbDirName, files: [...files.keys()], own: new Set(own.keys()), read: at.view };
+  }
 
   /**
    * From here on, a draft with no checkout is read OVER THE DEFAULT BRANCH AS
@@ -600,7 +648,7 @@ export class WorkspaceService implements IWorkspaceService {
    * a draft going to the store: before that, its first save made a checkout
    * at its own commit, and the draft would have gone back to old content.
    */
-  readDraftsOverDefaultBranch(floating: Pick<FloatingReads, 'at'>): void {
+  readDraftsOverDefaultBranch(floating: Pick<FloatingReads, 'at' | 'changes'>): void {
     this.floating = floating;
   }
 
@@ -1201,6 +1249,8 @@ export class WorkspaceService implements IWorkspaceService {
     if (!onDisk && this.bundleBeforeCheckout && this.draftSaveRows && (await this.draftSaveRows.savesOf(id)).length > 0) {
       await this.bundleBeforeCheckout(id, branch);
     }
+    // A draft about to have a checkout is searched there from now on: what was kept to search it without one goes.
+    if (!onDisk) await this.searchFolders?.remove(id).catch(() => undefined);
     // A clone fetches and pushes through the address stored in its OWN
     // `remote.origin.url`, which nothing rewrites when the configured
     // repository changes. Adopting one of the repository that was replaced is
@@ -1903,6 +1953,8 @@ export class WorkspaceService implements IWorkspaceService {
     if (await this.isWorktree(repoDir)) await this.repository.removeWorktree(repoDir, branch);
     await fs.rm(workspaceDir, { recursive: true, force: true });
     this.branchDirs.delete(branch);
+    // What was kept of the draft to search it goes with it.
+    await this.searchFolders?.remove(workspaceId).catch(() => undefined);
   }
 
   async listFiles(workspaceId: string, readFilter?: ReadTreeFilter): Promise<FileTreeEntry> {
