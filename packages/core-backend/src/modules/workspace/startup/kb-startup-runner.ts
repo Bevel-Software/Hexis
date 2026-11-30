@@ -24,6 +24,7 @@ import { setAsideClone, setAsideRepository, setAsideRootFor, setAsideStamp } fro
 import { workingCopyShape, type WorkingCopyShape } from '../kb-repository.js';
 import type { FetchOptions, IKbRepository } from '../kb-repository.contract.js';
 import { fetchInstant } from '../fetch-instant.js';
+import { SharedStartupPhase, type PhaseRunOptions, type SharedStartupPhaseState } from './shared-startup-phase.js';
 
 /**
  * The KB startup phase: run every registered {@link OnServerStart} step, in
@@ -57,6 +58,15 @@ export interface KbStartupRunnerOptions {
    * scrubs from every message it throws or logs.
    */
   gitRunner: IGitRunner;
+  /**
+   * The deployment's state services, by which several server-workers run the
+   * phase one at a time and all know what its last run came to (see
+   * `shared-startup-phase.ts`). Absent, the runner keeps that to itself, as
+   * one process always did.
+   */
+  state?: SharedStartupPhaseState;
+  /** The start of the deployment this server-worker belongs to, when it is one of several. */
+  bootId?: string;
   kbRepoUrl: () => string;
   workspacesRoot: string;
   /**
@@ -271,14 +281,30 @@ export class KbStartupRunner {
 
   constructor(private readonly opts: KbStartupRunnerOptions) {
     this.repository = opts.repository;
+    this.phase = new SharedStartupPhase({
+      state: opts.state,
+      bootId: opts.bootId,
+      redact: (text) => this.redact(text),
+      classify: failureOf,
+      survivable: bootMaySurvive,
+    });
   }
 
-  /** The run in progress, so two invokers share one rather than racing clones. */
+  /** The run in progress on THIS worker, so two invokers share one rather than racing clones. */
   private inFlight: Promise<void> | null = null;
-  /** Why the last run failed, redacted; null after a run that finished. */
-  private failure: string | null = null;
-  /** The same failure classified — what the setup screen shows. */
-  private failureKind: GitFailure | null = null;
+  /**
+   * What the phase's last run came to, on whichever server-worker it ran, and
+   * the one-at-a-time across them. Why the last run failed (redacted, null
+   * after a run that finished) and the same failure classified are read from
+   * it.
+   */
+  private readonly phase: SharedStartupPhase;
+  private get failure(): string | null {
+    return this.phase.failure();
+  }
+  private get failureKind(): GitFailure | null {
+    return this.phase.failureKind();
+  }
   /** The phase's last attempt to reach the remote — for the readiness answer. */
   private remoteContact: { at: number; ok: boolean } | null = null;
 
@@ -326,21 +352,22 @@ export class KbStartupRunner {
    * retry is under way, or the reverse — joins the run in progress rather
    * than starting another over the same clones.
    */
-  runAll(): Promise<void> {
-    this.inFlight ??= this.runAllOnce()
-      .then(() => {
-        this.failure = null;
-        this.failureKind = null;
-      })
-      .catch((err: unknown) => {
-        this.failure = this.redact(err instanceof Error ? err.message : String(err));
-        this.failureKind = failureOf(err);
-        throw err;
-      })
+  runAll(opts: PhaseRunOptions = {}): Promise<void> {
+    this.inFlight ??= this.phase
+      .run(() => this.runAllOnce(), opts)
       .finally(() => {
         this.inFlight = null;
       });
     return this.inFlight;
+  }
+
+  /**
+   * Whether ANOTHER server-worker is running the phase right now. The gate
+   * reads it: the app stays shut on every worker while one of them is
+   * setting the knowledge base up.
+   */
+  runningElsewhere(): boolean {
+    return this.phase.runningElsewhere();
   }
 
   /**
@@ -397,7 +424,10 @@ export class KbStartupRunner {
         // and dialing it again is what gets the token rate-limited.
         if (!worthRetrying()) return stopOnStanding();
         try {
-          await this.runAll();
+          // Every gated worker runs this loop. Whichever comes first runs the
+          // phase; one that waited behind a run that finished clean takes
+          // that as its answer instead of running it again.
+          await this.runAll({ adoptRecent: true });
           log('the remote is reachable again and the knowledge base is maintained — the deployment is open.');
           return;
         } catch (err) {

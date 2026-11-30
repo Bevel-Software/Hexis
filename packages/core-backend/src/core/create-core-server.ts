@@ -1,10 +1,12 @@
 import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
+import { createHmac } from 'node:crypto';
 import type { Router, RequestHandler } from 'express';
 import { createAuthRoutes } from '../modules/auth/auth.routes.js';
 import { authCookieSecure } from '../modules/auth/auth.middleware.js';
 import { createWorkspaceRoutes } from '../modules/workspace/workspace.routes.js';
+import { LockingFilesystem } from '../modules/kb-fs/index.js';
 import {
   createAgentUploadRoutes,
   isAgentUploadRawBodyPath,
@@ -97,6 +99,7 @@ import { createEmbedRoutes, createEmbedLinkRoutes } from '../modules/embed/embed
 import { registerEmbedTools } from '../modules/embed/embed.tools.js';
 import { createMcpAppRoutes } from '../modules/embed/mcp-app.routes.js';
 import { isSandboxReachableOrigin } from '../modules/embed/mcp-app.js';
+import { LOCKS } from '../contracts/locks.js';
 
 type ExpressApp = ReturnType<typeof express>;
 
@@ -183,6 +186,19 @@ export async function createCoreServer(
   } = {},
 ): Promise<ExpressApp> {
   const app = express();
+
+  // One of several server-workers says which one answered, on every
+  // response: the supervisor's number for it, nothing about the host. What a
+  // person reading a trace needs to tell "this worker answers differently"
+  // from "the answer changed", and what a test of several workers checks its
+  // requests were spread by. A deployment of one worker sends no such header.
+  const workerSlot = core.config.workerSlot;
+  if (workerSlot) {
+    app.use((_req, res, next) => {
+      res.setHeader('X-Server-Worker', workerSlot);
+      next();
+    });
+  }
 
   // Honor forwarded client addresses ONLY when the deployment declares its
   // proxy topology (TRUST_PROXY = hop count or CIDR list — see CoreConfig).
@@ -378,8 +394,15 @@ export async function createCoreServer(
       core.authProviders,
       core.config.loginPasswordEnabled,
       // The cookie's Secure flag follows the scheme the deployment is reached
-      // on, as the SSO providers' does: one rule for every sign-in path.
-      { cookieSecure: authCookieSecure(core.config.publicBackendUrl) },
+      // on, as the SSO providers' does: one rule for every sign-in path. The
+      // attempt limits are counted in the deployment's shared state.
+      {
+        cookieSecure: authCookieSecure(core.config.publicBackendUrl),
+        shared: core.state.shared,
+        // A secret of its own, made from the deployment's: the same on every
+        // server-worker, and of no use for forging a session.
+        attemptKeySecret: createHmac('sha256', core.config.jwtSecret).update('sign-in-attempt-keys').digest('hex'),
+      },
     ),
   );
 
@@ -585,6 +608,8 @@ export async function createCoreServer(
     async (userId) => (await core.authService.getUserById(userId))?.email,
     readOnlyHints,
     core.agentScopeService,
+    // The reader the MCP endpoint calls in process: one reader, two callers.
+    core.readExternalManual,
   ));
   toolsRouter.use(createToolHintsAgentRoutes(readOnlyHints, core.manualAuthMiddleware));
   // The aggregated manual list (KB + the caller's accessible `.tool`s) + inline
@@ -602,8 +627,9 @@ export async function createCoreServer(
       pluginIndex: core.pluginIndexService,
     },
     core.agentScopeService,
-    // The reader the MCP endpoint calls in process: one computation, two callers.
+    // The readers the MCP endpoint calls in process: one each, two callers.
     core.readManualList,
+    core.readInlineManual,
   ));
   // What every connected agent is told at session start, as the hosted proxy
   // composes it: read by the local `hexis-mcp` bridge at startup and by the
@@ -704,6 +730,20 @@ export async function createCoreServer(
     core.disk,
     allowedToolsChecker,
     core.changeGate,
+    // Where the app's unzip lands an archive: the person's own lock-aware
+    // filesystem on that workspace, so the extraction is one commit of theirs.
+    async (workspaceId, branch, user) =>
+      new LockingFilesystem(
+        { basePath: await core.workspaceService.getWorkspacePath(workspaceId), contained: true },
+        {
+          versionControl: core.versionControlService,
+          workspaceId,
+          branch,
+          user,
+          kbDirName: core.kb.kbDirName,
+          creatorAccess: core.creatorAccess,
+        },
+      ),
   ));
   // Version control is the only branches / changes / change-request surface. The
   // former /git/*, /pr/*, /pr/:n/* routes are gone — every consumer goes
@@ -734,7 +774,7 @@ export async function createCoreServer(
       anyWorkspaceId: async () => (await core.workspaceService.findAnyWorkspaceId()) ?? core.kb.defaultWorkspaceId(),
     },
   }));
-  app.use('/api', createEventsRoutes(core.eventBus, core.authMiddleware, eventDelivery));
+  app.use('/api', createEventsRoutes(core.eventBus, core.authMiddleware, eventDelivery, core.state));
   app.use('/api', core.authMiddleware, createDiffRoutes(
     core.diffService,
     core.authService,
@@ -912,6 +952,7 @@ export async function createCoreServer(
         countOpen: () => core.versionControlService.countOpenChangeRequests(),
         closeAsRepositoryReplaced: () => core.versionControlService.closeOpenChangeRequestsAsRepositoryReplaced(),
         whileCommitsHeld: (work) => core.whileCommitsHeld(work),
+        oneSaveAtATime: (work) => core.state.locks.run(LOCKS.setupSave, ['deployment'], work),
       },
     ),
   );

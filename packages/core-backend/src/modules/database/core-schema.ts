@@ -932,9 +932,10 @@ export const dataMigrations = pgTable('data_migrations', {
  * otherwise read every file version of the knowledge base once.
  *
  * It holds paths and object ids, and no rule: the rules are read from git
- * again. One row per deployment (`key` is fixed). `version` is the release
- * that wrote it; a row another release wrote is not read, because which
- * versions declare something is that release's reading of them.
+ * again. One row per deployment (`key` is fixed). `version` is written as
+ * the saving build's reading of the files and git sha (`DbHeadSeedStore`);
+ * a row whose `version` is not this build's is not read, because which
+ * versions declare something is the saving build's reading of them.
  */
 export const accessHeadSeeds = pgTable('access_head_seeds', {
   key: text('key').primaryKey(),
@@ -944,3 +945,23 @@ export const accessHeadSeeds = pgTable('access_head_seeds', {
   declaring: jsonb('declaring').notNull().$type<Array<[string, string]>>(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
+
+/**
+ * The shared stores of the state contracts (`contracts/state`): small records
+ * one request leaves for a later one, which may land on another
+ * server-worker. One table for every store; `store` names which. `value` is
+ * plain JSON and is not encrypted, so a store keeps personal data out of it
+ * and out of `key` (a key made from an address is hashed by its owner).
+ * A row past `expires_at` reads as absent and is removed by a sweep.
+ */
+export const sharedState = pgTable(
+  'shared_state',
+  {
+    store: text('store').notNull(),
+    key: text('key').notNull(),
+    value: jsonb('value').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.store, t.key] }), index('shared_state_expires_at_idx').on(t.expiresAt)],
+);

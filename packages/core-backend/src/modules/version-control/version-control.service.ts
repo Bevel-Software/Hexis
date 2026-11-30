@@ -65,6 +65,7 @@ import {
   isPlatformRestoreShape,
   CHANGE_REQUEST_DESCRIPTION_MAX,
   CHANGE_REQUEST_TITLE_MAX,
+  ownDraftPrefixFor,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
 import { readableAtCommits, ReadOnBranchDeniedError } from './read-on-branch.js';
@@ -90,9 +91,10 @@ import {
   type IChangeRequestHooks,
 } from './change-request-hooks.js';
 import { WorkspaceMutex, assertValidBranchName } from '../kb-fs/index.js';
+import type { IKeyedLock, JobDeclaration } from '../../contracts/state/index.js';
+import { LOCKS } from '../../contracts/locks.js';
 import { canonicalEmail, hashEmail } from '../../shared/email-identity.js';
 import {
-  ApprovalCarryPendingError,
   BranchAuthorshipError,
   BranchDeleteBlockedError,
   BranchNotFoundError,
@@ -107,8 +109,9 @@ import {
   VersionControlDomainError,
   VersionControlValidationError,
 } from '../../shared/domain-errors.js';
+import { ApprovalCarryPendingError } from './approval-carry-pending-error.js';
 import { RECOVERY_BOT_EMAIL, RECOVERY_BOT_NAME } from './recovery-bot.js';
-import { AccessDeniedError, EVERYONE_CANONICAL, PushAccessRefusedError, pushAccessRefusalSentence, type IChangeReadGate } from '../access-model/index.js';
+import { EVERYONE_CANONICAL, PushAccessRefusedError, listingUnchangedBy, pushAccessRefusalSentence, toKbRelative, unwritableRefusal, type IChangeReadGate } from '../access-model/index.js';
 import { printable } from '../../shared/printable.js';
 
 const execFileAsync = promisify(execFile);
@@ -148,7 +151,8 @@ const APPLY_FAILURE_MAX_LEN = 1000;
  */
 const APPROVAL_CARRY_OWED_NOTICE =
   'This request was brought up to date, but the approvals already given could not be carried over to the updated draft yet. ' +
-  'No file needs approving again: the next time the request is opened, the server tries once more.';
+  'The server tries again to carry over the approvals of files the update left alone the next time the request is opened; ' +
+  'a file the update changed needs approving again, as after any update.';
 
 /**
  * True only for a Postgres unique violation (23505) on the open-CR-per-pair
@@ -245,6 +249,12 @@ function assertEditable(state: string): void {
 
 /** What the access layer answers for the changed paths of a request, or null when it cannot. */
 type EligibleWritersAtRef = Awaited<ReturnType<IAccessControl['eligibleWritersForPathsAtRef']>>;
+
+/** The state contracts the version-control service is handed (see `contracts/state`). */
+export interface VersionControlState {
+  /** The deployment's lock, for the branch lifecycle. */
+  locks?: IKeyedLock;
+}
 
 /**
  * The one question the open asks of accounts: which of these addresses have
@@ -358,12 +368,20 @@ export class VersionControlService implements IVersionControlService {
      * approver counts as unresolved.
      */
     private readonly accounts?: ApproverAccounts,
+    /**
+     * What this service keeps beyond one request, as the deployment's state
+     * contracts (`contracts/state`). The composition root passes the ones
+     * every server-worker shares; absent (a harness), each is this object's
+     * own and reaches no other worker.
+     */
+    state: VersionControlState = {},
   ) {
     // The type already requires it; this holds for a caller the compiler did
     // not see (plain JavaScript, a positional slip in a harness).
     if (!changeGate || typeof changeGate.assertMayChange !== 'function') {
       throw new Error('VersionControlService requires a read-before-write gate (IChangeReadGate)');
     }
+    this.branchLifecycle = new WorkspaceMutex(LOCKS.branch, state.locks);
   }
 
   // ── Branches ──────────────────────────────────────────────────────────────
@@ -399,6 +417,14 @@ export class VersionControlService implements IVersionControlService {
     return branches;
   }
 
+  async draftNameFor(workspaceId: string, name: string, user: AuthUser): Promise<string> {
+    // A protected name stays as asked, so `createBranch` refuses it rather
+    // than this turning the refusal into a draft nobody meant.
+    if (name.includes('/') || this.kb.isProtectedBranch(name)) return name;
+    if (await this.mayDelete(workspaceId, name, user)) return name;
+    return `${ownDraftPrefixFor(user)}${name}`;
+  }
+
   createBranch(workspaceId: string, name: string, fromBase?: string): Promise<Branch> {
     // Under the branch's lifecycle lock, like `deleteBranch` and the
     // retirement of a clone the host deleted: creating a branch is the one
@@ -416,10 +442,10 @@ export class VersionControlService implements IVersionControlService {
    * name. Without it, `retireMergedSourceBranch`'s check-then-delete could
    * interleave with `openChangeRequest`'s check-then-insert (which spans a
    * multi-second auto-merge and push) and delete a branch a request was
-   * being opened from. In-process only, which matches the deployment model:
-   * one server process owns the workspaces directory.
+   * being opened from. Taken through the deployment's lock, so it holds
+   * across server-workers; the key is the branch name.
    */
-  private readonly branchLifecycle = new WorkspaceMutex();
+  private readonly branchLifecycle: WorkspaceMutex;
 
   /**
    * Hold the lifecycle lock of BOTH branches a change request names, so a
@@ -959,8 +985,8 @@ export class VersionControlService implements IVersionControlService {
   // `discardWorkingChanges` removed: under save=share there's nothing dirty
   // to discard.
 
-  shareCurrentBranch(workspaceId: string, user: AuthUser): Promise<void> {
-    return this.pushWithRecovery(workspaceId, branchForWorkspaceId(workspaceId), '(share)', user);
+  async shareCurrentBranch(workspaceId: string, user: AuthUser): Promise<void> {
+    await this.pushWithRecovery(workspaceId, branchForWorkspaceId(workspaceId), '(share)', user);
   }
 
   refreshRemotes(workspaceId: string): Promise<void> {
@@ -1533,16 +1559,14 @@ export class VersionControlService implements IVersionControlService {
     ) {
       return 'restore';
     }
-    const eligible = await this.accessControl.eligibleWritersAtRef(
+    // A caller who may not read the path is told that, and not who may write
+    // it. A lock is always taken on a file, so the path is asked about as one.
+    throw await unwritableRefusal(
+      { accessControl: this.accessControl, changeGate: this.changeGate },
       workspaceId,
-      `HEAD`,
-      repoRelative,
+      userEmail,
+      { wsPath: targetPath, repoRelative, kind: 'file' },
     );
-    throw new AccessDeniedError({
-      path: targetPath,
-      eligibleRoles: eligible?.roles ?? [],
-      eligibleUsers: eligible?.users ?? [],
-    });
   }
 
   // ── File locks ────────────────────────────────────────────────────────────
@@ -1700,6 +1724,8 @@ export class VersionControlService implements IVersionControlService {
       );
     }
     const change = await this.git.commitFile(workspaceId, user, targetPath, summary);
+    // Set when the push below had to pull first: see `pushWithRecovery`.
+    let pulled = false;
     // Push the autosave commit so other users on the branch see it
     // without waiting for the eventual lock release. Best-effort, same
     // semantics as the push in `releaseLock`.
@@ -1726,6 +1752,7 @@ export class VersionControlService implements IVersionControlService {
         if (looksLikeNonFastForward) {
           try {
             // Same as `pushWithRecovery`: keep a stranded merge a merge.
+            pulled = true;
             await this.pullWorkspace(workspaceId, { preserveMerges: true });
             await this.git.push(workspaceId, user);
             recovered = true;
@@ -1766,6 +1793,7 @@ export class VersionControlService implements IVersionControlService {
         newSha: change.sha,
         byUserId: user.id,
         byUserName: user.name,
+        ...(pulled ? {} : this.listingMark(change, targetPath)),
       });
     }
     return change;
@@ -1928,7 +1956,7 @@ export class VersionControlService implements IVersionControlService {
       // retry this row is), and this row made none.
       return;
     }
-    await this.pushWithRecovery(workspaceId, branch, targetPath, user, opts);
+    const { pulled } = await this.pushWithRecovery(workspaceId, branch, targetPath, user, opts);
     this.events?.emit({
       kind: 'file-changed',
       workspaceId,
@@ -1937,7 +1965,21 @@ export class VersionControlService implements IVersionControlService {
       newSha: change.sha,
       byUserId: user.id,
       byUserName: user.name,
+      // A push that had to pull first brought other people's commits into
+      // the checkout: the listing may differ whatever this commit did.
+      ...(pulled ? {} : this.listingMark(change, targetPath)),
     });
+  }
+
+  /**
+   * The `listingUnchanged` mark of the `file-changed` event for `change`, a
+   * commit of the one file at `targetPath`: set when the commit edited a file
+   * that was already there and the file decides nobody's access, so that an
+   * open file explorer keeps its tree instead of asking for all of it again.
+   */
+  private listingMark(change: Change, targetPath: string): { listingUnchanged?: true } {
+    const repoRelative = toKbRelative(targetPath, this.kbDirName) ?? targetPath;
+    return listingUnchangedBy(change.contentEdit, repoRelative, this.kb.layout.pluginsDir) ? { listingUnchanged: true } : {};
   }
 
   /**
@@ -2062,19 +2104,27 @@ export class VersionControlService implements IVersionControlService {
     targetPath: string,
     user: AuthUser,
     opts?: { systemAuthorized?: boolean },
-  ): Promise<void> {
+  ): Promise<{ pulled: boolean }> {
+    // Whether the recovery pulled: other people's commits then arrived in the
+    // checkout with this push, and what the caller announces must not claim
+    // the tree is as it was.
+    let pulled = false;
     // No explicit `undefined` third argument when there are no options: the
     // call shape stays the bare `push(workspaceId, user)` every caller made.
-    return this.pushWithRecoveryVia(
+    await this.pushWithRecoveryVia(
       {
         push: () => (opts ? this.git.push(workspaceId, user, opts) : this.git.push(workspaceId, user)),
-        pull: () => this.pullWorkspace(workspaceId, { preserveMerges: true }),
+        pull: () => {
+          pulled = true;
+          return this.pullWorkspace(workspaceId, { preserveMerges: true });
+        },
       },
       workspaceId,
       branch,
       targetPath,
       user,
     );
+    return { pulled };
   }
 
   /**
@@ -4126,6 +4176,47 @@ export class VersionControlService implements IVersionControlService {
   }
 
   /**
+   * The work this service wants done at start, for the server-worker to run
+   * (see `contracts/state/job.contract.ts`).
+   *
+   * Closing the change requests whose source branch has been deleted, then
+   * the tidy-up: ONCE across the deployment. It clears the requests stranded
+   * while nothing was running; several server-workers starting together
+   * would each close the same requests and announce each one several times.
+   * It runs after the startup phase (the server-worker starts its jobs
+   * then), because the sweep's fetch opens the default branch's checkout,
+   * which that phase maintains, and on a brand-new deployment the remote is
+   * not seeded before it. Nothing waits for it: a slow or unreachable remote
+   * must not hold up the server, and the requests it closes have been
+   * unusable since their branch went away. It fails safe by closing nothing.
+   */
+  jobs(): JobDeclaration[] {
+    return [
+      {
+        name: 'change-requests-with-deleted-branches',
+        runs: 'once',
+        run: async (signal) => {
+          // Told to stop (this worker no longer holds the lease, or is
+          // shutting down): each step that has not started yet is left to
+          // the worker that runs the job next.
+          if (signal.aborted) return;
+          try {
+            const n = await this.closeChangeRequestsWithDeletedBranches();
+            if (n > 0) crLog.info(`closed ${n} change request${n === 1 ? '' : 's'} with a deleted branch`);
+          } catch (err) {
+            crLog.warn('deleted-branch sweep failed:', { err });
+          }
+          if (signal.aborted) return;
+          // Then the tidy-up: open requests that propose nothing are closed,
+          // and the branches merged requests left behind removed (behind its
+          // own setting). Fails safe on a failed fetch, and never throws.
+          await this.tidyAfterSweep();
+        },
+      },
+    ];
+  }
+
+  /**
    * What follows every sweep for deleted branches — at startup, on a remote
    * sync, after a merge and on demand: first the open requests that propose
    * nothing are closed and their source branch removed
@@ -4491,29 +4582,41 @@ export class VersionControlService implements IVersionControlService {
       if (err instanceof ChangeRequestConflictsError) {
         return { kind: 'conflicts-need-resolution', conflictedPaths: err.conflictedPaths };
       }
-      // The gate is waiting on approvals while a carry is still owed: its
-      // reasons would name approvals that are out of date only because the
-      // server could not copy them. Say that instead. Only that refusal: one
-      // that says the request is already merged, closed or empty carries the
-      // same `mergeBlockedReasons` and is true as worded. An approver who
-      // approves again anyway passes the gate, so this can never hold a
-      // request for good.
+      // The gate is waiting on approvals while a carry is still owed: some of
+      // its reasons may name approvals that are out of date only because the
+      // server could not copy them, others a file the head move really
+      // changed. Say what happened, and name the files the gate waits on.
+      // Only that refusal: one that says the request is already merged,
+      // closed or empty carries the same `mergeBlockedReasons` and is true as
+      // worded. An approver who approves again anyway passes the gate, so
+      // this can never hold a request for good.
       if (
         this.owedApprovalCarries.has(number) &&
         err instanceof VersionControlDomainError &&
         err.payload?.awaitingApprovals === true
       ) {
-        throw new ApprovalCarryPendingError();
+        const paths = err.payload.waitingPaths;
+        throw new ApprovalCarryPendingError(Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []);
       }
       throw err;
     }
     this.owedApprovalCarries.delete(number);
+    // The row says `merged` from here, so the cached lists are wrong from
+    // here: drop them now, on every server-worker, not after the pull below.
+    // The pull is git IO that can take seconds, and for that long a worker
+    // holding a cached list would keep serving the request as open while a
+    // worker without one already reads it as merged.
+    this.prs.invalidateDetailCache(number);
     await this.pullMergeTarget(baseBranch, user);
+    // Again after the pull: a list read in between resolved its touched paths
+    // against the tree as it was before the merge arrived in it.
     this.prs.invalidateDetailCache(number);
     this.events?.emit({ kind: 'change-request-merged', number });
     // AFTER the event: the applying UI is waiting on `change-request-merged`,
-    // and branch retirement is git IO it must never wait behind.
-    await this.retireMergedSourceBranch(number, baseBranch, user);
+    // and branch retirement is git IO it must never wait behind. Only at the
+    // head the merge landed: a push that reached the branch after the merge
+    // read it is on no other branch, and must not be deleted with this one.
+    await this.retireMergedSourceBranch(number, baseBranch, user, mergeHeadSha);
     // A merge can empty OTHER open requests into the same target; the sweep's
     // tidy-up closes those. Detached and coalesced, like every kick.
     this.kickDeletedBranchSweep();
@@ -4925,11 +5028,18 @@ export class VersionControlService implements IVersionControlService {
    * merger need not be the branch's author — the merge itself was the
    * authorization. Never throws: the merge has already succeeded, and a
    * cleanup failure only means the next proposal falls back to branch reuse.
+   *
+   * `mergedTip` is the commit of the branch a merge has just landed. When it
+   * is given, the shared repository deletes the branch only while it is still
+   * at that commit (`expectTip`), so a commit pushed to the branch after the
+   * merge read it keeps its branch. The two callers that close a request
+   * without merging its head here pass none.
    */
   private async retireMergedSourceBranch(
     number: number,
     baseBranch: string,
     user: AuthUser,
+    mergedTip?: string,
   ): Promise<void> {
     try {
       const rows = await this.db
@@ -4957,7 +5067,10 @@ export class VersionControlService implements IVersionControlService {
         // The remote-tracking ref must be current, or deleteBranch's
         // "does origin still have it?" probe skips the remote delete.
         await this.workspaceService.ensureRemotesFetched(targetWs.id).catch(() => {});
-        await this.deleteBranchUnlocked(targetWs.id, sourceBranch, user, { systemCleanup: true });
+        await this.deleteBranchUnlocked(targetWs.id, sourceBranch, user, {
+          systemCleanup: true,
+          ...(mergedTip ? { expectTip: mergedTip } : {}),
+        });
         mergeLog.info(`retired merged source branch "${sourceBranch}"`);
       });
     } catch (err) {
@@ -5213,12 +5326,14 @@ export class VersionControlService implements IVersionControlService {
         { kind: 'protected-update-target', branch },
       );
     }
-    // The one merge a person makes: a change request's. An update that would
-    // land an OPEN request from `from` into this draft is that merge by
-    // another name, and `mergeBranch`'s gate refuses it here too — asked once
-    // before waiting, and again under the locks below, where the answer
-    // counts. (The other direction, the request's target into its source, is
-    // how a draft under review stays current, and is never blocked.)
+    // An open change request lands by being applied, and `mergeBranch`
+    // refuses a merge of its source into its target while it is open. An
+    // update that would land an OPEN request from `from` into this draft is
+    // that merge by another name, and the same gate refuses it here too —
+    // asked once before waiting, and again under the locks below, where the
+    // answer counts. (The other direction, the request's target into its
+    // source, is how a draft under review stays current, and is never
+    // blocked.)
     if (from !== branch) {
       const openBefore = await this.openRequestBlockingMerge(from, branch);
       if (openBefore !== null) throw new OpenChangeRequestBlocksMergeError(from, branch, openBefore);

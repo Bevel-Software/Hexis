@@ -11,6 +11,8 @@ import type { IAccessControl } from '../access/index.js';
 import { extractFrontmatter, resolveDeclaredId, dedupeById } from '../../shared/frontmatter-id.js';
 import type { IgnoreRules, ITreeWalker } from '../../shared/fs.contract.js';
 import { TtlCache } from '../../shared/ttl-cache.js';
+import { InvalidationRelay } from '../../shared/invalidation-relay.js';
+import type { ISignal } from '../../contracts/state/index.js';
 import type {
   GetSkillOptions,
   ISkillService,
@@ -89,9 +91,20 @@ export class SkillService implements ISkillService {
     private readonly kb: KbContext,
     private readonly disk: ITreeWalker,
     now: () => number = Date.now,
+    /** The deployment's signal, so a drop made on one server-worker reaches the others' copies. Absent: this copy only. */
+    signal?: ISignal,
   ) {
     this.cache = new TtlCache(CACHE_TTL_MS, now);
+    this.dropped = new InvalidationRelay<null>(
+      signal,
+      { name: 'skill-catalog-dropped' },
+      () => this.invalidateLocal(),
+      () => this.invalidateLocal(),
+    );
   }
+
+  /** Tells the other server-workers when this one drops the catalog. */
+  private readonly dropped: InvalidationRelay<null>;
 
   private get kbDirName(): string {
     return this.kb.kbDirName;
@@ -102,7 +115,14 @@ export class SkillService implements ISkillService {
     this.history = history;
   }
 
+  /** Drop the catalog, on this server-worker and on every other. For the code that made it stale. */
   invalidate(): void {
+    this.invalidateLocal();
+    this.dropped.announce(null);
+  }
+
+  /** Drop this server-worker's copy only. For a listener that already runs on every worker. */
+  invalidateLocal(): void {
     this.cache.invalidate();
   }
 
