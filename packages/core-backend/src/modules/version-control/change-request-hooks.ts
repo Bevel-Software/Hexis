@@ -40,7 +40,8 @@ export interface ChangeRequestOpenedEvent {
    */
   unresolvedApprovers: number;
   /**
-   * The distinct people who hold `owner` on at least one changed path, as
+   * The distinct people who hold `owner` on at least one changed path not
+   * granted `owner: everyone` (see `unresolvedOwners`), as
    * accounts, resolved like `approvers` (the access tree on
    * `origin/<target>`, nearest rule, roles and groups expanded, each person
    * once, sorted by email). The Admin role makes nobody an owner: an Admin is
@@ -52,7 +53,8 @@ export interface ChangeRequestOpenedEvent {
   /**
    * Owners the event cannot hand over as accounts, each counted once: a
    * person named as owner who has no active account, and an
-   * `owner: everyone` grant (its paths add nobody to `owners`).
+   * `owner: everyone` grant. Its paths add nobody to `owners`, not even a
+   * person named as owner beside `everyone`.
    */
   unresolvedOwners: number;
   /**

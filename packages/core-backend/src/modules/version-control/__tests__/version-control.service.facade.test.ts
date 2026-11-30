@@ -1848,8 +1848,12 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
   // A second repository whose change touches 65 files in one folder, for the
   // cut of the unowned paths the answer names.
   const MANY = Array.from({ length: 65 }, (_, i) => `KnowledgeBase/Pilot/Page-${String(i).padStart(2, '0')}.md`);
+  // A third whose one file has a non-ASCII, spaced name, which a plain
+  // `git diff --name-only` quotes.
+  const ODD = 'KnowledgeBase/Notas/Reunión de equipo.md';
   let workspace: string;
   let manyWorkspace: string;
+  let oddWorkspace: string;
   function makeRepo(paths: readonly string[]): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hexis-open-tells-'));
     const repo = path.join(dir, testKbContext().kbDirName);
@@ -1871,10 +1875,12 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
   beforeAll(() => {
     workspace = makeRepo(PATHS);
     manyWorkspace = makeRepo(MANY);
+    oddWorkspace = makeRepo([ODD]);
   });
   afterAll(() => {
     fs.rmSync(workspace, { recursive: true, force: true });
     fs.rmSync(manyWorkspace, { recursive: true, force: true });
+    fs.rmSync(oddWorkspace, { recursive: true, force: true });
   });
 
   function makeNotifyHarness(opts: {
@@ -2145,7 +2151,9 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       const h = makeNotifyHarness({
         eligible: writers,
         owners: eligibility({
-          // The access model expands `everyone` to every person it names.
+          // The access model expands `everyone` to every person it names, so
+          // a person named beside it cannot be told apart: the path lists
+          // nobody, them included.
           [LEGAL]: { roles: ['everyone'], emails: ['dana@acme.test', 'lena@acme.test'] },
           [SALES]: { roles: ['everyone'], emails: ['dana@acme.test'] },
         }),
@@ -2228,6 +2236,19 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
       } finally {
         warn.mockRestore();
       }
+    });
+
+    it('a non-ASCII, spaced file name reaches the owners verbatim, not quoted by git', async () => {
+      const h = makeNotifyHarness({
+        eligible: null,
+        owners: eligibility({ [ODD]: { emails: ['dana@acme.test'] } }),
+        workspace: oddWorkspace,
+      });
+      const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
+      const ownersFor = h.access.eligibleOwnersForPathsAtRef as ReturnType<typeof vi.fn>;
+      expect(ownersFor.mock.calls[0]![2]).toEqual([ODD]);
+      expect(h.run.mock.calls[0]![0].owners).toEqual([{ id: 'u-dana', email: 'dana@acme.test', name: 'Dana' }]);
+      expect(answer).not.toHaveProperty('unownedPaths');
     });
 
     it('names the first 25 unowned paths in diff order, with the total', async () => {

@@ -2744,6 +2744,8 @@ export class VersionControlService implements IVersionControlService {
   ): Promise<string[]> {
     // An `owner: everyone` grant names nobody to tell: its path adds no one
     // to the owners, however many people the access model would expand it to.
+    // The expansion names every person the access tree names, so an owner named beside
+    // `everyone` cannot be told apart and is left out too.
     const [approvers, ownedBy] = await this.resolvePeople([
       { eligible, everyoneListsNobody: false },
       { eligible: owners, everyoneListsNobody: true },
@@ -5273,8 +5275,10 @@ export class VersionControlService implements IVersionControlService {
    * Names of files changed between the target branch (on origin) and the
    * source (HEAD) — the diff the CR will surface. Three-dot range so
    * commits that exist only on origin/target but not on source don't
-   * inflate the list. Null when git cannot list them, never an empty list,
-   * which would read as a request that changes nothing; the open goes on.
+   * inflate the list. Read NUL-separated (`-z`), so a non-ASCII or
+   * whitespace name arrives verbatim, not quoted, and matches its access
+   * rules. Null when git cannot list them, never an empty list, which would
+   * read as a request that changes nothing; the open goes on.
    */
   private async listChangedPathsBetweenBranches(
     cwd: string,
@@ -5284,10 +5288,10 @@ export class VersionControlService implements IVersionControlService {
     try {
       const { stdout } = await execFileAsync(
         'git',
-        ['-C', cwd, 'diff', '--name-only', `origin/${targetBranch}...${sourceBranch}`],
+        ['-C', cwd, 'diff', '--name-only', '-z', `origin/${targetBranch}...${sourceBranch}`],
         { env: { ...process.env }, maxBuffer: 4 * 1024 * 1024 },
       );
-      return stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+      return stdout.split('\0').filter(Boolean);
     } catch (err) {
       log.warn('listChangedPathsBetweenBranches failed:', {
         detail: redactTokens(err instanceof Error ? err.message : String(err), this.git.credentials?.token()),
