@@ -55,6 +55,13 @@ export interface StoreObjects {
   files(commit: string): Promise<Map<string, TreeEntry>>;
   /** A blob's bytes. */
   blob(id: string): Promise<Buffer>;
+  /**
+   * At most the first `n` bytes of a blob, never holding more of it.
+   * Optional: without it the head is cut from the whole blob.
+   */
+  head?(id: string, n: number): Promise<Buffer>;
+  /** Many blobs' bytes, in order, read together. Optional: without it each is read alone. */
+  blobsMany?(ids: readonly string[]): Promise<Buffer[]>;
   /** The sizes of a folder's files, by name, by its tree's object id. Optional: without it a size is read as the file's bytes. */
   sizes?(id: string): Promise<ReadonlyMap<string, number>>;
 }
@@ -144,32 +151,79 @@ export class GitStoreObjects implements StoreObjects {
     let found = this.blobs.get(id);
     if (found) this.touch(this.blobs, id, found);
     if (!found) {
-      const pending = catFileBatchBytes(this.runner, this.repoDir, [id]).then(([read]) => {
+      found = catFileBatchBytes(this.runner, this.repoDir, [id]).then(([read]) => {
         if (read?.kind !== 'blob') throw new Error(`object ${id} is not a file in the repository`);
         return read.bytes;
       });
-      found = pending;
-      // Each handler acts only while THIS read is the one remembered: one
-      // evicted in flight and asked for again has a newer read in its place,
-      // which an older read must neither count nor forget.
-      pending.then(
-        (bytes) => {
-          if (this.blobs.get(id) !== pending) return;
-          this.blobSize.set(id, bytes.length);
-          this.blobBytes += bytes.length;
-          // The oldest go until what is remembered fits; the one just read stays, however large.
-          for (const old of this.blobs.keys()) {
-            if (this.blobBytes <= this.limits.blobBytes) break;
-            if (old !== id) this.forgetBlob(old);
-          }
-        },
-        () => {
-          if (this.blobs.get(id) === pending) this.forgetBlob(id);
-        },
-      );
-      this.blobs.set(id, pending);
+      this.remember(id, found);
     }
     return found;
+  }
+
+  /**
+   * Many blobs' bytes, in order: the remembered ones as they are, and every
+   * other in ONE \`cat-file --batch\` per {@link BATCH_IDS}, each remembered
+   * as \`blob\` remembers it. For a reader that reads a whole folder's files
+   * (the knowledge graph), where one git process per file costs more than
+   * the reading.
+   */
+  async blobsMany(ids: readonly string[]): Promise<Buffer[]> {
+    const pendings = ids.map((id) => {
+      const found = this.blobs.get(id);
+      if (found) this.touch(this.blobs, id, found);
+      return found;
+    });
+    const missing = [...new Set(ids.filter((_, i) => pendings[i] === undefined))];
+    for (let start = 0; start < missing.length; start += BATCH_IDS) {
+      const chunk = missing.slice(start, start + BATCH_IDS);
+      const batch = catFileBatchBytes(this.runner, this.repoDir, chunk);
+      chunk.forEach((id, i) => {
+        // A copy: each blob is a view onto the one reply, which a remembered view would keep whole.
+        const pending = batch.then((reads) => {
+          const read = reads[i];
+          if (read?.kind !== 'blob') throw new Error(`object ${id} is not a file in the repository`);
+          return Buffer.from(read.bytes);
+        });
+        this.remember(id, pending);
+      });
+    }
+    return Promise.all(ids.map((id, i) => pendings[i] ?? this.blobs.get(id)!));
+  }
+
+  /** Remember a blob read in flight, counted against the bound once it lands. */
+  private remember(id: string, pending: Promise<Buffer>): void {
+    // Each handler acts only while THIS read is the one remembered: one
+    // evicted in flight and asked for again has a newer read in its place,
+    // which an older read must neither count nor forget.
+    pending.then(
+      (bytes) => {
+        if (this.blobs.get(id) !== pending) return;
+        this.blobSize.set(id, bytes.length);
+        this.blobBytes += bytes.length;
+        // The oldest go until what is remembered fits; the one just read stays, however large.
+        for (const old of this.blobs.keys()) {
+          if (this.blobBytes <= this.limits.blobBytes) break;
+          if (old !== id) this.forgetBlob(old);
+        }
+      },
+      () => {
+        if (this.blobs.get(id) === pending) this.forgetBlob(id);
+      },
+    );
+    this.blobs.set(id, pending);
+  }
+
+  /**
+   * At most the first `n` bytes of a blob: from the remembered bytes when
+   * they are here, else from git, which is stopped once they are in
+   * (`stdoutLimit`). Not remembered: a head is asked of files that may be
+   * large, and only a whole blob is worth keeping.
+   */
+  async head(id: string, n: number): Promise<Buffer> {
+    const found = this.blobs.get(id);
+    if (found) return (await found).subarray(0, n);
+    const { stdout } = await this.runner.run(this.repoDir, ['cat-file', 'blob', id], { encoding: 'buffer', stdoutLimit: n });
+    return stdout.subarray(0, n);
   }
 
   private forgetBlob(id: string): void {
@@ -222,6 +276,16 @@ const FILE_MODE = '100644';
  */
 const MAX_LINK_HOPS = 40;
 
+/** Objects asked of one `cat-file --batch` (`GitStoreObjects.blobsMany`). */
+const BATCH_IDS = 1000;
+
+/**
+ * A file this small is read whole, with others in one batch and remembered,
+ * when only its head is asked (`StoreTree.readHeads`); a larger one has its
+ * head alone read, and nothing more of it held.
+ */
+const WHOLE_HEAD_BYTES = 64 * 1024;
+
 function kindOfMode(mode: string): Kind {
   if (mode === LINK_MODE) return 'link';
   return mode === SUBMODULE_MODE ? 'dir' : 'file';
@@ -269,6 +333,66 @@ export class StoreTree implements IFsProbe, ITreeWalker {
   /** The bytes of the file at `p`, following a link as a read on disk does. */
   readBytes(p: string): Promise<Buffer> {
     return this.readFile(p);
+  }
+
+  /**
+   * At most the first `n` bytes of the file at `p`, following a link as a
+   * read on disk does, and never holding more of it: what a reader that
+   * decides from a file's start (is it a page or a transcript?) reads, as it
+   * reads only the head of a file on disk.
+   */
+  async readHead(p: string, n: number): Promise<Buffer> {
+    const target = await this.fileTarget(p);
+    if (this.own) {
+      const file = this.own.get(target)!;
+      if (file.content) return file.content.subarray(0, n);
+      return this.headOf(file.id!, n);
+    }
+    const entry = (await this.baseEntry(target)) as TreeEntry;
+    return this.headOf(entry.id, n);
+  }
+
+  private async headOf(id: string, n: number): Promise<Buffer> {
+    return this.objects.head ? this.objects.head(id, n) : (await this.objects.blob(id)).subarray(0, n);
+  }
+
+  /**
+   * {@link readHead} of many files, in order, with as few git processes as
+   * the files allow: every file up to {@link WHOLE_HEAD_BYTES} is read whole
+   * in one batch (and remembered), a larger one by its head alone. Refused,
+   * as {@link readHead} refuses one, when any path is not a file.
+   */
+  async readHeads(paths: readonly string[], n: number): Promise<Buffer[]> {
+    const out: Array<Buffer | undefined> = new Array(paths.length);
+    const small: Array<{ at: number; id: string }> = [];
+    await Promise.all(
+      paths.map(async (p, at) => {
+        const target = await this.fileTarget(p);
+        const own = this.own?.get(target);
+        if (own?.content) {
+          out[at] = own.content.subarray(0, n);
+          return;
+        }
+        const id = own ? own.id! : ((await this.baseEntry(target)) as TreeEntry).id;
+        const size = this.own ? null : await this.baseSize(target);
+        if (size !== null && size <= Math.max(n, WHOLE_HEAD_BYTES) && this.objects.blobsMany) small.push({ at, id });
+        else out[at] = await this.headOf(id, n);
+      }),
+    );
+    if (small.length > 0) {
+      const bytes = await this.objects.blobsMany!(small.map((s) => s.id));
+      small.forEach((s, i) => (out[s.at] = bytes[i]!.subarray(0, n)));
+    }
+    return out as Buffer[];
+  }
+
+  /** The size of a file of the commit, from its folder's listing (`StoreObjects.sizes`); null when the objects cannot list sizes. */
+  private async baseSize(target: string): Promise<number | null> {
+    if (!this.objects.sizes) return null;
+    const cut = target.lastIndexOf('/');
+    const parent = cut < 0 ? 'root' : await this.baseEntry(target.slice(0, cut));
+    const treeId = parent === 'root' ? this.rootTree : parent?.type === 'tree' ? parent.id : null;
+    return treeId === null ? null : ((await this.objects.sizes(treeId)).get(target.slice(cut + 1)) ?? null);
   }
 
   /**
@@ -568,13 +692,18 @@ export class StoreTree implements IFsProbe, ITreeWalker {
 
   /** The bytes of the file at `p`, following links as a read on disk does. */
   private async readFile(p: string): Promise<Buffer> {
+    return this.bytes(await this.fileTarget(p));
+  }
+
+  /** The file `p` names once its links are followed, refused as the disk refuses a read of anything else. */
+  private async fileTarget(p: string): Promise<string> {
     const rel = this.rel(p);
     if (rel === null) throw failure('ENOENT', `${p} is not in this tree`);
     const target = await this.followLinks(rel);
     const kind = target === null ? null : await this.kind(target);
     if (target === null || kind === null) throw failure('ENOENT', `no such file: ${rel}`);
     if (kind === 'dir') throw failure('EISDIR', `${rel} is a folder`);
-    return this.bytes(target);
+    return target;
   }
 
   /** The bytes a file or a link holds (a link holds its target). */
