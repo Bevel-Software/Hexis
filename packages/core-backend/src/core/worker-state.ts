@@ -79,6 +79,8 @@ export interface WorkerStateOptions {
   /** What tells this knowledge base apart from another in the same database: its schema, or empty. */
   tenantKey?: string;
   workerSlot?: string;
+  /** How long the stop waits for the jobs before it closes the state connection regardless. Default 5 s. */
+  jobsStopMs?: number;
 }
 
 /**
@@ -166,7 +168,7 @@ export function createWorkerState(opts: WorkerStateOptions): WorkerState {
           // that does not answer) must not keep the connection below from
           // being closed. A run that outlasts the wait removes nothing more
           // once its call returns: it has been told to stop.
-          await withinLoopTime(jobs.stop(), JOBS_STOP_MS).catch((err: unknown) =>
+          await withinLoopTime(jobs.stop(), opts.jobsStopMs ?? JOBS_STOP_MS).catch((err: unknown) =>
             log.warn('the jobs did not stop in time; closing the state connection regardless:', { err }),
           );
           await transport.stop().catch((err: unknown) => log.warn('stopping the signal failed:', { err }));

@@ -6,6 +6,7 @@ import type {
   StoreDeclaration,
   StoreWriteOptions,
 } from '../contracts/state/index.js';
+import { answeredByServer } from './answered-by-server.js';
 
 /** The slice of a `pg.Pool` the stores use. */
 export interface StatePool {
@@ -108,11 +109,6 @@ export class PgSharedState implements ISharedState {
     if (!NAME.test(name)) throw new Error(`A shared store's name is lowercase words and dashes; got "${name}"`);
     return name;
   }
-}
-
-/** Whether a statement's failure is the server's own answer (it names a severity), as opposed to no answer at all. */
-function answeredByServer(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && typeof (err as { severity?: unknown }).severity === 'string';
 }
 
 class PgStore<V> implements ISharedStore<V> {

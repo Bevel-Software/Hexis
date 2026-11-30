@@ -89,7 +89,10 @@ export interface ModeRevision {
  *  - The mode IN EFFECT is the one this process is running on. Its working
  *    copies are clones of that mode's repository, and every address and
  *    credential this class hands out is that mode's. It is taken when the
- *    source is built and changes only in {@link takeEffect}.
+ *    source is built and changes in three places only: {@link takeEffect}
+ *    (a save on this worker puts the chosen mode in effect),
+ *    {@link putInEffect} (another worker did, and told this one) and
+ *    {@link takeFromSettings} (this worker may have missed such a telling).
  *  - The mode CHOSEN is what the settings say. A save changes it at once.
  *
  * They differ between the save that moves a serving deployment and the

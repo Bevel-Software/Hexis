@@ -1,13 +1,9 @@
 import { createHash } from 'node:crypto';
 import pg from 'pg';
 import { logger } from '../shared/logging.js';
+import { answeredByServer } from './answered-by-server.js';
 
 const log = logger('state-session');
-
-/** Whether a statement's failure is the server's own answer (it names a severity), as opposed to no answer at all. */
-function answeredByServer(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && typeof (err as { severity?: unknown }).severity === 'string';
-}
 
 /** The slice of a `pg.Client` the session uses, so a suite can hand in a double. */
 export interface SessionClient {
