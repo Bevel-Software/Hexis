@@ -62,6 +62,11 @@ function requestPath(value: unknown): string | null {
   return canonicalRelativePath(value);
 }
 
+/** The access.md a creation plan would write, or `null` when it writes none. */
+function seededBy(plan: { kind: string; wsRelPath: string } | null): string | null {
+  return plan?.kind === 'seed-access-md' ? plan.wsRelPath : null;
+}
+
 /**
  * Workspaces are per-branch (PLAN §3). Any authenticated user can access
  * any branch's workspace; coordination of concurrent edits lives in the
@@ -1427,9 +1432,15 @@ export function createWorkspaceRoutes(
       // in this process may touch the path until the write is done. The write
       // inside takes the same turn re-entrantly.
       //
-      // Across instances the version-control lock below is still the coordinator;
-      // this only orders what this server is doing.
-      await workspaceService.withPathTurn(id, filePath, async () => {
+      // The grant is a write to a SECOND file, the new folder's access.md, and
+      // both files' turns are asked for together, as one set the lock takes
+      // in the same order for every caller: a turn asked for on its own while
+      // another is held is how two saves end up waiting for each other.
+      // Which access.md that is, is only known from the plan, so the plan is
+      // looked at once before the turns (it reads, it writes nothing) and made
+      // again inside them, where it is the one acted on.
+      const foreseen = seededBy(await creatorAccess.planForCreate(id, user, filePath, 'file'));
+      await workspaceService.withPathTurns(id, foreseen === null ? [filePath] : [filePath, foreseen], async () => {
         // A stale `ifMatch` is refused before anything commits.
         if (ifMatch !== undefined) await workspaceService.assertContentMatches(id, filePath, ifMatch);
         // Creator read grant: a file that starts a new folder at a root the
@@ -1439,6 +1450,18 @@ export function createWorkspaceRoutes(
         // already decided — a creation the creator could not see is refused,
         // and one they can see needs no grant.
         const plan = await creatorAccess.planForCreate(id, user, filePath, 'file');
+        // Another save changed the folder between the look and the turns, and
+        // the grant now belongs in a file whose turn is not held. Rare, and
+        // the caller's next save sees the folder as it now is. (A plan that
+        // seeds nothing after all needs no turn beyond the ones held.)
+        const seeded = seededBy(plan);
+        if (seeded !== null && seeded !== foreseen) {
+          throw new VersionControlDomainError(
+            'The folder this file starts was changed by another save at the same moment. Save again.',
+            409,
+            { kind: 'folder-changed' },
+          );
+        }
         if (plan?.kind === 'seed-access-md') await seedCreatorAccessMd(id, user, plan);
         const toWrite = content;
         // `ifAbsent` = exclusive create: the service's `wx` write turns a

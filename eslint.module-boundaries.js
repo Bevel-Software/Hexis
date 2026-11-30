@@ -74,9 +74,12 @@ const ups = (n) => `(?:\\.\\./){${n}}`
  * block's options, for packages whose files already carry a
  * `no-restricted-imports` `paths` list: a later block's options replace an
  * earlier one's, they do not add to them. `exceptions` maps repo-relative
- * files to the reason they are not yet held to the rule.
+ * files to the reason they are not yet held to the rule. `layers` gives, per
+ * package, further patterns for a module file at a folder depth (its module's
+ * own folder being 0): the rule that a module does not import the layers
+ * above it lives in the same blocks, for the same reason as `paths`.
  */
-export function moduleBoundaries({ root, exceptions = {}, paths = {} }) {
+export function moduleBoundaries({ root, exceptions = {}, paths = {}, layers = {} }) {
   const blocks = []
   for (const pkg of PACKAGES) {
     const modules = modulesOf(root, pkg)
@@ -99,6 +102,7 @@ export function moduleBoundaries({ root, exceptions = {}, paths = {} }) {
                 `Modular Domain-Driven Design: reach another module through its index — import from ` +
                 `modules/${other}/index.ts, not its internals (export what you need from that index).`,
             })),
+          ...(layers[pkg]?.(depth) ?? []),
         ]
         blocks.push({
           name: `module-boundaries/${pkg.split('/')[1]}/${own}/depth-${depth}`,

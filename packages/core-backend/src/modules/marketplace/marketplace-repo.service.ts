@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { WorkspaceMutex } from '../kb-fs/index.js';
+import type { IKeyedLock } from '../../contracts/state/index.js';
+import { LOCKS } from '../../contracts/locks.js';
 import type { VirtualTree } from '../plugins/index.js';
 import { type IGitRunner } from '../../shared/git.contract.js';
 
@@ -50,7 +52,7 @@ export interface EnsureResult {
  * route refuses the receive-pack service before git ever sees it.
  */
 export class MarketplaceRepoService {
-  private readonly locks = new WorkspaceMutex();
+  private readonly locks: WorkspaceMutex;
   private initialised: Promise<void> | null = null;
 
   constructor(
@@ -63,7 +65,11 @@ export class MarketplaceRepoService {
       name: 'Hexis',
       email: 'hexis@localhost',
     },
-  ) {}
+    /** The deployment's lock: one writer per caller namespace, across workers. */
+    sharedLocks?: IKeyedLock,
+  ) {
+    this.locks = new WorkspaceMutex(LOCKS.marketplaceNamespace, sharedLocks);
+  }
 
   /** The directory `GIT_PROJECT_ROOT` points at, and the repo's name under it. */
   get projectRoot(): string {

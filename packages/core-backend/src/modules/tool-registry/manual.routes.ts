@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import express, { type Request, type RequestHandler } from 'express';
 import { UtcpManualSerializer } from '@utcp/sdk';
 import { declaresWrite, type IToolRegistry, type ToolManualContext, type UtcpTool } from './tool.contract.js';
 import { createCallerScope, requireInternalSource, type ReadCaller } from '../tool-auth/index.js';
 import type { IAgentScopeResolver } from '../agent-scope/index.js';
 import type { IToolReadOnlyHints } from './read-only-hints.contract.js';
+import { deepFreeze } from '../../shared/deep-freeze.js';
 
 /** Resolve a connection-key/internal-token user id to its email (for per-caller provider defs). */
 export type ResolveUserEmail = (userId: string) => Promise<string | undefined>;
@@ -23,6 +25,47 @@ function toManual(tools: UtcpTool[]) {
     manual_version: '1.0.0',
     tools,
   });
+}
+
+type Manual = ReturnType<typeof toManual>;
+
+/** How many different catalogs a reader keeps the validated manual of. */
+const VALIDATED_MANUALS_KEPT = 64;
+
+/**
+ * {@link toManual}, validating each DIFFERENT catalog once.
+ *
+ * The manual is asked for by every agent that connects, and validating it
+ * walks every tool's schema: the same few catalogs, checked again for each
+ * of a thousand callers, were a third of a server's work in the minute after
+ * a start. The validated manual is a function of the tools and nothing else,
+ * so it is kept by their content. Nothing ever makes an entry stale: a
+ * catalog that changes is another content, and another entry. It is this
+ * server-worker's own on purpose, and the same on every one of them.
+ *
+ * The manual kept is handed to every caller with that catalog, so it is
+ * frozen: a caller that changed it would change it for the rest.
+ */
+function validatedManuals(maxEntries = VALIDATED_MANUALS_KEPT): (tools: UtcpTool[]) => Manual {
+  const byContent = new Map<string, Manual>();
+  return (tools) => {
+    const key = createHash('sha256').update(JSON.stringify(tools)).digest('base64');
+    const kept = byContent.get(key);
+    if (kept !== undefined) {
+      // Recently used goes last, so the first entry is the one to drop.
+      byContent.delete(key);
+      byContent.set(key, kept);
+      return kept;
+    }
+    const manual = deepFreeze(toManual(tools));
+    while (byContent.size >= maxEntries) {
+      const oldest = byContent.keys().next().value;
+      if (oldest === undefined) break;
+      byContent.delete(oldest);
+    }
+    byContent.set(key, manual);
+    return manual;
+  };
 }
 
 /**
@@ -91,6 +134,7 @@ export function createExternalManualReader(
   agentScope?: Pick<IAgentScopeResolver, 'resolve'>,
 ): (caller: ReadCaller) => Promise<ReturnType<typeof toManual>> {
   const context = contextBuilder(resolveUserEmail, agentScope);
+  const manualOf = validatedManuals();
   return async (caller) => {
     const ctx = await context(caller);
     const tools = await registry.listExternal(ctx);
@@ -98,7 +142,7 @@ export function createExternalManualReader(
     // tools that file loads; a call to another is refused at its route.
     const scope = ctx.connectionScope;
     const offered = scope ? tools.filter((t) => scope.allowsPlatformTool(t.name)) : tools;
-    return toManual(readOnlyHints ? readOnlyHints.apply(offered) : offered);
+    return manualOf(readOnlyHints ? readOnlyHints.apply(offered) : offered);
   };
 }
 
@@ -140,6 +184,7 @@ export function createManualRoutes(
   const contextOf = contextBuilder(resolveUserEmail, agentScope);
   const context = (req: Request): Promise<ToolManualContext> =>
     contextOf({ userId: req.toolAuth?.userId, agentPath: req.toolAuth?.agentPath });
+  const internalManualOf = validatedManuals();
 
   router.get('/agent/utcp', manualAuth, async (req, res) => {
     res.json(await readExternalManual({ userId: req.toolAuth?.userId, agentPath: req.toolAuth?.agentPath }));
@@ -147,7 +192,7 @@ export function createManualRoutes(
   router.get('/agent/internal/utcp', manualAuth, requireInternalSource, async (req, res) => {
     const internal = await registry.listInternal(await context(req));
     const tools = req.toolAuth?.scope === 'read' ? internal.filter((t) => !declaresWrite(t)) : internal;
-    res.json(toManual(tools));
+    res.json(internalManualOf(tools));
   });
 
   return router;

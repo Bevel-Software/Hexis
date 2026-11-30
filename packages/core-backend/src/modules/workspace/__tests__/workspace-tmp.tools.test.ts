@@ -27,7 +27,9 @@ import { SpillStore } from '../spill-store.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import type { WorkspaceService } from '../workspace.service.js';
-import { TMP_MAX_AGE_MS, TmpSweeper } from '../workspace-tmp.js';
+import { TMP_MAX_AGE_MS } from '../workspace-tmp.js';
+import { JobRunner } from '../../../state-memory/index.js';
+import { AlwaysHeldLease } from '../../../__tests__/always-held-lease.js';
 
 /**
  * The reserved `__tmp__/` ref, end to end: the REAL tool routes, the REAL
@@ -830,25 +832,42 @@ describe('the periodic sweep of every workspace\'s tmp folder', () => {
     expect(await readFile(join(workspaceDir(DRAFT), KB_DIR, 'keep.md'), 'utf8')).toBe('kept');
   });
 
+  it('is a job the workspace service declares: hourly, once across the deployment', async () => {
+    await start();
+    expect(service.jobs().map(({ name, runs, everyMs }) => ({ name, runs, everyMs }))).toEqual([
+      { name: 'workspace-tmp-sweep', runs: 'once', everyMs: 60 * 60 * 1000 },
+    ]);
+  });
+
   it('is what the platform runs on its timer: at start, then every interval, until stopped', async () => {
+    await start();
+    const abs = await stage('old.txt', 'x');
+    await age(abs, 8);
+    // The declared job, run as a server-worker runs it, at a pace a test can wait for.
+    const runner = new JobRunner(new AlwaysHeldLease());
     let sweeps = 0;
-    const sweeper = new TmpSweeper(async () => {
-      sweeps += 1;
+    const [job] = service.jobs();
+    runner.register({
+      ...job!,
+      everyMs: 20,
+      run: async (signal) => {
+        sweeps += 1;
+        await job!.run(signal);
+      },
     });
-    sweeper.startSweeping(20);
-    sweeper.startSweeping(20); // idempotent
-    await sweeper.drainSweep();
-    expect(sweeps).toBe(1);
-    await new Promise((r) => setTimeout(r, 70));
-    sweeper.stopSweeping();
-    await sweeper.drainSweep();
+    runner.start();
+    // Until it has run twice, however long a sweep takes on this disk: the
+    // next period starts when a run ends, so no fixed wait fits two of them.
+    await vi.waitFor(() => expect(sweeps).toBeGreaterThanOrEqual(2), { timeout: 10_000, interval: 10 });
+    await runner.stop();
+    await expect(stat(abs)).rejects.toThrow();
     const stopped = sweeps;
     expect(stopped).toBeGreaterThanOrEqual(2);
     await new Promise((r) => setTimeout(r, 60));
     expect(sweeps).toBe(stopped);
   });
 
-  it('stopping cancels the sweep in flight: it removes nothing more, and the drain waits for it to end', async () => {
+  it('stopping cancels the sweep in flight: it removes nothing more, and the stop waits for it to end', async () => {
     await start();
     const files: string[] = [];
     for (const ws of [DRAFT, PROTECTED]) {
@@ -861,17 +880,26 @@ describe('the periodic sweep of every workspace\'s tmp folder', () => {
     const signals: AbortSignal[] = [];
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
-    const sweeper = new TmpSweeper(async (signal) => {
-      signals.push(signal);
-      // Stopped before the sweep gets to look at anything.
-      await held;
-      return service.sweepTmp(undefined, undefined, signal);
+    let ended = false;
+    const runner = new JobRunner(new AlwaysHeldLease());
+    const [job] = service.jobs();
+    runner.register({
+      ...job!,
+      run: async (signal) => {
+        signals.push(signal);
+        // Stopped before the sweep gets to look at anything.
+        await held;
+        await job!.run(signal);
+        ended = true;
+      },
     });
-    sweeper.startSweeping(60_000);
-    sweeper.stopSweeping();
+    runner.start();
+    await new Promise((r) => setTimeout(r, 20));
+    const stopping = runner.stop();
     expect(signals[0]!.aborted).toBe(true);
     release();
-    await sweeper.drainSweep();
+    await stopping;
+    expect(ended).toBe(true);
     for (const abs of files) expect(await readFile(abs, 'utf8')).toBe('x');
     // Not cancelled, the same sweep removes them all.
     await service.sweepTmp();

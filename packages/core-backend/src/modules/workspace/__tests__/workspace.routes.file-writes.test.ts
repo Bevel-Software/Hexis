@@ -3,15 +3,15 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { NodeFs } from '../../kb-fs/node-fs.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
 import { PathTraversalError } from '../../../shared/domain-errors.js';
 import { EntryExistsError } from '../workspace.service.js';
 import type { IVersionControlService } from '@bevel-software/platform-shared';
-import type { IAccessControl } from '../../access/access-control.interface.js';
-import type { ICreatorAccess } from '../../access-model/creator.js';
-import type { IAdminAccessService } from '../../admin/admin.interface.js';
-import type { VersionControlEventBus } from '../../version-control/event-bus.js';
-import type { AuthService } from '../../auth/auth.service.js';
+import type { IAccessControl } from '../../access/index.js';
+import type { ICreatorAccess } from '../../access-model/index.js';
+import type { IAdminAccessService } from '../../admin/index.js';
+import type { VersionControlEventBus } from '../../version-control/index.js';
+import type { AuthService } from '../../auth/index.js';
 import { createWorkspaceRoutes } from '../workspace.routes.js';
 import type { SkillSaveCheck } from '../workspace.tools.js';
 import type { WorkspaceService } from '../workspace.service.js';
@@ -50,6 +50,8 @@ interface Harness {
   untouchedPaths: string[];
   /** The paths turns were taken on, so the third coordinator is checked too. */
   turnPaths: string[];
+  /** Per save, every file whose turn it took in its one step. */
+  turnsTaken: string[][];
   /** What happened, in order, so the critical section can be asserted. */
   order: string[];
 }
@@ -94,12 +96,19 @@ async function makeHarness(opts: { canRead?: boolean; skillSaveCheck?: SkillSave
       order.push('turn:exit');
     }
   });
+  // Every file whose turn one save took, in the one step it took them.
+  const turnsTaken: string[][] = [];
+  const withPathTurnsMock = vi.fn(async (id: string, paths: readonly string[], op: () => Promise<unknown>) => {
+    turnsTaken.push([...paths]);
+    return withPathTurnMock(id, paths[0]!, op);
+  });
   const moveEntryMock = vi.fn(async () => undefined);
   const workspaceService = {
     readFile: readFileMock,
     writeFile: writeFileMock,
     assertContentMatches: assertContentMatchesMock,
     withPathTurn: withPathTurnMock,
+    withPathTurns: withPathTurnsMock,
     moveEntry: moveEntryMock,
   } as unknown as WorkspaceService;
 
@@ -153,7 +162,7 @@ async function makeHarness(opts: { canRead?: boolean; skillSaveCheck?: SkillSave
       testKbContext({ kbDirName: KB }),
       stubCreatorAccess,
       { isAdmin: async () => true } as unknown as IAdminAccessService,
-      new NodeFs(),
+      realDisk(),
       opts.skillSaveCheck,
     ),
   );
@@ -174,6 +183,7 @@ async function makeHarness(opts: { canRead?: boolean; skillSaveCheck?: SkillSave
     discardedPaths,
     untouchedPaths,
     turnPaths,
+    turnsTaken,
     order,
   };
 }
@@ -277,8 +287,9 @@ describe('PUT /workspace/:id/file — ifMatch', () => {
       expectedContent: 'CONTENT',
     });
     expect(h.lockedPaths).toEqual([FILE]);
-    // The plan still runs on a save that is going ahead.
-    expect(h.planForCreate).toHaveBeenCalledTimes(1);
+    // The plan still runs on a save that is going ahead: once to learn which
+    // files the save touches, once inside their turns as the one acted on.
+    expect(h.planForCreate).toHaveBeenCalledTimes(2);
   });
 
   it('leaves the precondition unset when the caller sends none', async () => {
@@ -397,7 +408,52 @@ describe('PUT /workspace/:id/file — ifMatch', () => {
     const res = await put(h, { content: 'After.', ifMatch: 'CONTENT' });
 
     expect(res.status).toBe(200);
-    expect(h.order).toEqual(['turn:enter', 'precondition', 'plan', 'seed', 'write', 'turn:exit']);
+    // The first `plan` is the look that says which files the save touches. It
+    // writes nothing; the plan acted on is the one inside the turn.
+    expect(h.order).toEqual(['plan', 'turn:enter', 'precondition', 'plan', 'seed', 'write', 'turn:exit']);
+    // Both files' turns in ONE step: the grant's file is never asked for
+    // while the saved file's turn is held.
+    expect(h.turnsTaken).toEqual([[FILE, `${KB}/access.md`]]);
+  });
+
+  it('takes the turn of the saved file alone when the save seeds no grant', async () => {
+    h = await makeHarness();
+
+    const res = await put(h, { content: 'After.' });
+
+    expect(res.status).toBe(200);
+    expect(h.turnsTaken).toEqual([[FILE]]);
+  });
+
+  it('goes ahead without a grant when another save started the folder between the look and the turns', async () => {
+    // Two people saving into one new folder at once: the second finds the
+    // folder there. It holds more turns than it needs, which is harmless.
+    h = await makeHarness();
+    h.planForCreate
+      .mockResolvedValueOnce({ kind: 'seed-access-md', wsRelPath: `${KB}/access.md`, apply: () => 'seed' } as never)
+      .mockResolvedValueOnce(null);
+
+    const res = await put(h, { content: 'After.' });
+
+    expect(res.status).toBe(200);
+    expect(h.seedWrites).toEqual([]);
+    expect(h.writeFileMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses, writing nothing, when the grant moved to another file between the look and the turns', async () => {
+    // The turn held is for the access.md the look named. A grant that now
+    // belongs elsewhere would be written to a file nobody reserved.
+    h = await makeHarness();
+    h.planForCreate
+      .mockResolvedValueOnce({ kind: 'seed-access-md', wsRelPath: `${KB}/access.md`, apply: () => 'seed' } as never)
+      .mockResolvedValueOnce({ kind: 'seed-access-md', wsRelPath: `${KB}/Other/access.md`, apply: () => 'seed' } as never);
+
+    const res = await put(h, { content: 'After.' });
+
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toContain('Save again');
+    expect(h.seedWrites).toEqual([]);
+    expect(h.writeFileMock).not.toHaveBeenCalled();
   });
 
   it('checks the precondition BEFORE the creator-access plan, so a refusal seeds no access grant', async () => {
@@ -414,11 +470,11 @@ describe('PUT /workspace/:id/file — ifMatch', () => {
 
     expect(res.status).toBe(409);
     expect(h.assertContentMatchesMock).toHaveBeenCalledWith(WS, FILE, 'Stale.');
-    expect(h.planForCreate).not.toHaveBeenCalled();
+    // Only the look ran (it writes nothing); the plan that is acted on did not.
+    expect(h.planForCreate).toHaveBeenCalledTimes(1);
     expect(h.seedWrites).toEqual([]);
     expect(h.writeFileMock).not.toHaveBeenCalled();
     expect(h.lockedPaths).toEqual([]);
-    expect(h.order).toEqual(['turn:enter', 'precondition', 'turn:exit']);
   });
 });
 

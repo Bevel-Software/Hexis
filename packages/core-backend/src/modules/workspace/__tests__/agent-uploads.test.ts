@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import AdmZip from 'adm-zip';
 import express from 'express';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalFilesystem } from '@mastra/core/workspace';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { ToolRegistry } from '../../tool-registry/index.js';
@@ -32,6 +32,11 @@ import { createAgentUploadRoutes, isAgentUploadRawBodyPath } from '../agent-uplo
 import { MAX_UPLOAD_BYTES } from '../upload-limits.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { sharedFileRules } from '../../agent-instructions/index.js';
+import { JobRunner, MemorySharedState } from '../../../state-memory/index.js';
+import { InProcessKeyedLock as MemoryKeyedLock } from '../../../shared/in-process-keyed-lock.js';
+import { AlwaysHeldLease } from '../../../__tests__/always-held-lease.js';
+import { interruptingSharedState } from '../../../__tests__/interrupting-shared-state.js';
+import { agentTransferErasure } from '../agent-transfer-erasure.js';
 
 /**
  * The upload route an agent lands files by, end to end: a token, bytes sent to
@@ -52,6 +57,8 @@ const DRAFT = 'draft';
 /** A branch the test context protects, where the lock gate's write rules apply. */
 const PROTECTED = 'target-company-state';
 const PUBLIC_BASE = 'https://kb.example.com';
+/** Every id names an account: for the suites that are not about an account going away. */
+const everyAccount = async (): Promise<boolean> => true;
 
 const allowAll = {
   canRead: async () => true,
@@ -87,6 +94,8 @@ let uploadsDir = '';
 let docCacheDir = '';
 let fs: LocalFilesystem;
 let uploads: AgentUploadStore;
+/** The runner of the store's sweep job, when a test asked for sweeps on a timer. */
+let sweeper: JobRunner | undefined;
 let toolRegistry: ToolRegistry;
 /** One entry per `writeFiles` batch the tools landed: the paths it carried. */
 let batches: string[][] = [];
@@ -230,6 +239,9 @@ async function start(options: StartOptions = {}): Promise<string> {
   uploads =
     options.store ??
     new AgentUploadStore({
+      accountExists: everyAccount,
+      shared: new MemorySharedState(),
+      locks: new MemoryKeyedLock(),
       root: uploadsDir,
       publicBaseUrl: PUBLIC_BASE,
       tokenPrefix: 'bevel-up_',
@@ -238,7 +250,12 @@ async function start(options: StartOptions = {}): Promise<string> {
       ...(options.maxOpenPerUser !== undefined ? { maxOpenPerUser: options.maxOpenPerUser } : {}),
       ...(options.listRoot !== undefined ? { listRoot: options.listRoot } : {}),
     });
-  if (options.sweepEveryMs !== undefined) uploads.startSweeping(options.sweepEveryMs);
+  // The store's own sweep job, run as a server-worker runs it, at the pace the test asks for.
+  if (options.sweepEveryMs !== undefined) {
+    sweeper = new JobRunner(new AlwaysHeldLease());
+    sweeper.register({ ...uploads.jobs()[0]!, everyMs: options.sweepEveryMs });
+    sweeper.start();
+  }
 
   const registry = new ToolRegistry();
   toolRegistry = registry;
@@ -317,7 +334,8 @@ async function start(options: StartOptions = {}): Promise<string> {
 }
 
 afterEach(async () => {
-  uploads?.stopSweeping();
+  await sweeper?.stop();
+  sweeper = undefined;
   for (const server of servers) await new Promise<void>((r) => server.close(() => r()));
   servers = [];
   for (const dir of [tempDir, uploadsDir, docCacheDir]) {
@@ -615,11 +633,11 @@ describe('the upload route', () => {
     const base = await start();
     const { token } = await request(base);
     await send(base, token, 'a.md', Buffer.from('a'));
-    uploads.claim(token, 'u');
+    await uploads.claim(token, 'u');
     const res = await fetch(`${base}/api/agent/uploads`, { method: 'DELETE', headers: { 'x-upload-token': token } });
     expect(res.status).toBe(404);
     expect(await readdir(uploadsDir)).toHaveLength(1);
-    uploads.release(token);
+    await uploads.release(token);
   });
 
   it('refuses to discard a token whose bytes are still arriving, and the upload finishes whole', async () => {
@@ -1695,7 +1713,8 @@ describe('the sweep', () => {
     } as RequestInit & { duplex: 'half' });
     expect(res.status).toBe(404);
     expect((await json<{ error: string }>(res)).error).toBe(UPLOAD_TOKEN_REFUSAL);
-    await uploads.drainSweep();
+    // Wait for whatever sweep was in flight to end.
+    await sweeper?.stop();
     expect(await readdir(uploadsDir)).toEqual([]);
   });
 
@@ -1707,29 +1726,29 @@ describe('the sweep', () => {
     // bytes, judges every path and commits — work that can outlast a token
     // whose TTL was nearly up when it started. A sweep that deleted the source
     // here would make the commit land short with nothing saying why.
-    const claimed = uploads.claim(token, 'u');
+    const claimed = await uploads.claim(token, 'u');
     await new Promise((r) => setTimeout(r, 1_200));
     await uploads.sweepNow();
     expect(await readFile(claimed.absolutePath, 'utf8')).toBe('slow');
     // And a second apply arriving meanwhile still finds the token unusable.
-    expect(() => uploads.claim(token, 'u')).toThrow(UPLOAD_TOKEN_REFUSAL);
+    await expect(uploads.claim(token, 'u')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
     // Released without landing anything, the claim is gone and so are the bytes.
-    uploads.release(token);
+    await uploads.release(token);
     await uploads.sweepNow();
     expect(await readdir(uploadsDir)).toEqual([]);
   });
 
-  it('runs once the moment it starts, so bytes a dead process left behind long ago go now', async () => {
+  it('takes the bytes a dead process left behind long ago, and nothing a live token names', async () => {
     const base = await start();
-    // A file no record of THIS store names, older than any token could still
-    // be good for: what a restart finds, since the records live in memory and
-    // went with the process that issued them.
+    // A file no record names, older than any token could still be good for:
+    // what a process that died between an upload and its apply leaves.
     const orphan = join(uploadsDir, 'upload-from-a-dead-process');
+    await mkdir(uploadsDir, { recursive: true });
     await writeFile(orphan, 'orphan');
     const longAgo = new Date(Date.now() - 60 * 60 * 1000);
     await utimes(orphan, longAgo, longAgo);
     const { token } = await request(base);
-    await uploads.drainSweep();
+    await uploads.sweepNow();
     expect(await readdir(uploadsDir)).toEqual([]);
     // The token issued alongside it is untouched — the sweep reclaims by what
     // the live records do NOT name.
@@ -1737,27 +1756,372 @@ describe('the sweep', () => {
   });
 
   /**
-   * The records are one process's memory, and two processes share the staging
-   * directory whenever a deployment starts the new one before the old one has
-   * stopped. To each, the other's uploads are files no record names — and a
-   * sweep that deleted those at once took away bytes somebody had just been
-   * told were received, from under the apply about to land them.
+   * A release from before the records were shared kept them in one process's
+   * memory, and during an upgrade such a process may still be running beside
+   * this one over the same staging directory: its uploads are files no record
+   * here names. A sweep that deleted those at once would take away bytes
+   * somebody had just been told were received, from under the apply about to
+   * land them.
    */
   it('leaves alone a fresh file it has no record of: it may be another process\'s upload', async () => {
     const base = await start();
+    await mkdir(uploadsDir, { recursive: true });
     await writeFile(join(uploadsDir, 'upload-another-process-just-received'), 'theirs');
     await request(base);
-    await uploads.drainSweep();
     await uploads.sweepNow();
     expect(await readdir(uploadsDir)).toEqual(['upload-another-process-just-received']);
   });
 
-  it('stops deleting once it is stopped, so an evicted graph cannot sweep its replacement', async () => {
+  it('deletes nothing once it is told to stop, even what it would otherwise take', async () => {
     await start();
-    uploads.stopSweeping();
-    await writeFile(join(uploadsDir, 'upload-the-next-store-issued'), 'theirs');
+    await mkdir(uploadsDir, { recursive: true });
+    const orphan = join(uploadsDir, 'upload-old-enough-to-go');
+    await writeFile(orphan, 'old');
+    const longAgo = new Date(Date.now() - 60 * 60 * 1000);
+    await utimes(orphan, longAgo, longAgo);
+    const stop = new AbortController();
+    stop.abort();
+    await uploads.sweepNow(stop.signal);
+    expect(await readdir(uploadsDir)).toEqual(['upload-old-enough-to-go']);
+    // The same sweep, not stopped, takes it.
     await uploads.sweepNow();
-    expect(await readdir(uploadsDir)).toEqual(['upload-the-next-store-issued']);
+    expect(await readdir(uploadsDir)).toEqual([]);
+  });
+
+  it('deletes nothing after a stop that lands while it is judging a record', async () => {
+    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-stop-'));
+    const stop = new AbortController();
+    let sweeping = false;
+    const store = new AgentUploadStore({
+      accountExists: everyAccount,
+      // The stop arrives while the sweep waits for the record store.
+      shared: interruptingSharedState('update', () => {
+        if (sweeping) stop.abort();
+      }),
+      locks: new MemoryKeyedLock(),
+      root: uploadsDir,
+      publicBaseUrl: PUBLIC_BASE,
+      tokenPrefix: 'bevel-up_',
+      ttlMs: 30,
+    });
+    const { token } = await store.issue({ id: 'u' });
+    await store.receive(
+      token,
+      'a.md',
+      (async function* () {
+        yield Buffer.from('bytes');
+      })(),
+    );
+    await new Promise((r) => setTimeout(r, 60));
+
+    sweeping = true;
+    await store.sweepNow(stop.signal);
+
+    expect(stop.signal.aborted).toBe(true);
+    expect(await readdir(uploadsDir)).toHaveLength(1);
+  });
+
+  it('declares its sweep as a job that runs once across the deployment', async () => {
+    await start();
+    expect(uploads.jobs().map(({ name, runs, everyMs }) => ({ name, runs, everyMs }))).toEqual([
+      { name: 'agent-upload-sweep', runs: 'once', everyMs: 60_000 },
+    ]);
+  });
+});
+
+describe('with several server-workers', () => {
+  /** Two workers' stores: their own objects, over the records and the staging folder they share. */
+  async function twoWorkers(
+    options: { ttlMs?: number; maxOpenPerUser?: number } = {},
+  ): Promise<{ a: AgentUploadStore; b: AgentUploadStore }> {
+    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-two-'));
+    const shared = new MemorySharedState();
+    const locks = new MemoryKeyedLock();
+    const make = (): AgentUploadStore =>
+      new AgentUploadStore({ accountExists: everyAccount, shared, locks, root: uploadsDir, publicBaseUrl: PUBLIC_BASE, tokenPrefix: 'bevel-up_', ...options });
+    return { a: make(), b: make() };
+  }
+
+  /**
+   * The limit is one limit for the user. Counting and minting are two steps
+   * over records both workers read; asked of both at the same moment, each
+   * would count before the other had minted and both would let the user past.
+   */
+  it('one user asking both workers at once is held to the limit', async () => {
+    const { a, b } = await twoWorkers({ maxOpenPerUser: 3 });
+    const asked = await Promise.allSettled(
+      Array.from({ length: 12 }, (_, i) => (i % 2 === 0 ? a : b).issue({ id: 'user-1' })),
+    );
+    expect(asked.filter((r) => r.status === 'fulfilled')).toHaveLength(3);
+    const refused = asked.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(refused).toHaveLength(9);
+    expect(refused.every((r) => (r.reason as { status?: number }).status === 429)).toBe(true);
+    // Another user is not counted with them.
+    await expect(a.issue({ id: 'user-2' })).resolves.toMatchObject({ token: expect.any(String) });
+  });
+  async function* bytes(text: string): AsyncIterable<Buffer> {
+    yield Buffer.from(text);
+  }
+
+  it('a token issued by one worker takes its bytes on a second and is applied on a third request, anywhere', async () => {
+    const { a, b } = await twoWorkers();
+    const { token } = await a.issue({ id: 'u' });
+    await b.assertOpen(token);
+    expect(await b.receive(token, 'a.md', bytes('hello'))).toMatchObject({ filename: 'a.md', bytes: 5, kind: 'file' });
+    const claimed = await a.claim(token, 'u');
+    expect(await readFile(claimed.absolutePath, 'utf8')).toBe('hello');
+    await b.consume(token);
+    expect(await readdir(uploadsDir)).toEqual([]);
+    await expect(a.claim(token, 'u')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+  });
+
+  it('erasing an account removes its uploads on every worker, bytes included, and nobody else\'s', async () => {
+    const { a, b } = await twoWorkers();
+    const erased = await a.issue({ id: 'erased' });
+    const kept = await a.issue({ id: 'kept' });
+    await a.receive(erased.token, 'payslip.pdf', bytes('theirs'));
+    await b.receive(kept.token, 'notes.md', bytes('mine'));
+
+    // Asked of the worker that issued neither's bytes: the records are shared.
+    await agentTransferErasure([b]).before({ userId: 'erased' });
+
+    await expect(a.claim(erased.token, 'erased')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+    expect(await readdir(uploadsDir)).toHaveLength(1);
+    expect(await readFile((await a.claim(kept.token, 'kept')).absolutePath, 'utf8')).toBe('mine');
+    // And once more after the account is gone, for what landed meanwhile.
+    const late = await a.issue({ id: 'erased' });
+    const after = await agentTransferErasure([b]).inTransaction(undefined, { userId: 'erased' });
+    await after();
+    await expect(a.assertOpen(late.token)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+  });
+
+  it('a token asked for after its account was erased is not minted, and one being minted is removed by the erasure', async () => {
+    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-erase-fence-'));
+    const shared = new MemorySharedState();
+    const accounts = new Set(['erased']);
+    let answerAccount: ((exists: boolean) => void) | undefined;
+    let holdNext = false;
+    let askedNow: () => void = () => undefined;
+    const store = new AgentUploadStore({
+      shared,
+      locks: new MemoryKeyedLock(),
+      root: uploadsDir,
+      publicBaseUrl: PUBLIC_BASE,
+      tokenPrefix: 'bevel-up_',
+      accountExists: (id) => {
+        if (!holdNext) return Promise.resolve(accounts.has(id));
+        holdNext = false;
+        return new Promise<boolean>((resolve) => {
+          answerAccount = resolve;
+          askedNow();
+        });
+      },
+    });
+
+    // One being minted when the erasure arrives: the erasure waits, then removes it.
+    holdNext = true;
+    const whenAsked = new Promise<void>((resolve) => (askedNow = resolve));
+    const minting = store.issue({ id: 'erased' });
+    await whenAsked;
+    let erased = false;
+    const erasure = store.forgetUser('erased').then(() => (erased = true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(erased).toBe(false);
+    answerAccount!(true);
+    const { token } = await minting;
+    await erasure;
+    await expect(store.assertOpen(token)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+    expect(await shared.store({ name: 'agent-upload-records' }).entries()).toEqual([]);
+
+    // One asked for after the account is gone: refused, and nothing is recorded.
+    accounts.delete('erased');
+    await expect(store.issue({ id: 'erased' })).rejects.toMatchObject({ status: 403 });
+    expect(await shared.store({ name: 'agent-upload-records' }).entries()).toEqual([]);
+  });
+
+  it('the sweep removes what an erasure that was cut short left behind, and nobody else\'s', async () => {
+    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-erase-cut-'));
+    const accounts = new Set(['erased', 'kept']);
+    const store = new AgentUploadStore({
+      shared: new MemorySharedState(),
+      locks: new MemoryKeyedLock(),
+      root: uploadsDir,
+      publicBaseUrl: PUBLIC_BASE,
+      tokenPrefix: 'bevel-up_',
+      accountExists: async (id) => accounts.has(id),
+    });
+    const theirs = await store.issue({ id: 'erased' });
+    const kept = await store.issue({ id: 'kept' });
+    await store.receive(theirs.token, 'payslip.pdf', bytes('theirs'));
+    await store.receive(kept.token, 'notes.md', bytes('mine'));
+    // Both uploads are on disk: what the sweep removes below was really there.
+    expect(await readdir(uploadsDir)).toHaveLength(2);
+
+    // The account goes; the erasure's last pass, which would have removed its upload, never ran.
+    accounts.delete('erased');
+    await store.sweepNow();
+
+    await expect(store.claim(theirs.token, 'erased')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+    expect(await readdir(uploadsDir)).toHaveLength(1);
+    expect(await readFile((await store.claim(kept.token, 'kept')).absolutePath, 'utf8')).toBe('mine');
+  });
+
+  it('a sweep told to stop while it removes a gone account\'s uploads deletes nothing after that', async () => {
+    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-erase-stop-'));
+    const accounts = new Set(['erased']);
+    const stop = new AbortController();
+    let sweeping = false;
+    const store = new AgentUploadStore({
+      // The stop arrives as the first of the account's records is taken.
+      shared: interruptingSharedState('take', () => {
+        if (sweeping) stop.abort();
+      }),
+      locks: new MemoryKeyedLock(),
+      root: uploadsDir,
+      publicBaseUrl: PUBLIC_BASE,
+      tokenPrefix: 'bevel-up_',
+      accountExists: async (id) => accounts.has(id),
+    });
+    const first = await store.issue({ id: 'erased' });
+    const second = await store.issue({ id: 'erased' });
+    await store.receive(first.token, 'a.pdf', bytes('a'));
+    await store.receive(second.token, 'b.pdf', bytes('b'));
+
+    accounts.delete('erased');
+    sweeping = true;
+    await store.sweepNow(stop.signal);
+    sweeping = false;
+
+    expect(stop.signal.aborted).toBe(true);
+    // No bytes went: not those of the record that was taken, nor the other's.
+    expect(await readdir(uploadsDir)).toHaveLength(2);
+    // The next sweep, not stopped, finishes the account.
+    await store.sweepNow();
+    await expect(store.assertOpen(second.token)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+    await expect(store.assertOpen(first.token)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+  });
+
+  it('a sweep that cannot finish one gone account still does the rest of its work', async () => {
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-erase-stuck-'));
+      const accounts = new Set(['erased']);
+      // The record store refuses the one step an erasure removes in (`take`), and nothing else.
+      let refuseTake = false;
+      const real = new MemorySharedState();
+      const shared: typeof real = Object.assign(Object.create(real) as typeof real, {
+        store: ((declaration: { name: string }) => {
+          const store = real.store(declaration);
+          return new Proxy(store, {
+            get: (target, property) => {
+              const value = target[property as keyof typeof target] as unknown;
+              if (typeof value !== 'function') return value;
+              if (property === 'take' && refuseTake) return async () => Promise.reject(new Error('store out of reach'));
+              return (value as (...args: unknown[]) => unknown).bind(target);
+            },
+          });
+        }) as typeof real.store,
+      });
+      const store = new AgentUploadStore({
+        shared,
+        locks: new MemoryKeyedLock(),
+        root: uploadsDir,
+        publicBaseUrl: PUBLIC_BASE,
+        tokenPrefix: 'bevel-up_',
+        accountExists: async (id) => accounts.has(id),
+      });
+      await store.issue({ id: 'erased' });
+      // A file no record names, old enough for the sweep's last pass to take.
+      const orphan = join(uploadsDir, 'upload-from-a-dead-process');
+      await mkdir(uploadsDir, { recursive: true });
+      await writeFile(orphan, 'orphan');
+      const longAgo = new Date(Date.now() - 60 * 60 * 1000);
+      await utimes(orphan, longAgo, longAgo);
+
+      accounts.delete('erased');
+      refuseTake = true;
+      await store.sweepNow();
+
+      // The gone account could not be finished, and the sweep went on all the same.
+      expect(await readdir(uploadsDir)).toEqual([]);
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+
+  it('an erasure asks every store, and reports the first that failed', async () => {
+    const asked: string[] = [];
+    const slice = agentTransferErasure([
+      {
+        forgetUser: async () => {
+          asked.push('uploads');
+          throw new Error('uploads unreachable');
+        },
+      },
+      {
+        forgetUser: async () => {
+          asked.push('downloads');
+        },
+      },
+    ]);
+    await expect(slice.before({ userId: 'u' })).rejects.toThrow('uploads unreachable');
+    expect(asked).toEqual(['uploads', 'downloads']);
+  });
+
+  it('bytes still arriving when their account is erased are refused and removed', async () => {
+    const { a, b } = await twoWorkers();
+    const { token } = await a.issue({ id: 'erased' });
+    const slow = (async function* (): AsyncIterable<Buffer> {
+      yield Buffer.from('first half');
+      // The erasure lands on another worker while the upload is still arriving.
+      await b.forgetUser('erased');
+      yield Buffer.from('second half');
+    })();
+    await expect(a.receive(token, 'payslip.pdf', slow)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+    expect(await readdir(uploadsDir)).toEqual([]);
+  });
+
+  it('of two applies arriving on two workers at once, one holds the token', async () => {
+    const { a, b } = await twoWorkers();
+    const { token } = await a.issue({ id: 'u' });
+    await a.receive(token, 'a.md', bytes('x'));
+    const outcomes = await Promise.allSettled([a.claim(token, 'u'), b.claim(token, 'u'), a.claim(token, 'u')]);
+    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+    // Released on the worker that did not take it, it can be claimed again.
+    await b.release(token);
+    await expect(b.claim(token, 'u')).resolves.toMatchObject({ filename: 'a.md' });
+  });
+
+  it('a second upload against one token is refused whichever worker it reaches', async () => {
+    const { a, b } = await twoWorkers();
+    const { token } = await a.issue({ id: 'u' });
+    const outcomes = await Promise.allSettled([a.receive(token, 'a.md', bytes('one')), b.receive(token, 'b.md', bytes('two'))]);
+    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+    expect(await readdir(uploadsDir)).toHaveLength(1);
+  });
+
+  it('counts the tokens a user holds across workers', async () => {
+    const { a, b } = await twoWorkers();
+    for (let i = 0; i < 5; i++) {
+      await a.issue({ id: 'u' });
+      await b.issue({ id: 'u' });
+    }
+    await expect(a.issue({ id: 'u' })).rejects.toThrow(/already hold 10/);
+    await expect(b.issue({ id: 'u' })).rejects.toThrow(/already hold 10/);
+    await expect(b.issue({ id: 'someone-else' })).resolves.toBeDefined();
+  });
+
+  it('a sweep on one worker leaves alone what an apply on another is holding', async () => {
+    const { a, b } = await twoWorkers({ ttlMs: 50 });
+    const { token } = await a.issue({ id: 'u' });
+    await a.receive(token, 'a.md', bytes('held'));
+    const claimed = await b.claim(token, 'u');
+    await new Promise((r) => setTimeout(r, 120));
+    await a.sweepNow();
+    expect(await readFile(claimed.absolutePath, 'utf8')).toBe('held');
+    await b.release(token);
+    await a.sweepNow();
+    expect(await readdir(uploadsDir)).toEqual([]);
   });
 });
 
