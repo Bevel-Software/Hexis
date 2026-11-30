@@ -456,7 +456,8 @@ export function registerVersionControlTools(
       `change (\`added\` / \`changed\` / \`deleted\` / \`moved\`), cut to ${CHANGE_REQUEST_PATH_LIMIT} of \`totalFiles\`. ` +
       'No patches and no file content: ask for the diffs with `include: ["patches"]` and for every path ' +
       'with `include: ["all-paths"]`. ' +
-      'Hand the user its `url`. `merge_change_request` applies it once its approvals allow.',
+      'Hand the user its `url`. `merge_change_request` applies it once its approvals allow; ' +
+      '`delete_branch` on its source withdraws it.',
     inputs: {
       type: 'object',
       properties: {
@@ -630,12 +631,12 @@ export function registerVersionControlTools(
   mount({
     name: 'delete_branch',
     description:
-      'Delete branch `name` from the shared repository and the server. Allowed for the ' +
+      'Delete branch `name` from the shared repository and the server. It is also how a change request is ' +
+      'WITHDRAWN: an open one from the branch is closed by its deletion. Allowed for the ' +
       'branch\'s author (`<you>/…` per `create_branch`, or your own `suggestions/…` bundle) or an Admin. Refuses a ' +
       'protected branch, a name that is not a branch, a branch with saves still landing or a file held ' +
-      '(retry once they land). An open change request from or into it that proposes nothing is closed and the ' +
-      'delete goes ahead; one that still proposes something refuses it, naming and linking it: its author ' +
-      'withdraws it or an Admin declines it, in the app (one you cannot see is not named, nor in a preview). ' +
+      '(retry once they land). An open change request INTO it that proposes nothing is closed too; one that ' +
+      'still proposes something refuses the delete, naming and linking it (one you cannot see is not named). ' +
       'Refuses a branch holding commits that are not on the ' +
       'default branch, saying how many; `discardUnmerged: true` deletes it anyway and reports them as ' +
       '`discardedCommits`. Refuses if the shared repository is unreachable. Preview with ' +
@@ -665,6 +666,11 @@ export function registerVersionControlTools(
         branch: { type: 'string' },
         lastCommit: { type: ['string', 'null'], description: 'The branch\'s tip — what a restore starts from. Null in a preview of a branch that does not exist.' },
         discardedCommits: { type: 'integer', description: 'When `kind` is `deleted`: commits not on the default branch that went with it.' },
+        closedChangeRequests: {
+          type: 'array',
+          items: { type: 'integer' },
+          description: 'When `kind` is `deleted`: the change requests the delete closed. One from the branch is withdrawn by it.',
+        },
         exists: { type: 'boolean', description: 'When `kind` is `preview`.' },
         canDelete: { type: 'boolean', description: 'When `kind` is `preview`: whether a delete asked for now would go through.' },
         refusals: { type: 'array', items: { type: 'string' }, description: 'When `kind` is `preview`: why it would not.' },
@@ -679,8 +685,12 @@ export function registerVersionControlTools(
               end: { type: 'string', enum: ['source', 'target'] },
               url: { type: 'string', description: 'Link to the request in the app.' },
               proposesNothing: { type: 'boolean', description: 'True when the delete would close it rather than be refused by it.' },
+              withdrawn: {
+                type: 'boolean',
+                description: 'True for a request from this branch that still proposes something: the delete withdraws it.',
+              },
             },
-            required: ['number', 'end', 'url', 'proposesNothing'],
+            required: ['number', 'end', 'url', 'proposesNothing', 'withdrawn'],
           },
         },
       },

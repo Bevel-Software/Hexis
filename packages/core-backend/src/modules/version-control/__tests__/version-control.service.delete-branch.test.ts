@@ -250,7 +250,7 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
   it("deletes a colleague's merged draft for an Admin, from the default branch's workspace, and answers its last commit", async () => {
     const h = harness({ branches: { 'ali/old-draft': clean('a1') } });
     const result = (await h.svc.deleteBranchChecked(ADMIN, 'ali/old-draft')) as DeleteBranchResult;
-    expect(result).toEqual({ kind: 'deleted', branch: 'ali/old-draft', lastCommit: 'a1', discardedCommits: 0 });
+    expect(result).toEqual({ kind: 'deleted', branch: 'ali/old-draft', lastCommit: 'a1', discardedCommits: 0, closedChangeRequests: [] });
     // Fetched strictly and freshly first, and acted from the default branch's
     // workspace — never the caller's, never the branch's own.
     expect(h.fetch).toHaveBeenCalledWith(workspaceIdForBranch(DEFAULT), { strict: true, force: true });
@@ -282,25 +282,42 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
     expect(h.deleted).toEqual([]);
   });
 
-  it('refuses while a change request is open FROM the branch, naming it and sending the user to the app', async () => {
-    const h = harness({ rows: [open(12, 'ali/draft', DEFAULT)], branches: { 'ali/draft': clean('a1') } });
+  it('withdraws a change request open FROM the branch, though it still proposes something, and says which it closed', async () => {
+    const rows = [open(12, 'ali/draft', DEFAULT)];
+    const h = harness({ rows, branches: { 'ali/draft': clean('a1') } });
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
+    try {
+      await expect(h.svc.deleteBranchChecked(ADMIN, 'ali/draft')).resolves.toMatchObject({
+        kind: 'deleted',
+        closedChangeRequests: [12],
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(rows[0]!.state).toBe('closed');
+    expect(h.deleted).toEqual(['ali/draft']);
+    // Logged as a withdrawal, not as an empty request.
+    expect(lines.filter((l) => l.includes('closed change request #'))).toEqual([
+      '[cr] closed change request #12 ("ali/draft" into "target-company-state") by u-ana: withdrawn when "ali/draft" was deleted',
+    ]);
+  });
+
+  it('refuses while a change request is open INTO the branch, naming it and saying who can act on it', async () => {
+    const h = harness({ rows: [open(13, 'ali/other', 'ali/draft')], branches: { 'ali/draft': clean('a1') } });
     const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft'));
     expect(err).toBeInstanceOf(BranchDeleteBlockedError);
     expect((err as BranchDeleteBlockedError).status).toBe(409);
-    expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'open-change-request', number: 12 });
-    expect(err.message).toContain('#12');
-    // It links to the request and says who can act on it.
-    expect(err.message).toContain('https://hexis.test/change-requests/12');
-    expect(err.message).toContain('Its author can withdraw it, or an Admin can decline it, in the app');
-    expect((err as BranchDeleteBlockedError).payload).toMatchObject({ url: 'https://hexis.test/change-requests/12' });
-    expect(h.deleted).toEqual([]);
-  });
-
-  it('refuses while a change request is open INTO the branch', async () => {
-    const h = harness({ rows: [open(13, 'ali/other', 'ali/draft')], branches: { 'ali/draft': clean('a1') } });
-    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft'));
+    expect((err as BranchDeleteBlockedError).payload).toMatchObject({
+      reason: 'open-change-request',
+      number: 13,
+      url: 'https://hexis.test/change-requests/13',
+    });
     expect(err.message).toContain('#13');
+    expect(err.message).toContain('https://hexis.test/change-requests/13');
     expect(err.message).toContain('open into "ali/draft"');
+    // Someone else's proposal: its own author takes it back, the same way.
+    expect(err.message).toContain('Its author withdraws it by deleting its own source branch, or an Admin can decline it in the app');
     expect(h.deleted).toEqual([]);
   });
 
@@ -321,6 +338,7 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
       branch: 'ali/draft',
       lastCommit: 'a3',
       discardedCommits: 3,
+      closedChangeRequests: [],
     });
   });
 
@@ -401,14 +419,16 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
       canDelete: false,
       unmergedCommits: 2,
       openChangeRequests: [
-        { number: 12, end: 'source', url: 'https://hexis.test/change-requests/12', proposesNothing: false },
-        { number: 14, end: 'target', url: 'https://hexis.test/change-requests/14', proposesNothing: false },
+        // The one from the branch would be withdrawn; only the one into it blocks.
+        { number: 12, end: 'source', url: 'https://hexis.test/change-requests/12', proposesNothing: false, withdrawn: true },
+        { number: 14, end: 'target', url: 'https://hexis.test/change-requests/14', proposesNothing: false, withdrawn: false },
       ],
       lastCommit: 'a2',
     });
     expect(preview.refusals).toHaveLength(3);
     expect(preview.refusals[0]).toBe('Only the author of "ali/draft" can delete it.');
-    expect(preview.refusals.join(' ')).toContain('#12');
+    expect(preview.refusals.join(' ')).toContain('#14');
+    expect(preview.refusals.join(' ')).not.toContain('#12');
     expect(preview.refusals.join(' ')).toContain('2 commits');
     expect(h.git.deleteBranch).not.toHaveBeenCalled();
   });
@@ -482,14 +502,14 @@ describe('a change request that proposes nothing never blocks a deletion', () =>
     const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/sync'));
     expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'open-change-request', number: 23 });
     expect(err.message).toContain('https://hexis.test/change-requests/23');
-    expect(err.message).toContain('Its author can withdraw it, or an Admin can decline it');
+    expect(err.message).toContain('Its author withdraws it by deleting its own source branch, or an Admin can decline it');
     expect(rows.map((r) => r.state)).toEqual(['open', 'open']);
     expect(h.deleted).toEqual([]);
   });
 
-  it('a request whose changes cannot be determined counts as proposing something', async () => {
-    const rows = [open(21, 'ali/sync', DEFAULT)];
-    const h = harness({ rows, branches: { 'ali/sync': clean('s1') }, changes: { 'ali/sync': 'error' } });
+  it('a request INTO the branch whose changes cannot be determined counts as proposing something', async () => {
+    const rows = [open(21, 'ali/other', 'ali/sync')];
+    const h = harness({ rows, branches: { 'ali/sync': clean('s1') }, changes: { 'ali/other': 'error' } });
     const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/sync'));
     expect((err as BranchDeleteBlockedError).payload).toMatchObject({ reason: 'open-change-request', number: 21 });
     expect(rows[0]!.state).toBe('open');
@@ -1067,6 +1087,7 @@ describe('deleteBranchChecked over real git — a delete made from another works
       branch: 'bob/draft',
       lastCommit: tip,
       discardedCommits: 0,
+      closedChangeRequests: [],
     });
     expect(await git(upstream, ['for-each-ref', 'refs/heads/bob/draft'])).toBe('');
     // The draft's own clone on the server went with it.

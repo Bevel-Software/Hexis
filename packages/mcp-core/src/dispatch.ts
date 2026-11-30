@@ -131,8 +131,15 @@ export async function dispatchToolCall(
   } catch (err) {
     // One rule for both kinds of failure: the surface's note follows a status a
     // credential could explain, and is looked up only then.
-    const noteFor = async (said: string): Promise<string | undefined> =>
-      options?.accessFailureNote && isAccessFailure(err, said) ? options.accessFailureNote() : undefined;
+    // The note is an addition: a lookup that fails leaves the failure as it is.
+    const noteFor = async (said: string): Promise<string | undefined> => {
+      if (!options?.accessFailureNote || !isAccessFailure(err, said)) return undefined;
+      try {
+        return await options.accessFailureNote();
+      } catch {
+        return undefined;
+      }
+    };
     // The downstream server answered and said the call failed: pass its own
     // answer on as the success path below would, marked as the failure it is.
     // The note is a block of its own after it, so the answer stays as sent.

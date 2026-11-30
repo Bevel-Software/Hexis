@@ -1124,6 +1124,41 @@ describe('proxied third-party MCP servers: a rejected token gets one refresh and
     for (const message of messages) expect(unprintable(message)).toBe(false);
   });
 
+  // A server registered under `team_notion` is `team-notion` in the catalog,
+  // and the credential catalog answers only to that name.
+  it("follows a refused call on the caller's own credential with where that credential is set, for a server named with a hyphen", async () => {
+    quiet();
+    downstream = await startFakeDownstreamMcpServer({ failsWith: 'HTTP 403: you may not read this page' });
+    const asked: string[] = [];
+    const vault = {
+      resolve: async () => 'token-1',
+      statusFor: async (_userId: string, keys: string[]) =>
+        keys.map((key) => ({ key, adminConfigured: false, userConfigured: true, userAuthorized: true })),
+    } as unknown as ISecretsVaultService;
+    registerBevelSecretsVariableLoader(vault);
+    const toolManuals = {
+      sharedSignInKeysForManual: async () => [],
+      userScopedKeysForManual: async (manual: string) => {
+        asked.push(manual);
+        return manual === 'team-notion' ? [{ key: 'team-notion:ACCESS_TOKEN', name: 'ACCESS_TOKEN', label: 'Notion token' }] : [];
+      },
+    } as unknown as IToolManualService;
+    const manualsFor = () => [{ ...notionManual(downstream!)()[0]!, name: 'team-notion' }];
+    const { baseUrl } = await startPlatform({ manualsFor, secretsVault: vault, toolManuals });
+    const { client } = await connectSdkClient(baseUrl);
+
+    const res = await client.callTool({ name: 'team_notion_srv_echo', arguments: { text: 'hi' } });
+
+    expect(res.isError).toBe(true);
+    const blocks = (res.content as { type: string; text: string }[]).map((b) => b.text);
+    // The server's own answer first, as sent; the platform's sentence after it.
+    expect(blocks[0]).toBe('HTTP 403: you may not read this page');
+    expect(blocks.at(-1)).toContain('This tool calls the service with your own credential');
+    expect(blocks.at(-1)).toContain('http://localhost:5173/connect');
+    expect(asked).toContain('team-notion');
+    expect(asked).not.toContain('team_notion');
+  });
+
   /** The connect link every not-signed-in answer carries. */
   const CONNECT = 'http://localhost:5173/connect';
 

@@ -430,9 +430,11 @@ describe('registerVersionControlTools', () => {
         expect(Object.keys(inputs.properties).sort()).toEqual(['discardUnmerged', 'dryRun', 'name']);
         expect(inputs.required).toEqual(['name']);
         expect(tool!.tags).toContain('write');
-        // An empty request is closed by the delete; a live one refuses it, linked.
+        // Deleting a draft is how its change request is withdrawn; an empty request
+        // into it is closed too, and a live one into it refuses the delete, linked.
+        expect(tool!.description).toContain('how a change request is WITHDRAWN');
         expect(tool!.description).toContain('proposes nothing is closed');
-        expect(tool!.description).toContain('its author withdraws it or an Admin declines it');
+        expect(tool!.description).toContain('refuses the delete, naming and linking it');
       }
     });
 

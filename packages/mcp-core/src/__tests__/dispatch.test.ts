@@ -79,6 +79,13 @@ describe('dispatchToolCall', () => {
       expect(text(await failing(new Error('HTTP 404 Not Found')))).toBe('The "read_file" tool failed: HTTP 404 Not Found');
     });
 
+    it('leaves the failure as it is when the lookup itself fails', async () => {
+      lookup.mockRejectedValueOnce(new Error('catalog unavailable'));
+      const result = await failing(new Error('HTTP 404 Not Found'));
+      expect(result.isError).toBe(true);
+      expect(text(result)).toBe('The "read_file" tool failed: HTTP 404 Not Found');
+    });
+
     it("follows an MCP server's own failed answer as a block of its own, leaving that answer as sent", async () => {
       const answer = { content: [{ type: 'text', text: 'HTTP 403: you may not read this project' }], isError: true };
       const refused = await failing(new DownstreamToolError(answer));
