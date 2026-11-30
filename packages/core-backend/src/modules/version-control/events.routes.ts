@@ -291,7 +291,7 @@ export function createEventsRoutes(
       // The browser went away while the opening was written: there is no
       // stream to hold, and nothing below would ever hear it close. The
       // record goes with it, unless a later opening has already replaced it.
-      if (res.destroyed) {
+      if (req.socket.destroyed || res.destroyed) {
         void records
           .update(key, (current) => (current?.holder === holder ? undefined : current))
           .catch((err: unknown) => log.debug(`could not remove the record of session=${sessionId}:`, { err }));

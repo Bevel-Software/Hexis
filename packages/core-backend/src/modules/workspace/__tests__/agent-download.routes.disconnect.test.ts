@@ -1,0 +1,88 @@
+import http, { type Server as HttpServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import express from 'express';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createAgentDownloadRoutes } from '../agent-download.routes.js';
+
+/**
+ * A link is claimed across the server-workers' shared store, which is
+ * awaited. A client that goes away during that wait has had its `close`
+ * before the route listens for it, and that event does not come again:
+ * nothing would then remove the spent link's bytes, and a file would be
+ * opened for a response nobody reads.
+ *
+ * The store here is a stand-in that claims when the test says so, so the
+ * disconnect can be placed inside the wait.
+ */
+describe('the download route, when the client leaves while its link is being claimed', () => {
+  const servers: HttpServer[] = [];
+  const dirs: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(servers.splice(0).map((s) => new Promise<void>((r) => (s.closeAllConnections(), s.close(() => r())))));
+    await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })));
+  });
+
+  async function serve() {
+    const dir = await mkdtemp(join(tmpdir(), 'download-disconnect-'));
+    dirs.push(dir);
+    const file = join(dir, 'bytes.bin');
+    await writeFile(file, 'the bytes');
+    let claim: (() => void) | undefined;
+    const asked = vi.fn();
+    const finished: string[] = [];
+    const downloads = {
+      claim: (token: string) => {
+        asked(token);
+        return new Promise((resolve) => {
+          claim = () =>
+            resolve({ absolutePath: file, bytes: 9, filename: 'bytes.bin', contentType: 'application/octet-stream' });
+        });
+      },
+      finish: async (token: string) => void finished.push(token),
+    };
+    const app = express();
+    app.use('/api', createAgentDownloadRoutes({ downloads: downloads as never }));
+    const server = await new Promise<HttpServer>((r) => {
+      const s = app.listen(0, () => r(s));
+    });
+    servers.push(server);
+    const port = (server.address() as AddressInfo).port;
+    return { port, asked, finished, claimNow: () => claim!() };
+  }
+
+  it('removes the spent link\'s bytes, once, though the response had closed before the claim was answered', async () => {
+    const { port, asked, finished, claimNow } = await serve();
+    const req = http.get({ port, path: '/api/agent/downloads/the-token' });
+    req.on('error', () => undefined);
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledWith('the-token'));
+    // The client goes away while the claim is out.
+    req.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    claimNow();
+    await vi.waitFor(() => expect(finished).toEqual(['the-token']));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(finished).toEqual(['the-token']);
+  });
+
+  it('serves the bytes, and removes them once, to a client that stayed', async () => {
+    const { port, asked, finished, claimNow } = await serve();
+    const body = new Promise<string>((resolve, reject) => {
+      http
+        .get({ port, path: '/api/agent/downloads/the-token' }, (res) => {
+          let text = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk: string) => (text += chunk));
+          res.on('end', () => resolve(text));
+        })
+        .on('error', reject);
+    });
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+    claimNow();
+    expect(await body).toBe('the bytes');
+    await vi.waitFor(() => expect(finished).toEqual(['the-token']));
+  });
+});

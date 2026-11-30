@@ -121,6 +121,15 @@ export function createAgentDownloadRoutes(deps: AgentDownloadRouteDeps): express
       void downloads.finish(token).catch((err: unknown) => log.warn('could not remove a fetched download:', { err }));
     };
     res.on('close', done);
+    // A client that left while the link was being claimed (the claim is
+    // awaited, across the workers' shared store) has had its `close`
+    // already, and that event does not come again: the socket is asked
+    // directly. The link is spent and its bytes go now; no file is opened
+    // for a response nobody will read.
+    if (req.socket.destroyed || res.destroyed) {
+      done();
+      return;
+    }
     res.setHeader('Content-Type', claimed.contentType);
     res.setHeader('Content-Length', String(claimed.bytes));
     res.setHeader('Content-Disposition', attachmentDisposition(claimed.filename));
