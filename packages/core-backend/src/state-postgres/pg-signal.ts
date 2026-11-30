@@ -36,10 +36,15 @@ const IO_MS = 10_000;
 const STOP_FLUSH_MS = 5_000;
 /** How many sends, parks and fetches given up on may still be out before nothing further is started. */
 const MAX_UNANSWERED_IO = 4;
+/** How many workers' latest signal numbers are kept: far more than a deployment has at once. */
+const MAX_WORKERS_HEARD = 1_000;
 
 type Envelope =
-  /** A published signal. `p` is the payload, or `r` the key it is parked under. */
-  | { w: string; t: string; p?: unknown; r?: string }
+  /**
+   * A published signal. `p` is the payload, or `r` the key it is parked
+   * under. `n` counts worker `w`'s signals: each is one more than the last.
+   */
+  | { w: string; t: string; n?: number; p?: unknown; r?: string }
   /** A question for whichever worker can answer. */
   | { w: string; ask: string; id: string; q: unknown }
   /** An answer, for worker `to`. */
@@ -97,6 +102,10 @@ export class PgSignal {
   private owesGap = false;
   /** Sends, parks and fetches given up on whose query has not ended yet (see `io`). */
   private unansweredIo = 0;
+  /** How many signals this worker has published; each carries its number. */
+  private sent = 0;
+  /** The number of the latest signal heard from each other worker (see `onNotification`). */
+  private readonly heardFrom = new Map<string, number>();
   private readonly waiting = new Map<string, (answer: unknown) => void>();
   private stopListening: (() => void) | null = null;
   private stopRestored: (() => void) | null = null;
@@ -117,7 +126,7 @@ export class PgSignal {
 
   /** What `MemorySignal` is given as `relay`. */
   readonly relay = (signal: { topic: string; payload: unknown }): void => {
-    this.send({ w: this.local.workerId, t: signal.topic, p: signal.payload ?? null });
+    this.send({ w: this.local.workerId, t: signal.topic, n: ++this.sent, p: signal.payload ?? null });
   };
 
   /** What `MemorySignal` is given as `askOthers`. */
@@ -284,7 +293,7 @@ export class PgSignal {
       log.error(`could not park the payload of a "${envelope.t}" signal; it is dropped:`, { err });
       return null;
     }
-    return JSON.stringify({ w: envelope.w, t: envelope.t, r: key });
+    return JSON.stringify({ w: envelope.w, t: envelope.t, n: envelope.n, r: key });
   }
 
   private onNotification(payload: string): void {
@@ -300,8 +309,23 @@ export class PgSignal {
       if ('gap' in envelope) {
         // In its place among the arrivals: before the signals that came with it.
         this.arrivals = this.arrivals.then(() => this.local.gap());
-      } else if ('t' in envelope) void this.onSignal(envelope);
-      else if ('ask' in envelope) void this.onAsk(envelope);
+      } else if ('t' in envelope) {
+        // A signal older than one already heard from its worker is one that
+        // was given up on there and has arrived late, behind those sent
+        // after it. The others were told to treat what they keep as stale
+        // and have read things again since: what this one says is from
+        // before that, and acting on it now would put the old back.
+        if (envelope.n !== undefined) {
+          const heard = this.heardFrom.get(envelope.w) ?? 0;
+          if (envelope.n <= heard) {
+            log.warn(`a "${envelope.t}" signal arrived after later ones of the same worker and is not delivered`);
+            continue;
+          }
+          if (this.heardFrom.size >= MAX_WORKERS_HEARD && !this.heardFrom.has(envelope.w)) this.heardFrom.clear();
+          this.heardFrom.set(envelope.w, envelope.n);
+        }
+        void this.onSignal(envelope);
+      } else if ('ask' in envelope) void this.onAsk(envelope);
       else if ('re' in envelope && envelope.to === this.local.workerId) this.waiting.get(envelope.re)?.(envelope.a);
     }
   }

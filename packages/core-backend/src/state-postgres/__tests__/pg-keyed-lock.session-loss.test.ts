@@ -68,6 +68,39 @@ function sessionLosingItsConnectionAfter(firstLocks: number) {
   };
 }
 
+/**
+ * A waiter tells the other workers that it wants the key, as a hint (they
+ * hand it over sooner). Under contention that is said often, through the
+ * pool; a database that takes none of it must not be handed the pool for it.
+ */
+describe('the keyed lock when the database does not take its announcements', () => {
+  it('sends no further announcement while four are out and unanswered', async () => {
+    let announced = 0;
+    const session = {
+      connectionEpoch: 0,
+      onLost: () => () => undefined,
+      listen: async () => () => undefined,
+      // Every key is held by another worker.
+      query: async (text: string) => (text.includes('pg_try_advisory_lock') ? [{ held: false }] : [{}]),
+    } as unknown as PgStateSession;
+    const lock = new PgKeyedLock(new InProcessKeyedLock(), session, {
+      workerId: 'w1',
+      notify: {
+        query: () => {
+          announced++;
+          return new Promise<never>(() => undefined);
+        },
+      },
+    });
+    // Six waiters, each on a key of its own: six announcements wanted.
+    const waits = ['a', 'b', 'c', 'd', 'e', 'f'].map((key) =>
+      lock.run({ name: 'test-kind', rank: 1 }, [key], async () => undefined, { waitMs: 80 }).catch(() => undefined),
+    );
+    await Promise.all(waits);
+    expect(announced).toBe(4);
+  });
+});
+
 describe('the keyed lock when its connection is lost while a set of keys is being taken', () => {
   it('takes the whole set again, and runs holding every key of it', async () => {
     // Lost as the SECOND key is granted: the first was taken on the connection that went.

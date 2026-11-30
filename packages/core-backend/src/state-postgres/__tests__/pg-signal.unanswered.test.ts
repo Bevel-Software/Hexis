@@ -99,11 +99,33 @@ describe('PgSignal, when the database does not answer', () => {
     answer = true;
     local.publish(TOPIC, { n: 2 });
     await transport.flushed();
-    expect(sent).toEqual([[{ w: 'here', gap: true }, { w: 'here', t: TOPIC.name, p: { n: 2 } }]]);
+    expect(sent).toEqual([[{ w: 'here', gap: true }, { w: 'here', t: TOPIC.name, n: 2, p: { n: 2 } }]]);
     // Said once: the notification after it is the signal alone.
     local.publish(TOPIC, { n: 3 });
     await transport.flushed();
-    expect(sent[1]).toEqual([{ w: 'here', t: TOPIC.name, p: { n: 3 } }]);
+    expect(sent[1]).toEqual([{ w: 'here', t: TOPIC.name, n: 3, p: { n: 3 } }]);
+  });
+
+  /**
+   * The send that was given up on may still be taken by the database, and
+   * then arrives behind the signals sent after it. By then the others have
+   * been told to treat what they keep as stale and have read things again:
+   * the late signal says what was true before that. Delivered, it would put
+   * the old back (a repository mode that has since been replaced).
+   */
+  it('a signal that arrives after later ones of the same worker is not delivered', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { local, transport, fromElsewhere } = carrier({});
+    await transport.start();
+    const heard: number[] = [];
+    local.on(TOPIC, 'every-worker', ({ n }) => void heard.push(n));
+    fromElsewhere([{ w: 'there', gap: true }, { w: 'there', t: TOPIC.name, n: 2, p: { n: 2 } }]);
+    // The first, late.
+    fromElsewhere([{ w: 'there', t: TOPIC.name, n: 1, p: { n: 1 } }]);
+    fromElsewhere([{ w: 'there', t: TOPIC.name, n: 3, p: { n: 3 } }]);
+    // Another worker counts its own signals: its first is not behind anything.
+    fromElsewhere([{ w: 'elsewhere', t: TOPIC.name, n: 1, p: { n: 10 } }]);
+    await vi.waitFor(() => expect(heard).toEqual([2, 3, 10]));
   });
 
   it('a worker told that another\'s signals may be missing treats what it keeps as stale, before the signals that came with the telling', async () => {
