@@ -441,22 +441,33 @@ describe('API keys', () => {
     expect(keysApi.deleteExternalApiKey).toHaveBeenCalledWith('k1');
   });
 
-  it('keeps a key’s button off while its confirmed disconnect is on its way, so it is sent once', async () => {
-    listMock.mockResolvedValue([KEY_ROW]);
+  it('keeps every Disconnect and Delete off while a confirmed one is on its way, so none is sent twice', async () => {
+    listMock.mockResolvedValue([
+      KEY_ROW,
+      { ...KEY_ROW, id: 'k2', label: 'Old laptop' },
+      { ...KEY_ROW, id: 'k3', label: 'Retired', revokedAt: Date.now(), revokedBy: 'user' },
+      { ...KEY_ROW, id: 'c1', label: 'Claude: Ada', kind: GITHUB_LINK_KIND },
+    ]);
     let answer!: () => void;
     vi.mocked(keysApi.disconnectExternalApiKey).mockReturnValueOnce(new Promise<void>((resolve) => (answer = resolve)));
     const user = userEvent.setup();
     mount(PUBLIC_URL);
     const list = await screen.findByRole('list', { name: 'Your API keys' });
-    const disconnect = within(list).getByRole('button', { name: 'Disconnect' });
-    await user.click(disconnect);
+    const [first, second] = within(list).getAllByRole('button', { name: 'Disconnect' });
+    await user.click(first);
     await user.click(within(await screen.findByRole('dialog', { name: 'Disconnect API key' })).getByRole('button', { name: 'Disconnect' }));
-    expect(disconnect).toBeDisabled();
-    await user.click(disconnect);
-    expect(screen.queryByRole('dialog', { name: 'Disconnect API key' })).not.toBeInTheDocument();
+    // The first key's call is on its way. No other key can be asked about
+    // either, so no Confirm in between can turn the first key's button back on.
+    const ends = within(row('keys-section')).getAllByRole('button', { name: /^(Disconnect|Delete)$/ });
+    expect(ends).toHaveLength(4);
+    for (const end of ends) expect(end).toBeDisabled();
+    await user.click(second);
+    await user.click(first);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     answer();
-    await waitFor(() => expect(disconnect).toBeEnabled());
+    await waitFor(() => expect(second).toBeEnabled());
     expect(keysApi.disconnectExternalApiKey).toHaveBeenCalledTimes(1);
+    expect(keysApi.disconnectExternalApiKey).toHaveBeenCalledWith('k1');
   });
 
   it('does nothing on Cancel', async () => {
@@ -762,9 +773,11 @@ describe('skills as native plugins: optional, and never a command that cannot ru
     await waitFor(() => expect(registrationMock).toHaveBeenCalledTimes(1));
     await user.click(title);
     answer(true);
-    // Give the late answer every chance to land before checking it did not.
-    await waitFor(() => expect(authFetchMock).toHaveBeenCalled());
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Wait for the late answer itself: its reply back at the page, then one
+    // timer, by which the page has read the reply and the hook has had it.
+    const ask = authFetchMock.mock.calls.findIndex(([input]) => input === '/api/github-facade/registration');
+    await authFetchMock.mock.results[ask].value;
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(within(row('plugins-row')).queryByRole('button', { name: 'show the steps' })).not.toBeInTheDocument();
     expect(within(row('plugins-row')).getByText('Checking whether Cowork and claude.ai are set up…')).toBeInTheDocument();
   });
