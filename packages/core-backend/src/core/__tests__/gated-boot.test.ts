@@ -622,6 +622,79 @@ describe('startCore with several server-workers', () => {
     expect(b.phase.runningElsewhere()).toBe(false);
   });
 
+  /**
+   * An end belongs to one run. The same worker may run the phase again while
+   * the end of its earlier run is still owed, and a retry of that end may be
+   * on its way when the new run has already said it is running. Written
+   * over it, the retry would tell every other worker that a run still under
+   * way is over.
+   */
+  it('the owed end of an earlier run is not written over a later run of the same worker', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let down = false;
+    let hold: (() => void) | null = null;
+    let second = false;
+    const { worker, hub, recorded } = deployment(async () => {
+      if (!second) {
+        // The first run: the database goes away while it runs, so its end stays owed.
+        down = true;
+        return;
+      }
+      // The second run stays under way until the test lets it end.
+      await new Promise<void>((resolve) => (hold = resolve));
+    });
+    // The retry of the owed end is held just before its write, and let go when the test says so.
+    let retrying: (() => void) | undefined;
+    let holdRetry = false;
+    const store = (shared: ISharedState): ISharedState => ({
+      counter: (declaration) => shared.counter(declaration),
+      sweepExpired: () => shared.sweepExpired(),
+      store: (declaration) => {
+        const real = shared.store(declaration);
+        return new Proxy(real, {
+          get: (target, property) => {
+            const value = target[property as keyof typeof target] as unknown;
+            if (typeof value !== 'function') return value;
+            if (property !== 'update') return (value as (...args: unknown[]) => unknown).bind(target);
+            return async (...args: unknown[]) => {
+              if (down) throw new Error('connection refused');
+              if (holdRetry) {
+                holdRetry = false;
+                await new Promise<void>((resolve) => (retrying = resolve));
+              }
+              return (value as (...a: unknown[]) => unknown).apply(target, args);
+            };
+          },
+        });
+      },
+    });
+    const a = worker('a', null, { readsThrough: store });
+    const b = worker('b', null);
+    await a.core.kbStartupRunner.runAll();
+    await hub.settled();
+    expect(await recorded()).toBe('running');
+    // The database is back. The catch-up starts writing the first run's end, and is held there.
+    down = false;
+    holdRetry = true;
+    hub.retryFollowed();
+    await vi.waitFor(() => expect(retrying).toBeDefined());
+    // Meanwhile the same worker runs the phase again, and that run is under way.
+    second = true;
+    const again = a.core.kbStartupRunner.runAll();
+    await vi.waitFor(() => expect(hold).not.toBeNull());
+    // Now the held retry of the FIRST run's end goes through.
+    retrying!();
+    await hub.settled();
+    // It did not say the second run is over.
+    expect(await recorded()).toBe('running');
+    expect(b.phase.runningElsewhere()).toBe(true);
+    hold!();
+    await again;
+    await hub.settled();
+    expect(await recorded()).toBe('ok');
+    expect(b.phase.runningElsewhere()).toBe(false);
+  });
+
   /** A token the host rejected is offered once, not once per worker that was waiting to retry. */
   it('a retry that waited behind a run that has just failed takes that failure over and does not run', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});

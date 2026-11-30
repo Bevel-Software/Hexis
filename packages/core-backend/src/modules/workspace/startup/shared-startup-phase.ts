@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type {
   Followed,
   IKeyedLock,
@@ -51,6 +52,8 @@ export interface StartupPhaseRecord {
   at: number;
   /** The server-worker that ran it. */
   by: string;
+  /** Which run this is: the same on a run's `running` record and on the record of its end, and on no other run's. */
+  run?: string;
   /**
    * Which putting-in-effect of the repository mode the run was for (see
    * `SharedStartupPhaseOptions.modeVersion`). What tells the run that
@@ -160,13 +163,16 @@ export class SharedStartupPhase {
     this.followed = state.signal.follow(STARTUP_PHASE_STATE, async () => {
       const store = state.shared.store(PHASE_RECORD);
       // What this worker's own run came to, when that is still to be
-      // recorded (see `recordEnd`): written first, and only over this
-      // worker's own `running`, never over a record a later run has left.
+      // recorded (see `recordEnd`): written first, and only over THAT RUN's
+      // own `running`. Never over a record a later run has left, this
+      // worker's next run included: an end belongs to one run, and a retry
+      // of it that is still on its way when the next run has begun must not
+      // say that run is over.
       const owed = this.owedEnd;
       if (owed) {
         await store.update(
           KEY,
-          (current) => (!current || (current.by === owed.by && current.status === 'running') ? owed : current),
+          (current) => (!current || (current.run === owed.run && current.status === 'running') ? owed : current),
           { ttlMs: RECORD_TTL_MS },
         );
         if (this.owedEnd === owed) this.owedEnd = null;
@@ -336,6 +342,7 @@ export class SharedStartupPhase {
         const modeV = this.opts.modeVersion?.();
         const mine = {
           by: state.signal.workerId,
+          run: randomBytes(8).toString('hex'),
           ...(start === undefined ? {} : { bootId: start }),
           ...(modeV === undefined ? {} : { modeV }),
         };
