@@ -3,6 +3,7 @@ import type { StateBackend } from '../core-config.js';
 import type { Database } from '../modules/database/connection.js';
 import { InProcessKeyedLock } from '../shared/in-process-keyed-lock.js';
 import { logger } from '../shared/logging.js';
+import { withinLoopTime } from '../shared/loop-time-limit.js';
 import { JobRunner, MemorySharedState, MemorySignal, newWorkerId } from '../state-memory/index.js';
 import { PgKeyedLock, PgSharedState, PgSignal, PgStateSession } from '../state-postgres/index.js';
 
@@ -13,6 +14,8 @@ const PARKED_SIGNAL_PAYLOADS: StoreDeclaration<unknown> = { name: 'signal-payloa
 
 /** How often rows of the shared stores past their lifetime are removed. */
 const SHARED_STATE_SWEEP_MS = 10 * 60_000;
+/** How long the stop of a worker's state waits for its jobs before it closes the state connection regardless. */
+const JOBS_STOP_MS = 5_000;
 
 /**
  * A lease whose holder is decided later. The state services are made before
@@ -158,10 +161,21 @@ export function createWorkerState(opts: WorkerStateOptions): WorkerState {
     },
     stop: () => {
       stopped ??= (async () => {
-        await jobs.stop();
-        await transport.stop().catch((err: unknown) => log.warn('stopping the signal failed:', { err }));
-        // Ending the session is what releases whatever locks are still held.
-        await session.close();
+        try {
+          // Waited for within a limit: a run stuck in one call (a filesystem
+          // that does not answer) must not keep the connection below from
+          // being closed. A run that outlasts the wait removes nothing more
+          // once its call returns: it has been told to stop.
+          await withinLoopTime(jobs.stop(), JOBS_STOP_MS).catch((err: unknown) =>
+            log.warn('the jobs did not stop in time; closing the state connection regardless:', { err }),
+          );
+          await transport.stop().catch((err: unknown) => log.warn('stopping the signal failed:', { err }));
+        } finally {
+          // Whatever happened above. Ending the session is what releases
+          // whatever locks are still held, and what a stopped graph must not
+          // leave open.
+          await session.close();
+        }
       })();
       return stopped;
     },

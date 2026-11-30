@@ -45,7 +45,7 @@ import { assertKbDirNameFree } from '../modules/kb-fs/repo-path.js';
 import type { IFsProbe, ITreeWalker } from '../shared/fs.contract.js';
 import type { IGitRunner } from '../shared/git.contract.js';
 import { ManagedRepository, MANAGED_DEFAULT_BRANCH } from '../modules/settings/managed-repository.js';
-import { RepositorySource, type GitMode } from '../modules/settings/repository-source.js';
+import { RepositorySource, type GitMode, type ModeRevision } from '../modules/settings/repository-source.js';
 import { GitHubAppConnection } from '../modules/github-app/index.js';
 import { AdvisoryLease, AdvisoryLock } from '../modules/database/advisory-lock.js';
 import {
@@ -65,7 +65,7 @@ const KB_LAYOUT_APPLIED: SignalTopic<Required<KbLayout>> = { name: 'kb-layout-ap
 /** A stored secret changed: one person's (`userId`), or a shared one (null, which concerns everyone). */
 const SECRETS_CHANGED: SignalTopic<{ userId: string | null }> = { name: 'secrets-changed' };
 /** A save put a way of having the repository in effect on the server-worker that served it. */
-const REPOSITORY_MODE_IN_EFFECT: SignalTopic<{ mode: GitMode | null; revision: number }> = {
+const REPOSITORY_MODE_IN_EFFECT: SignalTopic<{ mode: GitMode | null; revision: ModeRevision }> = {
   name: 'repository-mode-in-effect',
 };
 
@@ -625,6 +625,9 @@ async function buildCoreServices(
     signal: state.signal,
   });
   made.settings = settings;
+  // Taken BEFORE the read: whatever was saved from here on is either in what
+  // the read brings or told to this worker afterwards.
+  const settingsReadAt = Date.now();
   await settings.load();
 
   // The layout variables that were retired this release, folded into their
@@ -745,6 +748,9 @@ async function buildCoreServices(
     fallback: { username: config.gitUsername, token: config.gitToken },
     managed: managedRepository,
     githubApp,
+    workerId: state.workerId,
+    // The mode it starts with is from settings read no earlier than this.
+    settingsReadAt,
   });
   // WHICH WAY of having the repository is in effect is held by each
   // server-worker's own source, and changes only where a save puts it in

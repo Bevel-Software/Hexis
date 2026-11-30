@@ -54,6 +54,24 @@ export interface RepositorySourceOptions {
   githubApp?: GitHubAppRepository;
   /** Test seam: this worker's clock. */
   now?: () => number;
+  /** This server-worker's id: what tells its revisions from another's made at the same moment. */
+  workerId?: string;
+  /**
+   * When the read of the settings this source is built on BEGAN (epoch ms).
+   * Default: now. A mode told before it is not taken over the one the
+   * source starts with.
+   */
+  settingsReadAt?: number;
+}
+
+/**
+ * Which putting-in-effect of a mode is the later one, across server-workers:
+ * by the moment it was made, then by the worker that made it. Plain data: it
+ * is told with the mode.
+ */
+export interface ModeRevision {
+  at: number;
+  by: string;
 }
 
 /**
@@ -95,14 +113,19 @@ export class RepositorySource {
   readonly credentials: GitCredentials;
   private inEffect: GitMode | null;
   // eslint-disable-next-line bevel/no-worker-local-state -- callbacks of this worker's own graph
-  private readonly tookEffect = new Set<(mode: GitMode | null, revision: number) => void>();
-  /** Which putting-in-effect the mode in effect is from (see `laterRevision`). 0: the one this worker started with. */
-  private revision = 0;
+  private readonly tookEffect = new Set<(mode: GitMode | null, revision: ModeRevision) => void>();
+  /** Which putting-in-effect the mode in effect is from (see `laterRevision`). */
+  private revision: ModeRevision;
   private readonly now: () => number;
 
   constructor(private readonly opts: RepositorySourceOptions) {
     this.now = opts.now ?? Date.now;
     this.inEffect = this.chosen();
+    // What this worker starts with is the settings as they were read: later
+    // than anything told before that read began. A telling from before it
+    // that arrives afterwards is not taken over it. (By nobody: a telling of
+    // that very moment, from any worker, is the later one.)
+    this.revision = { at: opts.settingsReadAt ?? this.now(), by: '' };
     this.credentials = {
       username: () => this.username(),
       token: () => this.token(),
@@ -142,10 +165,12 @@ export class RepositorySource {
    * A revision later than any this worker knows of: one more than the last,
    * and never less than the clock. So revisions made on different workers
    * are in the order they were made, as far as the workers' clocks agree,
-   * and one made after another was heard is always later than it.
+   * and one made after another was heard is always later than it. Two made
+   * at the same moment on two workers are told apart by who made them, the
+   * same way on every worker, so all of them settle on the same one.
    */
-  private laterRevision(): number {
-    return Math.max(this.revision + 1, this.now());
+  private laterRevision(): ModeRevision {
+    return { at: Math.max(this.revision.at + 1, this.now()), by: this.opts.workerId ?? '' };
   }
 
   /**
@@ -161,9 +186,11 @@ export class RepositorySource {
    * answered: a telling can arrive late, after a newer one from another
    * worker, and would put the old mode back.
    */
-  putInEffect(mode: GitMode | null, revision: number): boolean {
-    if (revision <= this.revision) return false;
-    this.revision = revision;
+  putInEffect(mode: GitMode | null, revision: ModeRevision): boolean {
+    const later =
+      revision.at > this.revision.at || (revision.at === this.revision.at && revision.by > this.revision.by);
+    if (!later) return false;
+    this.revision = { at: revision.at, by: revision.by };
     this.inEffect = mode;
     return true;
   }
@@ -179,7 +206,7 @@ export class RepositorySource {
   }
 
   /** Hear of {@link takeEffect}, with the mode now in effect and its revision. Returns the unsubscribe. */
-  onTookEffect(listener: (mode: GitMode | null, revision: number) => void): () => void {
+  onTookEffect(listener: (mode: GitMode | null, revision: ModeRevision) => void): () => void {
     this.tookEffect.add(listener);
     return () => this.tookEffect.delete(listener);
   }

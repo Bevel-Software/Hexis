@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ISharedStore, SignalTopic } from '../../contracts/state/index.js';
 import { MemorySignal } from '../../state-memory/index.js';
-import { PgSignal, PgStateSession } from '../index.js';
+import { PgSharedState, PgSignal, PgStateSession } from '../index.js';
 
 /**
  * The signal over Postgres, when the database stops answering without
@@ -286,6 +286,67 @@ describe('PgSignal, when the database does not answer', () => {
     expect(ended).toBe(1);
     fail = null;
     await session.close();
+  });
+
+  /**
+   * A write to the shared state holds a connection of the pool and the key's
+   * lock for as long as it runs. One whose statement is never answered must
+   * give both back: its connection is destroyed, not returned.
+   */
+  describe('a write to the shared state', () => {
+    function pool(query: (text: string) => Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }>) {
+      const released: Array<Error | boolean | undefined> = [];
+      const statements: string[] = [];
+      const statePool = {
+        query: async () => ({ rows: [], rowCount: 0 }),
+        connect: async () => ({
+          query: (text: string) => {
+            statements.push(text.trim().split(/\s+/).slice(0, 2).join(' '));
+            return query(text);
+          },
+          release: (err?: Error | boolean) => void released.push(err),
+        }),
+      };
+      return { statePool, released, statements };
+    }
+    const ok = async () => ({ rows: [], rowCount: 1 });
+
+    it('that is never answered fails within its time, and its connection is destroyed', async () => {
+      const { statePool, released } = pool((text) => (text.includes('insert into') ? never() : ok()));
+      const store = new PgSharedState(statePool, { writeMs: 40 }).store<{ n: number }>({ name: 'test-unanswered' });
+      await expect(store.set('k', { n: 1 })).rejects.toThrow(/not finished within/);
+      expect(released).toHaveLength(1);
+      expect(released[0]).toBeInstanceOf(Error);
+    });
+
+    it('whose statement fails without an answer of the server is not rolled back on that connection, which is destroyed', async () => {
+      const { statePool, released, statements } = pool((text) =>
+        text.includes('insert into') ? Promise.reject(new Error('Connection terminated unexpectedly')) : ok(),
+      );
+      const store = new PgSharedState(statePool).store<{ n: number }>({ name: 'test-unanswered' });
+      await expect(store.set('k', { n: 1 })).rejects.toThrow('Connection terminated');
+      expect(statements).not.toContain('rollback');
+      expect(released).toHaveLength(1);
+      expect(released[0]).toBeInstanceOf(Error);
+    });
+
+    it('that the server refuses, or whose change refuses, is rolled back and its connection goes back to the pool', async () => {
+      const refused = Object.assign(new Error('value too long'), { severity: 'ERROR', code: '22001' });
+      const first = pool((text) => (text.includes('insert into') ? Promise.reject(refused) : ok()));
+      await expect(new PgSharedState(first.statePool).store({ name: 'test-unanswered' }).set('k', 1)).rejects.toThrow('value too long');
+      expect(first.statements).toContain('rollback');
+      expect(first.released).toEqual([undefined]);
+
+      const second = pool(ok);
+      const store = new PgSharedState(second.statePool).store<{ n: number }>({ name: 'test-unanswered' });
+      await expect(
+        store.update('k', () => {
+          throw new Error('not yours to change');
+        }),
+      ).rejects.toThrow('not yours to change');
+      expect(second.statements).toContain('rollback');
+      expect(second.released).toEqual([undefined]);
+    });
   });
 
   /** The same for the state connection itself: an `end` the server never answers. */

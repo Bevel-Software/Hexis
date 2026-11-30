@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { ManagedRepository, MANAGED_REPOSITORY_DIR } from '../managed-repository.js';
-import { RepositorySource, type GitHubAppRepository } from '../repository-source.js';
+import { RepositorySource, type GitHubAppRepository, type ModeRevision } from '../repository-source.js';
 
 let root: string;
 
@@ -20,7 +20,13 @@ const reading = (values: Record<string, string>) => (key: string) => values[key]
 
 function source(
   values: Record<string, string>,
-  extra: { fallbackToken?: string; githubApp?: GitHubAppRepository; now?: () => number } = {},
+  extra: {
+    fallbackToken?: string;
+    githubApp?: GitHubAppRepository;
+    now?: () => number;
+    workerId?: string;
+    settingsReadAt?: number;
+  } = {},
 ) {
   const managed = new ManagedRepository(path.join(root, 'managed-repository'));
   return {
@@ -31,6 +37,8 @@ function source(
       managed,
       ...(extra.githubApp ? { githubApp: extra.githubApp } : {}),
       ...(extra.now ? { now: extra.now } : {}),
+      ...(extra.workerId === undefined ? {} : { workerId: extra.workerId }),
+      ...(extra.settingsReadAt === undefined ? {} : { settingsReadAt: extra.settingsReadAt }),
     }),
   };
 }
@@ -108,7 +116,7 @@ describe('RepositorySource: the way in effect, on several server-workers', () =>
     const told: Array<string | null> = [];
     other.onTookEffect((mode) => told.push(mode));
 
-    expect(other.putInEffect('managed', 1)).toBe(true);
+    expect(other.putInEffect('managed', { at: Date.now() + 1_000, by: 'w1' })).toBe(true);
     expect(other.mode()).toBe('managed');
     expect(other.answered()).toBe(true);
     // Told back, two workers would tell each other for ever.
@@ -121,11 +129,12 @@ describe('RepositorySource: the way in effect, on several server-workers', () =>
    * may hold the commit queue.
    */
   it('does not take a way told before the one it has, whichever worker told it', () => {
+    const clock = 1_000;
     const values: Record<string, string> = {};
-    const { source: first } = source(values);
-    const { source: second } = source(values);
-    const { source: listener } = source({});
-    const told: Array<{ mode: string | null; revision: number }> = [];
+    const { source: first } = source(values, { now: () => clock, workerId: 'first' });
+    const { source: second } = source(values, { now: () => clock, workerId: 'second' });
+    const { source: listener } = source({}, { now: () => clock });
+    const told: Array<{ mode: string | null; revision: ModeRevision }> = [];
     first.onTookEffect((mode, revision) => told.push({ mode, revision }));
     second.onTookEffect((mode, revision) => told.push({ mode, revision }));
 
@@ -133,10 +142,10 @@ describe('RepositorySource: the way in effect, on several server-workers', () =>
     first.takeEffect();
     values.gitMode = 'token';
     values.kbRepoUrl = HOSTED.kbRepoUrl;
-    // The second worker heard the first before it saved.
+    // The second worker heard the first before it saved: its own is later, on a clock that has not moved.
     second.putInEffect(told[0]!.mode as never, told[0]!.revision);
     second.takeEffect();
-    expect(told[1]!.revision).toBeGreaterThan(told[0]!.revision);
+    expect(told[1]!.revision.at).toBeGreaterThan(told[0]!.revision.at);
 
     // The listener hears the newer first, and the older late.
     expect(listener.putInEffect('token', told[1]!.revision)).toBe(true);
@@ -146,21 +155,66 @@ describe('RepositorySource: the way in effect, on several server-workers', () =>
     expect(listener.putInEffect('token', told[1]!.revision)).toBe(false);
   });
 
+  /**
+   * Two workers that put a mode in effect in the same millisecond, neither
+   * having heard the other, make revisions of the same moment. Each refusing
+   * the other's would leave them on different repositories.
+   */
+  it('two ways put in effect at the same moment on two workers settle on the same one everywhere', () => {
+    const clock = 5_000;
+    const a = source({ gitMode: 'managed' }, { now: () => 1_000, workerId: 'worker-a' }).source;
+    const b = source({ ...HOSTED, gitMode: 'token' }, { now: () => 1_000, workerId: 'worker-b' }).source;
+    const told: Array<{ mode: string | null; revision: ModeRevision }> = [];
+    a.onTookEffect((mode, revision) => told.push({ mode, revision }));
+    b.onTookEffect((mode, revision) => told.push({ mode, revision }));
+    const same = { at: clock };
+    // Made at the same moment (the workers' clocks agree and neither has heard the other).
+    a.putInEffect(null, { ...same, by: '' });
+    b.putInEffect(null, { ...same, by: '' });
+    a.takeEffect();
+    b.takeEffect();
+    expect(told[0]!.revision.at).toBe(told[1]!.revision.at);
+    // Each hears the other's.
+    a.putInEffect(told[1]!.mode as never, told[1]!.revision);
+    b.putInEffect(told[0]!.mode as never, told[0]!.revision);
+    expect(a.mode()).toBe(b.mode());
+    // And a third worker lands on the same one, in whichever order it hears them.
+    const c = source({}, { now: () => 1_000 }).source;
+    c.putInEffect(told[1]!.mode as never, told[1]!.revision);
+    c.putInEffect(told[0]!.mode as never, told[0]!.revision);
+    const d = source({}, { now: () => 1_000 }).source;
+    d.putInEffect(told[0]!.mode as never, told[0]!.revision);
+    d.putInEffect(told[1]!.mode as never, told[1]!.revision);
+    expect(c.mode()).toBe(a.mode());
+    expect(d.mode()).toBe(a.mode());
+  });
+
   it('after reading the way from the settings again, does not take a way told before that', () => {
     let clock = 1_000;
     const values: Record<string, string> = { gitMode: 'managed' };
     const { source: s } = source(values, { now: () => clock });
-    // A telling this worker missed, made a while ago.
-    const missed = 900;
     clock = 2_000;
     values.gitMode = 'token';
     values.kbRepoUrl = HOSTED.kbRepoUrl;
     s.takeFromSettings();
     expect(s.mode()).toBe('token');
-    expect(s.putInEffect('managed', missed)).toBe(false);
+    // A telling this worker missed, made before that.
+    expect(s.putInEffect('managed', { at: 1_500, by: 'w9' })).toBe(false);
     expect(s.mode()).toBe('token');
     // One told after it is taken.
-    expect(s.putInEffect('managed', 3_000)).toBe(true);
+    expect(s.putInEffect('managed', { at: 3_000, by: 'w9' })).toBe(true);
+  });
+
+  /**
+   * A worker that has just started reads the settings as they are. A telling
+   * from before that, long on its way, must not put an older way over them.
+   */
+  it('a worker that has just started does not take a way told before it read its settings', () => {
+    const { source: s } = source({ ...HOSTED, gitMode: 'token' }, { now: () => 9_000, settingsReadAt: 8_000 });
+    expect(s.putInEffect('managed', { at: 7_000, by: 'w1' })).toBe(false);
+    expect(s.mode()).toBe('token');
+    // Told while it was reading, or after: taken.
+    expect(s.putInEffect('managed', { at: 8_500, by: 'w1' })).toBe(true);
   });
 });
 

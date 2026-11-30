@@ -192,8 +192,10 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
     const inEffect = a.repositorySource.mode();
     expect(inEffect).not.toBeNull();
     // As a worker that started before the deployment was set up holds it.
-    b.repositorySource.putInEffect(null, 1);
+    b.repositorySource.putInEffect(null, { at: Date.now(), by: 'the-test' });
     expect(b.repositorySource.mode()).toBeNull();
+    // The save comes a moment after.
+    await new Promise((resolve) => setTimeout(resolve, 5));
     a.repositorySource.takeEffect();
     await waitFor(() => b.repositorySource.mode() === inEffect, 5000, 'the other worker kept the way it started with');
   });
