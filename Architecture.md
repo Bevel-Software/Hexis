@@ -130,7 +130,11 @@ supervisor/       # the parent process that starts the workers; node built-ins o
 
 A signal can arrive late, twice, or after a newer one. So a signal says THAT something changed, never what it changed to, wherever the workers must end up agreeing. The exceptions carry something whose late or repeated arrival costs a redraw (an event for a browser's stream).
 
-The state services have a database handle of their own (`core/worker-state.ts`), with a time limit on every statement and a few connections taken out of the worker's `DB_POOL_MAX`. That is the one place a database that stops answering is bounded for them: the limit is one number, given there to the pool and to the session connection.
+The state services have a database handle of their own (`core/worker-state.ts`), with a time limit on every statement and a few connections taken out of the worker's `DB_POOL_MAX`. That is the one place a database that stops answering is bounded for them. Three limits, each for a different wait:
+
+- A statement on the state pool: `statementTimeoutMs` (five seconds), set on the handle.
+- A statement on the session's one connection (listening, locks): its `timeoutMs`, given the same five seconds in the same place.
+- Opening a connection, and a checkout that waits behind a saturated pool: the handle's connect limit (`connectionTimeoutMillis`, thirty seconds, as for every handle `createDb` makes). The statement limit does not cover these; no statement is running yet.
 
 `core/__tests__/state-chokepoints.test.ts` reads the source for what can be read off it: every Postgres state service is built in `worker-state.ts`; the ones that use a pool (the shared store, the signal's sends, the lock's announcements) are given that handle's pool, and the session, which owns its one connection, is given the same limit there; no file in `state-postgres/` but the session's sets a statement limit; only the listed files listen for the gap themselves; only `worker-state.ts` calls the retry, and the modules that follow set no timer.
 
