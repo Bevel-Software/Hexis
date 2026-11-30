@@ -549,6 +549,17 @@ export class WorkspaceService implements IWorkspaceService {
   private besideDisk: IFsProbe & ITreeWalker | null = null;
   /** A draft's saves not in a commit yet, read over its commit (`readCheckoutlessFromStore`). */
   private draftSaveRows: DraftSaveRows | null = null;
+  /** Make a draft's saves held in the database its commits now (`bundleSavesBeforeCheckoutWith`). */
+  private bundleBeforeCheckout: ((workspaceId: string, branch: string) => Promise<void>) | null = null;
+
+  /**
+   * Before a checkout is made of a draft that holds saves in the database,
+   * `bundle` makes them its commits (the bundler, wired by the composition
+   * root), so the checkout holds them.
+   */
+  bundleSavesBeforeCheckoutWith(bundle: (workspaceId: string, branch: string) => Promise<void>): void {
+    this.bundleBeforeCheckout = bundle;
+  }
   /** Each branch's commit with its saves on it, kept until a save or a new commit changes them. */
   private readonly savedTrees = new Map<string, { base: StoreTree; saves: string; tree: StoreTree }>();
 
@@ -1112,6 +1123,13 @@ export class WorkspaceService implements IWorkspaceService {
     // repository is gone is not on disk in any useful sense: bootstrap below
     // recreates it.
     const onDisk = await this.hasWorkingCopy(repoDir).catch(() => false);
+    // A draft with no checkout may hold saves in the database not in a commit
+    // yet: they become its commits before a checkout is made of it, or the
+    // checkout would stand on a commit without them and every read of it
+    // would miss them. A bundle that fails refuses the checkout.
+    if (!onDisk && this.bundleBeforeCheckout && this.draftSaveRows && (await this.draftSaveRows.savesOf(id)).length > 0) {
+      await this.bundleBeforeCheckout(id, branch);
+    }
     // A clone fetches and pushes through the address stored in its OWN
     // `remote.origin.url`, which nothing rewrites when the configured
     // repository changes. Adopting one of the repository that was replaced is

@@ -146,6 +146,9 @@ const versionControlService = {
   },
   // Request #9 does not exist. An approval recorded by `approveFile` shows on
   // the next read, as the real detail does.
+  bundleChangeRequestSource: async (number: number) => {
+    calls.push(['bundleChangeRequestSource', number]);
+  },
   getChangeRequestDetail: async (number: number, opts: { fresh?: boolean }) => {
     calls.push(['getChangeRequestDetail', number, opts.fresh]);
     if (number === 9) return null;
@@ -527,6 +530,11 @@ describe('registerVersionControlTools', () => {
         ['getChangeRequestDetail', 4, true],
         ['getChangeRequestDetail', 4, true],
       ]);
+      // What is applied is what was saved: the source draft's saves held in the database are made commits before the first reading.
+      const at = (name: string) => calls.findIndex((c) => c[0] === name);
+      expect(at('bundleChangeRequestSource')).toBeGreaterThanOrEqual(0);
+      expect(calls[at('bundleChangeRequestSource')]).toEqual(['bundleChangeRequestSource', 4]);
+      expect(at('bundleChangeRequestSource')).toBeLessThan(at('getChangeRequestDetail'));
     });
 
     it("merge_change_request answers the gate's refusal, and keeps the approval it recorded", async () => {
@@ -622,6 +630,8 @@ describe('registerVersionControlTools', () => {
         expect(res.status, String(number)).toBe(404);
       }
       expect(calls.filter((c) => c[0] === 'getChangeRequestDetail').map((c) => c[1])).toEqual([9]);
+      // Nothing is bundled for a request the caller may not see.
+      expect(calls.filter((c) => c[0] === 'bundleChangeRequestSource').map((c) => c[1])).toEqual([9]);
       expect(approveCalls()).toEqual([]);
       expect(mergeCalls()).toEqual([]);
     });

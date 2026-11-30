@@ -50,6 +50,7 @@ interface RouteHarness {
     beginApplyAttempt: ReturnType<typeof vi.fn>;
     endApplyAttempt: ReturnType<typeof vi.fn>;
     recordApplyFailure: ReturnType<typeof vi.fn>;
+    bundleChangeRequestSource: ReturnType<typeof vi.fn>;
   };
 }
 
@@ -58,6 +59,8 @@ async function routeHarness(
   opts: {
     touchedNodePaths?: string[];
     canReadBatch?: (paths: string[]) => Promise<Map<string, boolean>>;
+    /** The source draft's bundle of its saves held in the database. */
+    bundle?: () => Promise<void>;
   } = {},
 ): Promise<RouteHarness> {
   const emitted: VersionControlEvent[] = [];
@@ -75,6 +78,7 @@ async function routeHarness(
     beginApplyAttempt: vi.fn(() => 1),
     endApplyAttempt: vi.fn(),
     recordApplyFailure: vi.fn(async () => true),
+    bundleChangeRequestSource: vi.fn(opts.bundle ?? (async () => {})),
   };
   const app = express();
   app.use(express.json());
@@ -222,6 +226,28 @@ describe('POST /workflow/change-requests/:n/merge — a failed apply reaches eve
       ADMIN,
       1,
     );
+  });
+
+  it("makes the source draft's saves held in the database its commits before the request is read to be applied", async () => {
+    h = await routeHarness(async () => ({ kind: 'merged', result: {} }));
+    await post(h.baseUrl);
+    await vi.waitFor(() => expect(h!.versionControl.mergeChangeRequest).toHaveBeenCalled());
+    expect(h.versionControl.bundleChangeRequestSource).toHaveBeenCalledWith(7);
+    expect(h.versionControl.bundleChangeRequestSource.mock.invocationCallOrder[0]).toBeLessThan(
+      h.versionControl.getChangeRequestDetail.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('applies nothing when those saves cannot be made commits, and withholds the why from a clicker not yet shown to read the request', async () => {
+    h = await routeHarness(async () => ({ kind: 'merged', result: {} }), {
+      bundle: async () => {
+        throw new Error('push to KnowledgeBase/Secret.md refused');
+      },
+    });
+    await post(h.baseUrl);
+    await vi.waitFor(() => expect(h!.emitted.some((e) => e.kind === 'change-request-merge-failed')).toBe(true));
+    expect(h.versionControl.mergeChangeRequest).not.toHaveBeenCalled();
+    expect(JSON.stringify(h.emitted)).not.toContain('Secret.md');
   });
 
   it('a landed apply records no failure', async () => {

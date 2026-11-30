@@ -192,6 +192,29 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(fromStore).toEqual(await everyRead(svc));
   }, 120_000);
 
+  it('makes the saves of a draft its commits before a checkout is made of it, and makes none when that fails', async () => {
+    const rows: Array<{ path: string; blobId: string | null; mode: string | null; saveId: string; touchesAccess: boolean }> = [];
+    const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
+    svc.readCheckoutlessFromStore(realDisk(), storeObjects(), { savesOf: async (id) => (id === WS ? rows : []) });
+    await svc.listFiles(WS);
+    rows.push({ path: 'KnowledgeBase/Guide.md', blobId: await new GitDraftStore(new NodeGitRunner(), repositoryDir()).putContent(Buffer.from('# saved\n')), mode: '100644', saveId: 's1', touchesAccess: false });
+    // A bundle that fails: no checkout is made.
+    svc.bundleSavesBeforeCheckoutWith(async () => {
+      throw new Error('the remote refused the bundle');
+    });
+    await expect(svc.getOrCreateForBranch(DRAFT)).rejects.toThrow(/refused the bundle/);
+    expect(await exists(checkoutDir())).toBe(false);
+    // A bundle that lands (here, it says so): asked before the checkout is made, with the draft's saves still held.
+    const asked: Array<[string, string, number]> = [];
+    svc.bundleSavesBeforeCheckoutWith(async (id, branch) => {
+      asked.push([id, branch, rows.length]);
+      rows.length = 0;
+    });
+    await svc.getOrCreateForBranch(DRAFT);
+    expect(asked).toEqual([[WS, DRAFT, 1]]);
+    expect(await exists(checkoutDir())).toBe(true);
+  }, 120_000);
+
   it('answers the same with nothing of the workspace on disk at all, as after the clean-up', async () => {
     const svc = service();
     expect(await exists(path.join(root, 'workspaces', WS))).toBe(false);

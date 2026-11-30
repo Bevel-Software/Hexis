@@ -1845,6 +1845,15 @@ export async function createCoreServices(
       );
     },
   });
+  versionControlService.bundleDraftsWith({
+    bundle: async (workspaceId, branch) => {
+      await draftBundler.bundle(workspaceId, branch);
+    },
+    pending: async (workspaceId) => (await draftSaves.savesOf(workspaceId)).length > 0,
+  });
+  workspaceService.bundleSavesBeforeCheckoutWith(async (workspaceId, branch) => {
+    await draftBundler.bundle(workspaceId, branch);
+  });
   const draftBundleWorker = new DraftBundleWorker(draftBundler, bundleWindowMs(process.env.KB_SAVE_BUNDLE_WINDOW_MS));
   const leased = holdable(
     alongside(withStartupTask(pendingCommitsWorker, reconcileQueue), draftBundleWorker),

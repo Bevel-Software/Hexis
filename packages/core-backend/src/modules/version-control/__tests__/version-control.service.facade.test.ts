@@ -512,6 +512,36 @@ describe('VersionControlService.updateBranch', () => {
     expect((git as unknown as { mergeIntoBranch: ReturnType<typeof vi.fn> }).mergeIntoBranch).not.toHaveBeenCalled();
   });
 
+  it("makes the draft's saves held in the database its commits before merging, and never bundles the protected source", async () => {
+    const order: string[] = [];
+    const git = gitThatMerges({ kind: 'merged', sha: 'm', from: 'x', resolvedPaths: [] });
+    const merge = (git as unknown as { mergeIntoBranch: ReturnType<typeof vi.fn> }).mergeIntoBranch;
+    merge.mockImplementation(async () => {
+      order.push('merge');
+      return { kind: 'merged', sha: 'm', from: 'x', resolvedPaths: [] };
+    });
+    const svc = build(git);
+    svc.bundleDraftsWith({
+      bundle: async (workspaceId, branch) => void order.push(`bundle ${branch} in ${workspaceId}`),
+      pending: async () => false,
+    });
+    await svc.updateBranch('ada%2Fdraft', user, { from: 'target-company-state' });
+    expect(order).toEqual(['bundle ada/draft in ada%2Fdraft', 'merge']);
+  });
+
+  it('merges nothing when the draft\'s saves held in the database cannot be made commits', async () => {
+    const git = gitThatMerges({ kind: 'merged', sha: 'm', from: 'x', resolvedPaths: [] });
+    const svc = build(git);
+    svc.bundleDraftsWith({
+      bundle: async () => {
+        throw new Error('the shared repository refused the push');
+      },
+      pending: async () => true,
+    });
+    await expect(svc.updateBranch('ada%2Fdraft', user, { from: 'target-company-state' })).rejects.toThrow('refused the push');
+    expect((git as unknown as { mergeIntoBranch: ReturnType<typeof vi.fn> }).mergeIntoBranch).not.toHaveBeenCalled();
+  });
+
   it('refuses a source the shared repository does not have', async () => {
     const git = gitThatMerges({ kind: 'merged', sha: 'm', from: 'x', resolvedPaths: [] });
     (git as unknown as { remoteBranchExists: unknown }).remoteBranchExists = vi.fn().mockResolvedValue(false);
@@ -1741,6 +1771,50 @@ describe('VersionControlService.openChangeRequest — when the repository host r
     );
     return { svc, git, prs, values, emit };
   }
+
+  it("makes the source draft's saves held in the database its commits before anything is pushed or stored", async () => {
+    const order: string[] = [];
+    const push = vi.fn(async () => void order.push('push'));
+    const h = makeOpenHarness(push);
+    h.values.mockImplementation(() => {
+      order.push('insert');
+      return { returning: vi.fn(async () => [{ number: 12 }]) };
+    });
+    h.svc.bundleDraftsWith({
+      bundle: async (workspaceId, branch) => void order.push(`bundle ${branch} in ${workspaceId}`),
+      pending: async () => false,
+    });
+    await h.svc.openChangeRequest('ali%2Fx', makeUser(), INPUT);
+    expect(order[0]).toBe('bundle ali/x in ali%2Fx');
+    expect(order).toContain('insert');
+  });
+
+  it('opens nothing when the source draft\'s saves held in the database cannot be made commits', async () => {
+    const push = vi.fn().mockResolvedValue(undefined);
+    const h = makeOpenHarness(push);
+    h.svc.bundleDraftsWith({
+      bundle: async () => {
+        throw new Error('the shared repository refused the push');
+      },
+      pending: async () => true,
+    });
+    await expect(h.svc.openChangeRequest('ali%2Fx', makeUser(), INPUT)).rejects.toThrow('refused the push');
+    expect(push).not.toHaveBeenCalled();
+    expect(h.values).not.toHaveBeenCalled();
+  });
+
+  it("bundleChangeRequestSource bundles the request's source draft; an unknown number bundles nothing", async () => {
+    const svc = new VersionControlService(
+      makeDb([{ number: 7, sourceBranch: 'ali/x' }]), makeGit(), makePrs(), makeChangeRequestReview(), makeWorkspaceService(),
+      makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate(),
+    );
+    const bundle = vi.fn(async () => {});
+    svc.bundleDraftsWith({ bundle, pending: async () => false });
+    await svc.bundleChangeRequestSource(7);
+    expect(bundle).toHaveBeenCalledWith('ali%2Fx', 'ali/x');
+    await svc.bundleChangeRequestSource(8);
+    expect(bundle).toHaveBeenCalledTimes(1);
+  });
 
   it('stores the description as the whole body, and an access request\'s level and note on their own columns', async () => {
     const h = makeOpenHarness(vi.fn().mockResolvedValue(undefined));

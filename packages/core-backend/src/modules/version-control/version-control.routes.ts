@@ -1209,6 +1209,8 @@ export function createVersionControlRoutes(
     };
     void (async () => {
       try {
+        // What is applied is what was saved: a source draft's saves held in the database become its commits first.
+        await versionControl.bundleChangeRequestSource?.(num);
         const workspace = await workspaceService.getOrCreateForUser(user);
         const detail = await versionControl.getChangeRequestDetail(num, {
           fresh: true,

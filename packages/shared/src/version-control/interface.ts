@@ -666,6 +666,14 @@ export interface IVersionControlService {
   ): Promise<CancelChangeRequestResult>;
 
   /**
+   * Make the saves of a change request's source draft that are held in the
+   * database (a draft with no checkout) its commits now, before the request
+   * is read to be applied: what is applied is what was saved. Absent where
+   * no draft holds such saves.
+   */
+  bundleChangeRequestSource?(number: number): Promise<void>;
+
+  /**
    * Merge a change request. The version-control service tries a direct merge first; on
    * conflicts it returns a `conflicts-need-resolution` outcome and the
    * caller (typically the agent) is responsible for resolving them as new

@@ -796,6 +796,8 @@ export function registerVersionControlTools(
         const readsEveryFile = detail.files.length > 0 && detail.files.every((f) => fileIsReadable(f, mayRead));
         return { detail, mayRead, readsEveryFile };
       };
+      // What is applied is what was saved: a source draft's saves held in the database become its commits first.
+      await ctx.versionControlService.bundleChangeRequestSource?.(number);
       let request = await read();
       const approved: string[] = [];
       let outcome: Awaited<ReturnType<ToolContext['versionControlService']['mergeChangeRequest']>>;

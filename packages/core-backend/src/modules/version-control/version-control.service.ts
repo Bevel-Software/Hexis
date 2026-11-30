@@ -806,6 +806,8 @@ export class VersionControlService implements IVersionControlService {
     opts: { dryRun?: boolean; discardUnmerged?: boolean; maySee?: (number: number) => Promise<boolean> } = {},
   ): Promise<DeleteBranchPreview | DeleteBranchResult> {
     assertValidBranchName(name);
+    // Saves held in the database become commits first, so what is deleted (or previewed) is all of it.
+    await this.bundleDraft(name);
     // The caller's view of a request, as `get_change_request` gives it: one
     // they may not see is never named, linked or judged in an answer. Absent,
     // every request is visible. A verdict that fails is a no.
@@ -2492,6 +2494,8 @@ export class VersionControlService implements IVersionControlService {
         { kind: 'source-is-protected', sourceBranch: input.sourceBranch },
       );
     }
+    // What the request proposes is what was saved: a draft's saves held in the database become its commits first.
+    await this.bundleDraft(input.sourceBranch);
 
     // The whole open sequence — uniqueness check through row insert — runs
     // under the lifecycle lock of BOTH branches. `retireMergedSourceBranch`
@@ -3898,9 +3902,44 @@ export class VersionControlService implements IVersionControlService {
     );
   }
 
+  /**
+   * A draft with no checkout holds its saves in the database until a bundle
+   * commits them (`DraftBundler`): set by the composition root. `bundle`
+   * makes them the draft's commits now; `pending` says whether any are held.
+   */
+  private draftSaves: { bundle(workspaceId: string, branch: string): Promise<void>; pending(workspaceId: string): Promise<boolean> } | null = null;
+
+  bundleDraftsWith(draftSaves: { bundle(workspaceId: string, branch: string): Promise<void>; pending(workspaceId: string): Promise<boolean> }): void {
+    this.draftSaves = draftSaves;
+  }
+
+  /**
+   * Make `branch`'s saves held in the database its commits now: before what
+   * acts on its commits (a request opened, applied or merged, an update from
+   * its target, its deletion), as a checkout's queued saves are waited for.
+   * A failure to commit them is said, never acted past.
+   */
+  async bundleDraft(branch: string): Promise<void> {
+    if (!this.draftSaves || this.kb.isProtectedBranch(branch)) return;
+    await this.draftSaves.bundle(workspaceIdForBranch(branch), branch);
+  }
+
+  async bundleChangeRequestSource(number: number): Promise<void> {
+    const [row] = await this.db
+      .select({ sourceBranch: changeRequests.sourceBranch })
+      .from(changeRequests)
+      .where(eq(changeRequests.number, number))
+      .limit(1);
+    if (row) await this.bundleDraft(row.sourceBranch);
+  }
+
   private async savesInFlight(wsId: string): Promise<boolean> {
     try {
-      return (await this.fileLocks.hasAnyActive(wsId)) || (await this.pendingCommits.hasAnyForWorkspace(wsId));
+      return (
+        (await this.fileLocks.hasAnyActive(wsId)) ||
+        (await this.pendingCommits.hasAnyForWorkspace(wsId)) ||
+        ((await this.draftSaves?.pending(wsId)) ?? false)
+      );
     } catch (err) {
       crLog.warn(`could not tell whether saves are landing on ${printable(wsId)} — keeping its request open:`, { err });
       return true;
@@ -4648,6 +4687,8 @@ export class VersionControlService implements IVersionControlService {
   private async awaitPendingCommits(
     branch: string,
   ): Promise<{ ok: true } | { ok: false; pending: number; needsAttention?: string }> {
+    // A draft's saves held in the database are made its commits now; a checkout's queue is waited for below.
+    await this.bundleDraft(branch);
     const { timeoutMs, pollMs } = this.mergeWaitForPendingCommits;
     const deadline = Date.now() + timeoutMs;
     for (;;) {
