@@ -128,6 +128,7 @@ async function startPlatform() {
     await run('git', [...identity, 'commit', '-qm', 'News on main'], { cwd: seed });
     await run('git', ['push', '-q', repository, 'HEAD:main'], { cwd: seed });
     await core.gitService.pull('main');
+    return (await run('git', ['rev-parse', 'HEAD'], { cwd: seed })).stdout.trim();
   };
   return { call, ok, tool, checkedOut, published, repository, core, mainMovesOn };
 }
@@ -219,7 +220,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       await p.ok('PUT', file('KnowledgeBase/Mine.md'), { content: '# Mine\n' });
 
       // The default branch moves on after the draft left it.
-      await p.mainMovesOn({
+      const news = await p.mainMovesOn({
         'KnowledgeBase/Guide.md': '# Guide\n\nAs main has it today.\n',
         'KnowledgeBase/News.md': '# News\n',
       });
@@ -247,8 +248,8 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect(await p.published(draft, 'KnowledgeBase/News.md')).toBeNull();
       expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nEdited in the draft.\n');
       expect(await p.published(child.name, 'KnowledgeBase/News.md')).toBeNull();
-      const mainTip = (await run('git', ['rev-parse', 'main'], { cwd: p.repository })).stdout.trim();
-      expect((await run('git', ['merge-base', draft, 'main'], { cwd: p.repository })).stdout.trim()).toBe(mainTip);
+      // The draft now holds the default branch's commit: it was merged in, not copied.
+      await run('git', ['merge-base', '--is-ancestor', news, draft], { cwd: p.repository });
       // The default branch itself is untouched, and neither draft has a checkout.
       expect((await run('git', ['show', 'main:KnowledgeBase/News.md'], { cwd: p.repository })).stdout).toBe('# News\n');
       expect(await p.checkedOut(draft)).toBe(false);
