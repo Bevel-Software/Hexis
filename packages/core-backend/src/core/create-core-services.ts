@@ -931,7 +931,7 @@ async function buildCoreServices(
       }),
     kbRepository,
     // What it keeps beyond a request, shared with the other server-workers.
-    { locks: state.locks, shared: state.shared, signal: state.signal },
+    { locks: state.locks, signal: state.signal },
   );
   // The KB startup phase: every seeding, scaffolding and migration concern,
   // run through one runner at the deployment's quiet moments (boot + setup
