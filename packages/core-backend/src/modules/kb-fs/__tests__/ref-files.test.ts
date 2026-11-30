@@ -234,6 +234,11 @@ describe('readRefSha', () => {
     await fs.mkdir(lookalike);
     await fs.writeFile(path.join(lookalike, 'HEAD'), 'ref: refs/heads/main\n');
     expect(await readRefSha(lookalike, 'refs/heads/main')).toBe('unreadable');
+    // Nor is one with the folders and a HEAD git would not accept: git decides there.
+    const broken = path.join(root, 'broken.git');
+    await fs.cp(origin, broken, { recursive: true });
+    await fs.writeFile(path.join(broken, 'HEAD'), 'not a ref\n');
+    expect(await readRefSha(broken, 'refs/heads/main')).toBe('unreadable');
   });
 
   it('says unreadable where it cannot decide: not a repository, a corrupt file, a name it will not turn into a path', async () => {

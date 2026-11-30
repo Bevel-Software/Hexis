@@ -72,17 +72,19 @@ interface GitDirs {
 /**
  * Whether `dir` is itself a git directory: a repository with no working tree
  * (the one every branch workspace is a worktree of), which has no `.git`
- * inside it because it IS one. Told by the three entries git itself requires
- * of a git directory (`HEAD`, `objects/`, `refs/`).
+ * inside it because it IS one. Told as git itself tells one: `objects/` and
+ * `refs/` are folders, and `HEAD` holds a symbolic ref or an object id. A
+ * folder git would not take for a repository is not one here either, and
+ * stays git's to answer for.
  */
 async function isBareGitDir(dir: string): Promise<boolean> {
   try {
     const [head, objects, refs] = await Promise.all([
-      fs.stat(path.join(dir, 'HEAD')),
+      fs.readFile(path.join(dir, 'HEAD'), 'utf-8'),
       fs.stat(path.join(dir, 'objects')),
       fs.stat(path.join(dir, 'refs')),
     ]);
-    return head.isFile() && objects.isDirectory() && refs.isDirectory();
+    return objects.isDirectory() && refs.isDirectory() && /^(?:ref: refs\/\S+|[0-9a-f]{40}(?:[0-9a-f]{24})?)\s*$/.test(head);
   } catch {
     return false;
   }

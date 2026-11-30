@@ -252,6 +252,36 @@ describe('the workspace service reads a draft with no checkout from the reposito
   }, 120_000);
 
   /**
+   * When the ref files cannot say where the draft's tip is (here: a marker of
+   * a ref format the reader does not know), git is asked, as before the files
+   * were read at all: the read works, and a failure of git's is still said.
+   */
+  it('asks git for the tip when the ref files cannot say, and says its failure', async () => {
+    // Make the repository, then leave the marker that makes the ref reader step aside.
+    expect(await service().readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+    await fs.mkdir(path.join(repositoryDir(), 'reftable'));
+    const real = new NodeGitRunner();
+    const asked: string[] = [];
+    let locked = false;
+    const watching = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
+      run: (async (cwd: string, args: string[], opts?: unknown) => {
+        if (args[0] === 'show-ref') {
+          asked.push('show-ref');
+          if (locked) throw new GitRunError('git show-ref failed: the repository is locked', { exitCode: 128, stderr: 'fatal: locked' });
+        }
+        return (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as NodeGitRunner['run'],
+    });
+    const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), watching);
+    svc.readCheckoutlessFromStore(realDisk(), storeObjects());
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
+    expect(asked).toContain('show-ref');
+    locked = true;
+    await expect(svc.readFile(WS, 'KnowledgeBase/Guide.md')).rejects.toThrow(/locked/);
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  /**
    * Where a draft is read from is asked several times by every read of it
    * (the read, the git-folder guard, the access check, the tool's filesystem).
    * Asked of git each time, 750 readers of one draft kept the server starting
