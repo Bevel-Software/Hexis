@@ -1,5 +1,7 @@
 import fs from 'node:fs/promises';
 import { WORKSPACE_TMP_DIR } from '../workspace-tmp.js';
+import { removeEmptyDirs } from '../empty-dirs.js';
+import { containedOpPath } from './op-path.js';
 import path from 'node:path';
 import { logger } from '../../../shared/logging.js';
 
@@ -10,7 +12,7 @@ const startupLog = logger('kb-startup');
 import { branchForWorkspaceId, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { KbBranch, OnServerStart, ServerStartContext } from './on-server-start.js';
 import { BOT_EMAIL, BOT_NAME, git, lsRemoteHeads, stampIdentity, withTempDir } from './kb-git.js';
-import { GitStoreObjects, StoreTree, type StoreObjects } from './store-tree.js';
+import { StoreTree, type StoreObjects } from './store-tree.js';
 import type { StartupFs } from './startup-fs.js';
 import { GitRunError, type IGitRunner } from '../../../shared/git.contract.js';
 import {
@@ -148,6 +150,13 @@ export interface KbStartupRunnerOptions {
    * branch is checked out to be read, as before.
    */
   startupFs?: StartupFs;
+  /**
+   * The repository's objects for one run, as the drafts it serves from the
+   * repository read them (`GitStoreObjects` in production), given the
+   * repository's folder. Built by the composition root, never here; read
+   * from only together with `startupFs`.
+   */
+  storeObjects?: (repositoryDir: string) => StoreObjects;
   /**
    * What the one-time removal of draft checkouts asks of the rest of the
    * process (see `removeDraftCheckouts`): whether anything is still queued or
@@ -466,8 +475,9 @@ export class KbStartupRunner {
 
     const phaseStart = Date.now();
     const handles = new Map<string, PhaseBranch>();
-    // The repository's objects, read once for every draft this run serves from it.
-    const objects = new GitStoreObjects(this.opts.gitRunner, this.repository.dir);
+    // The repository's objects, read once for every draft this run serves from it
+    // (none without the factory: every draft is then checked out, as before).
+    const objects = this.opts.storeObjects?.(this.repository.dir) ?? null;
     // ONE safe-boot boundary around the whole phase — remote preparation, the
     // step loop, AND the finalize commits. Rescue mode must be able to reset
     // and boot whichever of them fails; a boundary around the step loop alone
@@ -689,7 +699,7 @@ export class KbStartupRunner {
     return heads;
   }
 
-  private buildContext(heads: Set<string>, handles: Map<string, PhaseBranch>, objects: StoreObjects): ServerStartContext {
+  private buildContext(heads: Set<string>, handles: Map<string, PhaseBranch>, objects: StoreObjects | null): ServerStartContext {
     const protectedSet = new Set(this.opts.protectedBranches());
     const handleFor = (branch: string): PhaseBranch => {
       let h = handles.get(branch);
@@ -714,7 +724,7 @@ export class KbStartupRunner {
       if (known) return known;
       const startupFs = this.opts.startupFs;
       const checkout = path.join(this.opts.workspacesRoot, workspaceIdForBranch(branch), this.opts.kbDirName);
-      if (!startupFs || (await workingCopyShape(checkout)) !== 'none') return handleFor(branch);
+      if (!startupFs || !objects || (await workingCopyShape(checkout)) !== 'none') return handleFor(branch);
       const h = new StoreBranchHandle(branch, startupFs, () => this.openStoreTree(branch, objects));
       handles.set(branch, h);
       return h;
@@ -789,7 +799,9 @@ export class KbStartupRunner {
         // The tmp sweeper leaves `tmp/` (and its owners' folders) in place
         // when it empties them, so empty folders under it go first.
         const workspaceDir = path.join(this.opts.workspacesRoot, entry.name);
-        await removeEmptyFolders(path.join(workspaceDir, WORKSPACE_TMP_DIR));
+        // The one empty-folder sweep (`removeEmptyDirs`: never through a link, never into `.git`). One
+        // that cannot finish keeps the folder: the checkout is already gone, and the start goes on.
+        await removeEmptyDirs(path.join(workspaceDir, WORKSPACE_TMP_DIR)).catch(() => undefined);
         await fs.rmdir(workspaceDir).catch(() => undefined);
       } catch (err) {
         kept.push(`${branch} (could not be removed: ${this.redact(err instanceof Error ? err.message : String(err))})`);
@@ -1704,20 +1716,6 @@ export class KbStartupRunner {
  */
 const STORE_ROOT_NAME = '.kb-startup-store';
 
-/**
- * Remove `dir` and every folder under it that holds nothing but empty folders,
- * deepest first. A file anywhere keeps it and every folder above that file;
- * nothing is there, or it cannot be listed: nothing is removed.
- */
-async function removeEmptyFolders(dir: string): Promise<void> {
-  // Only a real folder: a link (to a folder elsewhere) is not followed, as the tmp sweeper never follows one.
-  const stat = await fs.lstat(dir).catch(() => null);
-  if (!stat?.isDirectory()) return;
-  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => null);
-  if (entries === null) return;
-  for (const e of entries) if (e.isDirectory()) await removeEmptyFolders(path.join(dir, e.name));
-  await fs.rmdir(dir).catch(() => undefined);
-}
 
 type BufferedOp =
   | { kind: 'write'; path: string; content: string | Uint8Array }
@@ -1983,26 +1981,10 @@ function lazyOnce<T>(fn: () => Promise<T>): () => Promise<T> {
  * disagree about what a write actually touched).
  */
 async function containedPath(repoDir: string, rel: string): Promise<string> {
-  if (!rel || path.isAbsolute(rel)) {
-    throw new Error(`op path "${rel}" must be a non-empty repo-relative path`);
-  }
-  const abs = path.resolve(repoDir, rel);
-  const rootRel = path.relative(repoDir, abs);
-  if (rootRel.startsWith('..') || path.isAbsolute(rootRel)) {
-    throw new Error(`op path "${rel}" escapes the repository`);
-  }
-  // Walk the EXISTING ancestry; every present component must be a real
-  // file/dir. (`.git` is off-limits outright.)
-  if (rootRel === '.git' || rootRel.startsWith(`.git${path.sep}`)) {
-    throw new Error(`op path "${rel}" targets .git`);
-  }
-  let probe = abs;
-  while (probe !== repoDir) {
-    const stat = await fs.lstat(probe).catch(() => null);
-    if (stat?.isSymbolicLink()) {
-      throw new Error(`op path "${rel}" traverses a symlink at "${path.relative(repoDir, probe)}"`);
-    }
-    probe = path.dirname(probe);
-  }
-  return abs;
+  // The one op-path rule (`containedOpPath`), probing the checkout on disk.
+  const at = await containedOpPath(rel, async (prefix) => {
+    const stat = await fs.lstat(path.join(repoDir, ...prefix.split('/'))).catch(() => null);
+    return stat === null ? null : stat.isSymbolicLink() ? 'link' : 'other';
+  });
+  return path.join(repoDir, ...at.split('/'));
 }

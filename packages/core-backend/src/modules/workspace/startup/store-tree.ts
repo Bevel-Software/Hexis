@@ -1,6 +1,5 @@
 import path from 'node:path';
 import {
-  isAbsence,
   isSkippedEntry,
   type EntryStat,
   type IFsProbe,
@@ -13,8 +12,9 @@ import {
 import { comparePathComponents } from '../../../shared/path-order.js';
 import { catFileBatchBytes } from '../../../shared/cat-file-batch.js';
 import type { IGitRunner } from '../../../shared/git.contract.js';
-import { BevelIgnoreStack, walkFiles, walkTree } from '../../kb-fs/index.js';
+import { BevelIgnoreStack, readJsonObjectWith, walkFiles, walkTree } from '../../kb-fs/index.js';
 import { git } from './kb-git.js';
+import { containedOpPath } from './op-path.js';
 
 /**
  * A branch read from the repository instead of a checkout: the startup phase
@@ -158,6 +158,12 @@ export class StoreTree implements IFsProbe, ITreeWalker {
   private own: Map<string, OwnFile> | null = null;
   /** The folders of `own`: each folder's entries, by name. */
   private ownFolders = new Map<string, Map<string, Kind>>();
+  /**
+   * Folders an op emptied: a file removed or moved out of its folder leaves
+   * the folder on disk, so the next step reads it there, empty. Git keeps no
+   * empty folder, so none of these reaches the commit.
+   */
+  private readonly emptiedFolders = new Set<string>();
   /** Every path an op touched, sources and targets: what the commit is built from. */
   private readonly touched = new Set<string>();
 
@@ -215,20 +221,7 @@ export class StoreTree implements IFsProbe, ITreeWalker {
   }
 
   async readJsonObject(p: string): Promise<Record<string, unknown> | null> {
-    let text: string;
-    try {
-      text = await this.readTextFile(p);
-    } catch (err) {
-      if (isAbsence(err)) return null;
-      throw err;
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      return null;
-    }
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+    return readJsonObjectWith((file) => this.readTextFile(file), p);
   }
 
   /** No disk holds this tree: the contract's "cannot say". */
@@ -283,11 +276,15 @@ export class StoreTree implements IFsProbe, ITreeWalker {
       own.delete(from);
       own.set(to, entry);
       this.touched.add(from).add(to);
+      this.keepFoldersAbove(from);
     } else {
       if (to === from || to.startsWith(`${from}/`)) throw failure('EINVAL', `cannot move "${fromRel}" into itself`);
       if (toKind === 'file' || toKind === 'link') throw failure('ENOTDIR', `cannot move the folder "${fromRel}" onto the file "${toRel}"`);
-      // Git keeps no empty folder: one that is there holds something.
-      if (toKind === 'dir') throw failure('ENOTEMPTY', `cannot move "${fromRel}" onto "${toRel}": it is not empty`);
+      // A folder lands on an empty one as `rename` lands it, and is refused by one that holds something.
+      if (toKind === 'dir' && (await this.children(to)).size > 0) {
+        throw failure('ENOTEMPTY', `cannot move "${fromRel}" onto "${toRel}": it is not empty`);
+      }
+      this.emptiedFolders.delete(to);
       for (const [p, file] of [...own]) {
         if (!p.startsWith(`${from}/`)) continue;
         const moved = to + p.slice(from.length);
@@ -295,6 +292,13 @@ export class StoreTree implements IFsProbe, ITreeWalker {
         own.set(moved, file);
         this.touched.add(p).add(moved);
       }
+      // Empty folders inside move with it; the folder it left stays above.
+      for (const kept of [...this.emptiedFolders]) {
+        if (kept !== from && !kept.startsWith(`${from}/`)) continue;
+        this.emptiedFolders.delete(kept);
+        this.emptiedFolders.add(to + kept.slice(from.length));
+      }
+      this.keepFoldersAbove(from);
     }
     this.indexFolders();
   }
@@ -308,6 +312,7 @@ export class StoreTree implements IFsProbe, ITreeWalker {
     if (!this.own!.has(at)) throw failure('EISDIR', `cannot remove "${rel}": it is a folder`);
     this.own!.delete(at);
     this.touched.add(at);
+    this.keepFoldersAbove(at);
     this.indexFolders();
   }
 
@@ -408,9 +413,11 @@ export class StoreTree implements IFsProbe, ITreeWalker {
 
   /**
    * Where `rel` leads once its links are followed, or null when a link points
-   * outside the tree, nowhere, or round in a loop. Only the last component is
-   * followed: a link above a path is refused by every writer, and the steps
-   * read below roots they checked.
+   * outside the tree (nothing here holds what it names). A loop fails with
+   * `ELOOP`, as the disk fails one: it is a broken tree, not an absent file,
+   * and a reader (a `.bevelignore` among them) must not take it for nothing.
+   * Only the last component is followed: a link above a path is refused by
+   * every writer, and the steps read below roots they checked.
    */
   private async followLinks(rel: string): Promise<string | null> {
     let at = rel;
@@ -422,7 +429,7 @@ export class StoreTree implements IFsProbe, ITreeWalker {
       if (next === '..' || next.startsWith('../')) return null;
       at = next === '.' ? '' : next;
     }
-    return null;
+    throw failure('ELOOP', `too many levels of symbolic links: ${rel}`);
   }
 
   // ── Changing the tree ─────────────────────────────────────────────────────
@@ -433,24 +440,11 @@ export class StoreTree implements IFsProbe, ITreeWalker {
    * `.git`, and no link anywhere along it. Answers the path in its one form.
    */
   private async contained(rel: string): Promise<string> {
-    if (!rel || path.isAbsolute(rel) || path.posix.isAbsolute(rel)) {
-      throw new Error(`op path "${rel}" must be a non-empty repo-relative path`);
-    }
-    // A backslash is a character of a name to git and a separator to Windows:
-    // never one or the other here, so the op is refused, not rewritten.
-    if (rel.includes('\\')) throw new Error(`op path "${rel}" may not contain a backslash`);
-    const at = path.posix.normalize(rel).replace(/\/+$/, '');
-    if (at === '.' || at === '') throw new Error(`op path "${rel}" must be a non-empty repo-relative path`);
-    if (at === '..' || at.startsWith('../')) throw new Error(`op path "${rel}" escapes the repository`);
-    if (at === '.git' || at.startsWith('.git/')) throw new Error(`op path "${rel}" targets .git`);
-    const parts = at.split('/');
-    for (let i = 1; i <= parts.length; i++) {
-      const prefix = parts.slice(0, i).join('/');
+    // The one op-path rule (`containedOpPath`), probing this tree.
+    return containedOpPath(rel, async (prefix) => {
       const kind = await this.kind(prefix);
-      if (kind === 'link') throw new Error(`op path "${rel}" traverses a symlink at "${prefix}"`);
-      if (kind === null) break;
-    }
-    return at;
+      return kind === null ? null : kind === 'link' ? 'link' : 'other';
+    });
   }
 
   /** A file where a folder above `at` would have to be: refused, as making that folder on disk is. */
@@ -475,8 +469,24 @@ export class StoreTree implements IFsProbe, ITreeWalker {
   }
 
   /** The folders of `own`, each with its entries: what `kind` and `children` answer from once the tree is its own. */
+  /** Every folder above `rel` stays, emptied or not, as on disk. */
+  private keepFoldersAbove(rel: string): void {
+    for (let dir = path.posix.dirname(rel); dir !== '.' && dir !== ''; dir = path.posix.dirname(dir)) this.emptiedFolders.add(dir);
+  }
+
   private indexFolders(): void {
     const folders = new Map<string, Map<string, Kind>>([['', new Map()]]);
+    // A folder an op emptied, and every folder above it.
+    for (const kept of this.emptiedFolders) {
+      const parts = kept.split('/');
+      for (let i = 0; i < parts.length; i++) {
+        const dir = parts.slice(0, i).join('/');
+        let entries = folders.get(dir);
+        if (!entries) folders.set(dir, (entries = new Map()));
+        entries.set(parts[i]!, 'dir');
+      }
+      if (!folders.has(kept)) folders.set(kept, new Map());
+    }
     for (const [p, file] of this.own ?? []) {
       const parts = p.split('/');
       for (let i = 0; i < parts.length; i++) {
