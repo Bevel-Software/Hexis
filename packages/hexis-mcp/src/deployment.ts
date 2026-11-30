@@ -1,5 +1,6 @@
 import { SignInRefusedError, type HexisMcpConfig } from './config.js';
 import { renewConnectionKeyNow } from './renewal.js';
+import { reportedClientHeader } from './handshake.js';
 import {
   NOT_AVAILABLE_TO_CONNECTION,
   connectionWireOf,
@@ -59,7 +60,7 @@ export class ConnectionKeyRejectedError extends DeploymentError {
   constructor(deployment: string) {
     super(
       `The connection key was rejected by ${deployment}. Mint a new one in External agent access. ` +
-        '(Claude Code hides this message; run `claude mcp get <name>` or start the command in a terminal to see it.)',
+        '(Claude Code hides this message; run `claude mcp get <name>`, or start the command in a terminal and send it one initialize message, as the README shows.)',
     );
   }
 }
@@ -69,12 +70,18 @@ async function getJson(
   init: RequestInit & { label: string; renew?: () => Promise<string> },
 ): Promise<unknown> {
   const { renew, label, ...request } = init;
+  // Every REST read reports the harness behind this process, so the workspace
+  // can name the harness and not the proxy. Null when the harness named no client.
+  const client = reportedClientHeader();
+  const rest: typeof request = client
+    ? { ...request, headers: { 'X-Bevel-Client': client, ...(request.headers as Record<string, string>) } }
+    : request;
   const attempt = async (freshBearer?: string): Promise<Response> => {
     const headers = freshBearer
-      ? { ...(request.headers as Record<string, string>), Authorization: `Bearer ${freshBearer}` }
-      : request.headers;
+      ? { ...(rest.headers as Record<string, string>), Authorization: `Bearer ${freshBearer}` }
+      : rest.headers;
     try {
-      return await fetch(url, { ...request, headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+      return await fetch(url, { ...rest, headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     } catch (err) {
       throw new DeploymentError(
         `Could not reach ${label} at ${url}: ${err instanceof Error ? err.message : String(err)}`,
@@ -82,7 +89,7 @@ async function getJson(
     }
   };
   let res = await attempt();
-  const authed = 'Authorization' in ((request.headers ?? {}) as Record<string, unknown>);
+  const authed = 'Authorization' in ((rest.headers ?? {}) as Record<string, unknown>);
   // OAuth mode's mid-run 401: the internal token expired, and one refresh →
   // re-exchange (that is all `renew` does) earns exactly ONE retry. A second
   // 401 means the authorization itself is gone — revoked, or the account lost

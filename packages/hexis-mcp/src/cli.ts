@@ -9,7 +9,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { ConfigError, SignInRefusedError, USAGE, resolveConfig, type HexisMcpConfig } from './config.js';
 import { DeploymentError, resolveMcpUrl } from './deployment.js';
-import { holdInitialize, identityLine } from './handshake.js';
+import { holdInitialize, identityLine, setReportedClient } from './handshake.js';
 import { OAuthError, establishOAuthConfig } from './oauth.js';
 import { guessAgentFromAncestry } from './parent-process.js';
 import { preflight } from './preflight.js';
@@ -90,9 +90,27 @@ async function main(): Promise<void> {
   let config: HexisMcpConfig;
   let transport: Transport;
   if (resolved.connectionKey !== undefined) {
-    // Key mode: autonomous, exactly the pre-OAuth behavior.
+    // Key mode: autonomous, exactly the pre-OAuth behavior — except the
+    // handshake is held here too, without a sign-in step. The harness's own
+    // name from `initialize` must be known before the first upstream request,
+    // because that is what the X-Bevel-Client header reports; there is no
+    // process-tree guess in this mode, and none is sent.
+    const stdio = new StdioServerTransport();
+    // Same hang-up listener as sign-in mode: stdin's EOF is what actually says
+    // the client is gone, and without it a client that dies before its first
+    // message would leave the hold waiting forever.
+    const hangUp = new Promise<void>((resolve) => {
+      process.stdin.once('end', () => resolve());
+      process.stdin.once('close', () => resolve());
+    });
+    const handshake = await holdInitialize(stdio, { hangUp });
+    if (holder.exitRequested) {
+      await stdio.close().catch(() => {});
+      return;
+    }
+    transport = handshake.transport;
+    setReportedClient(handshake.agent);
     config = { baseUrl: resolved.baseUrl, connectionKey: resolved.connectionKey };
-    transport = new StdioServerTransport();
   } else {
     // No key = browser sign-in, AS THE AGENT THAT IS RUNNING US. The agent
     // names itself in the `initialize` request — the client's first message
@@ -116,6 +134,10 @@ async function main(): Promise<void> {
       return;
     }
     transport = handshake.transport;
+    // The harness's own report rides on every upstream request from here on.
+    // Only the handshake's name is taken — the process-tree guess below names
+    // the sign-in only, and is never sent as X-Bevel-Client.
+    setReportedClient(handshake.agent);
     // A client that named itself to nobody gets a guess from the process
     // tree, so the Audit log shows an agent rather than the local server.
     // The guess is a guess; the line below says so where the client logs it.

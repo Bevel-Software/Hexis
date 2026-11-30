@@ -20,6 +20,7 @@ import {
   writeStoredCredentials,
   type HexisMcpConfig,
 } from '../index.js';
+import { setReportedClient } from '../handshake.js';
 
 /**
  * The OAuth mode, tested against REAL local HTTP servers: one stub plays the
@@ -60,13 +61,17 @@ interface Authority {
   base: string;
   mcpUrl: string;
   record: { dcr: Record<string, unknown>[]; token: URLSearchParams[]; revoke: URLSearchParams[] };
+  /** Every request's headers, in arrival order — for assertions on what the client sent. */
+  headers: http.IncomingHttpHeaders[];
   close: () => Promise<void>;
 }
 
 async function stubAuthority(opts: AuthorityOptions = {}): Promise<Authority> {
   const record: Authority['record'] = { dcr: [], token: [], revoke: [] };
+  const headers: http.IncomingHttpHeaders[] = [];
   let base = '';
   const server = http.createServer((req, res) => {
+    headers.push(req.headers);
     let body = '';
     req.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
     req.on('end', () => {
@@ -149,6 +154,7 @@ async function stubAuthority(opts: AuthorityOptions = {}): Promise<Authority> {
     base,
     mcpUrl: `${base}/api/mcp`,
     record,
+    headers,
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections?.();
@@ -231,6 +237,23 @@ describe('discoverAuthServer', () => {
       });
     } finally {
       await authority.close();
+    }
+  });
+
+  it('sends no client header, because discovery can go to another origin', async () => {
+    setReportedClient({ name: 'pi', version: '0.52.0' });
+    try {
+      const authority = await stubAuthority();
+      try {
+        await discoverAuthServer(authority.mcpUrl);
+        // Every URL in the OAuth chain can leave the workspace's origin, so
+        // the harness value stays out of all of them.
+        expect(authority.headers.every((h) => !('x-bevel-client' in h))).toBe(true);
+      } finally {
+        await authority.close();
+      }
+    } finally {
+      setReportedClient(null);
     }
   });
 

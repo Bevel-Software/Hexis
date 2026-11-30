@@ -5,6 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import AdmZip from 'adm-zip';
 import type { HexisMcpConfig } from './config.js';
 import { ConnectionKeyRejectedError } from './deployment.js';
+import { reportedClientHeader } from './handshake.js';
 
 /**
  * Local materialization of a plugin, per the Agent Plugins runtime contract.
@@ -182,10 +183,16 @@ export async function materializePlugin(
   // This is deliberately NOT `read_file` — that is the agent's reading surface
   // (text, one file at a time); a plugin must land here exactly as it is,
   // binaries included, or a stdio server's assets arrive corrupted.
+  // The harness behind this process, like every other upstream read. No
+  // header when the harness named no client.
+  const client = reportedClientHeader();
   const res = await fetch(
     `${config.baseUrl}/api/agent/plugins/${encodeURIComponent(folder)}/archive`,
     {
-      headers: { Authorization: `Bearer ${config.connectionKey}` },
+      headers: {
+        Authorization: `Bearer ${config.connectionKey}`,
+        ...(client ? { 'X-Bevel-Client': client } : {}),
+      },
       signal: AbortSignal.timeout(60_000),
     },
   );
