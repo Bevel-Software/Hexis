@@ -55,6 +55,11 @@ export interface StoreObjects {
   files(commit: string): Promise<Map<string, TreeEntry>>;
   /** A blob's bytes. */
   blob(id: string): Promise<Buffer>;
+  /**
+   * At most the first `n` bytes of a blob, never holding more of it.
+   * Optional: without it the head is cut from the whole blob.
+   */
+  head?(id: string, n: number): Promise<Buffer>;
   /** The sizes of a folder's files, by name, by its tree's object id. Optional: without it a size is read as the file's bytes. */
   sizes?(id: string): Promise<ReadonlyMap<string, number>>;
 }
@@ -172,6 +177,19 @@ export class GitStoreObjects implements StoreObjects {
     return found;
   }
 
+  /**
+   * At most the first `n` bytes of a blob: from the remembered bytes when
+   * they are here, else from git, which is stopped once they are in
+   * (`stdoutLimit`). Not remembered: a head is asked of files that may be
+   * large, and only a whole blob is worth keeping.
+   */
+  async head(id: string, n: number): Promise<Buffer> {
+    const found = this.blobs.get(id);
+    if (found) return (await found).subarray(0, n);
+    const { stdout } = await this.runner.run(this.repoDir, ['cat-file', 'blob', id], { encoding: 'buffer', stdoutLimit: n });
+    return stdout.subarray(0, n);
+  }
+
   private forgetBlob(id: string): void {
     this.blobs.delete(id);
     this.blobBytes -= this.blobSize.get(id) ?? 0;
@@ -269,6 +287,27 @@ export class StoreTree implements IFsProbe, ITreeWalker {
   /** The bytes of the file at `p`, following a link as a read on disk does. */
   readBytes(p: string): Promise<Buffer> {
     return this.readFile(p);
+  }
+
+  /**
+   * At most the first `n` bytes of the file at `p`, following a link as a
+   * read on disk does, and never holding more of it: what a reader that
+   * decides from a file's start (is it a page or a transcript?) reads, as it
+   * reads only the head of a file on disk.
+   */
+  async readHead(p: string, n: number): Promise<Buffer> {
+    const target = await this.fileTarget(p);
+    if (this.own) {
+      const file = this.own.get(target)!;
+      if (file.content) return file.content.subarray(0, n);
+      return this.headOf(file.id!, n);
+    }
+    const entry = (await this.baseEntry(target)) as TreeEntry;
+    return this.headOf(entry.id, n);
+  }
+
+  private async headOf(id: string, n: number): Promise<Buffer> {
+    return this.objects.head ? this.objects.head(id, n) : (await this.objects.blob(id)).subarray(0, n);
   }
 
   /**
@@ -568,13 +607,18 @@ export class StoreTree implements IFsProbe, ITreeWalker {
 
   /** The bytes of the file at `p`, following links as a read on disk does. */
   private async readFile(p: string): Promise<Buffer> {
+    return this.bytes(await this.fileTarget(p));
+  }
+
+  /** The file `p` names once its links are followed, refused as the disk refuses a read of anything else. */
+  private async fileTarget(p: string): Promise<string> {
     const rel = this.rel(p);
     if (rel === null) throw failure('ENOENT', `${p} is not in this tree`);
     const target = await this.followLinks(rel);
     const kind = target === null ? null : await this.kind(target);
     if (target === null || kind === null) throw failure('ENOENT', `no such file: ${rel}`);
     if (kind === 'dir') throw failure('EISDIR', `${rel} is a folder`);
-    return this.bytes(target);
+    return target;
   }
 
   /** The bytes a file or a link holds (a link holds its target). */

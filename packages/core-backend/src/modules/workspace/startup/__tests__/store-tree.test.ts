@@ -300,6 +300,12 @@ describe('StoreTree and links', () => {
     // A long chain with no loop reads as the disk reads it; one past the disk's limit is ELOOP there too.
     expect(await linked.readTextFile(at('short-1'))).toBe('# Readme\n');
     await expect(linked.readTextFile(at('long-1'))).rejects.toMatchObject({ code: 'ELOOP' });
+    // The head of a file is read through a link as the file is; a folder has none.
+    expect((await linked.readHead(at('readme-link'), 3)).toString()).toBe('# R');
+    expect((await linked.readHead(at('README.md'), 100)).toString()).toBe('# Readme\n');
+    await expect(linked.readHead(at('Plugins'), 3)).rejects.toMatchObject({ code: 'EISDIR' });
+    await expect(linked.readHead(at('Nope.md'), 3)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(linked.readHead(at('loop-a'), 3)).rejects.toMatchObject({ code: 'ELOOP' });
     // A walk lists a link as neither file nor folder, as the disk does.
     expect(shape(await linked.listDir(storeRoot()))).toContain('readme-link:l');
   });
@@ -429,6 +435,28 @@ describe('what the repository objects remember, and for how long', () => {
     expect(asked).toEqual([]);
     void objects.blob(ids.B);
     expect(asked).toEqual(['blob ' + ids.B]);
+  });
+
+  it('reads the head of a blob without remembering it, and from the remembered bytes when it has them', async () => {
+    const asked: string[] = [];
+    const counting = Object.assign(Object.create(Object.getPrototypeOf(runner)) as typeof runner, runner, {
+      run: ((cwd: string, args: string[], opts?: unknown) => {
+        asked.push(args.join(' '));
+        return (runner.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as typeof runner.run,
+    });
+    const objects = new GitStoreObjects(counting, repo);
+    const id = (await new GitStoreObjects(runner, repo).files(commit)).get('README.md')!.id;
+    expect((await objects.head(id, 3)).toString()).toBe('# R');
+    expect(asked).toEqual([`cat-file blob ${id}`]);
+    // Not remembered: the whole blob is read for itself.
+    asked.length = 0;
+    expect((await objects.blob(id)).toString()).toBe('# Readme\n');
+    expect(asked).toEqual(['cat-file --batch']);
+    // Remembered now: a head is cut from it, with no git.
+    asked.length = 0;
+    expect((await objects.head(id, 4)).toString()).toBe('# Re');
+    expect(asked).toEqual([]);
   });
 
   it('counts a blob once when one evicted in flight is read again, so it evicts no more than its bound asks', async () => {
