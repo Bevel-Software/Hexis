@@ -60,7 +60,7 @@ OAuth client secret.
 
 **When they say it is done, test it** with a call that only works signed in,
 such as "who am I". A search proves nothing: some services answer a bad
-credential as a stranger, with an empty list and no error. A check that runs
+credential as a stranger, with an empty list. A check that runs
 unattended makes that call first, so a bad credential fails where someone
 sees it.
 

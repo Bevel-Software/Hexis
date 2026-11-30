@@ -208,8 +208,8 @@ invent an endpoint or write a placeholder URL:
 5. **Mark tools that only work on the person's machine**: `local: true` on an
    MCP server's `plugin.json` entry, `remote: false` on a `.tool`.
 
-It goes live once it is on `{{defaultBranch}}` (see `tools`): write it there
-where the person may, and propose it on a draft only where they may not.
+Write it where the person may; propose it on a draft only where they may not
+(see `tools`).
 
 **Walking an admin through `oauth-manual`:**
 
