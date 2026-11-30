@@ -102,9 +102,14 @@ describe('AccessControlService.eligibleOwnersForPathsAtRef', () => {
     expect(owners!.get(OPEN)!.roles).toContain('everyone');
   });
 
-  it('the machine-owned `synced-groups.yaml` keeps the sync bot as its one owner', async () => {
-    const owners = await svc.eligibleOwnersForPathsAtRef(workspaceId, 'main', ['synced-groups.yaml']);
-    expect([...owners!.get('synced-groups.yaml')!.emails]).toEqual([DIRECTORY_SYNC_BOT_EMAIL]);
+  it('the machine-owned `synced-groups.yaml` keeps the sync bot as its writer, never its owner: owners agree with canOwner', async () => {
+    const SYNCED = 'synced-groups.yaml';
+    const owners = await svc.eligibleOwnersForPathsAtRef(workspaceId, 'main', [SYNCED]);
+    // The root names no owner, so nobody owns it — the bot included.
+    expect(owners!.get(SYNCED)!.emails.size).toBe(0);
+    expect(await svc.canOwner(workspaceId, DIRECTORY_SYNC_BOT_EMAIL, SYNCED)).toBe(false);
+    const writers = await svc.eligibleWritersForPathsAtRef(workspaceId, 'main', [SYNCED]);
+    expect([...writers!.get(SYNCED)!.emails]).toEqual([DIRECTORY_SYNC_BOT_EMAIL]);
   });
 
   it('answers null for a ref that cannot be resolved', async () => {

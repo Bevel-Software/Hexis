@@ -2867,13 +2867,14 @@ export class AccessControlService implements IAccessControl {
     verb: 'write' | 'owner',
   ): Promise<EligibleHoldersAtRef> {
     const result = new Map<string, EligibleHoldersOfPath>();
-    // Machine-owned paths resolve without the model — same answer
-    // eligibleWritersAtRef gives (including at a ref with no usable
+    // Machine-owned paths resolve their WRITERS without the model — same
+    // answer eligibleWritersAtRef gives (including at a ref with no usable
     // roles.yaml), so batched consumers (CR owner-routing, approval state)
-    // agree with the single-path surface. The sync bot is their one writer
-    // and their one owner.
+    // agree with the single-path surface. The rule is a write rule only (see
+    // machineOwnedWriteRule): their owners resolve through the model, as
+    // canOwner and eligibleOwners resolve them.
     for (const p of relativePaths) {
-      if (p === SYNCED_GROUPS_YAML) {
+      if (verb === 'write' && p === SYNCED_GROUPS_YAML) {
         result.set(p, {
           roles: [],
           users: [{ name: DIRECTORY_SYNC_BOT_NAME, email: DIRECTORY_SYNC_BOT_EMAIL }],
