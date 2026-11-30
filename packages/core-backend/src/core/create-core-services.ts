@@ -1767,6 +1767,9 @@ async function buildCoreServices(
   // The file a tool call names as its body, read as the caller on the branch
   // people read: a staged file of theirs, or a knowledge-base file their access
   // lets them read (core's single-path read verdict, asked by their email).
+  // A file a tool call answers with, read as `read_file` reads one: the same
+  // extension-to-reader registry over the same extraction service and cache.
+  const documentResponseReaders = createFileReaderRegistry(docExtractService);
   const fileBodies = fileBodyReader({
     workspaces: workspaceService,
     access: accessControl,
@@ -1818,6 +1821,8 @@ async function buildCoreServices(
       readOnlyOverrides: () => readOnlyHints.overrides(),
       // A tool whose body is declared a file path sends the file's bytes.
       readFileBody: async (userId, ref) => fileBodies.read(await authService.getUserById(userId), ref),
+      // A tool whose response is declared a document answers with its text.
+      readDocumentResponse: (bytes, name) => documentResponseReaders.readerFor(name).read(bytes, name),
       // Each read below is handed the bearer of the request's loopback
       // identity and resolves it as the route it replaces resolves it: every
       // one of those routes runs `manualAuth`, so with the verifier that

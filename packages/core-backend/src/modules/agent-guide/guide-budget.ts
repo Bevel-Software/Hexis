@@ -68,7 +68,10 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
   // since it also says how a file goes as one part of a form: where that is
   // declared, what each part is sent as and what refuses the call (the review
   // asked for each, and a tool author learns it nowhere else); 2,700 before.
-  'tool-manuals': 2_750,
+  // 2,875 since it says how a tool returns a file as text (`format: document`
+  // on `outputs`, the paging inputs and the size limit): a tool author has no
+  // other place to learn the declaration.
+  'tool-manuals': 2_875,
   // The page contract is long by nature (the frame, the bridge, the link
   // rules, pages that load live data), and an agent fetches it only to build
   // a page. 5,650 since `uploadFile` lists the refusal of a whole zip, what
@@ -81,7 +84,8 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
 });
 
 /**
- * Every core section at once: what `section: "all"` returns. 23,450 since
+ * Every core section at once: what `section: "all"` returns. 23,575 since
+ * `tool-manuals` says how a tool returns a file as text (about 120); 23,450 since
  * `access-control` says which writes to an unreadable path get `read_file`'s
  * refusal (about 15); 23,425 since
  * `html-views` lists the refusal of a whole zip to a page's `uploadFile`
@@ -96,7 +100,7 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
  * README); 23,000 since the `onboarding` section (about 1,200) was added;
  * 21,500 before.
  */
-export const WHOLE_GUIDE_TOKEN_BUDGET = 23_450;
+export const WHOLE_GUIDE_TOKEN_BUDGET = 23_575;
 
 /** One task: the start section plus the sections it routes the task to. */
 export const TASK_TOKEN_BUDGET = 6_000;
