@@ -108,7 +108,7 @@ describe('the state several server-workers share, at its chokepoints', () => {
     for (const file of [
       'modules/settings/deployment-settings.service.ts',
       'modules/workspace/startup/shared-startup-phase.ts',
-      'shared/applied-everywhere.ts',
+      'core/applied-everywhere.ts',
     ]) {
       const text = files.find(([name]) => name === file)![1];
       expect(text, file).not.toMatch(/setTimeout\(|setInterval\(/);

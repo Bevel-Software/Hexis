@@ -88,8 +88,8 @@ export interface DbOptions {
    * (`pool.connect`) releases it as broken when it could not be rolled back.
    * Together with `max` this is what bounds a handle against a database that
    * hangs: no more than `max` connections, and no statement waited for
-   * longer than this. Default: no limit, for a handle whose statements may
-   * be long (a migration, a backfill).
+   * longer than this. Unset or zero: no limit, for a handle whose statements
+   * may be long (a migration, a backfill).
    */
   statementTimeoutMs?: number;
   /**
@@ -177,11 +177,11 @@ function keyedClient(keys: PiiKeys | null): typeof pg.Client {
  * handshake would hold a boot (the migration lock is the first thing that
  * asks) with nothing to say and nothing for the restart policy to see. Half
  * a minute is generous for a handshake and short enough for a failed boot to
- * be visible. It bounds only that: a checkout queued behind a saturated pool,
- * or a query on a connection that stopped answering, is bounded by the
- * handle's `statementTimeoutMs` where one is set (the state services' handle
- * sets one; see `core/worker-state.ts`), and is the caller's to bound
- * otherwise, as the advisory lock does.
+ * be visible. The pool applies the same limit to a checkout that waits behind
+ * a saturated pool. It does not bound a query on a connection that stopped
+ * answering: that is bounded by the handle's `statementTimeoutMs` where one
+ * is set (the state services' handle sets one; see `core/worker-state.ts`),
+ * and is the caller's to bound otherwise, as the advisory lock does.
  */
 const CONNECT_TIMEOUT_MS = 30_000;
 
@@ -205,9 +205,11 @@ export function createDb(databaseUrl: string, opts: DbOptions = {}) {
     // The server's limit first, so that it is the server that ends a slow
     // statement and says so; the client's a second later, for a server that
     // says nothing.
-    ...(opts.statementTimeoutMs === undefined
-      ? {}
-      : { statement_timeout: opts.statementTimeoutMs, query_timeout: opts.statementTimeoutMs + 1_000 }),
+    // (Zero is "no limit" to the server; it is no limit here as well, and
+    // not a client limit of one second.)
+    ...(opts.statementTimeoutMs
+      ? { statement_timeout: opts.statementTimeoutMs, query_timeout: opts.statementTimeoutMs + 1_000 }
+      : {}),
     // A startup parameter, applied by the server to every connection this
     // pool opens — not a `SET` run after connecting, which a pooled
     // connection could outlive. The default schema sets nothing, so an

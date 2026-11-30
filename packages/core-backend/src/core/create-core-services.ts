@@ -45,7 +45,7 @@ import type { IFsProbe, ITreeWalker } from '../shared/fs.contract.js';
 import type { IGitRunner } from '../shared/git.contract.js';
 import { ManagedRepository, MANAGED_DEFAULT_BRANCH } from '../modules/settings/managed-repository.js';
 import { RepositorySource, type GitMode } from '../modules/settings/repository-source.js';
-import { AppliedEverywhere } from '../shared/applied-everywhere.js';
+import { AppliedEverywhere } from './applied-everywhere.js';
 import { GitHubAppConnection } from '../modules/github-app/index.js';
 import { AdvisoryLease, AdvisoryLock } from '../modules/database/advisory-lock.js';
 import {
@@ -611,7 +611,7 @@ async function buildCoreServices(
   await state.start();
 
   // WHAT A SAVE APPLIES TO THE RUNNING GRAPH is applied on every server-worker
-  // (see `shared/applied-everywhere.ts`): the way the deployment has its
+  // (see `applied-everywhere.ts`): the way the deployment has its
   // repository, the branch model, the folder names. Each worker has a graph
   // of its own, and the save is served by one of them; left there, the
   // others keep what they started with (no repository and no branch model,

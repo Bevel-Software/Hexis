@@ -609,6 +609,8 @@ export class DeploymentSettingsService {
    * `reread`).
    */
   private ownChanges = 0;
+  /** Counts the times every row was read again and put in the copy's place (see `reload`). */
+  private rereads = 0;
   private readonly noteOwnChange = (): void => void this.ownChanges++;
   private stored = new StoredRows(this.noteOwnChange);
   private readonly crypto: TokenCrypto | null;
@@ -698,6 +700,7 @@ export class DeploymentSettingsService {
       const rows = await this.readRows();
       if (this.ownChanges !== changesWhenAsked) continue;
       this.stored = new StoredRows(this.noteOwnChange, rows);
+      this.rereads++;
       break;
     }
     for (const listener of [...this.reloadListeners]) {
@@ -1248,10 +1251,17 @@ export class DeploymentSettingsService {
   async reload(key: string): Promise<string> {
     const def = this.defs.get(key);
     if (!def || def.secret) return this.resolve(key);
+    const rereadsWhenAsked = this.rereads;
     const rows = await this.db
       .select({ value: deploymentSettings.value, encrypted: deploymentSettings.encrypted })
       .from(deploymentSettings)
       .where(eq(deploymentSettings.key, key));
+    // Every row was read again while this one was out, and put in the copy's
+    // place: that read is not older than this one in any way this worker can
+    // tell, and what this one found is not put over it. (The other way round
+    // is covered where the rows are read again: taking this row into the
+    // copy is one of this worker's own changes, and makes that read repeat.)
+    if (this.rereads !== rereadsWhenAsked) return this.resolve(key);
     const row = rows.find((r) => !r.encrypted);
     if (row) this.stored.set(key, row.value);
     else this.stored.delete(key);

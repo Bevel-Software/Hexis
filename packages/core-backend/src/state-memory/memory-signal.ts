@@ -67,6 +67,9 @@ class Follower implements Followed {
   private again = false;
   /** The last read failed: the copy may be behind, and nothing else will say so. */
   owed = false;
+  /** How many reads have begun, and what the latest one that ended came to. */
+  private begun = 0;
+  private last: { n: number; failed: boolean; err?: unknown } | null = null;
   private stopped = false;
 
   constructor(
@@ -88,11 +91,20 @@ class Follower implements Followed {
   }
 
   async read(): Promise<void> {
-    // Checked again on every turn: of two callers that waited on one read,
-    // the first to go on starts the next, and the second waits on that one.
-    while (this.running) await this.running;
-    if (this.stopped) return;
-    await this.start();
+    // What this caller is owed is the outcome of a read that BEGAN after it
+    // asked. Any such read will do, whoever started it: of many callers that
+    // waited on one read, the first to go on starts the next and the others
+    // take that one's outcome, so they cost one read between them.
+    const asked = this.begun;
+    for (;;) {
+      if (this.last && this.last.n > asked) {
+        if (this.last.failed) throw this.last.err;
+        return;
+      }
+      if (this.running) await this.running;
+      else if (this.stopped) return;
+      else await this.start().catch(() => undefined);
+    }
   }
 
   stop(): void {
@@ -106,6 +118,7 @@ class Follower implements Followed {
   }
 
   private start(): Promise<void> {
+    const n = ++this.begun;
     const read = (async () => {
       // A turn later, so that `running` is set before anything below can
       // clear it (a `reread` that throws at once would otherwise clear it
@@ -114,8 +127,10 @@ class Follower implements Followed {
       try {
         await this.reread();
         this.owed = false;
+        this.last = { n, failed: false };
       } catch (err) {
         this.owed = true;
+        this.last = { n, failed: true, err };
         throw err;
       } finally {
         this.running = null;

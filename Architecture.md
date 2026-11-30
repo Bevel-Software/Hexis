@@ -126,11 +126,13 @@ supervisor/       # the parent process that starts the workers; node built-ins o
 | Work on a timer | `JobDeclaration` | Declared `once` (one worker runs it) or `every-worker`. No `setInterval` in a module |
 | A copy kept for speed | a cache, dropped through an `InvalidationRelay` | `invalidate` drops here and tells the others; a worker that may have missed a message drops everything |
 | A copy that cannot simply be dropped (settings, what a run came to, a session's focus) | `ISignal.follow` | The truth is a shared record or a table. Whoever changes it publishes a topic that carries no state, and each worker reads the truth again: on that topic, after a gap, and until the read succeeds. One read at a time. No module keeps a timer of its own to retry such a read |
-| A value one worker applies to its graph and every worker must apply | `AppliedEverywhere` (`shared/`) | A numbered record plus a topic. The database orders the writes, so no clock is compared |
+| A value one worker applies to its graph and every worker must apply | `AppliedEverywhere` (`core/`, used by the wiring) | A numbered record plus a topic. The database orders the writes, so no clock is compared |
 
 A signal can arrive late, twice, or after a newer one. So a signal says THAT something changed, never what it changed to, wherever the workers must end up agreeing. The exceptions carry something whose late or repeated arrival costs a redraw (an event for a browser's stream).
 
-The state services have a database handle of their own (`core/worker-state.ts`), with a time limit on every statement and a few connections taken out of the worker's `DB_POOL_MAX`. That is the one place a database that stops answering is bounded for them: the limit is one number, given there to the pool and to the session connection, and nothing in `state-postgres/` chooses a statement limit or caps its outstanding statements for itself (`core/__tests__/state-chokepoints.test.ts` reads the source for all three rules).
+The state services have a database handle of their own (`core/worker-state.ts`), with a time limit on every statement and a few connections taken out of the worker's `DB_POOL_MAX`. That is the one place a database that stops answering is bounded for them: the limit is one number, given there to the pool and to the session connection.
+
+`core/__tests__/state-chokepoints.test.ts` reads the source for what can be read off it: every Postgres state service is built in `worker-state.ts` on that handle, and no file in `state-postgres/` but the session's sets a statement limit; only the listed files listen for the gap themselves; only `worker-state.ts` calls the retry, and the modules that follow set no timer.
 
 An **empty** `new Map()`, `Set`, `WeakMap` or `WeakSet` held in a class field or at module level, a `setInterval` and a lock made by hand are lint errors in `modules/` (`bevel/no-worker-local-state`). A collection built with its contents is a lookup table and passes. Where an empty one is right (a memo of something already on disk, a per-connection table), the disable comment says why it is safe on N workers.
 

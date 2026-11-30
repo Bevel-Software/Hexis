@@ -131,9 +131,11 @@ export class RepositorySource {
    */
   async takeEffect(): Promise<void> {
     this.inEffect = this.chosen();
-    // Waited for, and a failure is the caller's: whoever listens records the
-    // mode where the other server-workers read it, and a save that could not
-    // do that has not finished.
+    // Each listener is waited for, in turn, so that what the caller does
+    // next comes after what they did (the graph's listener records the mode
+    // where the other server-workers read it). A listener that rejects
+    // rejects this call; what a listener does about its own failure is its
+    // own to decide (the graph's logs it and makes the record later).
     for (const listener of [...this.tookEffect]) await listener(this.inEffect);
   }
 

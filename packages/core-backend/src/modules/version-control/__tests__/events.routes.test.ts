@@ -256,8 +256,8 @@ describe('the event stream, with several server-workers', () => {
     await hub.settled();
     // What was told for the first setting, arriving now; and again.
     const late = hub.join('late');
-    late.publish({ name: 'event-session-changed' }, { sessionId: 's1' });
-    late.publish({ name: 'event-session-changed' }, { sessionId: 's1' });
+    late.publish({ name: 'event-session-changed' }, { session: 'alice/s1' });
+    late.publish({ name: 'event-session-changed' }, { session: 'alice/s1' });
     await hub.settled();
     // One event for each workspace, the old one first: only the one the stream is on arrives.
     a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });

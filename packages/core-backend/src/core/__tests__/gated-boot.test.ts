@@ -469,19 +469,100 @@ describe('startCore with several server-workers', () => {
    * The same when the telling arrives late, twice or out of turn: it carries
    * nothing, so the worst it does is start a read of the record as it is.
    */
-  it('a telling that arrives late or again starts a read, and cannot shut a worker on a run that is over', async () => {
+  it('a telling that arrives late or again starts a read of the record as it is, and cannot shut a worker on a run that is over', async () => {
     const { worker, hub } = deployment(() => Promise.resolve());
+    // b's reads of the record are counted, with what each found.
+    const found: Array<string | undefined> = [];
+    const countedReads = (shared: ISharedState): ISharedState => ({
+      counter: (declaration) => shared.counter(declaration),
+      sweepExpired: () => shared.sweepExpired(),
+      store: (declaration) => {
+        const store = shared.store(declaration);
+        return new Proxy(store, {
+          get: (target, property) => {
+            const value = target[property as keyof typeof target] as unknown;
+            if (typeof value !== 'function') return value;
+            if (property !== 'get') return (value as (...args: unknown[]) => unknown).bind(target);
+            return async (key: string) => {
+              const record = (await target.get(key)) as { status?: string } | undefined;
+              found.push(record?.status);
+              return record;
+            };
+          },
+        });
+      },
+    });
     const a = worker('a');
-    const b = worker('b');
+    // b hears nothing of the run itself: only the late tellings below reach it.
+    const bsOwn = new MemorySignalHub();
+    const b = worker('b', 'boot-1', { cutOff: bsOwn, readsThrough: countedReads });
     await a.core.kbStartupRunner.runAll();
     await hub.settled();
+    await bsOwn.settled();
+    expect(found).toEqual([]);
+    // What was told when the run STARTED, arriving now, long after it ended; and again.
+    const late = bsOwn.join('late');
+    late.publish(STARTUP_PHASE_STATE, null);
+    await bsOwn.settled();
+    late.publish(STARTUP_PHASE_STATE, null);
+    await bsOwn.settled();
+    // Each started a read, and each read found the run finished: nothing in
+    // the telling could say "running", because the telling says nothing.
+    expect(found).toEqual(['ok', 'ok']);
     expect(b.phase.runningElsewhere()).toBe(false);
-    // What was told when the run started, arriving now.
-    const late = hub.join('late');
-    late.publish(STARTUP_PHASE_STATE, null);
-    late.publish(STARTUP_PHASE_STATE, null);
+    expect(b.phase.failure()).toBeNull();
+  });
+
+  /**
+   * A read of the record that began before this worker's own run ended may
+   * be answered after it, with what the phase stood at then (another
+   * worker's failure). The run's end is told to the others and not to
+   * itself, so nothing else would make this worker read its own record: it
+   * reads it itself, after the late one, and ends on what the phase stands
+   * at now.
+   */
+  it('a failure read before this worker\'s own run, and answered after it, does not outlast the run', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let fail = true;
+    let answer: (() => void) | undefined;
+    let hold = false;
+    const { worker, hub } = deployment(async () => {
+      if (fail) throw new ClassifiedFailure('git fetch failed: could not resolve host', gitFailure('unreachable'));
+    });
+    const slowReads = (shared: ISharedState): ISharedState => ({
+      counter: (declaration) => shared.counter(declaration),
+      sweepExpired: () => shared.sweepExpired(),
+      store: (declaration) => {
+        const store = shared.store(declaration);
+        return new Proxy(store, {
+          get: (target, property) => {
+            const value = target[property as keyof typeof target] as unknown;
+            if (typeof value !== 'function') return value;
+            if (property !== 'get' || !hold) return (value as (...args: unknown[]) => unknown).bind(target);
+            return async (key: string) => {
+              const record = await target.get(key);
+              hold = false;
+              await new Promise<void>((resolve) => (answer = resolve));
+              return record;
+            };
+          },
+        });
+      },
+    });
+    const a = worker('a', null);
+    const b = worker('b', null, { readsThrough: slowReads });
+    // a's run fails; b starts reading that record, and the read is held.
+    hold = true;
+    await a.core.kbStartupRunner.runAll().catch(() => undefined);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    // b runs the phase itself, and it finishes clean.
+    fail = false;
+    const own = b.core.kbStartupRunner.runAll();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The old read is answered now: a's failure.
+    answer!();
+    await own;
     await hub.settled();
-    expect(b.phase.runningElsewhere()).toBe(false);
     expect(b.phase.failure()).toBeNull();
   });
 

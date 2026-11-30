@@ -135,6 +135,101 @@ describe('AppliedEverywhere', () => {
   });
 
   /**
+   * A read of another worker's value takes a moment. A value this worker
+   * applies in that moment is the later one, though the record does not say
+   * so yet. Put over it, the read would leave this worker's graph on the
+   * other's value while the record, a moment later, says its own.
+   */
+  it('a value read from the record is not put over one this worker applied while the read was out', async () => {
+    let answer: (() => void) | undefined;
+    let hold = false;
+    // b's reads of the record are answered when the test says so, with what they found when they were made.
+    const slowReads = (shared: ISharedState): ISharedState => ({
+      counter: (declaration) => shared.counter(declaration),
+      sweepExpired: () => shared.sweepExpired(),
+      store: (declaration) => {
+        const store = shared.store(declaration);
+        return new Proxy(store, {
+          get: (target, property) => {
+            const value = target[property as keyof typeof target] as unknown;
+            if (typeof value !== 'function') return value;
+            if (property !== 'get') return (value as (...args: unknown[]) => unknown).bind(target);
+            return async (key: string) => {
+              const found = await target.get(key);
+              if (hold) await new Promise<void>((resolve) => (answer = resolve));
+              return found;
+            };
+          },
+        });
+      },
+    });
+    const { worker, hub } = deployment({ sharedFor: (name, shared) => (name === 'b' ? slowReads(shared) : shared) });
+    const a = worker('a');
+    const b = worker('b');
+    await Promise.all([a.applied.follow(), b.applied.follow()]);
+    // a applies; b starts reading it.
+    hold = true;
+    await a.applied.applied('from-a');
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    hold = false;
+    // b applies its own while that read is out, and then the read is answered.
+    const mine = b.applied.applied('from-b');
+    answer!();
+    await mine;
+    await hub.settled();
+    // b was never handed a's value: its own is the later, on b and in the record.
+    expect(b.has.from).toEqual([]);
+    expect(a.has.value).toBe('from-b');
+    expect(b.applied.version).toBe(2);
+  });
+
+  /**
+   * A worker may apply before it has started taking what the others apply
+   * (its graph is still being built). Its writes go through the same one
+   * queue from the start, so two of them leave in the order they were
+   * applied, and what the others applied meanwhile is not lost: it is taken
+   * when the worker starts following.
+   */
+  it('values applied before following starts are written in order, one at a time', async () => {
+    const shared = new MemorySharedState();
+    const hub = new MemorySignalHub();
+    let inFlight = 0;
+    let most = 0;
+    const counting: ISharedState = {
+      counter: (declaration) => shared.counter(declaration),
+      sweepExpired: () => shared.sweepExpired(),
+      store: (declaration) => {
+        const store = shared.store(declaration);
+        return new Proxy(store, {
+          get: (target, property) => {
+            const value = target[property as keyof typeof target] as unknown;
+            if (typeof value !== 'function') return value;
+            if (property !== 'update') return (value as (...args: unknown[]) => unknown).bind(target);
+            return async (...args: unknown[]) => {
+              inFlight++;
+              most = Math.max(most, inFlight);
+              await new Promise((resolve) => setTimeout(resolve, 10));
+              const out = await (value as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+              inFlight--;
+              return out;
+            };
+          },
+        });
+      },
+    };
+    const early = new AppliedEverywhere<string>({ shared: counting, signal: hub.join('early') }, 'test-early', () => undefined);
+    const seen: string[] = [];
+    const other = new AppliedEverywhere<string>({ shared, signal: hub.join('other') }, 'test-early', (value) => void seen.push(value));
+    await other.follow();
+    // Not following yet.
+    await Promise.all([early.applied('first'), early.applied('second')]);
+    await hub.settled();
+    expect(most).toBe(1);
+    expect(seen.at(-1)).toBe('second');
+    expect(early.version).toBe(other.version);
+  });
+
+  /**
    * A value that could not be TAKEN (applying it threw) is a read that
    * failed: it is still there to take when the read is made again.
    */

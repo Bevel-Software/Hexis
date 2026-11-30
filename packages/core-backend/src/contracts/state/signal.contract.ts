@@ -59,13 +59,16 @@ export type SignalListener<T> = (payload: T, origin: SignalOrigin) => void | Pro
  */
 export interface Followed {
   /**
-   * Read now, and resolve once a read that began after this call has
-   * succeeded. Waits for a read under way first, so two never run at once.
-   * Rejects when that read fails; the copy is then also owed a read, which
-   * is made again without being asked.
+   * Resolve once a read that began after this call has succeeded. Waits for
+   * a read under way first, so two never run at once; callers that ask
+   * together share one read. Rejects when that read fails; the copy is then
+   * also owed a read, which is made again without being asked.
+   *
+   * After {@link stop} it resolves without a read having been made: the copy
+   * is no longer kept, and whoever stopped it is shutting down.
    */
   read(): Promise<void>;
-  /** Stop following: nothing more is read. */
+  /** Stop following: nothing more is read, and a `read()` waiting for one resolves once the read under way has ended. */
   stop(): void;
 }
 

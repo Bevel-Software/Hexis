@@ -507,8 +507,9 @@ export function createSetupRoutes(
        * What is left pinned is a save that changes the mode WITHOUT moving
        * the repository, which no path produces today; it keeps the restart.
        */
-      // Waited for: the mode is recorded for the other server-workers before
-      // the startup phase below runs for it.
+      // Waited for: the mode's record for the other server-workers is written
+      // before the startup phase below runs for it. When that write fails it
+      // is logged, made again later, and the save goes on to the phase.
       if (source && (!wasServing || repositoryChange.changing)) await source.takeEffect();
       /**
        * The restart the mode owes is read off the two modes themselves, not

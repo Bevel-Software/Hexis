@@ -174,6 +174,35 @@ describe('ISignal.follow', () => {
     });
   });
 
+  /** Many callers that ask together are owed a read that began after they asked, and one such read serves them all. */
+  it('callers that ask together share one read, not one each', async () => {
+    const { hub, b } = deployment();
+    let reads = 0;
+    const followed = b.follow(CHANGED, async () => {
+      reads++;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    // One read is out when ten callers ask.
+    const first = followed.read();
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await Promise.all(Array.from({ length: 10 }, () => followed.read()));
+    await first;
+    await hub.settled();
+    // The one that was out, and one after it for all ten.
+    expect(reads).toBe(2);
+  });
+
+  it('a read that fails fails every caller that was waiting on it', async () => {
+    const { hub, b } = deployment();
+    const followed = b.follow(CHANGED, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      throw new Error('connection refused');
+    });
+    const outcomes = await Promise.allSettled([followed.read(), followed.read(), followed.read()]);
+    expect(outcomes.map((o) => o.status)).toEqual(['rejected', 'rejected', 'rejected']);
+    await hub.settled();
+  });
+
   it('a stopped copy reads nothing more, and stopping the signal waits for the reads under way', async () => {
     const { hub, a, b } = deployment();
     let reads = 0;

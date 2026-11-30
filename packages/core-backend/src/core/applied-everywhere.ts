@@ -34,7 +34,14 @@ export class AppliedEverywhere<T> {
   private known = 0;
   /** A value this worker applied and has not yet written to the record. */
   private unwritten: { value: T } | null = null;
-  private followed: Followed | null = null;
+  /** Whether what the others apply is taken yet: from {@link follow} on. */
+  private taking = false;
+  /**
+   * The ONE queue everything here goes through, from the start: a write of
+   * this worker's value and a read of another's are never two at once, and
+   * two writes of this worker's leave in the order they were applied.
+   */
+  private readonly followed: Followed;
 
   /**
    * @param name What is applied, as the name of its record and of its signal: lowercase words and dashes.
@@ -44,7 +51,9 @@ export class AppliedEverywhere<T> {
     private readonly state: { shared: ISharedState; signal: ISignal },
     private readonly name: string,
     private readonly take: (value: T, version: number) => void,
-  ) {}
+  ) {
+    this.followed = state.signal.follow({ name }, () => this.catchUp());
+  }
 
   /** The number of the record this worker's value is from. For whoever stamps work with what it was done under. */
   get version(): number {
@@ -60,9 +69,13 @@ export class AppliedEverywhere<T> {
     this.known = (await this.record().get(KEY))?.v ?? 0;
   }
 
-  /** Start following. Resolves once whatever was applied since {@link begin} has been taken. */
+  /**
+   * Start taking what the others apply. Resolves once whatever was applied
+   * since {@link begin} has been taken. (Before this, a telling is heard and
+   * nothing is taken: what `take` applies it to may not exist yet.)
+   */
   async follow(): Promise<void> {
-    this.followed ??= this.state.signal.follow({ name: this.name }, () => this.catchUp());
+    this.taking = true;
     await this.followed.read();
   }
 
@@ -74,14 +87,14 @@ export class AppliedEverywhere<T> {
    */
   async applied(value: T): Promise<void> {
     this.unwritten = { value };
-    await (this.followed ? this.followed.read() : this.catchUp());
+    await this.followed.read();
   }
 
   private record() {
     return this.state.shared.store<{ value: T; v: number }>({ name: this.name });
   }
 
-  /** Bring the record and this worker's value together. One at a time: run through {@link followed}. */
+  /** Bring the record and this worker's value together. One at a time: only ever run through {@link followed}. */
   private async catchUp(): Promise<void> {
     for (let owed = this.unwritten; owed; owed = this.unwritten) {
       const written = await this.record().update(KEY, (current) => ({ value: owed.value, v: (current?.v ?? 0) + 1 }));
@@ -91,7 +104,12 @@ export class AppliedEverywhere<T> {
       this.state.signal.publish({ name: this.name }, null);
       if (!this.unwritten) return;
     }
+    if (!this.taking) return;
     const latest = await this.record().get(KEY);
+    // A value this worker applied while that read was out is the later one,
+    // though the record does not say so yet: what was read is not put over
+    // it. It is written by the run that `applied` queued behind this one.
+    if (this.unwritten) return;
     if (!latest || latest.v <= this.known) return;
     // Known only once it has been taken: a `take` that throws is a read that
     // failed, and the value must still be there to take when it is made again.

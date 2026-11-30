@@ -206,15 +206,12 @@ export class SharedStartupPhase {
     // Of a run for an earlier putting-in-effect than the one a run is
     // expected for: the run before the move. The expectation stands.
     if (this.expected && (record.modeV ?? 0) >= this.expected.modeV) this.expected = null;
-    // A record this worker wrote: nothing is running elsewhere, and what its
-    // own run came to it knows already. (Its own `running`, read back in the
-    // middle of its run, must not be taken for a run elsewhere: nothing
-    // would end that, as a run's end is told to the others and not to itself.)
-    if (record.by === this.opts.state?.signal.workerId) {
-      this.elsewhere = false;
-      return;
-    }
-    this.elsewhere = record.status === 'running';
+    // The record is what the phase stands at, whoever wrote it, this worker
+    // included: its own finished run is read here like any other (see
+    // `run`), so an older record that a read brought late cannot outlast it.
+    // Only "running ELSEWHERE" is about who: this worker's own `running`,
+    // read back in the middle of its run, is not a run elsewhere.
+    this.elsewhere = record.status === 'running' && record.by !== this.opts.state?.signal.workerId;
     if (record.status === 'ok') {
       this.failureText = null;
       this.failureClass = null;
@@ -232,13 +229,30 @@ export class SharedStartupPhase {
   async run(runOnce: () => Promise<void>, opts: PhaseRunOptions = {}): Promise<void> {
     try {
       await this.runShared(runOnce, opts);
+      await this.readAfterOwnRun();
       this.failureText = null;
       this.failureClass = null;
     } catch (err) {
+      await this.readAfterOwnRun();
       this.failureText = this.opts.redact(err instanceof Error ? err.message : String(err));
       this.failureClass = this.opts.classify(err);
       throw err;
     }
+  }
+
+  /**
+   * Read the record once this worker's own run is over. A run's end is told
+   * to the others and not to itself, so nothing else would make this worker
+   * read the record it has just written; and a read that began before the
+   * run ended may still be out, with what the phase stood at then. Reads are
+   * one at a time, so this one comes after it, and what this worker knows
+   * ends on the record as it is now. A read that fails here is made again by
+   * the catch-up, like any other.
+   */
+  private async readAfterOwnRun(): Promise<void> {
+    await this.followed?.read().catch((err: unknown) =>
+      log.warn(`could not read the startup phase's record after this worker's run; it is read again shortly: ${String(err)}`),
+    );
   }
 
   private async runShared(runOnce: () => Promise<void>, opts: PhaseRunOptions): Promise<void> {
