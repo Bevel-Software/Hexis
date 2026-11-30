@@ -5,8 +5,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 
-import { NodeFs } from '../../kb-fs/node-fs.js';
-import type { WorkspaceService } from '../../workspace/workspace.service.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
+import type { WorkspaceService } from '../../workspace/index.js';
 import { AccessControlService } from '../access-control.service.js';
 import { DIRECTORY_SYNC_BOT_EMAIL } from '../directory-sync-bot.js';
 
@@ -69,7 +69,7 @@ describe('AccessControlService.eligibleOwnersForPathsAtRef', () => {
       getWorkspacePath: async () => workspaceDir,
       ensureRemotesFetched: async () => undefined,
     } as unknown as WorkspaceService;
-    svc = new AccessControlService(stub, KB_DIR, new NodeFs());
+    svc = new AccessControlService(stub, KB_DIR, realDisk());
   });
 
   afterAll(async () => {
