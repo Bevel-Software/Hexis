@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { realDisk } from '../../../../__tests__/real-disk.js';
-import { NodeGitRunner } from '../../../version-control/git/node-git-runner.js';
+import { NodeGitRunner } from '../../../version-control/index.js';
 import { gitCredentials } from '../../../../shared/git.contract.js';
 import type { WalkedEntry } from '../../../../shared/fs.contract.js';
 import { GitStoreObjects, StoreTree } from '../store-tree.js';
@@ -200,6 +200,24 @@ describe('StoreTree applies a step\'s ops as a checkout takes them', () => {
     expect(byPath.get('tools/run.sh')).toMatchObject({ mode: '100755' });
   });
 
+  it('keeps a folder an op emptied, as the disk keeps it, until the commit (which holds no empty folder)', async () => {
+    const tree = newTree();
+    const at = (rel: string) => path.join(storeRoot(), rel);
+    // Every file of Plugins/beta-two removed, the one file of `Knowledge/a b` moved out.
+    await tree.remove('Plugins/beta-two/access.md');
+    await tree.remove('Plugins/beta-two/broken.json');
+    await tree.move('Knowledge/a b/c.md', 'Moved.md');
+    expect(await tree.listDir(at('Plugins/beta-two'))).toEqual([]);
+    expect(shape(await tree.listDir(at('Plugins')))).toContain('beta-two:d');
+    expect((await tree.lstatOrNull(at('Knowledge/a b')))?.isDirectory()).toBe(true);
+    // A folder lands on an empty one, as `rename` lands it, and takes its place.
+    await tree.move('Knowledge/a-b', 'Plugins/beta-two');
+    expect(shape(await tree.listDir(at('Plugins/beta-two')))).toEqual(['d.md:f']);
+    // What reaches the commit is files only.
+    expect((await tree.changes()).every((c) => !c.path.endsWith('/'))).toBe(true);
+    expect((await tree.changes()).map((c) => c.path)).not.toContain('Knowledge/a b');
+  });
+
   it('counts a file moved away and back, or a removal of nothing, as no change', async () => {
     const tree = newTree();
     await tree.move('README.md', 'Elsewhere.md');
@@ -245,6 +263,11 @@ describe('StoreTree and links', () => {
     await run(['update-index', '--add', '--cacheinfo', `120000,${toReadme},readme-link`]);
     await run(['update-index', '--add', '--cacheinfo', `120000,${toPlugins},plugins-link`]);
     await run(['update-index', '--add', '--cacheinfo', `120000,${outside},Knowledge/out-link`]);
+    // Two links that lead to each other: a loop.
+    const toLoopB = await run(['hash-object', '-w', '--stdin'], 'loop-b');
+    const toLoopA = await run(['hash-object', '-w', '--stdin'], 'loop-a');
+    await run(['update-index', '--add', '--cacheinfo', `120000,${toLoopB},loop-a`]);
+    await run(['update-index', '--add', '--cacheinfo', `120000,${toLoopA},loop-b`]);
     const tree = await run(['write-tree']);
     const linkCommit = await run(['commit-tree', tree, '-p', commit, '-m', 'links']);
     linked = new StoreTree(storeRoot(), linkCommit, tree, new GitStoreObjects(runner, repo));
@@ -258,6 +281,10 @@ describe('StoreTree and links', () => {
     expect(await linked.readTextFile(at('readme-link'))).toBe('# Readme\n');
     expect(await linked.statOrNull(at('Knowledge/out-link'))).toBeNull();
     await expect(linked.readTextFile(at('Knowledge/out-link'))).rejects.toMatchObject({ code: 'ENOENT' });
+    // A loop is a broken tree, as the disk says (ELOOP), never an absent file.
+    await expect(linked.readTextFile(at('loop-a'))).rejects.toMatchObject({ code: 'ELOOP' });
+    await expect(linked.statOrNull(at('loop-a'))).rejects.toMatchObject({ code: 'ELOOP' });
+    await expect(linked.readJsonObject(at('loop-a'))).rejects.toMatchObject({ code: 'ELOOP' });
     // A walk lists a link as neither file nor folder, as the disk does.
     expect(shape(await linked.listDir(storeRoot()))).toContain('readme-link:l');
   });

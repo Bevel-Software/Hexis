@@ -28,6 +28,7 @@ import { createFileReaderRegistry } from '../modules/workspace/file-readers/file
 import { RoutineWritePolicyService } from '../modules/workspace/routine-write-policy.js';
 import { KbStartupRunner } from '../modules/workspace/startup/kb-startup-runner.js';
 import { StartupFs } from '../modules/workspace/startup/startup-fs.js';
+import { GitStoreObjects } from '../modules/workspace/startup/store-tree.js';
 import { GroupsToPluginsStep } from '../modules/workspace/startup/steps/groups-to-plugins.step.js';
 import { PluginDisplayNamesStep } from '../modules/workspace/startup/steps/plugin-display-names.step.js';
 import { PluginManifestsStep } from '../modules/workspace/startup/steps/plugin-manifests.step.js';
@@ -814,6 +815,8 @@ export async function createCoreServices(
     // instance the workspace service holds (see `kbRepository` above).
     repository: kbRepository,
     startupFs,
+    // What the drafts a run serves from the repository read it through: one per run.
+    storeObjects: (repositoryDir) => new GitStoreObjects(gitRunner, repositoryDir),
     // For the one-time removal of draft checkouts (`KB_REMOVE_DRAFT_CHECKOUTS`):
     // a checkout with anything queued or locked in it stays, and one that went
     // leaves the workspace service's cache. Reaches FORWARD to the services,
