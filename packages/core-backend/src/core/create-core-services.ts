@@ -48,7 +48,7 @@ import { ManagedRepository, MANAGED_DEFAULT_BRANCH } from '../modules/settings/m
 import { RepositorySource } from '../modules/settings/repository-source.js';
 import { GitHubAppConnection } from '../modules/github-app/index.js';
 import { AdvisoryLease, AdvisoryLock } from '../modules/database/advisory-lock.js';
-import { holdCommitWorkerLease, holdable, withStartupTask, type LeaseLoopHandle } from './lifecycle.js';
+import { holdCommitWorkerLease, holdable, withStartupTask, type LeaseLoopHandle, type LeasedWorker } from './lifecycle.js';
 
 /** The hosted MCP endpoint at a deployment address, with any userinfo stripped. */
 function mcpEndpointUrl(publicBackendUrl: string): string {
@@ -147,7 +147,7 @@ import { assertGitVersion } from '../modules/version-control/git/git-version.js'
 import { DiffService } from '../modules/diff/diff.service.js';
 import { ChangeRequestReviewService } from '../modules/version-control/change-request-review/change-request-review.service.js';
 import { FileLockService } from '../modules/version-control/file-lock.service.js';
-import { DraftSavesService, VersionControlEventBus } from '../modules/version-control/index.js';
+import { DraftBundleWorker, DraftBundler, DraftSavesService, VersionControlEventBus, bundleWindowMs } from '../modules/version-control/index.js';
 import { FileChangeNotifier } from '../modules/kb-fs/file-change-notifier.js';
 import { StarterPackService } from '../modules/onboarding/starter-pack.service.js';
 import { VersionControlService } from '../modules/version-control/version-control.service.js';
@@ -1807,7 +1807,28 @@ export async function createCoreServices(
   // Holdable: a move to another repository stops the worker for as long as
   // working copies are being set aside and cloned again, without giving up
   // the lease (see `holdable` in `core/lifecycle.ts`).
-  const leased = holdable(withStartupTask(pendingCommitsWorker, reconcileQueue));
+  // A draft with no checkout: its saves held in the database become one commit
+  // per person on the draft, published, once its oldest is older than the
+  // bundling window (`KB_SAVE_BUNDLE_WINDOW_MS`, three minutes by default).
+  // Each person's commit is announced as a save's is, as that person.
+  const draftBundler = new DraftBundler({
+    saves: draftSaves,
+    runner: gitRunner,
+    repoDir: kbRepository.dir,
+    landed: ({ workspaceId, branch, paths, authorEmail }) => {
+      void authService.getUserByEmail(authorEmail).then(
+        (byUser) => {
+          // An address with no account (erased since the save) has no one for a reaction to act as.
+          if (byUser) versionControlHooks.commitLanded({ workspaceId, branch, paths: paths.map((p) => `${kbDirName}/${p}`), byUser });
+        },
+        () => undefined,
+      );
+    },
+  });
+  const draftBundleWorker = new DraftBundleWorker(draftBundler, bundleWindowMs(process.env.KB_SAVE_BUNDLE_WINDOW_MS));
+  const leased = holdable(
+    alongside(withStartupTask(pendingCommitsWorker, reconcileQueue), draftBundleWorker),
+  );
 
   // SSO providers. The array REFERENCE is shared with the caller's port — an
   // overlay pushes its own plugins into it after construction (they mount when
@@ -2003,5 +2024,18 @@ export async function createCoreServices(
     managedSignIns: ports.managedSignIns ?? null,
     usageMeter: ports.usageMeter ?? unmeteredLlmUsage,
     authProviders,
+  };
+}
+
+/** Two workers run as one, for the lease: started together, stopped together. */
+function alongside(a: LeasedWorker, b: LeasedWorker): LeasedWorker {
+  return {
+    start() {
+      a.start();
+      b.start();
+    },
+    async stop() {
+      await Promise.all([a.stop(), b.stop()]);
+    },
   };
 }

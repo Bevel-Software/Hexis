@@ -1,0 +1,245 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { NodeGitRunner } from '../index.js';
+import { GitDraftStore } from '../../workspace/index.js';
+import { DraftBundleWorker, DraftBundler, bundleWindowMs, commitMessage } from '../draft-bundler.js';
+import type { DraftSave, DraftSavesService } from '../draft-saves.service.js';
+
+/**
+ * The bundler on real git: a draft's saves held in the database become one
+ * commit per person on the draft, published, and only what it committed is
+ * removed. The saves table is stood in for by a list with the same rules.
+ */
+
+const execFileAsync = promisify(execFile);
+const DRAFT = 'ann/draft';
+const WS = encodeURIComponent(DRAFT);
+const ENV = { ...process.env, GIT_AUTHOR_NAME: 'Seed', GIT_AUTHOR_EMAIL: 'seed@x', GIT_COMMITTER_NAME: 'Seed', GIT_COMMITTER_EMAIL: 'seed@x' };
+const git = async (cwd: string, args: string[]) => (await execFileAsync('git', args, { cwd, env: ENV })).stdout.toString().trim();
+
+let root: string;
+let upstream: string;
+let repo: string;
+let seed: string;
+const savedEnv: Record<string, string | undefined> = {};
+
+beforeAll(() => {
+  for (const [k, v] of Object.entries({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'false' })) {
+    savedEnv[k] = process.env[k];
+    process.env[k] = v;
+  }
+});
+afterAll(() => {
+  for (const [k, v] of Object.entries(savedEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'draft-bundler-'));
+  upstream = path.join(root, 'upstream.git');
+  seed = path.join(root, 'seed');
+  repo = path.join(root, 'repo.git');
+  await git(root, ['init', '-q', '--bare', '-b', 'main', upstream]);
+  await fs.mkdir(seed);
+  await git(seed, ['init', '-q', '-b', 'main']);
+  await fs.mkdir(path.join(seed, 'KnowledgeBase'));
+  await fs.writeFile(path.join(seed, 'KnowledgeBase', 'Guide.md'), '# Guide\n');
+  await fs.writeFile(path.join(seed, 'KnowledgeBase', 'Old.md'), '# Old\n');
+  await git(seed, ['add', '-A']);
+  await git(seed, ['commit', '-qm', 'main']);
+  await git(seed, ['checkout', '-q', '-b', DRAFT]);
+  await git(seed, ['remote', 'add', 'origin', upstream]);
+  await git(seed, ['push', '-q', 'origin', 'main', DRAFT]);
+  // The shared repository, as KbRepository keeps it: bare, with origin's branches as remote-tracking refs.
+  await git(root, ['init', '-q', '--bare', repo]);
+  await git(repo, ['remote', 'add', 'origin', upstream]);
+  await git(repo, ['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
+  await git(repo, ['config', 'user.name', 'Bevel Workflow']);
+  await git(repo, ['config', 'user.email', 'workflow@bevel']);
+  await git(repo, ['fetch', '-q', 'origin']);
+});
+
+afterEach(async () => {
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+/** The saves table, as a list with its rules: one row per file, a new id per save, removal by id. */
+function savesTable() {
+  const rows = new Map<string, DraftSave & { workspaceId: string; branch: string }>();
+  let n = 0;
+  const saves: Pick<DraftSavesService, 'savesOf' | 'removeBundled' | 'draftsWithSavesBefore'> = {
+    savesOf: async (ws) => [...rows.values()].filter((r) => r.workspaceId === ws).sort((a, b) => a.path.localeCompare(b.path)),
+    removeBundled: async (ws, list) => {
+      let removed = 0;
+      for (const { path: p, saveId } of list) {
+        const row = rows.get(`${ws} ${p}`);
+        if (row && row.saveId === saveId) {
+          rows.delete(`${ws} ${p}`);
+          removed++;
+        }
+      }
+      return removed;
+    },
+    draftsWithSavesBefore: async (before) => {
+      const out = new Map<string, { workspaceId: string; branch: string }>();
+      for (const r of rows.values()) if (r.savedAt < before) out.set(r.workspaceId, { workspaceId: r.workspaceId, branch: r.branch });
+      return [...out.values()];
+    },
+  };
+  const record = (p: string, blobId: string | null, who: { authorName: string; authorEmail: string }, mode: '100644' | '100755' = '100644', at = new Date(Date.now() + n)) => {
+    rows.set(`${WS} ${p}`, { workspaceId: WS, branch: DRAFT, path: p, blobId, mode: blobId === null ? null : mode, ...who, savedAt: at, saveId: `save-${++n}` });
+  };
+  return { saves, record, rows };
+}
+
+const ANN = { authorName: 'Ann', authorEmail: 'ann@x.io' };
+const BOB = { authorName: 'Bob', authorEmail: 'bob@x.io' };
+
+describe('DraftBundler', () => {
+  it('makes one commit per person, in the order of their first saves, publishes them, and removes what it committed', async () => {
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record, rows } = savesTable();
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide, by Ann\n')), ANN);
+    record('KnowledgeBase/Run.sh', await store.putContent(Buffer.from([0, 1, 2, 255])), BOB, '100755');
+    record('KnowledgeBase/Old.md', null, BOB);
+    record('KnowledgeBase/New.md', await store.putContent(Buffer.from('# New\n')), ANN);
+    const landed: unknown[] = [];
+    const bundler = new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo, landed: (e) => landed.push(e) });
+
+    const outcome = await bundler.bundle(WS, DRAFT);
+    expect(outcome.kind).toBe('committed');
+    expect(rows.size).toBe(0);
+
+    // On the remote: Ann's commit, then Bob's, each authored by its person.
+    const log = (await git(upstream, ['log', '--format=%an <%ae>|%cn|%s', '-3', DRAFT])).split('\n');
+    expect(log).toEqual(['Bob <bob@x.io>|Bevel Workflow|Update 2 files', 'Ann <ann@x.io>|Bevel Workflow|Update 2 files', 'Seed <seed@x>|Seed|main']);
+    expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/Guide.md`])).toBe('# Guide, by Ann');
+    expect(await git(upstream, ['show', `${DRAFT}~1:KnowledgeBase/New.md`])).toBe('# New');
+    expect(await git(upstream, ['ls-tree', DRAFT, 'KnowledgeBase/Run.sh'])).toMatch(/^100755 blob/);
+    expect(await git(upstream, ['ls-tree', DRAFT, 'KnowledgeBase/Old.md'])).toBe('');
+    // The shared repository reads the draft at what was published.
+    expect(await git(repo, ['rev-parse', `refs/remotes/origin/${DRAFT}`])).toBe(await git(upstream, ['rev-parse', DRAFT]));
+    // One announcement per person's commit, with that person and only their paths.
+    expect(landed).toEqual([
+      { workspaceId: WS, branch: DRAFT, commit: await git(upstream, ['rev-parse', `${DRAFT}~1`]), paths: ['KnowledgeBase/Guide.md', 'KnowledgeBase/New.md'], ...ANN },
+      { workspaceId: WS, branch: DRAFT, commit: await git(upstream, ['rev-parse', DRAFT]), paths: ['KnowledgeBase/Run.sh', 'KnowledgeBase/Old.md'], ...BOB },
+    ]);
+
+    // Nothing left: a second bundle does nothing.
+    expect(await bundler.bundle(WS, DRAFT)).toEqual({ kind: 'nothing' });
+  });
+
+  it('makes the bundle again on a commit someone else published first', async () => {
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record } = savesTable();
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide, saved\n')), ANN);
+    // Someone else's commit reaches the remote between the bundle's fetch and its push.
+    const real = new NodeGitRunner();
+    let raced = false;
+    const racing = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
+      run: (async (cwd: string, args: string[], opts?: unknown) => {
+        if (args[0] === 'push' && !raced) {
+          raced = true;
+          await fs.writeFile(path.join(seed, 'Other.md'), 'from elsewhere\n');
+          await git(seed, ['add', '-A']);
+          await git(seed, ['commit', '-qm', 'elsewhere']);
+          await git(seed, ['push', '-q', 'origin', DRAFT]);
+        }
+        return (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as NodeGitRunner['run'],
+    });
+    expect((await new DraftBundler({ saves, runner: racing, repoDir: repo }).bundle(WS, DRAFT)).kind).toBe('committed');
+    expect((await git(upstream, ['log', '--format=%s', '-2', DRAFT])).split('\n')).toEqual(['Update KnowledgeBase/Guide.md', 'elsewhere']);
+    expect(await git(upstream, ['show', `${DRAFT}:Other.md`])).toBe('from elsewhere');
+    expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/Guide.md`])).toBe('# Guide, saved');
+  });
+
+  it('keeps a save that lands while the bundle is made, for the next one', async () => {
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record, rows } = savesTable();
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# first\n')), ANN);
+    const second = await store.putContent(Buffer.from('# second\n'));
+    const real = new NodeGitRunner();
+    const saving = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
+      run: (async (cwd: string, args: string[], opts?: unknown) => {
+        if (args[0] === 'push') record('KnowledgeBase/Guide.md', second, ANN);
+        return (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as NodeGitRunner['run'],
+    });
+    await new DraftBundler({ saves, runner: saving, repoDir: repo }).bundle(WS, DRAFT);
+    expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/Guide.md`])).toBe('# first');
+    expect([...rows.values()].map((r) => r.blobId)).toEqual([second]);
+  });
+
+  it('commits nothing for saves the draft already holds, and keeps the saves of a draft the remote does not have', async () => {
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record, rows } = savesTable();
+    const tip = await git(upstream, ['rev-parse', DRAFT]);
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide\n')), ANN);
+    expect(await new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo }).bundle(WS, DRAFT)).toEqual({ kind: 'unchanged' });
+    expect(await git(upstream, ['rev-parse', DRAFT])).toBe(tip);
+    expect(rows.size).toBe(0);
+
+    const gone = savesTable();
+    gone.rows.set('x', { workspaceId: 'zed%2Fgone', branch: 'zed/gone', path: 'A.md', blobId: await store.putContent(Buffer.from('a')), mode: '100644', ...ANN, savedAt: new Date(), saveId: 's' });
+    expect(await new DraftBundler({ saves: gone.saves, runner: new NodeGitRunner(), repoDir: repo }).bundle('zed%2Fgone', 'zed/gone')).toEqual({ kind: 'no-branch' });
+    expect(gone.rows.size).toBe(1);
+  });
+
+  it('bundles only the drafts whose oldest save is past the window', async () => {
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record, rows } = savesTable();
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# saved\n')), ANN, '100644', new Date());
+    const bundler = new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo });
+    await bundler.bundleDue(60_000);
+    expect(rows.size).toBe(1);
+    await bundler.bundleDue(60_000, Date.now() + 61_000);
+    expect(rows.size).toBe(0);
+  });
+
+  it('names a bundle as a save names its commit', () => {
+    expect(commitMessage(['A.md'])).toBe('Update A.md\n');
+    expect(commitMessage(['b.md', 'a.md'])).toBe('Update 2 files\n\n- a.md\n- b.md\n');
+  });
+});
+
+describe('the bundling window and its worker', () => {
+  it('reads the window from its setting, three minutes when unset or not a whole number of milliseconds', () => {
+    expect(bundleWindowMs(undefined)).toBe(180_000);
+    expect(bundleWindowMs('60000')).toBe(60_000);
+    for (const bad of ['', 'soon', '-5', '0', '1.5']) expect(bundleWindowMs(bad)).toBe(180_000);
+  });
+
+  it('bundles what is due on each tick while started, one pass at a time, and stops after the pass in flight', async () => {
+    vi.useFakeTimers();
+    try {
+      let release: () => void = () => undefined;
+      const calls: number[] = [];
+      const worker = new DraftBundleWorker(
+        { bundleDue: (windowMs: number) => (calls.push(windowMs), new Promise<void>((r) => (release = r))) },
+        5_000,
+        1_000,
+      );
+      worker.start();
+      await vi.advanceTimersByTimeAsync(3_500);
+      // The first pass is still running: no second one beside it.
+      expect(calls).toEqual([5_000]);
+      release();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(calls).toEqual([5_000, 5_000]);
+      const stopping = worker.stop();
+      release();
+      await stopping;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(calls).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
