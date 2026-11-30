@@ -119,11 +119,11 @@ export function createAgentDownloadRoutes(deps: AgentDownloadRouteDeps): express
     // response goes away mid-send, and the handle would stay open on a file
     // that is about to be removed), then the bytes are removed.
     let finished = false;
-    let sending: ReadStream | undefined;
+    const sending: { stream?: ReadStream } = {};
     const done = (): void => {
       if (finished) return;
       finished = true;
-      sending?.destroy();
+      sending.stream?.destroy();
       void downloads.finish(token).catch((err: unknown) => log.warn('could not remove a fetched download:', { err }));
     };
     res.on('close', done);
@@ -142,7 +142,7 @@ export function createAgentDownloadRoutes(deps: AgentDownloadRouteDeps): express
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const stream = createReadStream(claimed.absolutePath);
-    sending = stream;
+    sending.stream = stream;
     stream.on('error', (err) => {
       // The detail stays in the log: it quotes the store's absolute path.
       log.error('could not read a stored download:', { err });
