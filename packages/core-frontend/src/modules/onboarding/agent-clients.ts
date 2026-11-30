@@ -55,9 +55,9 @@ export interface AgentClient {
    */
   prompt?(mcpUrl: string): string;
   /**
-   * Closed rows after the snippet. One thing is in front of the reader at a
-   * time: the snippet for the client they picked. Other ways in and
-   * troubleshooting wait until asked for.
+   * Closed rows after the snippet: other ways in and troubleshooting, which
+   * wait until asked for. They share one group, so at most one of them is
+   * open at a time.
    */
   more?(mcpUrl: string): AgentClientMore[];
 }
@@ -76,10 +76,11 @@ export const AGENT_CLIENTS: AgentClient[] = [
     label: 'ChatGPT',
     // ChatGPT renamed the page under our feet: as of 2026-09 it is Plugins,
     // where it used to be Apps & Connectors with Developer mode under
-    // Advanced. The first step names both, so whichever build someone is on,
-    // the words on their screen are in the steps. Developer Mode comes before
-    // Create because it is off by default and hides that button. The name is
-    // spelled out because, unlike Claude, ChatGPT has no link that prefills it.
+    // Advanced. The hint names the current build's path; the older build's
+    // words and the name to type are in the closed "Step by step" row, since
+    // unlike Claude, ChatGPT has no link that prefills the name. Developer
+    // Mode comes before Create because it is off by default and hides that
+    // button.
     hint: 'In ChatGPT, open Settings → Plugins, turn on Developer Mode, choose Create and paste this address.',
     snip: (url) => url,
     more: () => [
@@ -93,22 +94,22 @@ export const AGENT_CLIENTS: AgentClient[] = [
     id: 'local',
     // Named for what people call them. Claude Desktop is the Claude option.
     label: 'Coding agents',
+    // The versions are hexis-mcp's `supportedNodePhrase()`, spelled out here
+    // and pinned to it by that package's `supported-node.test.ts`.
     hint: 'Paste this into the agent’s MCP settings. Needs Node 22.13+ or 24.',
     prompt: () =>
       [
         `Connect yourself to my company's knowledge base, "${MCP_DISPLAY_NAME}". It is an MCP server.`,
         '',
-        'First check `node --version`: it must be 22.13 or a later 22, or any 24. On any other version, stop and tell me.',
-        '',
         'If you are Claude Code, run this command. It adds the server for all my projects:',
         '',
-        hexisMcpClaudeCommand(workspaceBaseUrl()).replace('claude mcp add ', 'claude mcp add --scope user '),
+        hexisMcpClaudeCommand(workspaceBaseUrl(), undefined, { scope: 'user' }),
         '',
         'If you are another agent, merge this into your own MCP settings file (Cursor: ~/.cursor/mcp.json, Windsurf: ~/.codeium/windsurf/mcp_config.json, Cline: its MCP settings), keeping what is already there:',
         '',
         hexisMcpJsonSnippet(workspaceBaseUrl()),
         '',
-        'The first time the server starts, a browser window opens so I can sign in. Tell me if I have to restart you, then list the tools you got from it.',
+        'The first time the server starts, a browser window opens so I can sign in. If it does not start, or says my Node version is not supported, tell me what it said. Otherwise tell me if I have to restart you, then list the tools you got from it.',
       ].join('\n'),
     // The passed endpoint is deliberately unused: the local server takes the
     // WORKSPACE address and asks it for the MCP endpoint itself

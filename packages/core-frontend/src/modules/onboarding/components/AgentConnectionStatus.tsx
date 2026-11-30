@@ -14,12 +14,13 @@ import type { AgentConnectionState } from '../state/agent-connection';
  *
  * Takes the state rather than reading it, so the page decides when to ask:
  * the welcome page only while the onboarding is open, the External agent
- * access page always.
+ * access page always. `ConnectYourAgent` is its one caller, and decides
+ * when it waits.
  */
 export function AgentConnectionStatus({
   agent,
   detail = false,
-  waiting = true,
+  waiting = false,
   className,
 }: {
   agent: AgentConnectionState;
@@ -30,16 +31,22 @@ export function AgentConnectionStatus({
    */
   detail?: boolean;
   /**
-   * Show "Waiting for your agent…" while nothing has connected. A page passes
-   * false until the reader has followed the link or copied the snippet: a
-   * wait that starts before any action reads as something stuck.
+   * Show "Waiting for your agent…" while nothing has connected. Off unless
+   * asked for: the reader has to have followed the link or copied the
+   * snippet first, since a wait that starts before any action reads as
+   * something stuck.
    */
   waiting?: boolean;
   className?: string;
 }) {
   const when = detail ? formatRelativeTime(agent.at) : '';
   return (
-    <p role="status" aria-live="polite" className={cn('flex min-h-5 items-center gap-2 text-detail', className)}>
+    <p
+      role="status"
+      aria-live="polite"
+      data-testid="agent-connection-status"
+      className={cn('flex min-h-5 items-center gap-2 text-detail', className)}
+    >
       {agent.connected ? (
         <>
           <Check size={13} aria-hidden className="flex-none text-ok" />

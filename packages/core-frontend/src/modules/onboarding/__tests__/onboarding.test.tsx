@@ -693,7 +693,10 @@ describe('WelcomePage: is your agent connected?', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })));
   });
 
-  /** The page under the provider the app mounts; `leave()` takes the page away and keeps the stream. */
+  /**
+   * The page under the provider the app mounts; `leave()` takes the page away
+   * and keeps the stream, `back()` puts it back for the same signed-in person.
+   */
   const mountPage = (auth = newUser()) => {
     const tree = (page: boolean) => (
       <EventBusProvider>
@@ -703,11 +706,13 @@ describe('WelcomePage: is your agent connected?', () => {
       </EventBusProvider>
     );
     const rendered = mount(tree(true), auth, WELCOME_PATH);
-    return { ...rendered, leave: () => rendered.rerender(
-      <MemoryRouter initialEntries={[WELCOME_PATH]}>
-        <AuthContext.Provider value={auth}>{tree(false)}</AuthContext.Provider>
-      </MemoryRouter>,
-    ) };
+    const show = (page: boolean) =>
+      rendered.rerender(
+        <MemoryRouter initialEntries={[WELCOME_PATH]}>
+          <AuthContext.Provider value={auth}>{tree(page)}</AuthContext.Provider>
+        </MemoryRouter>,
+      );
+    return { ...rendered, leave: () => show(false), back: () => show(true) };
   };
 
   /** Calls to the onboarding write — the one `markDone` makes. */
@@ -821,13 +826,24 @@ describe('WelcomePage: is your agent connected?', () => {
     expect(doneWrites()).toBe(0);
   });
 
+  /**
+   * A listener left behind would still hear the arrival and remember it for
+   * this person, so the page would come back already "Connected" although
+   * the server, asked again, says nobody is.
+   */
   it('stops listening when you leave the page', async () => {
-    const { leave } = mountPage();
+    const { leave, back } = mountPage();
     await settle();
     actOnThePage();
     leave();
     // The stream stays open; the page that listened to it is gone.
     emit(ARRIVED);
+    expect(doneWrites()).toBe(0);
+
+    back();
+    await settle();
+    expect(fetchAgentConnectionMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/^Connected\./)).not.toBeInTheDocument();
     expect(doneWrites()).toBe(0);
   });
 });

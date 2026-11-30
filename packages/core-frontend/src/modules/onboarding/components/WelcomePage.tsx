@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../../../shared/components';
 import { useAuth } from '../../auth';
@@ -7,16 +7,15 @@ import { useAppRegistry } from '../../../core/registry';
 import { mcpEndpointUrl } from '../../../shared/mcp';
 import { useOnboarding } from '../state/onboarding';
 import { useAgentConnection } from '../state/agent-connection';
-import { AgentConnectionStatus } from './AgentConnectionStatus';
-import { AgentClientPicker } from './AgentClientPicker';
+import { ConnectYourAgent } from './ConnectYourAgent';
 
 /**
  * The welcome page: how to connect your agent.
  *
  * Three beats and nothing else (prototype `renderWelcome`): your name (so the
  * page is addressed, not broadcast), one sentence of what this place is, and
- * the single action the account still needs. The client picker is
- * `AgentClientPicker`, the same one the External agent access page shows.
+ * the single action the account still needs. The picker and its status are
+ * `ConnectYourAgent`, the same one the External agent access page shows.
  *
  * Nobody is sent here: `/` lands on Knowledge (see `RootLanding`), so every
  * arrival is a visit — no entrance to play, no sidebar to fold away, no
@@ -70,9 +69,6 @@ export function WelcomePage() {
    */
   const { showPill, markDone } = onboarding;
   const agent = useAgentConnection({ enabled: showPill });
-  // The page waits for the agent once the reader has followed the link or
-  // copied the snippet, not from the moment it opens.
-  const [acted, setActed] = useState(false);
   const concluded = useRef(false);
   useEffect(() => {
     if (!agent.connected || concluded.current) return;
@@ -106,14 +102,12 @@ export function WelcomePage() {
         {/* A failed copy is reported, never swallowed: the toast names the
             alternative (select the text) instead of leaving a button that
             silently did nothing. */}
-        <AgentClientPicker
+        <ConnectYourAgent
           mcpUrl={mcpUrl}
+          agent={agent}
           onCopyFailed={() => toast(COPY_FAILED_TOAST, 'danger')}
-          onAct={() => setActed(true)}
           className="mt-2.5"
         />
-
-        <AgentConnectionStatus agent={agent} waiting={acted} className="mt-3.5" />
 
         <div className="mt-4 flex items-center gap-4">
           <Button
