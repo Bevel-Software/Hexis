@@ -333,6 +333,29 @@ describe('the supervisor', () => {
     expect(proc.exits).toEqual([]);
   });
 
+  it('retires a replacement that never listened when the old worker has gone meanwhile, and starts another in the slot', async () => {
+    const { cluster, proc, time } = supervise(1, { restartWaitMs: 10_000, shutdownGraceMs: 5_000 });
+    const old = cluster.forked[0] as FakeWorker;
+    cluster.listen(old);
+    proc.signal('SIGHUP');
+    const replacement = cluster.forked[1] as FakeWorker;
+    replacement.stubborn = true;
+    // The old worker dies while its replacement is still starting.
+    old.exit(1);
+    time.advance(10_000);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(replacement.signals).toEqual(['SIGTERM']);
+    time.advance(5_000);
+    expect(replacement.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    // Its exit is a failed start: the slot gets another worker.
+    time.advance(5_000);
+    expect(cluster.forked).toHaveLength(3);
+    expect(cluster.forked[2]!.env.SERVER_WORKER_SLOT).toBe('1');
+    expect(cluster.alive()).toEqual([cluster.forked[2]]);
+    expect(proc.exits).toEqual([]);
+  });
+
   it('keeps the old worker serving when its replacement cannot start', async () => {
     const { cluster, proc, time } = supervise(1);
     const old = cluster.forked[0]!;

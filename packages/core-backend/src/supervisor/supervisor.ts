@@ -272,6 +272,12 @@ export function runSupervisor(opts: SupervisorOptions): void {
             retire(replacement);
             slot.worker = old;
             slot.listening = true;
+          } else {
+            // The old worker went meanwhile, so nothing serves this slot. A
+            // replacement that is alive and never listened goes too, as the
+            // worker of its slot: its exit is a failed start like any other,
+            // and another is started in its place.
+            retire(replacement);
           }
           return;
         }
