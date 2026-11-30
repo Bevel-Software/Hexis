@@ -245,7 +245,9 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
   });
 
   it('an upload address issued by one is accepted by the other, once', async () => {
-    const issued = await a.agentUploadStore.issue({ id: 'user-1' });
+    // A real account: a token is minted only for one that exists.
+    const person = (await a.authService.getOrCreateByEmail('uploader@example.com'))!;
+    const issued = await a.agentUploadStore.issue({ id: person.id });
     async function* bytes() {
       yield Buffer.from('hello from the other worker\n');
     }
@@ -253,15 +255,16 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
     expect(received.filename).toBe('note.txt');
     // The record of it is one record: the worker that issued knows it was used.
     await expect(a.agentUploadStore.receive(issued.token, 'again.txt', bytes())).rejects.toThrow();
-    const claimed = await a.agentUploadStore.claim(issued.token, 'user-1');
+    const claimed = await a.agentUploadStore.claim(issued.token, person.id);
     expect(claimed.filename).toBe('note.txt');
     // Applied through the other again: the claim one worker made is the claim both know.
     await b.agentUploadStore.consume(issued.token);
-    await expect(a.agentUploadStore.claim(issued.token, 'user-1')).rejects.toThrow();
+    await expect(a.agentUploadStore.claim(issued.token, person.id)).rejects.toThrow();
   });
 
   it('a download link issued by one is fetched through the other, once, and counted by both', async () => {
-    const user = { id: 'user-2' };
+    // A real account: a request's slot is taken only for one that exists.
+    const user = { id: (await b.authService.getOrCreateByEmail('downloader@example.com'))!.id };
     const artifact = { data: Buffer.from('bytes for the other worker\n'), contentType: 'text/plain', filename: 'note.txt' };
     const issued = await a.agentDownloadStore.withRequestSlot(user, (issue) => issue([artifact]));
     const token = decodeURIComponent(issued.downloadUrls[0]!.split('/').at(-1)!);
