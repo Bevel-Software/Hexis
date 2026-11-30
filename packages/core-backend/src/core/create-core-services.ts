@@ -996,7 +996,13 @@ async function buildCoreServices(
   // rather than assumed, because a root configured inside a workspace would
   // put bytes no gate has judged where the file tools read.
   await assertUploadsRootOutsideWorkspaces(config.agentUploadsRoot, config.workspacesRoot);
+  // Asked as an upload or a download is issued, so a request admitted just
+  // before its account was erased leaves nothing behind (see
+  // `agent-transfer-erasure.ts`). The auth service is built further down;
+  // nothing is issued before the graph is complete.
+  const accountExists = async (userId: string): Promise<boolean> => (await authService.getUserById(userId)) != null;
   const agentUploadStore = new AgentUploadStore({
+    accountExists,
     shared: state.shared,
     locks: state.locks,
     root: config.agentUploadsRoot,
@@ -1022,6 +1028,7 @@ async function buildCoreServices(
   });
   const patternMatcher = new RipgrepPatternMatcher();
   const agentDownloadStore = new AgentDownloadStore({
+    accountExists,
     shared: state.shared,
     locks: state.locks,
     root: agentDownloadsRoot,

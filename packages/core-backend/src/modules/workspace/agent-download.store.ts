@@ -48,6 +48,9 @@ const RECORD_MARGIN_MS = 5 * 60 * 1000;
  * has, and an answer that told the cases apart would let a guesser learn which
  * guesses exist.
  */
+/** What a call is told when its account was erased while it was being served. */
+const ACCOUNT_GONE = 'This account no longer exists.';
+
 export const DOWNLOAD_TOKEN_REFUSAL =
   'That download link cannot be used: it is unknown, already fetched, expired, or was issued to someone else. ' +
   'Call `request_file_download` for a new one.';
@@ -153,6 +156,13 @@ export interface AgentDownloadStoreOptions {
   ttlMs?: number;
   /** How many requests one user may hold open at once. Defaults to {@link MAX_OPEN_DOWNLOADS_PER_USER}. */
   maxOpenPerUser?: number;
+  /**
+   * Whether `userId` is still an account, asked as a request's slot is
+   * taken, in the same step: a call admitted just before its account was
+   * erased must not leave a request after the erasure removed that account's
+   * (see {@link AgentDownloadStore.forgetUser}). Absent, every id is taken to be one.
+   */
+  accountExists?: (userId: string) => Promise<boolean>;
 }
 
 /**
@@ -226,7 +236,10 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     this.tokenPrefix = options.tokenPrefix ?? '';
     this.ttlMs = options.ttlMs ?? DOWNLOAD_TOKEN_TTL_MS;
     this.maxOpenPerUser = options.maxOpenPerUser ?? MAX_OPEN_DOWNLOADS_PER_USER;
+    this.accountExists = options.accountExists ?? (async () => true);
   }
+
+  private readonly accountExists: (userId: string) => Promise<boolean>;
 
   /** How long an issued request's records may stay stored at the very most: past its links' life and a fetch's grace. */
   private get recordLifetimeMs(): number {
@@ -315,6 +328,11 @@ export class AgentDownloadStore implements IAgentDownloadStore {
     const requestId = `download-${Date.now()}-${randomBytes(8).toString('hex')}`;
     await this.locks.run(LOCKS.downloadSlots, [user.id], async () => {
       this.refuseAtCap(await this.openRequestsOf(user.id));
+      // Asked here, inside the user's step and right before the slot is
+      // taken: an erasure removes this user's requests in the same step
+      // (`forgetUser`), so it either waits for this and removes the slot, or
+      // has run, and then the account is gone and no slot is taken.
+      if (!(await this.accountExists(user.id))) throw new DownloadTokenError(ACCOUNT_GONE, 403);
       await this.requests.set(
         requestId,
         { id: requestId, userId: user.id, state: 'reserved', expiresAt: Date.now() + RESERVATION_TTL_MS, pending: [] },
@@ -497,9 +515,14 @@ export class AgentDownloadStore implements IAgentDownloadStore {
    * issues nothing over a slot that is gone: it does not come back.
    */
   async forgetUser(userId: string): Promise<void> {
-    for (const [, request] of await this.requests.entries()) {
-      if (request.userId === userId) await this.dropRequest(request);
-    }
+    // In the user's step, the one a slot is taken in (`withRequestSlot`): a
+    // call taking its slot is waited for and the slot removed with the rest,
+    // and one that comes after finds the account gone and takes none.
+    await this.locks.run(LOCKS.downloadSlots, [userId], async () => {
+      for (const [, request] of await this.requests.entries()) {
+        if (request.userId === userId) await this.dropRequest(request);
+      }
+    });
   }
 
   /**

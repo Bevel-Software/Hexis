@@ -432,6 +432,65 @@ describe.skipIf(skipped)('several server-workers, as real processes', { timeout:
     await askedOfEveryWorker(() => request('GET', '/api/health'));
   });
 
+  /**
+   * SIGHUP is how an operator restarts the workers without a gap in service.
+   * The supervisor must take it itself (started through a launcher that dies
+   * of it, the whole deployment stopped) and replace each worker in turn,
+   * the new one listening before the old one is told to stop.
+   */
+  it('on SIGHUP replaces every worker, one after another, and no request fails meanwhile', async () => {
+    /** The process now in each slot: the last one the supervisor said it started there. */
+    const pidBySlot = (): Map<number, number> => {
+      const pids = new Map<number, number>();
+      for (const l of logLines()) {
+        if (l.module === 'supervisor' && typeof l.pid === 'number' && typeof l.slot === 'number') pids.set(l.slot, l.pid);
+      }
+      return pids;
+    };
+    const before = pidBySlot();
+    expect(before.size).toBe(WORKERS);
+    const listeningBefore = logLines().filter((l) => l.module === 'supervisor' && String(l.msg).endsWith('is listening')).length;
+
+    d.server().kill('SIGHUP');
+    const during: Answer[] = [];
+    await until(
+      async () => {
+        during.push(...(await Promise.all(Array.from({ length: 6 }, () => request('GET', '/api/health')))));
+        const now = pidBySlot();
+        const listening = logLines().filter((l) => l.module === 'supervisor' && String(l.msg).endsWith('is listening')).length;
+        return [...before].every(([slot, pid]) => now.get(slot) !== pid) && listening >= listeningBefore + WORKERS;
+      },
+      150_000,
+      'not every server-worker was replaced',
+    );
+    expect(during.filter((a) => a.status !== 200)).toEqual([]);
+    // The supervisor is the process that was signalled, and it is still there.
+    expect(d.server().exitCode).toBeNull();
+    // The workers it replaced are gone.
+    await until(
+      () =>
+        [...before.values()].every((pid) => {
+          try {
+            process.kill(pid, 0);
+            return false;
+          } catch {
+            return true;
+          }
+        }),
+      30_000,
+      'a replaced server-worker is still running',
+    );
+    // The new ones serve, and one of them drains the queue: a write lands.
+    await askedOfEveryWorker(() => request('GET', '/api/health'));
+    const written = await tool('write_file', {
+      branch: 'main',
+      path: 'KnowledgeBase/workers/after-the-restart.md',
+      content: '# After the restart\n',
+    });
+    expect(written.status, written.text).toBe(200);
+    await queueDrained();
+  });
+
   it('stops every process on SIGTERM, cleanly and within the grace', async () => {
     const pids = logLines()
       .filter((l) => l.module === 'supervisor' && typeof l.pid === 'number')

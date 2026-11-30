@@ -113,6 +113,8 @@ export class SharedStartupPhase {
   private elsewhere = false;
   /** Until when a run that another worker is about to start counts as running (see `expectRunElsewhere`). */
   private expectedUntil = 0;
+  /** Counts what this worker has learned of the phase: each record taken, each run of its own that ended. */
+  private learned = 0;
   private readonly now: () => number;
 
   constructor(private readonly opts: SharedStartupPhaseOptions) {
@@ -123,13 +125,20 @@ export class SharedStartupPhase {
       if (origin.local) return;
       this.take(record);
     });
-    // Announcements may have been missed: the record is what they said.
+    // Announcements may have been missed: the record is what they said. The
+    // read takes a moment, and what is learned during it is newer than what
+    // it brings back: an announcement that arrives meanwhile, or a run of
+    // this worker's own that ends meanwhile. A "running" read just before the
+    // run's end was announced, and applied after it, would leave this worker
+    // shut with nothing left to open it. So the read is dropped when anything
+    // was learned since it was asked.
     state.signal.onGap(() => {
+      const learnedWhenAsked = this.learned;
       void state.shared
         .store(PHASE_RECORD)
         .get(KEY)
         .then((record) => {
-          if (record) this.take(record);
+          if (record && this.learned === learnedWhenAsked) this.take(record);
         })
         .catch((err: unknown) => log.warn(`could not read the startup phase's record again: ${String(err)}`));
     });
@@ -172,6 +181,7 @@ export class SharedStartupPhase {
     // otherwise be taken for a run elsewhere, and nothing would end it: the
     // run's result is announced to the others, not to itself.
     if (record.by === this.opts.state?.signal.workerId) return;
+    this.learned++;
     // The run that was expected has spoken, or another has: what is known
     // now is what it says.
     this.expectedUntil = 0;
@@ -193,9 +203,11 @@ export class SharedStartupPhase {
   async run(runOnce: () => Promise<void>, opts: PhaseRunOptions = {}): Promise<void> {
     try {
       await this.runShared(runOnce, opts);
+      this.learned++;
       this.failureText = null;
       this.failureClass = null;
     } catch (err) {
+      this.learned++;
       this.failureText = this.opts.redact(err instanceof Error ? err.message : String(err));
       this.failureClass = this.opts.classify(err);
       throw err;

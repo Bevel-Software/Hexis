@@ -829,10 +829,14 @@ describe('limits', () => {
     const b = make();
     const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'payslip.txt' };
 
+    // The erasure is another request's, on another worker: started from out
+    // here, and let in once the build is under way.
+    let building: () => void = () => undefined;
+    const erased = new Promise<void>((resolve) => (building = resolve)).then(() => b.forgetUser(ANA.id));
     await expect(
       a.withRequestSlot(ANA, async (issue) => {
-        // The erasure lands on another worker while this one is still building.
-        await b.forgetUser(ANA.id);
+        building();
+        await erased;
         return issue([artifact]);
       }),
     ).rejects.toMatchObject({ status: 409 });
@@ -841,6 +845,85 @@ describe('limits', () => {
     expect(await b.openRequestsOf(ANA.id)).toBe(0);
     expect(await shared.store({ name: 'agent-download-artifacts' }).entries()).toEqual([]);
     expect(await shared.store({ name: 'agent-download-requests' }).entries()).toEqual([]);
+  });
+
+  /**
+   * A call admitted a moment before its account was erased can reach the
+   * store after the erasure has removed that account's requests. It must
+   * leave nothing: the account is asked for in the step the slot is taken
+   * in, which is the step the erasure removes in.
+   */
+  it('a call that reaches the store after its account was erased takes no slot and builds nothing', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agent-dl-after-erase-'));
+    dirs.push(root);
+    const shared = new MemorySharedState();
+    const accounts = new Set([ANA.id]);
+    const store = new AgentDownloadStore({
+      shared,
+      locks: new MemoryKeyedLock(),
+      root,
+      publicBaseUrl: PUBLIC_BASE,
+      accountExists: async (id) => accounts.has(id),
+    });
+    const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'payslip.txt' };
+
+    // The account goes, and the erasure's last pass with it.
+    accounts.delete(ANA.id);
+    await store.forgetUser(ANA.id);
+
+    let built = false;
+    await expect(
+      store.withRequestSlot(ANA, async (issue) => {
+        built = true;
+        return issue([artifact]);
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(built).toBe(false);
+    expect(await shared.store({ name: 'agent-download-requests' }).entries()).toEqual([]);
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  it('an erasure waits for a slot being taken, and removes it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agent-dl-erase-waits-'));
+    dirs.push(root);
+    const shared = new MemorySharedState();
+    // The slot's step is held open at the question about the account.
+    let answerAccount: (exists: boolean) => void = () => undefined;
+    let askedNow: () => void = () => undefined;
+    const whenAsked = new Promise<void>((resolve) => (askedNow = resolve));
+    const store = new AgentDownloadStore({
+      shared,
+      locks: new MemoryKeyedLock(),
+      root,
+      publicBaseUrl: PUBLIC_BASE,
+      accountExists: () =>
+        new Promise<boolean>((resolve) => {
+          answerAccount = resolve;
+          askedNow();
+        }),
+    });
+    const artifact = { data: Buffer.from('bytes'), contentType: 'text/plain', filename: 'payslip.txt' };
+    let finishBuild: () => void = () => undefined;
+    const call = store
+      .withRequestSlot(ANA, async (issue) => {
+        await new Promise<void>((resolve) => (finishBuild = resolve));
+        return issue([artifact]);
+      })
+      .catch((err: unknown) => err);
+    await whenAsked;
+    // The erasure arrives while the slot is being taken: it has to wait.
+    let erased = false;
+    const erasure = store.forgetUser(ANA.id).then(() => (erased = true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(erased).toBe(false);
+    // The slot is taken (the account was still there when asked), and then removed.
+    answerAccount(true);
+    await erasure;
+    expect(await shared.store({ name: 'agent-download-requests' }).entries()).toEqual([]);
+    // The build finds its slot gone and issues nothing.
+    finishBuild();
+    expect(await call).toMatchObject({ status: 409 });
+    expect(await readdir(root)).toEqual([]);
   });
 
   it('a link whose time runs out while its fetch waits to take it is refused, not served', async () => {

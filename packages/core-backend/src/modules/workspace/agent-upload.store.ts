@@ -44,6 +44,9 @@ export const UPLOAD_TOKEN_REFUSAL =
   'That upload token cannot be used: it is unknown, already applied, expired, or was issued to someone else. ' +
   'Call `request_file_upload` for a new one.';
 
+/** What a request is told when its account was erased while it was being served. */
+export const ACCOUNT_GONE = 'This account no longer exists.';
+
 /**
  * How many tokens one user may hold open at once.
  *
@@ -173,6 +176,13 @@ export interface AgentUploadStoreOptions {
   /** How many tokens one user may hold open at once. Defaults to {@link MAX_OPEN_UPLOADS_PER_USER}. */
   maxOpenPerUser?: number;
   /**
+   * Whether `userId` is still an account, asked as a token is minted, in the
+   * same step: a request admitted just before its account was erased must
+   * not leave a record after the erasure removed that account's (see
+   * {@link AgentUploadStore.forgetUser}). Absent, every id is taken to be one.
+   */
+  accountExists?: (userId: string) => Promise<boolean>;
+  /**
    * How the staging root is listed. Test seam — defaults to `fs.readdir`.
    *
    * The ONE thing about the sweep a suite needs to control. Whether a token
@@ -244,7 +254,10 @@ export class AgentUploadStore {
     this.listRoot = options.listRoot ?? ((root) => fs.readdir(root));
     this.maxBytes = options.maxBytes ?? MAX_UPLOAD_BYTES;
     this.maxOpenPerUser = options.maxOpenPerUser ?? MAX_OPEN_UPLOADS_PER_USER;
+    this.accountExists = options.accountExists ?? (async () => true);
   }
+
+  private readonly accountExists: (userId: string) => Promise<boolean>;
 
   /**
    * How long a record may stay stored at the very most: past every state it
@@ -312,6 +325,11 @@ export class AgentUploadStore {
           429,
         );
       }
+      // Asked here, inside the user's step and right before the record is
+      // made: an erasure removes this user's records in the same step
+      // (`forgetUser`), so it either waits for this and removes what it
+      // made, or has run, and then the account is gone and nothing is made.
+      if (!(await this.accountExists(user.id))) throw new UploadTokenError(ACCOUNT_GONE, 403);
       const until = Date.now() + this.ttlMs;
       await this.records.set(
         hash(token),
@@ -570,13 +588,18 @@ export class AgentUploadStore {
    * its sender named it. Idempotent.
    */
   async forgetUser(userId: string): Promise<void> {
-    for (const [key, record] of await this.records.entries()) {
-      if (record.userId !== userId) continue;
-      // Taken, not deleted by what was listed: of this and a sweep or an
-      // apply's `consume` reaching the record at once, one removes the bytes.
-      const taken = await this.records.take(key);
-      if (taken) await this.remove(taken.id);
-    }
+    // In the user's step, the one a token is minted in (`issue`): a mint
+    // under way is waited for and its record removed with the rest, and one
+    // that comes after finds the account gone and makes none.
+    await this.slots.run(userId, async () => {
+      for (const [key, record] of await this.records.entries()) {
+        if (record.userId !== userId) continue;
+        // Taken, not deleted by what was listed: of this and a sweep or an
+        // apply's `consume` reaching the record at once, one removes the bytes.
+        const taken = await this.records.take(key);
+        if (taken) await this.remove(taken.id);
+      }
+    });
   }
 
   /**

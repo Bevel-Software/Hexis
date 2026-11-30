@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startCore, type BootableCore } from '../lifecycle.js';
+import type { ISharedState } from '../../contracts/state/index.js';
 import { MemorySharedState } from '../../state-memory/index.js';
 import { InProcessKeyedLock as MemoryKeyedLock } from '../../shared/in-process-keyed-lock.js';
 import { MemorySignalHub } from '../../__tests__/memory-signal-hub.js';
@@ -141,10 +142,10 @@ describe('startCore with several server-workers', () => {
     const worker = (
       name: string,
       bootId: string | null = 'boot-1',
-      more: { cutOff?: MemorySignalHub; now?: () => number } = {},
+      more: { cutOff?: MemorySignalHub; now?: () => number; readsThrough?: (shared: ISharedState) => ISharedState } = {},
     ) => {
       const phase = new SharedStartupPhase({
-        state: { locks, shared, signal: (more.cutOff ?? hub).join(name) },
+        state: { locks, shared: more.readsThrough?.(shared) ?? shared, signal: (more.cutOff ?? hub).join(name) },
         ...(bootId === null ? {} : { bootId }),
         ...(more.now ? { now: more.now } : {}),
         redact: (text) => text,
@@ -398,6 +399,65 @@ describe('startCore with several server-workers', () => {
     await running;
     expect(a.phase.runningElsewhere()).toBe(false);
     await vi.waitFor(() => expect(b.phase.runningElsewhere()).toBe(false));
+  });
+
+  /**
+   * A worker that may have missed announcements reads the record, and the
+   * read takes a moment. A run that ends during that moment is announced and
+   * heard; the read then comes back saying `running`, which was true when it
+   * was made. Applied, it would shut the worker with nothing left to open it:
+   * the announcement that would have has already been heard.
+   */
+  it('a record read before a run ended, and answered after its end was heard, does not shut the worker again', async () => {
+    let finish: () => void = () => undefined;
+    const { worker, hub } = deployment(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    // b's reads of the record are answered when the test says so, with what they found when they were made.
+    let answer: () => void = () => undefined;
+    let held = false;
+    const slowReads = (shared: ISharedState): ISharedState => ({
+      counter: (declaration) => shared.counter(declaration),
+      sweepExpired: () => shared.sweepExpired(),
+      store: (declaration) => {
+        const store = shared.store(declaration);
+        return new Proxy(store, {
+          get: (target, property) => {
+            const value = target[property as keyof typeof target] as unknown;
+            if (typeof value !== 'function') return value;
+            if (property !== 'get' || !held) return (value as (...args: unknown[]) => unknown).bind(target);
+            return async (key: string) => {
+              const found = await target.get(key);
+              await new Promise<void>((resolve) => {
+                answer = resolve;
+              });
+              return found;
+            };
+          },
+        });
+      },
+    });
+    const a = worker('a');
+    const b = worker('b', 'boot-1', { readsThrough: slowReads });
+    const running = a.core.kbStartupRunner.runAll();
+    await vi.waitFor(() => expect(b.phase.runningElsewhere()).toBe(true));
+    // b asks what it missed; the read finds `running` and is not answered yet.
+    held = true;
+    hub.gapAll();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    held = false;
+    // The run ends, and b hears it.
+    finish();
+    await running;
+    await hub.settled();
+    expect(b.phase.runningElsewhere()).toBe(false);
+    // Now the old read is answered.
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(b.phase.runningElsewhere()).toBe(false);
   });
 
   /** A token the host rejected is offered once, not once per worker that was waiting to retry. */

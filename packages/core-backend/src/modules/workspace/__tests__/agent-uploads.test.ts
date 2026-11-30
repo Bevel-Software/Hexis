@@ -1891,6 +1891,50 @@ describe('with several server-workers', () => {
     await expect(a.assertOpen(late.token)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
   });
 
+  it('a token asked for after its account was erased is not minted, and one being minted is removed by the erasure', async () => {
+    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-erase-fence-'));
+    const shared = new MemorySharedState();
+    const accounts = new Set(['erased']);
+    let answerAccount: ((exists: boolean) => void) | undefined;
+    let holdNext = false;
+    let askedNow: () => void = () => undefined;
+    const store = new AgentUploadStore({
+      shared,
+      locks: new MemoryKeyedLock(),
+      root: uploadsDir,
+      publicBaseUrl: PUBLIC_BASE,
+      tokenPrefix: 'bevel-up_',
+      accountExists: (id) => {
+        if (!holdNext) return Promise.resolve(accounts.has(id));
+        holdNext = false;
+        return new Promise<boolean>((resolve) => {
+          answerAccount = resolve;
+          askedNow();
+        });
+      },
+    });
+
+    // One being minted when the erasure arrives: the erasure waits, then removes it.
+    holdNext = true;
+    const whenAsked = new Promise<void>((resolve) => (askedNow = resolve));
+    const minting = store.issue({ id: 'erased' });
+    await whenAsked;
+    let erased = false;
+    const erasure = store.forgetUser('erased').then(() => (erased = true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(erased).toBe(false);
+    answerAccount!(true);
+    const { token } = await minting;
+    await erasure;
+    await expect(store.assertOpen(token)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
+    expect(await shared.store({ name: 'agent-upload-records' }).entries()).toEqual([]);
+
+    // One asked for after the account is gone: refused, and nothing is recorded.
+    accounts.delete('erased');
+    await expect(store.issue({ id: 'erased' })).rejects.toMatchObject({ status: 403 });
+    expect(await shared.store({ name: 'agent-upload-records' }).entries()).toEqual([]);
+  });
+
   it('an erasure asks every store, and reports the first that failed', async () => {
     const asked: string[] = [];
     const slice = agentTransferErasure([
