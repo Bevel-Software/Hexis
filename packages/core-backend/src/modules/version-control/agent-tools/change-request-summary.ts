@@ -34,6 +34,21 @@ export const CHANGE_REQUEST_INCLUDES: readonly ChangeRequestInclude[] = ['patche
 export const CHANGE_REQUEST_PATH_LIMIT = 25;
 
 /**
+ * What the open's answer says of the changed files' owners, beside
+ * `notified`: the files nobody owns — nobody can be told of those — or that
+ * the owners could not be resolved at all. Empty when every file has an
+ * owner, or the request changes nothing.
+ */
+export interface ChangeRequestOwnership {
+  /** The first {@link CHANGE_REQUEST_PATH_LIMIT} changed paths with no owner, in diff order. */
+  unownedPaths?: string[];
+  /** How many changed paths have no owner, cut or not. */
+  unownedPathsTotal?: number;
+  /** One sentence for the author: who was not notified, and what to do. */
+  ownersNote?: string;
+}
+
+/**
  * The kind of change to one path, in the four words the answer speaks. Git's
  * own statuses are finer (`modified` vs `changed`, `renamed` vs `copied`) in
  * ways nothing downstream acts on.
@@ -101,12 +116,16 @@ export interface ChangeRequestSummary {
   /** How many files the request changes in total, cut or not. */
   totalFiles: number;
   /**
-   * The channels that reached the approvers as the request was opened
+   * The channels that reached the reviewers as the request was opened
    * (`['email']`, say), as the deployment's listeners said; empty when nobody
    * was told. Only on the answer to an open — a request read later has no
    * such moment to report.
    */
   notified?: string[];
+  /** On the answer to an open only: see {@link ChangeRequestOwnership}. */
+  unownedPaths?: string[];
+  unownedPathsTotal?: number;
+  ownersNote?: string;
 }
 
 /**
@@ -178,7 +197,7 @@ function summaryFileOf(file: ChangedFile, withPatch: boolean): ChangeRequestSumm
  * by that: `mergeBlockedReasons` names every missing approval, cut or not.
  */
 export function summarizeChangeRequest(
-  detail: ChangeRequestDetail & { notified?: string[] },
+  detail: ChangeRequestDetail & { notified?: string[] } & ChangeRequestOwnership,
   include: readonly ChangeRequestInclude[] = [],
 ): ChangeRequestSummary {
   const all = detail.files ?? [];
@@ -199,6 +218,8 @@ export function summarizeChangeRequest(
     totalFiles: all.length,
     // Only an open carries it; a read of a request later has none to report.
     ...(detail.notified ? { notified: detail.notified } : {}),
+    ...(detail.unownedPaths ? { unownedPaths: detail.unownedPaths, unownedPathsTotal: detail.unownedPathsTotal } : {}),
+    ...(detail.ownersNote ? { ownersNote: detail.ownersNote } : {}),
   };
 }
 

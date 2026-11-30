@@ -68,6 +68,7 @@ import {
   ownDraftPrefixFor,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
+import { CHANGE_REQUEST_PATH_LIMIT, type ChangeRequestOwnership } from './agent-tools/change-request-summary.js';
 import { readableAtCommits, ReadOnBranchDeniedError } from './read-on-branch.js';
 import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../database/index.js';
@@ -248,7 +249,37 @@ function assertEditable(state: string): void {
 }
 
 /** What the access layer answers for the changed paths of a request, or null when it cannot. */
-type EligibleWritersAtRef = Awaited<ReturnType<IAccessControl['eligibleWritersForPathsAtRef']>>;
+type EligibleHoldersAtRef = Awaited<ReturnType<IAccessControl['eligibleWritersForPathsAtRef']>>;
+
+/**
+ * The open's word on the owners of `touched`. A path with no owner is one
+ * whose owner set names nobody and holds no `everyone` grant; null
+ * eligibility is an access tree that could not be resolved, which says
+ * nothing about whether a file has an owner, and is answered as that.
+ */
+function ownershipOf(touched: string[], owners: EligibleHoldersAtRef, targetBranch: string): ChangeRequestOwnership {
+  if (touched.length === 0) return {};
+  if (!owners) {
+    return {
+      ownersNote:
+        `The owners of the changed files could not be resolved on "${targetBranch}", so nobody was notified as their owner. ` +
+        "Share the request's link with a reviewer.",
+    };
+  }
+  const unowned = touched.filter((p) => {
+    const info = owners.get(p);
+    return !info || (info.emails.size === 0 && !info.roles.includes(EVERYONE_CANONICAL));
+  });
+  if (unowned.length === 0) return {};
+  const files = unowned.length === 1 ? '1 changed file that has no owner' : `${unowned.length} changed files that have no owner`;
+  return {
+    unownedPaths: unowned.slice(0, CHANGE_REQUEST_PATH_LIMIT),
+    unownedPathsTotal: unowned.length,
+    ownersNote:
+      `Nobody was notified about ${files} (\`unownedPaths\`). ` +
+      "Name an owner in their folder's access.md, or share the request's link with a reviewer.",
+  };
+}
 
 /** The state contracts the version-control service is handed (see `contracts/state`). */
 export interface VersionControlState {
@@ -2494,7 +2525,7 @@ export class VersionControlService implements IVersionControlService {
     workspaceId: string,
     user: AuthUser,
     input: OpenChangeRequestInput,
-  ): Promise<ChangeRequestDetail & { notified: string[] }> {
+  ): Promise<ChangeRequestDetail & { notified: string[] } & ChangeRequestOwnership> {
     if (!input.sourceBranch) throw new VersionControlValidationError('sourceBranch is required');
     if (!input.targetBranch) throw new VersionControlValidationError('targetBranch is required');
     if (input.sourceBranch === input.targetBranch) {
@@ -2527,7 +2558,7 @@ export class VersionControlService implements IVersionControlService {
     // on either branch. So the locked part answers what it made — the detail,
     // or the refusal — and the telling follows.
     const outcome = await this.runOnBranchPair(input.sourceBranch, input.targetBranch, async (): Promise<
-      { number: number; eligible: EligibleWritersAtRef } & (
+      { number: number; eligible: EligibleHoldersAtRef; owners: EligibleHoldersAtRef; ownership: ChangeRequestOwnership } & (
         | { detail: ChangeRequestDetail; pushRefused: null; detailError: null }
         | { detail: null; pushRefused: PushNeedsAgentResolutionError; detailError: null }
         | { detail: null; pushRefused: null; detailError: Error }
@@ -2589,9 +2620,9 @@ export class VersionControlService implements IVersionControlService {
     const cwd = path.join(workspacePath, this.kbDirName);
 
     // Touched paths between target and source — the diff the request will
-    // surface — and the eligible approvers per path at the target, resolved
-    // once for the opened event, which hands the same people to the
-    // deployment's listeners. None of it is written into the body: the request
+    // surface — and the eligible approvers and the owners per path at the
+    // target, resolved once for the opened event, which hands the same people
+    // to the deployment's listeners. None of it is written into the body: the request
     // is a DB row whose author is a column, whose body is the description and
     // nothing else, and whose access-request level and note are columns of
     // their own. Who must approve each file is resolved live, per file,
@@ -2601,7 +2632,9 @@ export class VersionControlService implements IVersionControlService {
       input.targetBranch,
       input.sourceBranch,
     );
-    const eligible = await this.eligibleWritersFor(workspaceId, input.targetBranch, touchedPaths);
+    const eligible = await this.holdersAtTarget('write', workspaceId, input.targetBranch, touchedPaths);
+    const owners = await this.holdersAtTarget('owner', workspaceId, input.targetBranch, touchedPaths);
+    const ownership = ownershipOf(touchedPaths, owners, input.targetBranch);
     const note = input.accessRequest?.note?.trim();
 
     let prNumber: number;
@@ -2680,7 +2713,7 @@ export class VersionControlService implements IVersionControlService {
       // refused push never moved — answering the refusal is what the caller
       // needs, not a detail read that may fail on a branch the host lacks.
       this.events?.emit(opened);
-      return { number: prNumber, eligible, detail: null, pushRefused, detailError: null };
+      return { number: prNumber, eligible, owners, ownership, detail: null, pushRefused, detailError: null };
     }
 
     // The row exists and the push landed: every tab is told, whatever the
@@ -2701,10 +2734,12 @@ export class VersionControlService implements IVersionControlService {
     } catch (err) {
       detailError = err instanceof Error ? err : new Error(String(err));
     }
-    if (detail) return { number: prNumber, eligible, detail, pushRefused: null, detailError: null };
+    if (detail) return { number: prNumber, eligible, owners, ownership, detail, pushRefused: null, detailError: null };
     return {
       number: prNumber,
       eligible,
+      owners,
+      ownership,
       detail: null,
       pushRefused: null,
       detailError:
@@ -2718,27 +2753,34 @@ export class VersionControlService implements IVersionControlService {
     // branch's next push, and what that is worth to a reviewer is each
     // listener's call) and when its detail could not be read back. Only
     // then is the refusal or the failed read the caller's answer.
-    const notified = await this.notifyOpened(outcome.number, input, user, outcome.eligible, outcome.pushRefused !== null);
+    const notified = await this.notifyOpened(
+      outcome.number, input, user, outcome.eligible, outcome.owners, outcome.pushRefused !== null,
+    );
     if (outcome.pushRefused) throw outcome.pushRefused;
     if (outcome.detailError) throw outcome.detailError;
-    return { ...outcome.detail, notified };
+    return { ...outcome.detail, notified, ...outcome.ownership };
   }
 
   /**
    * Tell the deployment's listeners the request was opened (see
-   * {@link IChangeRequestHooks}); the channels that reached the approvers.
-   * Never throws: a listener's failure is the hooks' to log, and a failed
-   * read of the approvers' accounts hands the listeners none of them, counted
-   * as unresolved.
+   * {@link IChangeRequestHooks}); the channels that reached them. Never
+   * throws: a listener's failure is the hooks' to log, and a failed read of
+   * the accounts hands the listeners none of them, counted as unresolved.
    */
   private async notifyOpened(
     number: number,
     input: OpenChangeRequestInput,
     user: AuthUser,
-    eligible: EligibleWritersAtRef,
+    eligible: EligibleHoldersAtRef,
+    owners: EligibleHoldersAtRef,
     pushPending: boolean,
   ): Promise<string[]> {
-    const { approvers, unresolvedApprovers } = await this.resolveApprovers(eligible);
+    // An `owner: everyone` grant names nobody to tell: its path adds no one
+    // to the owners, however many people the access model would expand it to.
+    const [approvers, ownedBy] = await this.resolvePeople([
+      { eligible, everyoneListsNobody: false },
+      { eligible: owners, everyoneListsNobody: true },
+    ]);
     // Only an address a person can open from outside is handed over; the
     // relative in-app path (no `PUBLIC_FRONTEND_URL`) is the listener's to
     // complete.
@@ -2749,48 +2791,59 @@ export class VersionControlService implements IVersionControlService {
       sourceBranch: input.sourceBranch,
       targetBranch: input.targetBranch,
       openedBy: { id: user.id, email: user.email, name: user.name },
-      approvers,
-      unresolvedApprovers,
+      approvers: approvers.people,
+      unresolvedApprovers: approvers.unresolved,
+      owners: ownedBy.people,
+      unresolvedOwners: ownedBy.unresolved,
       ...(link.urlNote === undefined ? { url: link.url } : {}),
       pushPending,
     });
   }
 
   /**
-   * The distinct people eligible to approve some changed path, as accounts.
-   * Each path's eligibility already expands its roles and groups to the
-   * addresses the access model names (`emails`), so a person is one address
-   * however many paths or roles name them; the addresses are looked up as
-   * live accounts in one read. An address with no account, or with one
-   * switched off, and the built-in `everyone` (anyone signed in may approve;
-   * nobody can be listed for that), are counted, not handed over.
+   * The distinct people of each eligibility map, as accounts, in one read of
+   * the accounts for them all. Each path's eligibility already expands its
+   * roles and groups to the addresses the access model names (`emails`), so
+   * a person is one address however many paths or roles name them. An
+   * address with no account, or with one switched off, and the built-in
+   * `everyone` (anyone signed in; nobody can be listed for that), are
+   * counted, not handed over. With `everyoneListsNobody`, a path granted to
+   * `everyone` contributes that count alone and none of its addresses.
    */
-  private async resolveApprovers(
-    eligible: EligibleWritersAtRef,
-  ): Promise<{ approvers: ChangeRequestPerson[]; unresolvedApprovers: number }> {
-    const addresses = new Set<string>();
-    let everyone = false;
-    for (const info of eligible?.values() ?? []) {
-      for (const email of info.emails) addresses.add(canonicalEmail(email));
-      if (info.roles.includes(EVERYONE_CANONICAL)) everyone = true;
-    }
+  private async resolvePeople(
+    lists: { eligible: EligibleHoldersAtRef; everyoneListsNobody: boolean }[],
+  ): Promise<{ people: ChangeRequestPerson[]; unresolved: number }[]> {
+    const wanted = lists.map(({ eligible, everyoneListsNobody }) => {
+      const addresses = new Set<string>();
+      let everyone = false;
+      for (const info of eligible?.values() ?? []) {
+        const toEveryone = info.roles.includes(EVERYONE_CANONICAL);
+        if (toEveryone) everyone = true;
+        if (toEveryone && everyoneListsNobody) continue;
+        for (const email of info.emails) addresses.add(canonicalEmail(email));
+      }
+      return { addresses, everyone };
+    });
+    const all = new Set(wanted.flatMap(({ addresses }) => [...addresses]));
     let accounts = new Map<string, { id: string; email: string; name: string }>();
-    if (addresses.size > 0 && this.accounts) {
+    if (all.size > 0 && this.accounts) {
       try {
-        accounts = await this.accounts.findActiveAccountsByEmail([...addresses]);
+        accounts = await this.accounts.findActiveAccountsByEmail([...all]);
       } catch (err) {
-        crLog.warn('the approvers of a change request could not be read as accounts; the listeners are handed none:', { err });
+        crLog.warn('the people of a change request could not be read as accounts; the listeners are handed none:', { err });
       }
     }
-    const approvers: ChangeRequestPerson[] = [];
-    let unresolvedApprovers = everyone ? 1 : 0;
-    for (const address of addresses) {
-      const account = accounts.get(address);
-      if (account) approvers.push({ id: account.id, email: account.email, name: account.name });
-      else unresolvedApprovers++;
-    }
-    approvers.sort((a, b) => a.email.localeCompare(b.email));
-    return { approvers, unresolvedApprovers };
+    return wanted.map(({ addresses, everyone }) => {
+      const people: ChangeRequestPerson[] = [];
+      let unresolved = everyone ? 1 : 0;
+      for (const address of addresses) {
+        const account = accounts.get(address);
+        if (account) people.push({ id: account.id, email: account.email, name: account.name });
+        else unresolved++;
+      }
+      people.sort((x, y) => x.email.localeCompare(y.email));
+      return { people, unresolved };
+    });
   }
 
   /**
@@ -5277,28 +5330,28 @@ export class VersionControlService implements IVersionControlService {
   }
 
   /**
-   * The eligible approvers (roles + named users, and the addresses they
-   * expand to) per changed path, per the access tree on
-   * `origin/<targetBranch>` — the same tree the approval gate uses
-   * server-side, so what the body advertises and the listeners are told
-   * matches who can actually approve at merge time. Null when there are no
-   * touched paths or no resolvable eligibility: a missing affected-owners
-   * block is cosmetic, not a reason to abort the open.
+   * The holders of `verb` per changed path — the eligible approvers
+   * (`write`) or the owners — per the access tree on `origin/<targetBranch>`,
+   * the same tree the approval gate uses server-side, so what the listeners
+   * are told matches who can actually approve at merge time. Null when there
+   * are no touched paths or the tree cannot be resolved: telling nobody is
+   * not a reason to abort the open.
    */
-  private async eligibleWritersFor(
+  private async holdersAtTarget(
+    verb: 'write' | 'owner',
     workspaceId: string,
     targetBranch: string,
     paths: string[],
-  ): Promise<EligibleWritersAtRef> {
+  ): Promise<EligibleHoldersAtRef> {
     if (paths.length === 0) return null;
+    const ref = `origin/${targetBranch}`;
     try {
-      return await this.accessControl.eligibleWritersForPathsAtRef(
-        workspaceId,
-        `origin/${targetBranch}`,
-        paths,
-      );
+      return verb === 'write'
+        ? await this.accessControl.eligibleWritersForPathsAtRef(workspaceId, ref, paths)
+        : await this.accessControl.eligibleOwnersForPathsAtRef(workspaceId, ref, paths);
     } catch (err) {
-      log.warn('eligibleWritersForPathsAtRef failed:', { err });
+      const message = redactTokens(err instanceof Error ? err.message : String(err), this.git.credentials?.token());
+      log.warn(`the ${verb} holders of a change request's paths could not be resolved:`, { message });
       return null;
     }
   }

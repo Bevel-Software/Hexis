@@ -29,6 +29,8 @@ import type {
   HolderChanges,
   ProspectiveHolders,
   ResolvedPrincipal,
+  EligibleHoldersAtRef,
+  EligibleHoldersOfPath,
 } from './access-control.interface.js';
 import {
   DEFAULT_KB_LAYOUT,
@@ -2845,32 +2847,31 @@ export class AccessControlService implements IAccessControl {
     }
   }
 
-  async eligibleWritersForPathsAtRef(
+  eligibleWritersForPathsAtRef(workspaceId: string, ref: string, relativePaths: string[]): Promise<EligibleHoldersAtRef> {
+    return this.eligibleHoldersForPathsAtRef(workspaceId, ref, relativePaths, 'write');
+  }
+
+  eligibleOwnersForPathsAtRef(workspaceId: string, ref: string, relativePaths: string[]): Promise<EligibleHoldersAtRef> {
+    return this.eligibleHoldersForPathsAtRef(workspaceId, ref, relativePaths, 'owner');
+  }
+
+  /**
+   * The holders of `verb` per path at `ref`, in one model load and one
+   * batched own-entries read: the one mechanism behind both the writers and
+   * the owners of a request's paths, so the two cannot resolve differently.
+   */
+  private async eligibleHoldersForPathsAtRef(
     workspaceId: string,
     ref: string,
     relativePaths: string[],
-  ): Promise<Map<
-    string,
-    {
-      roles: string[];
-      users: { name: string; email: string }[];
-      emails: Set<string>;
-      excludedEmails?: Set<string>;
-    }
-  > | null> {
-    const result = new Map<
-      string,
-      {
-        roles: string[];
-        users: { name: string; email: string }[];
-        emails: Set<string>;
-        excludedEmails?: Set<string>;
-      }
-    >();
+    verb: 'write' | 'owner',
+  ): Promise<EligibleHoldersAtRef> {
+    const result = new Map<string, EligibleHoldersOfPath>();
     // Machine-owned paths resolve without the model — same answer
     // eligibleWritersAtRef gives (including at a ref with no usable
     // roles.yaml), so batched consumers (CR owner-routing, approval state)
-    // agree with the single-path surface.
+    // agree with the single-path surface. The sync bot is their one writer
+    // and their one owner.
     for (const p of relativePaths) {
       if (p === SYNCED_GROUPS_YAML) {
         result.set(p, {
@@ -2892,9 +2893,9 @@ export class AccessControlService implements IAccessControl {
     for (const p of relativePaths) {
       if (result.has(p)) continue;
       const own = owns.get(p) ?? null;
-      const display = eligibleHoldersResolved(loaded.model, 'write', p, own);
-      const emails = new Set(eligibleHolderEmailsResolved(loaded.model, 'write', p, own).keys());
-      const excludedEmails = ineligibleNamedEmailsResolved(loaded.model, 'write', p, own);
+      const display = eligibleHoldersResolved(loaded.model, verb, p, own);
+      const emails = new Set(eligibleHolderEmailsResolved(loaded.model, verb, p, own).keys());
+      const excludedEmails = ineligibleNamedEmailsResolved(loaded.model, verb, p, own);
       result.set(p, { roles: display.roles, users: display.users, emails, excludedEmails });
     }
     return result;

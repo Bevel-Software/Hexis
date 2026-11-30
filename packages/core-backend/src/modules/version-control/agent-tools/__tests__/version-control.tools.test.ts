@@ -807,6 +807,24 @@ describe('registerVersionControlTools', () => {
       expect((await open(base)).notified).toEqual([]);
     });
 
+    it('relays the unowned paths and the owners sentence of an open, and nothing of them when the service has none', async () => {
+      const base = await start();
+      const quiet = await open(base);
+      expect(quiet).not.toHaveProperty('unownedPaths');
+      expect(quiet).not.toHaveProperty('unownedPathsTotal');
+      expect(quiet).not.toHaveProperty('ownersNote');
+      opened = { ...BIG(), notified: [], unownedPaths: ['KnowledgeBase/Pilot/Plan.md'], unownedPathsTotal: 1, ownersNote: 'Nobody was notified about 1 changed file that has no owner.' };
+      expect(await open(base)).toMatchObject({
+        unownedPaths: ['KnowledgeBase/Pilot/Plan.md'],
+        unownedPathsTotal: 1,
+        ownersNote: 'Nobody was notified about 1 changed file that has no owner.',
+      });
+      opened = { ...BIG(), notified: [], ownersNote: 'The owners of the changed files could not be resolved.' };
+      const unresolved = await open(base);
+      expect(unresolved).not.toHaveProperty('unownedPaths');
+      expect(unresolved.ownersNote).toBe('The owners of the changed files could not be resolved.');
+    });
+
     it('keeps the 27-file answer under 10,000 characters', async () => {
       const base = await start();
       const body = await open(base);

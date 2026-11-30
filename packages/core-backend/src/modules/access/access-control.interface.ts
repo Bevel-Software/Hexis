@@ -185,6 +185,24 @@ export interface AccessDecision {
   principal: string | null;
 }
 
+/** One path's holders of a verb at a ref (see `eligibleWritersForPathsAtRef`). */
+export interface EligibleHoldersOfPath {
+  roles: string[];
+  users: { name: string; email: string }[];
+  /** Expanded email set — role members + direct user grants minus denials. */
+  emails: Set<string>;
+  /**
+   * Named individuals (roles.yaml members + inline emails) who do NOT hold
+   * the verb here. Used to subtract from a blanket `everyone` grant: it
+   * catches exclusions at any tier — `deny email`, `deny role`, or a
+   * `deny everyone` carve-out — not just direct user denials.
+   */
+  excludedEmails?: Set<string>;
+}
+
+/** Holders per path at a ref, or null when the ref cannot be resolved. */
+export type EligibleHoldersAtRef = Map<string, EligibleHoldersOfPath> | null;
+
 export interface IAccessControl {
   /** True iff `userEmail` has `write` on `relativePath` per the current access tree. */
   canWrite(workspaceId: string, userEmail: string, relativePath: string): Promise<boolean>;
@@ -788,20 +806,21 @@ export interface IAccessControl {
     workspaceId: string,
     ref: string,
     relativePaths: string[],
-  ): Promise<Map<
-    string,
-    {
-      roles: string[];
-      users: { name: string; email: string }[];
-      /** Expanded email set — role members + direct user grants minus denials. */
-      emails: Set<string>;
-      /**
-       * Named individuals (roles.yaml members + inline emails) who do NOT hold
-       * write here. Used to subtract from a blanket `everyone` grant: it
-       * catches exclusions at any tier — `deny email`, `deny role`, or a
-       * `deny everyone` carve-out — not just direct user denials.
-       */
-      excludedEmails?: Set<string>;
-    }
-  > | null>;
+  ): Promise<EligibleHoldersAtRef>;
+
+  /**
+   * Batched, as {@link eligibleWritersForPathsAtRef}: the holders of `owner`
+   * per path at a ref, under the same resolution (nearest rule, roles and
+   * groups expanded to `emails`, `everyone` among `roles` when granted).
+   * The Admin floor confers write and read, never owner, so an Admin is an
+   * owner only where an access.md names them, their role or their group.
+   * Null when the ref is unresolvable.
+   *
+   * Used to tell the deployment who owns the files a change request changes.
+   */
+  eligibleOwnersForPathsAtRef(
+    workspaceId: string,
+    ref: string,
+    relativePaths: string[],
+  ): Promise<EligibleHoldersAtRef>;
 }
