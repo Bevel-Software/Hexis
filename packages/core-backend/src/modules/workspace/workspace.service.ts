@@ -931,6 +931,17 @@ export class WorkspaceService implements IWorkspaceService {
   private async hasHeardOfBranch(branch: string): Promise<boolean> {
     if (this.branchDirs.has(branch)) return true;
     if (this.branchesEverHeardOf.has(branch)) return true;
+    // The repository's own record of the remote: a branch whose tip a fetch
+    // brought is one the platform has heard of, whether or not it has a
+    // checkout. This is what answers for a draft that is read from the
+    // repository and never checked out: without it every tool call on such a
+    // draft asked the remote whether the branch exists (`isBranchMissing`),
+    // a process and a network round trip each (the rig, 2026-11-30).
+    const tip = await readRefSha(this.repository.dir, `refs/remotes/origin/${branch}`);
+    if (tip !== 'missing' && tip !== 'unreadable') {
+      this.branchesEverHeardOf.add(branch);
+      return true;
+    }
     try {
       await fs.access(path.join(this.workspacesRoot, workspaceIdForBranch(branch), this.kbDirName, '.git'));
       return true;

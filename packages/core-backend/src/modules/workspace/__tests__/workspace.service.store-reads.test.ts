@@ -264,6 +264,8 @@ describe('the workspace service reads a draft with no checkout from the reposito
     const counting = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
       run: (async (cwd: string, args: string[], opts?: unknown) => {
         if (args[0] === 'show-ref' || args[0] === 'rev-parse') asked.push(args.join(' '));
+        // The question a tool call asks before it runs: does the branch exist on the remote?
+        if (args.includes('ls-remote')) asked.push('ls-remote');
         return (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
       }) as NodeGitRunner['run'],
     });
@@ -274,11 +276,14 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(asked.filter((a) => a.startsWith('show-ref'))).toEqual([]);
     expect(asked.filter((a) => a.endsWith('^{tree}'))).toHaveLength(1);
     for (let i = 0; i < 10; i++) {
+      // A tool call, as the handler makes it: is the branch there at all, then the read.
+      expect(await svc.isBranchMissing(DRAFT)).toBe(false);
       await svc.readFile(WS, 'KnowledgeBase/Guide.md');
       await svc.isFile(WS, 'KnowledgeBase/Team');
       await svc.readPlaceOf(WS);
       await svc.checkoutDirToGuard(WS);
     }
+    // Neither the tip nor the branch's existence was asked of git or of the remote again.
     expect(asked.slice(afterFirst)).toEqual([]);
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
