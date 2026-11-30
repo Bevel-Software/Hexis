@@ -1,4 +1,4 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, type ReadStream } from 'node:fs';
 import express from 'express';
 import { logger } from '../../shared/logging.js';
 import { DownloadTokenError, type IAgentDownloadStore } from './agent-download.store.js';
@@ -114,10 +114,16 @@ export function createAgentDownloadRoutes(deps: AgentDownloadRouteDeps): express
     }
     // The bytes go when the response ENDS, however it ends: `close` fires
     // after a complete send, after a failed one, and when the client leaves.
+    // And with them everything that was opened for this response: the file
+    // being sent is closed first (a pipe does not close its source when the
+    // response goes away mid-send, and the handle would stay open on a file
+    // that is about to be removed), then the bytes are removed.
     let finished = false;
+    let sending: ReadStream | undefined;
     const done = (): void => {
       if (finished) return;
       finished = true;
+      sending?.destroy();
       void downloads.finish(token).catch((err: unknown) => log.warn('could not remove a fetched download:', { err }));
     };
     res.on('close', done);
@@ -136,6 +142,7 @@ export function createAgentDownloadRoutes(deps: AgentDownloadRouteDeps): express
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const stream = createReadStream(claimed.absolutePath);
+    sending = stream;
     stream.on('error', (err) => {
       // The detail stays in the log: it quotes the store's absolute path.
       log.error('could not read a stored download:', { err });

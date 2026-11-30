@@ -686,8 +686,8 @@ export interface CoreStopDeps {
 }
 
 export interface ShutdownDeps extends CoreStopDeps {
-  /** The listening server — stops accepting, then drops what is connected. */
-  server: Pick<Server, 'close' | 'closeAllConnections'>;
+  /** The listening server — stops accepting, lets requests in flight finish for a moment, then drops what is connected. */
+  server: Pick<Server, 'close' | 'closeAllConnections'> & Partial<Pick<Server, 'closeIdleConnections'>>;
 }
 
 export interface ShutdownOptions {
@@ -698,9 +698,18 @@ export interface ShutdownOptions {
    * a kill would not.
    */
   deadlineMs?: number;
+  /**
+   * How long requests already in flight are given to be answered before
+   * every remaining connection is dropped. Default 1.5 s: long enough for a
+   * call that was accepted a moment before the stop, short enough to leave
+   * most of the deadline to the commit in flight. Out of `deadlineMs`, not
+   * on top of it. Zero drops everything at once.
+   */
+  requestGraceMs?: number;
 }
 
 const DEFAULT_SHUTDOWN_DEADLINE_MS = 8_000;
+const DEFAULT_REQUEST_GRACE_MS = 1_500;
 
 /** Await `promise` for at most `ms`; on expiry log and move on rather than hang the exit. */
 async function bounded(promise: Promise<unknown>, ms: number, label: string, log: (m: string) => void): Promise<void> {
@@ -725,7 +734,9 @@ async function bounded(promise: Promise<unknown>, ms: number, label: string, log
  *
  * The order is the point:
  *
- *   1. Stop accepting, and drop every open connection. SSE streams end here;
+ *   1. Stop accepting, let the requests already in flight be answered (for
+ *      `requestGraceMs`), and drop every connection still open after that.
+ *      SSE streams end here;
  *      the browser's EventSource reconnects on its own, and the replacement
  *      process — whose replay buffer is empty — answers the reconnect with a
  *      resync, which is the behaviour the event bus already defines for it.
@@ -841,10 +852,25 @@ export function createShutdown(
       const remaining = () => Math.max(0, deadlineMs - (Date.now() - startedAt));
       log(`shutting down: ${reason}`);
 
+      // Stop accepting; let what was already accepted be answered; then drop
+      // what is left. A request this process took in the moment before it
+      // was told to stop is somebody's call in flight: dropped at once, it
+      // is a connection reset for a caller of a deployment that never went
+      // down (one worker of several being replaced). So connections with
+      // nothing in flight go now, the others get `requestGraceMs` to finish,
+      // and only what is still open then (a browser's event stream, a
+      // request that is slow) is dropped.
+      const graceMs = Math.min(opts.requestGraceMs ?? DEFAULT_REQUEST_GRACE_MS, remaining());
       await bounded(
         new Promise<void>((resolve) => {
-          deps.server.close(() => resolve());
-          deps.server.closeAllConnections();
+          let grace: NodeJS.Timeout | undefined;
+          deps.server.close(() => {
+            clearTimeout(grace);
+            resolve();
+          });
+          deps.server.closeIdleConnections?.();
+          if (graceMs <= 0) deps.server.closeAllConnections();
+          else grace = setTimeout(() => deps.server.closeAllConnections(), graceMs);
         }),
         remaining(),
         'closing the server',

@@ -78,6 +78,51 @@ describe('the download route, when the client leaves while its link is being cla
     expect(finished).toEqual(['the-token']);
   });
 
+  /**
+   * A pipe does not close its source when the response goes away in the
+   * middle of a send. Left open, the handle outlives the request, on a file
+   * that is about to be removed; and the bytes could not be removed at all
+   * where an open file cannot be.
+   */
+  it('closes the file it was sending when the client leaves in the middle of the send', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'download-midsend-'));
+    dirs.push(dir);
+    const file = join(dir, 'large.bin');
+    // Far more than the socket takes at once, so the send is still under way when the client leaves.
+    await writeFile(file, Buffer.alloc(64 * 1024 * 1024, 1));
+    const finished: string[] = [];
+    let removed: (() => void) | undefined;
+    const wasRemoved = new Promise<void>((resolve) => (removed = resolve));
+    const downloads = {
+      claim: async () => ({ absolutePath: file, bytes: 64 * 1024 * 1024, filename: 'large.bin', contentType: 'application/octet-stream' }),
+      // What the store does: remove the bytes. It fails where the file is still held open.
+      finish: async (token: string) => {
+        await rm(file);
+        finished.push(token);
+        removed!();
+      },
+    };
+    const app = express();
+    app.use('/api', createAgentDownloadRoutes({ downloads: downloads as never }));
+    const server = await new Promise<HttpServer>((r) => {
+      const s = app.listen(0, () => r(s));
+    });
+    servers.push(server);
+    const port = (server.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => {
+      const req = http.get({ port, path: '/api/agent/downloads/the-token' }, (res) => {
+        // The first bytes have arrived: leave.
+        res.once('data', () => {
+          req.destroy();
+          resolve();
+        });
+      });
+      req.on('error', () => undefined);
+    });
+    await wasRemoved;
+    expect(finished).toEqual(['the-token']);
+  });
+
   it('serves the bytes, and removes them once, to a client that stayed', async () => {
     const { port, asked, finished, claimNow } = await serve();
     const body = new Promise<string>((resolve, reject) => {

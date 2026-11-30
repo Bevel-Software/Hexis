@@ -1,3 +1,5 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, it, expect } from 'vitest';
 import { createShutdown, stopCore, withStartupTask, type LeasedWorker } from '../../index.js';
 // The lease helpers are the module's own, not on the entry point: their
@@ -333,9 +335,76 @@ describe('createShutdown', () => {
     };
   }
 
+  /**
+   * One worker of several is replaced while the deployment serves. A request
+   * it accepted a moment before it was told to stop is somebody's call in
+   * flight: dropped at once, it is a connection reset from a deployment that
+   * never went down. On a real server, with real connections.
+   */
+  describe('the requests in flight when the stop begins', () => {
+    async function serving(handler: http.RequestListener) {
+      const server = http.createServer(handler);
+      await new Promise<void>((resolve) => server.listen(0, resolve));
+      const port = (server.address() as AddressInfo).port;
+      const d = deps();
+      return { server, port, core: { ...d.deps, server } };
+    }
+    const get = (port: number, path: string): Promise<{ status?: number; body: string; error?: string }> =>
+      new Promise((resolve) => {
+        http
+          .get({ port, path, agent: false }, (res) => {
+            let body = '';
+            res.setEncoding('utf8');
+            res.on('data', (chunk: string) => (body += chunk));
+            res.on('end', () => resolve({ status: res.statusCode, body }));
+            res.on('error', (err) => resolve({ body, error: String(err) }));
+          })
+          .on('error', (err) => resolve({ body: '', error: String(err) }));
+      });
+
+    it('are answered: a request accepted before the stop gets its response, not a reset', async () => {
+      let accepted: () => void = () => undefined;
+      const wasAccepted = new Promise<void>((resolve) => (accepted = resolve));
+      const { port, core } = await serving((_req, res) => {
+        accepted();
+        // Answered a moment after the stop has begun.
+        setTimeout(() => res.end('answered'), 150);
+      });
+      const answer = get(port, '/slow');
+      await wasAccepted;
+      await createShutdown(core as never, { requestGraceMs: 2_000 })('SIGTERM');
+      expect(await answer).toEqual({ status: 200, body: 'answered' });
+    });
+
+    it('do not hold the stop for longer than the grace: what is still open then is dropped', async () => {
+      let accepted: () => void = () => undefined;
+      const wasAccepted = new Promise<void>((resolve) => (accepted = resolve));
+      const { port, core } = await serving((_req, res) => {
+        // A stream that never ends, as a browser's event stream is.
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write(': open\n\n');
+        accepted();
+      });
+      const stream = get(port, '/stream');
+      await wasAccepted;
+      const started = Date.now();
+      await createShutdown(core as never, { requestGraceMs: 100 })('SIGTERM');
+      expect(Date.now() - started).toBeLessThan(2_000);
+      // The stream was ended by the server, with or without an error on the client's side.
+      expect((await stream).body).toContain(': open');
+    });
+
+    it('and a stop with nothing in flight does not wait for the grace', async () => {
+      const { core } = await serving((_req, res) => res.end('ok'));
+      const started = Date.now();
+      await createShutdown(core as never, { requestGraceMs: 5_000 })('SIGTERM');
+      expect(Date.now() - started).toBeLessThan(1_000);
+    });
+  });
+
   it('lets go in order: stop accepting, drop connections, finish the worker, end the pool', async () => {
     const d = deps();
-    const shutdown = createShutdown(d.deps as never);
+    const shutdown = createShutdown(d.deps as never, { requestGraceMs: 0 });
 
     const done = shutdown('SIGTERM');
     await settle();
@@ -370,7 +439,7 @@ describe('createShutdown', () => {
         release = resolve;
       });
     };
-    const shutdown = createShutdown(d.deps as never);
+    const shutdown = createShutdown(d.deps as never, { requestGraceMs: 0 });
     const done = shutdown('SIGTERM');
     await settle();
     d.finishClose();
@@ -389,7 +458,7 @@ describe('createShutdown', () => {
 
   it('stops the background sweep before anything it could outlive', async () => {
     const d = deps();
-    const shutdown = createShutdown(d.deps as never);
+    const shutdown = createShutdown(d.deps as never, { requestGraceMs: 0 });
     const done = shutdown('SIGTERM');
     await settle();
     d.finishClose();
@@ -411,7 +480,7 @@ describe('createShutdown', () => {
     // A stop that lands mid-boot: the services exist, the jobs do not.
     delete (d.deps as { pluginJoinRequestJobs?: unknown }).pluginJoinRequestJobs;
     delete (d.deps as { state?: unknown }).state;
-    const shutdown = createShutdown(d.deps as never);
+    const shutdown = createShutdown(d.deps as never, { requestGraceMs: 0 });
     const done = shutdown('SIGTERM');
     await settle();
     d.finishClose();
@@ -433,7 +502,7 @@ describe('createShutdown', () => {
   it('still stops the state services when the stop lands before the other background jobs were built', async () => {
     const d = deps();
     delete (d.deps as { pluginJoinRequestJobs?: unknown }).pluginJoinRequestJobs;
-    const shutdown = createShutdown(d.deps as never);
+    const shutdown = createShutdown(d.deps as never, { requestGraceMs: 0 });
     const done = shutdown('SIGTERM');
     await settle();
     d.finishClose();
@@ -454,7 +523,7 @@ describe('createShutdown', () => {
       d.order.push('pluginJoinRequestJobs.drain');
       return new Promise<void>(() => undefined); // a clone that never returns
     };
-    const shutdown = createShutdown(d.deps as never, { deadlineMs: 60 });
+    const shutdown = createShutdown(d.deps as never, { deadlineMs: 60, requestGraceMs: 0 });
     const done = shutdown('SIGTERM');
     await settle();
     d.finishClose();
@@ -471,7 +540,7 @@ describe('createShutdown', () => {
   it('does not hang on a step that never finishes, and still runs the rest', async () => {
     const d = deps();
     // A server whose close callback never comes — a connection that will not drain.
-    const shutdown = createShutdown(d.deps as never, { deadlineMs: 60 });
+    const shutdown = createShutdown(d.deps as never, { deadlineMs: 60, requestGraceMs: 0 });
 
     await shutdown('SIGTERM');
     expect(d.order).toEqual([
@@ -488,7 +557,7 @@ describe('createShutdown', () => {
 
   it('runs once: a second signal joins the sequence already under way', async () => {
     const d = deps();
-    const shutdown = createShutdown(d.deps as never);
+    const shutdown = createShutdown(d.deps as never, { requestGraceMs: 0 });
 
     const first = shutdown('SIGTERM');
     const second = shutdown('SIGINT');
