@@ -206,6 +206,23 @@ describe('RepositorySource: the way in effect, on several server-workers', () =>
   });
 
   /**
+   * A deployment can be moved to another repository without changing the way
+   * it has one (another address, the same token). A worker that missed the
+   * telling of that must find it as it finds a change of the way.
+   */
+  it('says the repository moved when the address did, within one way; and not when nothing did', () => {
+    const values: Record<string, string> = { ...HOSTED, gitMode: 'token' };
+    const { source: s } = source(values);
+    expect(s.takeFromSettings()).toBe(false);
+    values.kbRepoUrl = 'https://git.example.com/acme/another.git';
+    expect(s.takeFromSettings()).toBe(true);
+    expect(s.mode()).toBe('token');
+    expect(s.takeFromSettings()).toBe(false);
+    values.gitMode = 'managed';
+    expect(s.takeFromSettings()).toBe(true);
+  });
+
+  /**
    * A worker that has just started reads the settings as they are. A telling
    * from before that, long on its way, must not put an older way over them.
    */

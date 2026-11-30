@@ -119,6 +119,13 @@ export class RepositorySource {
   private readonly tookEffect = new Set<(mode: GitMode | null, revision: ModeRevision) => void>();
   /** Which putting-in-effect the mode in effect is from (see `laterRevision`). */
   private revision: ModeRevision;
+  /**
+   * The repository's address as it was when the mode in effect was last
+   * taken. Kept only to tell, when the settings are read again after missed
+   * announcements, whether the repository moved (see `takeFromSettings`):
+   * what git is handed is always {@link url}, read as it is.
+   */
+  private address: string;
   private readonly now: () => number;
 
   constructor(private readonly opts: RepositorySourceOptions) {
@@ -129,6 +136,7 @@ export class RepositorySource {
     // that arrives afterwards is not taken over it. (By nobody: a telling of
     // that very moment, from any worker, is the later one.)
     this.revision = { at: opts.settingsReadAt ?? this.now(), by: '' };
+    this.address = this.url();
     this.credentials = {
       username: () => this.username(),
       token: () => this.token(),
@@ -161,6 +169,7 @@ export class RepositorySource {
   takeEffect(): void {
     this.inEffect = this.chosen();
     this.revision = this.laterRevision();
+    this.address = this.url();
     for (const listener of [...this.tookEffect]) listener(this.inEffect, this.revision);
   }
 
@@ -195,6 +204,7 @@ export class RepositorySource {
     if (!later) return false;
     this.revision = { at: revision.at, by: revision.by };
     this.inEffect = mode;
+    this.address = this.url();
     return true;
   }
 
@@ -206,10 +216,15 @@ export class RepositorySource {
    * when another worker tells it, and whoever acts on that telling acts here.
    */
   takeFromSettings(): boolean {
-    const was = this.inEffect;
+    const wasMode = this.inEffect;
+    const wasAddress = this.address;
     this.inEffect = this.chosen();
     this.revision = this.laterRevision();
-    return this.inEffect !== was;
+    this.address = this.url();
+    // The repository moved when the mode did, or when the address within one
+    // mode did (another repository under the same token): either is what a
+    // telling from the worker that saved it would have said.
+    return this.inEffect !== wasMode || this.address !== wasAddress;
   }
 
   /** Hear of {@link takeEffect}, with the mode now in effect and its revision. Returns the unsubscribe. */

@@ -52,6 +52,8 @@ export interface StartupPhaseRecord {
   by: string;
   /** The start of the deployment it ran for, when the run was a boot's. */
   bootId?: string;
+  /** Which repository it ran for: a mark of its address, never the address (see `SharedStartupPhaseOptions.repository`). */
+  repository?: string;
   /** Why it failed, redacted. */
   failure?: string;
   /** The same failure classified, for the setup screen. */
@@ -94,6 +96,15 @@ export interface SharedStartupPhaseOptions {
    * not run it once more over a deployment that is serving.
    */
   bootId?: string;
+  /**
+   * A mark of the repository this worker would run the phase for, as it
+   * reads its settings now: the same on every worker for the same repository,
+   * and saying nothing of its address (a digest; an address can carry a
+   * credential, and the record is stored and announced). Stamped on every
+   * record, so a worker can tell a run for the repository it is on from one
+   * for the repository the deployment was moved from.
+   */
+  repository?: () => string;
   /** Scrubs credentials from a failure's text before it is kept or announced. */
   redact: (text: string) => string;
   /** The classification of a failure, as the setup screen shows it. */
@@ -125,6 +136,8 @@ export class SharedStartupPhase {
   private elsewhere = false;
   /** Until when a run that another worker is about to start counts as running (see `expectRunElsewhere`). */
   private expectedUntil = 0;
+  /** The repository the expected run is for, when the expectation is of a run that may be over (see `expectRunElsewhere`); else null. */
+  private expectedFor: string | null = null;
   /** The version of the latest record this worker knows of: its own, or one it took from another. */
   private newest = 0;
   /** Since when a read of the record after a gap is owed because it failed; null when none is. */
@@ -251,12 +264,24 @@ export class SharedStartupPhase {
     // `since`: when the run was told, for a telling that reached this worker
     // before its runner existed. The wait counts from the telling.
     this.expectedUntil = since + EXPECTED_RUN_MS;
+    this.expectedFor = null;
     // `mayBeOver`: the change was not told but found (this worker missed
     // announcements and read the settings again), so the run it expects may
     // have started, or ended, unheard. The record says which: read now, it
     // takes over from the expectation, shut while the run is under way and
     // open once it is over.
-    if (opts.mayBeOver) this.readRecordAgain();
+    //
+    // But only a record OF THAT RUN says it is over. The record there is
+    // may be of the run before the repository moved, finished long ago:
+    // taken for the answer, it would open this worker onto the new
+    // repository before the run that prepares its working copies has begun.
+    // So the expectation names the repository it is for (as this worker now
+    // reads it from the settings), and a finished record ends it only when
+    // it is of a run for that same repository.
+    if (opts.mayBeOver) {
+      this.expectedFor = this.opts.repository?.() ?? null;
+      this.readRecordAgain();
+    }
   }
 
   /** What another worker recorded becomes what this one knows. */
@@ -273,8 +298,17 @@ export class SharedStartupPhase {
     if (version < this.newest) return;
     this.newest = version;
     // The run that was expected has spoken, or another has: what is known
-    // now is what it says.
-    this.expectedUntil = 0;
+    // now is what it says. Except a FINISHED record of a run for another
+    // repository than the one a run is expected for (see
+    // `expectRunElsewhere`): that is the run before the move, and the one
+    // expected is still to come. The expectation stands, until that run
+    // speaks or its time is up.
+    const ofAnEarlierRun =
+      this.expectedFor !== null && record.status !== 'running' && record.repository !== this.expectedFor;
+    if (!ofAnEarlierRun) {
+      this.expectedUntil = 0;
+      this.expectedFor = null;
+    }
     this.elsewhere = record.status === 'running';
     if (record.status === 'ok') {
       this.failureText = null;
@@ -350,7 +384,12 @@ export class SharedStartupPhase {
           }
         }
         const start = opts.bootId ?? this.opts.bootId;
-        const mine = { by: state.signal.workerId, ...(start === undefined ? {} : { bootId: start }) };
+        const repository = this.opts.repository?.();
+        const mine = {
+          by: state.signal.workerId,
+          ...(start === undefined ? {} : { bootId: start }),
+          ...(repository === undefined ? {} : { repository }),
+        };
         await record({ status: 'running', at: this.now(), ...mine });
         try {
           await runOnce();

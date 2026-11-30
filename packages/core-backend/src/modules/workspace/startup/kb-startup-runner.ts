@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { logger } from '../../../shared/logging.js';
@@ -284,6 +285,7 @@ export class KbStartupRunner {
     this.phase = new SharedStartupPhase({
       state: opts.state,
       bootId: opts.bootId,
+      repository: () => createHash('sha256').update(opts.kbRepoUrl()).digest('hex').slice(0, 16),
       redact: (text) => this.redact(text),
       classify: failureOf,
       survivable: bootMaySurvive,

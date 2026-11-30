@@ -61,8 +61,16 @@ interface Opening {
 const laterThan = (a: Opening, b: Opening): boolean => a.at > b.at || (a.at === b.at && a.by > b.by);
 /** A stream opened for a session id: whichever server-worker holds an OLDER stream for it ends that one. */
 const SESSION_OPENED: SignalTopic<{ sessionId: string; opening: Opening }> = { name: 'event-session-opened' };
-/** A session's focus was set through a worker that may not hold its stream. */
-const SESSION_FOCUS: SignalTopic<{ sessionId: string; userId: string; focus: string[] }> = { name: 'event-session-focus' };
+/**
+ * A session's focus was set through a worker that may not hold its stream.
+ * `set` says when and through which worker, ordered as openings are: two
+ * settings of one session's focus, accepted by two workers, reach the worker
+ * holding the stream in either order, and the later one must be the one that
+ * stays.
+ */
+const SESSION_FOCUS: SignalTopic<{ sessionId: string; userId: string; focus: string[]; set: Opening }> = {
+  name: 'event-session-focus',
+};
 /** Whoever holds this user's stream for the session says so. Nobody answers for a session that is another user's. */
 const SESSION_HELD: AskTopic<{ sessionId: string; userId: string }, { held: true }> = { name: 'event-session-held' };
 /** How long the holder of a session is asked for: it answers at once, and nobody answers for a session that is gone. */
@@ -108,6 +116,8 @@ interface ActiveSession {
   focusedWorkspaceIds: string[];
   /** When this stream was opened and by which worker: what orders it against another opened for the same id. */
   opening: Opening;
+  /** The setting the focus is from, when it has been set: a setting that is not later than it changes nothing. */
+  focusSet: Opening | null;
   /** Set when the SSE connection closes. Used by the focus POST so a
    *  request that arrives after the connection drops 404s cleanly. */
   closed: boolean;
@@ -177,9 +187,15 @@ export function createEventsRoutes(
   };
 
   /** Set the focus of this worker's stream for `sessionId`, when it holds one of that user's. */
-  const applyFocus = (sessionId: string, userId: string, next: string[]): void => {
+  const applyFocus = (sessionId: string, userId: string, next: string[], set: Opening): void => {
     const session = sessions.get(sessionId);
     if (!session || session.closed || session.userId !== userId) return;
+    // An older setting that arrives after a newer one (it came through
+    // another worker, and took longer on its way) must not put the old focus
+    // back: the browser has moved on, and would hear the wrong workspace's
+    // events until it next navigated.
+    if (session.focusSet && !laterThan(set, session.focusSet)) return;
+    session.focusSet = set;
     const previous = session.focusedWorkspaceIds;
     session.focusedWorkspaceIds = next;
     log.info(`FOCUS session=${sessionId} user=${userId} ${previous.join(',') || '(none)'} → ${next.join(',')}`);
@@ -199,9 +215,11 @@ export function createEventsRoutes(
   /** The moment of this worker's last opening: each is later than the one before it. */
   let lastOpenedAt = 0;
   // A focus set through another worker, for a stream this one may hold.
-  signal?.on(SESSION_FOCUS, 'every-worker', ({ sessionId, userId, focus }, origin) => {
-    if (!origin.local) applyFocus(sessionId, userId, focus);
+  signal?.on(SESSION_FOCUS, 'every-worker', ({ sessionId, userId, focus, set }, origin) => {
+    if (!origin.local) applyFocus(sessionId, userId, focus, set);
   });
+  /** The moment of this worker's last setting of a focus: each is later than the one before it. */
+  let lastFocusSetAt = 0;
   // "Does anybody hold this session OF THIS USER'S?", asked by the worker a
   // focus request landed on. Answered only when it is that user's: for
   // anybody else's session this worker says nothing, as a worker that holds
@@ -244,6 +262,7 @@ export function createEventsRoutes(
       userId,
       focusedWorkspaceIds: [],
       opening,
+      focusSet: null,
       closed: false,
       queue: Promise.resolve(),
       res,
@@ -405,8 +424,10 @@ export function createEventsRoutes(
     // Set here when this worker holds the stream, and told to the others
     // either way: the stream may be on one of them, and during a reconnect
     // briefly on two.
-    applyFocus(sessionId, userId, next);
-    signal?.publish(SESSION_FOCUS, { sessionId, userId, focus: next });
+    lastFocusSetAt = Math.max(lastFocusSetAt + 1, Date.now());
+    const set: Opening = { at: lastFocusSetAt, by: signal?.workerId ?? '' };
+    applyFocus(sessionId, userId, next, set);
+    signal?.publish(SESSION_FOCUS, { sessionId, userId, focus: next, set });
     res.json({ status: 'ok', focusedWorkspaceId: workspaceId, focusedWorkspaceIds: next });
   });
 

@@ -142,9 +142,15 @@ describe('startCore with several server-workers', () => {
     const worker = (
       name: string,
       bootId: string | null = 'boot-1',
-      more: { cutOff?: MemorySignalHub; now?: () => number; readsThrough?: (shared: ISharedState) => ISharedState } = {},
+      more: {
+        cutOff?: MemorySignalHub;
+        now?: () => number;
+        readsThrough?: (shared: ISharedState) => ISharedState;
+        repository?: () => string;
+      } = {},
     ) => {
       const phase = new SharedStartupPhase({
+        ...(more.repository ? { repository: more.repository } : {}),
         state: { locks, shared: more.readsThrough?.(shared) ?? shared, signal: (more.cutOff ?? hub).join(name) },
         ...(bootId === null ? {} : { bootId }),
         ...(more.now ? { now: more.now } : {}),
@@ -678,6 +684,31 @@ describe('startCore with several server-workers', () => {
     expect(b.phase.runningElsewhere()).toBe(true);
     finish();
     await running;
+  });
+
+  /**
+   * The record a worker reads when it finds the repository moved may be of
+   * the run BEFORE the move, finished long ago. Taken for "the run is over",
+   * it would open the worker onto the new repository before the run that
+   * prepares its working copies has begun.
+   */
+  it('a finished run for the repository the deployment was moved from does not end the wait for the run that follows the move', async () => {
+    let repositoryOfA = 'the-old-repository';
+    const { worker } = deployment(() => Promise.resolve());
+    const a = worker('a', 'boot-1', { repository: () => repositoryOfA });
+    const bsOwn = new MemorySignalHub();
+    const b = worker('b', 'boot-1', { cutOff: bsOwn, repository: () => 'the-new-repository' });
+    // The run before the move, finished.
+    await a.core.kbStartupRunner.runAll();
+    // b finds the repository moved, and expects the run that follows.
+    b.phase.expectRunElsewhere(undefined, { mayBeOver: true });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(b.phase.runningElsewhere()).toBe(true);
+    // That run, for the new repository, and finished: now it is over.
+    repositoryOfA = 'the-new-repository';
+    await a.core.kbStartupRunner.runAll();
+    bsOwn.gapAll();
+    await vi.waitFor(() => expect(b.phase.runningElsewhere()).toBe(false));
   });
 
   /** A telling that reached the worker before its runner existed: the wait counts from the telling. */

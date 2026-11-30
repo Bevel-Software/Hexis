@@ -218,6 +218,39 @@ describe('the event stream, with several server-workers', () => {
   });
 
   /**
+   * A browser sets its focus as it navigates, and each setting may be
+   * accepted by another worker. Two of them reach the worker holding the
+   * stream in whichever order the workers' tellings arrive. The later
+   * setting must be the one that stays, or the browser hears the events of a
+   * workspace it has left.
+   */
+  it('a focus setting that arrives after a later one does not put the old focus back', async () => {
+    const { a, b, hub } = deployment();
+    const stream = openStream(a.base, 's1', 'alice');
+    await stream.opened;
+    await until(() => a.bus.size() === 1, 'the stream was never registered');
+    // The later setting, through the other worker.
+    expect((await focus(b.base, 's1', 'alice', 'w2')).status).toBe(200);
+    await until(() => {
+      a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w2', branch: 'draft' });
+      return stream.frames.length > 0;
+    }, 'the worker holding the stream never learned the focus');
+    // An earlier setting, accepted by a third worker ten seconds before, arrives only now.
+    hub.join('c').publish(
+      { name: 'event-session-focus' },
+      { sessionId: 's1', userId: 'alice', focus: ['w1'], set: { at: Date.now() - 10_000, by: 'c' } },
+    );
+    await hub.settled();
+    await aMoment();
+    const before = stream.frames.length;
+    a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w1', branch: 'draft' });
+    a.bus.emit({ kind: 'fs-tree-changed', workspaceId: 'w2', branch: 'draft' });
+    await until(() => stream.frames.length > before, 'the stream stopped hearing the workspace it is on');
+    await aMoment();
+    expect(stream.frames.slice(before).map((f) => f.data.workspaceId)).toEqual(['w2']);
+  });
+
+  /**
    * A browser that retries quickly can have two streams for one session id
    * accepted at the same moment, by two workers. Each hears of the other's.
    * If each took its own for the old one, both would be ended and the
