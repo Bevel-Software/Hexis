@@ -91,6 +91,8 @@ import {
   type IChangeRequestHooks,
 } from './change-request-hooks.js';
 import { WorkspaceMutex, assertValidBranchName } from '../kb-fs/index.js';
+import type { IKeyedLock, JobDeclaration } from '../../contracts/state/index.js';
+import { LOCKS } from '../../contracts/locks.js';
 import { canonicalEmail, hashEmail } from '../../shared/email-identity.js';
 import {
   BranchAuthorshipError,
@@ -248,6 +250,12 @@ function assertEditable(state: string): void {
 /** What the access layer answers for the changed paths of a request, or null when it cannot. */
 type EligibleWritersAtRef = Awaited<ReturnType<IAccessControl['eligibleWritersForPathsAtRef']>>;
 
+/** The state contracts the version-control service is handed (see `contracts/state`). */
+export interface VersionControlState {
+  /** The deployment's lock, for the branch lifecycle. */
+  locks?: IKeyedLock;
+}
+
 /**
  * The one question the open asks of accounts: which of these addresses have
  * a live account. `AuthService.findActiveAccountsByEmail` answers it in a
@@ -360,12 +368,20 @@ export class VersionControlService implements IVersionControlService {
      * approver counts as unresolved.
      */
     private readonly accounts?: ApproverAccounts,
+    /**
+     * What this service keeps beyond one request, as the deployment's state
+     * contracts (`contracts/state`). The composition root passes the ones
+     * every server-worker shares; absent (a harness), each is this object's
+     * own and reaches no other worker.
+     */
+    state: VersionControlState = {},
   ) {
     // The type already requires it; this holds for a caller the compiler did
     // not see (plain JavaScript, a positional slip in a harness).
     if (!changeGate || typeof changeGate.assertMayChange !== 'function') {
       throw new Error('VersionControlService requires a read-before-write gate (IChangeReadGate)');
     }
+    this.branchLifecycle = new WorkspaceMutex(LOCKS.branch, state.locks);
   }
 
   // ── Branches ──────────────────────────────────────────────────────────────
@@ -426,10 +442,10 @@ export class VersionControlService implements IVersionControlService {
    * name. Without it, `retireMergedSourceBranch`'s check-then-delete could
    * interleave with `openChangeRequest`'s check-then-insert (which spans a
    * multi-second auto-merge and push) and delete a branch a request was
-   * being opened from. In-process only, which matches the deployment model:
-   * one server process owns the workspaces directory.
+   * being opened from. Taken through the deployment's lock, so it holds
+   * across server-workers; the key is the branch name.
    */
-  private readonly branchLifecycle = new WorkspaceMutex();
+  private readonly branchLifecycle: WorkspaceMutex;
 
   /**
    * Hold the lifecycle lock of BOTH branches a change request names, so a
@@ -4160,6 +4176,47 @@ export class VersionControlService implements IVersionControlService {
   }
 
   /**
+   * The work this service wants done at start, for the server-worker to run
+   * (see `contracts/state/job.contract.ts`).
+   *
+   * Closing the change requests whose source branch has been deleted, then
+   * the tidy-up: ONCE across the deployment. It clears the requests stranded
+   * while nothing was running; several server-workers starting together
+   * would each close the same requests and announce each one several times.
+   * It runs after the startup phase (the server-worker starts its jobs
+   * then), because the sweep's fetch opens the default branch's checkout,
+   * which that phase maintains, and on a brand-new deployment the remote is
+   * not seeded before it. Nothing waits for it: a slow or unreachable remote
+   * must not hold up the server, and the requests it closes have been
+   * unusable since their branch went away. It fails safe by closing nothing.
+   */
+  jobs(): JobDeclaration[] {
+    return [
+      {
+        name: 'change-requests-with-deleted-branches',
+        runs: 'once',
+        run: async (signal) => {
+          // Told to stop (this worker no longer holds the lease, or is
+          // shutting down): each step that has not started yet is left to
+          // the worker that runs the job next.
+          if (signal.aborted) return;
+          try {
+            const n = await this.closeChangeRequestsWithDeletedBranches();
+            if (n > 0) crLog.info(`closed ${n} change request${n === 1 ? '' : 's'} with a deleted branch`);
+          } catch (err) {
+            crLog.warn('deleted-branch sweep failed:', { err });
+          }
+          if (signal.aborted) return;
+          // Then the tidy-up: open requests that propose nothing are closed,
+          // and the branches merged requests left behind removed (behind its
+          // own setting). Fails safe on a failed fetch, and never throws.
+          await this.tidyAfterSweep();
+        },
+      },
+    ];
+  }
+
+  /**
    * What follows every sweep for deleted branches — at startup, on a remote
    * sync, after a merge and on demand: first the open requests that propose
    * nothing are closed and their source branch removed
@@ -4544,7 +4601,15 @@ export class VersionControlService implements IVersionControlService {
       throw err;
     }
     this.owedApprovalCarries.delete(number);
+    // The row says `merged` from here, so the cached lists are wrong from
+    // here: drop them now, on every server-worker, not after the pull below.
+    // The pull is git IO that can take seconds, and for that long a worker
+    // holding a cached list would keep serving the request as open while a
+    // worker without one already reads it as merged.
+    this.prs.invalidateDetailCache(number);
     await this.pullMergeTarget(baseBranch, user);
+    // Again after the pull: a list read in between resolved its touched paths
+    // against the tree as it was before the merge arrived in it.
     this.prs.invalidateDetailCache(number);
     this.events?.emit({ kind: 'change-request-merged', number });
     // AFTER the event: the applying UI is waiting on `change-request-merged`,

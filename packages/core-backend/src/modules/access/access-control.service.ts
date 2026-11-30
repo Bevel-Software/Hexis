@@ -37,6 +37,8 @@ import {
   platformRestoreDestination,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
+import { InvalidationRelay } from '../../shared/invalidation-relay.js';
+import type { ISignal } from '../../contracts/state/index.js';
 import {
   AccessConfigError,
   AccessUnreadableError,
@@ -1714,6 +1716,14 @@ export class AccessControlService implements IAccessControl {
       undefined,
       limits.now,
     ),
+    /**
+     * The deployment's signal (`contracts/state`). Every server-worker keeps
+     * its own copy of what this service remembers of a checkout, and a
+     * change reported to one of them ({@link invalidate}) makes all the
+     * copies wrong: with the signal, the others are told. Absent (a fixture,
+     * a single worker), a report stays in this object.
+     */
+    signal?: ISignal,
   ) {
     this.deploymentOwners = new Set(
       deploymentOwners.filter(Boolean).map((e) => canonicalEmail(e)),
@@ -1721,7 +1731,22 @@ export class AccessControlService implements IAccessControl {
     this.treeIndexMaxPaths = limits.treeIndexMaxPaths ?? AccessControlService.TREE_INDEX_MAX_PATHS;
     this.treeIndexBudget = limits.treeIndexBudget ?? AccessControlService.TREE_INDEX_BUDGET;
     this.now = limits.now ?? Date.now;
+    this.checkoutChanged = new InvalidationRelay<string>(
+      signal,
+      { name: 'access-checkout-changed' },
+      (workspaceId) => this.invalidateLocal(workspaceId),
+      // Reports from the other workers may have been missed: every checkout
+      // this worker remembers something of is treated as just changed.
+      () => {
+        for (const workspaceId of new Set([...this.cache.keys(), ...this.lastHead.keys()])) {
+          this.invalidateLocal(workspaceId);
+        }
+      },
+    );
   }
+
+  /** Tells the other server-workers when a checkout is reported changed to this one. */
+  private readonly checkoutChanged: InvalidationRelay<string>;
 
   /** How a head map reads its commit's model: through this service's own build. */
   private readonly headModels: HeadModelSource<AccessModel> = {
@@ -1805,8 +1830,22 @@ export class AccessControlService implements IAccessControl {
    * that mutate the working tree — commit, push, pull, branch switch. The
    * at-ref cache is untouched on purpose: its entries are keyed by commit,
    * and nothing that happens in a working tree changes what a commit holds.
+   *
+   * The checkout is on the disk every server-worker shares, so the report is
+   * passed on: each of the others drops its own copy, as this one does.
    */
   invalidate(workspaceId: string): void {
+    this.invalidateLocal(workspaceId);
+    this.checkoutChanged.announce(workspaceId);
+  }
+
+  /**
+   * {@link invalidate} for THIS server-worker's copy only. For a listener
+   * that already runs on every worker (a tap on the event bus, a commit
+   * listener with the `every-worker` audience): each worker drops its own
+   * copy there, and none needs telling.
+   */
+  invalidateLocal(workspaceId: string): void {
     this.cache.delete(workspaceId);
     this.ownEntriesMemo.drop(workspaceId);
     this.generation++;

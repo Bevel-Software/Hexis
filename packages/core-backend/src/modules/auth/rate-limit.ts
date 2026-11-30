@@ -1,45 +1,52 @@
+import { createHmac } from 'node:crypto';
+import type { ISharedCounter } from '../../contracts/state/index.js';
+
 /**
- * Tiny fixed-window in-memory rate limiter for the password endpoints —
- * brute-force / scrypt-DoS protection, not traffic shaping. In-memory is the
- * right scope for the single-instance deployment model (same assumption as
- * the MCP session store); a multi-replica future moves this behind a shared
- * store.
+ * Tiny fixed-window rate limiter for the password endpoints: brute-force
+ * and scrypt-DoS protection, not traffic shaping.
  *
- * Expired windows are pruned opportunistically on each hit so the map stays
- * bounded by the number of DISTINCT active keys per window.
+ * The count is kept in a shared counter (`contracts/state`), so the budget
+ * is one budget across every server-worker: counted per worker, an attacker
+ * would get the limit once per worker, and a limit of ten would be forty.
+ *
+ * A key is made from an address or an account (an IP, an IP with an email),
+ * and the counter's rows are not sealed like the personal-data columns. So
+ * what is stored is the key's HMAC under a secret of the deployment's: the
+ * limiter only ever needs to find the same key again, never to read it back,
+ * and without the secret a stored key cannot be turned back into an address
+ * by trying every address (which a plain hash of an IPv4 address allows).
  */
 export class FixedWindowRateLimiter {
-  private readonly hits = new Map<string, { count: number; resetAt: number }>();
-
   constructor(
     /** Attempts allowed per window per key. */
     private readonly max: number,
     private readonly windowMs: number,
-    /** Injectable clock for tests. */
-    private readonly now: () => number = Date.now,
-  ) {}
-
-  /**
-   * Record one attempt for `key`; returns true when the attempt is ALLOWED
-   * (i.e. the key is within its budget for the current window).
-   */
-  consume(key: string): boolean {
-    const now = this.now();
-    for (const [k, entry] of this.hits) {
-      if (entry.resetAt <= now) this.hits.delete(k);
-    }
-    const entry = this.hits.get(key);
-    if (!entry || entry.resetAt <= now) {
-      this.hits.set(key, { count: 1, resetAt: now + this.windowMs });
-      return true;
-    }
-    entry.count += 1;
-    return entry.count <= this.max;
+    /** Where the counts are kept: a shared counter of this limiter's own. */
+    private readonly counter: ISharedCounter,
+    /** The deployment's secret the stored keys are made under. The same on every server-worker. */
+    private readonly secret: string,
+  ) {
+    if (!secret) throw new Error('The rate limiter needs the secret its stored keys are made under.');
   }
 
-  /** Clear a key's window — called after a SUCCESSFUL login so legitimate
-   * users who fumbled a few attempts aren't locked out of their next visit. */
-  reset(key: string): void {
-    this.hits.delete(key);
+  /**
+   * Record one attempt for `key`; answers true when the attempt is ALLOWED
+   * (the key is within its budget for the current window).
+   */
+  async consume(key: string): Promise<boolean> {
+    const window = await this.counter.increment(this.stored(key), this.windowMs);
+    return window.count <= this.max;
+  }
+
+  /**
+   * Clear a key's window: called after a SUCCESSFUL login so legitimate
+   * users who fumbled a few attempts aren't locked out of their next visit.
+   */
+  async reset(key: string): Promise<void> {
+    await this.counter.reset(this.stored(key));
+  }
+
+  private stored(key: string): string {
+    return createHmac('sha256', this.secret).update(key).digest('hex');
   }
 }
