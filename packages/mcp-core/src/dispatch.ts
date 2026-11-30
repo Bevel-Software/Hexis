@@ -106,10 +106,11 @@ export async function dispatchToolCall(
     /**
      * A sentence the surface adds after the service's own words when the call
      * fails with a status a credential could explain (see `isAccessFailure`).
-     * The service's answer is passed on unchanged; this follows it. Given only
-     * for a tool that calls its service with the caller's own credential.
+     * The service's answer is passed on unchanged; this follows it. Asked for
+     * only on such a failure, and answers nothing for a tool that does not
+     * call its service with the caller's own credential.
      */
-    accessFailureNote?: string;
+    accessFailureNote?: () => Promise<string | undefined>;
   },
 ): Promise<CallToolResult> {
   let prev: unknown;
@@ -128,12 +129,21 @@ export async function dispatchToolCall(
       hasPrev = true;
     }
   } catch (err) {
+    // One rule for both kinds of failure: the surface's note follows a status a
+    // credential could explain, and is looked up only then.
+    const noteFor = async (said: string): Promise<string | undefined> =>
+      options?.accessFailureNote && isAccessFailure(err, said) ? options.accessFailureNote() : undefined;
     // The downstream server answered and said the call failed: pass its own
     // answer on as the success path below would, marked as the failure it is.
-    if (err instanceof DownstreamToolError) return err.toCallToolResult(options);
+    // The note is a block of its own after it, so the answer stays as sent.
+    if (err instanceof DownstreamToolError) {
+      const result = err.toCallToolResult(options);
+      const note = await noteFor(err.message);
+      return note ? { ...result, content: [...result.content, { type: 'text', text: note }] } : result;
+    }
     const said = describeToolFailure(err);
-    const note = options?.accessFailureNote && isAccessFailure(err, said) ? ` ${options.accessFailureNote}` : '';
-    return toolError(`The "${tool.mcpName}" tool failed: ${said}${note}`);
+    const note = await noteFor(said);
+    return toolError(`The "${tool.mcpName}" tool failed: ${said}${note ? ` ${note}` : ''}`);
   }
 
   // A stream that closes without ever yielding is a transport fault, not an

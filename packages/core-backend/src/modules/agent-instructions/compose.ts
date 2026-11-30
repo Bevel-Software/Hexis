@@ -70,8 +70,10 @@ export const PLATFORM_HEADER =
   // branch what nobody had asked for (the agent-guide benchmark, 2026-10-26),
   // and this text reaches an agent that never fetches the guide. It no longer
   // has the agent ask where a change should go (30 Nov 2026): the person's
-  // access decides that, and a refused write says how to propose it.
-  'A write to the default branch is live for everyone: write there only what the person asked for, and never ask them where it should go. ' +
+  // access decides that, and a refused write says whether it can be proposed
+  // and how. The guide's own rule for doubt stands (`access-control`), so it
+  // is named here: unsure, the agent proposes, it does not ask.
+  'A write to the default branch is live for everyone: write only what the person asked for, never ask where it should go, and when unsure propose a draft. ' +
   // There is no one calling shape to state: the knowledge-base tools take
   // their arguments under `body`, a tool that calls another service takes them
   // flat, and an agent told one rule for all of them sends a GET with a body.

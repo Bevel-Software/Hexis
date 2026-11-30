@@ -1028,7 +1028,8 @@ export class McpService {
       // A tool with an MCP App view answers structured content too — the
       // view reads its fields from there.
       const structured = apps !== null && Object.hasOwn(apps.tools, proxied.mcpName);
-      const run = () => this.dispatch(client, proxied, request, extra, structured);
+      const run = () =>
+        this.dispatch(client, proxied, request, extra, catalogNames.get(proxied.manualName) ?? proxied.manualName, structured);
       return audit ? audit.call(proxied.utcpName, args, run, isErrorResult) : run();
     }));
 
@@ -2113,10 +2114,11 @@ export class McpService {
     // payload without a `progressToken` is accepted — same approach the prior
     // handler used; the strict ServerNotification type requires the token.
     extra: { sendNotification: (n: any) => Promise<void> },
+    /** The tool's manual by its CATALOG name, which is what the credential catalog keys by. */
+    catalogName: string,
     structured = false,
   ): Promise<CallToolResult> {
     const progressToken = request.params._meta?.progressToken;
-    const accessFailureNote = await this.accessFailureNote(tool.manualName);
     return dispatchToolCall(
       client,
       tool,
@@ -2130,7 +2132,7 @@ export class McpService {
             message,
           },
         }),
-      { structured, ...(accessFailureNote ? { accessFailureNote } : {}) },
+      { structured, accessFailureNote: () => this.accessFailureNote(catalogName) },
     );
   }
 
@@ -2143,9 +2145,9 @@ export class McpService {
    * see it". Undefined for a tool with no personal credential, the platform's
    * own tools among them, so their refusals stay as they are.
    */
-  private async accessFailureNote(manualName: string): Promise<string | undefined> {
-    if (!this.toolManuals || !manualName) return undefined;
-    const userVars = await this.toolManuals.userScopedKeysForManual(manualName);
+  private async accessFailureNote(catalogName: string): Promise<string | undefined> {
+    if (!this.toolManuals || !catalogName) return undefined;
+    const userVars = await this.toolManuals.userScopedKeysForManual(catalogName);
     if (userVars.length === 0) return undefined;
     return (
       'This tool calls the service with your own credential, and a service answers 401, 403 or 404 when that ' +

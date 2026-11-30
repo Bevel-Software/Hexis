@@ -202,7 +202,7 @@ invent an endpoint or write a placeholder URL:
 4. **For a key, use `variables`**, never a key in the file:
    `Authorization: Bearer ${NOTION_TOKEN}` and a `variables` entry with its
    scope. A service that signs in with two values (Jira's REST API: email and
-   API token) takes two variables and, on each call's template,
+   API token) takes two `scope: user` variables and, on each call's template,
    `auth: { auth_type: basic, username: "${EMAIL}", password: "${TOKEN}" }`:
    the platform encodes them, so the person enters plain values.
 5. **Mark tools that only work on the person's machine**: `local: true` on an

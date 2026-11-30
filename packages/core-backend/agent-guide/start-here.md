@@ -41,8 +41,8 @@ its task needs.
   ask for.
 - **Answer in their words**: what happens now and what is left for them, not
   file paths, branch names or field names.
-- **A step only they can do is a link and the name to click.** The
-  tools answer with the links. If it needs someone else, such as an admin,
+- **A step only they can do is a link and the label to look for there.**
+  `list_tool_setup` and a change request's answer carry the links. If it needs someone else, such as an admin,
   say who, and write the request they can forward.
 
 ### What is live, and what is only on a draft

@@ -65,7 +65,7 @@ unattended makes that call first, so a bad credential fails where someone
 sees it.
 
 **A service the person needs that has no tool is yours to add**, not theirs
-to set up (see `tool-manuals`): add it, then hand over the one step left. If
+to set up (see `tool-manuals`): add it, then hand over what is left. If
 its sign-in needs an admin of that service and the person is not one, say so,
 write the request they can forward, and offer the route that needs no admin
 where the service has one, such as a personal API token.
