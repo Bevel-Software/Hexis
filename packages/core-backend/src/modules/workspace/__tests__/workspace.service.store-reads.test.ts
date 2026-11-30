@@ -9,7 +9,7 @@ import { realDisk } from '../../../__tests__/real-disk.js';
 import express from 'express';
 import { createGitInternalsRouteGuard } from '../git-internals.middleware.js';
 import { NodeGitRunner } from '../../version-control/index.js';
-import { GitDraftStore, GitStoreObjects } from '../index.js';
+import { GitDraftStore, GitStoreObjects, type DraftSaveRecord } from '../index.js';
 import { GitRunError } from '../../../shared/git.contract.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import type { WorkspaceService } from '../workspace.service.js';
@@ -480,5 +480,148 @@ describe('the workspace service reads a draft with no checkout from the reposito
     // Off: the read checks the draft out, as before.
     expect(await service(false).readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide\n');
     expect(await exists(checkoutDir())).toBe(true);
+  }, 120_000);
+});
+
+/** The saves table as a person's writes and the reads share it: one row per file, a new id per save. */
+function savesTable() {
+  type Row = DraftSaveRecord & { workspaceId: string; branch: string; saveId: string };
+  const rows = new Map<string, Row>();
+  let n = 0;
+  return {
+    rows,
+    recordMany: async (inputs: ReadonlyArray<DraftSaveRecord & { workspaceId: string; branch: string }>) => {
+      for (const r of inputs) rows.set(`${r.workspaceId} ${r.path}`, { ...r, saveId: `s${++n}` });
+    },
+    saveAt: async (ws: string, p: string) => rows.get(`${ws} ${p}`) ?? null,
+    forget: async (ws: string, p: string) => void rows.delete(`${ws} ${p}`),
+    savesOf: async (ws: string) => [...rows.values()].filter((r) => r.workspaceId === ws).sort((a, b) => a.path.localeCompare(b.path)),
+  };
+}
+
+const ANN = { email: 'ann@example.com', name: 'Ann' };
+
+/** A service whose reads of a draft with no checkout come from the repository with its saves, and whose writes by a person are saves. */
+function writingService() {
+  const table = savesTable();
+  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
+  svc.readCheckoutlessFromStore(realDisk(), storeObjects(), table);
+  svc.writeDraftsToStoreWith({ store: new GitDraftStore(new NodeGitRunner(), repositoryDir()), saves: table, pluginsDir: 'Plugins' });
+  const saved = async () =>
+    (await table.savesOf(WS)).map((r) => ({ path: r.path, removed: r.blobId === null, by: r.authorEmail })).sort((a, b) => (a.path < b.path ? -1 : 1));
+  return { svc, table, saved };
+}
+
+describe("a person's writes to a draft with no checkout", () => {
+  it('are saves of that person, read at once, and make no checkout', async () => {
+    const { svc, table } = writingService();
+    expect(await svc.writesToStore(WS)).toBe(true);
+    await svc.writeFile(WS, 'KnowledgeBase/Guide.md', '# Guide, edited\n', { author: ANN, expectedContent: '# Guide\n' });
+    expect(await svc.readFile(WS, 'KnowledgeBase/Guide.md')).toBe('# Guide, edited\n');
+    expect(await table.savesOf(WS)).toEqual([
+      expect.objectContaining({ path: 'KnowledgeBase/Guide.md', authorEmail: ANN.email, authorName: ANN.name, mode: '100644', touchesAccess: false }),
+    ]);
+    await svc.writeFileBinary(WS, 'KnowledgeBase/new.bin', BINARY, ANN);
+    expect(await svc.readFileBinary(WS, 'KnowledgeBase/new.bin')).toEqual(BINARY);
+    await svc.writeFile(WS, 'KnowledgeBase/Fresh.md', '# Fresh\n', { author: ANN, failIfExists: true });
+    expect(await svc.kindAt(WS, 'KnowledgeBase/Fresh.md')).toBe('file');
+    expect(await svc.kindAt(WS, 'KnowledgeBase/Team')).toBe('dir');
+    expect(await svc.kindAt(WS, 'KnowledgeBase/Nothing.md')).toBeNull();
+    await svc.assertContentMatches(WS, 'KnowledgeBase/Fresh.md', '# Fresh\n');
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  it('refuses a stale conditional write, an exclusive create over a file and a write onto a folder, and saves nothing', async () => {
+    const { svc, saved } = writingService();
+    await expect(svc.writeFile(WS, 'KnowledgeBase/Guide.md', 'lost', { author: ANN, expectedContent: 'not what is there' })).rejects.toMatchObject({ status: 409 });
+    await expect(svc.assertContentMatches(WS, 'KnowledgeBase/Guide.md', 'not what is there')).rejects.toMatchObject({ status: 409 });
+    await expect(svc.writeFile(WS, 'KnowledgeBase/Guide.md', 'lost', { author: ANN, failIfExists: true })).rejects.toMatchObject({ status: 409 });
+    await expect(svc.writeFile(WS, 'KnowledgeBase/Team', 'lost', { author: ANN })).rejects.toMatchObject({ status: 400 });
+    await expect(svc.writeFile(WS, 'KnowledgeBase/Guide.md/below', 'lost', { author: ANN })).rejects.toThrow();
+    expect(await saved()).toEqual([]);
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  it('says which saves change the access rules', async () => {
+    const { svc, table } = writingService();
+    await svc.writeFile(WS, 'roles.yaml', 'roles:\n  Admin: [ann@example.com]\n', { author: ANN });
+    await svc.writeFile(WS, 'KnowledgeBase/Team/access.md', '---\nread: [everyone]\n---\n', { author: ANN });
+    await svc.writeFile(WS, 'KnowledgeBase/Plain.md', '# Plain\n', { author: ANN });
+    const flags = Object.fromEntries((await table.savesOf(WS)).map((r) => [r.path, r.touchesAccess]));
+    expect(flags).toEqual({ 'roles.yaml': true, 'KnowledgeBase/Team/access.md': true, 'KnowledgeBase/Plain.md': false });
+  }, 120_000);
+
+  it('deletes a file, every file of a folder, and a link itself, and refuses a path through a link', async () => {
+    const seed = path.join(root, 'seed');
+    const target = (await git(seed, ['hash-object', '-w', '--stdin'], 'KnowledgeBase')).trim();
+    await git(seed, ['update-index', '--add', '--cacheinfo', `120000,${target},kb-link`]);
+    await git(seed, ['commit', '-qm', 'a link']);
+    await git(seed, ['push', '-q', 'origin', DRAFT]);
+    const { svc, saved } = writingService();
+    await svc.deleteFile(WS, 'KnowledgeBase/Guide.md', ANN);
+    expect(await svc.kindAt(WS, 'KnowledgeBase/Guide.md')).toBeNull();
+    await svc.deleteFile(WS, 'KnowledgeBase/Team', ANN);
+    expect(await svc.kindAt(WS, 'KnowledgeBase/Team')).toBeNull();
+    // Nothing there: nothing saved, nothing refused, as the disk's forced removal.
+    await svc.deleteFile(WS, 'KnowledgeBase/Nothing.md', ANN);
+    await expect(svc.deleteFile(WS, 'kb-link/Guide.md', ANN)).rejects.toMatchObject({ name: 'PathTraversalError' });
+    await svc.deleteFile(WS, 'kb-link', ANN);
+    expect(await saved()).toEqual([
+      { path: 'KnowledgeBase/Guide.md', removed: true, by: ANN.email },
+      { path: 'KnowledgeBase/Team/.gitkeep', removed: true, by: ANN.email },
+      { path: 'KnowledgeBase/Team/Alpha.md', removed: true, by: ANN.email },
+      { path: 'KnowledgeBase/Team/beta.md', removed: true, by: ANN.email },
+      { path: 'kb-link', removed: true, by: ANN.email },
+    ]);
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  it('moves a file and a folder in one save each, never onto what is there, never into itself', async () => {
+    const { svc, saved } = writingService();
+    await svc.moveEntry(WS, 'KnowledgeBase/Guide.md', 'KnowledgeBase/Moved.md', ANN);
+    expect(await svc.readFile(WS, 'KnowledgeBase/Moved.md')).toBe('# Guide\n');
+    expect(await svc.kindAt(WS, 'KnowledgeBase/Guide.md')).toBeNull();
+    await svc.moveEntry(WS, 'KnowledgeBase/Team', 'KnowledgeBase/Squad', ANN);
+    expect(await svc.readFile(WS, 'KnowledgeBase/Squad/Alpha.md')).toBe('# Alpha\n');
+    expect(await svc.kindAt(WS, 'KnowledgeBase/Team')).toBeNull();
+    const before = await saved();
+    await expect(svc.moveEntry(WS, 'KnowledgeBase/Moved.md', 'KnowledgeBase/Squad/beta.md', ANN)).rejects.toMatchObject({ name: 'EntryExistsError' });
+    await expect(svc.moveEntry(WS, 'KnowledgeBase/Squad', 'KnowledgeBase/Squad/Inner', ANN)).rejects.toThrow(/into itself/);
+    await expect(svc.moveEntry(WS, 'KnowledgeBase/Gone.md', 'KnowledgeBase/There.md', ANN)).rejects.toMatchObject({ status: 404 });
+    expect(await saved()).toEqual(before);
+    expect(before).toContainEqual({ path: 'KnowledgeBase/Team/Alpha.md', removed: true, by: ANN.email });
+    expect(before).toContainEqual({ path: 'KnowledgeBase/Squad/Alpha.md', removed: false, by: ANN.email });
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  it('makes a folder by its placeholder, and keeps a folder a removal emptied', async () => {
+    const { svc, saved } = writingService();
+    await svc.createDirectory(WS, 'KnowledgeBase/NewFolder', ANN);
+    expect(await svc.kindAt(WS, 'KnowledgeBase/NewFolder')).toBe('dir');
+    // A folder that holds files needs nothing.
+    await svc.createDirectory(WS, 'KnowledgeBase/Team', ANN);
+    expect(await svc.writeFolderPlaceholder(WS, 'KnowledgeBase/Team', ANN)).toBe(false);
+    expect(await saved()).toEqual([{ path: 'KnowledgeBase/NewFolder/.gitkeep', removed: false, by: ANN.email }]);
+    // A file where the folder would be is refused.
+    await expect(svc.createDirectory(WS, 'KnowledgeBase/Guide.md', ANN)).rejects.toMatchObject({ status: 409 });
+    // The removal empties the folder, and so takes it away; the placeholder brings it back.
+    for (const f of ['Alpha.md', 'beta.md', '.gitkeep']) await svc.deleteFile(WS, `KnowledgeBase/Team/${f}`, ANN);
+    expect(await svc.kindAt(WS, 'KnowledgeBase/Team')).toBeNull();
+    expect(await svc.writeFolderPlaceholder(WS, 'KnowledgeBase/Team', ANN)).toBe(true);
+    expect(await svc.kindAt(WS, 'KnowledgeBase/Team')).toBe('dir');
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
+  it('goes to the checkout, as before, for a write with no author', async () => {
+    const { svc, saved } = writingService();
+    await svc.writeFile(WS, 'KnowledgeBase/Guide.md', '# On disk\n');
+    expect(await exists(checkoutDir())).toBe(true);
+    expect(await fs.readFile(path.join(checkoutDir(), 'KnowledgeBase/Guide.md'), 'utf-8')).toBe('# On disk\n');
+    expect(await saved()).toEqual([]);
+    // And from then on every write goes there, author or not.
+    expect(await svc.writesToStore(WS)).toBe(false);
+    await svc.writeFile(WS, 'KnowledgeBase/Guide.md', '# On disk again\n', { author: ANN });
+    expect(await fs.readFile(path.join(checkoutDir(), 'KnowledgeBase/Guide.md'), 'utf-8')).toBe('# On disk again\n');
+    expect(await saved()).toEqual([]);
   }, 120_000);
 });

@@ -337,4 +337,37 @@ describe('the read tools on a draft with no checkout', () => {
     expect(read.body.content).toBe('# Written by the agent\n');
     expect(await exists(workspaceDir())).toBe(false);
   }, 120_000);
+
+  it("keeps the folder an agent's delete emptied, by its placeholder saved with it, and makes no checkout", async () => {
+    const rows = new Map<string, DraftSaveRecord & { saveId: string }>();
+    let n = 0;
+    const saves = {
+      recordMany: async (inputs: ReadonlyArray<DraftSaveRecord>) => {
+        for (const r of inputs) rows.set(r.path, { ...r, saveId: `s${++n}` });
+      },
+      saveAt: async (_ws: string, p: string) => rows.get(p) ?? null,
+      forget: async (_ws: string, p: string) => void rows.delete(p),
+      savesOf: async (ws: string) => (ws === WS ? [...rows.values()] : []),
+    };
+    const versionControl = {
+      acquireLock: async (_w: string, b: string, p: string) => ({ acquired: true, lock: { branch: b, path: p, holderUserId: ME.id, holderName: 'Me', acquiredAt: 'a', lastHeartbeatAt: 'a', expiresAt: 'b' } }),
+      heartbeatLock: async () => ({ acquiredAt: 'a' }),
+      releaseLock: async () => {
+        throw new Error('a draft with no checkout queues no commit');
+      },
+      releaseLockNoCommit: async () => undefined,
+      releaseLockUntouched: async () => undefined,
+    };
+    const base = await start(workspaces(saves), { saves, versionControl });
+    const wrote = await call(base, 'write_file', { path: 'KnowledgeBase/Fresh/only.md', content: '# Only\n' });
+    expect(wrote.status, JSON.stringify(wrote.body)).toBe(200);
+    const deleted = await call(base, 'delete_file', { path: 'KnowledgeBase/Fresh/only.md' });
+    expect(deleted.status, JSON.stringify(deleted.body)).toBe(200);
+    // The file is gone; its folder stays, held by its placeholder.
+    expect(rows.get('KnowledgeBase/Fresh/only.md')?.blobId).toBeNull();
+    expect(rows.get('KnowledgeBase/Fresh/.gitkeep')?.blobId).toEqual(expect.any(String));
+    const listed = (await call(base, 'list_files', { path: 'KnowledgeBase' })) as { body: unknown };
+    expect(JSON.stringify(listed.body)).toContain('Fresh');
+    expect(await exists(workspaceDir())).toBe(false);
+  }, 120_000);
 });

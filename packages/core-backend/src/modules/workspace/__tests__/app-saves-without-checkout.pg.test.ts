@@ -1,0 +1,206 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { cp, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import {
+  createCoreServices,
+  createCoreServer,
+  stopCore,
+  defaultKbTemplateDir,
+  defaultStarterPacksDir,
+  type TenantConfig,
+} from '../../../index.js';
+import { PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../../__tests__/pg-scratch.js';
+
+/**
+ * A person's saves through the app (the editor, the file explorer, an upload)
+ * to a draft with no checkout are saves held in the database, as an agent's
+ * are: no checkout is made for them, each is the person's, the draft is read
+ * with them at once, and the bundler makes them commits authored by that
+ * person.
+ *
+ * The whole server over HTTP, a real git repository and a scratch Postgres.
+ */
+const stops: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const stop of stops.splice(0).reverse()) await stop();
+}, PG_TEST_TIMEOUT);
+afterAll(dropScratchDatabases, PG_TEST_TIMEOUT);
+
+const run = promisify(execFile);
+const KB = 'knowledge-base';
+
+async function startPlatform() {
+  const root = await mkdtemp(join(tmpdir(), 'app-saves-'));
+  stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  const seed = join(root, 'seed');
+  await cp(defaultKbTemplateDir(), seed, { recursive: true });
+  await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
+  await writeFile(join(seed, 'KnowledgeBase/Guide.md'), '# Guide\n\nAs committed.\n');
+  await writeFile(join(seed, 'KnowledgeBase/Old.md'), '# Old\n');
+  const identity = ['-c', 'user.name=Test', '-c', 'user.email=admin@example.com'];
+  await run('git', ['init', '-q', '-b', 'main'], { cwd: seed });
+  await run('git', ['add', '.'], { cwd: seed });
+  await run('git', [...identity, 'commit', '-qm', 'Seed test knowledge base'], { cwd: seed });
+  const repository = join(root, 'repository.git');
+  await run('git', ['clone', '-q', '--bare', seed, repository]);
+
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  stops.push(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  });
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const workspacesRoot = join(root, 'workspaces');
+  const config: TenantConfig = {
+    port, databaseUrl: await scratchDatabaseUrl('hexis_app_saves'), dbSchema: 'public', nodeEnv: 'test',
+    tenantId: 'bevel', externalApiKeyPrefix: 'bevel_', internalTokenPrefix: 'bevel-internal_',
+    uploadTokenPrefix: 'bevel-upload_', mcpOAuthTokenPrefix: 'bevel-mcp_',
+    workspacesRoot, backupsRoot: join(root, 'backups'),
+    spillRoot: join(root, 'spills'), agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
+    jwtSecret: 'app-saves-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
+    oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
+    kbRepoUrl: repository, kbDirName: KB, gitUsername: '', gitToken: '',
+    kbTemplateDir: defaultKbTemplateDir(), starterPacksDir: defaultStarterPacksDir(),
+    updateCheckEnabled: false, loginPasswordEnabled: true, allowedEmailDomains: [],
+    secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'app-saves-internal-secret',
+    embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,
+    publicBackendUrl: baseUrl, publicFrontendUrl: baseUrl, configuredPublicFrontendUrl: baseUrl,
+    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main', PROTECTED_BRANCHES: 'main' },
+  };
+  const core = await createCoreServices(config, { mirrorSharedBindings: false });
+  stops.push(() => stopCore(core));
+  const app = await createCoreServer(core, {}, { boot: false });
+  server.on('request', app);
+
+  const login = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: config.adminEmail, password: config.adminPassword }),
+  });
+  expect(login.status).toBe(200);
+  const { token, user } = (await login.json()) as { token: string; user: { id: string } };
+  const { plaintext: key } = await core.externalApiKeyService.mint(user.id, 'app-saves-test');
+
+  /** The app's request, as the signed-in person; answers the status and the body. */
+  const call = async (method: string, url: string, body?: unknown, raw?: Buffer) => {
+    const res = await fetch(`${baseUrl}/api${url}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, ...(raw ? {} : { 'Content-Type': 'application/json' }) },
+      ...(raw ? { body: raw } : body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await res.text();
+    return { status: res.status, body: (text ? JSON.parse(text) : {}) as Record<string, unknown> };
+  };
+  const ok = async (method: string, url: string, body?: unknown, raw?: Buffer) => {
+    const res = await call(method, url, body, raw);
+    if (res.status >= 300) throw new Error(`${method} ${url} answered ${res.status}: ${JSON.stringify(res.body).slice(0, 400)}`);
+    return res.body;
+  };
+  const tool = async (name: string, body: unknown) => {
+    const res = await fetch(`${baseUrl}/api/agent/tools/${name}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`${name} answered ${res.status}: ${(await res.text()).slice(0, 400)}`);
+    return res.json();
+  };
+  /** Whether any checkout of `draft` is on disk. */
+  const checkedOut = async (draft: string) => {
+    const names = await readdir(workspacesRoot).catch(() => [] as string[]);
+    return names.some((name) => decodeURIComponent(name) === draft || name === encodeURIComponent(draft));
+  };
+  /** `path` on the published draft, or null when it is not there. */
+  const published = (draft: string, path: string) =>
+    run('git', ['show', `${draft}:${path}`], { cwd: repository }).then((r) => r.stdout, () => null);
+  return { call, ok, tool, checkedOut, published, repository, core };
+}
+
+describe("a person's saves through the app to a draft with no checkout", () => {
+  it(
+    'are saves of that person, read at once, made with no checkout, and committed as theirs by the bundle',
+    async () => {
+      const p = await startPlatform();
+      const draft = 'admin/app-saves';
+      await p.tool('create_branch', { branch: 'main', name: draft });
+      const ws = encodeURIComponent(draft);
+      const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      const read = async (path: string) => {
+        const res = await p.call('GET', file(path));
+        return res.status === 200 ? (res.body.content as string) : null;
+      };
+      expect(await p.checkedOut(draft)).toBe(false);
+
+      // The editor's save: a new file, then an edit of a committed one.
+      await p.ok('PUT', file('KnowledgeBase/New.md'), { content: '# New\n' });
+      await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nEdited.\n', ifMatch: '# Guide\n\nAs committed.\n' });
+      expect(await read('KnowledgeBase/New.md')).toBe('# New\n');
+      expect(await read('KnowledgeBase/Guide.md')).toBe('# Guide\n\nEdited.\n');
+      // A stale save is refused, and changes nothing.
+      const stale = await p.call('PUT', file('KnowledgeBase/Guide.md'), { content: 'lost', ifMatch: '# Guide\n\nAs committed.\n' });
+      expect(stale.status).toBe(409);
+      expect(await read('KnowledgeBase/Guide.md')).toBe('# Guide\n\nEdited.\n');
+      // An exclusive create over a file there is refused.
+      expect((await p.call('PUT', file('KnowledgeBase/New.md'), { content: 'again', ifAbsent: true })).status).toBe(409);
+
+      // A folder, an upload into it, a rename, a delete.
+      await p.ok('POST', `/workspace/${ws}/directory`, { path: `${KB}/KnowledgeBase/Folder` });
+      await p.ok('POST', `/workspace/${ws}/upload?path=${encodeURIComponent(`${KB}/KnowledgeBase/Folder/pic.bin`)}`, undefined, Buffer.from([0, 1, 2, 255]));
+      await p.ok('PATCH', `/workspace/${ws}/file`, { oldPath: `${KB}/KnowledgeBase/Old.md`, newPath: `${KB}/KnowledgeBase/Renamed.md` });
+      expect(await read('KnowledgeBase/Old.md')).toBeNull();
+      expect(await read('KnowledgeBase/Renamed.md')).toBe('# Old\n');
+      // Deleting the last file of a folder keeps the folder.
+      await p.ok('DELETE', `${file('KnowledgeBase/Folder/pic.bin')}`);
+      const listing = await p.ok('GET', `/workspace/${ws}/files?path=${encodeURIComponent(`${KB}/KnowledgeBase`)}`);
+      expect(JSON.stringify(listing)).toContain('Folder');
+
+      // None of it made a checkout, none of it is a commit yet, and no commit is
+      // queued for a checkout to make: the bundler commits the saves.
+      expect(await p.checkedOut(draft)).toBe(false);
+      expect(await p.core.pendingCommitsService.hasAnyForWorkspace(draft)).toBe(false);
+      expect(await p.published(draft, 'KnowledgeBase/New.md')).toBeNull();
+      expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nAs committed.\n');
+
+      // Opening a request bundles the saves: commits on the draft, authored by the person.
+      await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'App saves' });
+      expect(await p.published(draft, 'KnowledgeBase/New.md')).toBe('# New\n');
+      expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nEdited.\n');
+      expect(await p.published(draft, 'KnowledgeBase/Renamed.md')).toBe('# Old\n');
+      expect(await p.published(draft, 'KnowledgeBase/Old.md')).toBeNull();
+      expect(await p.published(draft, 'KnowledgeBase/Folder/.gitkeep')).toBe('');
+      expect(await p.published(draft, 'KnowledgeBase/Folder/pic.bin')).toBeNull();
+      const authors = (await run('git', ['log', '--format=%ae', `main..${draft}`], { cwd: p.repository })).stdout.trim().split('\n');
+      expect(authors.length).toBeGreaterThan(0);
+      expect(new Set(authors)).toEqual(new Set(['admin@example.com']));
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'deletes a whole folder of a draft with no checkout, and keeps the folder that held it',
+    async () => {
+      const p = await startPlatform();
+      const draft = 'admin/folder-delete';
+      await p.tool('create_branch', { branch: 'main', name: draft });
+      const ws = encodeURIComponent(draft);
+      const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      await p.ok('PUT', file('KnowledgeBase/Team/Notes/a.md'), { content: 'a' });
+      await p.ok('PUT', file('KnowledgeBase/Team/Notes/b.md'), { content: 'b' });
+      await p.ok('DELETE', file('KnowledgeBase/Team/Notes'));
+      expect((await p.call('GET', file('KnowledgeBase/Team/Notes/a.md'))).status).toBe(404);
+      expect(await p.checkedOut(draft)).toBe(false);
+      await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Folder delete' });
+      expect(await p.published(draft, 'KnowledgeBase/Team/Notes/a.md')).toBeNull();
+      // The folder that held the deleted one was not asked to go.
+      expect(await p.published(draft, 'KnowledgeBase/Team/.gitkeep')).toBe('');
+    },
+    PG_TEST_TIMEOUT,
+  );
+});

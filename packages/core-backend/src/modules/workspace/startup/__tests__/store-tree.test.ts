@@ -372,7 +372,7 @@ describe('what the repository tree refuses', () => {
 });
 
 describe('a tree of the commit with the saves of a draft on it', () => {
-  it('reads each save over the commit, leaves the tree of the commit as it was, and keeps an emptied folder', async () => {
+  it('reads each save over the commit, leaves the tree of the commit as it was, and has no folder the saves emptied', async () => {
     const store = new GitDraftStore(runner, repo);
     const changed = await store.putContent(Buffer.from('# Readme, saved\n'));
     const added = await store.putContent(Buffer.from('new page'));
@@ -390,8 +390,9 @@ describe('a tree of the commit with the saves of a draft on it', () => {
     expect(await saved.readTextFile(at('Knowledge/New/page.md'))).toBe('new page');
     expect(await saved.exists(at('Plugins/alpha/notes.md'))).toBe(false);
     expect(shape(await saved.listDir(at('Knowledge')))).toContain('New:d');
-    // The folder a removal emptied stays, empty, as on disk until the next commit.
-    expect(await saved.listDir(at('Knowledge/a-b'))).toEqual([]);
+    // A folder the saves emptied is gone, as it is from the commit they make.
+    expect(await saved.exists(at('Knowledge/a-b'))).toBe(false);
+    expect(shape(await saved.listDir(at('Knowledge')))).not.toContain('a-b:d');
     expect((await saved.readHeads([at('README.md'), at('tools/run.sh'), at('Knowledge/kept.md')], 6)).map((b) => b.toString())).toEqual(['# Read', '#!/bin', 'kept']);
     // The commit's own tree is untouched: other readers of the commit see the commit.
     expect(await base.readTextFile(at('README.md'))).toBe('# Readme\n');

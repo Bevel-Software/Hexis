@@ -329,8 +329,11 @@ export class StoreTree implements IFsProbe, ITreeWalker {
    * A tree of the same commit with `saves` on it: each a file now holding
    * the object `blobId` with `mode`, or removed (`blobId` null). What a draft
    * with no checkout reads, its saves not in a commit yet over its commit.
-   * This tree is left as it is (it is the commit's, and shared). A removed
-   * file's folders stay, emptied, as they do on disk until the next commit.
+   * This tree is left as it is (it is the commit's, and shared). A folder is
+   * there while a file is in it, as in the commit the saves will make: a
+   * folder whose files the saves removed is gone. (A folder a person did not
+   * ask to remove is kept by its placeholder, saved with the removal:
+   * `keepFolderOf`.)
    */
   async withSaves(
     saves: ReadonlyArray<{ path: string; blobId: string | null; mode: string | null }>,
@@ -341,7 +344,7 @@ export class StoreTree implements IFsProbe, ITreeWalker {
     const own = tree.own!;
     for (const save of saves) {
       if (save.blobId === null || save.mode === null) {
-        if (own.delete(save.path)) tree.keepFoldersAbove(save.path);
+        own.delete(save.path);
       } else {
         own.set(save.path, { mode: save.mode, id: save.blobId, content: null });
         // A file where a folder of the commit was, or a folder where a file was, is not a tree git can hold.

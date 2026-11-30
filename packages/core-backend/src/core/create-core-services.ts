@@ -1850,7 +1850,10 @@ export async function createCoreServices(
       await draftBundler.bundle(workspaceId, branch);
     },
     pending: async (workspaceId) => (await draftSaves.savesOf(workspaceId)).length > 0,
+    writesToStore: (workspaceId) => workspaceService.writesToStore(workspaceId),
   });
+  // A person's writes to a draft with no checkout (the app's routes) are saves too, as the agent's are.
+  workspaceService.writeDraftsToStoreWith({ store: draftStore, saves: draftSaves, pluginsDir: kb.layout.pluginsDir });
   workspaceService.bundleSavesBeforeCheckoutWith(async (workspaceId, branch) => {
     await draftBundler.bundle(workspaceId, branch);
   });

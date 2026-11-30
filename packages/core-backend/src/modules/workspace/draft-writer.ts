@@ -135,6 +135,26 @@ export class DraftWriter {
   }
 
   /**
+   * The changes that remove what is at `abs`: the file (or the link itself,
+   * as the disk removes a link and not what it points at), or every file
+   * below the folder; none when nothing is there. Refused when `abs` is
+   * reached through a link.
+   */
+  async removalOf(abs: string, shownAs: string): Promise<DraftChange[]> {
+    if (!this.holds(abs)) throw new PermissionError(shownAs, 'write');
+    const files = await this.place.read.files();
+    if (await files.linkAlong(path.dirname(abs))) throw new PermissionError(shownAs, 'write');
+    const entry = await files.lstatOrNull(abs);
+    if (entry === null) return [];
+    const out: DraftChange[] = [];
+    for (const file of entry.isDirectory() ? await this.filesBelow(abs) : [abs]) {
+      const at = await files.lstatOrNull(file);
+      out.push({ abs: file, bytes: null, mode: null, before: at?.isFile() ? await files.readBytes(file) : null });
+    }
+    return out;
+  }
+
+  /**
    * Put each change's content in the store and record every save together,
    * as `author`. Answers each file's save as it was before, by key, for the
    * keys `wantPrior` asks for: what a discard puts back.

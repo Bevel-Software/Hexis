@@ -282,6 +282,14 @@ function folderPrefix(folder: string): string {
   return `${folder.replace(/\/+$/, '')}/`;
 }
 
+/** A draft's saves held in the database (`bundleDraftsWith`). */
+export interface DraftSavesHook {
+  bundle(workspaceId: string, branch: string): Promise<void>;
+  pending(workspaceId: string): Promise<boolean>;
+  /** Whether a write to the workspace is a save held in the database (the draft has no checkout). */
+  writesToStore?(workspaceId: string): Promise<boolean>;
+}
+
 export class VersionControlService implements IVersionControlService {
   /**
    * Concrete `PullRequestService` (not the interface) so the facade can call
@@ -1866,16 +1874,22 @@ export class VersionControlService implements IVersionControlService {
     // rather than dropping the lock without queueing the commit (which
     // would re-introduce the orphan-files class of bug this refactor
     // exists to fix). Worst case: brief over-lock that resolves on TTL.
-    await this.pendingCommits.enqueue({
-      workspaceId,
-      branch,
-      path: targetPath,
-      authorEmail: user.email,
-      authorName: user.name,
-    });
+    // A draft with no checkout: the write was a save held in the database, as
+    // its author, and the bundler commits it. Nothing is queued: the queue's
+    // commit would make a checkout to commit in.
+    const saved = await this.writesToStore(workspaceId);
+    if (!saved) {
+      await this.pendingCommits.enqueue({
+        workspaceId,
+        branch,
+        path: targetPath,
+        authorEmail: user.email,
+        authorName: user.name,
+      });
+    }
     await this.fileLocks.release(workspaceId, branch, targetPath, user);
     lockLog.info(
-      `RELEASE done ws=${workspaceId} branch=${branch} path=${targetPath} user=${user.id} (commit queued for background worker)`,
+      `RELEASE done ws=${workspaceId} branch=${branch} path=${targetPath} user=${user.id} (${saved ? 'saved for the bundler' : 'commit queued for background worker'})`,
     );
     // The `file-changed` SSE event used to fire here after the synchronous
     // commit landed, carrying the new sha. Under the queue model the
@@ -1889,6 +1903,30 @@ export class VersionControlService implements IVersionControlService {
       branch,
       path: targetPath,
     });
+    // The worker announces a queued commit's file once it lands; a save has
+    // no worker run, so its file is announced here, with no commit yet.
+    if (saved) {
+      this.events?.emit({
+        kind: 'file-changed',
+        workspaceId,
+        branch,
+        path: targetPath,
+        newSha: null,
+        byUserId: user.id,
+        byUserName: user.name,
+      });
+    }
+  }
+
+  /** Whether a write to `workspaceId` is a save held in the database; no when that cannot be told (the checkout's way). */
+  private async writesToStore(workspaceId: string): Promise<boolean> {
+    if (!this.draftSaves?.writesToStore) return false;
+    try {
+      return await this.draftSaves.writesToStore(workspaceId);
+    } catch (err) {
+      log.warn(`could not tell whether workspace=${workspaceId} has a checkout; releasing as a checkout's write:`, { err });
+      return false;
+    }
   }
 
   /**
@@ -2266,8 +2304,10 @@ export class VersionControlService implements IVersionControlService {
     // pending-commit row exists for the path, the dirty bytes are that
     // queued save's and the discard would silently destroy a landed edit,
     // so we skip it and let the worker publish them.
-    let skipDiscard = false;
-    if (lock.mode === 'coordination') {
+    // A draft with no checkout has no working tree: a write to it is one save,
+    // recorded whole or not at all, so a failed one left nothing to discard.
+    let skipDiscard = await this.writesToStore(workspaceId);
+    if (!skipDiscard && lock.mode === 'coordination') {
       try {
         skipDiscard = await this.pendingCommits.hasLiveRowFor(workspaceId, branch, targetPath);
       } catch (err) {
@@ -3905,11 +3945,12 @@ export class VersionControlService implements IVersionControlService {
   /**
    * A draft with no checkout holds its saves in the database until a bundle
    * commits them (`DraftBundler`): set by the composition root. `bundle`
-   * makes them the draft's commits now; `pending` says whether any are held.
+   * makes them the draft's commits now; `pending` says whether any are held;
+   * `writesToStore` whether a write to the workspace is such a save.
    */
-  private draftSaves: { bundle(workspaceId: string, branch: string): Promise<void>; pending(workspaceId: string): Promise<boolean> } | null = null;
+  private draftSaves: DraftSavesHook | null = null;
 
-  bundleDraftsWith(draftSaves: { bundle(workspaceId: string, branch: string): Promise<void>; pending(workspaceId: string): Promise<boolean> }): void {
+  bundleDraftsWith(draftSaves: DraftSavesHook): void {
     this.draftSaves = draftSaves;
   }
 

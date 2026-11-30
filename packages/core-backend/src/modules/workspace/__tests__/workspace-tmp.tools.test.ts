@@ -207,6 +207,10 @@ async function start(): Promise<string> {
       readTmpFile: (id: string, owner: string, ref: string) => service.readTmpFile(id, owner, ref),
       statTmpFile: (id: string, owner: string, ref: string) => service.statTmpFile(id, owner, ref),
       getWorkspacePath: async (id: string) => join(root, id),
+      readPlaceOf: async (id: string) => {
+        const repoDir = join(root, id, 'knowledge-base');
+        return { repoDir, gitDir: repoDir, store: null };
+      },
       hasBootstrappedWorkspace: async () => false,
     } as never,
     versionControlService: {} as never,

@@ -43,6 +43,7 @@ import { workspaceIdForBranch, branchForWorkspaceId, canonicalWorkspaceId } from
 import { StoreTree, type StoreObjects } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
 import { StoreReadFilesystem } from './store-read-filesystem.js';
+import { DraftWriter, EXECUTABLE_MODE, FILE_MODE, type DraftAuthor, type DraftChange, type DraftWriteDeps } from './draft-writer.js';
 import type { LocalFilesystem } from '@mastra/core/workspace';
 import {
   BranchNotFoundError,
@@ -351,6 +352,30 @@ function assertValidPath(relativePath: string): void {
   if (reason) throw new VersionControlValidationError(`Invalid path: ${reason}`);
 }
 
+/** A conditional write's refusal: the file changed since its writer read it (409). */
+function staleConditionalWrite(relativePath: string): Error & { status?: number } {
+  const stale: Error & { status?: number } = new Error(
+    `"${relativePath}" changed since you opened it. Reload it and apply your edit again, ` +
+      'so the other change is not overwritten.',
+  );
+  stale.status = 409;
+  return stale;
+}
+
+/** A write to a path a folder is at (400), as a conditional write's read says it. */
+function directoryNotFile(relativePath: string): Error & { status?: number } {
+  const notAFile: Error & { status?: number } = new Error(`"${relativePath}" is a directory, not a file.`);
+  notAFile.status = 400;
+  return notAFile;
+}
+
+/** An exclusive create over what is there (409). */
+function alreadyThere(relativePath: string): Error & { status?: number } {
+  const conflict: Error & { status?: number } = new Error(`"${relativePath}" already exists.`);
+  conflict.status = 409;
+  return conflict;
+}
+
 /** Throw the conditional write's 409 unless the file still holds `expectedContent`. */
 async function assertConditionalWriteMatches(
   absolutePath: string,
@@ -386,6 +411,8 @@ export interface StoreReadFiles extends IFsProbe, ITreeWalker {
   readHeads(paths: readonly string[], n: number): Promise<Buffer[]>;
   /** Whether a link the repository holds lies along `p` (the path itself included). */
   linkAlong(p: string): Promise<boolean>;
+  /** Where `p` lands with every link along it followed, as the disk resolves it (`GitInternalsLinks`). */
+  realPath(p: string): Promise<string | null | undefined>;
   /** The git mode of the file at `p` itself, links not followed; null when no file is there. */
   modeOf(p: string): Promise<string | null>;
 }
@@ -549,6 +576,8 @@ export class WorkspaceService implements IWorkspaceService {
   private besideDisk: IFsProbe & ITreeWalker | null = null;
   /** A draft's saves not in a commit yet, read over its commit (`readCheckoutlessFromStore`). */
   private draftSaveRows: DraftSaveRows | null = null;
+  /** What a person's writes to a draft with no checkout go through (`writeDraftsToStoreWith`). */
+  private draftWriteDeps: DraftWriteDeps | null = null;
   /** Make a draft's saves held in the database its commits now (`bundleSavesBeforeCheckoutWith`). */
   private bundleBeforeCheckout: ((workspaceId: string, branch: string) => Promise<void>) | null = null;
 
@@ -2396,7 +2425,9 @@ export class WorkspaceService implements IWorkspaceService {
     }
   }
 
-  async deleteFile(workspaceId: string, wsPath: string): Promise<void> {
+  async deleteFile(workspaceId: string, wsPath: string, author?: DraftAuthor): Promise<void> {
+    const inStore = author ? await this.storeWriteAt(workspaceId, wsPath) : null;
+    if (inStore) return this.deleteFromStore(inStore, author!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
     assertNoGitInternalsSegment(relativePath);
     // Under the path's turn like every other single-file mutation: a delete
@@ -2528,7 +2559,12 @@ export class WorkspaceService implements IWorkspaceService {
    * outside that guarantee; the version-control lock on the moved path is what
    * serializes it against the app's own editors.
    */
-  async moveEntry(workspaceId: string, oldWsPath: string, newWsPath: string): Promise<void> {
+  async moveEntry(workspaceId: string, oldWsPath: string, newWsPath: string, author?: DraftAuthor): Promise<void> {
+    const inStore = author ? await this.storeWriteAt(workspaceId, oldWsPath) : null;
+    if (inStore) {
+      const to = await this.resolveInsideRepo(workspaceId, newWsPath, undefined, inStore.workspaceDir);
+      return this.moveInStore(inStore, to, author!);
+    }
     const { workspaceDir, relativePath: oldRelativePath, absolutePath: oldAbsolute } =
       await this.resolveInsideRepo(workspaceId, oldWsPath);
     const { relativePath: newRelativePath, absolutePath: newAbsolute } =
@@ -2605,6 +2641,15 @@ export class WorkspaceService implements IWorkspaceService {
     wsPath: string,
     expectedContent: string,
   ): Promise<void> {
+    const inStore = await this.storeWriteAt(workspaceId, wsPath);
+    if (inStore) {
+      assertValidPath(inStore.relativePath);
+      await this.guardStoreWrite(inStore, 'path');
+      const now = await inStore.writer.at(inStore.absolutePath, inStore.relativePath);
+      if (now.kind === 'dir') throw directoryNotFile(inStore.relativePath);
+      if ((now.bytes?.toString('utf-8') ?? '') !== expectedContent) throw staleConditionalWrite(inStore.relativePath);
+      return;
+    }
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
     assertNoGitInternalsSegment(relativePath);
     assertValidPath(relativePath);
@@ -2638,7 +2683,7 @@ export class WorkspaceService implements IWorkspaceService {
    * them as one would be a worse bug than the race it would close.
    */
   async withPathTurn<T>(workspaceId: string, wsPath: string, op: () => Promise<T>): Promise<T> {
-    const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
+    const { workspaceDir, relativePath, absolutePath } = await this.resolveForWrite(workspaceId, wsPath);
     assertNoGitInternalsSegment(relativePath);
     assertValidPath(relativePath);
     // The resolved check reads the disk, and how long that takes depends on
@@ -2667,7 +2712,7 @@ export class WorkspaceService implements IWorkspaceService {
    * as any write into a folder another instance deletes already does.
    */
   async withFolderTurn<T>(workspaceId: string, wsDir: string, op: () => Promise<T>): Promise<T> {
-    const { relativePath: relativeDir, absolutePath: absoluteDir } = await this.resolveInsideRepo(workspaceId, wsDir);
+    const { relativePath: relativeDir, absolutePath: absoluteDir } = await this.resolveForWrite(workspaceId, wsDir);
     assertValidPath(relativeDir);
     const overlaps = (held: string) =>
       held === absoluteDir ||
@@ -2755,8 +2800,10 @@ export class WorkspaceService implements IWorkspaceService {
     workspaceId: string,
     wsPath: string,
     content: string,
-    options?: { failIfExists?: boolean; expectedContent?: string },
+    options?: { failIfExists?: boolean; expectedContent?: string; author?: DraftAuthor },
   ): Promise<void> {
+    const inStore = options?.author ? await this.storeWriteAt(workspaceId, wsPath) : null;
+    if (inStore) return this.writeToStore(inStore, Buffer.from(content, 'utf-8'), options!.author!, options);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
     // A write creates the folders on the way to it, so the reserved root name
     // is refused here too — otherwise `knowledge-base/knowledge-base/x.md`
@@ -2801,7 +2848,9 @@ export class WorkspaceService implements IWorkspaceService {
     });
   }
 
-  async createDirectory(workspaceId: string, wsPath: string): Promise<void> {
+  async createDirectory(workspaceId: string, wsPath: string, author?: DraftAuthor): Promise<void> {
+    const inStore = author ? await this.storeWriteAt(workspaceId, wsPath) : null;
+    if (inStore) return this.createDirectoryInStore(inStore, author!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
     assertRepoRootNameFree(relativePath, this.kbDirName);
     assertNoGitInternalsSegment(relativePath);
@@ -2823,7 +2872,9 @@ export class WorkspaceService implements IWorkspaceService {
    * refused like any write through one, so the placeholder cannot land
    * outside the workspace.
    */
-  async writeFolderPlaceholder(workspaceId: string, wsDir: string): Promise<boolean> {
+  async writeFolderPlaceholder(workspaceId: string, wsDir: string, author?: DraftAuthor): Promise<boolean> {
+    const inStore = author ? await this.storeWriteAt(workspaceId, wsDir) : null;
+    if (inStore) return this.placeholderIfEmptyInStore(inStore, author!);
     const { workspaceDir, relativePath: relativeDir, absolutePath: absoluteDir } =
       await this.resolveInsideRepo(workspaceId, wsDir);
     assertValidPath(relativeDir);
@@ -2841,7 +2892,9 @@ export class WorkspaceService implements IWorkspaceService {
     return true;
   }
 
-  async writeFileBinary(workspaceId: string, wsPath: string, data: Uint8Array): Promise<void> {
+  async writeFileBinary(workspaceId: string, wsPath: string, data: Uint8Array, author?: DraftAuthor): Promise<void> {
+    const inStore = author ? await this.storeWriteAt(workspaceId, wsPath) : null;
+    if (inStore) return this.writeToStore(inStore, Buffer.from(data), author!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
     assertRepoRootNameFree(relativePath, this.kbDirName);
     assertNoGitInternalsSegment(relativePath);
@@ -2857,6 +2910,205 @@ export class WorkspaceService implements IWorkspaceService {
       await fs.writeFile(absolutePath, data);
       await this.diffService?.syncFromDisk(workspaceId, relativePath);
     });
+  }
+
+  // ── A person's writes to a draft with no checkout ──────────────────────────
+  //
+  // Each write method above takes the person it writes as (`author`). Given
+  // one, a write to a draft with no checkout is a save (`DraftWriter`): its
+  // content goes to the store and the save to the database, as that person,
+  // and no checkout is made; the bundler commits the draft's saves. Without
+  // one (a writer that has not been moved yet), or for a draft with a
+  // checkout, the write goes to the checkout as before. The guards are the
+  // disk write's, over the draft's files: the git-folder rule, no write
+  // through a link, the reserved root name, the path rule. The diff service's
+  // baseline is a checkout's, and is not kept for a draft without one.
+
+  /** Set by the composition root: the content store, the saves, and the plugins root. */
+  writeDraftsToStoreWith(deps: DraftWriteDeps): void {
+    this.draftWriteDeps = deps;
+  }
+
+  /**
+   * Whether a person's write to `workspaceId` is a save in the store, with no
+   * checkout made. The routes ask it to look at the draft as the write will
+   * (what is there, whether a folder is emptied) without making a checkout.
+   */
+  async writesToStore(workspaceId: string): Promise<boolean> {
+    return this.draftWriteDeps !== null && (await this.storeWritePlaceOf(workspaceId)) !== null;
+  }
+
+  /** What is at `wsPath` now, a file, a folder or nothing, read where its reads are answered: no checkout is made. */
+  async kindAt(workspaceId: string, wsPath: string): Promise<'file' | 'dir' | null> {
+    const at = await this.readLocated(workspaceId, wsPath);
+    assertNoGitInternalsSegment(at.relativePath);
+    const stat = at.view ? await at.view.statOrNull(at.absolutePath) : await fs.stat(at.absolutePath).catch((err: unknown) => {
+      if (isAbsence(err) || (err as NodeJS.ErrnoException).code === 'ENOTDIR') return null;
+      throw err;
+    });
+    if (stat === null) return null;
+    return stat.isDirectory() ? 'dir' : 'file';
+  }
+
+  /** The files below the folder `wsDir` of a draft with no checkout, workspace-relative; [] when it has a checkout. */
+  async storeFilesUnder(workspaceId: string, wsDir: string): Promise<string[]> {
+    const at = await this.storeWriteAt(workspaceId, wsDir);
+    if (!at) return [];
+    const files = await at.writer.removalOf(at.absolutePath, at.relativePath);
+    return files.map((c) => path.relative(at.workspaceDir, c.abs).split(path.sep).join('/'));
+  }
+
+  /**
+   * `wsPath` resolved where a write to it lands: in a draft with no checkout
+   * (its writes are saves, the agent's and a person's), at the path its checkout
+   * would have, with none made (the turns are
+   * keyed by that path, the same one a checkout's writes take); otherwise in
+   * the checkout, made if it is missing, as before.
+   */
+  private async resolveForWrite(
+    workspaceId: string,
+    wsPath: string,
+  ): Promise<{ workspaceDir: string; relativePath: string; absolutePath: string }> {
+    const place = await this.storeWritePlaceOf(workspaceId);
+    return this.resolveInsideRepo(workspaceId, wsPath, undefined, place?.workspaceDir);
+  }
+
+  /** The draft writer of `workspaceId` and where `wsPath` is in it, or null when its writes go to a checkout. */
+  private async storeWriteAt(
+    workspaceId: string,
+    wsPath: string,
+  ): Promise<{ writer: DraftWriter; workspaceDir: string; relativePath: string; absolutePath: string } | null> {
+    if (!this.draftWriteDeps) return null;
+    const place = await this.storeWritePlaceOf(workspaceId);
+    if (!place) return null;
+    const branch = branchForWorkspaceId(workspaceId);
+    const writer = new DraftWriter(
+      { workspaceId: workspaceIdForBranch(branch), branch, repoDir: place.repoDir, read: place.read },
+      this.draftWriteDeps,
+    );
+    return { writer, ...(await this.resolveInsideRepo(workspaceId, wsPath, undefined, place.workspaceDir)) };
+  }
+
+  /** The guards of a disk write, over the draft's files: the git-folder rule, and no path through (or onto) a link. */
+  private async guardStoreWrite(
+    at: { writer: DraftWriter; workspaceDir: string; relativePath: string; absolutePath: string },
+    linkAt: 'path' | 'above',
+  ): Promise<void> {
+    assertNoGitInternalsSegment(at.relativePath);
+    await assertNotGitInternals(at.workspaceDir, at.relativePath, at.absolutePath);
+    const files = await at.writer.place.read.files();
+    if (await files.linkAlong(linkAt === 'path' ? at.absolutePath : path.dirname(at.absolutePath))) throw new PathTraversalError();
+  }
+
+  /** `writeFile` and `writeFileBinary` of a draft with no checkout: one save of the file, as `author`. */
+  private async writeToStore(
+    at: { writer: DraftWriter; workspaceDir: string; relativePath: string; absolutePath: string },
+    content: Buffer,
+    author: DraftAuthor,
+    options?: { failIfExists?: boolean; expectedContent?: string },
+  ): Promise<void> {
+    const { writer, relativePath, absolutePath } = at;
+    assertRepoRootNameFree(relativePath, this.kbDirName);
+    assertNoGitInternalsSegment(relativePath);
+    assertValidPath(relativePath);
+    await this.withResolvedPathTurn(absolutePath, async () => {
+      await this.guardStoreWrite(at, 'path');
+      const now = await writer.at(absolutePath, relativePath);
+      if (now.kind === 'dir') throw directoryNotFile(relativePath);
+      if (options?.expectedContent !== undefined && (now.bytes?.toString('utf-8') ?? '') !== options.expectedContent) {
+        throw staleConditionalWrite(relativePath);
+      }
+      if (options?.failIfExists && now.kind === 'file') throw alreadyThere(relativePath);
+      // A file that was executable stays so, as a write over it on disk keeps its mode.
+      const mode = now.mode === EXECUTABLE_MODE ? EXECUTABLE_MODE : FILE_MODE;
+      await writer.record([{ abs: absolutePath, bytes: content, mode, before: now.bytes }], author);
+    });
+  }
+
+  /** `deleteFile` of a draft with no checkout: the file, or every file of the folder, in one save. */
+  private async deleteFromStore(
+    at: { writer: DraftWriter; workspaceDir: string; relativePath: string; absolutePath: string },
+    author: DraftAuthor,
+  ): Promise<void> {
+    await this.withResolvedPathTurn(at.absolutePath, async () => {
+      // A link is removed as the disk removes it, itself; only a path through one is refused.
+      await this.guardStoreWrite(at, 'above');
+      await at.writer.record(await at.writer.removalOf(at.absolutePath, at.relativePath), author);
+    });
+  }
+
+  /** `moveEntry` of a draft with no checkout: both ends of every file in one save, never over what is there. */
+  private async moveInStore(
+    from: { writer: DraftWriter; workspaceDir: string; relativePath: string; absolutePath: string },
+    to: { relativePath: string; absolutePath: string },
+    author: DraftAuthor,
+  ): Promise<void> {
+    const { writer } = from;
+    assertRepoRootNameFree(to.relativePath, this.kbDirName);
+    assertNoGitInternalsSegment(from.relativePath);
+    assertNoGitInternalsSegment(to.relativePath);
+    assertValidPath(to.relativePath);
+    // Both ends, and a link used AS the source too, as the disk move refuses them.
+    await this.guardStoreWrite(from, 'path');
+    await this.guardStoreWrite({ ...from, ...to }, 'path');
+    const source = await writer.at(from.absolutePath, from.relativePath);
+    if (source.kind === null) throw new PathNotFoundError(from.relativePath);
+    if (from.absolutePath === to.absolutePath) return;
+    const there = await writer.at(to.absolutePath, to.relativePath);
+    if (there.kind !== null) throw new EntryExistsError(there.kind === 'dir' ? 'folder' : 'file', to.relativePath);
+    if (to.absolutePath.startsWith(from.absolutePath + path.sep)) {
+      throw new VersionControlValidationError(`"${from.relativePath}" cannot be moved into itself.`);
+    }
+    const changes: DraftChange[] = [];
+    for (const file of source.kind === 'dir' ? await writer.filesBelow(from.absolutePath) : [from.absolutePath]) {
+      const now = file === from.absolutePath ? source : await writer.at(file, file);
+      if (now.kind !== 'file') continue;
+      const target = to.absolutePath + file.slice(from.absolutePath.length);
+      changes.push({ abs: target, bytes: now.bytes, mode: now.mode ?? FILE_MODE, before: null });
+      changes.push({ abs: file, bytes: null, mode: null, before: now.bytes });
+    }
+    await writer.record(changes, author);
+  }
+
+  /** `createDirectory` of a draft with no checkout: a folder is kept by its placeholder, saved when it holds nothing yet. */
+  private async createDirectoryInStore(
+    at: { writer: DraftWriter; workspaceDir: string; relativePath: string; absolutePath: string },
+    author: DraftAuthor,
+  ): Promise<void> {
+    assertRepoRootNameFree(at.relativePath, this.kbDirName);
+    assertNoGitInternalsSegment(at.relativePath);
+    assertValidPath(at.relativePath);
+    await this.guardStoreWrite(at, 'path');
+    const now = await at.writer.at(at.absolutePath, at.relativePath);
+    if (now.kind === 'file') throw alreadyThere(at.relativePath);
+    if (now.kind === 'dir') return;
+    await this.placeholderInStore(at, author);
+  }
+
+  /**
+   * `writeFolderPlaceholder` of a draft with no checkout. A folder of a draft
+   * is there while it holds a file, so the removal that emptied it took it
+   * away: the placeholder brings it back. Called only right after such a
+   * removal (`keepFolderOf`), in the folder's turn.
+   */
+  private async placeholderIfEmptyInStore(
+    at: { writer: DraftWriter; workspaceDir: string; relativePath: string; absolutePath: string },
+    author: DraftAuthor,
+  ): Promise<boolean> {
+    assertValidPath(at.relativePath);
+    await this.guardStoreWrite(at, 'path');
+    const now = await at.writer.at(at.absolutePath, at.relativePath);
+    if (now.kind !== null) return false;
+    await this.placeholderInStore(at, author);
+    return true;
+  }
+
+  private async placeholderInStore(
+    at: { writer: DraftWriter; relativePath: string; absolutePath: string },
+    author: DraftAuthor,
+  ): Promise<void> {
+    const placeholder = path.join(at.absolutePath, FOLDER_PLACEHOLDER);
+    await at.writer.record([{ abs: placeholder, bytes: Buffer.alloc(0), mode: FILE_MODE, before: null }], author);
   }
 
   /**

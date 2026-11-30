@@ -62,6 +62,8 @@ async function makeHarness(): Promise<Harness> {
   const moveEntry = vi.fn(async () => undefined);
   const workspaceServiceMock: Partial<WorkspaceService> = {
     getWorkspacePath: vi.fn(async () => workspaceDir),
+    // A draft with a checkout: its writes go to it.
+    writesToStore: vi.fn(async () => false),
     withFolderTurn: async <T>(_id: string, _dir: string, op: () => Promise<T>) => op(),
     moveEntry: moveEntry as unknown as WorkspaceService['moveEntry'],
   };
@@ -203,7 +205,7 @@ describe('a platform file stays in its folder', () => {
       const res = await move(h, from, to);
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ status: 'moved' });
-      expect(h.moveEntry).toHaveBeenCalledWith(WORKSPACE_ID, from, to);
+      expect(h.moveEntry).toHaveBeenCalledWith(WORKSPACE_ID, from, to, expect.objectContaining({ email: USER.email }));
       // Asked about where the move LANDS, repo-relative — never about what it
       // takes away. (What it takes away is the source, which the claim names
       // so the write gate can check it without trusting this route.)
@@ -271,7 +273,7 @@ describe('a platform file stays in its folder', () => {
     expect(guide.status).toBe(200);
     expect(guide.body).toEqual({ status: 'moved' });
     expect(h.moveEntry).toHaveBeenCalledTimes(1);
-    expect(h.moveEntry).toHaveBeenCalledWith(WORKSPACE_ID, `${KB}/Sales/deal.md`, `${KB}/AGENTS.md`);
+    expect(h.moveEntry).toHaveBeenCalledWith(WORKSPACE_ID, `${KB}/Sales/deal.md`, `${KB}/AGENTS.md`, expect.objectContaining({ email: USER.email }));
   });
 
   it('a destination that fills up after the access check is caught under the lock', async () => {
