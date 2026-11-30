@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { ExternalAgentAccessPage } from '../ExternalAgentAccessPage';
 import { configureMcpUrl } from '../../../../shared/mcp';
+import { ConfirmProvider } from '../../../../shared/components';
 import { GITHUB_LINK_KIND, configureMarketplaceGitUrl } from '../../../../shared/marketplace-url';
 import * as keysApi from '../../services/external-api-keys.api';
 
@@ -123,15 +124,20 @@ beforeEach(() => {
   });
 });
 
+/** The page as the app mounts it: under a router and the app's confirmation provider. */
+const page = () => (
+  <MemoryRouter>
+    <ConfirmProvider>
+      <ExternalAgentAccessPage />
+    </ConfirmProvider>
+  </MemoryRouter>
+);
+
 function mount(mcpUrl: string) {
   configureMcpUrl(mcpUrl);
   // The marketplace remote is served from the same deployment address.
   configureMarketplaceGitUrl(`${new URL(mcpUrl).origin}/git/marketplace.git`);
-  return render(
-    <MemoryRouter>
-      <ExternalAgentAccessPage />
-    </MemoryRouter>,
-  );
+  return render(page());
 }
 
 /** Everything on screen that can be copied, as plain strings (closed rows included: they are in the page, not in view). */
@@ -224,11 +230,7 @@ describe('the first screen: one open task, everything else a closed row', () => 
     expect(region).toHaveTextContent('Waiting for your agent…');
 
     agentState.value = { connected: true, settled: true, client: 'Claude', at: new Date().toISOString() };
-    rendered.rerender(
-      <MemoryRouter>
-        <ExternalAgentAccessPage />
-      </MemoryRouter>,
-    );
+    rendered.rerender(page());
     expect(region.isConnected).toBe(true);
     expect(region).toHaveTextContent(/^Connected\. Claude reached this knowledge base/);
     expect(within(card).getAllByTestId('agent-connection-status')).toEqual([region]);
@@ -245,6 +247,8 @@ describe('the first screen: one open task, everything else a closed row', () => 
 
     await user.click(within(card).getByRole('button', { name: 'Connect another agent' }));
     expect(within(card).getByRole('link', { name: /Add to Claude/ })).toBeInTheDocument();
+    // The pressed button is gone; focus lands on the agent the picker has chosen, not on the page.
+    expect(document.activeElement).toBe(within(card).getByRole('radio', { name: 'Claude' }));
   });
 });
 
@@ -407,6 +411,30 @@ describe('API keys', () => {
     expect(keysApi.deleteExternalApiKey).not.toHaveBeenCalled();
     await user.click(within(confirm).getByRole('button', { name: 'Delete' }));
     expect(keysApi.deleteExternalApiKey).toHaveBeenCalledWith('k1');
+  });
+
+  it('does nothing on Cancel', async () => {
+    listMock.mockResolvedValue([KEY_ROW]);
+    const user = userEvent.setup();
+    mount(PUBLIC_URL);
+    const list = await screen.findByRole('list', { name: 'Your API keys' });
+    await user.click(within(list).getByRole('button', { name: 'Disconnect' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Disconnect API key' });
+    await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Disconnect API key' })).not.toBeInTheDocument();
+    expect(keysApi.disconnectExternalApiKey).not.toHaveBeenCalled();
+  });
+
+  it('says on the page, beside the keys, when a confirmed disconnect failed', async () => {
+    listMock.mockResolvedValue([KEY_ROW]);
+    vi.mocked(keysApi.disconnectExternalApiKey).mockRejectedValueOnce(new Error('The server said no.'));
+    const user = userEvent.setup();
+    mount(PUBLIC_URL);
+    const list = await screen.findByRole('list', { name: 'Your API keys' });
+    await user.click(within(list).getByRole('button', { name: 'Disconnect' }));
+    await user.click(within(await screen.findByRole('dialog', { name: 'Disconnect API key' })).getByRole('button', { name: 'Disconnect' }));
+    expect(await within(row('keys-section')).findByRole('alert')).toHaveTextContent('The server said no.');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('says once that the keys could not be loaded, with a way to try again', async () => {

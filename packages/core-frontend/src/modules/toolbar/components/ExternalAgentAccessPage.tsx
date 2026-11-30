@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Dialog } from '../../../shared/components/Dialog';
 import { PageShell } from '../../../shared/components/PageShell';
-import { Banner, Button, TextField } from '../../../shared/components';
+import { Banner, Button, TextField, useConfirm } from '../../../shared/components';
 import { formatRelativeTime } from '../../../lib/utils';
 import {
   MoreRow,
@@ -21,7 +21,8 @@ import { useAdmin } from '../../admin';
 import { useMarketplaceRegistration } from '../../settings';
 import { connectedAsLabel, listAgentChoices, useConnectAsChoice } from '../../agents';
 import { ConnectAsChoice } from '../../agents/components/ConnectAsChoice';
-import { ConnectYourAgent, useAgentConnection } from '../../onboarding';
+import { useAgentConnection } from '../../onboarding';
+import { ConnectYourAgent } from '../../onboarding/components/ConnectYourAgent';
 import {
   type ExternalApiKeySummary,
   type MintedExternalApiKey,
@@ -42,7 +43,7 @@ function formatRelative(ts: number | null): string {
 }
 
 /** A white card on the settings canvas, as on the sibling settings pages. */
-const CARD = 'rounded-lg border border-line bg-white';
+const CARD = 'rounded-lg border border-line bg-surface';
 /** A line that says what to do: the reading size, never the size of a date. */
 const HINT = 'text-detail leading-normal text-ink-muted';
 
@@ -133,20 +134,10 @@ export function ExternalAgentAccessPage() {
   // dismisses the reveal step.
   const [reveal, setReveal] = useState<MintedExternalApiKey | null>(null);
 
-  // The key awaiting a confirmation. Disconnect and Delete both end a key's
-  // use for good (a disconnected key cannot be connected again), so both ask
-  // first, in the same dialog. `acting` keeps the request in flight so the
-  // confirm can't be dismissed mid-way; a failure stays IN the dialog, beside
-  // the action that failed, instead of surfacing under an unrelated control.
-  const [pending, setPending] = useState<{
-    id: string;
-    label: string;
-    action: 'disconnect' | 'delete';
-    /** A Claude account's link: it can be resumed by connecting again from Claude. */
-    claudeLink?: boolean;
-  } | null>(null);
-  const [acting, setActing] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  // The app's own confirmation, which every "are you sure" here goes through.
+  const confirm = useConfirm();
+  // A Disconnect or Delete that failed, said beside the keys it was for.
+  const [endError, setEndError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setLoadError(null);
@@ -213,26 +204,43 @@ export function ExternalAgentAccessPage() {
 
   const handleCreate = () => createKey(label.trim(), 'key');
 
-  async function confirmPending() {
-    if (!pending || acting) return;
-    setActing(true);
-    setActionError(null);
+  /**
+   * Disconnect or Delete a key, or disconnect a Claude account. Each ends a
+   * key's use for good (a disconnected key cannot be connected again; a Claude
+   * account is connected again from Claude), so each asks first, through
+   * `useConfirm`, and runs only on Confirm. A failure is said on the page,
+   * beside the keys, and the list is read again either way.
+   */
+  async function endKey(k: ExternalApiKeySummary, action: 'disconnect' | 'delete') {
+    const name = <span className="font-medium">&ldquo;{k.label}&rdquo;</span>;
+    const claudeLink = action === 'disconnect' && k.kind === GITHUB_LINK_KIND;
+    const { confirmed } = await confirm({
+      title: action === 'delete' ? 'Delete API key' : claudeLink ? 'Disconnect Claude account' : 'Disconnect API key',
+      message: (
+        <p className="text-detail leading-snug text-ink">
+          {action === 'delete' ? (
+            <>Permanently delete {name}? This removes it and its usage history for good.</>
+          ) : claudeLink ? (
+            <>Disconnect {name}? Its marketplace stops updating. Connect again from Claude to resume.</>
+          ) : (
+            <>Disconnect {name}? The agent using it loses access now, and this key cannot be connected again.</>
+          )}
+        </p>
+      ),
+      confirmLabel: action === 'delete' ? 'Delete' : 'Disconnect',
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setEndError(null);
     try {
-      if (pending.action === 'delete') await deleteExternalApiKey(pending.id);
-      else await disconnectExternalApiKey(pending.id);
-      setPending(null);
-      await refresh();
+      if (action === 'delete') await deleteExternalApiKey(k.id);
+      else await disconnectExternalApiKey(k.id);
     } catch (err) {
-      setActionError(
-        err instanceof Error
-          ? err.message
-          : pending.action === 'delete'
-            ? "Couldn't delete this key."
-            : "Couldn't disconnect this key.",
+      setEndError(
+        err instanceof Error ? err.message : action === 'delete' ? "Couldn't delete this key." : "Couldn't disconnect this key.",
       );
-    } finally {
-      setActing(false);
     }
+    await refresh();
   }
 
   /** Done on the key dialog. Focus goes back to where the key was made. */
@@ -245,10 +253,6 @@ export function ExternalAgentAccessPage() {
     });
   }
 
-  function closePending() {
-    setPending(null);
-    setActionError(null);
-  }
 
   const trimmed = label.trim();
   const canSubmit = trimmed.length > 0 && trimmed.length <= MAX_LABEL_LEN && mayMint;
@@ -344,6 +348,12 @@ export function ExternalAgentAccessPage() {
                 {createError}
               </Banner>
             )}
+            {/* A Disconnect or Delete that failed, above the keys it was for. */}
+            {endError && (
+              <Banner tone="danger" role="alert">
+                {endError}
+              </Banner>
+            )}
             {/* Once, where the lists would be, with the way out beside it. */}
             {loadError && (
               <Banner tone="danger" role="alert">
@@ -414,14 +424,14 @@ export function ExternalAgentAccessPage() {
                       <Button
                         size="sm"
                         variant="danger"
-                        onClick={() => setPending({ id: k.id, label: k.label, action: 'delete' })}
+                        onClick={() => void endKey(k, 'delete')}
                       >
                         Delete
                       </Button>
                     ) : (
                       <Button
                         size="sm"
-                        onClick={() => setPending({ id: k.id, label: k.label, action: 'disconnect' })}
+                        onClick={() => void endKey(k, 'disconnect')}
                       >
                         Disconnect
                       </Button>
@@ -455,7 +465,7 @@ export function ExternalAgentAccessPage() {
                     </div>
                     <Button
                       size="sm"
-                      onClick={() => setPending({ id: k.id, label: k.label, action: 'disconnect', claudeLink: true })}
+                      onClick={() => void endKey(k, 'disconnect')}
                     >
                       Disconnect
                     </Button>
@@ -542,56 +552,6 @@ export function ExternalAgentAccessPage() {
           <p className={HINT}>
             Once connected, your Claude account is listed under API keys on this page, where you can disconnect it.
           </p>
-        </div>
-      </Dialog>
-
-      <Dialog
-        open={pending !== null}
-        onClose={closePending}
-        title={pending?.action === 'delete' ? 'Delete API key' : pending?.claudeLink ? 'Disconnect Claude account' : 'Disconnect API key'}
-        size="sm"
-        busy={acting}
-        footer={
-          <>
-            <Button variant="quiet" onClick={closePending} disabled={acting}>
-              Cancel
-            </Button>
-            <Button variant="danger" onClick={() => void confirmPending()} disabled={acting}>
-              {pending?.action === 'delete'
-                ? acting
-                  ? 'Deleting…'
-                  : 'Delete'
-                : acting
-                  ? 'Disconnecting…'
-                  : 'Disconnect'}
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-3">
-          <p className="text-detail leading-snug text-ink">
-            {pending?.action === 'delete' ? (
-              <>
-                Permanently delete <span className="font-medium">&ldquo;{pending?.label}&rdquo;</span>? This
-                removes it and its usage history for good.
-              </>
-            ) : pending?.claudeLink ? (
-              <>
-                Disconnect <span className="font-medium">&ldquo;{pending?.label}&rdquo;</span>? Its
-                marketplace stops updating. Connect again from Claude to resume.
-              </>
-            ) : (
-              <>
-                Disconnect <span className="font-medium">&ldquo;{pending?.label}&rdquo;</span>? The agent
-                using it loses access now, and this key cannot be connected again.
-              </>
-            )}
-          </p>
-          {actionError && (
-            <Banner tone="danger" role="alert">
-              {actionError}
-            </Banner>
-          )}
         </div>
       </Dialog>
 
