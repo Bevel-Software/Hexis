@@ -9,4 +9,4 @@ New for code built on the package:
 - `Dialog` (`./ui`) takes `hideClose`, which leaves the close cross out of the header; paired with `busy`, the footer is the only way out.
 - `src/shared/mcp`: `SnippetBlock` and `MoreRow` are exported. `CopyBlock` keeps its path and props (`label`, `value`, `rows`) and now renders a `SnippetBlock` field: the value is still a read-only field, and a copy is answered with a live region and, when the browser refuses, a line saying so with the text selected.
 
-Removed from `src/shared/mcp`: `AssistantConnectionInstructions`, `OtherAgentConnectionInstructions` (no callers), and `ClaudeInstallLink`, `ChatGptInstallLink` and `SegmentedChoice` (moved into the onboarding module beside their one caller; `ClaudeInstallLink` without its `showHint`).
+Removed from `src/shared/mcp`: `AssistantConnectionInstructions`, `OtherAgentConnectionInstructions` (no callers), and `ClaudeInstallLink` and `ChatGptInstallLink` (moved into the onboarding module beside their one caller; `ClaudeInstallLink` without its `showHint`).

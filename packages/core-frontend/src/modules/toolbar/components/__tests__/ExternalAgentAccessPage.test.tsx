@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { ExternalAgentAccessPage } from '../ExternalAgentAccessPage';
@@ -371,6 +371,34 @@ describe('API keys', () => {
     expect(snippets()).not.toContain(KEY);
   });
 
+  /**
+   * A key shown once must not be lost to a stray key press or click: Escape
+   * and the backdrop leave the dialog open, Tab stays inside it, and Done
+   * hands focus back to the page (the name field, since Create key is off
+   * again once the name is cleared).
+   */
+  it('keeps the one-time key dialog open on Escape and the backdrop, keeps focus inside, and hands it back on Done', async () => {
+    const user = userEvent.setup();
+    mount(PUBLIC_URL);
+    const dialog = await createAKey(user);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    for (let i = 0; i < 8; i += 1) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: 'Save this key now' })).toBeInTheDocument();
+    const scrim = dialog.parentElement!;
+    fireEvent.mouseDown(scrim);
+    fireEvent.click(scrim);
+    expect(screen.getByRole('dialog', { name: 'Save this key now' })).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Done: I’ve saved it' }));
+    const field = screen.getByRole('textbox', { name: 'Name of the new API key' });
+    await waitFor(() => expect(document.activeElement).toBe(field));
+  });
+
   it('lists active keys first and says what became of the others', async () => {
     listMock.mockResolvedValue([
       { ...KEY_ROW, id: 'k3', label: 'Taken away', revokedAt: Date.now(), revokedBy: 'admin' },
@@ -411,6 +439,24 @@ describe('API keys', () => {
     expect(keysApi.deleteExternalApiKey).not.toHaveBeenCalled();
     await user.click(within(confirm).getByRole('button', { name: 'Delete' }));
     expect(keysApi.deleteExternalApiKey).toHaveBeenCalledWith('k1');
+  });
+
+  it('keeps a key’s button off while its confirmed disconnect is on its way, so it is sent once', async () => {
+    listMock.mockResolvedValue([KEY_ROW]);
+    let answer!: () => void;
+    vi.mocked(keysApi.disconnectExternalApiKey).mockReturnValueOnce(new Promise<void>((resolve) => (answer = resolve)));
+    const user = userEvent.setup();
+    mount(PUBLIC_URL);
+    const list = await screen.findByRole('list', { name: 'Your API keys' });
+    const disconnect = within(list).getByRole('button', { name: 'Disconnect' });
+    await user.click(disconnect);
+    await user.click(within(await screen.findByRole('dialog', { name: 'Disconnect API key' })).getByRole('button', { name: 'Disconnect' }));
+    expect(disconnect).toBeDisabled();
+    await user.click(disconnect);
+    expect(screen.queryByRole('dialog', { name: 'Disconnect API key' })).not.toBeInTheDocument();
+    answer();
+    await waitFor(() => expect(disconnect).toBeEnabled());
+    expect(keysApi.disconnectExternalApiKey).toHaveBeenCalledTimes(1);
   });
 
   it('does nothing on Cancel', async () => {
@@ -692,6 +738,35 @@ describe('skills as native plugins: optional, and never a command that cannot ru
       'href',
       '/deployment#marketplace',
     );
+  });
+
+  it('asks again each time the row is reopened', async () => {
+    const user = userEvent.setup();
+    mount(PUBLIC_URL);
+    const title = within(row('plugins-row')).getByText('Install skills as native plugins');
+    await user.click(title);
+    await waitFor(() => expect(registrationMock).toHaveBeenCalledTimes(1));
+    await user.click(title);
+    expect(row('plugins-row').open).toBe(false);
+    await user.click(title);
+    await waitFor(() => expect(registrationMock).toHaveBeenCalledTimes(2));
+  });
+
+  it('drops an answer that arrives after the row was closed', async () => {
+    let answer!: (registered: boolean) => void;
+    registrationMock.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const user = userEvent.setup();
+    mount(PUBLIC_URL);
+    const title = within(row('plugins-row')).getByText('Install skills as native plugins');
+    await user.click(title);
+    await waitFor(() => expect(registrationMock).toHaveBeenCalledTimes(1));
+    await user.click(title);
+    answer(true);
+    // Give the late answer every chance to land before checking it did not.
+    await waitFor(() => expect(authFetchMock).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(within(row('plugins-row')).queryByRole('button', { name: 'show the steps' })).not.toBeInTheDocument();
+    expect(within(row('plugins-row')).getByText('Checking whether Cowork and claude.ai are set up…')).toBeInTheDocument();
   });
 
   it('opens the Cowork steps once registered, on the one registration read', async () => {

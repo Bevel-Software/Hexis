@@ -138,6 +138,8 @@ export function ExternalAgentAccessPage() {
   const confirm = useConfirm();
   // A Disconnect or Delete that failed, said beside the keys it was for.
   const [endError, setEndError] = useState<string | null>(null);
+  // The key whose confirmed Disconnect or Delete is on its way.
+  const [ending, setEnding] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setLoadError(null);
@@ -232,6 +234,9 @@ export function ExternalAgentAccessPage() {
     });
     if (!confirmed) return;
     setEndError(null);
+    // Its button stays off until the call and the reload are done, so a
+    // second Confirm cannot send the same call again.
+    setEnding(k.id);
     try {
       if (action === 'delete') await deleteExternalApiKey(k.id);
       else await disconnectExternalApiKey(k.id);
@@ -241,6 +246,7 @@ export function ExternalAgentAccessPage() {
       );
     }
     await refresh();
+    setEnding(null);
   }
 
   /** Done on the key dialog. Focus goes back to where the key was made. */
@@ -424,6 +430,7 @@ export function ExternalAgentAccessPage() {
                       <Button
                         size="sm"
                         variant="danger"
+                        disabled={ending === k.id}
                         onClick={() => void endKey(k, 'delete')}
                       >
                         Delete
@@ -431,6 +438,7 @@ export function ExternalAgentAccessPage() {
                     ) : (
                       <Button
                         size="sm"
+                        disabled={ending === k.id}
                         onClick={() => void endKey(k, 'disconnect')}
                       >
                         Disconnect
@@ -465,6 +473,7 @@ export function ExternalAgentAccessPage() {
                     </div>
                     <Button
                       size="sm"
+                      disabled={ending === k.id}
                       onClick={() => void endKey(k, 'disconnect')}
                     >
                       Disconnect
