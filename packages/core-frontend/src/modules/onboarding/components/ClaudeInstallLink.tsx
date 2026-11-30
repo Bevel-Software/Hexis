@@ -1,6 +1,6 @@
 import { ExternalLink } from 'lucide-react';
-import { buttonClasses } from '../components';
-import { canDeepLink, claudeInstallUrl, connectorName } from './connect-snippets';
+import { buttonClasses } from '../../../shared/components';
+import { canDeepLink, claudeInstallUrl, connectorName } from '../../../shared/mcp';
 
 /**
  * One click instead of "copy this, open claude.ai, find Settings, find

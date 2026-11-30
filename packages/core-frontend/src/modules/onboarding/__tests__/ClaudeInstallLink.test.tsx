@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { ClaudeInstallLink } from '../ClaudeInstallLink';
+import { ClaudeInstallLink } from '../components/ClaudeInstallLink';
 
 /**
  * The two states of the connect affordance: a live button on a reachable

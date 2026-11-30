@@ -15,7 +15,7 @@ const VARIANT = {
     body: 'mt-2 space-y-2',
   },
   card: {
-    details: 'rounded-lg border border-line bg-white',
+    details: 'rounded-lg border border-line bg-surface',
     summary: 'gap-2 rounded-lg px-4 py-3 text-ui font-semibold text-ink hover:bg-hover',
     chevron: 14,
     chevronClass: 'text-ink-faint',

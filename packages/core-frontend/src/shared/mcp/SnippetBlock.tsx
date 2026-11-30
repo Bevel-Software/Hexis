@@ -78,7 +78,8 @@ export function SnippetBlock({
               readOnly
               value={value}
               rows={rows}
-              aria-label={label}
+              // A field is always named: by its label, or plainly as what it is.
+              aria-label={label || 'Text to copy'}
               onFocus={(e) => e.currentTarget.select()}
               className="block w-full resize-none bg-transparent py-2.5 pl-3 pr-10 font-mono text-detail text-ink"
             />

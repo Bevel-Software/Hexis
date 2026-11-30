@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { ClaudeInstallLink, MoreRow, SnippetBlock, canDeepLink } from '../../../shared/mcp';
+import { MoreRow, SnippetBlock, canDeepLink } from '../../../shared/mcp';
 import { AGENT_CLIENTS, type AgentClient } from '../agent-clients';
 import { ChatGptInstallLink } from './ChatGptInstallLink';
+import { ClaudeInstallLink } from './ClaudeInstallLink';
 import { CopyPromptButton } from './CopyPromptButton';
 import { SegmentedChoice } from './SegmentedChoice';
 

@@ -13,9 +13,14 @@ vi.mock('../../../lib/clipboard', () => ({ copyToClipboard: copyMock }));
 describe('CopyBlock', () => {
   beforeEach(() => copyMock.mockReset());
 
+  it('names the field even when it has no label', () => {
+    render(<CopyBlock label={null} value="tok_1" rows={1} />);
+    expect(screen.getByRole('textbox', { name: 'Text to copy' })).toHaveValue('tok_1');
+  });
+
   it('shows the value in a field, named by its label', () => {
     render(<CopyBlock label="Secret token" value="tok_1" rows={1} />);
-    expect(screen.getByDisplayValue('tok_1')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Secret token' })).toHaveValue('tok_1');
     expect(screen.getByText('Secret token')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copy: Secret token' })).toHaveAttribute('type', 'button');
   });

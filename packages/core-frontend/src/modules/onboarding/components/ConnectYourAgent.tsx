@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../../../shared/components';
 import type { AgentConnectionState } from '../state/agent-connection';
 import { AgentClientPicker } from './AgentClientPicker';
@@ -47,6 +47,15 @@ export function ConnectYourAgent({
   const summarized = summarizeWhenConnected && agent.connected;
   const picker = <AgentClientPicker mcpUrl={mcpUrl} onCopyFailed={onCopyFailed} onAct={() => setActed(true)} />;
 
+  // "Connect another agent" goes away as it is pressed, and focus with it, to
+  // the page itself. It lands on the agent the picker has chosen instead, so
+  // a keyboard or screen-reader user carries on from where they pressed.
+  const anotherRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!another) return;
+    anotherRef.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus();
+  }, [another]);
+
   return (
     <div className={className}>
       {summarized ? null : picker}
@@ -57,7 +66,9 @@ export function ConnectYourAgent({
         className={summarized ? undefined : 'mt-3.5'}
       />
       {!summarized ? null : another ? (
-        <div className="mt-3.5">{picker}</div>
+        <div ref={anotherRef} className="mt-3.5">
+          {picker}
+        </div>
       ) : (
         <Button size="sm" className="mt-3" onClick={() => setAnother(true)}>
           Connect another agent

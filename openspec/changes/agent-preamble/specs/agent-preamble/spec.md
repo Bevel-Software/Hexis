@@ -73,7 +73,7 @@ The Deployment page SHALL show a section titled "What agents are told" below the
 
 #### Scenario: Comment left open
 - **WHEN** the file contains an unterminated `<!--`
-- **THEN** the section warns that everything after it is withheld from agents and names the fix: the editor on this page, which closes the comment on save even when the visible text is unchanged. The section is on Deployment, which only admins open. While the editor is not offered (the workspace has not yet reported its folder, or the card renders without an admin context) the warning instead says an admin can close it from this page or with `-->` in the file
+- **THEN** the section warns that everything after it is withheld from agents and names the fix: the editor on this page, which closes the comment on save even when the visible text is unchanged. The section is on Deployment, which only admins open. While the editor is not offered (the workspace has not yet reported its folder, or the card renders without an admin context) the warning instead says an admin can close it from this page or with `-->` in `mcp-description.md`, which is reached in the repository (a git clone, for example) since the workspace tree does not show it
 
 #### Scenario: The tool-description channel is cutting the first paragraph
 - **WHEN** the composed result reports the tool prefix as truncated
