@@ -3346,7 +3346,7 @@ export class VersionControlService implements IVersionControlService {
     // the repository on the draft's published tip.
     await this.bundleDraft(headBranch);
     const ws = await this.workspaceService.openForReading(headBranch);
-    const inStore = await this.git.hasNoCheckout(ws.id);
+    const inStore = await this.writesToStore(ws.id);
     // Best-effort freshen of the source checkout: the diff below reads origin
     // refs, but the restore commits from the working tree — a stale tree
     // would push non-fast-forward and fail loudly anyway; this just makes
@@ -5411,7 +5411,7 @@ export class VersionControlService implements IVersionControlService {
         // Restore the base version on the source branch so the change disappears
         // from the merge diff. (If base has no roles.yaml at all — baseRoles ===
         // null — restore by deleting the file.)
-        if (await this.git.hasNoCheckout(ws.id)) {
+        if (await this.writesToStore(ws.id)) {
           // Put back by a commit made in the repository, on the draft's published tip, and published as it is made.
           await this.git.restorePathsInStore(
             ws.id,

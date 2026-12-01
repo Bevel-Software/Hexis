@@ -98,6 +98,10 @@ describe('mergeChangeRequest — roles.yaml preservation guard', () => {
 
     const workspaceService = {
       getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
+
+      // Opened to be read: the same workspace, with no checkout asked for.
+
+      openForReading: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
       getWorkspacePath: vi.fn(async (id: string) => path.join(root, id)),
     } as unknown as WorkspaceService;
 

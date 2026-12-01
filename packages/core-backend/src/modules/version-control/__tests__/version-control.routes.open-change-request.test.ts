@@ -22,6 +22,10 @@ async function serve(versionControl: Partial<IVersionControlService>): Promise<{
   const authService = { getUserById: vi.fn(async () => ALICE) } as unknown as AuthService;
   const workspaceService = {
     getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
+
+    // Opened to be read: the same workspace, with no checkout asked for.
+
+    openForReading: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
   } as unknown as WorkspaceService;
   const app = express();
   app.use(express.json());
