@@ -168,13 +168,18 @@ export class StoreLockingFilesystem extends LockingFilesystem {
   }
 
   protected override async rawDelete(inputPath: string, options?: RemoveOptions): Promise<void> {
-    const at = await this.writable(inputPath);
-    if (at.kind === 'dir') throw new IsDirectoryError(inputPath);
-    if (at.kind === null) {
+    const abs = this.inRepo(inputPath);
+    if (abs === null) throw new PermissionError(inputPath, 'write');
+    // Looked at as the entry it is, a link included: the disk removes a link
+    // itself and not what it points at, and refuses only a path THROUGH one
+    // (`DraftWriter.removalOf`).
+    if ((await (await this.opts.read.files()).lstatOrNull(abs))?.isDirectory()) throw new IsDirectoryError(inputPath);
+    const removal = await this.writer.removalOf(abs, inputPath);
+    if (removal.length === 0) {
       if (options?.force) return;
       throw new FileNotFoundError(inputPath);
     }
-    await this.record([{ inputPath, bytes: null, mode: null, before: at.bytes }]);
+    await this.recordAt(removal);
   }
 
   protected override async rawRemoveIfPresent(inputPath: string): Promise<void> {
@@ -195,8 +200,12 @@ export class StoreLockingFilesystem extends LockingFilesystem {
     if (src === dest) return;
     const from = await this.writable(src);
     if (from.kind === null) throw new FileNotFoundError(src);
+    // A folder moved into itself would be both ends of every file at once.
+    if (dest.startsWith(`${src}/`)) throw new Error(`"${src}" cannot be moved into itself ("${dest}").`);
     const to = await this.writable(dest);
-    if (to.kind !== null && options?.overwrite !== true) throw new DestinationTakenError(to.kind === 'dir' ? 'folder' : 'file', dest);
+    // A folder already there is never replaced, nor a file by a folder: only a file may take a file's place, and only when asked.
+    if (to.kind === 'dir' || (to.kind === 'file' && from.kind === 'dir')) throw new DestinationTakenError(to.kind === 'dir' ? 'folder' : 'file', dest);
+    if (to.kind === 'file' && options?.overwrite !== true) throw new DestinationTakenError('file', dest);
     const moved = from.kind === 'dir' ? await this.filesBelow(src) : [src];
     const changes: Array<{ inputPath: string; bytes: Buffer | null; mode: string | null; before: Buffer | null }> = [];
     for (const file of moved) {
@@ -226,24 +235,42 @@ export class StoreLockingFilesystem extends LockingFilesystem {
   }
 
   protected override async releaseSaved(inputPath: string): Promise<void> {
-    this.before.delete(this.key(inputPath));
+    for (const key of this.changedAt(inputPath)) this.before.delete(key);
     await this.untouchedRelease(inputPath);
   }
 
+  /**
+   * A path let go as untouched that this filesystem DID change under the
+   * lock was put back by its caller (a move that failed and was undone, a
+   * seed that failed and was removed): the caller put it back by writing,
+   * which on a disk leaves the file as it was, and here would leave a save
+   * of its own, by this person, in place of the save that was there (or of
+   * none). So the save each file had before is put back, exactly.
+   */
   protected override async releaseUntouched(inputPath: string): Promise<void> {
-    this.before.delete(this.key(inputPath));
+    await this.putBack(inputPath);
     await this.untouchedRelease(inputPath);
   }
 
   /** Put the file's earlier save back (or none, for a file the commit holds as it was), then let the lock go. */
   protected override async releaseDiscarding(inputPath: string): Promise<void> {
+    await this.putBack(inputPath);
+    await this.untouchedRelease(inputPath);
+  }
+
+  /** The files this filesystem changed at `inputPath`: the file itself, and, for a folder, every file below it. */
+  private changedAt(inputPath: string): string[] {
     const key = this.key(inputPath);
-    if (this.before.has(key)) {
+    return [...this.before.keys()].filter((changed) => changed === key || changed.startsWith(`${key}/`));
+  }
+
+  /** Put back the save each file changed at `inputPath` had before this filesystem changed it. */
+  private async putBack(inputPath: string): Promise<void> {
+    for (const key of this.changedAt(inputPath)) {
       const prior = this.before.get(key)!;
       this.before.delete(key);
       await this.writer.restore(key, prior);
     }
-    await this.untouchedRelease(inputPath);
   }
 
   private untouchedRelease(inputPath: string): Promise<void> {
@@ -275,11 +302,17 @@ export class StoreLockingFilesystem extends LockingFilesystem {
 
   /** Record every change together, as the lock's holder, noting what a discard puts back. */
   private async record(changes: ReadonlyArray<{ inputPath: string; bytes: Buffer | null; mode: string | null; before: Buffer | null }>): Promise<void> {
-    const toWrite: DraftChange[] = changes.map((c) => {
-      const abs = this.inRepo(c.inputPath);
-      if (abs === null) throw new PermissionError(c.inputPath, 'write');
-      return { abs, bytes: c.bytes, mode: c.mode, before: c.before };
-    });
+    return this.recordAt(
+      changes.map((c) => {
+        const abs = this.inRepo(c.inputPath);
+        if (abs === null) throw new PermissionError(c.inputPath, 'write');
+        return { abs, bytes: c.bytes, mode: c.mode, before: c.before };
+      }),
+    );
+  }
+
+  /** {@link record}, for changes already named by their place in the repository folder. */
+  private async recordAt(toWrite: readonly DraftChange[]): Promise<void> {
     const priors = await this.writer.record(toWrite, this.lock.user, (key) => !this.before.has(key));
     for (const [key, prior] of priors) this.before.set(key, prior);
   }
