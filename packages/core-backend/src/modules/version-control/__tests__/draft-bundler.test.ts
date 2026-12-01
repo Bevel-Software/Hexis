@@ -317,8 +317,14 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
       'KnowledgeBase/New.md',
       'Mine.md',
     ]);
-    // The merge is announced as nobody's change; each person's saves as theirs.
-    expect(landed.map((e) => e.paths)).toEqual([['KnowledgeBase/New.md'], ['KnowledgeBase/Added.md', 'KnowledgeBase/Guide.md']]);
+    // Every commit the bundle landed is told, in order: Bob's save, the merge (the default branch's
+    // files it brought onto the draft, as Ann, whose save asked for it), then Ann's saves.
+    expect(landed.map((e) => [(e as { authorName?: string }).authorName, [...e.paths].sort()])).toEqual([
+      ['Bob', ['KnowledgeBase/New.md']],
+      ['Ann', ['KnowledgeBase/Added.md', 'KnowledgeBase/Guide.md']],
+      ['Ann', ['KnowledgeBase/Added.md', 'KnowledgeBase/Guide.md']],
+    ]);
+    expect((landed[1] as { commit?: string }).commit).toBe(await git(upstream, ['rev-parse', `${DRAFT}~1`]));
   });
 
   it("merges the default branch in before an edit of its version of a file, so the edit meets no conflict later", async () => {
@@ -393,6 +399,14 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
     expect(await bundler.bundle(WS, DRAFT)).toEqual({ kind: 'held', paths: ['KnowledgeBase/Added.md'] });
     expect(seen.fetches).toBe(fetched);
     expect(rows.size).toBe(1);
+    // Only for a while: the draft may have moved on the remote without this repository hearing of it, so it is asked again.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6 * 60_000);
+    try {
+      expect(await bundler.bundle(WS, DRAFT)).toEqual({ kind: 'held', paths: ['KnowledgeBase/Added.md'] });
+      expect(seen.fetches).toBeGreaterThan(fetched);
+    } finally {
+      clock.mockRestore();
+    }
 
     // Before a checkout is made no save may stay one: it is committed as it is (here it changes nothing), and removed.
     expect(await bundler.bundle(WS, DRAFT, { settle: true })).toEqual({ kind: 'unchanged' });

@@ -103,7 +103,7 @@ export class DraftBundler {
 
   /** What a pass left held, by draft: its tip, the default branch's and the saves then. The same again is not tried again. */
   // eslint-disable-next-line bevel/no-worker-local-state -- a note that spares this worker a fetch; a worker without it bundles again and comes to the same answer
-  private readonly heldAt = new Map<string, string>();
+  private readonly heldAt = new Map<string, { key: string; at: number }>();
 
   /**
    * Bundle the draft's saves now: on a change request, a merge, a save of an
@@ -155,10 +155,14 @@ export class DraftBundler {
     const ref = `refs/remotes/origin/${branch}`;
     const main = (await this.opts.defaultBranch?.head()) ?? null;
     // What was held stays held while nothing it was weighed against has moved: no fetch is spent on it.
+    // Only for a while: the draft's tip is read here as this repository last
+    // heard of it, and a draft that moved on the remote since (a merge that
+    // settles the conflict) must be weighed again without waiting on a fetch
+    // someone else happens to make.
     const heldBefore = this.heldAt.get(workspaceId);
-    if (heldBefore !== undefined && !settle) {
+    if (heldBefore !== undefined && !settle && Date.now() - heldBefore.at < HELD_RECHECK_MS) {
       const known = (await this.git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).catch(() => '')).trim();
-      if (heldBefore === heldKey(known, main, saves)) return { kind: 'held', paths: saves.map((s) => s.path) };
+      if (heldBefore.key === heldKey(known, main, saves)) return { kind: 'held', paths: saves.map((s) => s.path) };
     }
     for (let attempt = 1; ; attempt++) {
       const tip = await this.publishedTip(branch);
@@ -178,13 +182,18 @@ export class DraftBundler {
               `cannot be merged in without a conflict; a checkout is being made, so they are committed as they are and those files follow the default branch: ${must.map((s) => s.path).join(', ')}`,
           );
         }
+        if (merged !== null) {
+          // The default branch's files now on the draft: a commit landed on it like any other, told as the person's whose save asked for it.
+          const brought = (await this.git(['diff-tree', '-r', '--name-only', '--no-renames', '-z', head, merged])).split('\0').filter(Boolean);
+          commits.push({ commit: merged, paths: brought, authorName: after[0]!.authorName, authorEmail: after[0]!.authorEmail });
+        }
         const over = await this.commitsFor(merged ?? head, held.length === 0 ? after : after.filter((s) => !held.includes(s)));
         commits.push(...over);
         head = over.length > 0 ? over[over.length - 1]!.commit : (merged ?? head);
       }
       const landing = held.length === 0 ? saves : saves.filter((s) => !held.includes(s));
       const heldPaths = held.map((s) => s.path);
-      if (held.length > 0) this.heldAt.set(workspaceId, heldKey(head, main, held));
+      if (held.length > 0) this.heldAt.set(workspaceId, { key: heldKey(head, main, held), at: Date.now() });
       else this.heldAt.delete(workspaceId);
       if (head === tip) {
         await this.opts.saves.removeBundled(workspaceId, landing);
@@ -199,9 +208,18 @@ export class DraftBundler {
         continue;
       }
       // What the remote now holds, so every read of the draft is at it; the next fetch says the same.
-      await this.git(['update-ref', ref, head, tip]).catch(() => undefined);
+      // Another writer of the repository can hold the ref for a moment: then
+      // it is fetched, so a read of the draft is never left at the old tip.
+      await this.git(['update-ref', ref, head, tip]).catch(async () => {
+        await this.publishedTip(branch).catch((err: unknown) => {
+          log.warn(`${branch}: its bundle is published, but this repository could not be brought to it; the next fetch does:`, { err });
+        });
+      });
+      // Told at once, each listener on its own: the commits are on the remote
+      // whatever becomes of the rows, and a failure to remove them must not
+      // lose the telling.
+      for (const made of commits) this.tell(() => this.opts.landed?.({ workspaceId, branch, ...made }));
       await this.opts.saves.removeBundled(workspaceId, landing);
-      for (const made of commits) this.opts.landed?.({ workspaceId, branch, ...made });
       return {
         kind: 'committed',
         commits: commits.map((c) => c.commit),
@@ -242,7 +260,7 @@ export class DraftBundler {
       base = (await this.opts.runner.run(this.opts.repoDir, ['merge-base', tip, main])).stdout.trim() || null;
     } catch (err) {
       // No commit shared (exit 1, nothing else): the draft is read as it is, and so are its saves.
-      if (!(err instanceof GitRunError) || err.exitCode !== 1 || err.timedOut) throw err;
+      if (!(err instanceof GitRunError) || err.exitCode !== 1 || err.timedOut || (err.stderr ?? '').trim() !== '') throw err;
       base = null;
     }
     if (base === null || base === main) return { plain: saves, after: [], must: [], base };
@@ -351,6 +369,9 @@ export class DraftBundler {
     }
   }
 }
+
+/** How long a held bundle is taken as still held without asking the remote again. */
+const HELD_RECHECK_MS = 5 * 60_000;
 
 /** What a held bundle was weighed against: the draft's tip, the default branch's, and the saves. */
 function heldKey(tip: string, main: string | null, saves: readonly DraftSave[]): string {

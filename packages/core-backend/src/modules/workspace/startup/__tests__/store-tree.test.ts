@@ -426,6 +426,23 @@ describe('a tree of the commit with the saves of a draft on it', () => {
     const blob = await new GitDraftStore(runner, repo).putContent(Buffer.from('x'));
     await expect(newTree().withSaves([{ path: 'Plugins/alpha', blobId: blob, mode: '100644' }])).rejects.toThrow(/conflicts/);
   });
+
+  it('lays a file saved where a folder was once the same saves removed the folder\'s files, in whatever order they come', async () => {
+    const blob = await new GitDraftStore(runner, repo).putContent(Buffer.from('a file now'));
+    const folder = path.join(storeRoot(), 'Plugins', 'alpha');
+    const below = (await newTree().walkFiles(folder, () => true)).map((found) =>
+      path.relative(storeRoot(), path.isAbsolute(found) ? found : path.join(folder, found)).split(path.sep).join('/'),
+    );
+    expect(below.length).toBeGreaterThan(0);
+    const removed = below.map((p) => ({ path: p, blobId: null, mode: null }));
+    const file = { path: 'Plugins/alpha', blobId: blob, mode: '100644' };
+    // The saves come sorted by path from the table, which puts the file before the removals below it.
+    for (const saves of [[file, ...removed], [...removed, file]]) {
+      const saved = await newTree().withSaves(saves);
+      expect(await saved.readTextFile(path.join(storeRoot(), 'Plugins', 'alpha'))).toBe('a file now');
+      expect((await saved.lstatOrNull(path.join(storeRoot(), below[0]!)))).toBeNull();
+    }
+  });
 });
 
 describe('what the repository objects remember, and for how long', () => {
