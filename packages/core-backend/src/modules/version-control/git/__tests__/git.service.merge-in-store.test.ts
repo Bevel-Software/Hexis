@@ -267,6 +267,14 @@ describe('a merge into a draft with no checkout', () => {
     expect(await store.ws.readFile(WS, 'shared.md')).toBe('line 1\nline 2\nline 3\n');
     expect(store.landed).toEqual([[`${KB_DIR}/shared.md`, `${KB_DIR}/fresh.md`]]);
 
+    // Files that go back to DIFFERENT commits still go in one commit.
+    const split = await world('split', { 'shared.md': 'line 1\nline 2, by the draft\nline 3\n', 'other.md': 'other, by the draft\n' }, { 'other.md': 'other, changed on main\n' });
+    const splitBase = (await git(split.seed, ['merge-base', DRAFT, 'main'])).trim();
+    const one = await split.gitService.restorePathsInStore(WS, (p) => (p === 'other.md' ? split.theirs : splitBase), ['shared.md', 'other.md'], ANN, 'Revert two files');
+    expect((await git(split.upstream, ['show', '-s', '--format=%P', one!])).trim()).toBe(split.ours);
+    expect(await split.published('shared.md')).toBe('line 1\nline 2\nline 3\n');
+    expect(await split.published('other.md')).toBe('other, changed on main\n');
+
     // Already as that commit holds them: nothing to commit, nothing published.
     expect(await store.gitService.restorePathsInStore(WS, base, ['shared.md', 'fresh.md'], ANN, 'again')).toBeNull();
     expect(await store.remoteTip()).toBe(sha);

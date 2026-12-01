@@ -607,6 +607,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
 
       expect(made.mock.calls.map(([branch]) => branch).filter((b) => b === some || b === all)).toEqual([]);
       expect(await p.checkedOut(some)).toBe(false);
+      expect(await p.checkedOut(all)).toBe(false);
       made.mockRestore();
     },
     PG_TEST_TIMEOUT,

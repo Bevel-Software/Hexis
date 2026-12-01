@@ -587,7 +587,7 @@ describe('EmbedService: proposing as a non-writer', () => {
     const branch = 'suggestions/alice-u-1/knowledge';
     expect(versionControlService.createBranch).toHaveBeenCalledWith(encodeURIComponent(BRANCH), branch, BRANCH);
     // As the person: on a draft with no checkout the write is their save.
-    expect(workspaceService.writeFile).toHaveBeenCalledWith(encodeURIComponent(branch), WS, 'proposed text', { author: { email: expect.any(String), name: expect.any(String) } });
+    expect(workspaceService.writeFile).toHaveBeenCalledWith(encodeURIComponent(branch), WS, 'proposed text', { author: { email: USER.email, name: USER.name } });
     // The write and its commit run inside the workspace service's own
     // per-path turn — the queue every other write surface takes — so two
     // proposals for one file from one person cannot interleave.

@@ -3745,25 +3745,23 @@ export class VersionControlService implements IVersionControlService {
       }
       // The drafts with no checkout, after the checkouts and only if those all
       // published: each draft's files are put back by ONE commit on its
-      // published tip (one per commit they go back to, which is one unless its
-      // requests aim at different targets), published as it is made. A draft
-      // that moved meanwhile is left as it was and stops the rest, as a failed
-      // push does: running the action again finishes them.
+      // published tip, whatever commits they go back to (its requests may aim
+      // at different targets), published whole or not at all. A draft that
+      // moved meanwhile is left as it was and stops the rest, as a failed push
+      // does: running the action again finishes them.
       for (const group of toChange) {
         if (!group.inStore || pushFailure) continue;
         const numbers = group.plans.map((plan) => `#${plan.number}`).join(', ');
         const from = `folder deleted; removed from ${group.plans.length === 1 ? `change request ${numbers}` : `${group.plans.length} change requests`}`;
-        const byBase = new Map<string, string[]>();
-        for (const { path: repoRelPath, mergeBase } of group.paths) byBase.set(mergeBase, [...(byBase.get(mergeBase) ?? []), repoRelPath]);
+        const baseOf = new Map(group.paths.map(({ path: repoRelPath, mergeBase }) => [repoRelPath, mergeBase]));
+        const paths = [...baseOf.keys()];
+        const subject =
+          paths.length === 1
+            ? commitSubject(`Revert ${paths[0]} (${from})`, `Revert ${basenameOf(paths[0]!)} (${from})`)
+            : `Revert ${paths.length} files (${from})`;
+        const body = paths.length === 1 ? '' : `\n\n${paths.map((p) => `- ${p}`).join('\n')}`;
         try {
-          for (const [mergeBase, paths] of byBase) {
-            const subject =
-              paths.length === 1
-                ? commitSubject(`Revert ${paths[0]} (${from})`, `Revert ${basenameOf(paths[0]!)} (${from})`)
-                : `Revert ${paths.length} files (${from})`;
-            const body = paths.length === 1 ? '' : `\n\n${paths.map((p) => `- ${p}`).join('\n')}`;
-            await this.git.restorePathsInStore(group.wsId, mergeBase, paths, user, `${subject}${body}`);
-          }
+          await this.git.restorePathsInStore(group.wsId, (p) => baseOf.get(p)!, paths, user, `${subject}${body}`);
           pushed.push(group);
           for (const plan of group.plans) this.prs.invalidateDetailCache(plan.number);
         } catch (err) {
