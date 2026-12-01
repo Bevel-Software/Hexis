@@ -963,16 +963,10 @@ export function registerVersionControlTools(
   // version-control service's gated methods and takes the per-file read the file
   // itself takes.
 
-  /** The branch's workspace, made when it is not on disk yet, and its id: for a tool that writes. */
-  const workspaceOf = async (ctx: ToolContext, branch: string): Promise<string> => {
-    await ctx.workspaceService.getOrCreateForBranch(branch);
-    return workspaceIdForBranch(branch);
-  };
-
   /**
    * The branch's workspace opened to be read, and its id: a branch with no
    * checkout is read from the repository with none made
-   * (`WorkspaceService.openForReading`); any other answers as `workspaceOf`.
+   * (`WorkspaceService.openForReading`); any other is its checkout.
    */
   const workspaceToRead = async (ctx: ToolContext, branch: string): Promise<string> => {
     await ctx.workspaceService.openForReading(branch);
