@@ -721,7 +721,8 @@ export async function createCoreServer(
         creatorAccess: core.creatorAccess,
       };
       return (
-        ((await core.draftWrites.writerFor(workspaceId, lock)) as LockingFilesystem | null) ??
+        // The person's own writes: nothing of them is left for that person to review.
+        ((await core.draftWrites.writerFor(workspaceId, lock, 'person')) as LockingFilesystem | null) ??
         new LockingFilesystem({ basePath: await core.workspaceService.getWorkspacePath(workspaceId), contained: true }, lock)
       );
     },
@@ -762,6 +763,8 @@ export async function createCoreServer(
     core.versionControlService,
     core.accessControl,
     core.kbDirName,
+    // A revert on a draft with no checkout is the person's saves, with no checkout made.
+    async (workspaceId, lock) => (await core.draftWrites.writerFor(workspaceId, lock, 'person')) as LockingFilesystem | null,
   ));
   app.use('/api', core.authMiddleware, createAccessRoutes(
     core.accessControl,

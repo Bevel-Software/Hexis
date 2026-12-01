@@ -259,6 +259,55 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
   );
 
   it(
+    "shows an agent's changes to review and not the default branch's, accepts and reverts them with no checkout, and keeps what is left to review once a checkout is made",
+    async () => {
+      const p = await startPlatform();
+      const draft = 'admin/review';
+      await p.tool('create_branch', { branch: 'main', name: draft });
+      const ws = encodeURIComponent(draft);
+      const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      const pending = async () => {
+        const { session } = (await p.ok('GET', `/workspace/${ws}/review`)) as { session: { changes: Array<{ path: string; kind: string }> } | null };
+        return (session?.changes ?? []).map((c) => `${c.kind} ${c.path}`);
+      };
+      expect(await pending()).toEqual([]);
+
+      // The agent changes a file and adds two; the person saves one of their own.
+      await p.tool('write_file', { branch: draft, path: 'KnowledgeBase/Guide.md', content: '# Guide\n\nBy the agent.\n', mode: 'overwrite' });
+      await p.tool('write_file', { branch: draft, path: 'KnowledgeBase/Agent.md', content: '# Agent\n' });
+      await p.tool('write_file', { branch: draft, path: 'KnowledgeBase/Kept.md', content: '# Kept\n' });
+      await p.ok('PUT', file('KnowledgeBase/Mine.md'), { content: '# Mine\n' });
+      // The default branch moves on under the draft.
+      await p.mainMovesOn({ 'KnowledgeBase/Old.md': '# Old, by main\n', 'KnowledgeBase/News.md': '# News\n' });
+
+      // To review: what the agent did. Not the person's own save, not the default branch's news.
+      expect(await pending()).toEqual([
+        `added ${KB}/KnowledgeBase/Agent.md`,
+        `modified ${KB}/KnowledgeBase/Guide.md`,
+        `added ${KB}/KnowledgeBase/Kept.md`,
+      ]);
+      const diff = await p.ok('GET', `/workspace/${ws}/review/file?path=${encodeURIComponent(`${KB}/KnowledgeBase/Guide.md`)}`);
+      expect(diff).toMatchObject({ kind: 'modified', baseline: '# Guide\n\nAs committed.\n', current: '# Guide\n\nBy the agent.\n' });
+
+      // Accept one: it stays as the agent wrote it, and is no longer to review.
+      await p.ok('POST', `/workspace/${ws}/review/accept`, { path: `${KB}/KnowledgeBase/Agent.md` });
+      expect(await pending()).toEqual([`modified ${KB}/KnowledgeBase/Guide.md`, `added ${KB}/KnowledgeBase/Kept.md`]);
+      // Revert one: it is as it was before the agent, by the person's own save.
+      await p.ok('POST', `/workspace/${ws}/review/reject`, { path: `${KB}/KnowledgeBase/Guide.md` });
+      expect(await pending()).toEqual([`added ${KB}/KnowledgeBase/Kept.md`]);
+      expect((await p.call('GET', file('KnowledgeBase/Guide.md'))).body.content).toBe('# Guide\n\nAs committed.\n');
+      expect((await p.call('GET', file('KnowledgeBase/Agent.md'))).body.content).toBe('# Agent\n');
+      expect(await p.checkedOut(draft)).toBe(false);
+
+      // Opening a request makes the draft's checkout: what was left to review still is, and nothing else became so.
+      await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Review' });
+      expect(await p.checkedOut(draft)).toBe(true);
+      expect(await pending()).toEqual([`added ${KB}/KnowledgeBase/Kept.md`]);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
     'deletes a whole folder of a draft with no checkout, and keeps the folder that held it',
     async () => {
       const p = await startPlatform();

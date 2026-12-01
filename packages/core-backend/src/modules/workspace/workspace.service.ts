@@ -1953,7 +1953,8 @@ export class WorkspaceService implements IWorkspaceService {
     if (await this.isWorktree(repoDir)) await this.repository.removeWorktree(repoDir, branch);
     await fs.rm(workspaceDir, { recursive: true, force: true });
     this.branchDirs.delete(branch);
-    // What was kept of the draft to search it goes with it.
+    // What was kept of the draft's review with no checkout goes with it, and what was kept to search it.
+    await this.diffService?.forgetDraft(workspaceId).catch(() => undefined);
     await this.searchFolders?.remove(workspaceId).catch(() => undefined);
   }
 

@@ -49,11 +49,22 @@ export class DiffService implements IDiffService {
       // would otherwise mask the refusal. The pair needs no ledger to resolve.
       const side = await this.readSide(workspaceId);
       const { fileAbs, backupAbs } = await this.resolvePair(workspaceId, relativePath, side.workspaceDir);
-      // Seed the backup ledger if this is the first call on a fresh workspace
-      // — otherwise every untouched file would surface as `kind: 'added'`
-      // because the backup side is empty.
-      await this.ensureSeededUnlocked(workspaceId, side);
-      const [diskBuf, backupBuf] = await Promise.all([side.read(fileAbs), fs.readFile(backupAbs).catch(() => null)]);
+      const rows = this.draftRows(side);
+      let diskBuf: Buffer | null;
+      let backupBuf: Buffer | null;
+      if (rows) {
+        // A draft with no checkout: what the file was before is its row's; a file with no row is as it was.
+        diskBuf = await side.read(fileAbs);
+        const key = this.repoPathOf(relativePath);
+        const row = key === null ? undefined : await rows.before(workspaceId, key);
+        backupBuf = row ? row.before : diskBuf;
+      } else {
+        // Seed the backup ledger if this is the first call on a fresh workspace
+        // — otherwise every untouched file would surface as `kind: 'added'`
+        // because the backup side is empty.
+        await this.ensureSeededUnlocked(workspaceId, side);
+        [diskBuf, backupBuf] = await Promise.all([side.read(fileAbs), fs.readFile(backupAbs).catch(() => null)]);
+      }
       if (diskBuf === null && backupBuf === null) {
         // Path doesn't exist on either side — the caller asked for a diff of
         // a path that was never tracked. Fail fast instead of returning a
@@ -111,6 +122,15 @@ export class DiffService implements IDiffService {
       // never-listed workspace doesn't leave a partial backup folder that
       // would phantom every other untouched .md as `added` on the next list.
       // Mirrors the seed `acceptAll` gets via `listPendingUnlocked`.
+      const side = await this.readSide(workspaceId);
+      const rows = this.draftRows(side);
+      if (rows) {
+        // A draft with no checkout: the file is confirmed as it is, and its row goes. Nothing is made on disk.
+        await this.resolvePair(workspaceId, relativePath, side.workspaceDir);
+        const key = this.repoPathOf(relativePath);
+        if (key !== null) await rows.confirm(workspaceId, [key]);
+        return this.sessionUnlocked(workspaceId);
+      }
       await this.ensureSeededUnlocked(workspaceId);
       await this.acceptOneUnlocked(workspaceId, relativePath);
       return this.sessionUnlocked(workspaceId);
@@ -128,8 +148,21 @@ export class DiffService implements IDiffService {
     });
   }
 
+  async forgetDraft(workspaceId: string): Promise<void> {
+    await this.draftLedger?.clear(workspaceId);
+  }
+
   async acceptAll(workspaceId: string, paths?: string[]): Promise<void> {
     return this.mutex.run(workspaceId, async () => {
+      const side = await this.readSide(workspaceId);
+      const rows = this.draftRows(side);
+      if (rows) {
+        // A draft with no checkout: every pending file the caller may accept is confirmed as it is.
+        const allowed = paths ? new Set(paths) : null;
+        const pending = (await this.pendingOfDraft(workspaceId, side, rows)).filter((c) => !allowed || allowed.has(c.path));
+        await rows.confirm(workspaceId, pending.map((c) => this.repoPathOf(c.path)!));
+        return;
+      }
       // Accepting changes the ledger: read from the checkout, made if missing, as before.
       const changes = await this.listPendingUnlocked(workspaceId, this.checkoutSide(await this.workspaceService.getWorkspacePath(workspaceId)));
       // Optional allow-list (the route passes the caller's READABLE paths so
@@ -151,6 +184,28 @@ export class DiffService implements IDiffService {
     paths: string[],
   ): Promise<{ workspaceDir: string; writes: { path: string; content: Buffer }[]; deletes: string[] }> {
     return this.mutex.run(workspaceId, async () => {
+      const side = await this.readSide(workspaceId);
+      const rows = this.draftRows(side);
+      if (rows) {
+        // A draft with no checkout: each file's row says what to put back.
+        // Nothing is made on disk; the caller writes the plan as saves.
+        const writes: { path: string; content: Buffer }[] = [];
+        const deletes: string[] = [];
+        const settled: string[] = [];
+        for (const rel of paths) {
+          const { fileAbs } = await this.resolvePair(workspaceId, rel, side.workspaceDir);
+          const key = this.repoPathOf(rel);
+          if (!isDiffable(rel) || key === null) continue;
+          const row = await rows.before(workspaceId, key);
+          if (!row) continue;
+          if (row.before !== null) writes.push({ path: rel, content: row.before });
+          // A file that was not there before and is not there now needs no removal: its row alone goes.
+          else if ((await side.read(fileAbs)) !== null) deletes.push(rel);
+          else settled.push(key);
+        }
+        await rows.confirm(workspaceId, settled);
+        return { workspaceDir: side.workspaceDir, writes, deletes };
+      }
       await this.ensureSeededUnlocked(workspaceId);
       const workspaceDir = await this.workspaceService.getWorkspacePath(workspaceId);
       const writes: { path: string; content: Buffer }[] = [];
@@ -194,6 +249,8 @@ export class DiffService implements IDiffService {
   }
 
   private async listPendingUnlocked(workspaceId: string, side: WorkspaceSide): Promise<PendingChange[]> {
+    const rows = this.draftRows(side);
+    if (rows) return this.pendingOfDraft(workspaceId, side, rows);
     await this.ensureSeededUnlocked(workspaceId, side);
     const { workspaceDir } = side;
     const backupDir = this.backupDirOf(workspaceDir);
@@ -210,6 +267,61 @@ export class DiffService implements IDiffService {
   }
 
   private readsFromStore = false;
+  /** The review ledger of drafts with no checkout (`reviewDraftsWith`). */
+  private draftLedger: DraftReviewRows | null = null;
+
+  /**
+   * From here on, the review of a draft with no checkout is kept in
+   * `ledger` (one row per file an agent changed, holding what it was
+   * before), not in a copy of every file: the draft has no folder to copy,
+   * and it reads the files it did not change from the default branch as it
+   * stands now, so only a file with a row is a change to review. A draft
+   * with a checkout keeps its copies, as before. `readCheckoutlessFromStore`
+   * must be on too.
+   */
+  reviewDraftsWith(ledger: DraftReviewRows): void {
+    this.draftLedger = ledger;
+  }
+
+  /** The ledger of a workspace read from the repository with no checkout; null when its checkout's copies are its ledger. */
+  private draftRows(side: WorkspaceSide): DraftReviewRows | null {
+    return side.fromStore ? this.draftLedger : null;
+  }
+
+  /** A workspace-relative path as the ledger names it, from the repository root; null outside the repository folder. */
+  private repoPathOf(relativePath: string): string | null {
+    const rel = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+    return rel.startsWith(`${this.kbDirName}/`) ? rel.slice(this.kbDirName.length + 1) : null;
+  }
+
+  /**
+   * The pending changes of a draft with no checkout: each file with a row
+   * whose content now is not what the row holds. A row whose file is as it
+   * was again (an agent's change undone) is removed once it has stood a
+   * minute: sooner, it may be a change whose save is still on its way.
+   */
+  private async pendingOfDraft(workspaceId: string, side: WorkspaceSide, rows: DraftReviewRows): Promise<PendingChange[]> {
+    // Copies from when the draft had a checkout are no ledger of it now, and
+    // must not be taken for one when it has a checkout again.
+    await fs.rm(this.backupDirOf(side.workspaceDir), { recursive: true, force: true });
+    const pending: PendingChange[] = [];
+    const settled: string[] = [];
+    const now = Date.now();
+    for (const [key, row] of await rows.rows(workspaceId)) {
+      const rel = `${this.kbDirName}/${key}`;
+      if (!isDiffable(rel)) continue;
+      const [current, before] = await Promise.all([
+        side.read(path.resolve(side.workspaceDir, rel)),
+        row.blobId === null ? null : rows.bytesOf(row.blobId),
+      ]);
+      const change = pendingBetween(rel, current, before);
+      if (change) pending.push(change);
+      else if (now - row.notedAt.getTime() > SETTLED_AFTER_MS) settled.push(key);
+    }
+    await rows.confirm(workspaceId, settled);
+    pending.sort((a, b) => a.path.localeCompare(b.path));
+    return pending;
+  }
 
   /**
    * From here on, the review session and a file's diff read a branch with no
@@ -282,8 +394,21 @@ export class DiffService implements IDiffService {
     try {
       await fs.mkdir(stagingDir, { recursive: true });
       await this.copyDiffableTree(workspaceDir, stagingDir, workspaceDir, at);
+      // A draft that was reviewed with no checkout and has one now: what its
+      // rows hold is what its person last confirmed, so the copies start
+      // from that, and the changes still to review stay to review.
+      const carried = !at.fromStore && this.draftLedger ? await this.draftLedger.rows(workspaceId) : new Map<string, DraftReviewRow>();
+      for (const [key, row] of carried) {
+        const copy = path.join(stagingDir, this.kbDirName, ...key.split('/'));
+        if (row.blobId === null) await fs.rm(copy, { force: true });
+        else {
+          await fs.mkdir(path.dirname(copy), { recursive: true });
+          await fs.writeFile(copy, await this.draftLedger!.bytesOf(row.blobId));
+        }
+      }
       try {
         await fs.rename(stagingDir, backupDir);
+        if (carried.size > 0) await this.draftLedger!.clear(workspaceId);
       } catch (renameErr) {
         // EEXIST / ENOTEMPTY: a concurrent seeder won the race. Their
         // backupDir is the canonical one — drop our staging and move on.
@@ -466,6 +591,25 @@ export class DiffService implements IDiffService {
 
 // ── module-private helpers ────────────────────────────────────────────────
 
+/** How long a row whose file is as it was again stands before it is removed (`pendingOfDraft`). */
+const SETTLED_AFTER_MS = 60_000;
+
+/** One file's row of a draft's review ledger. */
+export interface DraftReviewRow {
+  /** What the file held before, as a content id; null when it was not there. */
+  readonly blobId: string | null;
+  readonly notedAt: Date;
+}
+
+/** The review ledger of drafts with no checkout, as the review reads and settles it (`DraftReviewLedger`). */
+export interface DraftReviewRows {
+  rows(workspaceId: string): Promise<Map<string, DraftReviewRow>>;
+  before(workspaceId: string, path: string): Promise<{ before: Buffer | null } | undefined>;
+  bytesOf(blobId: string): Promise<Buffer>;
+  confirm(workspaceId: string, paths: readonly string[]): Promise<void>;
+  clear(workspaceId: string): Promise<void>;
+}
+
 async function atomicCopy(src: string, dst: string): Promise<void> {
   const tmp = dst + '.tmp';
   try {
@@ -540,6 +684,11 @@ async function computePending(
   const fileAbs = path.resolve(side.workspaceDir, relativePath);
   const backupAbs = path.resolve(backupDir, relativePath);
   const [diskBuf, backupBuf] = await Promise.all([side.read(fileAbs), fs.readFile(backupAbs).catch(() => null)]);
+  return pendingBetween(relativePath, diskBuf, backupBuf);
+}
+
+/** The pending change of one file between what it holds now (`diskBuf`) and what it held when last confirmed (`backupBuf`); null when they are the same. */
+function pendingBetween(relativePath: string, diskBuf: Buffer | null, backupBuf: Buffer | null): PendingChange | null {
   if (diskBuf === null && backupBuf === null) return null;
   if (diskBuf !== null && backupBuf !== null && diskBuf.equals(backupBuf)) return null;
 

@@ -151,6 +151,7 @@ import { PullRequestService } from '../modules/version-control/git/pull-request.
 import { WorkspaceIdMutex, WorkspaceMutex } from '../modules/kb-fs/mutex.js';
 import { assertGitVersion } from '../modules/version-control/git/git-version.js';
 import { DiffService } from '../modules/diff/diff.service.js';
+import { DraftReviewLedger } from '../modules/diff/index.js';
 import { ChangeRequestReviewService } from '../modules/version-control/change-request-review/change-request-review.service.js';
 import { FileLockService } from '../modules/version-control/file-lock.service.js';
 import { DraftBundleWorker, DraftBundler, DraftSavesService, VersionControlEventBus, bundleWindowMs } from '../modules/version-control/index.js';
@@ -231,7 +232,8 @@ export interface CoreServices {
    * the app's archive landing.
    */
   draftWrites: {
-    writerFor(workspaceId: string, lock: LockingFilesystemContext): Promise<LocalFilesystem | null>;
+    /** `by`: whose changes go through it, for the review ledger: an agent's unless said. */
+    writerFor(workspaceId: string, lock: LockingFilesystemContext, by?: 'agent' | 'person'): Promise<LocalFilesystem | null>;
   };
   /**
    * Reading the disk without locks — the one tree walk and the one path
@@ -788,7 +790,10 @@ export async function createCoreServices(
   // A draft's saves not in a commit yet (`draft_saves`), read over its commit by every read of a branch with no checkout.
   const draftSaves = new DraftSavesService(db);
   const draftStore = new GitDraftStore(gitRunner, kbRepository.dir);
-  workspaceService.readCheckoutlessFromStore(disk, new GitStoreObjects(gitRunner, kbRepository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 }), draftSaves);
+  const storeObjects = new GitStoreObjects(gitRunner, kbRepository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 });
+  workspaceService.readCheckoutlessFromStore(disk, storeObjects, draftSaves);
+  // The review of a draft with no checkout: a row per file an agent changed, holding what it was before.
+  const draftReview = new DraftReviewLedger(db, { put: (bytes) => draftStore.putContent(bytes), get: (id) => storeObjects.blob(id) });
   // The KB startup phase: every seeding, scaffolding and migration concern,
   // run through one runner at the deployment's quiet moments (boot + setup
   // completion) instead of lazily on branch loads. Root folders this
@@ -1087,6 +1092,7 @@ export async function createCoreServices(
   );
   // The review panel a draft opens with reads a draft with no checkout from the repository too.
   diffService.readCheckoutlessFromStore();
+  diffService.reviewDraftsWith(draftReview);
   // Late-bind the diff service into WorkspaceService so file writes/moves
   // trigger backup updates. (GitService used to take a diffService too — for
   // the post-switch backup reseed — but switchBranch is gone with the
@@ -1732,7 +1738,7 @@ export async function createCoreServices(
   // the bundler commits them. No checkout is made for them. The agent tools'
   // filesystem, and the app's archive landing.
   const draftWrites: NonNullable<CoreServices['draftWrites']> = {
-    writerFor: async (workspaceId, lock) => {
+    writerFor: async (workspaceId, lock, by) => {
       const place = await workspaceService.storeWritePlaceOf(workspaceId);
       return place
         ? new StoreLockingFilesystem(place.workspaceDir, lock, {
@@ -1741,6 +1747,8 @@ export async function createCoreServices(
             saves: draftSaves,
             read: place.read,
             pluginsDir: kb.layout.pluginsDir,
+            review: draftReview,
+            by,
           })
         : null;
     },
@@ -1875,7 +1883,7 @@ export async function createCoreServices(
   // And searched there: the default branch's folder, with the files the draft reads differently kept beside the repository, outside the workspaces root.
   workspaceService.searchDraftsIn(new DraftSearchFolders(path.join(config.backupsRoot, '.draft-search')));
   // A person's writes to a draft with no checkout (the app's routes) are saves too, as the agent's are.
-  workspaceService.writeDraftsToStoreWith({ store: draftStore, saves: draftSaves, pluginsDir: kb.layout.pluginsDir });
+  workspaceService.writeDraftsToStoreWith({ store: draftStore, saves: draftSaves, pluginsDir: kb.layout.pluginsDir, review: draftReview });
   workspaceService.bundleSavesBeforeCheckoutWith(async (workspaceId, branch) => {
     // A checkout reads no save: every one becomes a commit now (`settle`).
     await draftBundler.bundle(workspaceId, branch, { settle: true });

@@ -413,6 +413,28 @@ export const pendingCommits = pgTable('pending_commits', {
 }));
 
 /**
+ * The review ledger of a draft with no checkout: one row per file an agent
+ * changed that its person has not confirmed yet, holding what the file was
+ * BEFORE the first such change. The review panel shows a file with a row
+ * whose content now differs from it. A person's own save of the file, or an
+ * accept, removes the row; a reject writes the content back and removes it.
+ *
+ * A draft WITH a checkout keeps a copy of every file beside it instead
+ * (`DiffService`'s backups); this table is for a draft without one, which
+ * has no folder to copy and reads most of its files from the default branch.
+ */
+export const draftReviewBaselines = pgTable('draft_review_baselines', {
+  workspaceId: text('workspace_id').notNull(),
+  /** The file's path from the repository root. */
+  path: text('path').notNull(),
+  /** What the file held before, as an object id in the shared repository; null when the file was not there. */
+  blobId: text('blob_id'),
+  notedAt: timestamp('noted_at').defaultNow().notNull(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.workspaceId, t.path] }),
+}));
+
+/**
  * The saves of a draft with no checkout that are not in a commit yet: one row
  * per file, holding what the file now is. The content itself is in the
  * shared repository (`DraftStore.putContent`); the row names it. A later save

@@ -30,10 +30,26 @@ export interface DraftReadNow {
   reader(): Promise<StoreReadFilesystem>;
 }
 
+/**
+ * The review ledger of a draft with no checkout, as its writers keep it (the
+ * diff module's `DraftReviewLedger`): an agent's change is noted with what
+ * the file held before, so its person can review it; a person's own change
+ * confirms the file as it now is. Paths are from the repository root.
+ */
+export interface DraftReviewSink {
+  noteBefore(workspaceId: string, entries: ReadonlyArray<{ path: string; before: Buffer | null }>): Promise<void>;
+  confirm(workspaceId: string, paths: readonly string[]): Promise<void>;
+}
+
+/** Whose change a writer records: an agent's is reviewed by its person, a person's own is not. */
+export type DraftWriterKind = 'agent' | 'person';
+
 /** What every writer of drafts with no checkout shares: set once by the composition root. */
 export interface DraftWriteDeps {
   readonly store: DraftStore;
   readonly saves: DraftSaveSink;
+  /** Absent, no change is noted for review (a harness about the saves alone). */
+  readonly review?: DraftReviewSink;
   /** The plugins root, for which files are an access source (`accessSourceOf`). */
   readonly pluginsDir: string;
 }
@@ -84,6 +100,8 @@ export class DraftWriter {
   constructor(
     readonly place: DraftWritePlace,
     private readonly deps: DraftWriteDeps,
+    /** Whose changes these are, for the review ledger (`DraftReviewSink`). */
+    private readonly by: DraftWriterKind = 'person',
   ) {}
 
   /** Whether `abs` is inside the repository folder (the folder itself is not). */
@@ -182,7 +200,14 @@ export class DraftWriter {
         touchesAccess: this.touchesAccess(key, change.before, change.bytes),
       });
     }
-    if (rows.length > 0) await this.deps.saves.recordMany(rows);
+    if (rows.length === 0) return priors;
+    // Noted before the saves land, so a change is never there without what it replaced;
+    // confirmed after, so a file is never confirmed as something it is not yet.
+    if (this.by === 'agent') {
+      await this.deps.review?.noteBefore(workspaceId, changes.map((c, i) => ({ path: rows[i]!.path, before: c.before })));
+    }
+    await this.deps.saves.recordMany(rows);
+    if (this.by === 'person') await this.deps.review?.confirm(workspaceId, rows.map((r) => r.path));
     return priors;
   }
 

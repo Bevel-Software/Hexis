@@ -15,6 +15,7 @@ import {
 } from '@mastra/core/workspace';
 import type { Change } from '@bevel-software/platform-shared';
 import { LockingFilesystem, type LockingFilesystemContext } from '../kb-fs/index.js';
+import type { DraftWriterKind } from './draft-writer.js';
 import { DestinationTakenError } from '../../shared/rename-no-replace.js';
 import {
   DraftWriter,
@@ -33,6 +34,8 @@ export interface StoreLockingOptions extends DraftWriteDeps {
   /** The repository folder (`<workspace>/<kbDir>`), under which the draft's paths are named. */
   readonly repoDir: string;
   readonly read: DraftReadNow;
+  /** Whose changes go through it, for the review ledger: an agent's unless said (`DraftWriterKind`). */
+  readonly by?: DraftWriterKind;
 }
 
 /**
@@ -63,7 +66,9 @@ export class StoreLockingFilesystem extends LockingFilesystem {
     super({ basePath: workspaceDir, contained: true }, lock);
     this.writer = new DraftWriter(
       { workspaceId: lock.workspaceId, branch: lock.branch, repoDir: opts.repoDir, read: opts.read },
-      { store: opts.store, saves: opts.saves, pluginsDir: opts.pluginsDir },
+      { store: opts.store, saves: opts.saves, pluginsDir: opts.pluginsDir, review: opts.review },
+      // An agent's filesystem, unless its maker says a person writes through it (the app's archive landing).
+      opts.by ?? 'agent',
     );
   }
 
