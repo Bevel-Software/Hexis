@@ -18,14 +18,20 @@ import { createVersionControlRoutes } from '../version-control.routes.js';
 
 const ALICE: AuthUser = { id: '11111111-1111-4111-8111-111111111111', email: 'alice@example.com', name: 'Alice' };
 
+/** The branches the route opened to be read, in order. */
+const opened: string[] = [];
+
 async function serve(versionControl: Partial<IVersionControlService>): Promise<{ server: Server; baseUrl: string }> {
   const authService = { getUserById: vi.fn(async () => ALICE) } as unknown as AuthService;
   const workspaceService = {
-    getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
-
-    // Opened to be read: the same workspace, with no checkout asked for.
-
-    openForReading: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
+    // The route opens the source to be read, and asks for no checkout: one asked for fails the request.
+    getOrCreateForBranch: vi.fn(async (branch: string) => {
+      throw new Error(`a checkout of "${branch}" was asked for`);
+    }),
+    openForReading: vi.fn(async (branch: string) => {
+      opened.push(branch);
+      return { id: encodeURIComponent(branch) };
+    }),
   } as unknown as WorkspaceService;
   const app = express();
   app.use(express.json());

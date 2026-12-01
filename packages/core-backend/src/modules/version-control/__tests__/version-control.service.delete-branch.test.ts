@@ -208,9 +208,7 @@ function harness(opts: {
     } as unknown as IChangeRequestReviewService,
     {
       getOrCreateForBranch: vi.fn(async (b: string) => ({ id: workspaceIdForBranch(b) })),
-
       // Opened to be read: the same workspace, with no checkout asked for.
-
       openForReading: vi.fn(async (b: string) => ({ id: workspaceIdForBranch(b) })),
       ensureRemotesFetched: fetch,
       hasBootstrappedWorkspace: vi.fn(async () => false),
@@ -1137,9 +1135,7 @@ describe('deleteBranchChecked over real git — a delete made from another works
     const workspaces = {
       getWorkspacePath: async (id: string) => wsDir(id),
       getOrCreateForBranch: async (b: string) => ({ id: workspaceIdForBranch(b) }),
-
       // Opened to be read: the same workspace, with no checkout asked for.
-
       openForReading: async (b: string) => ({ id: workspaceIdForBranch(b) }),
       ensureRemotesFetched: async (id: string) => {
         await git(path.join(wsDir(id), 'knowledge-base'), ['fetch', '--prune', 'origin']);

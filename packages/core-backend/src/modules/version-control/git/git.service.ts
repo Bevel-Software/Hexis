@@ -2060,15 +2060,42 @@ export class GitService implements IGitService {
       await this.git(cwd, ['push', `--force-with-lease=refs/heads/${branch}:${ours}`, 'origin', `${sha}:refs/heads/${branch}`]);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (!/stale info|rejected|non-fast-forward|fetch first/i.test(msg)) throw err;
+      if (!GitService.MOVED_TIP_REFUSAL.test(msg)) throw err;
       throw new VersionControlDomainError(`"${branch}" changed while it was being merged. Nothing was merged; try again.`, 409, { kind: 'branch-busy', branch });
     }
     // What the remote now holds, so every read of the draft is at it; the next fetch says the same.
-    await this.git(cwd, ['update-ref', `refs/remotes/origin/${branch}`, sha, ours]).catch(() => undefined);
+    await this.noteDraftTip(cwd, branch, sha, ours);
     const { stdout: changed } = await this.git(cwd, ['diff-tree', '-r', '--name-only', '--no-renames', '-z', ours, sha]);
     this.accessControl?.invalidate(workspaceId);
     this.landed(workspaceId, branch, user, changed.split('\0').filter(Boolean));
     return { kind: 'merged', sha, from: fromBranch, resolvedPaths: conflicted };
+  }
+
+  /**
+   * A push refused because the branch is no longer at the commit the push was
+   * made on: the lease's own refusal, or a plain non-fast-forward. Git names
+   * each in brackets after the ref. A refusal of the host's own (a protected
+   * branch, a hook that declined) is not one, and is passed on as it is.
+   */
+  private static readonly MOVED_TIP_REFUSAL = /\((?:stale info|non-fast-forward|fetch first)\)/i;
+
+  /**
+   * After a publish made in the repository: the draft's remote-tracking ref
+   * says what the remote now holds, so every read and the next merge are at
+   * it. When it is no longer at the old tip (a fetch moved it meanwhile), the
+   * branch is fetched instead of written over. A failure of that too is
+   * logged: the ref then trails the remote until the next fetch, and a commit
+   * made on the old tip meanwhile is refused by the lease, never published.
+   */
+  private async noteDraftTip(cwd: string, branch: string, sha: string, from: string): Promise<void> {
+    const ref = `refs/remotes/origin/${branch}`;
+    try {
+      await this.git(cwd, ['update-ref', ref, sha, from]);
+    } catch {
+      await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin', `+refs/heads/${branch}:${ref}`]).catch((err: unknown) => {
+        log.warn(`the published tip of "${branch}" could not be noted here; the next fetch notes it:`, { err });
+      });
+    }
   }
 
   /** One conflicted path of a merge in the repository, as {@link describeConflict} answers one of a merge on disk. */
@@ -2164,10 +2191,10 @@ export class GitService implements IGitService {
         await this.git(cwd, ['push', `--force-with-lease=refs/heads/${own.branch}:${ours}`, 'origin', `${sha}:refs/heads/${own.branch}`]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        if (!/stale info|rejected|non-fast-forward|fetch first/i.test(msg)) throw err;
+        if (!GitService.MOVED_TIP_REFUSAL.test(msg)) throw err;
         throw new VersionControlDomainError(`"${own.branch}" changed while this was being saved. Nothing was changed; try again.`, 409, { kind: 'branch-busy', branch: own.branch });
       }
-      await this.git(cwd, ['update-ref', `refs/remotes/origin/${own.branch}`, sha, ours]).catch(() => undefined);
+      await this.noteDraftTip(cwd, own.branch, sha, ours);
       this.accessControl?.invalidate(workspaceId);
       this.landed(workspaceId, own.branch, user, [...repoRelativePaths]);
       return sha;

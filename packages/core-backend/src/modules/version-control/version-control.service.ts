@@ -3414,10 +3414,10 @@ export class VersionControlService implements IVersionControlService {
         held.push(lockPath);
       }
       if (inStore) {
-        // One commit per file, as on a checkout, each published as it is made.
-        for (const p of reverted) {
-          await this.git.restorePathsInStore(ws.id, mergeBase, [p], user, `Revert ${p} (declined in change request #${number})`);
-        }
+        // One commit for the file and what goes back with it (its folder's
+        // placeholder), published whole or not at all: a draft that moved
+        // meanwhile is answered with nothing changed.
+        await this.git.restorePathsInStore(ws.id, mergeBase, reverted, user, `Revert ${repoRelPath} (declined in change request #${number})`);
       } else {
         for (const p of reverted) {
           await this.git.restorePathFromRef(ws.id, mergeBase, p);

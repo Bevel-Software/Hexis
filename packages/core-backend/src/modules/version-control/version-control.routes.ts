@@ -908,15 +908,11 @@ export function createVersionControlRoutes(
       return;
     }
     try {
-      // Resolve the source-branch workspace — `git.mergeFromOrigin`
-      // requires the clone to be checked out to `sourceBranch`, and with
-      // workspace-per-branch the right clone is `workspaces/<encoded
-      // sourceBranch>/...`. Falling back to `getOrCreateForUser` returned
-      // the default workspace (target-company-state), which broke CRs
-      // whose source wasn't the default. `getOrCreateForBranch` lazily
-      // bootstraps the clone if this is the first request for it.
-      // Opened to be read: a draft with no checkout gets none for being
-      // proposed (its merge with the target is asked of the repository).
+      // The SOURCE branch's workspace, never the default one: the merge with
+      // the target is the source's. Opened to be read: a draft with no
+      // checkout gets none for being proposed (its merge with the target is
+      // only asked of the repository); a draft that has one is merged there,
+      // and its clone is made if this replica has not opened it yet.
       const workspace = await workspaceService.openForReading(body.sourceBranch);
       res.json(
         await versionControl.openChangeRequest(workspace.id, user, {
@@ -941,12 +937,10 @@ export function createVersionControlRoutes(
     const user = await requireUser(req, res);
     if (!user) return;
     try {
-      // `updateFromTarget` re-runs the `target → source` merge, which
-      // needs the source branch's workspace (the on-disk clone checked
-      // out to that branch). Discover the source branch from the CR
-      // first, then resolve the matching workspace — same reasoning as
-      // `openChangeRequest` above. `getOrCreateForBranch` lazily clones
-      // if the source branch hasn't been touched on this replica yet.
+      // `updateFromTarget` re-runs the `target → source` merge in the
+      // source branch's workspace. Discover the source branch from the CR
+      // first, then open the matching workspace — same reasoning as
+      // `openChangeRequest` above.
       const cr = await versionControl.getChangeRequest(num);
       if (!cr) {
         res.status(404).json({ error: 'change request not found' });
