@@ -97,7 +97,10 @@ function savesTable() {
   };
   const record = (p: string, blobId: string | null, who: { authorName: string; authorEmail: string }, mode: '100644' | '100755' = '100644', at = new Date(Date.now() + n), base: string | null = null) => {
     // `base`: what the file held when it was saved (its content id), null for a file that was not there.
-    rows.set(`${WS} ${p}`, { workspaceId: WS, branch: DRAFT, path: p, blobId, mode: blobId === null ? null : mode, ...who, savedAt: at, saveId: `save-${++n}`, baseBlobId: base });
+    // Kept from the first save of a path, as `DraftSavesService.record` keeps it.
+    const key = `${WS} ${p}`;
+    const first = rows.get(key);
+    rows.set(key, { workspaceId: WS, branch: DRAFT, path: p, blobId, mode: blobId === null ? null : mode, ...who, savedAt: at, saveId: `save-${++n}`, baseBlobId: first === undefined ? base : first.baseBlobId });
   };
   return { saves, record, rows };
 }
@@ -366,6 +369,29 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
     expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/Guide.md`])).toBe('# Guide, by Ann, before main moved');
     // The two versions of the line meet when the branches are merged, as a conflict a person settles.
     await expect(git(upstream, ['merge-tree', '--write-tree', 'main', DRAFT])).rejects.toThrow();
+  });
+
+  it('commits a save made before the default branch changed only the mode of the file on the draft as it is, so the new mode is kept', async () => {
+    // Ann saved Old.md as an ordinary file. Then the default branch made it executable, its content as it was.
+    await draftCommits({ 'Mine.md': '# Mine\n' });
+    const asItWas = await heldBy('main', 'KnowledgeBase/Old.md');
+    await mainMovesOn();
+    await git(seed, ['update-index', '--chmod=+x', 'KnowledgeBase/Old.md']);
+    await git(seed, ['commit', '-qm', 'Old.md is run']);
+    await git(seed, ['push', '-q', 'origin', 'main']);
+    await git(repo, ['fetch', '-q', 'origin']);
+    expect(await heldBy('main', 'KnowledgeBase/Old.md')).toBe(asItWas);
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record, rows } = savesTable();
+    record('KnowledgeBase/Old.md', await store.putContent(Buffer.from('# Old, edited by Ann\n')), ANN, '100644', undefined, asItWas);
+    await new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo, defaultBranch }).bundle(WS, DRAFT);
+    expect(rows.size).toBe(0);
+    // Not committed over a merge of the default branch, where the save's old mode would replace the new one:
+    // on the draft alone, so a merge of the two takes Ann's content and the default branch's mode.
+    expect(await git(upstream, ['rev-list', '--merges', '--count', DRAFT])).toBe('0');
+    const merged = await git(upstream, ['merge-tree', '--write-tree', 'main', DRAFT]);
+    expect(await git(upstream, ['ls-tree', merged, 'KnowledgeBase/Old.md'])).toMatch(/^100755 blob /);
+    expect(await git(upstream, ['show', `${merged}:KnowledgeBase/Old.md`])).toBe('# Old, edited by Ann');
   });
 
   it('commits a save of a file the draft had already changed, and a save that leaves a file as the default branch has it, with no merge', async () => {

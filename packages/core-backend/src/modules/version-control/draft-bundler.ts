@@ -276,8 +276,20 @@ export class DraftBundler {
     // the default branch's change as a conflict when the two are merged,
     // never by replacing it. A save that leaves the file as the default
     // branch has it changes nothing there, and needs no merge.
+    //
+    // The mode says the same of itself: a save carries the mode the file had
+    // when it was read, so a save whose mode is not the default branch's of
+    // now was made before the default branch changed it (made a file
+    // executable, say). It too is committed on the draft as it is, and the
+    // merge of the two keeps the new mode; committed over the merge it would
+    // put the old one back.
+    const modeOf = (entry: string | undefined) => (entry === undefined ? null : entry.slice(0, entry.indexOf(' ')));
     const after = saves.filter(
-      (s) => then.get(s.path) !== now.get(s.path) && s.baseBlobId === contentOf(now.get(s.path)) && saved(s) !== now.get(s.path),
+      (s) =>
+        then.get(s.path) !== now.get(s.path) &&
+        s.baseBlobId === contentOf(now.get(s.path)) &&
+        (s.mode === null || now.get(s.path) === undefined || s.mode === modeOf(now.get(s.path))) &&
+        saved(s) !== now.get(s.path),
     );
     // Of those, the ones a commit on the draft alone could not keep at all.
     const must = after.filter((s) => saved(s) === then.get(s.path));
