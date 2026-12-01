@@ -393,7 +393,8 @@ export class KbRepository implements IKbRepository {
       await this.git(['update-ref', '-d', KEPT_CONTENT_REF]).catch(() => undefined);
       return;
     }
-    const listing = ids.map((id, i) => `100644 blob ${id}\t${i}`).join('\0');
+    // A tree's entry for a file: its mode, its kind and its id, then a tab and its name.
+    const listing = ids.map((id, i) => `${['100644', 'blob', id].join(' ')}\t${i}`).join('\0');
     const { stdout } = await this.gitRunner.run(this.dir, ['mktree', '-z', '--missing'], { input: `${listing}\0` });
     await this.git(['update-ref', KEPT_CONTENT_REF, stdout.trim()]);
   }

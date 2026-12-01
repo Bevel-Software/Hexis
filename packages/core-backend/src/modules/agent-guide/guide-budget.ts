@@ -81,7 +81,11 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
 });
 
 /**
- * Every core section at once: what `section: "all"` returns. 23,450 since
+ * Every core section at once: what `section: "all"` returns. 23,525 since
+ * `drafts-and-change-requests` says that a new draft follows the default
+ * branch and that a write's commit follows its save (about 70: an agent
+ * otherwise takes a file the default branch changed for a stale read, and
+ * looks for a commit that is not there yet); 23,450 since
  * `access-control` says which writes to an unreadable path get `read_file`'s
  * refusal (about 15); 23,425 since
  * `html-views` lists the refusal of a whole zip to a page's `uploadFile`
@@ -96,7 +100,7 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
  * README); 23,000 since the `onboarding` section (about 1,200) was added;
  * 21,500 before.
  */
-export const WHOLE_GUIDE_TOKEN_BUDGET = 23_450;
+export const WHOLE_GUIDE_TOKEN_BUDGET = 23_525;
 
 /** One task: the start section plus the sections it routes the task to. */
 export const TASK_TOKEN_BUDGET = 6_000;

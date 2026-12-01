@@ -1881,6 +1881,7 @@ export async function createCoreServices(
     },
     pending: async (workspaceId) => (await draftSaves.savesOf(workspaceId)).length > 0,
     writesToStore: (workspaceId) => workspaceService.writesToStore(workspaceId),
+    savedPaths: async (workspaceId) => (await draftSaves.savesOf(workspaceId)).map((s) => s.path),
   });
   // With its saves in the store, a draft with no checkout is read over the default branch as it stands now.
   const floatingReads = new FloatingReads(gitRunner, kbRepository.dir);

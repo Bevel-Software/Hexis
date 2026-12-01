@@ -219,6 +219,10 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       await p.ok('PUT', file('KnowledgeBase/Old.md'), { content: '# Old, by the draft\n' });
       await p.ok('PUT', file('KnowledgeBase/Mine.md'), { content: '# Mine\n' });
 
+      // The agent is told which writes are not in a commit yet.
+      const status = (branch: string) => p.tool('branch_status', { branch }) as Promise<{ uncommittedPaths: string[] }>;
+      expect((await status(draft)).uncommittedPaths.sort()).toEqual(['KnowledgeBase/Mine.md', 'KnowledgeBase/Old.md']);
+
       // The default branch moves on after the draft left it.
       const news = await p.mainMovesOn({
         'KnowledgeBase/Guide.md': '# Guide\n\nAs main has it today.\n',
@@ -242,6 +246,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       // removal is kept, because the default branch was merged in before it.
       const child = (await p.ok('POST', `/workspace/${ws}/workflow/branches`, { name: 'admin/floating-child' })) as { name: string };
       expect(await p.core.pendingCommitsService.hasAnyForWorkspace(draft)).toBe(false);
+      expect((await status(draft)).uncommittedPaths).toEqual([]);
       expect(await read('KnowledgeBase/News.md')).toBeNull();
       expect(await read('KnowledgeBase/Guide.md')).toBe('# Guide\n\nEdited in the draft.\n');
       expect(await read('KnowledgeBase/Old.md')).toBe('# Old, by the draft\n');

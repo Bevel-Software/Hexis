@@ -14,9 +14,13 @@ approval.
   you do not know it. A draft is shared at once, and the file tools then take
   it as `branch`. In the app, the person sees it through its change request
   once you open one; until then the app shows them `{{defaultBranch}}`.
-- **Saving shares.** Every write is committed as the person and shared,
-  moments after the call returns; there is no separate push. `branch_status`
-  lists writes still landing. `share_current_branch` is only for sharing
+- **Saving shares.** Every write is saved as the person and read on the draft
+  at once; its commit follows within minutes, and before anything that needs
+  it (a request, a sync, a draft forked from it). There is no separate push.
+  `branch_status` lists writes still landing.
+- **A new draft follows `{{defaultBranch}}`.** Until a request is opened from
+  it or it is synced, a file the draft has not changed reads, and is searched,
+  as `{{defaultBranch}}` has it now; a file it changed stays its own. `share_current_branch` is only for sharing
   again after a refused push, and `save_file` only for a file a tool could
   not commit.
 - **Propose** with `open_change_request`

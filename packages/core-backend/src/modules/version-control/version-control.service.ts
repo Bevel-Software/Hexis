@@ -288,6 +288,8 @@ export interface DraftSavesHook {
   pending(workspaceId: string): Promise<boolean>;
   /** Whether a write to the workspace is a save held in the database (the draft has no checkout). */
   writesToStore?(workspaceId: string): Promise<boolean>;
+  /** The files of the draft saved and not in a commit yet, from the repository root. */
+  savedPaths?(workspaceId: string): Promise<string[]>;
 }
 
 export class VersionControlService implements IVersionControlService {
@@ -1385,8 +1387,17 @@ export class VersionControlService implements IVersionControlService {
     return this.git.countCommitsAhead(workspaceId, branch, baseBranch);
   }
 
-  listPendingChangePaths(workspaceId: string): Promise<string[]> {
-    return this.git.pendingChanges(workspaceId);
+  /**
+   * The files written and not in a commit yet: a checkout's, waiting in its
+   * working tree, and, for a draft with no checkout, its saves held in the
+   * database until their bundle.
+   */
+  async listPendingChangePaths(workspaceId: string): Promise<string[]> {
+    const [waiting, saved] = await Promise.all([
+      this.git.pendingChanges(workspaceId),
+      this.draftSaves?.savedPaths?.(workspaceId) ?? [],
+    ]);
+    return saved.length === 0 ? waiting : [...new Set([...waiting, ...saved])];
   }
 
   // `listWorkingChanges` + `diffFileInWorking` removed: working-tree dirty
