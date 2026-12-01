@@ -324,6 +324,35 @@ describe('the fetch of every branch, beside drafts that are ahead', () => {
     expect(await tracking('ann/three')).toBe(moved);
   });
 
+  it('puts back the tip of a draft a fetch moved back or pruned, and leaves one that is beyond its mark', async () => {
+    const m = mirror();
+    const base = await tracking('ann/one');
+    const ours = await commitHere(base, 'a.md', 'one\nTWO\nthree\n');
+    await m.advance('ann/one', base, ours);
+    await m.advance('ann/new', null, base);
+    const other = await commitHere(await tracking('ann/two'), 'b.md', 'two\n');
+    await m.advance('ann/two', await tracking('ann/two'), other);
+    // A fetch that did not know of the first two: one written back to the remote's tip, one pruned.
+    await git(repo, ['update-ref', 'refs/remotes/origin/ann/one', base]);
+    await git(repo, ['update-ref', '-d', 'refs/remotes/origin/ann/new']);
+    // The third is beyond its mark: a checkout of it committed on top.
+    const beyond = await commitHere(other, 'c.md', 'more\n');
+    await git(repo, ['update-ref', 'refs/remotes/origin/ann/two', beyond]);
+
+    expect((await m.heal()).sort()).toEqual(['ann/new', 'ann/one']);
+    expect(await tracking('ann/one')).toBe(ours);
+    expect(await tracking('ann/new')).toBe(base);
+    expect(await tracking('ann/two')).toBe(beyond);
+    // Nothing more to put back.
+    expect(await m.heal()).toEqual([]);
+  });
+
+  it('refuses to hold a commit the shared repository does not have', async () => {
+    const m = mirror();
+    await expect(m.advance('ann/one', await tracking('ann/one'), 'f'.repeat(40))).rejects.toThrow(/does not hold/);
+    expect(await m.isAhead('ann/one')).toBe(false);
+  });
+
   it('forgets a draft that is being deleted, and says what the remote holds of it', async () => {
     const m = mirror();
     const base = await tracking('ann/one');

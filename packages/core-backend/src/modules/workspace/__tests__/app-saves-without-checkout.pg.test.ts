@@ -778,6 +778,10 @@ describe.skipIf(!PG_ADMIN_URL)('a draft with no checkout, mirrored to the remote
       await p.pushedElsewhere(draft, { 'KnowledgeBase/Elsewhere.md': '# Elsewhere\n' });
       await p.ok('PUT', file('KnowledgeBase/Second.md'), { content: '# Second\n' });
       await p.core.versionControlService.bundleDraft(draft);
+      // Read as a request while ahead: its two branches are fetched for it, and the draft is left at its tip here.
+      await p.ok('GET', `/workflow/change-requests/${opened.number}`);
+      expect((await p.call('GET', file('KnowledgeBase/Second.md'))).body.content).toBe('# Second\n');
+      expect(await here()).not.toBe(await onRemote(draft));
       await mirror.pushDue();
       expect((await mirror.pushDue()).pushed).toEqual([draft]);
       expect(await onRemote(draft)).toBe(await here());
