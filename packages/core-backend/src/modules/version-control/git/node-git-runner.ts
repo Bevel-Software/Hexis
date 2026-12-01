@@ -415,7 +415,8 @@ export class NodeGitRunner implements IGitRunner {
         );
       }
 
-      const original = err as { code?: unknown; stderr?: unknown };
+      const original = err as { code?: unknown; stderr?: unknown; stdout?: unknown };
+      const written = Buffer.isBuffer(original.stdout) && original.stdout.length > 0 ? original.stdout.toString('utf8') : undefined;
       const message = err instanceof Error ? err.message : String(err);
       const stderr =
         typeof original.stderr === 'string'
@@ -430,6 +431,7 @@ export class NodeGitRunner implements IGitRunner {
       throw new GitRunError(`git ${subcommand} failed: ${scrub(message)}`, {
         exitCode: typeof original.code === 'number' ? original.code : undefined,
         stderr: stderr === undefined ? undefined : scrub(stderr),
+        ...(written === undefined ? {} : { stdout: scrub(written) }),
       });
     } finally {
       // Every timer is cleared on every path. The later ones in particular

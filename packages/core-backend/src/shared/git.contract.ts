@@ -208,6 +208,14 @@ export class GitRunError extends Error {
   readonly exitCode?: number;
   /** Captured stderr, with any configured git token redacted. */
   readonly stderr?: string;
+  /**
+   * What the command wrote to stdout before it exited non-zero, redacted as
+   * stderr is. For the commands whose non-zero exit IS an answer with a body:
+   * `merge-tree --write-tree` exits 1 for "merged, with conflicts" and
+   * prints the merged tree and the conflicted paths. Absent for a deadline,
+   * and when nothing was written.
+   */
+  readonly stdout?: string;
   /** True when the deadline expired and the child was killed. */
   readonly timedOut: boolean;
 
@@ -217,11 +225,12 @@ export class GitRunError extends Error {
    * walks the cause chain. Everything a caller can act on is on the fields
    * above, redacted.
    */
-  constructor(message: string, opts: { exitCode?: number; stderr?: string; timedOut?: boolean } = {}) {
+  constructor(message: string, opts: { exitCode?: number; stderr?: string; stdout?: string; timedOut?: boolean } = {}) {
     super(message);
     this.name = 'GitRunError';
     this.exitCode = opts.exitCode;
     this.stderr = opts.stderr;
+    this.stdout = opts.stdout;
     this.timedOut = opts.timedOut ?? false;
   }
 }
