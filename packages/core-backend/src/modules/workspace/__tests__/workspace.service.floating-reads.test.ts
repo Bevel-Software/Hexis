@@ -247,7 +247,7 @@ describe('the commit a draft is read at', () => {
     const lone = (await git(repositoryDir(), ['commit-tree', (await git(repositoryDir(), ['rev-parse', `${draftTip}^{tree}`])).trim(), '-m', 'lone'])).trim();
     const loneTree = (await git(repositoryDir(), ['rev-parse', `${lone}^{tree}`])).trim();
     const main = (await git(repositoryDir(), ['rev-parse', 'refs/remotes/origin/main'])).trim();
-    expect(await floating.at(lone, loneTree, main)).toEqual({ commit: lone, tree: loneTree });
-    await expect(floating.at('0'.repeat(40), loneTree, main)).rejects.toThrow();
+    expect(await floating.at(lone, main)).toEqual({ commit: lone, tree: loneTree });
+    await expect(floating.at('0'.repeat(40), main)).rejects.toThrow();
   }, 120_000);
 });

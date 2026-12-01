@@ -10,8 +10,7 @@ import {
   type ListOptions,
   type ReadOptions,
 } from '@mastra/core/workspace';
-import { GitInternalsError } from '../../shared/domain-errors.js';
-import { assertNotGitInternals, hasGitInternalsSegment } from '../../shared/git-internals.js';
+import { assertNotGitInternals } from '../../shared/git-internals.js';
 import { ReadOnlyFilesystem } from '../kb-fs/index.js';
 import type { StoreWorkspaceView } from './store-workspace-view.js';
 
@@ -86,9 +85,15 @@ export class StoreReadFilesystem extends ReadOnlyFilesystem {
     return options?.encoding ? bytes.toString(options.encoding) : bytes;
   }
 
-  override async readdir(inputPath: string, options?: ListOptions): Promise<FileEntry[]> {
+  /**
+   * One folder's entries from the repository, for the base class's listing
+   * (`GitGuardedFilesystem.readdir`), which leaves the git folder and the
+   * links into it out and goes down into the folders: one filtering and one
+   * recursion for a checkout and for a branch with none.
+   */
+  protected override async listFlat(inputPath: string, options?: ListOptions): Promise<FileEntry[]> {
     const { abs, at } = await this.place(inputPath);
-    if (at === 'disk') return super.readdir(inputPath, options);
+    if (at === 'disk') return super.listFlat(inputPath, options);
     const found = await this.view.statOrNull(abs);
     if (found === null) throw new DirectoryNotFoundError(inputPath);
     if (!found.isDirectory()) throw new NotDirectoryError(inputPath);
@@ -96,19 +101,8 @@ export class StoreReadFilesystem extends ReadOnlyFilesystem {
     const extensions = options?.extension === undefined ? null : [options.extension].flat();
     const out: FileEntry[] = [];
     for (const entry of (await this.view.listDir(abs)) ?? []) {
-      // The git folder and anything named after it are never listed (`GitGuardedFilesystem.readdir`).
-      if (hasGitInternalsSegment(entry.name)) continue;
       const child = path.join(abs, entry.name);
       const isSymlink = entry.isSymbolicLink();
-      // A link into the git folder is left out too, as on a checkout (`GitGuardedFilesystem.readdir`).
-      if (isSymlink) {
-        try {
-          await this.assertNotGitInternals(path.posix.join(dir, entry.name));
-        } catch (err) {
-          if (err instanceof GitInternalsError) continue;
-          throw err;
-        }
-      }
       const type: FileEntry['type'] = isSymlink
         ? (await this.view.statOrNull(child))?.isDirectory() ? 'directory' : 'file'
         : entry.isDirectory() ? 'directory' : 'file';
@@ -125,13 +119,13 @@ export class StoreReadFilesystem extends ReadOnlyFilesystem {
         if (size !== null && size !== undefined) listed.size = size;
       }
       out.push(listed);
-      const depth = options?.maxDepth ?? 100;
-      if (options?.recursive && type === 'directory' && !isSymlink && depth > 0) {
-        const children = await this.readdir(path.posix.join(dir, entry.name), { ...options, maxDepth: depth - 1 });
-        out.push(...children.map((c) => ({ ...c, name: `${entry.name}/${c.name}` })));
-      }
     }
     return out;
+  }
+
+  /** Never through a link: a path through one is refused here (`place`), so a listing does not go down into one. */
+  protected override goesInto(entry: FileEntry): boolean {
+    return entry.type === 'directory' && !entry.isSymlink;
   }
 
   override async exists(inputPath: string): Promise<boolean> {

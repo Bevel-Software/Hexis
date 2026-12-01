@@ -73,10 +73,13 @@ export interface StoreObjects {
  * for as long as it runs. A boot's phase keeps everything it reads.
  */
 export class GitStoreObjects implements StoreObjects {
+  // eslint-disable-next-line bevel/no-worker-local-state -- a cache of git objects by their id: an object never changes, so every worker reads the same bytes, and a miss asks git
   private readonly trees = new Map<string, Promise<ReadonlyMap<string, TreeEntry>>>();
+  // eslint-disable-next-line bevel/no-worker-local-state -- a cache of git objects by their id, as `trees`
   private readonly blobs = new Map<string, Promise<Buffer>>();
   /** The bytes the remembered blobs hold, against `limits.blobBytes`. */
   private blobBytes = 0;
+  // eslint-disable-next-line bevel/no-worker-local-state -- the sizes of the blobs this worker's cache holds
   private readonly blobSize = new Map<string, number>();
 
   constructor(
@@ -108,6 +111,7 @@ export class GitStoreObjects implements StoreObjects {
     return found;
   }
 
+  // eslint-disable-next-line bevel/no-worker-local-state -- a cache of git objects by their id, as `trees`
   private readonly sizeLists = new Map<string, Promise<ReadonlyMap<string, number>>>();
 
   /** `ls-tree -l` of one folder: asked only by a reader that needs sizes, so a boot's reads never pay for them. */
@@ -303,14 +307,17 @@ export class StoreTree implements IFsProbe, ITreeWalker {
   /** Null while the tree is the commit's, untouched. Every file, once an op changed something. */
   private own: Map<string, OwnFile> | null = null;
   /** The folders of `own`: each folder's entries, by name. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- what one startup run changed in one branch before it commits: the run is this worker's, under the startup phase's lock
   private ownFolders = new Map<string, Map<string, Kind>>();
   /**
    * Folders an op emptied: a file removed or moved out of its folder leaves
    * the folder on disk, so the next step reads it there, empty. Git keeps no
    * empty folder, so none of these reaches the commit.
    */
+  // eslint-disable-next-line bevel/no-worker-local-state -- one startup run's changes to one branch, as `ownFolders`
   private readonly emptiedFolders = new Set<string>();
   /** Every path an op touched, sources and targets: what the commit is built from. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- one startup run's changes to one branch, as `ownFolders`
   private readonly touched = new Set<string>();
 
   /**
@@ -802,15 +809,17 @@ export class StoreTree implements IFsProbe, ITreeWalker {
    */
   private async followLinks(rel: string): Promise<string | null> {
     let at = rel;
-    for (let hop = 0; hop < MAX_LINK_HOPS; hop++) {
+    // `MAX_LINK_HOPS` links are followed, as the disk follows them, and what
+    // the last one leads to is looked at: one link more is too many.
+    for (let followed = 0; ; followed++) {
       if ((await this.kind(at)) !== 'link') return at;
+      if (followed === MAX_LINK_HOPS) throw failure('ELOOP', `too many levels of symbolic links: ${rel}`);
       const target = (await this.bytes(at)).toString('utf-8');
       if (path.posix.isAbsolute(target)) return null;
       const next = path.posix.normalize(path.posix.join(path.posix.dirname(at), target));
       if (next === '..' || next.startsWith('../')) return null;
       at = next === '.' ? '' : next;
     }
-    throw failure('ELOOP', `too many levels of symbolic links: ${rel}`);
   }
 
   // ── Changing the tree ─────────────────────────────────────────────────────

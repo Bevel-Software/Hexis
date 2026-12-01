@@ -44,8 +44,11 @@ export interface DraftSearchPlace {
  * brought to what the draft holds now before a search, a file at a time:
  * only what changed since the last search is written or removed.
  *
- * Nothing here is the truth of anything: it is rebuilt from the repository,
- * and everything from an earlier process is removed before the first use.
+ * Nothing here is the truth of anything: it is rebuilt from the repository.
+ * Each server-worker keeps its own folders (under `<root>/<its process
+ * id>`): what a folder holds is remembered by the process that wrote it, so
+ * two workers never share one. Before its first use a worker removes its own
+ * from an earlier life, and those of processes that are no longer running.
  */
 export class DraftSearchFolders {
   /** What each draft's folder holds: path to content id. */
@@ -54,7 +57,21 @@ export class DraftSearchFolders {
   private readonly turns = new Map<string, Promise<unknown>>();
   private cleared: Promise<void> | null = null;
 
-  constructor(private readonly root: string) {}
+  private readonly root: string;
+
+  constructor(private readonly base: string) {
+    this.root = path.join(base, String(process.pid));
+  }
+
+  /** Remove this process's folders from an earlier life (a process id is used again), and those of processes that are gone. */
+  private async clearStale(): Promise<void> {
+    const names = await fs.readdir(this.base).catch(() => [] as string[]);
+    for (const name of names) {
+      const pid = Number(name);
+      if (pid !== process.pid && Number.isInteger(pid) && pid > 0 && isRunning(pid)) continue;
+      await fs.rm(path.join(this.base, name), { recursive: true, force: true });
+    }
+  }
 
   private dirOf(workspaceId: string): string {
     // One folder for either spelling of a draft's id (`ann/draft`, `ann%2Fdraft`); an id that is no encoding is taken as written.
@@ -96,7 +113,7 @@ export class DraftSearchFolders {
     files: ReadonlyMap<string, string>,
     read: (paths: readonly string[]) => Promise<Buffer[]>,
   ): Promise<string> {
-    this.cleared ??= fs.rm(this.root, { recursive: true, force: true });
+    this.cleared ??= this.clearStale();
     await this.cleared;
     let held = this.held.get(dir);
     if (!held) {
@@ -146,6 +163,17 @@ export class DraftSearchFolders {
     await prior.catch(() => undefined);
     this.held.delete(dir);
     await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Whether a process of this id is running on this machine. */
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // No such process is the one answer that means gone; one we may not signal is running.
+    return (err as { code?: unknown }).code !== 'ESRCH';
   }
 }
 

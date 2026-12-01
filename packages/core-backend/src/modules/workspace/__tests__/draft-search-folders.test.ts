@@ -78,19 +78,26 @@ describe('DraftSearchFolders', () => {
     expect(await listing(dir)).toEqual({ [`${KB}/Shape/deep.md`]: 'content 3', [`${KB}/Nest`]: 'content 4' });
   });
 
-  it('trusts nothing an earlier process left, keeps drafts apart, and removes a draft that is gone', async () => {
-    const at = path.join(root, 'search');
-    // Left by an earlier process: a file of this draft, and a draft that no longer exists.
+  it('keeps its folders apart from every other process: its own from an earlier life and those of processes gone are removed, a running one\'s are left', async () => {
+    const base = path.join(root, 'search');
+    const at = path.join(base, String(process.pid));
+    // Left by an earlier process of this id: a file of this draft, and a draft that no longer exists.
     await fs.mkdir(path.join(at, WS, KB), { recursive: true });
     await fs.writeFile(path.join(at, WS, KB, 'stale.md'), 'from before');
     await fs.mkdir(path.join(at, 'gone', KB), { recursive: true });
     await fs.writeFile(path.join(at, 'gone', KB, 'x.md'), 'from before');
+    // Another server-worker that is running (this test's parent), one that is gone, and something that is no process's.
+    const gonePid = 2 ** 22 + 12345;
+    for (const name of [String(process.ppid), String(gonePid), 'not-a-process']) {
+      await fs.mkdir(path.join(base, name, WS), { recursive: true });
+    }
 
-    const folders = new DraftSearchFolders(at);
+    const folders = new DraftSearchFolders(base);
     const mine = new Map([['a.md', '1']]);
     const dir = await folders.sync(WS, KB, mine, reader(mine).read);
     expect(await listing(dir)).toEqual({ [`${KB}/a.md`]: 'content 1' });
     expect(await fs.readdir(at)).toEqual([WS]);
+    expect((await fs.readdir(base)).sort()).toEqual([String(process.pid), String(process.ppid)].sort());
 
     const other = new Map([['a.md', '9']]);
     const otherDir = await folders.sync('bob%2Fdraft', KB, other, reader(other).read);

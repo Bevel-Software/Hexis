@@ -57,9 +57,12 @@ export class FloatingReads {
     private readonly repoDir: string,
   ) {}
 
-  /** The commit a draft at `tip` (its tree `tipTree`) is read at while the default branch stands at `main`. */
-  at(tip: string, tipTree: string, main: string): Promise<ReadCommit> {
-    if (tip === main) return Promise.resolve({ commit: tip, tree: tipTree });
+  /**
+   * The commit a draft at `tip` is read at while the default branch stands
+   * at `main`, with its tree. Git is asked once for each pair of tips; a
+   * read of a draft whose tips have not moved starts no process.
+   */
+  at(tip: string, main: string): Promise<ReadCommit> {
     const key = `${tip} ${main}`;
     let found = this.answers.get(key);
     if (found) {
@@ -68,7 +71,7 @@ export class FloatingReads {
       this.answers.set(key, found);
       return found;
     }
-    found = this.make(tip, tipTree, main);
+    found = this.make(tip, main);
     // One that failed is not remembered: the next read asks git again.
     found.catch(() => this.answers.delete(key));
     this.answers.set(key, found);
@@ -105,15 +108,17 @@ export class FloatingReads {
     return found;
   }
 
-  private async make(tip: string, tipTree: string, main: string): Promise<ReadCommit> {
+  private async make(tip: string, main: string): Promise<ReadCommit> {
+    // Each tip's tree and date, the draft's first (one line when the two are the same commit).
+    const shown = (await this.runner.run(this.repoDir, ['show', '-s', '--format=%T %ct', ...new Set([tip, main])])).stdout.trim().split('\n');
+    const [tipTree, tipTime] = (shown[0] ?? '').trim().split(' ');
+    const [mainTree, mainTime] = (shown[tip === main ? 0 : 1] ?? '').trim().split(' ');
+    if (!tipTree || !mainTree || !tipTime || !mainTime) throw new Error(`git show gave no tree and date for ${tip} and ${main}`);
     const own: ReadCommit = { commit: tip, tree: tipTree };
+    if (tip === main) return own;
     const base = await this.baseOf(tip, main);
     // Unrelated histories float on nothing; a default branch with nothing new is the draft as it is.
     if (base === null || base === main) return own;
-    const shown = (await this.runner.run(this.repoDir, ['show', '-s', '--format=%T %ct', tip, main])).stdout.trim().split('\n');
-    const [, tipTime] = (shown[0] ?? '').trim().split(' ');
-    const [mainTree, mainTime] = (shown[1] ?? '').trim().split(' ');
-    if (!mainTree || !tipTime || !mainTime) throw new Error(`git show gave no tree and date for ${tip} and ${main}`);
     const theirs: ReadCommit = { commit: main, tree: mainTree };
     // A draft with no commit of its own is the default branch.
     if (base === tip) return theirs;

@@ -1015,3 +1015,23 @@ export const accessHeadSeeds = pgTable('access_head_seeds', {
   declaring: jsonb('declaring').notNull().$type<Array<[string, string]>>(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
+
+/**
+ * The shared stores of the state contracts (`contracts/state`): small records
+ * one request leaves for a later one, which may land on another
+ * server-worker. One table for every store; `store` names which. `value` is
+ * plain JSON and is not encrypted, so a store keeps personal data out of it
+ * and out of `key` (a key made from an address is hashed by its owner).
+ * A row past `expires_at` reads as absent and is removed by a sweep.
+ */
+export const sharedState = pgTable(
+  'shared_state',
+  {
+    store: text('store').notNull(),
+    key: text('key').notNull(),
+    value: jsonb('value').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.store, t.key] }), index('shared_state_expires_at_idx').on(t.expiresAt)],
+);

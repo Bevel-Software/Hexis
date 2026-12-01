@@ -1,5 +1,5 @@
 {
-  "id": "9994393d-ddd8-4e10-9698-f651cce80551",
+  "id": "19b1c338-5932-40b6-8660-d62b4a83dec1",
   "prevId": "e3ca6ba2-8dcb-48e3-9fc3-5fea8bd7a4cb",
   "version": "7",
   "dialect": "postgresql",
@@ -808,110 +808,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.draft_saves": {
-      "name": "draft_saves",
-      "schema": "",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "branch": {
-          "name": "branch",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "path": {
-          "name": "path",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "blob_id": {
-          "name": "blob_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "mode": {
-          "name": "mode",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "author_email": {
-          "name": "author_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "author_email_bidx": {
-          "name": "author_email_bidx",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "author_name": {
-          "name": "author_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "saved_at": {
-          "name": "saved_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "save_id": {
-          "name": "save_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        }
-      },
-      "indexes": {
-        "draft_saves_by_saved_at": {
-          "name": "draft_saves_by_saved_at",
-          "columns": [
-            {
-              "expression": "saved_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "draft_saves_workspace_id_path_pk": {
-          "name": "draft_saves_workspace_id_path_pk",
-          "columns": [
-            "workspace_id",
-            "path"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "draft_saves_content": {
-          "name": "draft_saves_content",
-          "value": "(\"draft_saves\".\"blob_id\" IS NULL AND \"draft_saves\".\"mode\" IS NULL) OR (\"draft_saves\".\"blob_id\" IS NOT NULL AND \"draft_saves\".\"mode\" IN ('100644', '100755', '120000'))"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.api_tokens": {
@@ -2403,6 +2299,74 @@
           "columns": [
             "session_id",
             "ontology"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.shared_state": {
+      "name": "shared_state",
+      "schema": "",
+      "columns": {
+        "store": {
+          "name": "store",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "shared_state_expires_at_idx": {
+          "name": "shared_state_expires_at_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "shared_state_store_key_pk": {
+          "name": "shared_state_store_key_pk",
+          "columns": [
+            "store",
+            "key"
           ]
         }
       },

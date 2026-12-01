@@ -29,6 +29,8 @@ import type {
   HolderChanges,
   ProspectiveHolders,
   ResolvedPrincipal,
+  EligibleHoldersAtRef,
+  EligibleHoldersOfPath,
 } from './access-control.interface.js';
 import {
   DEFAULT_KB_LAYOUT,
@@ -38,6 +40,8 @@ import {
   platformRestoreDestination,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
+import { InvalidationRelay } from '../../shared/invalidation-relay.js';
+import type { ISignal } from '../../contracts/state/index.js';
 import {
   AccessConfigError,
   AccessUnreadableError,
@@ -79,7 +83,7 @@ import {
 import { OwnEntriesMemo, type IOwnEntriesMemo, type WorkspaceOwnEntries } from './own-entries-memo.js';
 import { TreeIndexer, type CommitPaths, type ITreeIndexer } from './tree-index.js';
 import { visitTreeListing, type ListedFile } from './commit-listing.js';
-import { frontmatterHead, frontmatterHeadOfBytes } from './frontmatter-head.js';
+import { frontmatterHead, frontmatterHeadByStarts } from './frontmatter-head.js';
 import { DISK_READS_AT_ONCE, HEAD_MAP_LIMITS, HeadMaps, type HeadMap, type HeadModelSource, type IHeadMaps } from './head-access-map.js';
 import { mapPooled } from '../../shared/map-pooled.js';
 
@@ -398,7 +402,10 @@ export { refAtCommit } from '../../shared/ref-at-commit.js';
 function storeFiles(files: StoreReadFiles): PlaceFiles {
   return {
     readText: (file) => files.readTextFile(file),
-    frontmatterHead: async (file) => frontmatterHeadOfBytes(await files.readBytes(file)),
+    // By its start, never the whole file: a transcript beside the pages may be
+    // larger than git hands over in one read, and a read that failed must not
+    // be what decides a file has no rules of its own (`readOwnEntries`).
+    frontmatterHead: (file) => frontmatterHeadByStarts((n) => files.readHead(file, n)),
     lstatOrNull: (file) => files.lstatOrNull(file),
     statOrNull: (file) => files.statOrNull(file),
     walkKb: (root, listeners) => files.walkKb(root, listeners),
@@ -1762,6 +1769,14 @@ export class AccessControlService implements IAccessControl {
       undefined,
       limits.now,
     ),
+    /**
+     * The deployment's signal (`contracts/state`). Every server-worker keeps
+     * its own copy of what this service remembers of a checkout, and a
+     * change reported to one of them ({@link invalidate}) makes all the
+     * copies wrong: with the signal, the others are told. Absent (a fixture,
+     * a single worker), a report stays in this object.
+     */
+    signal?: ISignal,
   ) {
     this.deploymentOwners = new Set(
       deploymentOwners.filter(Boolean).map((e) => canonicalEmail(e)),
@@ -1769,7 +1784,22 @@ export class AccessControlService implements IAccessControl {
     this.treeIndexMaxPaths = limits.treeIndexMaxPaths ?? AccessControlService.TREE_INDEX_MAX_PATHS;
     this.treeIndexBudget = limits.treeIndexBudget ?? AccessControlService.TREE_INDEX_BUDGET;
     this.now = limits.now ?? Date.now;
+    this.checkoutChanged = new InvalidationRelay<string>(
+      signal,
+      { name: 'access-checkout-changed' },
+      (workspaceId) => this.invalidateLocal(workspaceId),
+      // Reports from the other workers may have been missed: every checkout
+      // this worker remembers something of is treated as just changed.
+      () => {
+        for (const workspaceId of new Set([...this.cache.keys(), ...this.lastHead.keys()])) {
+          this.invalidateLocal(workspaceId);
+        }
+      },
+    );
   }
+
+  /** Tells the other server-workers when a checkout is reported changed to this one. */
+  private readonly checkoutChanged: InvalidationRelay<string>;
 
   /** How a head map reads its commit's model: through this service's own build. */
   private readonly headModels: HeadModelSource<AccessModel> = {
@@ -1859,8 +1889,22 @@ export class AccessControlService implements IAccessControl {
    * that mutate the working tree — commit, push, pull, branch switch. The
    * at-ref cache is untouched on purpose: its entries are keyed by commit,
    * and nothing that happens in a working tree changes what a commit holds.
+   *
+   * The checkout is on the disk every server-worker shares, so the report is
+   * passed on: each of the others drops its own copy, as this one does.
    */
   invalidate(workspaceId: string): void {
+    this.invalidateLocal(workspaceId);
+    this.checkoutChanged.announce(workspaceId);
+  }
+
+  /**
+   * {@link invalidate} for THIS server-worker's copy only. For a listener
+   * that already runs on every worker (a tap on the event bus, a commit
+   * listener with the `every-worker` audience): each worker drops its own
+   * copy there, and none needs telling.
+   */
+  invalidateLocal(workspaceId: string): void {
     this.cache.delete(workspaceId);
     this.ownEntriesMemo.drop(workspaceId);
     this.generation++;
@@ -2815,34 +2859,34 @@ export class AccessControlService implements IAccessControl {
     }
   }
 
-  async eligibleWritersForPathsAtRef(
+  eligibleWritersForPathsAtRef(workspaceId: string, ref: string, relativePaths: string[]): Promise<EligibleHoldersAtRef> {
+    return this.eligibleHoldersForPathsAtRef(workspaceId, ref, relativePaths, 'write');
+  }
+
+  eligibleOwnersForPathsAtRef(workspaceId: string, ref: string, relativePaths: string[]): Promise<EligibleHoldersAtRef> {
+    return this.eligibleHoldersForPathsAtRef(workspaceId, ref, relativePaths, 'owner');
+  }
+
+  /**
+   * The holders of `verb` per path at `ref`, in one model load and one
+   * batched own-entries read: the one mechanism behind both the writers and
+   * the owners of a request's paths, so the two cannot resolve differently.
+   */
+  private async eligibleHoldersForPathsAtRef(
     workspaceId: string,
     ref: string,
     relativePaths: string[],
-  ): Promise<Map<
-    string,
-    {
-      roles: string[];
-      users: { name: string; email: string }[];
-      emails: Set<string>;
-      excludedEmails?: Set<string>;
-    }
-  > | null> {
-    const result = new Map<
-      string,
-      {
-        roles: string[];
-        users: { name: string; email: string }[];
-        emails: Set<string>;
-        excludedEmails?: Set<string>;
-      }
-    >();
-    // Machine-owned paths resolve without the model — same answer
-    // eligibleWritersAtRef gives (including at a ref with no usable
+    verb: 'write' | 'owner',
+  ): Promise<EligibleHoldersAtRef> {
+    const result = new Map<string, EligibleHoldersOfPath>();
+    // Machine-owned paths resolve their WRITERS without the model — same
+    // answer eligibleWritersAtRef gives (including at a ref with no usable
     // roles.yaml), so batched consumers (CR owner-routing, approval state)
-    // agree with the single-path surface.
+    // agree with the single-path surface. The rule is a write rule only (see
+    // machineOwnedWriteRule): their owners resolve through the model, as
+    // canOwner and eligibleOwners resolve them.
     for (const p of relativePaths) {
-      if (p === SYNCED_GROUPS_YAML) {
+      if (verb === 'write' && p === SYNCED_GROUPS_YAML) {
         result.set(p, {
           roles: [],
           users: [{ name: DIRECTORY_SYNC_BOT_NAME, email: DIRECTORY_SYNC_BOT_EMAIL }],
@@ -2862,9 +2906,9 @@ export class AccessControlService implements IAccessControl {
     for (const p of relativePaths) {
       if (result.has(p)) continue;
       const own = owns.get(p) ?? null;
-      const display = eligibleHoldersResolved(loaded.model, 'write', p, own);
-      const emails = new Set(eligibleHolderEmailsResolved(loaded.model, 'write', p, own).keys());
-      const excludedEmails = ineligibleNamedEmailsResolved(loaded.model, 'write', p, own);
+      const display = eligibleHoldersResolved(loaded.model, verb, p, own);
+      const emails = new Set(eligibleHolderEmailsResolved(loaded.model, verb, p, own).keys());
+      const excludedEmails = ineligibleNamedEmailsResolved(loaded.model, verb, p, own);
       result.set(p, { roles: display.roles, users: display.users, emails, excludedEmails });
     }
     return result;
@@ -3062,7 +3106,7 @@ export class AccessControlService implements IAccessControl {
    * over a tree of megabyte transcripts reads a line of each, not the tree.
    */
   private async readOwnEntries(
-    { repoDir, files }: AccessPlace,
+    { repoDir, files, commit }: AccessPlace,
     relativePath: string,
   ): Promise<OwnEntries | null> {
     if (relativePath === 'roles.yaml') return null;
@@ -3070,7 +3114,17 @@ export class AccessControlService implements IAccessControl {
     let text: string;
     try {
       text = isAccessMdPath(relativePath) ? await files.readText(file) : await files.frontmatterHead(file);
-    } catch {
+    } catch (err) {
+      // A branch read from the repository: only "there is no such file to
+      // read" (nothing there, a folder, a link that leads nowhere or round)
+      // says the path has no rules of its own. Any other failure is git's,
+      // and a deny must not be dropped because git could not be asked: the
+      // check fails closed, the way every other git read of the rules does
+      // (`AccessUnreadableError`, a 503).
+      const code = (err as { code?: unknown } | null)?.code;
+      if (commit !== null && !isAbsence(err) && code !== 'EISDIR' && code !== 'ELOOP') {
+        throw new AccessUnreadableError(commit, relativePath);
+      }
       return null;
     }
     return ownEntriesFromText(text, relativePath);

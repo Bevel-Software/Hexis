@@ -1,1 +1,0 @@
-ALTER TABLE "draft_saves" ADD COLUMN "touches_access" boolean DEFAULT false NOT NULL;

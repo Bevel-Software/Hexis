@@ -134,6 +134,7 @@ function platformRegistry(): ToolRegistry {
     notes: new ToolDescriptionNotes(),
   });
   registerToolManualsTools(registry, express.Router(), pass, handler, nothing, {
+    publicFrontendUrl: 'https://kb.example',
     accessControl: nothing,
     variableStatus: nothing,
     kb,

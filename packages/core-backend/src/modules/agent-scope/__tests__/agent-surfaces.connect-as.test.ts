@@ -144,6 +144,7 @@ async function start(opts: { agentScope?: boolean } = {}): Promise<string> {
   const router = express.Router();
   registerSkillsTools(registry, router, toolAuth, th, skillService);
   registerToolManualsTools(registry, router, toolAuth, th, toolManualService, {
+    publicFrontendUrl: 'https://kb.example',
     accessControl: { canWrite: async () => false } as never,
     variableStatus: { statusFor: async () => [] },
     kb: { defaultBranch: 'main', defaultWorkspaceId: () => 'ws-main' },

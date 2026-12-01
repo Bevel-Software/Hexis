@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CodeModeUtcpClient } from '@utcp/code-mode';
 import type { ProxiedTool } from '../proxied-tool.js';
 import { dispatchToolCall } from '../dispatch.js';
+import { DownstreamToolError } from '../downstream-tool-errors.js';
 
 const tool: ProxiedTool = {
   utcpName: 'KNOWLEDGE_BASE.read_file',
@@ -45,5 +46,53 @@ describe('dispatchToolCall', () => {
     const result = await dispatchToolCall(clientYielding(['partial'], new Error('boom')), tool, {});
     expect(result.isError).toBe(true);
     expect((result.content[0] as { text: string }).text).toMatch(/read_file.*failed.*boom/);
+  });
+
+  describe('a note for a failure a credential could explain', () => {
+    const NOTE = 'Check what your credential may reach.';
+    const lookup = vi.fn(async (): Promise<string | undefined> => NOTE);
+    const failing = (error: Error) => dispatchToolCall(clientYielding([], error), tool, {}, undefined, { accessFailureNote: lookup });
+    const text = (r: Awaited<ReturnType<typeof failing>>) => (r.content[0] as { text: string }).text;
+
+    it("follows the service's own words on 401, 403 and 404, whether the status is stated or carried", async () => {
+      for (const status of [401, 403, 404]) {
+        const stated = text(await failing(new Error(`HTTP ${status} calling tool 'github.get_repo': Not Found`)));
+        expect(stated).toBe(`The "read_file" tool failed: HTTP ${status} calling tool 'github.get_repo': Not Found ${NOTE}`);
+        const carried = text(await failing(Object.assign(new Error('Not Found'), { status })));
+        expect(carried).toBe(`The "read_file" tool failed: Not Found ${NOTE}`);
+        // An axios-shaped failure carries the status one level down.
+        const nested = text(await failing(Object.assign(new Error('Not Found'), { response: { status } })));
+        expect(nested).toBe(`The "read_file" tool failed: Not Found ${NOTE}`);
+      }
+    });
+
+    it('is not added to any other failure, nor looked up for one, nor when the surface gives none', async () => {
+      lookup.mockClear();
+      expect(text(await failing(new Error("HTTP 500 calling tool 'github.get_repo': Server Error")))).not.toContain(NOTE);
+      expect(text(await failing(Object.assign(new Error('HTTP 404 Not Found'), { status: 502 })))).not.toContain(NOTE);
+      expect(text(await failing(new Error('boom')))).not.toContain(NOTE);
+      expect(lookup).not.toHaveBeenCalled();
+      const none = await dispatchToolCall(clientYielding([], new Error('HTTP 404 Not Found')), tool, {});
+      expect((none.content[0] as { text: string }).text).toBe('The "read_file" tool failed: HTTP 404 Not Found');
+      // A tool with no personal credential: the lookup answers nothing, and nothing is added.
+      lookup.mockResolvedValueOnce(undefined);
+      expect(text(await failing(new Error('HTTP 404 Not Found')))).toBe('The "read_file" tool failed: HTTP 404 Not Found');
+    });
+
+    it('leaves the failure as it is when the lookup itself fails', async () => {
+      lookup.mockRejectedValueOnce(new Error('catalog unavailable'));
+      const result = await failing(new Error('HTTP 404 Not Found'));
+      expect(result.isError).toBe(true);
+      expect(text(result)).toBe('The "read_file" tool failed: HTTP 404 Not Found');
+    });
+
+    it("follows an MCP server's own failed answer as a block of its own, leaving that answer as sent", async () => {
+      const answer = { content: [{ type: 'text', text: 'HTTP 403: you may not read this project' }], isError: true };
+      const refused = await failing(new DownstreamToolError(answer));
+      expect(refused.isError).toBe(true);
+      expect(refused.content).toEqual([...answer.content, { type: 'text', text: NOTE }]);
+      const other = await failing(new DownstreamToolError({ content: [{ type: 'text', text: 'The query is malformed.' }], isError: true }));
+      expect(other.content).toEqual([{ type: 'text', text: 'The query is malformed.' }]);
+    });
   });
 });

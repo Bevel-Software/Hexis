@@ -3,6 +3,9 @@
  * module imports from here, never from the files: they are the module's own
  * layout and free to move. Export what another module needs; nothing more.
  */
-export { fetchMarketplaceRegistration } from './services/github-facade.api';
+// Whether the deployment is registered with Claude, for the page that offers
+// the Cowork route (External agent access): read each time its plugins row is
+// opened, and again on a retry.
+export { useMarketplaceRegistration } from './useMarketplaceRegistration';
 export { isSettingsNavPath, registrySettingsPages, useMenuSections, useSettingsNavPaths } from './settings-nav-items';
 export type { MenuSections } from './settings-nav-items';
