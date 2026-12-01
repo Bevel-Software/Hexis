@@ -408,6 +408,53 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
   });
 });
 
+describe('a bundle that fails, and the next that lands', () => {
+  it('are told, each once, with the draft; the saves stay through the failure, and a draft that only waits is told of neither', async () => {
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record, rows } = savesTable();
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide, saved\n')), ANN);
+    const real = new NodeGitRunner();
+    let down = true;
+    const runner = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
+      run: (async (cwd: string, args: string[], opts?: unknown) => {
+        if (args[0] === 'push' && down) throw new Error('the remote is not answering');
+        return (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as NodeGitRunner['run'],
+    });
+    const told: string[] = [];
+    const bundler = new DraftBundler({
+      saves,
+      runner,
+      repoDir: repo,
+      failed: (e) => told.push(`failed ${e.workspaceId} ${e.branch}: ${(e.err as Error).message}`),
+      published: (e) => {
+        told.push(`published ${e.workspaceId} ${e.branch}`);
+        // A listener that throws is its own trouble, never the bundle's.
+        throw new Error('listener');
+      },
+    });
+    const settled = () => new Promise((r) => setTimeout(r, 0));
+
+    await expect(bundler.bundle(WS, DRAFT)).rejects.toThrow('not answering');
+    await settled();
+    expect(told).toEqual([`failed ${WS} ${DRAFT}: the remote is not answering`]);
+    expect(rows.size).toBe(1);
+
+    down = false;
+    expect((await bundler.bundle(WS, DRAFT)).kind).toBe('committed');
+    await settled();
+    expect(told).toEqual([`failed ${WS} ${DRAFT}: the remote is not answering`, `published ${WS} ${DRAFT}`]);
+
+    // Nothing to bundle, and a draft the remote does not have: neither a failure nor a landing.
+    await bundler.bundle(WS, DRAFT);
+    const gone = savesTable();
+    gone.rows.set('x', { workspaceId: 'zed%2Fgone', branch: 'zed/gone', path: 'A.md', blobId: await store.putContent(Buffer.from('a')), mode: '100644', ...ANN, savedAt: new Date(), saveId: 's' });
+    await new DraftBundler({ saves: gone.saves, runner: real, repoDir: repo, failed: () => told.push('failed'), published: () => told.push('published') }).bundle('zed%2Fgone', 'zed/gone');
+    await settled();
+    expect(told).toHaveLength(2);
+  });
+});
+
 describe('a bundle’s commit, announced', () => {
   it('goes out from the git service, as a save’s commit does: the person, and the paths under the repository folder', () => {
     const hooks = new VersionControlHooks();

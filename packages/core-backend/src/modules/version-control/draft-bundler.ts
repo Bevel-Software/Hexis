@@ -50,6 +50,14 @@ export interface DraftBundlerOptions {
    * weighed against the default branch, as before drafts were read over it.
    */
   readonly defaultBranch?: { name(): string; head(): Promise<string | null> };
+  /**
+   * Told when a bundle of the draft failed (its saves stay, and the next pass
+   * tries again), and when one went through after that: what raises and
+   * clears the "not reaching the remote" notice a checkout's failed push
+   * raises. A draft whose saves only wait (`held`, `no-branch`) is neither.
+   */
+  readonly failed?: (event: { workspaceId: string; branch: string; err: unknown }) => void;
+  readonly published?: (event: { workspaceId: string; branch: string }) => void;
   /** Told of each person's commit once its bundle landed, as a save's commit tells (`commitLanded`). */
   readonly landed?: (event: BundledCommit & { workspaceId: string; branch: string }) => void;
 }
@@ -104,6 +112,12 @@ export class DraftBundler {
     const prior = this.running.get(workspaceId) ?? Promise.resolve<BundleOutcome>({ kind: 'nothing' });
     const next = prior.catch(() => undefined).then(() => this.bundleOnce(workspaceId, branch, opts.settle ?? false));
     this.running.set(workspaceId, next);
+    void next.then(
+      (outcome) => {
+        if (outcome.kind === 'committed' || outcome.kind === 'unchanged') this.tell(() => this.opts.published?.({ workspaceId, branch }));
+      },
+      (err: unknown) => this.tell(() => this.opts.failed?.({ workspaceId, branch, err })),
+    );
     void next.finally(() => {
       if (this.running.get(workspaceId) === next) this.running.delete(workspaceId);
     }).catch(() => undefined);
@@ -118,6 +132,15 @@ export class DraftBundler {
       } catch (err) {
         log.warn(`could not bundle the saves of ${branch}; they stay, and the next pass tries again`, { err });
       }
+    }
+  }
+
+  /** A listener that throws changes nothing about the bundle it was told of. */
+  private tell(listener: () => void): void {
+    try {
+      listener();
+    } catch (err) {
+      log.warn('a listener of a bundle threw:', { err });
     }
   }
 

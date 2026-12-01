@@ -92,6 +92,12 @@ export class DraftReviewLedger {
     return { before: row.blobId === null ? null : await this.content.get(row.blobId) };
   }
 
+  /** The content id of every row, of every draft: what the repository must keep (`keepThroughCollection`). */
+  async contentIds(): Promise<string[]> {
+    const rows = await this.db.selectDistinct({ blobId: draftReviewBaselines.blobId }).from(draftReviewBaselines);
+    return rows.map((r) => r.blobId).filter((id): id is string => id !== null);
+  }
+
   /** The bytes of a content id a row names. */
   bytesOf(blobId: string): Promise<Buffer> {
     return this.content.get(blobId);

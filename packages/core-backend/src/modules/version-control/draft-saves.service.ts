@@ -94,6 +94,12 @@ export class DraftSavesService {
     return rows.map(toSave);
   }
 
+  /** The content id of every save not in a commit yet, of every draft: what the repository must keep (`keepThroughCollection`). */
+  async contentIds(): Promise<string[]> {
+    const rows = await this.db.selectDistinct({ blobId: draftSaves.blobId }).from(draftSaves);
+    return rows.map((r) => r.blobId).filter((id): id is string => id !== null);
+  }
+
   /** The save of one file of the draft not in a commit yet, or null. */
   async saveAt(workspaceId: string, path: string): Promise<DraftSave | null> {
     const [row] = await this.db

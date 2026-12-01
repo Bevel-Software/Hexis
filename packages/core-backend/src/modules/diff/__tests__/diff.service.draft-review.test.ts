@@ -172,6 +172,10 @@ describe('the review of a draft with no checkout', () => {
       'KnowledgeBase/data.csv': 'a,b\n1,2\n',
     });
     expect(await pending()).toEqual([`modified ${K}/Guide.md`, `added ${K}/New.md`, `deleted ${K}/Old.md`]);
+    // A row of a file the review does not show (from a rule since changed) is not listed either.
+    kept.rows.set('KnowledgeBase/data.csv', { blobId: null, notedAt: new Date() });
+    expect(await pending()).toHaveLength(3);
+    kept.rows.delete('KnowledgeBase/data.csv');
     expect(await diff.fileDiff(WS, `${K}/Guide.md`)).toEqual({
       path: `${K}/Guide.md`,
       kind: 'modified',

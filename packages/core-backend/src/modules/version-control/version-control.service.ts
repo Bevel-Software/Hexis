@@ -2025,6 +2025,20 @@ export class VersionControlService implements IVersionControlService {
   private readonly gitSyncFailing = new Set<string>();
 
   /**
+   * A draft with no checkout: its bundle of saves failed to reach the remote
+   * (`DraftBundler`), or one went through. Announced as a checkout's failed
+   * and recovered push are, so its people learn the saves are not landing
+   * instead of only the log knowing.
+   */
+  noteBundleFailed(workspaceId: string, branch: string, err: unknown): void {
+    this.noteGitSyncFailed(workspaceId, branch, err);
+  }
+
+  noteBundlePublished(workspaceId: string, branch: string): void {
+    this.noteGitSyncOk(workspaceId, branch);
+  }
+
+  /**
    * Announce that a push landed. Emits only when this workspace was previously
    * failing — see `gitSyncFailing`.
    */

@@ -1093,6 +1093,8 @@ export async function createCoreServices(
   // The review panel a draft opens with reads a draft with no checkout from the repository too.
   diffService.readCheckoutlessFromStore();
   diffService.reviewDraftsWith(draftReview);
+  // Neither a save not in a commit yet nor what a review row holds is named by a branch: the repository keeps them through its collections.
+  kbRepository.keepThroughCollection(async () => [...(await draftSaves.contentIds()), ...(await draftReview.contentIds())]);
   // Late-bind the diff service into WorkspaceService so file writes/moves
   // trigger backup updates. (GitService used to take a diffService too — for
   // the post-switch backup reseed — but switchBranch is gone with the
@@ -1860,6 +1862,9 @@ export async function createCoreServices(
     repoDir: kbRepository.dir,
     // What the draft's reads follow: a save is weighed against it (see `DraftBundler`).
     defaultBranch: { name: () => kb.defaultBranch, head: () => workspaceService.defaultBranchHead() },
+    // A bundle that fails is told to the draft's people, as a checkout's failed push is; the next one that lands clears it.
+    failed: ({ workspaceId, branch, err }) => versionControlService.noteBundleFailed(workspaceId, branch, err),
+    published: ({ workspaceId, branch }) => versionControlService.noteBundlePublished(workspaceId, branch),
     landed: ({ workspaceId, branch, paths, authorEmail }) => {
       void authService.getUserByEmail(authorEmail).then(
         (byUser) => {

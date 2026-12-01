@@ -85,6 +85,14 @@ export interface IKbRepository {
    * nothing else does. Never throws.
    */
   maintain(): Promise<void>;
+  /**
+   * Content the repository holds that no branch names yet, and must keep:
+   * the saves of drafts with no checkout that are not in a commit, and what
+   * their review ledgers hold. `ids` answers their object ids, asked each
+   * time before a collection (`maintain`), which then spares them however
+   * old they are. A collection whose ids cannot be read does not run.
+   */
+  keepThroughCollection(ids: () => Promise<readonly string[]>): void;
   /** The last time the repository reached the remote and whether it worked; null before any attempt. */
   lastContact(): { at: number; ok: boolean } | null;
   /** Why the last fetch failed, redacted; null when it did not. */

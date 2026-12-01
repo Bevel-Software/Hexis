@@ -106,6 +106,9 @@ export function repositoryDirFor(workspacesRoot: string, kbDirName: string, over
  * Errors other than absence propagate: a `.git` that could not be read has
  * not been shown to be anything.
  */
+/** The ref that names content no branch names yet, so a collection spares it (`KbRepository.keepThroughCollection`). */
+export const KEPT_CONTENT_REF = 'refs/kb-kept/content';
+
 export type WorkingCopyShape = 'worktree' | 'clone' | 'broken' | 'none';
 
 export async function workingCopyShape(checkoutDir: string): Promise<WorkingCopyShape> {
@@ -370,10 +373,37 @@ export class KbRepository implements IKbRepository {
     });
   }
 
+  private keptContent: (() => Promise<readonly string[]>) | null = null;
+
+  keepThroughCollection(ids: () => Promise<readonly string[]>): void {
+    this.keptContent = ids;
+  }
+
+  /**
+   * Name the content that must be kept (`keepThroughCollection`) from a
+   * ref of the repository's own, so the collection that follows spares it:
+   * one tree listing every object, under `refs/kb-kept/content`. Never
+   * pushed, and not among the refs a fetch prunes. An id whose object is
+   * already gone is listed all the same: the tree only has to name them.
+   */
+  private async keepContent(): Promise<void> {
+    if (!this.keptContent) return;
+    const ids = [...new Set(await this.keptContent())].filter((id) => /^[0-9a-f]{40,64}$/.test(id));
+    if (ids.length === 0) {
+      await this.git(['update-ref', '-d', KEPT_CONTENT_REF]).catch(() => undefined);
+      return;
+    }
+    const listing = ids.map((id, i) => `100644 blob ${id}\t${i}`).join('\0');
+    const { stdout } = await this.gitRunner.run(this.dir, ['mktree', '-z', '--missing'], { input: `${listing}\0` });
+    await this.git(['update-ref', KEPT_CONTENT_REF, stdout.trim()]);
+  }
+
   /** See the contract. `gc --auto` decides for itself whether there is enough loose to pack. */
   async maintain(): Promise<void> {
     try {
       if (!(await this.exists())) return;
+      // First, and inside the try: content that could not be named to be kept is not collected past.
+      await this.keepContent();
       await this.git(['-c', 'gc.auto=6700', 'gc', '--auto', '--quiet'], Math.max(this.gitRunner.defaultTimeoutMs, FIRST_FETCH_TIMEOUT_MS));
     } catch (err) {
       log.warn('garbage collection of the knowledge-base repository failed; it is tried again at the next start:', {
