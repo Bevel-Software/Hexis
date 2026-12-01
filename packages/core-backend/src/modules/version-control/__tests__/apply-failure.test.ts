@@ -254,7 +254,7 @@ describe('POST /workflow/change-requests/:n/merge — a failed apply reaches eve
     expect(JSON.stringify(h.emitted)).not.toContain('Secret.md');
     // Said in place of the why, to a clicker not shown to read the request's files.
     expect(h.emitted.find((e) => e.kind === 'change-request-merge-failed')).toMatchObject({ reason: APPLY_FAILURE_REASON_WITHHELD });
-    expect(JSON.stringify(h.emitted)).not.toContain('Secret.md');
+    expect(h.versionControl.mergeChangeRequest).not.toHaveBeenCalled();
   });
 
   it('a landed apply records no failure', async () => {

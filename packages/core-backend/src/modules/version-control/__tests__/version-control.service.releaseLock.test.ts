@@ -210,10 +210,12 @@ describe('VersionControlService.releaseLock — new (enqueue, no synchronous com
     expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['lock-released', 'file-changed']);
     expect(emitSpy.mock.calls[1]![0]).toMatchObject({ kind: 'file-changed', path: 'foo.md', newSha: null, byUserId: USER.id });
 
-    // An editor opened and closed with nothing written: the lock goes, and no file changed.
+    // An editor opened and closed with nothing written (a lock of its own, taken afresh): the lock goes, and no file changed.
     saved = [];
     emitSpy.mockClear();
-    await svc.releaseLock('ws-1', 'feat/x', 'foo.md', USER);
+    const again = makeFacade(makeGit(), makeFileLocks(USER.id), makePending(), events);
+    again.bundleDraftsWith({ bundle: async () => {}, pending: async () => false, writesToStore: async () => true, savedPaths: async () => saved });
+    await again.releaseLock('ws-1', 'feat/x', 'foo.md', USER);
     expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['lock-released']);
   });
 

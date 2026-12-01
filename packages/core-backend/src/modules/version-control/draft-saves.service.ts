@@ -115,7 +115,7 @@ export class DraftSavesService {
     return row ? toSave(row) : null;
   }
 
-  /** The drafts with a save made before `savedBefore`: the ones a bundle is due for. */
+  /** The drafts holding a save made more than `ageMs` ago, by the database's clock (the one that stamped it): what the bundler's pass bundles. */
   async draftsWithSavesOlderThan(ageMs: number): Promise<Array<{ workspaceId: string; branch: string }>> {
     return this.db
       .selectDistinct({ workspaceId: draftSaves.workspaceId, branch: draftSaves.branch })
