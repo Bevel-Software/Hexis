@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * pins, from the spec ("The local proxy reports the harness"):
  *
  * - "Key mode sends the header": after the harness's `initialize` named
- *   `claude-code/2.1.3`, the CLI's upstream requests carry
+ *   `claude-code/2.1.3`, the CLI's REST read and its MCP request carry
  *   `X-Bevel-Client: claude-code/2.1.3` — so the workspace can name the harness,
  *   not the proxy's own MCP client.
  * - "Harness without a name": an `initialize` that names no client sends no
@@ -46,6 +46,8 @@ let base = '';
 let home = '';
 /** Headers of every `/api/config` request, in order — the first upstream read the CLI makes. */
 const configRequests: http.IncomingHttpHeaders[] = [];
+/** Headers of every request to the workspace's MCP endpoint — the remote manual's transport. */
+const mcpRequests: http.IncomingHttpHeaders[] = [];
 
 beforeAll(async () => {
   home = await fs.mkdtemp(path.join(os.tmpdir(), 'hexis-client-header-'));
@@ -56,6 +58,15 @@ beforeAll(async () => {
       res.end(JSON.stringify({ mcpUrl: `${base}/api/mcp`, agentInstructions: false }));
       return;
     }
+    if (req.url?.startsWith('/api/agent/all-tools') || req.url?.startsWith('/api/agent/tools/list_local_tools')) {
+      // No manuals: discovery goes on to the workspace's own MCP endpoint.
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ manuals: [], tools: [] }));
+      return;
+    }
+    if (req.url?.startsWith('/api/mcp')) mcpRequests.push(req.headers);
+    // Every other request, the MCP endpoint included, is refused: the test
+    // needs only the headers the MCP request arrived with.
     res.writeHead(404).end();
   });
   await new Promise<void>((resolve) => stub.listen(0, '127.0.0.1', resolve));
@@ -64,6 +75,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   configRequests.length = 0;
+  mcpRequests.length = 0;
 });
 
 afterAll(async () => {
@@ -131,6 +143,11 @@ describe('the proxy reports the harness', () => {
         // The first upstream read carries the header (spec: key mode sends the header).
         await vi.waitFor(() => expect(configRequests.length).toBeGreaterThan(0), { timeout: 30_000 });
         expect(configRequests[0]!['x-bevel-client']).toBe('claude-code/2.1.3');
+
+        // The remote manual's MCP transport carries it too, beside the key.
+        await vi.waitFor(() => expect(mcpRequests.length).toBeGreaterThan(0), { timeout: 30_000 });
+        expect(mcpRequests[0]!['x-bevel-client']).toBe('claude-code/2.1.3');
+        expect(mcpRequests[0]!.authorization).toBe('Bearer bevel_e2e');
 
         // The held initialize was replayed: the proxy's server answers it.
         await vi.waitFor(

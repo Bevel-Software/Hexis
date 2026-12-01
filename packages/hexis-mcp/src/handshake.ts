@@ -124,7 +124,11 @@ export function identityLine(agent: AgentIdentity | null, host: string, version:
   return `[hexis-mcp ${version}] ${as} — ${from}`;
 }
 
-/** The longest name or version the `X-Bevel-Client` header carries. */
+/**
+ * The longest name or version the `X-Bevel-Client` header carries, in UTF-16
+ * code units (JavaScript's `length`), so a reader with the same rule accepts
+ * every value the proxy sends. A name with emoji reaches it sooner.
+ */
 export const MAX_CLIENT_PART_LENGTH = 128;
 
 /** One part of the header, URI-encoded, or null when it is empty, too long, has a control character or cannot be encoded. */
