@@ -106,7 +106,11 @@ async function world(name: string, draft: Files, main: Files) {
     ws, gitService, upstream, repository, seed, commit, ours, theirs, landed, checkout,
     hasCheckout: () => fs.access(checkout).then(() => true, () => false),
     /** A file of the published draft, as text; null when it is not there. */
-    published: (rel: string) => git(upstream, ['show', `${DRAFT}:${rel}`]).then((t) => t, () => null),
+    published: async (rel: string): Promise<string | null> => {
+      // Absent is asked, not inferred from a failure: a broken ref or remote fails the test.
+      const listed = (await git(upstream, ['ls-tree', '--name-only', DRAFT, '--', rel])).trim();
+      return listed === '' ? null : git(upstream, ['show', `${DRAFT}:${rel}`]);
+    },
     remoteTip: async () => (await git(upstream, ['rev-parse', DRAFT])).trim(),
   };
 }
@@ -279,6 +283,15 @@ describe('a merge into a draft with no checkout', () => {
     await expect(late).rejects.toMatchObject({ status: 409, payload: { kind: 'branch-busy', branch: DRAFT } });
     expect(await busy.remoteTip()).toBe(moved);
     expect(busy.landed).toEqual([]);
+
+    // A refusal of the host's own (a hook that declines) is not "the draft moved": it is passed on as it is.
+    const guarded = await world('guarded', { 'shared.md': 'line 1\nline 2, by the draft\nline 3\n' }, {});
+    await fs.mkdir(path.join(guarded.upstream, 'hooks'), { recursive: true });
+    await fs.writeFile(path.join(guarded.upstream, 'hooks', 'pre-receive'), '#!/bin/sh\necho "not through this door" >&2\nexit 1\n', { mode: 0o755 });
+    const declined = guarded.gitService.restorePathsInStore(WS, guarded.theirs, ['shared.md'], ANN, 'Revert shared.md');
+    await expect(declined).rejects.toThrow(/hook declined|not through this door/);
+    await expect(declined).rejects.not.toMatchObject({ payload: { kind: 'branch-busy' } });
+    expect(await guarded.remoteTip()).toBe(guarded.ours);
 
     // A draft that has a checkout is changed there, never behind it.
     const onDisk = await world('disk', { 'mine.md': 'only the draft\n' }, {});

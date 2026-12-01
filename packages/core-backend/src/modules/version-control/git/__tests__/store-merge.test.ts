@@ -15,8 +15,9 @@ import { StoreMergeUnsupportedError, commitInStore, entryInTree, mergeInStore, s
  */
 
 const execFileAsync = promisify(execFile);
-const ENV = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-const git = async (cwd: string, args: string[]) => (await execFileAsync('git', args, { cwd, env: ENV })).stdout.toString();
+// The environment is read at each call: `beforeAll` sets git's line-ending override after this module is loaded.
+const git = async (cwd: string, args: string[]) =>
+  (await execFileAsync('git', args, { cwd, env: { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' } })).stdout.toString();
 
 let root: string;
 let seed: string;

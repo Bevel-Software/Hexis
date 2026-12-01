@@ -97,10 +97,11 @@ describe('mergeChangeRequest — roles.yaml preservation guard', () => {
     } as unknown as IChangeRequestReviewService;
 
     const workspaceService = {
-      getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
-
-      // Opened to be read: the same workspace, with no checkout asked for.
-
+      // The guard opens the request's head to be read: a checkout of it asked for fails the merge.
+      getOrCreateForBranch: vi.fn(async (branch: string) => {
+        if (branch === HEAD) throw new Error(`a checkout of "${branch}" was asked for`);
+        return { id: encodeURIComponent(branch) };
+      }),
       openForReading: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
       getWorkspacePath: vi.fn(async (id: string) => path.join(root, id)),
     } as unknown as WorkspaceService;

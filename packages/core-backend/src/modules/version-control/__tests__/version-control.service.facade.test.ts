@@ -102,9 +102,7 @@ function makeWorkspaceService(): WorkspaceService {
     getWorkspacePath: vi.fn().mockResolvedValue('/tmp/ws'),
     sweepOrphanedWorkspaces: vi.fn().mockResolvedValue({ removed: [] }),
     getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
-
     // Opened to be read: the same workspace, with no checkout asked for.
-
     openForReading: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
     ensureRemotesFetched: vi.fn().mockResolvedValue(undefined),
     hasBootstrappedWorkspace: vi.fn().mockResolvedValue(false),
