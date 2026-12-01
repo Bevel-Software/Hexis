@@ -458,9 +458,7 @@ export function registerVersionControlTools(
     name: 'open_change_request',
     description:
       'Open a change request from a draft branch into a target branch. A draft that conflicts with the ' +
-      'latest target is refused with a `change-request-conflicts` error naming the affected paths ' +
-      '(sync it with `update_branch`, then open again). A draft that has a working copy on the server ' +
-      'has the latest target merged into it first; a new draft is not changed by being proposed. ' +
+      'latest target is refused (`change-request-conflicts`, with the paths): sync it with `update_branch` first. ' +
       'Answers a SUMMARY, not the request\'s content: `url` first (hand it to the user), then `number`, ' +
       '`title`, `state`, `sourceBranch`, `targetBranch`, `approvals` (who must approve each file), ' +
       '`mergeBlockedReasons` (what blocks the merge), and `files` — the changed paths with their kind of ' +
