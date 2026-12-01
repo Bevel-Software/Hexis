@@ -2889,7 +2889,8 @@ export class GitService implements IGitService {
    */
   async remoteBranchExists(workspaceId: string, branch: string): Promise<boolean> {
     assertValidBranchName(branch);
-    return this.originHasBranch(await this.repoDir(workspaceId), branch);
+    // Asked of the remote, from wherever the workspace's refs are: no checkout is made to ask.
+    return this.originHasBranch(await this.refsCwd(workspaceId), branch);
   }
 
   /** Origin's tip of `branch`, asked of origin itself; null when it has no such branch. */

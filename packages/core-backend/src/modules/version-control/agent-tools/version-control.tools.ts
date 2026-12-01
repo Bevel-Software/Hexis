@@ -1341,7 +1341,8 @@ export function registerVersionControlTools(
           return out;
         });
       }
-      const workspaceId = await workspaceOf(ctx, branch);
+      // Opened to be read: a draft with no checkout is merged into in the repository, with none made.
+      const workspaceId = await workspaceToRead(ctx, branch);
       /**
        * Whether the caller may read `rel` on both sides of this merge — at
        * the two COMMITS the answer says the merge was of, which is what its

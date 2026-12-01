@@ -3046,13 +3046,23 @@ export class VersionControlService implements IVersionControlService {
     // the target as a parent, so the branch never contains the target's head
     // however many times the update runs. Replayed with `--rebase-merges` it
     // stays a merge and the next push ends the loop.
-    try {
-      await this.pullWorkspace(workspaceId, { preserveMerges: true });
-    } catch (err) {
-      if (err instanceof PullRebaseConflictError) {
-        await this.queuePullConflictRecovery(workspaceId, err, user);
+    //
+    // A draft with no checkout holds nothing the remote does not: there is
+    // no checkout to freshen and no local commit to strand. Its saves held
+    // in the database become its commits first, and the merge below is made
+    // in the repository, on its published tip, and published by itself.
+    const inStore = await this.writesToStore(workspaceId);
+    if (inStore) {
+      await this.bundleDraft(detail.branch);
+    } else {
+      try {
+        await this.pullWorkspace(workspaceId, { preserveMerges: true });
+      } catch (err) {
+        if (err instanceof PullRebaseConflictError) {
+          await this.queuePullConflictRecovery(workspaceId, err, user);
+        }
+        throw err;
       }
-      throw err;
     }
     // The head an approval is pinned to is whatever is PUBLISHED on the
     // request's branch — and the pull above may just have moved it: an agent,
@@ -3097,15 +3107,16 @@ export class VersionControlService implements IVersionControlService {
     // A failed probe falls back to the old gate rather than to "push
     // anyway": a push on a clone with nothing to push is a wasted
     // round trip on every single update.
-    const hasUnpushed = await this.git
-      .hasUnpushedCommits(workspaceId)
-      .catch((err: unknown) => {
-        log.warn(
-          `could not tell whether change request #${number} has unpushed commits; falling back to whether this merge authored one`,
-          { err },
-        );
-        return !outcome.alreadyUpToDate;
-      });
+    // (A draft with no checkout has no unpushed commit to carry: its merge was published as it was made.)
+    const hasUnpushed = inStore
+      ? false
+      : await this.git.hasUnpushedCommits(workspaceId).catch((err: unknown) => {
+          log.warn(
+            `could not tell whether change request #${number} has unpushed commits; falling back to whether this merge authored one`,
+            { err },
+          );
+          return !outcome.alreadyUpToDate;
+        });
     if (hasUnpushed) {
       // A refusal answers 409 with the saved-locally sentence and leaves the
       // merge applied in the clone; the probe above makes the next update

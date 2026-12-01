@@ -347,15 +347,23 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect((await run('git', ['rev-parse', draft], { cwd: p.repository })).stdout.trim()).not.toBe(tipAsked);
 
       // Read as a request (its files, their diffs) with no checkout of the draft.
-      const detail = (await p.ok('GET', `/workflow/change-requests/${opened.number}`)) as { files: Array<{ path: string }>; headSha: string };
-      expect(detail.files.map((f) => f.path)).toEqual(['KnowledgeBase/Mine.md']);
-      expect(detail.headSha).toBe((await run('git', ['rev-parse', draft], { cwd: p.repository })).stdout.trim());
+      const detail = (await p.ok('GET', `/workflow/change-requests/${opened.number}`)) as { touchedNodePaths: string[] };
+      // What the draft changed since it left its target. The guide is among them though it now reads as the
+      // target has it: nothing was merged into the draft when it was proposed, so it is still compared with
+      // the commit it left. Applying the request changes nothing in that file.
+      expect(detail.touchedNodePaths.map((path) => path.replace(`${KB}/`, "")).sort()).toEqual(["KnowledgeBase/Guide.md", "KnowledgeBase/Mine.md"]);
       expect(await p.checkedOut(draft)).toBe(false);
 
       // Applied: the target has the draft's file, and the draft never had a checkout.
       await p.tool('merge_change_request', { number: opened.number });
       expect((await run('git', ['show', 'main:KnowledgeBase/Mine.md'], { cwd: p.repository })).stdout).toBe('# Mine\n');
       expect((await run('git', ['show', 'main:KnowledgeBase/News.md'], { cwd: p.repository })).stdout).toBe('# News\n');
+      expect(await p.checkedOut(draft)).toBe(false);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
     'keeps both when a save was made before the default branch changed the same file: neither replaces the other',
     async () => {
       const p = await startPlatform();
@@ -374,6 +382,70 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect((await run('git', ['rev-list', '--merges', '--count', draft], { cwd: p.repository })).stdout.trim()).toBe('0');
       expect((await run('git', ['show', 'main:KnowledgeBase/Guide.md'], { cwd: p.repository })).stdout).toBe('# Guide\n\nBy main.\n');
       await expect(run('git', ['merge-tree', '--write-tree', 'main', draft], { cwd: p.repository })).rejects.toThrow();
+      expect(await p.checkedOut(draft)).toBe(false);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    "is updated from its target with no checkout made: by the app's button on its request, and by the agent with a conflict it settles",
+    async () => {
+      const p = await startPlatform();
+      const draft = 'admin/updated';
+      await p.tool('create_branch', { branch: 'main', name: draft });
+      const ws = encodeURIComponent(draft);
+      const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      const log = async (format: string, range: string) => (await run('git', ['log', `--format=${format}`, range], { cwd: p.repository })).stdout.trim().split('\n');
+      await p.ok('PUT', file('KnowledgeBase/Mine.md'), { content: '# Mine\n' });
+      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Mine' })) as { number: number };
+
+      // The target moves on, with nothing the draft touches.
+      await p.mainMovesOn({ 'KnowledgeBase/News.md': '# News\n' });
+      const updated = (await p.ok('POST', `/workflow/change-requests/${opened.number}/update-from-target`)) as { headSha: string };
+      // A merge of the target, as the person, published; the request is at it.
+      expect(await p.published(draft, 'KnowledgeBase/News.md')).toBe('# News\n');
+      expect((await log('%s|%ae', draft))[0]).toBe(`Refresh ${draft} from main|admin@example.com`);
+      expect(updated.headSha).toBe((await run('git', ['rev-parse', draft], { cwd: p.repository })).stdout.trim());
+      expect(await p.checkedOut(draft)).toBe(false);
+      // Nothing more to bring in: asked again, the draft stays where it is.
+      const tip = updated.headSha;
+      await p.ok('POST', `/workflow/change-requests/${opened.number}/update-from-target`);
+      expect((await run('git', ['rev-parse', draft], { cwd: p.repository })).stdout.trim()).toBe(tip);
+
+      // Now the two change the same line: the app's button refuses, naming the file, and merges nothing.
+      await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nBy the draft.\n' });
+      await p.mainMovesOn({ 'KnowledgeBase/Guide.md': '# Guide\n\nBy main.\n' });
+      const refused = await p.call('POST', `/workflow/change-requests/${opened.number}/update-from-target`);
+      expect(refused.status).toBe(409);
+      expect(JSON.stringify(refused.body)).toContain('KnowledgeBase/Guide.md');
+
+      // The agent is shown both sides, and settles it.
+      const conflict = (await p.tool('update_branch', { branch: draft, from: 'main' })) as {
+        kind: string;
+        files: Array<{ path: string; base: string | null; ours: string | null; theirs: string | null; merged: string | null }>;
+      };
+      expect(conflict.kind).toBe('conflicts');
+      expect(conflict.files).toEqual([
+        expect.objectContaining({
+          path: 'KnowledgeBase/Guide.md',
+          base: '# Guide\n\nAs committed.\n',
+          ours: '# Guide\n\nBy the draft.\n',
+          theirs: '# Guide\n\nBy main.\n',
+        }),
+      ]);
+      expect(conflict.files[0]!.merged).toContain('<<<<<<< HEAD');
+      expect(await p.checkedOut(draft)).toBe(false);
+      const merged = (await p.tool('update_branch', {
+        branch: draft,
+        from: 'main',
+        resolutions: [{ path: 'KnowledgeBase/Guide.md', content: '# Guide\n\nBy main, and by the draft.\n' }],
+      })) as { kind: string; sha: string };
+      expect(merged.kind).toBe('merged');
+      expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nBy main, and by the draft.\n');
+      expect((await run('git', ['rev-parse', draft], { cwd: p.repository })).stdout.trim()).toBe(merged.sha);
+      // The draft now holds the target, so it merges into it cleanly; and it never had a checkout.
+      await run('git', ['merge-tree', '--write-tree', 'main', draft], { cwd: p.repository });
+      expect((await p.call('GET', file('KnowledgeBase/Guide.md'))).body.content).toBe('# Guide\n\nBy main, and by the draft.\n');
       expect(await p.checkedOut(draft)).toBe(false);
     },
     PG_TEST_TIMEOUT,

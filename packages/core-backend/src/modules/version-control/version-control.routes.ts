@@ -952,7 +952,8 @@ export function createVersionControlRoutes(
         res.status(404).json({ error: 'change request not found' });
         return;
       }
-      const workspace = await workspaceService.getOrCreateForBranch(cr.branch);
+      // Opened to be read: a draft with no checkout is updated in the repository, with none made.
+      const workspace = await workspaceService.openForReading(cr.branch);
       res.json(await versionControl.updateFromTarget(workspace.id, user, num));
     } catch (err) {
       const { status, body } = toHttpError(err);
