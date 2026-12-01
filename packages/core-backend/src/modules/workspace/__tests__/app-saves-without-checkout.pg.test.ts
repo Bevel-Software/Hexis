@@ -19,6 +19,7 @@ import {
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../../__tests__/pg-scratch.js';
 import { AccessRequestsService } from '../../access/access-requests.service.js';
 import { folderTarget } from '../../access/access-requests.contract.js';
+import { repositoryDirFor } from '../kb-repository.js';
 
 /**
  * A person's saves through the app (the editor, the file explorer, an upload)
@@ -38,9 +39,17 @@ afterAll(dropScratchDatabases, PG_TEST_TIMEOUT);
 const run = promisify(execFile);
 const KB = 'knowledge-base';
 
-async function startPlatform() {
+async function startPlatform(opts: { mirror?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'app-saves-'));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  // The draft mirror is on by its setting. An hour between its own passes: the test makes each pass itself.
+  const mirrorBefore = process.env.KB_DRAFT_MIRROR_INTERVAL_MS;
+  if (opts.mirror) process.env.KB_DRAFT_MIRROR_INTERVAL_MS = '3600000';
+  else delete process.env.KB_DRAFT_MIRROR_INTERVAL_MS;
+  stops.push(async () => {
+    if (mirrorBefore === undefined) delete process.env.KB_DRAFT_MIRROR_INTERVAL_MS;
+    else process.env.KB_DRAFT_MIRROR_INTERVAL_MS = mirrorBefore;
+  });
   const seed = join(root, 'seed');
   await cp(defaultKbTemplateDir(), seed, { recursive: true });
   await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
@@ -132,7 +141,19 @@ async function startPlatform() {
     await core.gitService.pull('main');
     return (await run('git', ['rev-parse', 'HEAD'], { cwd: seed })).stdout.trim();
   };
-  return { call, ok, tool, checkedOut, published, repository, core, mainMovesOn };
+  /** Someone pushes a commit to `branch` on the remote, past the server. */
+  const pushedElsewhere = async (branch: string, files: Record<string, string>) => {
+    const clone = join(root, `elsewhere-${Math.random().toString(36).slice(2)}`);
+    await run('git', ['clone', '-q', '--branch', branch, repository, clone]);
+    for (const [path, content] of Object.entries(files)) await writeFile(join(clone, path), content);
+    await run('git', ['add', '.'], { cwd: clone });
+    await run('git', [...identity, 'commit', '-qm', 'Pushed elsewhere'], { cwd: clone });
+    await run('git', ['push', '-q', 'origin', `HEAD:refs/heads/${branch}`], { cwd: clone });
+    return (await run('git', ['rev-parse', 'HEAD'], { cwd: clone })).stdout.trim();
+  };
+  /** The server's own repository, which every branch is read from. */
+  const shared = repositoryDirFor(workspacesRoot, KB, join(config.backupsRoot, '.kb-repository'));
+  return { call, ok, tool, checkedOut, published, repository, core, mainMovesOn, pushedElsewhere, shared };
 }
 
 describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with no checkout", () => {
@@ -715,3 +736,98 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
     PG_TEST_TIMEOUT,
   );
 });
+
+describe.skipIf(!PG_ADMIN_URL)('a draft with no checkout, mirrored to the remote after', () => {
+  it(
+    'is made, saved to, proposed, updated and applied with the remote told afterwards, in one push per pass',
+    async () => {
+      const p = await startPlatform({ mirror: true });
+      const mirror = p.core.draftMirror!;
+      expect(mirror).not.toBeNull();
+      const draft = 'admin/mirrored';
+      const ws = encodeURIComponent(draft);
+      const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      const onRemote = (ref: string) => run('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: p.repository }).then((r) => r.stdout.trim(), () => null);
+      /** The draft's tip as the server reads it. */
+      const here = async () => (await run('git', ['rev-parse', `refs/remotes/origin/${draft}`], { cwd: p.shared })).stdout.trim();
+
+      // As a started server has it: the default branch's checkout is there (a request's files are read in whichever checkout exists).
+      await p.core.workspaceService.getOrCreateForBranch('main');
+
+      // Made here: the remote has not heard of it, and the server reads and lists it all the same.
+      await p.tool('create_branch', { branch: 'main', name: draft });
+      expect(await onRemote(draft)).toBeNull();
+      expect(await mirror.aheadBranches()).toEqual([draft]);
+      expect(((await p.tool('list_branches', {})) as { branches: Array<{ name: string }> }).branches.map((b) => b.name)).toContain(draft);
+
+      // Saved to and proposed: the bundle lands here; nothing is pushed for it.
+      await p.ok('PUT', file('KnowledgeBase/Mine.md'), { content: '# Mine\n' });
+      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Mirrored' })) as { number: number };
+      expect(await onRemote(draft)).toBeNull();
+      const detail = (await p.ok('GET', `/workflow/change-requests/${opened.number}`)) as { touchedNodePaths: string[] };
+      expect(detail.touchedNodePaths.map((x) => x.replace(`${KB}/`, ''))).toEqual(['KnowledgeBase/Mine.md']);
+      // Reading the request fetched its two branches: the draft, ahead here, was left at its tip.
+      expect((await p.call('GET', file('KnowledgeBase/Mine.md'))).body.content).toBe('# Mine\n');
+
+      // One pass: the remote holds the draft, and nothing is ahead.
+      expect((await mirror.pushDue()).pushed).toEqual([draft]);
+      expect(await onRemote(draft)).toBe(await here());
+      expect(await mirror.aheadBranches()).toEqual([]);
+
+      // Someone pushes to the draft on the remote while a new save is bundled here: both are kept.
+      await p.pushedElsewhere(draft, { 'KnowledgeBase/Elsewhere.md': '# Elsewhere\n' });
+      await p.ok('PUT', file('KnowledgeBase/Second.md'), { content: '# Second\n' });
+      await p.core.versionControlService.bundleDraft(draft);
+      await mirror.pushDue();
+      expect((await mirror.pushDue()).pushed).toEqual([draft]);
+      expect(await onRemote(draft)).toBe(await here());
+      expect((await p.call('GET', file('KnowledgeBase/Elsewhere.md'))).body.content).toBe('# Elsewhere\n');
+      expect((await p.call('GET', file('KnowledgeBase/Second.md'))).body.content).toBe('# Second\n');
+      expect(await p.published(draft, 'KnowledgeBase/Second.md')).toBe('# Second\n');
+
+      // Updated from the target while ahead, then applied: the merge into the default branch is of the draft's newest commit.
+      await p.mainMovesOn({ 'KnowledgeBase/News.md': '# News\n' });
+      await p.ok('POST', `/workflow/change-requests/${opened.number}/update-from-target`);
+      await p.ok('PUT', file('KnowledgeBase/Last.md'), { content: '# Last, saved just before the apply\n' });
+      expect(await mirror.aheadBranches()).toEqual([draft]);
+      await p.tool('merge_change_request', { number: opened.number });
+      for (const [path, content] of Object.entries({ 'KnowledgeBase/Mine.md': '# Mine', 'KnowledgeBase/Second.md': '# Second', 'KnowledgeBase/Elsewhere.md': '# Elsewhere', 'KnowledgeBase/Last.md': '# Last, saved just before the apply' })) {
+        expect((await run('git', ['show', `main:${path}`], { cwd: p.repository })).stdout.trim()).toBe(content);
+      }
+      // The draft is retired once merged, on the remote too, and nothing is left marked.
+      expect(await onRemote(draft)).toBeNull();
+      expect(await mirror.aheadBranches()).toEqual([]);
+      expect(await p.checkedOut(draft)).toBe(false);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'deletes a draft the remote never heard of without asking the remote to, and one it holds an older tip of',
+    async () => {
+      const p = await startPlatform({ mirror: true });
+      const mirror = p.core.draftMirror!;
+      const onRemote = (ref: string) => run('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: p.repository }).then((r) => r.stdout.trim(), () => null);
+      const file = (draft: string, path: string) => `/workspace/${encodeURIComponent(draft)}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+
+      await p.tool('create_branch', { branch: 'main', name: 'admin/never-pushed' });
+      await p.tool('delete_branch', { name: 'admin/never-pushed' });
+      expect(await mirror.aheadBranches()).toEqual([]);
+      expect(((await p.tool('list_branches', {})) as { branches: Array<{ name: string }> }).branches.map((b) => b.name)).not.toContain('admin/never-pushed');
+
+      await p.tool('create_branch', { branch: 'main', name: 'admin/pushed-once' });
+      await mirror.pushDue();
+      const first = await onRemote('admin/pushed-once');
+      expect(first).not.toBeNull();
+      await p.ok('PUT', file('admin/pushed-once', 'KnowledgeBase/More.md'), { content: '# More\n' });
+      await p.core.versionControlService.bundleDraft('admin/pushed-once');
+      expect(await onRemote('admin/pushed-once')).toBe(first);
+      // The delete throws its unmerged commit away on purpose: the remote's older tip goes too.
+      await p.tool('delete_branch', { name: 'admin/pushed-once', discardUnmerged: true });
+      expect(await onRemote('admin/pushed-once')).toBeNull();
+      expect(await mirror.aheadBranches()).toEqual([]);
+    },
+    PG_TEST_TIMEOUT,
+  );
+});
+

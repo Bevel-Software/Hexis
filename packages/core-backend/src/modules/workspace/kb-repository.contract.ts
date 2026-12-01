@@ -93,6 +93,19 @@ export interface IKbRepository {
    * old they are. A collection whose ids cannot be read does not run.
    */
   keepThroughCollection(ids: () => Promise<readonly string[]>): void;
+  /**
+   * Have this repository's fetch of every branch leave alone the drafts that
+   * are ahead of the remote here, and check after each fetch that none was
+   * moved back (see `DraftMirror`).
+   */
+  fetchBesideMirror(mirror: Pick<FetchBesideMirror, 'exclusions' | 'fetched'>): void;
+  /**
+   * Run `op` as this repository's fetch of every branch runs: one at a time
+   * across server-workers, never beside that fetch. What marks a draft ahead
+   * of the remote takes it, so a fetch never starts knowing less than it
+   * should leave alone.
+   */
+  besideFetch<T>(op: () => Promise<T>): Promise<T>;
   /** The last time the repository reached the remote and whether it worked; null before any attempt. */
   lastContact(): { at: number; ok: boolean } | null;
   /** Why the last fetch failed, redacted; null when it did not. */
@@ -129,4 +142,5 @@ export interface IKbRepository {
   relinkMovedCopy(movedRepository: string, movedWorktrees: readonly string[]): Promise<string[]>;
   /** Point the repository at `url`, forgetting the old address's fetch freshness. */
   setOriginUrl(url: string): Promise<void>;
-}
+}import type { FetchBesideMirror } from '../kb-fs/index.js';
+

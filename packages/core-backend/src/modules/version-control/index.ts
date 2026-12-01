@@ -20,4 +20,5 @@ export { sanitizeError } from './sanitize-error.js';
 export type { VersionControlHooks } from './version-control-hooks.js';
 export type { VersionControlService } from './version-control.service.js';
 export { DraftSavesService, type DraftSave, type DraftFileMode, type RecordDraftSaveInput } from './draft-saves.service.js';
+export { DraftMirror, DraftMirrorWorker, mirrorIntervalMs, type MirrorPass } from './draft-mirror.js';
 export { DraftBundler, DraftBundleWorker, bundleWindowMs, commitMessage as bundleCommitMessage, type BundleOutcome, type BundledCommit } from './draft-bundler.js';

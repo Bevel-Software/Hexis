@@ -173,16 +173,17 @@ describe('a pass of the mirror', () => {
     const base = await tracking('ann/one');
     const first = await commitHere(base, 'a.md', 'one\nTWO\nthree\n');
     const second = await commitHere(first, 'b.md', 'later\n');
-    let m!: DraftMirror;
+    const held: { mirror?: DraftMirror } = {};
     const racing = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
       run: (async (cwd: string, args: string[], opts?: unknown) => {
         const out = await (real.run as (...a: unknown[]) => Promise<unknown>)(cwd, args, opts);
         // Right after the push lands, and before its marks are cleared: another commit is made on the draft.
-        if (args[0] === 'push' && (await tracking('ann/one')) === first) await m.advance('ann/one', first, second);
+        if (args[0] === 'push' && (await tracking('ann/one')) === first) await held.mirror!.advance('ann/one', first, second);
         return out;
       }) as NodeGitRunner['run'],
     });
-    m = new DraftMirror({ runner: racing, repoDir: repo, bot: BOT });
+    const m = new DraftMirror({ runner: racing, repoDir: repo, bot: BOT });
+    held.mirror = m;
     await m.advance('ann/one', base, first);
     expect((await m.pushDue()).pushed).toEqual(['ann/one']);
     expect(await onRemote('ann/one')).toBe(first);

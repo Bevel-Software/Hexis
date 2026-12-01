@@ -15,7 +15,8 @@ import {
   cloneCredentialConfigArgs,
   cloneTrackingConfigArgs,
   ORIGIN_FETCH_REFSPEC,
-  SAFE_IMPLICIT_FETCH_ARGS,
+  fetchEveryBranchArgs,
+  type FetchBesideMirror,
 } from '../kb-fs/index.js';
 
 const log = logger('kb-repository');
@@ -511,6 +512,17 @@ export class KbRepository implements IKbRepository {
 
   private lastFailure: string | null = null;
 
+  private besideMirror: Pick<FetchBesideMirror, 'exclusions' | 'fetched'> | null = null;
+
+  /** Drafts that are ahead of the remote here are left alone by this repository's fetch (see `DraftMirror`). */
+  fetchBesideMirror(mirror: Pick<FetchBesideMirror, 'exclusions' | 'fetched'>): void {
+    this.besideMirror = mirror;
+  }
+
+  besideFetch<T>(op: () => Promise<T>): Promise<T> {
+    return this.fetching.run(this.dir, op);
+  }
+
   /**
    * `git fetch --prune origin` in the repository — ONCE for every workspace.
    * Throttled by `maxAgeMs` and joined while in flight (ten callers in one
@@ -578,8 +590,8 @@ export class KbRepository implements IKbRepository {
             // so a hung host cannot park every workspace behind it.
             '-c', 'http.lowSpeedLimit=1000',
             '-c', 'http.lowSpeedTime=10',
-            ...SAFE_IMPLICIT_FETCH_ARGS,
-          ]);
+            ...fetchEveryBranchArgs((await this.besideMirror?.exclusions()) ?? []),
+          ]).finally(() => this.besideMirror?.fetched().catch(() => undefined));
         }
         // Recorded inside the lock, so the worker waiting behind this one
         // reads it. A stamp that cannot be written costs that worker a fetch.
@@ -702,11 +714,15 @@ export class KbRepository implements IKbRepository {
       // deleted, on the host. One branch, not the whole remote. Not as the
       // administrator: a fetch may take a while, and git locks what it writes.
       let missing = false;
+      // A draft ahead of the remote here is at its newest in this repository:
+      // the remote's tip is older, and fetching it would write it over.
+      const ahead = ((await this.besideMirror?.exclusions()) ?? []).includes(`^refs/heads/${branch}`);
       const fresh =
-        opts.fetchedSince !== undefined &&
-        this.lastSuccessAt > 0 &&
-        this.lastSuccessAt > opts.fetchedSince &&
-        (await this.revParse(`refs/remotes/origin/${branch}`)) !== null;
+        ahead ||
+        (opts.fetchedSince !== undefined &&
+          this.lastSuccessAt > 0 &&
+          this.lastSuccessAt > opts.fetchedSince &&
+          (await this.revParse(`refs/remotes/origin/${branch}`)) !== null);
       if (!fresh) {
         try {
           await this.git(['fetch', '--no-write-fetch-head', '--quiet', 'origin',

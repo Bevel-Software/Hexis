@@ -166,7 +166,7 @@ import { DiffService } from '../modules/diff/diff.service.js';
 import { DraftReviewLedger } from '../modules/diff/index.js';
 import { ChangeRequestReviewService } from '../modules/version-control/change-request-review/change-request-review.service.js';
 import { FileLockService } from '../modules/version-control/file-lock.service.js';
-import { DraftBundleWorker, DraftBundler, DraftSavesService, VersionControlEventBus, bundleWindowMs } from '../modules/version-control/index.js';
+import { DraftBundleWorker, DraftBundler, DraftMirror, DraftMirrorWorker, DraftSavesService, VersionControlEventBus, bundleWindowMs, mirrorIntervalMs } from '../modules/version-control/index.js';
 import { FileChangeNotifier } from '../modules/kb-fs/file-change-notifier.js';
 import { StarterPackService } from '../modules/onboarding/starter-pack.service.js';
 import { VersionControlService } from '../modules/version-control/version-control.service.js';
@@ -245,6 +245,12 @@ export interface CoreServices {
    * draft's checkout decides. The agent tools write through it, and so does
    * the app's archive landing.
    */
+  /**
+   * The draft mirror, when `KB_DRAFT_MIRROR_INTERVAL_MS` turns it on: drafts
+   * with no checkout are moved in the shared repository and pushed to the
+   * remote after. Null when off: each operation pushes as before.
+   */
+  draftMirror: DraftMirror | null;
   draftWrites: {
     /** `by`: whose changes go through it, for the review ledger: an agent's unless said. */
     writerFor(workspaceId: string, lock: LockingFilesystemContext, by?: 'agent' | 'person'): Promise<LocalFilesystem | null>;
@@ -2093,15 +2099,51 @@ async function buildCoreServices(
   // per person on the draft, published, once its oldest is older than the
   // bundling window (`KB_SAVE_BUNDLE_WINDOW_MS`, three minutes by default).
   // Each person's commit is announced by the git service, as a save's is, as that person.
+  // With `KB_DRAFT_MIRROR_INTERVAL_MS` set (a second or more), a draft with no
+  // checkout is moved in the shared repository and pushed to the remote
+  // after: one push for every draft that is ahead, on that interval. Unset,
+  // each bundle, merge and restore pushes inside its own operation, as before.
+  const mirrorEvery = mirrorIntervalMs(process.env.KB_DRAFT_MIRROR_INTERVAL_MS);
+  const draftMirror =
+    mirrorEvery === null
+      ? null
+      : new DraftMirror({
+          runner: gitRunner,
+          repoDir: kbRepository.dir,
+          bot: { name: recoveryBot.name, email: recoveryBot.email },
+          // A draft is marked ahead as the repository's fetch of every branch runs: one at a time, never beside it.
+          exclusive: (op) => kbRepository.besideFetch(op),
+          // A draft that cannot be pushed until a person acts is told to its people as a failed share is; its push landing clears it.
+          stuck: ({ branch, reason }) => versionControlService.noteBundleFailed(workspaceIdForBranch(branch), branch, new Error(reason)),
+          pushed: (branches) => {
+            for (const branch of branches) versionControlService.noteBundlePublished(workspaceIdForBranch(branch), branch);
+          },
+          // Commits pushed to the draft on the remote, merged in here: their files landed on it, as the server's.
+          merged: ({ branch, paths }) => gitService.reportBundleLanded(workspaceIdForBranch(branch), branch, recoveryBot, paths),
+        });
+  if (draftMirror) {
+    gitService.mirrorDraftsWith(draftMirror);
+    const beside = {
+      exclusions: () => draftMirror.exclusions(),
+      fetched: async () => void (await draftMirror.heal()),
+      around: <T>(fetch: () => Promise<T>) => kbRepository.besideFetch(fetch),
+    };
+    kbRepository.fetchBesideMirror(beside);
+    workspaceService.fetchBesideMirror(beside);
+  }
   const draftBundler = new DraftBundler({
     saves: draftSaves,
     runner: gitRunner,
     repoDir: kbRepository.dir,
+    ...(draftMirror ? { mirror: draftMirror } : {}),
     // What the draft's reads follow: a save is weighed against it (see `DraftBundler`).
     defaultBranch: { name: () => kb.defaultBranch, head: () => workspaceService.defaultBranchHead() },
     // A bundle that fails is told to the draft's people, as a checkout's failed push is; the next one that lands clears it.
     failed: ({ workspaceId, branch, err }) => versionControlService.noteBundleFailed(workspaceId, branch, err),
-    published: ({ workspaceId, branch }) => versionControlService.noteBundlePublished(workspaceId, branch),
+    // With a mirror a bundle that landed is not on the remote yet: the mirror says when it is.
+    published: ({ workspaceId, branch }) => {
+      if (!draftMirror) versionControlService.noteBundlePublished(workspaceId, branch);
+    },
     landed: ({ workspaceId, branch, paths, authorEmail }) => {
       void authService.getUserByEmail(authorEmail).then(
         (byUser) => {
@@ -2134,8 +2176,9 @@ async function buildCoreServices(
     await draftBundler.bundle(workspaceId, branch, { settle: true });
   });
   const draftBundleWorker = new DraftBundleWorker(draftBundler, bundleWindowMs(process.env.KB_SAVE_BUNDLE_WINDOW_MS));
+  const bundling = draftMirror ? alongside(draftBundleWorker, new DraftMirrorWorker(draftMirror, mirrorEvery!)) : draftBundleWorker;
   const leased = holdable(
-    alongside(withStartupTask(pendingCommitsWorker, reconcileQueue), draftBundleWorker),
+    alongside(withStartupTask(pendingCommitsWorker, reconcileQueue), bundling),
   );
   // Held on EVERY server-worker, not this one alone: the worker asked to
   // move the repository is usually not the one draining the queue, so it
@@ -2263,6 +2306,7 @@ async function buildCoreServices(
     db,
     state,
     gitRunner,
+    draftMirror,
     draftWrites,
     commitWorker,
     whileCommitsHeld,

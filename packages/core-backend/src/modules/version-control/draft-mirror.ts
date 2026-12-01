@@ -59,6 +59,14 @@ export interface DraftMirrorOptions {
   merged?(event: { branch: string; commit: string; paths: readonly string[] }): void;
   /** The host could not be reached (or answered nothing readable) for a whole pass. */
   unreachable?(event: { detail: string; since: number }): void;
+  /**
+   * Runs `op` so that it never runs beside a fetch of every branch
+   * (`KbRepository.besideFetch`). A draft is marked ahead inside it: a fetch
+   * that had already started would not know to leave the draft alone, and
+   * would write the remote's tip over it or prune it. Absent (a test of the
+   * mirror alone), nothing is held.
+   */
+  exclusive?<T>(op: () => Promise<T>): Promise<T>;
 }
 
 /** What one pass did. */
@@ -69,6 +77,19 @@ export interface MirrorPass {
   waiting: string[];
   /** Drafts not pushed until a person acts. */
   stuck: string[];
+}
+
+/**
+ * The shared repository does not hold the commit a draft was to be moved to:
+ * it was made in a working copy that is a clone of its own (one from before
+ * working copies shared a repository). Such a draft is pushed by its caller,
+ * as before.
+ */
+export class MirrorDoesNotHoldError extends Error {
+  constructor(commit: string) {
+    super(`the shared repository does not hold ${commit}`);
+    this.name = 'MirrorDoesNotHoldError';
+  }
 }
 
 const AHEAD = 'refs/kb-mirror/ahead/';
@@ -87,7 +108,6 @@ export class DraftMirror {
   // eslint-disable-next-line bevel/no-worker-local-state -- a memo that spares a trial merge; a worker without it makes the merge again and comes to the same answer
   private readonly stuckAt = new Map<string, string>();
   /** When the host first went unanswered, until a pass reaches it again. */
-  // eslint-disable-next-line bevel/no-worker-local-state -- when THIS worker's passes began to fail; only the worker holding the lease makes passes
   private unreachableSince: number | null = null;
 
   private async git(args: string[], input?: string): Promise<string> {
@@ -144,6 +164,21 @@ export class DraftMirror {
   async advance(branch: string, from: string | null, to: string): Promise<boolean> {
     DraftMirror.assertBranch(branch);
     if (!OID.test(to) || (from !== null && !OID.test(from))) throw new Error(`the mirror moves a branch between commits, not ${String(from)} -> ${to}`);
+    try {
+      await this.git(['cat-file', '-e', `${to}^{commit}`]);
+    } catch (err) {
+      if (err instanceof GitRunError && !err.timedOut) throw new MirrorDoesNotHoldError(to);
+      throw err;
+    }
+    return this.aroundFetch(() => this.advanceHeld(branch, from, to));
+  }
+
+  /** Run `op` never beside a fetch of every branch (see {@link DraftMirrorOptions.exclusive}). */
+  aroundFetch<T>(op: () => Promise<T>): Promise<T> {
+    return this.opts.exclusive ? this.opts.exclusive(op) : op();
+  }
+
+  private async advanceHeld(branch: string, from: string | null, to: string): Promise<boolean> {
     const zero = '0'.repeat(to.length);
     // The marks are read, then written with the branch in one transaction that
     // also holds them to what was read: a pass that cleared them meanwhile
@@ -201,8 +236,39 @@ export class DraftMirror {
     return { wasAhead: ahead !== null, remote };
   }
 
+  /**
+   * Put back the tip of any draft that is ahead and no longer reads at the
+   * commit it is marked ahead with. A fetch that started before the draft was
+   * marked did not know to leave it alone, and wrote the remote's older tip
+   * over it (or pruned it): nothing is lost, the commit is the mark's, and
+   * the draft reads at it again. A tip that is BEYOND the mark is left: a
+   * checkout of the draft committed on top, and the pass that pushes brings
+   * the two together. Run after every fetch of every branch, and before each
+   * pass. Answers the drafts put back.
+   */
+  async heal(): Promise<string[]> {
+    const healed: string[] = [];
+    for (const [branch, sha] of await this.list(AHEAD)) {
+      try {
+        const at = await this.read(`${TRACKING}${branch}`);
+        if (at === sha) continue;
+        if (at !== null && (await this.isAncestor(sha, at))) continue;
+        const zero = '0'.repeat(sha.length);
+        // Held to the mark too: a draft that moved on meanwhile is at its new tip already.
+        if (await this.transact([`update ${TRACKING}${branch} ${sha} ${at ?? zero}`, `verify ${AHEAD}${branch} ${sha}`])) {
+          healed.push(branch);
+          log.warn(`${branch}: a fetch moved its tip back to the remote's while it was ahead here; put back`);
+        }
+      } catch (err) {
+        log.warn(`${branch}: could not check its tip against its mark; the next pass does`, { err });
+      }
+    }
+    return healed;
+  }
+
   /** Push every draft that is ahead, in as few pushes as carry them. Never throws for a draft; a pass that cannot run at all does. */
   async pushDue(): Promise<MirrorPass> {
+    await this.heal();
     return this.pushSome(null);
   }
 

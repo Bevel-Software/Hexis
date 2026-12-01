@@ -74,7 +74,8 @@ import {
   cloneCredentialConfigArgs,
   credentialHelperValue,
   cloneTrackingConfigArgs,
-  SAFE_IMPLICIT_FETCH_ARGS,
+  fetchEveryBranchArgs,
+  type FetchBesideMirror,
 } from '../kb-fs/index.js';
 import type { IDiffService } from '../diff/index.js';
 
@@ -2689,8 +2690,10 @@ export class WorkspaceService implements IWorkspaceService {
     // refreshing it for the whole TTL.
     const discardsAtFetch = this.discardsOf(workspaceId);
     const stillTheSameClone = (): boolean => this.discardsOf(workspaceId) === discardsAtFetch;
-    const promise = this.gitRunner
-      .run(repoDir, [...SAFE_IMPLICIT_FETCH_ARGS])
+    const beside = this.besideMirror;
+    const fetchNow = async () => this.gitRunner.run(repoDir, fetchEveryBranchArgs((await beside?.exclusions()) ?? []));
+    const promise = (beside ? beside.around(fetchNow) : fetchNow())
+      .finally(() => beside?.fetched().catch(() => undefined))
       .then(() => {
         if (!stillTheSameClone()) return;
         this.lastFetchAt.set(repoDir, Date.now());
@@ -3331,6 +3334,13 @@ export class WorkspaceService implements IWorkspaceService {
 
   private authorOf(given: DraftAuthor | undefined): DraftAuthor | undefined {
     return given ?? this.writer.getStore();
+  }
+
+  private besideMirror: FetchBesideMirror | null = null;
+
+  /** Drafts that are ahead of the remote here are left alone by a checkout's fetch of every branch (see `DraftMirror`). */
+  fetchBesideMirror(mirror: FetchBesideMirror): void {
+    this.besideMirror = mirror;
   }
 
   /** Set by the composition root: the content store, the saves, and the plugins root. */

@@ -51,6 +51,12 @@ export interface DraftBundlerOptions {
    */
   readonly defaultBranch?: { name(): string; head(): Promise<string | null> };
   /**
+   * The draft mirror (`DraftMirror`): with it a bundle moves the draft in the
+   * shared repository and is done, and the mirror pushes it to the remote
+   * after. Without it the bundle pushes, as before.
+   */
+  readonly mirror?: { advance(branch: string, from: string | null, to: string): Promise<boolean> };
+  /**
    * Told when a bundle of the draft failed (its saves stay, and the next pass
    * tries again), and when one went through after that: what raises and
    * clears the "not reaching the remote" notice a checkout's failed push
@@ -199,22 +205,31 @@ export class DraftBundler {
         await this.opts.saves.removeBundled(workspaceId, landing);
         return held.length > 0 ? { kind: 'held', paths: heldPaths } : { kind: 'unchanged' };
       }
-      try {
-        await this.git(['push', 'origin', `${head}:refs/heads/${branch}`]);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (!/non-fast-forward|fetch first|rejected/i.test(msg) || attempt >= PUSH_ATTEMPTS) throw err;
-        log.info(`${branch}: the draft moved on the remote while its saves were bundled; made again on its new tip`);
-        continue;
-      }
-      // What the remote now holds, so every read of the draft is at it; the next fetch says the same.
-      // Another writer of the repository can hold the ref for a moment: then
-      // it is fetched, so a read of the draft is never left at the old tip.
-      await this.git(['update-ref', ref, head, tip]).catch(async () => {
-        await this.publishedTip(branch).catch((err: unknown) => {
-          log.warn(`${branch}: its bundle is published, but this repository could not be brought to it; the next fetch does:`, { err });
+      if (this.opts.mirror) {
+        // Moved here, only from the tip the bundle was made on; the mirror pushes it.
+        if (!(await this.opts.mirror.advance(branch, tip, head))) {
+          if (attempt >= PUSH_ATTEMPTS) throw new Error(`${branch} kept moving while its saves were bundled; they stay, and the next pass tries again`);
+          log.info(`${branch}: the draft moved while its saves were bundled; made again on its new tip`);
+          continue;
+        }
+      } else {
+        try {
+          await this.git(['push', 'origin', `${head}:refs/heads/${branch}`]);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!/non-fast-forward|fetch first|rejected/i.test(msg) || attempt >= PUSH_ATTEMPTS) throw err;
+          log.info(`${branch}: the draft moved on the remote while its saves were bundled; made again on its new tip`);
+          continue;
+        }
+        // What the remote now holds, so every read of the draft is at it; the next fetch says the same.
+        // Another writer of the repository can hold the ref for a moment: then
+        // it is fetched, so a read of the draft is never left at the old tip.
+        await this.git(['update-ref', ref, head, tip]).catch(async () => {
+          await this.publishedTip(branch).catch((err: unknown) => {
+            log.warn(`${branch}: its bundle is published, but this repository could not be brought to it; the next fetch does:`, { err });
+          });
         });
-      });
+      }
       // Told at once, each listener on its own: the commits are on the remote
       // whatever becomes of the rows, and a failure to remove them must not
       // lose the telling.
@@ -229,8 +244,17 @@ export class DraftBundler {
     }
   }
 
-  /** The draft's tip on the remote, fetched now; null when the remote has no such branch. */
+  /**
+   * The draft's tip on the remote, fetched now; null when the remote has no
+   * such branch. With a mirror the draft's tip HERE is the answer, and the
+   * remote is not asked: the draft is moved here first, and a commit pushed
+   * to it elsewhere is merged in by the mirror.
+   */
   private async publishedTip(branch: string): Promise<string | null> {
+    if (this.opts.mirror) {
+      const here = (await this.git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).catch(() => '')).trim();
+      return here === '' ? null : here;
+    }
     try {
       await this.git(['fetch', '--no-write-fetch-head', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
     } catch (err) {
