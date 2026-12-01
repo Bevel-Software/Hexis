@@ -199,6 +199,9 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const authors = (await run('git', ['log', '--format=%ae', `main..${draft}`], { cwd: p.repository })).stdout.trim().split('\n');
       expect(authors.length).toBeGreaterThan(0);
       expect(new Set(authors)).toEqual(new Set(['admin@example.com']));
+      // Being proposed made no checkout of the draft, and put no commit on it but the person's own saves.
+      expect(await p.checkedOut(draft)).toBe(false);
+      expect((await run('git', ['log', '--format=%s', `main..${draft}`], { cwd: p.repository })).stdout).not.toContain('Refresh');
     },
     PG_TEST_TIMEOUT,
   );
@@ -304,10 +307,56 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect((await p.call('GET', file('KnowledgeBase/Agent.md'))).body.content).toBe('# Agent\n');
       expect(await p.checkedOut(draft)).toBe(false);
 
-      // Opening a request makes the draft's checkout: what was left to review still is, and nothing else became so.
+      // Opening a request makes no checkout, and what was left to review still is.
       await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Review' });
+      expect(await p.checkedOut(draft)).toBe(false);
+      expect(await pending()).toEqual([`added ${KB}/KnowledgeBase/Kept.md`]);
+      // Whatever does make the draft's checkout (here, asked for outright): what was left to review still is, and nothing else became so.
+      await p.core.workspaceService.getOrCreateForBranch(draft);
       expect(await p.checkedOut(draft)).toBe(true);
       expect(await pending()).toEqual([`added ${KB}/KnowledgeBase/Kept.md`]);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'is proposed, read as a request and applied with no checkout of it made, and refuses to be proposed while it conflicts with its target',
+    async () => {
+      const p = await startPlatform();
+      const draft = 'admin/proposed';
+      await p.tool('create_branch', { branch: 'main', name: draft });
+      const ws = encodeURIComponent(draft);
+      const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nBy the draft.\n' });
+      await p.ok('PUT', file('KnowledgeBase/Mine.md'), { content: '# Mine\n' });
+
+      // The target changes the same line of the guide: the two cannot be merged without a person.
+      await p.mainMovesOn({ 'KnowledgeBase/Guide.md': '# Guide\n\nBy main.\n', 'KnowledgeBase/News.md': '# News\n' });
+      const refused = await p.call('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Conflicts' });
+      expect(refused.status).toBe(409);
+      expect(JSON.stringify(refused.body)).toContain('KnowledgeBase/Guide.md');
+      // Asked, not merged: the draft holds its own commits and nothing of the target's, and has no checkout.
+      const tipAsked = (await run('git', ['rev-parse', draft], { cwd: p.repository })).stdout.trim();
+      expect((await run('git', ['rev-list', '--merges', '--count', draft], { cwd: p.repository })).stdout.trim()).toBe('0');
+      expect(await p.checkedOut(draft)).toBe(false);
+
+      // The author takes the target's line (a save of theirs), and proposes again.
+      await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nBy main.\n' });
+      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Mine' })) as { number: number };
+      expect(await p.checkedOut(draft)).toBe(false);
+      expect((await run('git', ['rev-parse', draft], { cwd: p.repository })).stdout.trim()).not.toBe(tipAsked);
+
+      // Read as a request (its files, their diffs) with no checkout of the draft.
+      const detail = (await p.ok('GET', `/workflow/change-requests/${opened.number}`)) as { files: Array<{ path: string }>; headSha: string };
+      expect(detail.files.map((f) => f.path)).toEqual(['KnowledgeBase/Mine.md']);
+      expect(detail.headSha).toBe((await run('git', ['rev-parse', draft], { cwd: p.repository })).stdout.trim());
+      expect(await p.checkedOut(draft)).toBe(false);
+
+      // Applied: the target has the draft's file, and the draft never had a checkout.
+      await p.tool('merge_change_request', { number: opened.number });
+      expect((await run('git', ['show', 'main:KnowledgeBase/Mine.md'], { cwd: p.repository })).stdout).toBe('# Mine\n');
+      expect((await run('git', ['show', 'main:KnowledgeBase/News.md'], { cwd: p.repository })).stdout).toBe('# News\n');
+      expect(await p.checkedOut(draft)).toBe(false);
     },
     PG_TEST_TIMEOUT,
   );
@@ -326,6 +375,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect((await p.call('GET', file('KnowledgeBase/Team/Notes/a.md'))).status).toBe(404);
       expect(await p.checkedOut(draft)).toBe(false);
       await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Folder delete' });
+      expect(await p.checkedOut(draft)).toBe(false);
       expect(await p.published(draft, 'KnowledgeBase/Team/Notes/a.md')).toBeNull();
       // The folder that held the deleted one was not asked to go.
       expect(await p.published(draft, 'KnowledgeBase/Team/.gitkeep')).toBe('');

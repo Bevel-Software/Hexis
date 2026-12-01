@@ -915,7 +915,9 @@ export function createVersionControlRoutes(
       // the default workspace (target-company-state), which broke CRs
       // whose source wasn't the default. `getOrCreateForBranch` lazily
       // bootstraps the clone if this is the first request for it.
-      const workspace = await workspaceService.getOrCreateForBranch(body.sourceBranch);
+      // Opened to be read: a draft with no checkout gets none for being
+      // proposed (its merge with the target is asked of the repository).
+      const workspace = await workspaceService.openForReading(body.sourceBranch);
       res.json(
         await versionControl.openChangeRequest(workspace.id, user, {
           sourceBranch: body.sourceBranch,

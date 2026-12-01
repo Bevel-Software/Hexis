@@ -2683,16 +2683,24 @@ export class VersionControlService implements IVersionControlService {
       );
     }
 
+    // A draft with no checkout is ASKED whether the target would merge into
+    // it, and nothing is merged: its saves became its commits above, the
+    // merge is tried in the repository, and a conflict refuses the open as
+    // it always has. The draft does not move for being proposed, so no
+    // "refresh" commit lands on it, no approval is carried across one, and
+    // there is nothing to push. The request is of the draft as its author
+    // left it; the target is merged for real when the request is applied, or
+    // when the author updates the draft from it.
+    const inStore = await this.writesToStore(workspaceId);
     // Auto-merge target → source. `mergeFromOrigin` enforces "current
     // branch == source" and "clean working tree" before attempting; both
     // failures surface as structured version-control errors that pass straight
     // through to the caller.
-    const mergeOutcome = await this.git.mergeFromOrigin(
-      workspaceId,
-      input.sourceBranch,
-      input.targetBranch,
-      user,
-    );
+    const mergeOutcome = inStore
+      ? await this.git
+          .conflictsOfMergeInStore(workspaceId, input.targetBranch)
+          .then((paths) => (paths.length > 0 ? { kind: 'conflicts' as const, paths } : { kind: 'clean' as const, alreadyUpToDate: true }))
+      : await this.git.mergeFromOrigin(workspaceId, input.sourceBranch, input.targetBranch, user);
     if (mergeOutcome.kind === 'conflicts') {
       throw new ChangeRequestConflictsError(
         input.sourceBranch,
@@ -2708,20 +2716,20 @@ export class VersionControlService implements IVersionControlService {
     // the refusal (409, the saved-locally sentence, the sync banner) is
     // answered once it exists.
     let pushRefused: PushNeedsAgentResolutionError | null = null;
-    try {
-      await this.pushWithRecovery(
-        workspaceId,
-        branchForWorkspaceId(workspaceId),
-        '(opening a change request)',
-        user,
-      );
-    } catch (err) {
-      if (!(err instanceof PushNeedsAgentResolutionError)) throw err;
-      pushRefused = err;
+    // A draft with no checkout has nothing local to push: what it holds is published.
+    if (!inStore) {
+      try {
+        await this.pushWithRecovery(
+          workspaceId,
+          branchForWorkspaceId(workspaceId),
+          '(opening a change request)',
+          user,
+        );
+      } catch (err) {
+        if (!(err instanceof PushNeedsAgentResolutionError)) throw err;
+        pushRefused = err;
+      }
     }
-
-    const workspacePath = await this.workspaceService.getWorkspacePath(workspaceId);
-    const cwd = path.join(workspacePath, this.kbDirName);
 
     // Touched paths between target and source — the diff the request will
     // surface — and the eligible approvers and the owners per path at the
@@ -2731,11 +2739,19 @@ export class VersionControlService implements IVersionControlService {
     // nothing else, and whose access-request level and note are columns of
     // their own. Who must approve each file is resolved live, per file,
     // whenever the request is read.
-    const touchedPaths = await this.listChangedPathsBetweenBranches(
-      cwd,
-      input.targetBranch,
-      input.sourceBranch,
-    );
+    const touchedPaths = inStore
+      ? // Between the two published tips, read in the repository: the draft's is all of it.
+        await this.git.changedPathsForPr(workspaceId, input.targetBranch, input.sourceBranch).catch((err: unknown) => {
+          log.warn('the paths a change request touches could not be listed:', {
+            detail: redactTokens(err instanceof Error ? err.message : String(err), this.git.credentials?.token()),
+          });
+          return null;
+        })
+      : await this.listChangedPathsBetweenBranches(
+          path.join(await this.workspaceService.getWorkspacePath(workspaceId), this.kbDirName),
+          input.targetBranch,
+          input.sourceBranch,
+        );
     const eligible = await this.holdersAtTarget('write', workspaceId, input.targetBranch, touchedPaths);
     const owners = await this.holdersAtTarget('owner', workspaceId, input.targetBranch, touchedPaths);
     const ownership = ownershipOf(touchedPaths, owners, input.targetBranch);

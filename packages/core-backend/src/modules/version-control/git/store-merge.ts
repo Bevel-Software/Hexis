@@ -54,7 +54,7 @@ export class StoreMergeUnsupportedError extends Error {
   }
 }
 
-const OID = /^[0-9a-f]{40,64}$/;
+const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /**
  * Merge the commits `ours` and `theirs` into a tree, in the repository at

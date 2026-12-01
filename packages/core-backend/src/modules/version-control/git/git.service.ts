@@ -3762,7 +3762,7 @@ export class GitService implements IGitService {
     // Fetch (a network round-trip) BEFORE taking the mutex so a slow origin can't
     // block unrelated local git ops on this workspace; the lock guards only the
     // local ref resolution + rev-parse below.
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     await this.fetchPrRefs(cwd, baseBranch, headBranch);
     return this.mutex.run(workspaceId, async () => {
       const baseRef = await this.resolvePublishedBranchRef(cwd, baseBranch);
@@ -3812,7 +3812,7 @@ export class GitService implements IGitService {
     const patchCap = opts.patchCap ?? 400;
     // Fetch outside the mutex (network round-trip) so origin latency can't hold
     // the workspace lock; the lock guards only the local diff work below.
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     if (!opts.at) await this.fetchPrRefs(cwd, baseBranch, headBranch);
     return this.mutex.run(workspaceId, async () => {
       const baseRef = opts.at ? opts.at.baseSha : await this.resolvePublishedBranchRef(cwd, baseBranch);
@@ -4028,7 +4028,7 @@ export class GitService implements IGitService {
     workspaceId: string,
     applied: AppliedChangeRef,
   ): Promise<{ baseSha: string; headSha: string }> {
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     return this.mutex.run(workspaceId, async () => this.appliedEnds(cwd, applied));
   }
 
@@ -4051,7 +4051,7 @@ export class GitService implements IGitService {
     applied: AppliedChangeRef,
     opts: { patchCap?: number } = {},
   ): Promise<PullRequestFile[]> {
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     return this.mutex.run(workspaceId, async () => {
       const { baseSha } = await this.appliedEnds(cwd, applied);
       return this.prFilesForRange(cwd, `${baseSha}..${applied.mergeSha}`, opts.patchCap ?? 400);
@@ -4205,7 +4205,7 @@ export class GitService implements IGitService {
   ): Promise<{ paths: string[]; pairs: ChangedPathPair[] }> {
     assertValidBranchName(baseBranch);
     assertValidBranchName(headBranch);
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     // Same ref pinning and the same fetch skip as `changedPathsForPr`, for the
     // same reasons spelled out there.
     const pinned =
@@ -4272,7 +4272,7 @@ export class GitService implements IGitService {
   ): Promise<string | null> {
     assertValidBranchName(baseBranch);
     assertValidBranchName(headBranch);
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     await this.fetchPrRefs(cwd, baseBranch, headBranch);
     return this.mutex.run(workspaceId, async () => {
       const baseRef = await this.resolvePublishedBranchRef(cwd, baseBranch);
@@ -4311,7 +4311,7 @@ export class GitService implements IGitService {
         throw new VersionControlValidationError(`invalid commit sha: ${sha}`);
       }
     }
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     return this.mutex.run(workspaceId, async () => {
       let mergeBaseSha: string | null = null;
       try {
@@ -4354,7 +4354,7 @@ export class GitService implements IGitService {
         throw new VersionControlValidationError(`invalid commit sha: ${sha}`);
       }
     }
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     return this.mutex.run(workspaceId, async () => {
       const { stdout } = await this.git(cwd, [
         'diff', '--no-renames', '-z', '--name-only', fromSha, toSha,
@@ -4763,6 +4763,16 @@ export class GitService implements IGitService {
       if (place.store) return { cwd: place.gitDir, own: { branch: branchForWorkspaceId(workspaceId), commit: place.store.tip } };
     }
     return { cwd: await this.repoDir(workspaceId), own: null };
+  }
+
+  /**
+   * Where a read of PUBLISHED refs alone runs (a change request's commits,
+   * its files, its fork point): the workspace's checkout, or, for a branch
+   * with no checkout, the repository, whose remote-tracking refs are the same
+   * ones every checkout reads. No checkout is made for it.
+   */
+  private async refsCwd(workspaceId: string): Promise<string> {
+    return (await this.refsPlace(workspaceId)).cwd;
   }
 
   /**
