@@ -151,4 +151,12 @@ EXPOSE 3001
 
 WORKDIR /app/apps/server
 ENTRYPOINT ["/usr/bin/tini", "-s", "--"]
-CMD ["tsx", "src/main.ts"]
+# node with tsx as its loader, NOT the `tsx` command. The command is a
+# launcher that starts node as its child, so every signal went to the
+# launcher first: it passes SIGTERM and SIGINT on, and dies of anything else.
+# A SIGHUP (how an operator asks for the server-workers to be replaced one at
+# a time, see docs/configuration.md) killed the launcher, tini saw its child
+# gone, and the whole container stopped. Run this way, the process tini
+# signals IS the server (the supervisor, with several server-workers), and
+# the workers it forks inherit the loader.
+CMD ["node", "--import", "/usr/local/lib/node_modules/tsx/dist/loader.mjs", "src/main.ts"]

@@ -85,6 +85,8 @@ function detailOf(files: Record<string, unknown>[]): Record<string, unknown> {
 const BIG = () => detailOf(Array.from({ length: 27 }, (_, i) => addedFile(i)));
 
 let calls: unknown[][] = [];
+/** The name the stub service answers for an asked draft name; a test sets the one it needs. */
+const draftNames = new Map<string, string>();
 /** What the service answers `openChangeRequest` with; a test replaces it. */
 let opened: Record<string, unknown> = BIG();
 /** Set to make `openChangeRequest` throw instead. */
@@ -106,6 +108,7 @@ const workspaceService = {
   getOrCreateForUser: async () => ({ id: WS }),
   getWorkspacePath: async () => '/tmp/ws',
   getOrCreateForBranch: async (b: string) => ({ id: b }),
+  openForReading: async (b: string) => ({ id: b }),
   // Repo-global tools resolve any existing clone instead of cloning a named branch.
   findAnyWorkspaceId: async () => 'existing-ws',
 } as never;
@@ -130,6 +133,10 @@ const versionControlService = {
     calls.push(['createBranch', ws, name]);
     return { name, isProtected: false, hasRemote: true };
   },
+  // The service's own rule is tested with the service
+  // (`version-control.service.draft-name.test.ts`); here it answers the name
+  // a test set for the asked one, and otherwise the name as asked.
+  draftNameFor: async (_ws: string, name: string) => draftNames.get(name) ?? name,
   acquireLock: async (ws: string, branch: string, path: string) => {
     calls.push(['acquireLock', ws, branch, path]);
     return { acquired: true, lock: { branch, path, holderUserId: 'user-A', holderName: 'N' } };
@@ -388,6 +395,7 @@ const post = (url: string, bearer: string, body: unknown = {}) =>
 
 beforeEach(() => {
   calls = [];
+  draftNames.clear();
   opened = BIG();
   openFails = undefined;
   mergeApprovals = [];
@@ -422,9 +430,11 @@ describe('registerVersionControlTools', () => {
         expect(Object.keys(inputs.properties).sort()).toEqual(['discardUnmerged', 'dryRun', 'name']);
         expect(inputs.required).toEqual(['name']);
         expect(tool!.tags).toContain('write');
-        // An empty request is closed by the delete; a live one refuses it, linked.
+        // Deleting a draft is how its change request is withdrawn; an empty request
+        // into it is closed too, and a live one into it refuses the delete, linked.
+        expect(tool!.description).toContain('how a change request is WITHDRAWN');
         expect(tool!.description).toContain('proposes nothing is closed');
-        expect(tool!.description).toContain('its author withdraws it or an Admin declines it');
+        expect(tool!.description).toContain('refuses the delete, naming and linking it');
       }
     });
 
@@ -799,6 +809,24 @@ describe('registerVersionControlTools', () => {
       expect((await open(base)).notified).toEqual([]);
     });
 
+    it('relays the unowned paths and the owners sentence of an open, and nothing of them when the service has none', async () => {
+      const base = await start();
+      const quiet = await open(base);
+      expect(quiet).not.toHaveProperty('unownedPaths');
+      expect(quiet).not.toHaveProperty('unownedPathsTotal');
+      expect(quiet).not.toHaveProperty('ownersNote');
+      opened = { ...BIG(), notified: [], unownedPaths: ['KnowledgeBase/Pilot/Plan.md'], unownedPathsTotal: 1, ownersNote: 'No owner was notified about 1 changed file because it has no owner.' };
+      expect(await open(base)).toMatchObject({
+        unownedPaths: ['KnowledgeBase/Pilot/Plan.md'],
+        unownedPathsTotal: 1,
+        ownersNote: 'No owner was notified about 1 changed file because it has no owner.',
+      });
+      opened = { ...BIG(), notified: [], ownersNote: 'The owners of the changed files could not be resolved.' };
+      const unresolved = await open(base);
+      expect(unresolved).not.toHaveProperty('unownedPaths');
+      expect(unresolved.ownersNote).toBe('The owners of the changed files could not be resolved.');
+    });
+
     it('keeps the 27-file answer under 10,000 characters', async () => {
       const base = await start();
       const body = await open(base);
@@ -976,6 +1004,18 @@ describe('registerVersionControlTools', () => {
     // and 500s with "Remote branch not found in upstream origin". No fromBase:
     // the base is the workspace's own checked-out branch (HEAD).
     expect(calls).toContainEqual(['createBranch', WS, 'me/new-draft']);
+  });
+
+  it('create_branch creates the draft under the name the service gives it, and answers the name it made', async () => {
+    draftNames.set('copilot-check', 'named/by-the-service');
+    const base = await start();
+    const res = await post(`${base}/api/agent/tools/create_branch`, writeTok(), {
+      name: 'copilot-check',
+      branch: WS,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ branch: { name: 'named/by-the-service' } });
+    expect(calls).toContainEqual(['createBranch', WS, 'named/by-the-service']);
   });
 
   it('create_branch rejects `branch` naming the draft being created with a 400, not a clone 500', async () => {

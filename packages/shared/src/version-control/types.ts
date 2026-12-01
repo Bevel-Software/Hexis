@@ -303,7 +303,10 @@ export type UpdateBranchOutcome =
  * - `unmergedCommits`    — commits on the branch that are not on the default branch.
  * - `openChangeRequests` — open change requests from (`source`) or into (`target`) it,
  *                          with their link; one that `proposesNothing` would be
- *                          closed by the deletion and blocks nothing.
+ *                          closed by the deletion and blocks nothing, and one
+ *                          from the branch that still proposes something would
+ *                          be `withdrawn` by it. Only one into the branch that
+ *                          still proposes something blocks.
  * - `lastCommit`         — the branch's tip; null when it does not exist.
  */
 export interface DeleteBranchPreview {
@@ -313,16 +316,27 @@ export interface DeleteBranchPreview {
   canDelete: boolean;
   refusals: string[];
   unmergedCommits: number;
-  openChangeRequests: { number: number; end: 'source' | 'target'; url: string; proposesNothing: boolean }[];
+  openChangeRequests: {
+    number: number;
+    end: 'source' | 'target';
+    url: string;
+    proposesNothing: boolean;
+    withdrawn: boolean;
+  }[];
   lastCommit: string | null;
 }
 
-/** A completed deletion: the tip it had, so it can be restored, and how many commits `discardUnmerged` threw away. */
+/**
+ * A completed deletion: the tip it had, so it can be restored, how many
+ * commits `discardUnmerged` threw away, and the change requests it closed
+ * (one from the branch is withdrawn by its deletion).
+ */
 export interface DeleteBranchResult {
   kind: 'deleted';
   branch: string;
   lastCommit: string;
   discardedCommits: number;
+  closedChangeRequests: number[];
 }
 
 /**

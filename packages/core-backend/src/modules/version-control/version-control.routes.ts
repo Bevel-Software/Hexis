@@ -246,14 +246,27 @@ export function createVersionControlRoutes(
   });
 
   router.post('/workspace/:id/workflow/branches', async (req, res) => {
-    if (!(await requireUser(req, res))) return;
-    const { name, fromBase } = req.body as { name?: string; fromBase?: string };
-    if (!name) {
+    const user = await requireUser(req, res);
+    if (!user) return;
+    // Both fields are checked before anything is asked of the service: what
+    // the body holds is the client's, and only a string is a branch name.
+    const { name, fromBase } = (req.body ?? {}) as { name?: unknown; fromBase?: unknown };
+    if (typeof name !== 'string' || !name) {
       res.status(400).json({ error: 'name is required' });
       return;
     }
+    if (fromBase !== undefined && fromBase !== null && typeof fromBase !== 'string') {
+      res.status(400).json({ error: 'fromBase must be a branch name' });
+      return;
+    }
     try {
-      res.json(await versionControl.createBranch(req.params.id, name, fromBase));
+      // The same naming as the `create_branch` tool: a bare name its maker
+      // could not delete is created under their own prefix, and the answer
+      // names the branch as created. A client that sends a bare name reads
+      // the name from the answer; the app's own clients send names that
+      // already carry a prefix, which come back as sent.
+      const draft = await versionControl.draftNameFor(req.params.id, name, user);
+      res.json(await versionControl.createBranch(req.params.id, draft, fromBase ?? undefined));
     } catch (err) {
       const { status, body } = toHttpError(err);
       res.status(status).json(body);
@@ -287,13 +300,12 @@ export function createVersionControlRoutes(
   router.get('/workspace/:id/workflow/branch-status', async (req, res) => {
     if (!(await requireUser(req, res))) return;
     try {
-      // Make sure the per-branch workspace is fully cloned before we run any
-      // git command against it. Without this, a frontend hitting branch-status
-      // on first load can race the cold clone and `git rev-parse HEAD` returns
-      // "ambiguous argument 'HEAD'" against a half-initialised .git directory.
-      // The call is idempotent and ~free in the warm case (Map lookup), so it
-      // costs nothing once the workspace is already on disk.
-      await workspaceService.getOrCreateForBranch(branchForWorkspaceId(req.params.id));
+      // Open the branch before its status is read. A branch with a checkout
+      // waits for any clone in flight, so `git rev-parse HEAD` never runs
+      // against a half-made `.git` (idempotent, a Map lookup once warm). A
+      // draft read from the repository is opened with no checkout made, and its
+      // status is answered from the repository (`openForReading`).
+      await workspaceService.openForReading(branchForWorkspaceId(req.params.id));
       res.json(await versionControl.branchStatus(req.params.id));
     } catch (err) {
       const { status, body } = toHttpError(err);

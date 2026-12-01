@@ -1,10 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { FileChangeNotifier } from '../../modules/kb-fs/file-change-notifier.js';
-import { VersionControlEventBus } from '../../modules/version-control/event-bus.js';
+import { VersionControlEventBus } from '../../modules/version-control/index.js';
 import { registerCatalogCacheInvalidation } from '../catalog-cache-invalidation.js';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { testKbContext } from '../../__tests__/kb-context.js';
+import { MemorySignalHub } from '../../__tests__/memory-signal-hub.js';
 
 const KB_DIR = 'knowledge-base';
 
@@ -17,12 +18,16 @@ const USER = {
 function setup() {
   const eventBus = new VersionControlEventBus();
   const fileChangeNotifier = new FileChangeNotifier();
+  // `invalidateLocal`: the listeners run on every server-worker for each
+  // change, so each drops its own copies. `invalidate` (which also tells the
+  // other workers) must NOT be what they call, or every worker would tell
+  // every other to drop again; the spies below show it is never called.
   const catalogs = [
-    { invalidate: vi.fn() },
-    { invalidate: vi.fn() },
-    { invalidate: vi.fn() },
+    { invalidateLocal: vi.fn(), invalidate: vi.fn() },
+    { invalidateLocal: vi.fn(), invalidate: vi.fn() },
+    { invalidateLocal: vi.fn(), invalidate: vi.fn() },
   ];
-  const accessControl = { invalidate: vi.fn() };
+  const accessControl = { invalidateLocal: vi.fn(), invalidate: vi.fn() };
   const off = registerCatalogCacheInvalidation({
     eventBus,
     fileChangeNotifier,
@@ -32,7 +37,9 @@ function setup() {
   });
   /** How many times EVERY catalog was dropped — they are only ever dropped together. */
   const drops = () => {
-    const counts = catalogs.map((c) => c.invalidate.mock.calls.length);
+    for (const c of catalogs) expect(c.invalidate).not.toHaveBeenCalled();
+    expect(accessControl.invalidate).not.toHaveBeenCalled();
+    const counts = catalogs.map((c) => c.invalidateLocal.mock.calls.length);
     expect(new Set(counts).size).toBe(1);
     return counts[0];
   };
@@ -201,14 +208,55 @@ describe('registerCatalogCacheInvalidation', () => {
       byUser: USER,
     });
     expect(drops()).toBe(1);
-    expect(accessControl.invalidate).toHaveBeenCalledExactlyOnceWith(workspaceIdForBranch(DEFAULT_BRANCH));
+    expect(accessControl.invalidateLocal).toHaveBeenCalledExactlyOnceWith(workspaceIdForBranch(DEFAULT_BRANCH));
 
     eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws', branch: DEFAULT_BRANCH });
-    expect(accessControl.invalidate).toHaveBeenCalledTimes(2);
+    expect(accessControl.invalidateLocal).toHaveBeenCalledTimes(2);
 
     // And not for a branch these catalogs never read.
     eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws2', branch: 'agent/draft' });
-    expect(accessControl.invalidate).toHaveBeenCalledTimes(2);
+    expect(accessControl.invalidateLocal).toHaveBeenCalledTimes(2);
+  });
+
+  it('with several server-workers, a change on one drops the catalogs of every one, once each', async () => {
+    const hub = new MemorySignalHub();
+    const worker = (name: string) => {
+      const signal = hub.join(name);
+      const eventBus = new VersionControlEventBus(signal);
+      const fileChangeNotifier = new FileChangeNotifier(signal);
+      const catalog = { invalidateLocal: vi.fn() };
+      const accessControl = { invalidateLocal: vi.fn() };
+      registerCatalogCacheInvalidation({
+        eventBus,
+        fileChangeNotifier,
+        kb: testKbContext({ kbDirName: KB_DIR }),
+        catalogs: [catalog],
+        accessControl,
+      });
+      return { eventBus, fileChangeNotifier, catalog, accessControl };
+    };
+    const a = worker('a');
+    const b = worker('b');
+
+    // A commit lands on worker a.
+    a.fileChangeNotifier.emit({
+      workspaceId: 'ws',
+      branch: DEFAULT_BRANCH,
+      paths: [`${KB_DIR}/Skills/Ops/rfi/SKILL.md`],
+      byUser: USER,
+    });
+    expect(a.catalog.invalidateLocal).toHaveBeenCalledTimes(1);
+    expect(b.catalog.invalidateLocal).not.toHaveBeenCalled();
+    await hub.settled();
+    expect(b.catalog.invalidateLocal).toHaveBeenCalledTimes(1);
+    expect(b.accessControl.invalidateLocal).toHaveBeenCalledTimes(1);
+
+    // Bytes hit the default tree through worker b.
+    b.eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws', branch: DEFAULT_BRANCH });
+    await hub.settled();
+    await hub.settled();
+    expect(a.catalog.invalidateLocal).toHaveBeenCalledTimes(2);
+    expect(b.catalog.invalidateLocal).toHaveBeenCalledTimes(2);
   });
 
   it('detaches every subscription on unsubscribe', () => {

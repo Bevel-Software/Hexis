@@ -172,6 +172,15 @@ export interface VersionControlCommitDriver {
  */
 export interface WorkspaceProvider {
   knownWorkspaces(): Iterable<WorkspaceDescriptor>;
+  /**
+   * The ids of the workspaces that have a row waiting in the queue, read
+   * from the queue itself. With several server-workers a save is queued by
+   * whichever worker took the request, for a workspace the worker that
+   * drains may never have opened: its own list of opened workspaces would
+   * leave that row waiting until somebody happened to open the branch
+   * there. Optional: a harness that drains only what it opened omits it.
+   */
+  queuedWorkspaces?(): Promise<Iterable<string>>;
 }
 
 export interface PendingCommitsWorkerDeps {
@@ -260,7 +269,20 @@ export class PendingCommitsWorker {
     // workspace here would be two concurrent drains of one working tree, which
     // is exactly the interleaving the mutex exists to prevent and the reason
     // the id is canonicalized BEFORE anything runs side by side.
-    const ids = [...new Set([...this.deps.workspaces.knownWorkspaces()].map((w) => canonicalWorkspaceId(w.id)))];
+    //
+    // The workspaces this process opened, and every workspace the queue
+    // itself names: a row queued by another server-worker is found here even
+    // though this one never opened its branch. A queue that cannot be read
+    // this pass costs those rows one poll interval, not the pass.
+    let queued: string[] = [];
+    try {
+      queued = [...((await this.deps.workspaces.queuedWorkspaces?.()) ?? [])];
+    } catch (err) {
+      log.warn('could not read which workspaces have queued commits; draining the ones this process opened:', { err });
+    }
+    const ids = [
+      ...new Set([...[...this.deps.workspaces.knownWorkspaces()].map((w) => w.id), ...queued].map(canonicalWorkspaceId)),
+    ];
     const queue = ids;
     const slots = Math.min(MAX_CONCURRENT_WORKSPACES, queue.length);
     await Promise.all(

@@ -110,6 +110,7 @@ export async function hexisCatalog(
   registerPluginsTools(registry, kb);
   registerSkillsTools(registry, router, toolAuth, toolHandler, skills);
   registerToolManualsTools(registry, router, toolAuth, toolHandler, emptyManuals, {
+    publicFrontendUrl: 'https://kb.example',
     accessControl: unused(),
     variableStatus: unused(),
     kb,

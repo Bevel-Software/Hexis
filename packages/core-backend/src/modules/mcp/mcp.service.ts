@@ -40,6 +40,8 @@ import {
   toListedTool,
   withReadOnlyOverride,
   toolError,
+  installDownstreamToolErrors,
+  utcpManualName as utcpManualNameOf,
   needsAuthorizationResult,
   skillPromptText,
   ONBOARD_PROMPT,
@@ -87,6 +89,12 @@ import {
   describeConnection,
   type ConnectionScopeWire,
 } from '@bevel-software/platform-mcp-core';
+
+// A downstream MCP server's `isError` must reach our caller as a failed call,
+// not as a success whose text is the error: `@utcp/mcp` drops the flag when it
+// unwraps a result. Here, because it wraps the `mcp` protocol the import of
+// `@utcp/mcp` above registers, and before any client is built.
+installDownstreamToolErrors();
 
 // Still offered from here, as this module's tests and callers learnt it.
 export { CONNECTION_META_KEY };
@@ -1020,7 +1028,8 @@ export class McpService {
       // A tool with an MCP App view answers structured content too — the
       // view reads its fields from there.
       const structured = apps !== null && Object.hasOwn(apps.tools, proxied.mcpName);
-      const run = () => this.dispatch(client, proxied, request, extra, structured);
+      const run = () =>
+        this.dispatch(client, proxied, request, extra, catalogNames.get(proxied.manualName) ?? proxied.manualName, structured);
       return audit ? audit.call(proxied.utcpName, args, run, isErrorResult) : run();
     }));
 
@@ -2105,6 +2114,8 @@ export class McpService {
     // payload without a `progressToken` is accepted — same approach the prior
     // handler used; the strict ServerNotification type requires the token.
     extra: { sendNotification: (n: any) => Promise<void> },
+    /** The tool's manual by its CATALOG name, which is what the credential catalog keys by. */
+    catalogName: string,
     structured = false,
   ): Promise<CallToolResult> {
     const progressToken = request.params._meta?.progressToken;
@@ -2121,7 +2132,27 @@ export class McpService {
             message,
           },
         }),
-      { structured },
+      { structured, accessFailureNote: () => this.accessFailureNote(catalogName) },
+    );
+  }
+
+  /**
+   * What follows a service's own answer when a call fails with 401, 403 or
+   * 404, for a tool that calls its service with the caller's OWN credential.
+   * An agent reads a bare "Not Found" as "the item does not exist" and tells
+   * the person so (a private GitHub repository their token was not given,
+   * 2026-11-30); the service says the same words for "this credential may not
+   * see it". Undefined for a tool with no personal credential, the platform's
+   * own tools among them, so their refusals stay as they are.
+   */
+  private async accessFailureNote(catalogName: string): Promise<string | undefined> {
+    if (!this.toolManuals || !catalogName) return undefined;
+    const userVars = await this.toolManuals.userScopedKeysForManual(catalogName);
+    if (userVars.length === 0) return undefined;
+    return (
+      'This tool calls the service with your own credential, and a service answers 401, 403 or 404 when that ' +
+      'credential is expired or may not reach the item, not only when the item is missing. Before telling the ' +
+      `person it does not exist, check what the credential may reach; it is set on ${this.opts.publicFrontendUrl}/connect.`
     );
   }
 
@@ -2160,13 +2191,9 @@ function utcpClientConfig(userId: string, variables: Record<string, string>, sec
   });
 }
 
-/**
- * The name a manual is registered under. `UtcpClient.registerManual` rewrites
- * every non-word character to `_`, and tool names are prefixed with the result,
- * so routing has to key on the same rewrite.
- */
+/** The name a manual is registered under, by `utcpManualName`'s rewrite; routing keys on it. */
 function utcpManualName(template: CallTemplate): string {
-  return String(template.name ?? '').replace(/[^\w]/g, '_');
+  return utcpManualNameOf(String(template.name ?? ''));
 }
 
 /**
@@ -2197,8 +2224,9 @@ function templateFingerprint(template: CallTemplate): string {
  *
  * No guard is re-installed over this wrapper, and none is needed: a routed call
  * is made on the POOLED client, which had the guards installed on it when its
- * own manual was registered (`registerManual`). Nothing in this module checks a
- * call or shapes its failure — it forwards the call and returns the answer.
+ * own manual was registered (`registerManual`). This wrapper decides one thing,
+ * whether a call is routed (see `routeOf`), and shapes no failure: it forwards
+ * the call and returns the answer.
  *
  * A call the downstream refuses for its token (401 / `invalid_token`) goes to
  * the route's `afterFailure`, which may refresh the token and ask for ONE retry
@@ -2209,10 +2237,21 @@ function templateFingerprint(template: CallTemplate): string {
 function routeToDownstream(client: CodeModeUtcpClient, routes: ReadonlyMap<string, DownstreamRoute>): void {
   const callTool = client.callTool.bind(client);
   const callToolStreaming = client.callToolStreaming.bind(client);
-  const routeOf = (toolName: string) => routes.get(toolName.split('.')[0] ?? '');
+  // A call is routed only for a tool this request's client still holds. The
+  // pooled client holds every tool its server registered; this client holds
+  // the surface, which can hold fewer: a tool hidden for an invalid schema is
+  // taken off this client only, and so is one the pooled connection found
+  // after this surface was built. Routed regardless, a chain's tool bridge
+  // could call such a tool by name. Not routed, the call goes to this client's
+  // own call, which refuses it as it refuses any tool it does not have: the
+  // refusal is UTCP's own, the same for a hidden tool and one that never existed.
+  const routeOf = async (toolName: string) => {
+    const route = routes.get(toolName.split('.')[0] ?? '');
+    return route && (await client.config.tool_repository.getTool(toolName)) ? route : undefined;
+  };
 
   client.callTool = async function routedCallTool(toolName: string, toolArgs: Record<string, unknown>) {
-    const route = routeOf(toolName);
+    const route = await routeOf(toolName);
     if (!route) return callTool(toolName, toolArgs);
     const once = async () => {
       const lease = await route.acquire();
@@ -2235,7 +2274,10 @@ function routeToDownstream(client: CodeModeUtcpClient, routes: ReadonlyMap<strin
     toolName: string,
     toolArgs: Record<string, unknown>,
   ): AsyncGenerator<unknown, void, unknown> {
-    const route = routeOf(toolName);
+    // The same rule on the streaming entry. A direct call of a tool off the
+    // surface is refused by the handler's own lookup before it gets here, so
+    // on this entry the rule is a second line, not the first.
+    const route = await routeOf(toolName);
     if (!route) {
       yield* callToolStreaming(toolName, toolArgs);
       return;

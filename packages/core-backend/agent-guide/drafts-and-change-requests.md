@@ -90,10 +90,12 @@ finish.
   Preview with `dryRun: true`: it changes nothing and says whether the delete
   would go through, how many commits are not on `{{defaultBranch}}`, and the
   last commit. A draft holding such commits is refused unless you pass
-  `discardUnmerged: true`, only when the person wants that work gone. An open
-  request from or into it that proposes nothing is closed by the delete; one
-  that still proposes something refuses it, with a link: its author can
-  withdraw it, or an Admin can decline it, in the app. A request you cannot see
+  `discardUnmerged: true`, only when the person wants that work gone.
+  **Deleting a draft withdraws its change request**: an open request from it is
+  closed by the delete. The preview marks it `withdrawn`, and the delete
+  answers what it closed in `closedChangeRequests`. One into it is closed only
+  if it proposes nothing; otherwise it refuses the delete, with a link. A
+  request you cannot see
   is not named, even in a preview, so a delete can still be refused after a
   clean preview. Hand the person the `lastCommit` it answers, so the draft can
   be restored.

@@ -249,12 +249,14 @@ const int = (description: string): JsonSchema => ({ type: 'integer', description
 const str = (description: string): JsonSchema => ({ type: 'string', description });
 
 /**
- * A write to the default branch is live at once, so the agent asks first. Said on the four
- * tools behind 87 of the 91 writes there in the agent-guide benchmark (2026-10-26); `start-here`
- * says it for the other write tools.
+ * A write to the default branch is live at once, so it is only what the person asked for. Said
+ * on the four tools behind 87 of the 91 writes there in the agent-guide benchmark (2026-10-26).
+ * Until 30 Nov 2026 the sentence had the agent ask where the change should go. A person who does
+ * not know the platform cannot answer that, and where their access allows the write the answer
+ * changes nothing; where it does not, the refusal says how to propose it.
  */
-const ASK_BEFORE_DEFAULT_BRANCH =
-  ' On the default branch a write is live for everyone at once: unless the person already said where, ask them first whether to write there or propose it on a draft.';
+const DEFAULT_BRANCH_IS_LIVE =
+  ' On the default branch a write is live for everyone at once: write only what the person asked for, without asking them where it should go.';
 
 /**
  * The upload route, named on every tool that takes content as a JSON string.
@@ -1820,6 +1822,14 @@ export function registerWorkspaceTools(
     ctx.workspaceService.getWorkspacePath(workspaceIdForBranch(branch));
 
   /**
+   * The filesystem a tool that only reads `branch` reads it through: a branch
+   * with no checkout from the repository, with none made (`getReadFilesystem`);
+   * any other through its checkout, as the writers do.
+   */
+  const readFilesystem = (ctx: ToolContext, branch: string): Promise<LocalFilesystem> =>
+    ctx.getReadFilesystem ? ctx.getReadFilesystem(branch) : ctx.getFilesystem(branch);
+
+  /**
    * `path` spelled as it is on disk: each segment that is not there verbatim
    * but matches exactly one entry case-insensitively takes that entry's name.
    * On a case-sensitive disk an existing path comes back unchanged; on a
@@ -2417,7 +2427,7 @@ export function registerWorkspaceTools(
     }
     await notifyAgentRead(agentAccessGate, ctx, branch, p);
     await assertCanRead(readGateFor(branch, ctx), p);
-    const fs = await ctx.getFilesystem(branch);
+    const fs = await readFilesystem(ctx, branch);
     // Reading (extraction, image and binary handling included) happens AFTER
     // the access gate and the read hook above — a document read is still a
     // KB read. ONE registry dispatch picks the reader by extension.
@@ -2435,7 +2445,7 @@ export function registerWorkspaceTools(
    */
   const ownGuideOnDefault = async (ctx: ToolContext, p: string): Promise<boolean> => {
     try {
-      const fs = await ctx.getFilesystem(kb.defaultBranch);
+      const fs = await readFilesystem(ctx, kb.defaultBranch);
       if (!(await ownGuideReadable(fs, kb.defaultBranch, ctx, p))) return false;
       await notifyAgentRead(agentAccessGate, ctx, kb.defaultBranch, p);
       return await isOwnEntryStill(fs, p);
@@ -2564,7 +2574,7 @@ export function registerWorkspaceTools(
   };
 
   const ownGuideFile = async (branch: string, ctx: ToolContext, p: string): Promise<string | null> => {
-    const fs = await ctx.getFilesystem(branch);
+    const fs = await readFilesystem(ctx, branch);
     // Existence first, then the gate, then the hook and the bytes — nothing of
     // theirs is read, or noted as read, before they are allowed to read it.
     if (!(await ownGuideReadable(fs, branch, ctx, p))) return null;
@@ -2683,7 +2693,7 @@ export function registerWorkspaceTools(
     handler: async (a, ctx: ToolContext) => {
       const dir = (a.path as string) || '';
       await notifyAgentRead(agentAccessGate, ctx, a.branch as string, dir);
-      const fs = await ctx.getFilesystem(a.branch as string);
+      const fs = await readFilesystem(ctx, a.branch as string);
       // A missing folder (ENOENT) and a file named as one (ENOTDIR) are both
       // the caller's path to correct: the one not_found answer, not a 500.
       // No read gate stands in front: folders are never gated (a listing
@@ -2811,7 +2821,7 @@ export function registerWorkspaceTools(
       // ordinary answer below describes it.
       let noted = false;
       if (agentGuide && isAgentGuidePath(toKbRelative(p, kbDirName) ?? '')) {
-        const fs = await ctx.getFilesystem(branch);
+        const fs = await readFilesystem(ctx, branch);
         const readable = await ownGuideReadable(fs, branch, ctx, p);
         // Telling the organisation's own file from a stale copy READS it, so
         // the read hook hears of it as it hears of a read_file there — after
@@ -2845,8 +2855,9 @@ export function registerWorkspaceTools(
       // Nothing there is a 404, and the placeholder — never content — gets
       // exactly that answer: the one every file tool gives (see not-found.ts).
       if (isFolderPlaceholder(p)) throw notFound(p);
-      const fs = await ctx.getFilesystem(branch);
-      const root = await workspaceRoot(branch, ctx);
+      const fs = await readFilesystem(ctx, branch);
+      // The filesystem's own root: the checkout's, or for a branch read from the repository the folder no checkout is in yet.
+      const root = fs.basePath;
       // Judged before `stat`, which follows links: a link anywhere on the path
       // (or a path move_file and delete_file would refuse as not plain) is
       // never movable or deletable, and a dangling one is named, not a 404.
@@ -3143,7 +3154,7 @@ export function registerWorkspaceTools(
     description:
       'Write a workspace TEXT file. The change is committed + pushed as you. Returns `{ path, bytes, outcome }`, where `outcome` is ' +
       '`created`, `replaced` or `updated`.' +
-      ASK_BEFORE_DEFAULT_BRANCH +
+      DEFAULT_BRANCH_IS_LIVE +
       UPLOAD_ROUTE_NOTE,
     inputs: {
       type: 'object',
@@ -3235,7 +3246,7 @@ export function registerWorkspaceTools(
       '`created` / `replaced` / `updated` for a path it wrote, or `refused` with `error` (the code) and `message` (why) for a ' +
       'path it could not. `count` is how many were written. A path it refuses — the mode said no, or the file is not text — ' +
       'does not stop the others; read `files` to see what landed.' +
-      ASK_BEFORE_DEFAULT_BRANCH +
+      DEFAULT_BRANCH_IS_LIVE +
       UPLOAD_ROUTE_NOTE,
     inputs: {
       type: 'object',
@@ -3399,7 +3410,7 @@ export function registerWorkspaceTools(
     gated: true,
     description:
       'Replace an exact string in a workspace TEXT file. `old_string` must appear exactly once unless `replace_all`. Committed + pushed as you.' +
-      ASK_BEFORE_DEFAULT_BRANCH +
+      DEFAULT_BRANCH_IS_LIVE +
       UPLOAD_ROUTE_NOTE,
     inputs: {
       type: 'object',
@@ -3486,7 +3497,7 @@ export function registerWorkspaceTools(
     gated: true,
     description:
       'Delete ONE workspace file. Committed + pushed as you. Its folder stays, even when this was its last file. Files only: a folder is refused with a pointer to `delete_folder`.' +
-      ASK_BEFORE_DEFAULT_BRANCH,
+      DEFAULT_BRANCH_IS_LIVE,
     inputs: {
       type: 'object',
       properties: {
@@ -4230,7 +4241,7 @@ export function registerWorkspaceTools(
     // an archive that will not open) leaves the token alive so the caller can
     // retry somewhere else rather than send the bytes again. The claim is what
     // keeps it single-use meanwhile — a second apply finds the token in use.
-    const upload = uploads.claim(token, ctx.user.id);
+    const upload = await uploads.claim(token, ctx.user.id);
     let spent = false;
     try {
       const fs = await ctx.getFilesystem(branch);
@@ -4390,7 +4401,16 @@ export function registerWorkspaceTools(
         ...(listed.length < outcomes.length ? { truncated: true } : {}),
       };
     } finally {
-      if (!spent) uploads.release(token);
+      // A release that cannot be stored must not replace the apply's own
+      // answer or refusal. The token then stays claimed: another apply of it
+      // is refused until the token itself expires (up to fifteen minutes),
+      // and the caller asks for a new one. Said in the log, so a token stuck
+      // that way can be traced to this.
+      if (!spent) {
+        await uploads.release(token).catch((err: unknown) => {
+          log.warn('could not release an upload after an apply that did not use it; it stays claimed until it expires:', { err });
+        });
+      }
     }
   };
 
@@ -4624,10 +4644,10 @@ export function registerWorkspaceTools(
       throw new ToolError('Name at least one path to download in `paths`: an array of file and folder paths.', 400);
     }
     // At the cap, say so before a branch is resolved; the slot below counts again.
-    store.assertCanIssue(ctx.user);
+    await store.assertCanIssue(ctx.user);
     // Resolves (clones, if need be) the branch's workspace, as a read does —
     // so an unknown branch is the call's refusal, not every path's.
-    await ctx.getFilesystem(branch);
+    await readFilesystem(ctx, branch);
     const workspaceId = workspaceIdForBranch(branch);
     const refusedSpelling: { path: string; reason: string }[] = [];
     const requested: string[] = [];

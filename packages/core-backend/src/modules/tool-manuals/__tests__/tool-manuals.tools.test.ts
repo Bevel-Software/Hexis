@@ -128,6 +128,7 @@ async function start(hiddenTools?: HiddenToolSource): Promise<string> {
   app.use(express.json());
   const router = express.Router();
   registerToolManualsTools(registry, router, toolAuth, toolHandler, toolManualService, {
+    publicFrontendUrl: 'https://kb.example/',
     accessControl,
     variableStatus: { statusFor },
     kb: testKbContext(),
@@ -353,10 +354,19 @@ describe('list_tool_setup — a tool that needs the caller’s own value says so
     const base = await start();
     vi.mocked(toolManualService.listAccessibleCatalog).mockResolvedValueOnce({ tools: [TICKETS], invalid: [] } as never);
     // Bob has configured nothing (see `statusFor`).
-    const body = (await (await callSetup(base, 'bevel_bob')).json()) as { note?: string };
+    const body = (await (await callSetup(base, 'bevel_bob')).json()) as {
+      note?: string;
+      connectUrl?: string;
+      tools: { slug: string; pageUrl?: string }[];
+    };
     expect(body.note).toContain('`ticketdesk` needs your own value or sign-in');
-    expect(body.note).toContain('Connect page, never in the chat');
+    // The address, not only the page's name: a person told "the Connect page" does not know where that is.
+    expect(body.note).toContain('Connect page (https://kb.example/connect), never in the chat');
     expect(body.note).toContain('reconnect your assistant');
+    expect(body.connectUrl).toBe('https://kb.example/connect');
+    expect(body.tools.map((t) => t.pageUrl)).toEqual(
+      body.tools.map((t) => `https://kb.example/skills-and-tools/tools/${encodeURIComponent(t.slug)}`),
+    );
   });
 
   it('says nothing to a caller who has set theirs', async () => {
