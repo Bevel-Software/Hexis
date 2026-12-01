@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AdmZip from 'adm-zip';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createCoreServices,
   createCoreServer,
@@ -354,8 +354,12 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect(detail.touchedNodePaths.map((path) => path.replace(`${KB}/`, "")).sort()).toEqual(["KnowledgeBase/Guide.md", "KnowledgeBase/Mine.md"]);
       expect(await p.checkedOut(draft)).toBe(false);
 
-      // Applied: the target has the draft's file, and the draft never had a checkout.
+      // Applied: the target has the draft's file, and the draft never had a checkout. Asked of the
+      // service itself: the draft is deleted once merged, so the disk alone would not show one made and removed.
+      const made = vi.spyOn(p.core.workspaceService, 'getOrCreateForBranch');
       await p.tool('merge_change_request', { number: opened.number });
+      expect(made.mock.calls.map(([branch]) => branch)).not.toContain(draft);
+      made.mockRestore();
       expect((await run('git', ['show', 'main:KnowledgeBase/Mine.md'], { cwd: p.repository })).stdout).toBe('# Mine\n');
       expect((await run('git', ['show', 'main:KnowledgeBase/News.md'], { cwd: p.repository })).stdout).toBe('# News\n');
       expect(await p.checkedOut(draft)).toBe(false);
@@ -447,6 +451,45 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       await run('git', ['merge-tree', '--write-tree', 'main', draft], { cwd: p.repository });
       expect((await p.call('GET', file('KnowledgeBase/Guide.md'))).body.content).toBe('# Guide\n\nBy main, and by the draft.\n');
       expect(await p.checkedOut(draft)).toBe(false);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'has a file taken out of its request, and its roles file put back when the request is applied, by commits made with no checkout',
+    async () => {
+      const p = await startPlatform();
+      const draft = 'admin/declined';
+      await p.tool('create_branch', { branch: 'main', name: draft });
+      const ws = encodeURIComponent(draft);
+      const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      const git = async (...args: string[]) => (await run('git', args, { cwd: p.repository })).stdout.trim();
+      await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nBy the draft.\n' });
+      await p.ok('PUT', file('KnowledgeBase/Keep.md'), { content: '# Keep\n' });
+      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'Two files' })) as { number: number };
+      const made = vi.spyOn(p.core.workspaceService, 'getOrCreateForBranch');
+
+      // An approver declines one file: it is put back as the target has it, by a commit of theirs on the draft.
+      const reverted = (await p.ok('POST', `/workflow/change-requests/${opened.number}/files/revert`, { path: 'KnowledgeBase/Guide.md' })) as {
+        closed: boolean;
+        remainingPaths: string[];
+      };
+      expect(reverted).toEqual({ closed: false, remainingPaths: ['KnowledgeBase/Keep.md'] });
+      expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nAs committed.\n');
+      expect(await git('log', '-1', '--format=%s|%ae', draft)).toBe(`Revert KnowledgeBase/Guide.md (declined in change request #${opened.number})|admin@example.com`);
+      expect((await p.call('GET', file('KnowledgeBase/Guide.md'))).body.content).toBe('# Guide\n\nAs committed.\n');
+
+      // The draft changes the roles file, which never changes through a request: applying puts the target's back first.
+      const roles = await git('show', 'main:roles.yaml');
+      await p.core.workspaceService.writeFile(ws, 'roles.yaml', `${roles}\n# changed on the draft\n`, { author: { email: 'admin@example.com', name: 'Admin' } });
+      await p.tool('merge_change_request', { number: opened.number });
+      expect(await git('show', 'main:roles.yaml')).toBe(roles);
+      expect(await git('show', 'main:KnowledgeBase/Keep.md')).toBe('# Keep');
+      expect(await git('log', '--format=%s', 'main')).toContain('Preserve official roles.yaml (not editable via change request)');
+
+      // None of it asked for a checkout of the draft.
+      expect(made.mock.calls.map(([branch]) => branch)).not.toContain(draft);
+      made.mockRestore();
     },
     PG_TEST_TIMEOUT,
   );

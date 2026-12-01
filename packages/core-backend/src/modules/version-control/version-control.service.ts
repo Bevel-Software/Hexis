@@ -665,7 +665,8 @@ export class VersionControlService implements IVersionControlService {
     opts: { workspaceId?: string; fresh?: boolean } = {},
   ): Promise<boolean> {
     try {
-      const wsId = opts.workspaceId ?? (await this.workspaceService.getOrCreateForBranch(summary.branch)).id;
+      // Opened to be read: the question is of published tips, and makes no checkout of a draft that has none.
+      const wsId = opts.workspaceId ?? (await this.workspaceService.openForReading(summary.branch)).id;
       const paths = await this.git.changedPathsForPr(
         wsId,
         summary.base,
@@ -3340,14 +3341,19 @@ export class VersionControlService implements IVersionControlService {
     // Taken BEFORE the head moves (see `clearApplyFailure`).
     const headMovedAfter = new Date();
 
-    const ws = await this.workspaceService.getOrCreateForBranch(headBranch);
+    // A draft with no checkout: its saves become its commits first, there is
+    // no checkout to freshen, and the file is put back by a commit made in
+    // the repository on the draft's published tip.
+    await this.bundleDraft(headBranch);
+    const ws = await this.workspaceService.openForReading(headBranch);
+    const inStore = await this.git.hasNoCheckout(ws.id);
     // Best-effort freshen of the source checkout: the diff below reads origin
     // refs, but the restore commits from the working tree — a stale tree
     // would push non-fast-forward and fail loudly anyway; this just makes
     // that rare. `preserveMerges`: the branch may carry a merge a refused open
     // or update stranded locally, and a plain rebase would flatten it before
     // the revert's push publishes the branch.
-    await this.pullWorkspace(ws.id, { preserveMerges: true }).catch(() => undefined);
+    if (!inStore) await this.pullWorkspace(ws.id, { preserveMerges: true }).catch(() => undefined);
 
     // The verb acts on the request as it is NOW — never a cached file list.
     const paths = await this.git.changedPathsForPr(ws.id, baseBranch, headBranch);
@@ -3398,21 +3404,28 @@ export class VersionControlService implements IVersionControlService {
         }
         held.push(lockPath);
       }
-      for (const p of reverted) {
-        await this.git.restorePathFromRef(ws.id, mergeBase, p);
-        await this.git.commitFile(
-          ws.id,
-          user,
-          p,
-          `Revert ${p} (declined in change request #${number})`,
-          true, // skipValidator — this restores an already-validated base version
-        );
-      }
-      try {
-        await this.pushWithRecovery(ws.id, headBranch, repoRelPath, user);
-      } catch (err) {
-        if (!(err instanceof PushNeedsAgentResolutionError)) throw err;
-        pushRefused = err;
+      if (inStore) {
+        // One commit per file, as on a checkout, each published as it is made.
+        for (const p of reverted) {
+          await this.git.restorePathsInStore(ws.id, mergeBase, [p], user, `Revert ${p} (declined in change request #${number})`);
+        }
+      } else {
+        for (const p of reverted) {
+          await this.git.restorePathFromRef(ws.id, mergeBase, p);
+          await this.git.commitFile(
+            ws.id,
+            user,
+            p,
+            `Revert ${p} (declined in change request #${number})`,
+            true, // skipValidator — this restores an already-validated base version
+          );
+        }
+        try {
+          await this.pushWithRecovery(ws.id, headBranch, repoRelPath, user);
+        } catch (err) {
+          if (!(err instanceof PushNeedsAgentResolutionError)) throw err;
+          pushRefused = err;
+        }
       }
     } catch (err) {
       revertError = { reason: err };
@@ -5348,7 +5361,9 @@ export class VersionControlService implements IVersionControlService {
       // `resetToRemote` here: that workspace is shared per-branch and can carry
       // disk-first edits whose commits are still queued (see PendingCommitsService),
       // and a hard reset would silently discard them.
-      const ws = await this.workspaceService.getOrCreateForBranch(headBranch);
+      // Opened to be read: a draft with no checkout gets none for this check,
+      // which finds nothing to restore on almost every apply.
+      const ws = await this.workspaceService.openForReading(headBranch);
       await this.git.fetch(ws.id);
 
       const baseRoles = await this.git.readFileAtRef(ws.id, `origin/${summary.base}`, ROLES_YAML);
@@ -5396,6 +5411,18 @@ export class VersionControlService implements IVersionControlService {
         // Restore the base version on the source branch so the change disappears
         // from the merge diff. (If base has no roles.yaml at all — baseRoles ===
         // null — restore by deleting the file.)
+        if (await this.git.hasNoCheckout(ws.id)) {
+          // Put back by a commit made in the repository, on the draft's published tip, and published as it is made.
+          await this.git.restorePathsInStore(
+            ws.id,
+            `refs/remotes/origin/${summary.base}`,
+            [ROLES_YAML],
+            user,
+            'Preserve official roles.yaml (not editable via change request)',
+          );
+          this.accessControl.invalidate(ws.id);
+          return { replacedHead };
+        }
         const repoDir = path.join(await this.workspaceService.getWorkspacePath(ws.id), this.kbDirName);
         const abs = path.join(repoDir, ROLES_YAML);
         if (baseRoles === null) {

@@ -26,9 +26,10 @@ approval.
   not commit.
 - **Propose** with `open_change_request`
   (`sourceBranch` = the draft, `targetBranch` = the protected branch, a
-  `title`), then give the person the request's `url`. It first brings the
-  latest target into the draft. The answer lists `approvals` (who must approve
-  each file) and `mergeBlockedReasons`.
+  `title`), then give the person the request's `url`. A draft that conflicts
+  with the target is refused (`change-request-conflicts`): sync first. The
+  answer lists `approvals` (who must approve each file) and
+  `mergeBlockedReasons`.
 - **Apply** with `merge_change_request`. It records the person's approval on
   each file they may approve, then merges, as Apply does in the app; someone
   who may approve every file may so merge their own request. It is live for
@@ -80,8 +81,8 @@ write on your draft: you must be able to read the path (or the folder it lands
 in). It merges, commits as you and shares. If sharing is refused, or the shared
 draft moved meanwhile, the answer is the saved-locally error: the merge is on
 your draft but not shared, and `branch_status` shows it ahead. Do not report it as shared; the next save
-or `share_current_branch` carries it. You never have a half-done merge to
-finish.
+or `share_current_branch` carries it. On `branch-busy` nothing merged:
+call again. You never have a half-done merge to finish.
 
 ### When a draft goes away
 

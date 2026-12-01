@@ -248,6 +248,36 @@ describe('a merge into a draft with no checkout', () => {
     expect(store.landed).toEqual([]);
   }, 180_000);
 
+  it('has files put back as another commit holds them, by one commit of the person, published; and says when the draft moved', async () => {
+    const store = await world('store', { 'shared.md': 'line 1\nline 2, by the draft\nline 3\n', 'fresh.md': 'added by the draft\n', 'mine.md': 'only the draft\n' }, {});
+    const base = (await git(store.seed, ['merge-base', DRAFT, 'main'])).trim();
+    expect(await store.gitService.hasNoCheckout(WS)).toBe(true);
+
+    // One changed file back to what the target holds, and one the target does not hold removed: one commit.
+    const sha = await store.gitService.restorePathsInStore(WS, base, ['shared.md', 'fresh.md'], ANN, 'Revert two files');
+    expect(sha).toBe(await store.remoteTip());
+    expect((await git(store.upstream, ['show', '-s', '--format=%P|%an <%ae>|%cn|%s', sha!])).trim()).toBe(`${store.ours}|Ann <ann@x.io>|Bevel Workflow|Revert two files`);
+    expect(await store.published('shared.md')).toBe('line 1\nline 2\nline 3\n');
+    expect(await store.published('fresh.md')).toBeNull();
+    expect(await store.published('mine.md')).toBe('only the draft\n');
+    expect(await store.ws.readFile(WS, 'shared.md')).toBe('line 1\nline 2\nline 3\n');
+    expect(store.landed).toEqual([[`${KB_DIR}/shared.md`, `${KB_DIR}/fresh.md`]]);
+
+    // Already as that commit holds them: nothing to commit, nothing published.
+    expect(await store.gitService.restorePathsInStore(WS, base, ['shared.md', 'fresh.md'], ANN, 'again')).toBeNull();
+    expect(await store.remoteTip()).toBe(sha);
+    // A published ref names the commit as well as its id does.
+    expect(await store.gitService.restorePathsInStore(WS, 'refs/remotes/origin/main', ['mine.md'], ANN, 'Drop mine')).not.toBeNull();
+    expect(await store.published('mine.md')).toBeNull();
+    expect(await store.hasCheckout()).toBe(false);
+
+    // A draft that has a checkout is changed there, never behind it.
+    const onDisk = await world('disk', { 'mine.md': 'only the draft\n' }, {});
+    await onDisk.ws.getOrCreateForBranch(DRAFT);
+    expect(await onDisk.gitService.hasNoCheckout(WS)).toBe(false);
+    await expect(onDisk.gitService.restorePathsInStore(WS, onDisk.theirs, ['mine.md'], ANN, 'x')).rejects.toThrow('has a checkout');
+  }, 180_000);
+
   it('is asked whether it would conflict with nothing merged, and makes the auto-merge of an update for real', async () => {
     const store = await world('store', DRAFT_SIDE, MAIN_SIDE);
     expect((await store.gitService.conflictsOfMergeInStore(WS, 'main')).sort()).toEqual(['bin.dat', 'fresh.md', 'gone.md', 'shared.md']);

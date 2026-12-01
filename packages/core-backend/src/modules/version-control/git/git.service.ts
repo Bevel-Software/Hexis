@@ -2110,6 +2110,71 @@ export class GitService implements IGitService {
   }
 
   /**
+   * Whether the workspace's branch has no checkout: what it holds is its
+   * published tip, and a change to it is made in the repository
+   * ({@link restorePathsInStore}, the store merges).
+   */
+  async hasNoCheckout(workspaceId: string): Promise<boolean> {
+    return (await this.refsPlace(workspaceId)).own !== null;
+  }
+
+  /**
+   * On a draft with NO checkout: make each of `paths` what the commit
+   * `fromRef` holds there (a file it does not hold is removed), as ONE
+   * commit by `user` on the draft's published tip, published at once. What
+   * a checkout does with `restorePathFromRef`, a commit and a push: taking
+   * a file out of a change request, putting the target's `roles.yaml` back.
+   *
+   * Answers the commit, or null when the draft already holds every path as
+   * `fromRef` does (nothing to commit). Published only onto the tip it was
+   * made on: a draft that moved meanwhile is answered `branch-busy`, with
+   * nothing changed.
+   */
+  async restorePathsInStore(
+    workspaceId: string,
+    fromRef: string,
+    repoRelativePaths: readonly string[],
+    user: AuthUser,
+    message: string,
+  ): Promise<string | null> {
+    assertValidAuthor(user);
+    for (const p of repoRelativePaths) assertValidRelativePath(p);
+    return this.mutex.run(workspaceId, async () => {
+      const { cwd, own } = await this.refsPlace(workspaceId);
+      if (!own) throw new Error(`restorePathsInStore: ${workspaceId} has a checkout; its files are restored there`);
+      const ours = own.commit;
+      const from = (await this.git(cwd, ['rev-parse', '--verify', `${fromRef}^{commit}`])).stdout.trim();
+      const settlements: StoreSettlement[] = [];
+      for (const p of repoRelativePaths) {
+        const there = await entryInTree(this.gitRunner, cwd, from, p);
+        settlements.push(there === null ? { path: p, remove: true } : { path: p, mode: there.mode, id: there.id });
+      }
+      const before = (await this.git(cwd, ['rev-parse', `${ours}^{tree}`])).stdout.trim();
+      const tree = await settleInTree(this.gitRunner, cwd, before, settlements);
+      if (tree === before) return null;
+      const sha = await commitInStore(
+        this.gitRunner,
+        cwd,
+        tree,
+        [ours],
+        { author: { name: user.name, email: user.email }, committer: { name: BOT_NAME, email: BOT_EMAIL } },
+        message.endsWith('\n') ? message : `${message}\n`,
+      );
+      try {
+        await this.git(cwd, ['push', `--force-with-lease=refs/heads/${own.branch}:${ours}`, 'origin', `${sha}:refs/heads/${own.branch}`]);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/stale info|rejected|non-fast-forward|fetch first/i.test(msg)) throw err;
+        throw new VersionControlDomainError(`"${own.branch}" changed while this was being saved. Nothing was changed; try again.`, 409, { kind: 'branch-busy', branch: own.branch });
+      }
+      await this.git(cwd, ['update-ref', `refs/remotes/origin/${own.branch}`, sha, ours]).catch(() => undefined);
+      this.accessControl?.invalidate(workspaceId);
+      this.landed(workspaceId, own.branch, user, [...repoRelativePaths]);
+      return sha;
+    });
+  }
+
+  /**
    * Whether `origin/<fromBranch>` would merge into the draft `branch`
    * without a conflict, asked with nothing merged: the conflicted paths
    * (none for a clean merge). For a draft with no checkout only, whose
@@ -2809,7 +2874,8 @@ export class GitService implements IGitService {
 
   async fetch(workspaceId: string): Promise<void> {
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
+      // The remote-tracking refs are the repository's: fetched there for a branch with no checkout.
+      const cwd = await this.refsCwd(workspaceId);
       // `--no-write-fetch-head`: callers want the remote-tracking refs, not
       // FETCH_HEAD, and leaving that shared file alone keeps this fetch from
       // steering a concurrent refresh in the same clone (see `pull`).
@@ -4414,7 +4480,8 @@ export class GitService implements IGitService {
   async pathExistsAtRef(workspaceId: string, ref: string, repoRelativePath: string): Promise<boolean> {
     assertValidRelativePath(repoRelativePath);
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
+      // A commit or a published ref, asked of wherever the workspace's refs are.
+      const cwd = await this.refsCwd(workspaceId);
       try {
         await this.git(cwd, ['cat-file', '-e', `${ref}:${repoRelativePath}`]);
         return true;
