@@ -2992,7 +2992,7 @@ export class WorkspaceService implements IWorkspaceService {
     if (this.heldTurns.getStore()?.size) {
       throw new Error('Several file turns are taken together at the top of a sequence, not inside another turn.');
     }
-    const resolved = await Promise.all(wsPaths.map((wsPath) => this.resolveInsideRepo(workspaceId, wsPath)));
+    const resolved = await Promise.all(wsPaths.map((wsPath) => this.resolveForWrite(workspaceId, wsPath)));
     for (const { relativePath } of resolved) {
       assertNoGitInternalsSegment(relativePath);
       assertValidPath(relativePath);

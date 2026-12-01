@@ -682,6 +682,24 @@ describe("a person's writes to a draft with no checkout", () => {
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 
+  it('takes the turns of one file, of several together, and of a folder with no checkout made', async () => {
+    const { svc, saved } = writingService();
+    await svc.withPathTurn(WS, 'KnowledgeBase/One.md', () => svc.writeFile(WS, 'KnowledgeBase/One.md', 'one\n', { author: ANN }));
+    // A save that starts a folder writes its rules file and the file as one decision.
+    await svc.withPathTurns(WS, ['KnowledgeBase/Fresh/access.md', 'KnowledgeBase/Fresh/Page.md'], async () => {
+      await svc.writeFile(WS, 'KnowledgeBase/Fresh/access.md', '---\nread:\n  - everyone\n---\n', { author: ANN });
+      await svc.writeFile(WS, 'KnowledgeBase/Fresh/Page.md', '# Page\n', { author: ANN });
+    });
+    await svc.withFolderTurn(WS, 'KnowledgeBase/Team', () => svc.deleteFile(WS, 'KnowledgeBase/Team/beta.md', ANN));
+    expect((await saved()).map((s) => s.path)).toEqual([
+      'KnowledgeBase/Fresh/Page.md',
+      'KnowledgeBase/Fresh/access.md',
+      'KnowledgeBase/One.md',
+      'KnowledgeBase/Team/beta.md',
+    ]);
+    expect(await exists(checkoutDir())).toBe(false);
+  }, 120_000);
+
   it('goes to the checkout, as before, for a write with no author', async () => {
     const { svc, saved } = writingService();
     await svc.writeFile(WS, 'KnowledgeBase/Guide.md', '# On disk\n');
