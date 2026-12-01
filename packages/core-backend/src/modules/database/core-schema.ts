@@ -455,6 +455,18 @@ export const draftSaves = pgTable('draft_saves', {
   blobId: text('blob_id'),
   /** The file's git mode (`100644`, `100755`, `120000` for a link); null when the save removed it. */
   mode: text('mode'),
+  /**
+   * What the file held when it was saved, as a content id: the version the
+   * person, or the agent, was looking at. Null when no file was there. Kept
+   * from the FIRST save of the row through later ones (each of those was
+   * made over the save before it), so it is what the draft read before any
+   * of them. The bundler reads it to tell an edit made over the default
+   * branch's newer version of the file from one made before the default
+   * branch changed it: the first is committed after the default branch is
+   * merged in, the second on the draft as it is, where the two then meet as
+   * a conflict rather than one silently replacing the other.
+   */
+  baseBlobId: text('base_blob_id'),
   /** Who saved it, for the commit's author. Encrypted, as `pending_commits`' author. */
   authorEmail: encryptedText('author_email').notNull(),
   /** Blind index of `author_email` — GDPR-erasure lookup. */

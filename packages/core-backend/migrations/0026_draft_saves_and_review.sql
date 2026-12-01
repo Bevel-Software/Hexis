@@ -12,6 +12,7 @@ CREATE TABLE "draft_saves" (
 	"path" text NOT NULL,
 	"blob_id" text,
 	"mode" text,
+	"base_blob_id" text,
 	"author_email" text NOT NULL,
 	"author_email_bidx" text NOT NULL,
 	"author_name" text NOT NULL,

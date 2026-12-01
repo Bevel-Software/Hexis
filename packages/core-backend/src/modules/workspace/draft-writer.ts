@@ -2,6 +2,7 @@ import path from 'node:path';
 import { NotDirectoryError, PermissionError } from '@mastra/core/workspace';
 import { accessSourceOf, hasAccessFrontmatterExtension, parseOwnAccessEntries } from '../access-model/index.js';
 import type { DraftStore } from './draft-store.js';
+import { gitBlobSha, objectFormatOf } from '../../shared/git-blob-sha.js';
 import type { StoreReadFiles } from './workspace.service.js';
 import type { StoreReadFilesystem } from './store-read-filesystem.js';
 
@@ -13,6 +14,8 @@ export interface DraftSaveRecord {
   readonly authorEmail: string;
   readonly authorName: string;
   readonly touchesAccess: boolean;
+  /** What the file held when it was saved, as a content id; null when no file was there (`draft_saves.base_blob_id`). */
+  readonly baseBlobId: string | null;
 }
 
 /** Where a draft's saves are held until a bundle commits them (`DraftSavesService`). */
@@ -196,6 +199,14 @@ export class DraftWriter {
       const key = this.keyOf(change.abs, change.abs);
       if (wantPrior(key) && !priors.has(key)) priors.set(key, await this.deps.saves.saveAt(workspaceId, key));
       const blobId = change.bytes === null ? null : await this.deps.store.putContent(change.bytes);
+      // What the save was made over. Its id is worked out here where the new content's id says which
+      // hash the repository uses; a removal has none to say it, so the repository is asked (the content is in it already).
+      const baseBlobId =
+        change.before === null
+          ? null
+          : blobId !== null
+            ? gitBlobSha(change.before, objectFormatOf(blobId))
+            : await this.deps.store.putContent(change.before);
       rows.push({
         workspaceId,
         branch,
@@ -205,6 +216,7 @@ export class DraftWriter {
         authorEmail: author.email,
         authorName: author.name,
         touchesAccess: this.touchesAccess(key, change.before, change.bytes),
+        baseBlobId,
       });
     }
     if (rows.length === 0) return priors;
