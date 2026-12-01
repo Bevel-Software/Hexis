@@ -32,7 +32,7 @@ function harness(over: Partial<JoinRequestJobsDeps> = {}, sharedStore?: FakeJoin
     openChangeRequest: vi.fn(async () => ({ number: 42 })),
   };
   const workspaceService = {
-    getOrCreateForBranch: async (branch: string) => ({ id: workspaceIdForBranch(branch) }),
+    openForReading: async (branch: string) => ({ id: workspaceIdForBranch(branch) }),
     readFile: vi.fn(async () => ACCESS_MD),
     writeFile: vi.fn(async () => undefined),
   };
@@ -492,7 +492,7 @@ describe('PluginJoinRequestJobs', () => {
     // longer has the right to touch.
     const h = harness();
     const record = pendingRow(h.store);
-    h.workspaceService.getOrCreateForBranch = async (branch: string) => {
+    h.workspaceService.openForReading = async (branch: string) => {
       await h.store.claim(record.id, 0); // the window lapsed; another worker took it
       return { id: workspaceIdForBranch(branch) };
     };

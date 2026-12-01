@@ -111,6 +111,8 @@ async function makeHarness(opts: HarnessOpts = {}) {
 
   const workspaceService = {
     getOrCreateForBranch: async (branch: string) => ({ id: workspaceIdForBranch(branch) }),
+    // A request branch is opened to be read and saved to: no checkout is asked for.
+    openForReading: async (branch: string) => ({ id: workspaceIdForBranch(branch) }),
     getWorkspacePath: async () => workspaceDir,
     readFile: vi.fn(async () => '---\nread:\n  - everyone\n---\nread: []\n'),
     writeFile: vi.fn(async () => undefined),

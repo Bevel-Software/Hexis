@@ -17,6 +17,8 @@ import {
   type TenantConfig,
 } from '../../../index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../../__tests__/pg-scratch.js';
+import { AccessRequestsService } from '../../access/access-requests.service.js';
+import { folderTarget } from '../../access/access-requests.contract.js';
 
 /**
  * A person's saves through the app (the editor, the file explorer, an upload)
@@ -511,6 +513,132 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       const after = (await p.ok('GET', `/workflow/change-requests/${opened.number}`)) as { state: string };
       expect(after.state).toBe('closed');
       expect(made.mock.calls.map(([branch]) => branch)).not.toContain(draft);
+      made.mockRestore();
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'takes another draft in by merge_branch, in the repository: its own saves first, a conflict named, no checkout of either',
+    async () => {
+      const p = await startPlatform();
+      const mine = 'admin/mine';
+      const theirs = 'admin/theirs';
+      await p.tool('create_branch', { branch: 'main', name: mine });
+      await p.tool('create_branch', { branch: 'main', name: theirs });
+      const file = (draft: string, path: string) => `/workspace/${encodeURIComponent(draft)}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      const git = async (...args: string[]) => (await run('git', args, { cwd: p.repository })).stdout.trim();
+      const made = vi.spyOn(p.core.workspaceService, 'getOrCreateForBranch');
+
+      // The target holds a save of its own, not committed yet; the source brings a new file.
+      await p.ok('PUT', file(mine, 'KnowledgeBase/Mine.md'), { content: '# Mine\n' });
+      await p.ok('PUT', file(theirs, 'KnowledgeBase/Theirs.md'), { content: '# Theirs\n' });
+      const mergeBranch = async () => ((await p.tool('merge_branch', { source: theirs, target: mine })) as { outcome: { kind: string; sha: string; conflictedPaths?: string[] } }).outcome;
+      const merged = await mergeBranch();
+      expect(merged.kind).toBe('merged');
+      expect(await git('rev-parse', mine)).toBe(merged.sha);
+      expect((await git('log', '-1', '--format=%P', mine)).split(' ')).toHaveLength(2);
+      // Both are on the published draft: the target's own save was made its commit before the merge.
+      expect(await p.published(mine, 'KnowledgeBase/Mine.md')).toBe('# Mine\n');
+      expect(await p.published(mine, 'KnowledgeBase/Theirs.md')).toBe('# Theirs\n');
+      expect((await p.call('GET', file(mine, 'KnowledgeBase/Theirs.md'))).body.content).toBe('# Theirs\n');
+      // Asked again, there is nothing to merge.
+      expect(await mergeBranch()).toMatchObject({ kind: 'nothing-to-merge', sha: merged.sha });
+
+      // Both now change the same line: the conflict is named, and nothing is merged.
+      await p.ok('PUT', file(mine, 'KnowledgeBase/Guide.md'), { content: '# Guide\n\nBy mine.\n' });
+      await p.ok('PUT', file(theirs, 'KnowledgeBase/Guide.md'), { content: '# Guide\n\nBy theirs.\n' });
+      const conflict = await mergeBranch();
+      expect(conflict).toMatchObject({ kind: 'conflicts-need-resolution', conflictedPaths: ['KnowledgeBase/Guide.md'] });
+      expect(await p.published(mine, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nBy mine.\n');
+
+      expect(made.mock.calls.map(([branch]) => branch).filter((b) => b === mine || b === theirs)).toEqual([]);
+      expect(await p.checkedOut(mine)).toBe(false);
+      expect(await p.checkedOut(theirs)).toBe(false);
+      made.mockRestore();
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'has a deleted folder taken out of its requests by one commit on each draft, and a request left empty withdrawn, with no checkout',
+    async () => {
+      const p = await startPlatform();
+      const some = 'admin/some';
+      const all = 'admin/all';
+      await p.tool('create_branch', { branch: 'main', name: some });
+      await p.tool('create_branch', { branch: 'main', name: all });
+      const file = (draft: string, path: string) => `/workspace/${encodeURIComponent(draft)}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      const git = async (...args: string[]) => (await run('git', args, { cwd: p.repository })).stdout.trim();
+      // One request proposes two files under the folder and one beside it; the other, one file under it and nothing else.
+      await p.ok('PUT', file(some, 'KnowledgeBase/Sub/One.md'), { content: '# One\n' });
+      await p.ok('PUT', file(some, 'KnowledgeBase/Sub/Two.md'), { content: '# Two\n' });
+      await p.ok('PUT', file(some, 'KnowledgeBase/Beside.md'), { content: '# Beside\n' });
+      await p.ok('PUT', file(all, 'KnowledgeBase/Sub/Three.md'), { content: '# Three\n' });
+      const first = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: some, targetBranch: 'main', title: 'Some under the folder' })) as { number: number };
+      const second = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: all, targetBranch: 'main', title: 'All under the folder' })) as { number: number };
+      const made = vi.spyOn(p.core.workspaceService, 'getOrCreateForBranch');
+
+      // Asked first, as the folder delete asks.
+      const under = (await p.ok('GET', `/workflow/change-requests/under-folder?path=${encodeURIComponent('KnowledgeBase/Sub')}`)) as {
+        requests: Array<{ number: number; paths: string[]; mayRemove: boolean }>;
+      };
+      expect(under.requests.map((r) => [r.number, [...r.paths].sort(), r.mayRemove]).sort()).toEqual([
+        [first.number, ['KnowledgeBase/Sub/One.md', 'KnowledgeBase/Sub/Two.md'], true],
+        [second.number, ['KnowledgeBase/Sub/Three.md'], true],
+      ]);
+
+      const removed = (await p.ok('POST', '/workflow/change-requests/under-folder/remove', { path: 'KnowledgeBase/Sub' })) as {
+        results: Array<{ number: number; removedPaths: string[]; withdrawn: boolean }>;
+      };
+      expect(removed.results.map((r) => [r.number, [...r.removedPaths].sort(), r.withdrawn]).sort()).toEqual([
+        [first.number, ['KnowledgeBase/Sub/One.md', 'KnowledgeBase/Sub/Two.md'], false],
+        [second.number, ['KnowledgeBase/Sub/Three.md'], true],
+      ]);
+      // The first draft: both files gone by ONE commit of the person, the file beside them kept, the request open on it.
+      expect(await p.published(some, 'KnowledgeBase/Sub/One.md')).toBeNull();
+      expect(await p.published(some, 'KnowledgeBase/Sub/Two.md')).toBeNull();
+      expect(await p.published(some, 'KnowledgeBase/Beside.md')).toBe('# Beside\n');
+      expect(await git('log', '-1', '--format=%ae|%s', some)).toBe(`admin@example.com|Revert 2 files (folder deleted; removed from change request #${first.number})`);
+      const still = (await p.ok('GET', `/workflow/change-requests/${first.number}`)) as { state: string; touchedNodePaths: string[] };
+      expect([still.state, still.touchedNodePaths.map((x) => x.replace(`${KB}/`, ''))]).toEqual(['open', ['KnowledgeBase/Beside.md']]);
+      // The second request proposed nothing else: it is withdrawn.
+      expect(((await p.ok('GET', `/workflow/change-requests/${second.number}`)) as { state: string }).state).toBe('closed');
+
+      expect(made.mock.calls.map(([branch]) => branch).filter((b) => b === some || b === all)).toEqual([]);
+      expect(await p.checkedOut(some)).toBe(false);
+      made.mockRestore();
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'opens an access request on a branch that never gets a checkout: the grant is the person\'s save, then their commit',
+    async () => {
+      const p = await startPlatform();
+      const git = async (...args: string[]) => (await run('git', args, { cwd: p.repository })).stdout.trim();
+      const requests = new AccessRequestsService({
+        versionControl: p.core.versionControlService,
+        workspaceService: p.core.workspaceService,
+        lifecycle: p.core.joinRequestsService,
+        kb: p.core.kb,
+      });
+      const reader = { id: 'reader-1', email: 'reader@example.com', name: 'Reader', role: 'user' } as never as Parameters<typeof requests.open>[0]['user'];
+      const target = folderTarget('KnowledgeBase');
+      const branch = requests.branchFor('reader@example.com', target);
+      const made = vi.spyOn(p.core.workspaceService, 'getOrCreateForBranch');
+
+      const opened = await requests.open({ user: reader, target, itemName: 'KnowledgeBase', level: 'write', note: 'For the handbook.' });
+      const detail = (await p.ok('GET', `/workflow/change-requests/${opened.number}`)) as { state: string; branch: string; touchedNodePaths: string[] };
+      expect([detail.state, detail.branch, detail.touchedNodePaths.map((x) => x.replace(`${KB}/`, ''))]).toEqual(['open', branch, ['KnowledgeBase/access.md']]);
+      // The proposal is on the published branch, committed as the person who asked.
+      expect(await p.published(branch, 'KnowledgeBase/access.md')).toContain('reader@example.com');
+      expect(await git('log', '-1', '--format=%ae', branch)).toBe('reader@example.com');
+      // Asked again, the same request answers.
+      expect((await requests.open({ user: reader, target, itemName: 'KnowledgeBase', level: 'write' })).number).toBe(opened.number);
+
+      expect(made.mock.calls.map(([b]) => b)).not.toContain(branch);
+      expect(await p.checkedOut(branch)).toBe(false);
       made.mockRestore();
     },
     PG_TEST_TIMEOUT,

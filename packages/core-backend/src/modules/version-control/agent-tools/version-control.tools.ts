@@ -940,7 +940,8 @@ export function registerVersionControlTools(
         const known = branches.map((b) => b.name).slice(0, 25).join(', ');
         throw new ToolError(`No draft named "${target}" on this workspace. Known: ${known || '(none)'}.`, 404);
       }
-      await ctx.workspaceService.getOrCreateForBranch(target);
+      // Opened as a read opens it: a draft with no checkout needs none to be switched to.
+      await ctx.workspaceService.openForReading(target);
       const targetWorkspaceId = workspaceIdForBranch(target);
       // Publish keyed on the user (no threadId over the loopback); the frontend
       // follows on turn completion. No-op for callers with no chat session.
