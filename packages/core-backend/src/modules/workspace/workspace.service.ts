@@ -725,6 +725,7 @@ export class WorkspaceService implements IWorkspaceService {
     this.bundleBeforeCheckout = bundle;
   }
   /** Each branch's commit with its saves on it, kept until a save or a new commit changes them. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- a cache checked against the draft's saves (read from the database) on every read: a worker whose entry is behind builds a new one
   private readonly savedTrees = new Map<string, { base: StoreTree; saves: string; tree: StoreTree }>();
 
   /**

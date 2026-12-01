@@ -55,6 +55,7 @@ export class StoreLockingFilesystem extends LockingFilesystem {
    * the lock now held: what a discard puts back. Forgotten once the change
    * stands (a release with it, a batch's commit).
    */
+  // eslint-disable-next-line bevel/no-worker-local-state -- lives as long as this filesystem does, which is one tool call's: what its own discard puts back
   private readonly before = new Map<string, DraftSaveRecord | null>();
   private readonly writer: DraftWriter;
 

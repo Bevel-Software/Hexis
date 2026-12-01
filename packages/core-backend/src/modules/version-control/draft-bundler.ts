@@ -96,11 +96,13 @@ export interface DraftBundlerOptions {
  */
 export class DraftBundler {
   /** One bundle of a draft at a time in this process. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- spares this worker a second bundle of a draft it is already bundling; two workers bundling one draft are settled by the push (the later one is made again on the first's commit, and commits nothing)
   private readonly running = new Map<string, Promise<BundleOutcome>>();
 
   constructor(private readonly opts: DraftBundlerOptions) {}
 
   /** What a pass left held, by draft: its tip, the default branch's and the saves then. The same again is not tried again. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- a note that spares this worker a fetch; a worker without it bundles again and comes to the same answer
   private readonly heldAt = new Map<string, string>();
 
   /**
@@ -382,6 +384,7 @@ export class DraftBundleWorker {
 
   start(): void {
     if (this.timer) return;
+    // eslint-disable-next-line bevel/no-worker-local-state -- this worker's own timer: started and stopped with the commit worker, which only the holder of its lease runs
     this.timer = setInterval(() => {
       if (this.pass) return;
       this.pass = this.bundler

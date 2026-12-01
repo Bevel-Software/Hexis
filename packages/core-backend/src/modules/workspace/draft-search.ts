@@ -52,8 +52,10 @@ export interface DraftSearchPlace {
  */
 export class DraftSearchFolders {
   /** What each draft's folder holds: path to content id. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- what THIS worker's folders hold: each worker has its own folders (under its process id), written by it alone
   private readonly held = new Map<string, Map<string, string>>();
   /** One change to a draft's folder at a time. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- orders the changes to this worker's own folders, which no other worker writes
   private readonly turns = new Map<string, Promise<unknown>>();
   private cleared: Promise<void> | null = null;
 

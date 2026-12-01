@@ -149,7 +149,7 @@ describe('the access check of a draft with no checkout and a save not in a commi
   type Row = { path: string; blobId: string | null; mode: string | null; saveId: string; touchesAccess: boolean };
   const closed = '---\nread:\n  - deny everyone\n  - Admin\n---\n# new, closed\n';
 
-  async function withSave(touchesAccess: boolean) {
+  async function withSave() {
     const rows: Row[] = [];
     const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
     const repo = path.join(root, 'workspaces.repository', 'knowledge-base.git');
@@ -161,7 +161,7 @@ describe('the access check of a draft with no checkout and a save not in a commi
     ['with commit maps', undefined],
     ['without commit maps', NO_MAPS],
   ] as const)('answers by the rules the save wrote, at once, %s, and makes no checkout', async (_label, maps) => {
-    const { ws, rows, repo } = await withSave(true);
+    const { ws, rows, repo } = await withSave();
     const svc = accessOf(ws, maps);
     // Before the save: the draft's page is everyone's.
     expect(await svc.canRead(WS, 'out@x.io', 'Draft/New.md')).toBe(true);

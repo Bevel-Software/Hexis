@@ -49,7 +49,9 @@ const REMEMBERED = 4_096;
  * change of its own is the default branch's.
  */
 export class FloatingReads {
+  // eslint-disable-next-line bevel/no-worker-local-state -- a copy kept for speed of what two commits give, which never changes: every worker makes the same commit of the same two tips
   private readonly answers = new Map<string, Promise<ReadCommit>>();
+  // eslint-disable-next-line bevel/no-worker-local-state -- a copy kept for speed of the difference between two commits, which never changes
   private readonly changeLists = new Map<string, Promise<ChangedFile[]>>();
 
   constructor(
