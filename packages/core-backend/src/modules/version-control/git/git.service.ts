@@ -2148,7 +2148,10 @@ export class GitService implements IGitService {
   /**
    * On a draft with NO checkout: make each of `paths` what the commit
    * `fromRef` holds there (a file it does not hold is removed), as ONE
-   * commit by `user` on the draft's published tip, published at once. What
+   * commit by `user` on the draft's published tip, published at once.
+   * `fromRef` is one commit for every path, or says the commit of each
+   * (files of one draft that go back to different commits, still in one
+   * commit: published whole or not at all). What
    * a checkout does with `restorePathFromRef`, a commit and a push: taking
    * a file out of a change request, putting the target's `roles.yaml` back.
    *
@@ -2159,7 +2162,7 @@ export class GitService implements IGitService {
    */
   async restorePathsInStore(
     workspaceId: string,
-    fromRef: string,
+    fromRef: string | ((repoRelativePath: string) => string),
     repoRelativePaths: readonly string[],
     user: AuthUser,
     message: string,
@@ -2170,10 +2173,19 @@ export class GitService implements IGitService {
       const { cwd, own } = await this.refsPlace(workspaceId);
       if (!own) throw new Error(`restorePathsInStore: ${workspaceId} has a checkout; its files are restored there`);
       const ours = own.commit;
-      const from = (await this.git(cwd, ['rev-parse', '--verify', `${fromRef}^{commit}`])).stdout.trim();
+      const refOf = typeof fromRef === 'string' ? () => fromRef : fromRef;
+      const commits = new Map<string, string>();
+      const commitOf = async (ref: string): Promise<string> => {
+        let commit = commits.get(ref);
+        if (commit === undefined) {
+          commit = (await this.git(cwd, ['rev-parse', '--verify', `${ref}^{commit}`])).stdout.trim();
+          commits.set(ref, commit);
+        }
+        return commit;
+      };
       const settlements: StoreSettlement[] = [];
       for (const p of repoRelativePaths) {
-        const there = await entryInTree(this.gitRunner, cwd, from, p);
+        const there = await entryInTree(this.gitRunner, cwd, await commitOf(refOf(p)), p);
         settlements.push(there === null ? { path: p, remove: true } : { path: p, mode: there.mode, id: there.id });
       }
       const before = (await this.git(cwd, ['rev-parse', `${ours}^{tree}`])).stdout.trim();

@@ -906,7 +906,7 @@ export function registerVersionControlTools(
     description:
       'Switch the agent to a different draft for the NEXT user turn. The current turn finishes on ' +
       'the original draft (writes from this point still land there), so finish anything important ' +
-      'first. Validates the target exists (use list_branches if unsure) and pre-warms its clone; ' +
+      'first. Validates the target exists (use list_branches if unsure); ' +
       'the frontend navigates on turn completion. After calling, summarise the switch and stop.',
     // Internal-only: this controls OUR agent's next turn — meaningless to a remote caller.
     internalOnly: true,
