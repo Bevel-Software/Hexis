@@ -28,7 +28,7 @@ describe('GitDraftStore', () => {
     const binary = Buffer.from([0, 1, 2, 255, 254, 10, 13, 0, 0x80]);
     for (const bytes of [text, binary, Buffer.alloc(0)]) {
       const id = await store.putContent(bytes);
-      expect(id).toMatch(/^[0-9a-f]{40}$/);
+      expect(id).toMatch(/^[0-9a-f]{40}([0-9a-f]{24})?$/);
       expect((await git(repo, ['cat-file', 'blob', id])).equals(bytes)).toBe(true);
       // The same bytes, the same id: content is stored once.
       expect(await store.putContent(Buffer.from(bytes))).toBe(id);

@@ -199,6 +199,24 @@ describe('VersionControlService.releaseLock — new (enqueue, no synchronous com
     expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['lock-released']);
   });
 
+  it('on a draft with no checkout queues no commit, and tells of the file only when the release left a save of it', async () => {
+    const pending = makePending();
+    const svc = makeFacade(makeGit(), makeFileLocks(USER.id), pending, events);
+    let saved = ['foo.md'];
+    svc.bundleDraftsWith({ bundle: async () => {}, pending: async () => saved.length > 0, writesToStore: async () => true, savedPaths: async () => saved });
+
+    await svc.releaseLock('ws-1', 'feat/x', 'foo.md', USER);
+    expect(pending.enqueue).not.toHaveBeenCalled();
+    expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['lock-released', 'file-changed']);
+    expect(emitSpy.mock.calls[1]![0]).toMatchObject({ kind: 'file-changed', path: 'foo.md', newSha: null, byUserId: USER.id });
+
+    // An editor opened and closed with nothing written: the lock goes, and no file changed.
+    saved = [];
+    emitSpy.mockClear();
+    await svc.releaseLock('ws-1', 'feat/x', 'foo.md', USER);
+    expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['lock-released']);
+  });
+
   it('answers hasQueuedCommit under the canonical identity, whatever spelling the caller has', async () => {
     // `releaseLock` stores the row under the canonical path; a caller that
     // asks with another spelling of the same file must find it, or it would

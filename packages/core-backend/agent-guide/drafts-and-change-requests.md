@@ -17,7 +17,8 @@ approval.
 - **Saving shares.** Every write is saved as the person and read on the draft
   at once; its commit follows within minutes, and before anything that needs
   it (a request, a sync, a draft forked from it). There is no separate push.
-  `branch_status` lists writes still landing.
+  `branch_status` lists writes still landing: one that undoes a change of
+  `{{defaultBranch}}` waits there while the draft conflicts with it.
 - **A new draft follows `{{defaultBranch}}`.** Until a request is opened from
   it or it is synced, a file the draft has not changed reads, and is searched,
   as `{{defaultBranch}}` has it now; a file it changed stays its own. `share_current_branch` is only for sharing

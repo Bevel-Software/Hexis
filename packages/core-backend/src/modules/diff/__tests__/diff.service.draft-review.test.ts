@@ -97,21 +97,30 @@ function tables() {
   let n = 0;
   const store = () => new GitDraftStore(new NodeGitRunner(), repositoryDir());
   const objects = () => new GitStoreObjects(new NodeGitRunner(), repositoryDir());
+  /** The rows are this draft's: a caller that names another draft (a row leaking between drafts) fails the test. */
+  const own = (ws: string) => {
+    if (decodeURIComponent(ws) !== DRAFT) throw new Error(`the review ledger was asked of another draft: ${ws}`);
+  };
   const review: DraftReviewSink & DraftReviewRows = {
-    noteBefore: async (_ws, entries) => {
+    noteBefore: async (ws, entries) => {
+      own(ws);
+      const made: string[] = [];
       for (const e of entries) {
         if (!isDiffable(e.path) || rows.has(e.path)) continue;
         rows.set(e.path, { blobId: e.before === null ? null : await store().putContent(e.before), notedAt: new Date() });
+        made.push(e.path);
       }
+      return made;
     },
-    confirm: async (_ws, paths) => paths.forEach((p) => rows.delete(p)),
-    rows: async () => new Map(rows),
-    before: async (_ws, p) => {
+    confirm: async (ws, paths) => (own(ws), paths.forEach((p) => rows.delete(p))),
+    rows: async (ws) => (own(ws), new Map(rows)),
+    before: async (ws, p) => {
+      own(ws);
       const row = rows.get(p);
       return row ? { before: row.blobId === null ? null : await objects().blob(row.blobId) } : undefined;
     },
     bytesOf: (id) => objects().blob(id),
-    clear: async () => rows.clear(),
+    clear: async (ws) => (own(ws), rows.clear()),
   };
   return {
     rows,

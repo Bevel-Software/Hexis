@@ -2114,7 +2114,9 @@ async function buildCoreServices(
   });
   versionControlService.bundleDraftsWith({
     bundle: async (workspaceId, branch) => {
-      await draftBundler.bundle(workspaceId, branch);
+      // Every save becomes a commit (`settle`): a request opened or applied, a merge, a draft forked from
+      // this one all act on the draft's commits, and a save left waiting would be left out of them.
+      await draftBundler.bundle(workspaceId, branch, { settle: true });
     },
     pending: async (workspaceId) => (await draftSaves.savesOf(workspaceId)).length > 0,
     writesToStore: (workspaceId) => workspaceService.writesToStore(workspaceId),

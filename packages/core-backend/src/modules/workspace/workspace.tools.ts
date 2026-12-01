@@ -2022,6 +2022,7 @@ export function registerWorkspaceTools(
     src?: string,
   ): Promise<ExistingEntryKind | null> => {
     // A draft's files have one spelling each: a destination that is the source is no clash only when it IS the source.
+    if (src !== undefined && place.files && dest === src) return null;
     if (src !== undefined && !place.files) {
       const verdict = await inspectDestination(join(place.root, src), join(place.root, dest));
       return verdict.state === 'taken' ? verdict.kind : null;

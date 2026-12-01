@@ -170,7 +170,7 @@ describe('the access check of a draft with no checkout and a save not in a commi
     expect(await svc.canRead(WS, 'out@x.io', 'Draft/New.md')).toBe(false);
     expect(Object.fromEntries(await svc.canReadBatch(WS, 'mem@x.io', ['Draft/New.md', 'Hidden/Plan.md']))).toEqual({ 'Draft/New.md': false, 'Hidden/Plan.md': true });
     expect(await svc.canRead(WS, 'admin@x.io', 'Draft/New.md')).toBe(true);
-    // Bundled: its commit answers the same (here, the save is simply gone again).
+    // The save undone (its row gone, nothing committed): the commit's own rules answer again, at once.
     rows.length = 0;
     expect(await svc.canRead(WS, 'out@x.io', 'Draft/New.md')).toBe(true);
     expect(await exists(checkoutDir())).toBe(false);

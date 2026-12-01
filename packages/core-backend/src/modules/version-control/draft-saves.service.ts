@@ -59,7 +59,8 @@ export class DraftSavesService {
       authorEmail: email,
       authorEmailBidx: email,
       authorName: input.authorName,
-      savedAt: new Date(),
+      // The database's clock, which also judges the save's age (`draftsWithSavesOlderThan`): several server-workers' clocks need not agree.
+      savedAt: sql`now()`,
       saveId: sql`gen_random_uuid()`,
       touchesAccess: input.touchesAccess ?? false,
     };
@@ -110,11 +111,11 @@ export class DraftSavesService {
   }
 
   /** The drafts with a save made before `savedBefore`: the ones a bundle is due for. */
-  async draftsWithSavesBefore(savedBefore: Date): Promise<Array<{ workspaceId: string; branch: string }>> {
+  async draftsWithSavesOlderThan(ageMs: number): Promise<Array<{ workspaceId: string; branch: string }>> {
     return this.db
       .selectDistinct({ workspaceId: draftSaves.workspaceId, branch: draftSaves.branch })
       .from(draftSaves)
-      .where(lt(draftSaves.savedAt, savedBefore))
+      .where(lt(draftSaves.savedAt, sql`now() - (${ageMs} * interval '1 millisecond')`))
       .orderBy(asc(draftSaves.workspaceId));
   }
 

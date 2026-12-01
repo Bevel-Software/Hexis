@@ -40,7 +40,7 @@ export type BundleOutcome =
   | { kind: 'no-branch' };
 
 export interface DraftBundlerOptions {
-  readonly saves: Pick<DraftSavesService, 'savesOf' | 'removeBundled' | 'draftsWithSavesBefore'>;
+  readonly saves: Pick<DraftSavesService, 'savesOf' | 'removeBundled' | 'draftsWithSavesOlderThan'>;
   readonly runner: IGitRunner;
   /** The shared repository (`KbRepository.dir`). */
   readonly repoDir: string;
@@ -127,8 +127,8 @@ export class DraftBundler {
   }
 
   /** Bundle every draft with a save older than `windowMs`. A draft that fails is logged and tried on the next pass. */
-  async bundleDue(windowMs: number, now = Date.now()): Promise<void> {
-    for (const { workspaceId, branch } of await this.opts.saves.draftsWithSavesBefore(new Date(now - windowMs))) {
+  async bundleDue(windowMs: number): Promise<void> {
+    for (const { workspaceId, branch } of await this.opts.saves.draftsWithSavesOlderThan(windowMs)) {
       try {
         await this.bundle(workspaceId, branch);
       } catch (err) {

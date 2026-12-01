@@ -76,7 +76,7 @@ afterEach(async () => {
 function savesTable() {
   const rows = new Map<string, DraftSave & { workspaceId: string; branch: string }>();
   let n = 0;
-  const saves: Pick<DraftSavesService, 'savesOf' | 'removeBundled' | 'draftsWithSavesBefore'> = {
+  const saves: Pick<DraftSavesService, 'savesOf' | 'removeBundled' | 'draftsWithSavesOlderThan'> = {
     savesOf: async (ws) => [...rows.values()].filter((r) => r.workspaceId === ws).sort((a, b) => a.path.localeCompare(b.path)),
     removeBundled: async (ws, list) => {
       let removed = 0;
@@ -89,9 +89,9 @@ function savesTable() {
       }
       return removed;
     },
-    draftsWithSavesBefore: async (before) => {
+    draftsWithSavesOlderThan: async (ageMs) => {
       const out = new Map<string, { workspaceId: string; branch: string }>();
-      for (const r of rows.values()) if (r.savedAt < before) out.set(r.workspaceId, { workspaceId: r.workspaceId, branch: r.branch });
+      for (const r of rows.values()) if (r.savedAt.getTime() < Date.now() - ageMs) out.set(r.workspaceId, { workspaceId: r.workspaceId, branch: r.branch });
       return [...out.values()];
     },
   };
@@ -202,7 +202,9 @@ describe('DraftBundler', () => {
     const bundler = new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo });
     await bundler.bundleDue(60_000);
     expect(rows.size).toBe(1);
-    await bundler.bundleDue(60_000, Date.now() + 61_000);
+    // A minute later by the table's clock, which is the one that judges a save's age.
+    rows.values().next().value!.savedAt = new Date(Date.now() - 61_000);
+    await bundler.bundleDue(60_000);
     expect(rows.size).toBe(0);
   });
 

@@ -156,7 +156,7 @@ describe('a draft read over the default branch as it stands now keeps its own hi
     expect((await gitService.logForFile(WS, `${KB_DIR}/Page.md`)).map((c) => c.sha)).toEqual([draftTip]);
     await expect(gitService.fileContentsAtCommit(WS, `${KB_DIR}/News.md`, mainOnly)).rejects.toMatchObject({ name: 'VersionNotOnBranchError' });
     // Its status is the one its checkout would give: on its own branch, at its published tip.
-    expect(await gitService.status(WS)).toMatchObject({ branch: DRAFT, hasUpstream: true });
+    expect(await gitService.status(WS)).toEqual({ branch: DRAFT, hasUpstream: true, unmergedFromUpstream: false });
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 });

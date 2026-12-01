@@ -1574,6 +1574,7 @@ export class WorkspaceService implements IWorkspaceService {
         try {
           createdWorkspaceDir = await fs.mkdir(workspaceDir, { recursive: true });
           await this.cloneProcessMapForBranch(workspaceDir, branch);
+          await this.settleSavesInto(id, branch, repoDir);
         } catch (err) {
           if (createdWorkspaceDir !== undefined) {
             await fs.rm(workspaceDir, { recursive: true, force: true }).catch(() => {});
@@ -1606,6 +1607,21 @@ export class WorkspaceService implements IWorkspaceService {
     }
 
     return this.buildWorkspaceInfo(branch, workspaceDir);
+  }
+
+  /**
+   * A save can land between the bundle that precedes a checkout and the
+   * checkout standing (from then on a write goes to its disk): the checkout
+   * was made of the draft's commit without it. Asked once more now that the
+   * checkout is there: such a save becomes a commit, and the checkout is
+   * brought to it, so no save is left in the database behind a checkout that
+   * never reads it. A failure refuses the checkout, as a failed bundle does.
+   */
+  private async settleSavesInto(workspaceId: string, branch: string, repoDir: string): Promise<void> {
+    if (!this.bundleBeforeCheckout || !this.draftSaveRows) return;
+    if ((await this.draftSaveRows.savesOf(workspaceId)).length === 0) return;
+    await this.bundleBeforeCheckout(workspaceId, branch);
+    await this.gitRunner.run(repoDir, ['merge', '--ff-only', `refs/remotes/origin/${branch}`]);
   }
 
   /**
@@ -2299,6 +2315,21 @@ export class WorkspaceService implements IWorkspaceService {
     const at = await this.readLocated(workspaceId, wsPath);
     await this.guardRead(at);
     return at.view ? at.view.readTextFile(at.absolutePath) : fs.readFile(at.absolutePath, 'utf-8');
+  }
+
+  /** At most the first `n` bytes of a file, never holding more of it: for a reader that decides from a file's start. */
+  async readFileHead(workspaceId: string, wsPath: string, n: number): Promise<Buffer> {
+    const at = await this.readLocated(workspaceId, wsPath);
+    await this.guardRead(at);
+    if (at.view) return at.view.readHead(at.absolutePath, n);
+    const handle = await fs.open(at.absolutePath, 'r');
+    try {
+      const chunk = Buffer.alloc(n);
+      const { bytesRead } = await handle.read(chunk, 0, n, 0);
+      return chunk.subarray(0, bytesRead);
+    } finally {
+      await handle.close();
+    }
   }
 
   async readFileBinary(workspaceId: string, wsPath: string): Promise<Buffer> {

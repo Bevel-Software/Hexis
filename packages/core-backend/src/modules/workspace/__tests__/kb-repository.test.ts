@@ -599,18 +599,34 @@ describe('KbRepository.importLocalRefs', () => {
 });
 
 describe('KbRepository.maintain, with content no branch names yet', () => {
-  const made = () =>
-    new KbRepository({ dir: repositoryDirFor(workspacesRoot, 'knowledge-base'), kbRepoUrl: () => upstream, gitRunner: new NodeGitRunner() });
   /** Put `text` in the repository as a save does: an object nothing names. */
   const put = async (dir: string, text: string) => {
     const file = path.join(root, 'content.txt');
     await fs.writeFile(file, text);
     return (await git(dir, ['hash-object', '-w', file])).trim();
   };
-  const has = (dir: string, id: string) => git(dir, ['cat-file', '-e', id]).then(() => true, () => false);
+  /** Whether the object is there: git says "not there" by exit 1, and any other failure is a failure of the test. */
+  const has = (dir: string, id: string) =>
+    git(dir, ['cat-file', '-e', id]).then(
+      () => true,
+      (err: { code?: unknown }) => {
+        if (err.code === 1) return false;
+        throw err;
+      },
+    );
 
   it('keeps what it is told to keep through a collection, however old, and lets the rest go', async () => {
-    const repository = made();
+    const inner = new NodeGitRunner();
+    const ran: string[][] = [];
+    const recording = {
+      defaultTimeoutMs: inner.defaultTimeoutMs,
+      credentials: inner.credentials,
+      run: (cwd: string, args: string[], opts?: object) => {
+        ran.push(args);
+        return inner.run(cwd, args, opts as never);
+      },
+    } as unknown as IGitRunner;
+    const repository = new KbRepository({ dir: repositoryDirFor(workspacesRoot, 'knowledge-base'), kbRepoUrl: () => upstream, gitRunner: recording });
     await repository.ensure();
     const kept = await put(repository.dir, 'a save not in a commit yet\n');
     const loose = await put(repository.dir, 'nothing names this\n');
@@ -621,8 +637,14 @@ describe('KbRepository.maintain, with content no branch names yet', () => {
       return [kept, kept, 'f'.repeat(40), 'not an id'];
     });
 
+    ran.length = 0;
     await repository.maintain();
     expect(asked).toBe(1);
+    // The content is named first, and then the collection itself runs.
+    const named = ran.findIndex((args) => args.includes('update-ref'));
+    const collected = ran.findIndex((args) => args.includes('gc') && args.includes('--auto'));
+    expect(named).toBeGreaterThanOrEqual(0);
+    expect(collected).toBeGreaterThan(named);
     // What a collection does to an object old enough: it goes unless a ref names it.
     await git(repository.dir, ['prune', '--expire=now']);
     expect(await has(repository.dir, kept)).toBe(true);

@@ -1,5 +1,5 @@
 {
-  "id": "9d523dbb-7afd-41ae-9ee8-a59d4b8aedea",
+  "id": "c69a14ee-1aba-4302-a00d-d0953c542bfe",
   "prevId": "19b1c338-5932-40b6-8660-d62b4a83dec1",
   "version": "7",
   "dialect": "postgresql",
@@ -962,7 +962,7 @@
       "checkConstraints": {
         "draft_saves_content": {
           "name": "draft_saves_content",
-          "value": "(\"draft_saves\".\"blob_id\" IS NULL AND \"draft_saves\".\"mode\" IS NULL) OR (\"draft_saves\".\"blob_id\" IS NOT NULL AND \"draft_saves\".\"mode\" IN ('100644', '100755', '120000'))"
+          "value": "(\"draft_saves\".\"blob_id\" IS NULL AND \"draft_saves\".\"mode\" IS NULL) OR (\"draft_saves\".\"blob_id\" IS NOT NULL AND \"draft_saves\".\"mode\" IS NOT NULL AND \"draft_saves\".\"mode\" IN ('100644', '100755', '120000'))"
         }
       },
       "isRLSEnabled": false

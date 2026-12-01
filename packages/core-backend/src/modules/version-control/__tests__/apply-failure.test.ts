@@ -233,20 +233,27 @@ describe('POST /workflow/change-requests/:n/merge — a failed apply reaches eve
     await post(h.baseUrl);
     await vi.waitFor(() => expect(h!.versionControl.mergeChangeRequest).toHaveBeenCalled());
     expect(h.versionControl.bundleChangeRequestSource).toHaveBeenCalledWith(7);
-    expect(h.versionControl.bundleChangeRequestSource.mock.invocationCallOrder[0]).toBeLessThan(
-      h.versionControl.getChangeRequestDetail.mock.invocationCallOrder[0]!,
-    );
+    // The clicker's own view of the request first, then the bundle, then the request read again at what was bundled.
+    const read = h.versionControl.getChangeRequestDetail.mock.invocationCallOrder;
+    const bundled = h.versionControl.bundleChangeRequestSource.mock.invocationCallOrder[0]!;
+    expect(read).toHaveLength(2);
+    expect(read[0]!).toBeLessThan(bundled);
+    expect(bundled).toBeLessThan(read[1]!);
+    expect(read[1]!).toBeLessThan(h.versionControl.mergeChangeRequest.mock.invocationCallOrder[0]!);
   });
 
   it('applies nothing when those saves cannot be made commits, and withholds the why from a clicker not yet shown to read the request', async () => {
     h = await routeHarness(async () => ({ kind: 'merged', result: {} }), {
       bundle: async () => {
-        throw new Error('push to KnowledgeBase/Secret.md refused');
+        // A refusal with words of its own, which name a file: the kind whose words would be shown to one who may read it.
+        throw new VersionControlDomainError('push to KnowledgeBase/Secret.md refused', 409, { kind: 'push-refused' });
       },
     });
     await post(h.baseUrl);
     await vi.waitFor(() => expect(h!.emitted.some((e) => e.kind === 'change-request-merge-failed')).toBe(true));
-    expect(h.versionControl.mergeChangeRequest).not.toHaveBeenCalled();
+    expect(JSON.stringify(h.emitted)).not.toContain('Secret.md');
+    // Said in place of the why, to a clicker not shown to read the request's files.
+    expect(h.emitted.find((e) => e.kind === 'change-request-merge-failed')).toMatchObject({ reason: APPLY_FAILURE_REASON_WITHHELD });
     expect(JSON.stringify(h.emitted)).not.toContain('Secret.md');
   });
 

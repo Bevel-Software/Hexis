@@ -220,7 +220,8 @@ describe('a draft with no checkout is read over the default branch as it stands 
     await mainMovesOn();
     const svc = service();
     const main = await svc.readPlaceOf('main');
-    if (main.store) expect(main.store.commit).toBe(main.store.tip);
+    expect(main.store).not.toBeNull();
+    expect(main.store!.commit).toBe(main.store!.tip);
   }, 120_000);
 });
 
@@ -232,7 +233,8 @@ describe('the commit a draft is read at', () => {
     const main = await commit('main', 'shapes on main', { 'Shape/deep.md': '# deep\n', Nest: 'a file, by main\n', 'Other.md': '# Other\n' });
     const svc = service();
     expect(await read(svc, 'Shape')).toBe('a file, by the draft\n');
-    expect(await read(svc, 'Shape/deep.md')).toMatch(/^gone: /);
+    // Below a file there is nothing: the read fails as the disk fails it, not by any failure.
+    expect(await read(svc, 'Shape/deep.md')).toMatch(/^gone: (ENOTDIR|ENOENT)$/);
     expect(await read(svc, 'Nest/inner.md')).toBe('# inner\n');
     expect(await read(svc, 'Other.md')).toBe('# Other\n');
     const place = await svc.readPlaceOf(WS);
