@@ -60,6 +60,7 @@ import {
   type IGitRunner,
 } from '../../../shared/git.contract.js';
 import { NodeGitRunner } from './node-git-runner.js';
+import { commitInStore, entryInTree, mergeInStore, settleInTree, type StoreConflict, type StoreSettlement } from './store-merge.js';
 import { catFileBatchBytes } from '../../../shared/cat-file-batch.js';
 import { printable } from '../../../shared/printable.js';
 import { branchForWorkspaceId } from '../../../shared/workspace-id.js';
@@ -1723,17 +1724,21 @@ export class GitService implements IGitService {
     // dirty-tree one — save=share keeps the tree clean before an auto-merge,
     // and a dirty one is an upstream bug `statusInternal` already logs.
     return this.mutex.run(workspaceId, async () => {
-      const outcome = await this.mergeRefIntoCheckout(workspaceId, await this.repoDir(workspaceId), sourceBranch, targetBranch, user, {
+      const merge = {
         subject: `Refresh ${sourceBranch} from ${targetBranch}`,
         body:
           `Workflow auto-merge: incorporates the latest ${targetBranch} into ${sourceBranch} ` +
           `as part of opening or refreshing a change request. ` +
           `Conflicts (if any) would have been surfaced to the caller before this commit landed; ` +
           `none were detected, so the merge applied cleanly.`,
-        resolutions: new Map(),
-        guardCheckout: false,
+        resolutions: new Map<string, MergeResolution>(),
         describeConflicts: false,
-      });
+      };
+      // A draft with no checkout is merged in the repository, and published by the merge itself.
+      const place = await this.refsPlace(workspaceId);
+      const outcome = place.own
+        ? await this.mergeRefInStore(workspaceId, place.cwd, place.own.commit, sourceBranch, targetBranch, user, merge)
+        : await this.mergeRefIntoCheckout(workspaceId, await this.repoDir(workspaceId), sourceBranch, targetBranch, user, { ...merge, guardCheckout: false });
       if (outcome.kind === 'conflicts') return { kind: 'conflicts' as const, paths: outcome.unresolved };
       return { kind: 'clean' as const, alreadyUpToDate: outcome.kind === 'nothing-to-merge' };
     });
@@ -1782,8 +1787,21 @@ export class GitService implements IGitService {
       if (resolutions.has(p)) throw new VersionControlValidationError(`"${p}" is resolved twice`);
       resolutions.set(p, { ...r, path: p });
     }
-    return this.mutex.run(workspaceId, async () =>
-      this.mergeRefIntoCheckout(workspaceId, await this.repoDir(workspaceId), branch, fromBranch, user, {
+    return this.mutex.run(workspaceId, async () => {
+      // A draft with no checkout is merged in the repository. Its merge is
+      // published by the merge itself (there is no local commit for a push
+      // policy to carry), so `publish` is the checkout's alone.
+      const place = await this.refsPlace(workspaceId);
+      if (place.own) {
+        return this.mergeRefInStore(workspaceId, place.cwd, place.own.commit, branch, fromBranch, user, {
+          subject: opts.subject,
+          body: opts.body,
+          resolutions,
+          describeConflicts: true,
+          authorizeResolutions: opts.authorizeResolutions,
+        });
+      }
+      return this.mergeRefIntoCheckout(workspaceId, await this.repoDir(workspaceId), branch, fromBranch, user, {
         subject: opts.subject,
         body: opts.body,
         resolutions,
@@ -1791,8 +1809,8 @@ export class GitService implements IGitService {
         describeConflicts: true,
         publish: opts.publish,
         authorizeResolutions: opts.authorizeResolutions,
-      }),
-    );
+      });
+    });
   }
 
   /**
@@ -1952,6 +1970,157 @@ export class GitService implements IGitService {
     });
   }
 
+
+  /**
+   * THE merge of `origin/<fromBranch>` into a draft that has NO checkout,
+   * made in the repository (`store-merge.ts`): the protocol of
+   * {@link mergeRefIntoCheckout}, step for step, with nothing on a disk.
+   * `ours` is the draft's published tip, which is all of it: its saves are
+   * made its commits before any merge (the caller waits for them, as it waits
+   * for a checkout's queued commits).
+   *
+   * A conflict is described from what git says each side holds; nothing is
+   * left to undo, since nothing was started. Resolutions are laid into the
+   * merged tree. The commit is published at once, to the draft's branch and
+   * only if the branch still stands where the merge was made: a draft that
+   * moved meanwhile is answered `branch-busy`, with nothing merged, and the
+   * caller asks again. There is no commit left "saved locally": a draft with
+   * no checkout has no local.
+   */
+  private async mergeRefInStore(
+    workspaceId: string,
+    cwd: string,
+    ours: string,
+    branch: string,
+    fromBranch: string,
+    user: AuthUser,
+    opts: {
+      subject: string;
+      body: string;
+      resolutions: Map<string, MergeResolution>;
+      describeConflicts: boolean;
+      authorizeResolutions?: (merge: { ours: string; theirs: string }) => Promise<void>;
+    },
+  ): Promise<MergeIntoBranchOutcome> {
+    const theirsRef = `refs/remotes/origin/${fromBranch}`;
+    // The published tip, explicitly, as the checkout's merge fetches it.
+    await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin', `+refs/heads/${fromBranch}:${theirsRef}`]);
+    const theirs = (await this.git(cwd, ['rev-parse', theirsRef])).stdout.trim();
+    if (opts.resolutions.size > 0 && opts.authorizeResolutions) await opts.authorizeResolutions({ ours, theirs });
+    const noConflictsFor = (): VersionControlValidationError =>
+      new VersionControlValidationError(
+        `nothing conflicted, so nothing is resolved here: ${[...opts.resolutions.keys()].join(', ')}.`,
+        { kind: 'not-conflicted', paths: [...opts.resolutions.keys()] },
+      );
+    if (await this.isAncestorUnlocked(cwd, theirs, ours)) {
+      if (opts.resolutions.size > 0) throw noConflictsFor();
+      return { kind: 'nothing-to-merge', sha: ours, from: fromBranch };
+    }
+    const merged = await mergeInStore(this.gitRunner, cwd, ours, theirs);
+    const conflicted = merged.conflicts.map((c) => c.path);
+    let tree = merged.tree;
+    if (conflicted.length === 0) {
+      if (opts.resolutions.size > 0) throw noConflictsFor();
+    } else {
+      const stray = [...opts.resolutions.keys()].filter((p) => !conflicted.includes(p));
+      if (stray.length > 0) {
+        throw new VersionControlValidationError(`not conflicted, so not resolved here: ${stray.join(', ')}.`, { kind: 'not-conflicted', paths: stray });
+      }
+      const unresolved = conflicted.filter((p) => !opts.resolutions.has(p));
+      if (unresolved.length > 0) {
+        const mergeBase = await this.git(cwd, ['merge-base', ours, theirs])
+          .then((r) => r.stdout.trim() || null)
+          .catch(() => null);
+        const files: ConflictedFile[] = [];
+        if (opts.describeConflicts) for (const c of merged.conflicts) files.push(await this.describeStoreConflict(cwd, merged.tree, ours, c));
+        return { kind: 'conflicts', from: fromBranch, mergeBase, ours, theirs, files, unresolved };
+      }
+      const settlements: StoreSettlement[] = [];
+      for (const c of merged.conflicts) settlements.push(await this.storeSettlementOf(cwd, c, opts.resolutions.get(c.path)!));
+      tree = await settleInTree(this.gitRunner, cwd, merged.tree, settlements);
+    }
+    const sha = await commitInStore(
+      this.gitRunner,
+      cwd,
+      tree,
+      [ours, theirs],
+      { author: { name: user.name, email: user.email }, committer: { name: BOT_NAME, email: BOT_EMAIL } },
+      `${opts.subject}\n\n${opts.body}\n`,
+    );
+    // Published only onto the tip the merge was made on: the remote refuses
+    // it when the draft moved meanwhile, and nothing is merged.
+    try {
+      await this.git(cwd, ['push', `--force-with-lease=refs/heads/${branch}:${ours}`, 'origin', `${sha}:refs/heads/${branch}`]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/stale info|rejected|non-fast-forward|fetch first/i.test(msg)) throw err;
+      throw new VersionControlDomainError(`"${branch}" changed while it was being merged. Nothing was merged; try again.`, 409, { kind: 'branch-busy', branch });
+    }
+    // What the remote now holds, so every read of the draft is at it; the next fetch says the same.
+    await this.git(cwd, ['update-ref', `refs/remotes/origin/${branch}`, sha, ours]).catch(() => undefined);
+    const { stdout: changed } = await this.git(cwd, ['diff-tree', '-r', '--name-only', '--no-renames', '-z', ours, sha]);
+    this.accessControl?.invalidate(workspaceId);
+    this.landed(workspaceId, branch, user, changed.split('\0').filter(Boolean));
+    return { kind: 'merged', sha, from: fromBranch, resolvedPaths: conflicted };
+  }
+
+  /** One conflicted path of a merge in the repository, as {@link describeConflict} answers one of a merge on disk. */
+  private async describeStoreConflict(cwd: string, mergedTree: string, oursCommit: string, c: StoreConflict): Promise<ConflictedFile> {
+    const truncated: NonNullable<ConflictedFile['truncated']> = [];
+    const text = async (name: 'base' | 'ours' | 'theirs' | 'merged', side: { mode: string; id: string } | null): Promise<string | null> => {
+      if (side === null) return null;
+      // A link is not followed, on either side or in the merged file: it is read at the commit instead.
+      if (side.mode === '120000') {
+        truncated.push(name);
+        return null;
+      }
+      const bytes = (await this.gitRunner.run(cwd, ['cat-file', 'blob', side.id], { encoding: 'buffer' })).stdout;
+      return this.carriedText(bytes, () => truncated.push(name));
+    };
+    const base = await text('base', c.base);
+    const ours = await text('ours', c.ours);
+    const theirs = await text('theirs', c.theirs);
+    // What a checkout would hold of the file mid-merge: git's markers, or one
+    // side whole. A checkout names the draft's side `HEAD` in its markers; the
+    // repository's merge names it by its commit, so it is named as a checkout names it.
+    const marked = await text('merged', await entryInTree(this.gitRunner, cwd, mergedTree, c.path));
+    const merged = marked === null ? null : marked.split(`<<<<<<< ${oursCommit}\n`).join('<<<<<<< HEAD\n');
+    return { path: c.path, base, ours, theirs, merged, ...(truncated.length > 0 ? { truncated } : {}) };
+  }
+
+  /** How one conflicted path is settled in the merged tree, as {@link applyResolution} settles one on disk. */
+  private async storeSettlementOf(cwd: string, c: StoreConflict, r: MergeResolution): Promise<StoreSettlement> {
+    if (r.content !== undefined) {
+      const { stdout } = await this.gitRunner.run(cwd, ['hash-object', '-w', '--stdin'], { input: r.content });
+      // A path that was a link on a side is written as a file, never through the link.
+      const mode = [c.ours?.mode, c.theirs?.mode].find((m) => m !== undefined && m !== '120000') ?? '100644';
+      return { path: c.path, mode, id: stdout.trim() };
+    }
+    if (r.choose === 'delete') return { path: c.path, remove: true };
+    // `ours`/`theirs`: that side's file as it is, byte for byte; a side with no file there removes it.
+    const side = r.choose === 'ours' ? c.ours : c.theirs;
+    return side === null ? { path: c.path, remove: true } : { path: c.path, mode: side.mode, id: side.id };
+  }
+
+  /**
+   * Whether `origin/<fromBranch>` would merge into the draft `branch`
+   * without a conflict, asked with nothing merged: the conflicted paths
+   * (none for a clean merge). For a draft with no checkout only, whose
+   * published tip is all of it. What opening a change request asks, so the
+   * draft does not move for it.
+   */
+  async conflictsOfMergeInStore(workspaceId: string, fromBranch: string): Promise<string[]> {
+    assertValidBranchName(fromBranch);
+    return this.mutex.run(workspaceId, async () => {
+      const { cwd, own: store } = await this.refsPlace(workspaceId);
+      if (!store) throw new Error(`conflictsOfMergeInStore: ${workspaceId} has a checkout; its merge is made there`);
+      const theirsRef = `refs/remotes/origin/${fromBranch}`;
+      await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin', `+refs/heads/${fromBranch}:${theirsRef}`]);
+      const theirs = (await this.git(cwd, ['rev-parse', theirsRef])).stdout.trim();
+      if (await this.isAncestorUnlocked(cwd, theirs, store.commit)) return [];
+      return (await mergeInStore(this.gitRunner, cwd, store.commit, theirs)).conflicts.map((c) => c.path);
+    });
+  }
 
   /**
    * Run `work` while a merge may be on disk, and leave none: an answer with
