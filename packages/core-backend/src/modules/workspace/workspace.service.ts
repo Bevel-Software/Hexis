@@ -3839,6 +3839,26 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   /**
+   * True when the branch of `workspaceId` can be worked on here with nothing
+   * made for the asking: it has a checkout ({@link hasBootstrappedWorkspace}),
+   * or it is a branch of the remote read from the repository with none
+   * (`readCheckoutlessFromStore`). What a caller handed a workspace id in a
+   * request asks before it stages a file beside the branch or lists what is on
+   * it: an id that names no branch answers false, and no clone is made to
+   * find that out. False too when the repository cannot say (a fetch that
+   * failed): the caller refuses, and the next ask is a new one.
+   */
+  async holdsBranch(workspaceId: string): Promise<boolean> {
+    if (await this.hasBootstrappedWorkspace(workspaceId)) return true;
+    if (!this.storeObjects) return false;
+    try {
+      return (await this.storeViewOf(workspaceId)) !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Enumerate every branch this process has bootstrapped a workspace for.
    * Used by the `PendingCommitsWorker` to know which workspaces to poll
    * and by `startupReconcile` to know which workspaces to scan for

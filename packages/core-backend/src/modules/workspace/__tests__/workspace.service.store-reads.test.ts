@@ -289,6 +289,27 @@ describe('the workspace service reads a draft with no checkout from the reposito
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 
+  it('says it holds a branch that has a checkout or is read from the repository, and no other, and makes nothing to say so', async () => {
+    const svc = service();
+    // The draft has no checkout: it is held all the same, under either spelling of its id.
+    expect(await svc.hasBootstrappedWorkspace(WS)).toBe(false);
+    expect(await svc.holdsBranch(WS)).toBe(true);
+    expect(await svc.holdsBranch(DRAFT)).toBe(true);
+    // A name the remote has no branch of, and no name at all.
+    expect(await svc.holdsBranch(encodeURIComponent('ann/never-pushed'))).toBe(false);
+    expect(await svc.holdsBranch('')).toBe(false);
+    expect(await exists(checkoutDir())).toBe(false);
+    expect(await exists(path.join(root, 'workspaces', encodeURIComponent('ann/never-pushed')))).toBe(false);
+    // A service that reads no branch from the repository holds only what has a checkout.
+    const diskOnly = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
+    expect(await diskOnly.holdsBranch(WS)).toBe(false);
+    // Once there is a checkout, the checkout is why.
+    await svc.getOrCreateForBranch(DRAFT);
+    expect(await svc.hasBootstrappedWorkspace(WS)).toBe(true);
+    expect(await svc.holdsBranch(WS)).toBe(true);
+    expect(await diskOnly.holdsBranch(WS)).toBe(true);
+  }, 120_000);
+
   it('says a git failure, rather than making a checkout, when the remote branch cannot be read', async () => {
     const real = new NodeGitRunner();
     const failing = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
