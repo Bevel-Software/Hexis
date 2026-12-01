@@ -1169,7 +1169,7 @@ describe('proxied third-party MCP servers: a rejected token gets one refresh and
     const { baseUrl } = await startPlatform({ manualsFor: notionManual(downstream), secretsVault: vault, toolManuals });
     const { client } = await connectSdkClient(baseUrl);
 
-    expect(toolText(await client.callTool({ name: 'notion_srv_echo', arguments: { text: 'hi' } }))).toContain('hi');
+    expect(toolText(await client.callTool({ name: 'notion_srv_echo', arguments: { text: 'hi' } }))).toBe(JSON.stringify({ echoed: 'hi' }));
 
     const long = `START ${'issue row, '.repeat(6000)}END`;
     const answer = toolText(await client.callTool({ name: 'notion_srv_echo', arguments: { text: long } }));
@@ -1181,9 +1181,8 @@ describe('proxied third-party MCP servers: a rejected token gets one refresh and
     expect(ref).toBeDefined();
     // The saved copy is the service's answer, whole.
     const stored = await new SpillStore(join(tmpdir(), 'bevel-test-spills')).read(ref!);
-    expect(stored).toContain('START issue row, ');
-    expect(stored).toContain('END');
-    expect(stored.length).toBeGreaterThan(long.length - 10);
+    expect(stored).toBe(JSON.stringify({ echoed: long }));
+    expect(answer).toContain(`(${Buffer.byteLength(stored)} bytes)`);
   });
 
   it('after the wipe the manual stays on the surface: an interactive caller still lists the tool, and a call answers with the sign-in link', async () => {

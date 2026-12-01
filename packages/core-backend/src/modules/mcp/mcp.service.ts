@@ -2136,8 +2136,9 @@ export class McpService {
         structured,
         accessFailureNote: () => this.accessFailureNote(catalogName),
         // A connected service's tool only: the platform's own tools bound what they answer themselves,
-        // and `read_file` is how a parked result is read back.
-        ...(tool.manualName !== this.opts.manualName ? { park: this.opts.spillStore } : {}),
+        // and `read_file` is how a parked result is read back. Nor a tool with an app view: the view
+        // reads the result's fields, and a reference has none.
+        ...(tool.manualName !== EXTERNAL_KB_MANUAL_NAME && !structured ? { park: this.opts.spillStore } : {}),
       },
     );
   }

@@ -151,7 +151,9 @@ export async function dispatchToolCall(
     // answer on as the success path below would, marked as the failure it is.
     // The note is a block of its own after it, so the answer stays as sent.
     if (err instanceof DownstreamToolError) {
-      const result = err.toCallToolResult(options);
+      // A failed answer can be as large as any other, and is parked the same way; the note follows either.
+      const whole = err.toCallToolResult(options);
+      const result = options?.park ? await parkLargeResult(tool.mcpName, whole, options.park) : whole;
       const note = await noteFor(err.message);
       return note ? { ...result, content: [...result.content, { type: 'text', text: note }] } : result;
     }

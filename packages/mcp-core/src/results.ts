@@ -946,8 +946,14 @@ const PARKED_RESULT_PREVIEW = 1_500;
  * A search in a connected service answered 306,000 characters in one line
  * (1 Dec 2026). A client refuses a result that size, and one model's session
  * filled its context on three of them and ended. The service's answer is not
- * cut or reshaped: the saved copy is the text as it came, whole, and
- * `read_file` reads it in slices. Only what reaches the agent at once changes.
+ * cut or reshaped: the saved copy is its text as it came, whole (an answer in
+ * several text blocks is saved block after block, a newline between them),
+ * and `read_file` reads it in slices. Only what reaches the agent at once
+ * changes.
+ *
+ * The limit and the preview count characters, since they bound what an agent
+ * reads; `read_file` slices a saved result by bytes, so the answer gives the
+ * saved size in bytes and says so.
  *
  * Left as it is: a result with a picture (the picture is the result), and a
  * result that could not be saved (the whole answer beats none).
@@ -971,8 +977,8 @@ export async function parkLargeResult(
   }
   const said =
     `The "${toolName}" result is ${text.length} characters, more than the ${limit} one result holds here, so it was saved whole as ` +
-    `\`${saved.ref}\` and is not shown. Read it with \`read_file\`: that ref as \`path\`, any existing branch as \`branch\`, and ` +
-    '`offset`/`limit` to take it a slice at a time. Often better: call the tool again asking for less (fewer fields, a smaller page, a narrower query). ' +
+    `\`${saved.ref}\` (${saved.bytes} bytes) and is not shown. Read it with \`read_file\`: that ref as \`path\`, any existing branch as \`branch\`, and ` +
+    '`offset`/`limit`, counted in bytes, to take it a slice at a time. Often better: call the tool again asking for less (fewer fields, a smaller page, a narrower query). ' +
     `It starts:\n${text.slice(0, PARKED_RESULT_PREVIEW)}`;
   // No `structuredContent`: it would carry the whole result a second way.
   return { ...(result.isError ? { isError: true } : {}), content: [{ type: 'text', text: said }] };

@@ -62,7 +62,7 @@ describe('dispatchToolCall', () => {
       expect(saved).toEqual([whole]);
       expect(result.content).toHaveLength(1);
       expect(text(result)).toContain(`The "read_file" result is ${whole.length} characters, more than the 100 one result holds here`);
-      expect(text(result)).toContain('saved whole as `__tool_chain_spill__/r1.json` and is not shown');
+      expect(text(result)).toContain(`saved whole as \`__tool_chain_spill__/r1.json\` (${whole.length} bytes) and is not shown`);
       expect(text(result)).toContain('Read it with `read_file`: that ref as `path`');
       expect(text(result)).toContain('call the tool again asking for less');
       expect(text(result)).toContain(`It starts:\n${whole.slice(0, 60)}`);
@@ -86,8 +86,32 @@ describe('dispatchToolCall', () => {
     it('answers the whole result when it cannot be saved: the whole answer beats none', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const failing = { limit: 100, write: async () => Promise.reject(new Error('store away')) };
-      expect(text(await dispatchToolCall(clientYielding([big]), tool, {}, undefined, { park: failing }))).toBe(JSON.stringify(big));
-      warn.mockRestore();
+      try {
+        expect(text(await dispatchToolCall(clientYielding([big]), tool, {}, undefined, { park: failing }))).toBe(JSON.stringify(big));
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("parks an MCP server's failed answer the same way, still marked as the failure it is, and the note still follows", async () => {
+      saved.length = 0;
+      const refusal = `HTTP 403: ${'you may not read this row. '.repeat(20)}`;
+      const failed = new DownstreamToolError({ content: [{ type: 'text', text: refusal }], isError: true });
+      const result = await dispatchToolCall(clientYielding([], failed), tool, {}, undefined, { park, accessFailureNote: async () => 'Check your credential.' });
+      expect(result.isError).toBe(true);
+      expect(saved).toEqual([refusal]);
+      expect(text(result)).toContain('saved whole as `__tool_chain_spill__/r1.json`');
+      expect(result.content.at(-1)).toEqual({ type: 'text', text: 'Check your credential.' });
+    });
+
+    it('says the saved size in bytes, which is what read_file slices by', async () => {
+      saved.length = 0;
+      const umlauts = { text: 'ä'.repeat(120) };
+      const result = await dispatchToolCall(clientYielding([umlauts]), tool, {}, undefined, { park: { limit: 100, write: async (t: string) => ({ ref: 'r', bytes: Buffer.byteLength(t) }) } });
+      const whole = JSON.stringify(umlauts);
+      expect(text(result)).toContain(`is ${whole.length} characters`);
+      expect(text(result)).toContain(`(${Buffer.byteLength(whole)} bytes)`);
+      expect(text(result)).toContain('`offset`/`limit`, counted in bytes');
     });
   });
 
