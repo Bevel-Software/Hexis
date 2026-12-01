@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { Database } from '../../database/connection.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
 import { DraftSavesService } from '../draft-saves.service.js';
+import { draftSaves } from '../../database/index.js';
 
 /**
  * The saves of a draft with no checkout, held in `draft_saves` until a bundle
@@ -70,8 +71,18 @@ describe.skipIf(!PG_ADMIN_URL)('DraftSavesService', () => {
   it('names the drafts with a save older than a moment, for the bundler', async () => {
     const ws = 'cy%2Fdraft';
     await saves.record({ workspaceId: ws, branch: 'cy/draft', path: 'C.md', blobId: BLOB_A, mode: '100644', ...ANN });
-    expect(await saves.draftsWithSavesBefore(new Date(Date.now() - 60_000))).not.toContainEqual({ workspaceId: ws, branch: 'cy/draft' });
-    expect(await saves.draftsWithSavesBefore(new Date(Date.now() + 1_000))).toContainEqual({ workspaceId: ws, branch: 'cy/draft' });
+    // By the database's own clock, which also stamps the save: a minute old it is not, older than "a second from now" it is.
+    expect(await saves.draftsWithSavesOlderThan(60_000)).not.toContainEqual({ workspaceId: ws, branch: 'cy/draft' });
+    expect(await saves.draftsWithSavesOlderThan(-1_000)).toContainEqual({ workspaceId: ws, branch: 'cy/draft' });
+  });
+
+  it('holds no row with content and no mode, whoever writes it', async () => {
+    // The service refuses such a save itself; the table refuses it of any other writer.
+    const row = { workspaceId: 'dee%2Fdraft', branch: 'dee/draft', path: 'D.md', authorEmail: 'dee@x.io', authorEmailBidx: 'dee@x.io', authorName: 'Dee' };
+    await expect(db.insert(draftSaves).values({ ...row, blobId: BLOB_A, mode: null })).rejects.toThrow();
+    await expect(db.insert(draftSaves).values({ ...row, blobId: null, mode: '100644' })).rejects.toThrow();
+    await expect(db.insert(draftSaves).values({ ...row, blobId: BLOB_A, mode: '100666' })).rejects.toThrow();
+    await db.insert(draftSaves).values({ ...row, blobId: null, mode: null });
   });
 
   it('refuses a save the commit could not hold', async () => {

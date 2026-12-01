@@ -93,7 +93,7 @@ function savesTable() {
       for (const s of list) if (rows.get(`${ws} ${s.path}`)?.saveId === s.saveId && rows.delete(`${ws} ${s.path}`)) k++;
       return k;
     },
-    draftsWithSavesBefore: async () => [...new Map([...rows.values()].map((r) => [r.workspaceId, { workspaceId: r.workspaceId, branch: r.branch }])).values()],
+    draftsWithSavesOlderThan: async () => [...new Map([...rows.values()].map((r) => [r.workspaceId, { workspaceId: r.workspaceId, branch: r.branch }])).values()],
   };
   return table;
 }
@@ -193,6 +193,59 @@ describe('the lock-aware filesystem of a draft with no checkout', () => {
     await fsys.writeFiles([{ path: P('KnowledgeBase/Guide.md'), content: '# v3\n' }, { path: P('access.md'), content: '---\nread:\n  - everyone\n---\n' }], 'batch');
     expect(await fsys.readFile(P('KnowledgeBase/Guide.md'), { encoding: 'utf-8' })).toBe('# v3\n');
     expect(table.rows.get(`${WS} access.md`)!.touchesAccess).toBe(true);
+  }, 120_000);
+
+  it('removes a link itself, and refuses a removal through one or below a file', async () => {
+    const { table, fsys } = await setUp();
+    // `docs` is a link the repository holds: removed as the entry it is, never followed.
+    await fsys.deleteFile(P('docs'));
+    expect(table.rows.get(`${WS} docs`)).toMatchObject({ blobId: null });
+    expect(await fsys.exists(P('KnowledgeBase/Guide.md'))).toBe(true);
+    table.rows.clear();
+    await expect(fsys.deleteFile(P('docs/Guide.md'))).rejects.toThrow();
+    await expect(fsys.deleteFile(P('KnowledgeBase/Guide.md/below.md'))).rejects.toMatchObject({ name: 'NotDirectoryError' });
+    await expect(fsys.deleteFile(P('KnowledgeBase/Guide.md/below.md'), { force: true })).rejects.toMatchObject({ name: 'NotDirectoryError' });
+    expect(table.rows.size).toBe(0);
+  }, 120_000);
+
+  it('refuses a move a disk refuses: a folder into itself, a folder onto a file, anything onto a folder, even when told to overwrite', async () => {
+    const { table, fsys } = await setUp();
+    await expect(fsys.moveFile(P('KnowledgeBase'), P('KnowledgeBase/Team/Inside'))).rejects.toThrow('into itself');
+    await expect(fsys.moveFile(P('KnowledgeBase/Team'), P('KnowledgeBase/Guide.md'), { overwrite: true })).rejects.toMatchObject({ name: 'DestinationTakenError' });
+    await expect(fsys.moveFile(P('KnowledgeBase/Guide.md'), P('KnowledgeBase/Team'), { overwrite: true })).rejects.toMatchObject({ name: 'DestinationTakenError' });
+    await expect(fsys.moveFile(P('tools'), P('KnowledgeBase/Team'), { overwrite: true })).rejects.toMatchObject({ name: 'DestinationTakenError' });
+    expect(table.rows.size).toBe(0);
+    // A file over a file, when asked for, is the one replacement there is.
+    await fsys.moveFile(P('tools/run.sh'), P('KnowledgeBase/Guide.md'), { overwrite: true });
+    expect(await fsys.readFile(P('KnowledgeBase/Guide.md'), { encoding: 'utf-8' })).toBe('#!/bin/sh\n');
+  }, 120_000);
+
+  it('leaves every save as it was when a move with edits fails and is undone, another person’s among them', async () => {
+    const { table, fsys } = await setUp();
+    // A save of Bob's is there already, on a file the move takes along.
+    await fsys.writeFile(P('KnowledgeBase/Team/Notes.md'), '# Notes, by Bob\n');
+    const notes = table.rows.get(`${WS} KnowledgeBase/Team/Notes.md`)!;
+    Object.assign(notes, { authorEmail: 'bob@x.io', authorName: 'Bob' });
+    // What a save says: its file, content, mode and person (a save put back is a new row saying the same).
+    const said = () => [...table.rows.values()].map((row) => ({ path: row.path, blobId: row.blobId, mode: row.mode, authorEmail: row.authorEmail, authorName: row.authorName, touchesAccess: row.touchesAccess }));
+    const before = said();
+
+    // The folder moves, then an edit lands where nothing can (below a file): everything is undone.
+    await expect(
+      fsys.moveWithEdits(P('KnowledgeBase/Team'), P('KnowledgeBase/Squad'), [{ path: P('KnowledgeBase/Guide.md/below.md'), lockAt: P('KnowledgeBase/Guide.md'), content: 'x' }], 'move'),
+    ).rejects.toThrow();
+
+    // Not "moved and moved back" as saves of Ann's: the very saves that were there, and no other.
+    expect(said()).toEqual(before);
+    expect(table.rows.get(`${WS} KnowledgeBase/Team/Notes.md`)).toMatchObject({ authorEmail: 'bob@x.io', authorName: 'Bob' });
+    expect(await fsys.exists(P('KnowledgeBase/Squad/Alpha.md'))).toBe(false);
+    expect(await fsys.readFile(P('KnowledgeBase/Team/Notes.md'), { encoding: 'utf-8' })).toBe('# Notes, by Bob\n');
+
+    // A move that lands keeps all of it, and a later failure on one of its files undoes only that failure.
+    await fsys.moveWithEdits(P('KnowledgeBase/Team'), P('KnowledgeBase/Squad'), [], 'move');
+    await expect(fsys.writeFiles([{ path: P('KnowledgeBase/Squad/Alpha.md'), content: '# changed\n' }], 'batch', [P('KnowledgeBase/Nope.md')])).rejects.toThrow();
+    expect(await fsys.exists(P('KnowledgeBase/Team/Alpha.md'))).toBe(false);
+    expect(await fsys.readFile(P('KnowledgeBase/Squad/Alpha.md'), { encoding: 'utf-8' })).toContain('# Alpha');
   }, 120_000);
 
   it('becomes a commit of Ann’s when the draft is bundled, with nothing left to bundle', async () => {

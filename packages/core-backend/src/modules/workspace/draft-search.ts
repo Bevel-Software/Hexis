@@ -159,12 +159,24 @@ export class DraftSearchFolders {
   }
 
   /** Forget the draft and remove its folder (the draft was deleted, or has a checkout now). */
-  async remove(workspaceId: string): Promise<void> {
+  remove(workspaceId: string): Promise<void> {
     const dir = this.dirOf(workspaceId);
+    // In the draft's own turn, like a change to its folder: a search that
+    // asks while this waits comes after it, and finds nothing left to trust.
     const prior = this.turns.get(dir) ?? Promise.resolve();
-    await prior.catch(() => undefined);
-    this.held.delete(dir);
-    await fs.rm(dir, { recursive: true, force: true });
+    const next = prior
+      .catch(() => undefined)
+      .then(async () => {
+        this.held.delete(dir);
+        await fs.rm(dir, { recursive: true, force: true });
+      });
+    this.turns.set(dir, next);
+    void next
+      .finally(() => {
+        if (this.turns.get(dir) === next) this.turns.delete(dir);
+      })
+      .catch(() => undefined);
+    return next;
   }
 }
 
@@ -220,9 +232,12 @@ export class DraftSearch implements IPatternSearch {
     const runs: AsyncIterator<FileMatches>[] = [];
     if (main.length > 0) runs.push(this.inner.files({ cwd: this.place.mainDir, root: scope.root }, { ...opts, only: main })[Symbol.asyncIterator]());
     if (own.length > 0) runs.push(this.inner.files({ cwd: this.place.ownDir, root: scope.root }, { ...opts, only: own })[Symbol.asyncIterator]());
-    // Each run answers in path order: the two are answered as one, in that order.
-    const heads = await Promise.all(runs.map((run) => run.next()));
+    // Each run answers in path order: the two are answered as one, in that
+    // order. Started one after the other (they spend one budget), and inside
+    // the `try`, so a run that fails at its start still ends the other.
+    const heads: IteratorResult<FileMatches>[] = [];
     try {
+      for (const run of runs) heads.push(await run.next());
       for (;;) {
         let first = -1;
         for (let i = 0; i < heads.length; i++) {

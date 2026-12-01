@@ -76,7 +76,7 @@ afterEach(async () => {
 function savesTable() {
   const rows = new Map<string, DraftSave & { workspaceId: string; branch: string }>();
   let n = 0;
-  const saves: Pick<DraftSavesService, 'savesOf' | 'removeBundled' | 'draftsWithSavesBefore'> = {
+  const saves: Pick<DraftSavesService, 'savesOf' | 'removeBundled' | 'draftsWithSavesOlderThan'> = {
     savesOf: async (ws) => [...rows.values()].filter((r) => r.workspaceId === ws).sort((a, b) => a.path.localeCompare(b.path)),
     removeBundled: async (ws, list) => {
       let removed = 0;
@@ -89,9 +89,9 @@ function savesTable() {
       }
       return removed;
     },
-    draftsWithSavesBefore: async (before) => {
+    draftsWithSavesOlderThan: async (ageMs) => {
       const out = new Map<string, { workspaceId: string; branch: string }>();
-      for (const r of rows.values()) if (r.savedAt < before) out.set(r.workspaceId, { workspaceId: r.workspaceId, branch: r.branch });
+      for (const r of rows.values()) if (r.savedAt.getTime() < Date.now() - ageMs) out.set(r.workspaceId, { workspaceId: r.workspaceId, branch: r.branch });
       return [...out.values()];
     },
   };
@@ -202,7 +202,9 @@ describe('DraftBundler', () => {
     const bundler = new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo });
     await bundler.bundleDue(60_000);
     expect(rows.size).toBe(1);
-    await bundler.bundleDue(60_000, Date.now() + 61_000);
+    // A minute later by the table's clock, which is the one that judges a save's age.
+    rows.values().next().value!.savedAt = new Date(Date.now() - 61_000);
+    await bundler.bundleDue(60_000);
     expect(rows.size).toBe(0);
   });
 
@@ -317,8 +319,14 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
       'KnowledgeBase/New.md',
       'Mine.md',
     ]);
-    // The merge is announced as nobody's change; each person's saves as theirs.
-    expect(landed.map((e) => e.paths)).toEqual([['KnowledgeBase/New.md'], ['KnowledgeBase/Added.md', 'KnowledgeBase/Guide.md']]);
+    // Every commit the bundle landed is told, in order: Bob's save, the merge (the default branch's
+    // files it brought onto the draft, as Ann, whose save asked for it), then Ann's saves.
+    expect(landed.map((e) => [(e as { authorName?: string }).authorName, [...e.paths].sort()])).toEqual([
+      ['Bob', ['KnowledgeBase/New.md']],
+      ['Ann', ['KnowledgeBase/Added.md', 'KnowledgeBase/Guide.md']],
+      ['Ann', ['KnowledgeBase/Added.md', 'KnowledgeBase/Guide.md']],
+    ]);
+    expect((landed[1] as { commit?: string }).commit).toBe(await git(upstream, ['rev-parse', `${DRAFT}~1`]));
   });
 
   it("merges the default branch in before an edit of its version of a file, so the edit meets no conflict later", async () => {
@@ -393,6 +401,14 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
     expect(await bundler.bundle(WS, DRAFT)).toEqual({ kind: 'held', paths: ['KnowledgeBase/Added.md'] });
     expect(seen.fetches).toBe(fetched);
     expect(rows.size).toBe(1);
+    // Only for a while: the draft may have moved on the remote without this repository hearing of it, so it is asked again.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6 * 60_000);
+    try {
+      expect(await bundler.bundle(WS, DRAFT)).toEqual({ kind: 'held', paths: ['KnowledgeBase/Added.md'] });
+      expect(seen.fetches).toBeGreaterThan(fetched);
+    } finally {
+      clock.mockRestore();
+    }
 
     // Before a checkout is made no save may stay one: it is committed as it is (here it changes nothing), and removed.
     expect(await bundler.bundle(WS, DRAFT, { settle: true })).toEqual({ kind: 'unchanged' });

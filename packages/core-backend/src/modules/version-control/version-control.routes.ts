@@ -1209,14 +1209,19 @@ export function createVersionControlRoutes(
     };
     void (async () => {
       try {
-        // What is applied is what was saved: a source draft's saves held in the database become its commits first.
-        await versionControl.bundleChangeRequestSource?.(num);
         const workspace = await workspaceService.getOrCreateForUser(user);
-        const detail = await versionControl.getChangeRequestDetail(num, {
-          fresh: true,
-          workspaceId: workspace.id,
-          viewerEmail: user.email,
-        });
+        const readDetail = () =>
+          versionControl.getChangeRequestDetail(num, { fresh: true, workspaceId: workspace.id, viewerEmail: user.email });
+        // The caller's own view of the request FIRST: one they are not shown
+        // has nothing done to its draft on their word.
+        let detail = await readDetail();
+        if (detail) {
+          // What is applied is what was saved: the source draft's saves held
+          // in the database become its commits, and the request is read
+          // again at them.
+          await versionControl.bundleChangeRequestSource?.(num);
+          detail = await readDetail();
+        }
         if (!detail) {
           events.emit({
             kind: 'change-request-merge-failed',

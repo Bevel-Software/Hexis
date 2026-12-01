@@ -89,7 +89,8 @@ export class FloatingReads {
     try {
       return (await this.runner.run(this.repoDir, ['merge-base', tip, main])).stdout.trim() || null;
     } catch (err) {
-      if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut) return null;
+      // Exit 1 with nothing said is "no commit shared"; with something said it is a failure, and is said.
+      if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut && (err.stderr ?? '').trim() === '') return null;
       throw err;
     }
   }
@@ -154,7 +155,7 @@ export class FloatingReads {
           input: MESSAGE,
         })
       ).stdout.trim();
-      if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new Error(`git commit-tree answered no commit: ${commit}`);
+      if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new Error(`git commit-tree answered no commit: ${commit}`);
       return { commit, tree };
     } finally {
       await fs.rm(dir, { recursive: true, force: true });

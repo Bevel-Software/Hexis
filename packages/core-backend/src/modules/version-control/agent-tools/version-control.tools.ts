@@ -822,9 +822,18 @@ export function registerVersionControlTools(
         const readsEveryFile = detail.files.length > 0 && detail.files.every((f) => fileIsReadable(f, mayRead));
         return { detail, mayRead, readsEveryFile };
       };
-      // What is applied is what was saved: a source draft's saves held in the database become its commits first.
-      await ctx.versionControlService.bundleChangeRequestSource?.(number);
+      // The caller's own view of the request first (it refuses one they are
+      // not shown), then what is applied is what was saved: the source
+      // draft's saves held in the database become its commits, and the
+      // request is read again at them. A bundle that fails is answered
+      // without its own words, which may name a file the caller cannot read.
       let request = await read();
+      try {
+        await ctx.versionControlService.bundleChangeRequestSource?.(number);
+      } catch (err) {
+        throw new ToolError(APPLY_FAILURE_REASON_WITHHELD, hasHttpStatus(err) ? err.status : 503);
+      }
+      request = await read();
       const approved: string[] = [];
       let outcome: Awaited<ReturnType<ToolContext['versionControlService']['mergeChangeRequest']>>;
       try {

@@ -34,22 +34,25 @@ export class DraftReviewLedger {
    * An agent is about to change these files: for each that has no row yet,
    * keep what it holds now (`before`, null when it is not there). A file
    * that has a row keeps it: the row is what the person last confirmed.
+   * Answers the paths a row was made for, so a save that then fails takes
+   * back exactly its own.
    */
-  async noteBefore(workspaceId: string, entries: ReadonlyArray<{ path: string; before: Buffer | null }>): Promise<void> {
+  async noteBefore(workspaceId: string, entries: ReadonlyArray<{ path: string; before: Buffer | null }>): Promise<string[]> {
     const ws = canonicalWorkspaceId(workspaceId);
     const shown = new Map<string, Buffer | null>();
     for (const e of entries) if (isDiffable(e.path) && !shown.has(e.path)) shown.set(e.path, e.before);
-    if (shown.size === 0) return;
+    if (shown.size === 0) return [];
     const held = await this.db
       .select({ path: draftReviewBaselines.path })
       .from(draftReviewBaselines)
       .where(and(eq(draftReviewBaselines.workspaceId, ws), inArray(draftReviewBaselines.path, [...shown.keys()])));
     for (const row of held) shown.delete(row.path);
-    if (shown.size === 0) return;
+    if (shown.size === 0) return [];
     const rows: Array<{ workspaceId: string; path: string; blobId: string | null }> = [];
     for (const [path, before] of shown) rows.push({ workspaceId: ws, path, blobId: before === null ? null : await this.content.put(before) });
     // Another change of the same file noted it first: its row stands.
-    await this.db.insert(draftReviewBaselines).values(rows).onConflictDoNothing();
+    const made = await this.db.insert(draftReviewBaselines).values(rows).onConflictDoNothing().returning({ path: draftReviewBaselines.path });
+    return made.map((r) => r.path);
   }
 
   /** The person confirmed these files as they are now (their own save, or an accept): their rows go. */

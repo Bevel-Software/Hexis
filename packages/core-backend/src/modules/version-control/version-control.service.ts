@@ -864,8 +864,10 @@ export class VersionControlService implements IVersionControlService {
     opts: { dryRun?: boolean; discardUnmerged?: boolean; maySee?: (number: number) => Promise<boolean> } = {},
   ): Promise<DeleteBranchPreview | DeleteBranchResult> {
     assertValidBranchName(name);
-    // Saves held in the database become commits first, so what is deleted (or previewed) is all of it.
-    await this.bundleDraft(name);
+    // Saves held in the database become commits first, so what is deleted is
+    // all of it. A preview changes nothing, so it commits nothing: it judges
+    // the draft's commits as they stand.
+    if (!opts.dryRun) await this.bundleDraft(name);
     // The caller's view of a request, as `get_change_request` gives it: one
     // they may not see is never named, linked or judged in an answer. Absent,
     // every request is visible. A verdict that fails is a no.
@@ -1981,8 +1983,11 @@ export class VersionControlService implements IVersionControlService {
       path: targetPath,
     });
     // The worker announces a queued commit's file once it lands; a save has
-    // no worker run, so its file is announced here, with no commit yet.
-    if (saved) {
+    // no worker run, so its file is announced here, with no commit yet. Only
+    // when the file HAS a save: a lock let go with nothing written under it
+    // (an editor opened and closed) changed no file, as the worker finds
+    // nothing to commit for one on a checkout.
+    if (saved && (await this.hasSaveAt(workspaceId, targetPath))) {
       this.events?.emit({
         kind: 'file-changed',
         workspaceId,
@@ -1992,6 +1997,17 @@ export class VersionControlService implements IVersionControlService {
         byUserId: user.id,
         byUserName: user.name,
       });
+    }
+  }
+
+  /** Whether the draft holds a save of `targetPath` (workspace-relative) not in a commit yet; yes when that cannot be told. */
+  private async hasSaveAt(workspaceId: string, targetPath: string): Promise<boolean> {
+    if (!this.draftSaves?.savedPaths) return true;
+    const rel = targetPath.startsWith(`${this.kbDirName}/`) ? targetPath.slice(this.kbDirName.length + 1) : targetPath;
+    try {
+      return (await this.draftSaves.savedPaths(workspaceId)).includes(rel);
+    } catch {
+      return true;
     }
   }
 

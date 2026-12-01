@@ -531,12 +531,17 @@ describe('registerVersionControlTools', () => {
       expect(calls.filter((c) => c[0] === 'getChangeRequestDetail')).toEqual([
         ['getChangeRequestDetail', 4, true],
         ['getChangeRequestDetail', 4, true],
+        ['getChangeRequestDetail', 4, true],
       ]);
-      // What is applied is what was saved: the source draft's saves held in the database are made commits before the first reading.
-      const at = (name: string) => calls.findIndex((c) => c[0] === name);
-      expect(at('bundleChangeRequestSource')).toBeGreaterThanOrEqual(0);
-      expect(calls[at('bundleChangeRequestSource')]).toEqual(['bundleChangeRequestSource', 4]);
-      expect(at('bundleChangeRequestSource')).toBeLessThan(at('getChangeRequestDetail'));
+      // The caller's own view of the request comes first (one they are not shown has nothing done to its draft);
+      // then what is applied is what was saved: the source draft's saves held in the database are made commits,
+      // and the request is read again at them before anything is approved or merged.
+      const names = calls.map((c) => c[0]);
+      const bundled = names.indexOf('bundleChangeRequestSource');
+      expect(calls[bundled]).toEqual(['bundleChangeRequestSource', 4]);
+      expect(names.indexOf('getChangeRequestDetail')).toBeLessThan(bundled);
+      expect(names.indexOf('getChangeRequestDetail', bundled)).toBeGreaterThan(bundled);
+      expect(names.indexOf('getChangeRequestDetail', bundled)).toBeLessThan(names.indexOf('approveFile'));
     });
 
     it("merge_change_request answers the gate's refusal, and keeps the approval it recorded", async () => {
@@ -632,8 +637,8 @@ describe('registerVersionControlTools', () => {
         expect(res.status, String(number)).toBe(404);
       }
       expect(calls.filter((c) => c[0] === 'getChangeRequestDetail').map((c) => c[1])).toEqual([9]);
-      // Nothing is bundled for a request the caller may not see.
-      expect(calls.filter((c) => c[0] === 'bundleChangeRequestSource').map((c) => c[1])).toEqual([9]);
+      // Nothing is bundled for a request the caller may not see, nor for one that does not exist.
+      expect(calls.filter((c) => c[0] === 'bundleChangeRequestSource').map((c) => c[1])).toEqual([]);
       expect(approveCalls()).toEqual([]);
       expect(mergeCalls()).toEqual([]);
     });

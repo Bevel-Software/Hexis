@@ -867,9 +867,16 @@ export class GitService implements IGitService {
       const { cwd: repoCwd, own } = await this.refsPlace(workspaceId);
       if (own) {
         const tip = fromBase
-          ? (await this.git(repoCwd, ['rev-parse', '--verify', `refs/remotes/origin/${fromBase}^{commit}`]).catch(() =>
-              this.git(repoCwd, ['rev-parse', '--verify', `${fromBase}^{commit}`]),
-            )).stdout.trim()
+          ? (
+              await this.git(repoCwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${fromBase}^{commit}`]).catch((err: unknown) => {
+                // Not published (exit 1, nothing said): the name is read as the repository has it.
+                // A deadline or a repository failure is said, never branched past from an older ref.
+                if (err instanceof GitRunError && !err.timedOut && err.exitCode === 1 && (err.stderr ?? '').trim() === '') {
+                  return this.git(repoCwd, ['rev-parse', '--verify', `${fromBase}^{commit}`]);
+                }
+                throw err;
+              })
+            ).stdout.trim()
           : own.commit;
         await this.git(repoCwd, ['push', 'origin', `${tip}:refs/heads/${name}`]);
         await this.git(repoCwd, ['update-ref', `refs/remotes/origin/${name}`, tip]);

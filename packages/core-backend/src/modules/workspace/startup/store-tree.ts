@@ -349,10 +349,12 @@ export class StoreTree implements IFsProbe, ITreeWalker {
     if (saves.length === 0) return tree;
     await tree.makeOwn();
     const own = tree.own!;
+    // Every removal first: a file saved where a folder was (its files removed
+    // by the same saves) must find the folder gone, whatever order the saves
+    // are handed in. The check below is then of the saves' result.
+    for (const save of saves) if (save.blobId === null || save.mode === null) own.delete(save.path);
     for (const save of saves) {
-      if (save.blobId === null || save.mode === null) {
-        own.delete(save.path);
-      } else {
+      if (save.blobId !== null && save.mode !== null) {
         own.set(save.path, { mode: save.mode, id: save.blobId, content: null });
         // A file where a folder of the commit was, or a folder where a file was, is not a tree git can hold.
         for (const other of own.keys()) {
@@ -392,7 +394,11 @@ export class StoreTree implements IFsProbe, ITreeWalker {
   async modeOf(p: string): Promise<string | null> {
     const rel = this.rel(p);
     if (rel === null || rel === '') return null;
-    if (this.own) return this.own.get(rel)?.mode ?? null;
+    if (this.own) {
+      // A file or a link: a submodule is a folder here, on a tree with saves as on one without.
+      const mode = this.own.get(rel)?.mode ?? null;
+      return mode === FILE_MODE || mode === EXECUTABLE_MODE || mode === LINK_MODE ? mode : null;
+    }
     const entry = await this.baseEntry(rel);
     return entry !== null && entry !== 'root' && entry.type === 'blob' ? entry.mode : null;
   }

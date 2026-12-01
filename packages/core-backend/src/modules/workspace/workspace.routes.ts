@@ -419,12 +419,18 @@ export function createWorkspaceRoutes(
    * write added and removed nothing and changed nobody's access through this
    * file's own entries.
    */
+  /** How much of a draft's file the probe reads for its leading block before it reads the rest. */
+  const PROBE_HEAD_BYTES = 64 * 1024;
   async function listingProbe(workspaceId: string, targetPath: string): Promise<string | null> {
     try {
       // A draft whose writes are saves is read where they are, with no checkout made.
       if (await workspaceService.writesToStore(workspaceId)) {
         if ((await workspaceService.kindAt(workspaceId, targetPath)) !== 'file') return null;
-        return fencedHead(frontmatterHeadOfBytes(await workspaceService.readFileBinary(workspaceId, targetPath)));
+        // Its head alone, as the disk's probe reads a file's: the block is at the start, and the
+        // file may be large. All of it only when the block is still open where the head ends.
+        const head = await workspaceService.readFileHead(workspaceId, targetPath, PROBE_HEAD_BYTES);
+        const open = head.length >= PROBE_HEAD_BYTES && head.subarray(0, 3).toString('latin1') === '---' && head.indexOf('\n---', 3) < 0;
+        return fencedHead(frontmatterHeadOfBytes(open ? await workspaceService.readFileBinary(workspaceId, targetPath) : head));
       }
       const absolute = await absoluteInRepo(workspaceId, targetPath);
       if (!(await fs.lstat(absolute)).isFile()) return null;

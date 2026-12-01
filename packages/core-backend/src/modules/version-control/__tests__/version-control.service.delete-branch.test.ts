@@ -413,6 +413,15 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
     expect(h.git.deleteBranch).not.toHaveBeenCalled();
   });
 
+  it('commits nothing for a preview: the saves stay saves, and the draft is judged as its commits stand', async () => {
+    const h = harness({ branches: { 'ali/draft': clean('a1') } });
+    const bundle = vi.fn(async () => {});
+    h.svc.bundleDraftsWith({ bundle, pending: async () => true });
+    await h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { dryRun: true });
+    expect(bundle).not.toHaveBeenCalled();
+    expect(h.deleted).toEqual([]);
+  });
+
   it('never bundles a protected branch', async () => {
     const h = harness({});
     const bundle = vi.fn(async () => {});

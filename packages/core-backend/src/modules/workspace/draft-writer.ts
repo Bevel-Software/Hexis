@@ -37,7 +37,8 @@ export interface DraftReadNow {
  * confirms the file as it now is. Paths are from the repository root.
  */
 export interface DraftReviewSink {
-  noteBefore(workspaceId: string, entries: ReadonlyArray<{ path: string; before: Buffer | null }>): Promise<void>;
+  /** Answers the paths it made a row for: those that had none. */
+  noteBefore(workspaceId: string, entries: ReadonlyArray<{ path: string; before: Buffer | null }>): Promise<readonly string[]>;
   confirm(workspaceId: string, paths: readonly string[]): Promise<void>;
 }
 
@@ -126,14 +127,19 @@ export class DraftWriter {
     if (!this.holds(abs)) throw new PermissionError(shownAs, 'write');
     const files = await this.place.read.files();
     if (await files.linkAlong(abs)) throw new PermissionError(shownAs, 'write');
-    const root = this.place.repoDir;
-    for (let dir = path.dirname(abs); dir !== root && dir.startsWith(root); dir = path.dirname(dir)) {
-      if ((await files.lstatOrNull(dir))?.isFile()) throw new NotDirectoryError(shownAs);
-    }
+    await this.refuseBelowFile(files, abs, shownAs);
     const entry = await files.lstatOrNull(abs);
     if (entry === null) return { kind: null, bytes: null, mode: null };
     if (entry.isDirectory()) return { kind: 'dir', bytes: null, mode: null };
     return { kind: 'file', bytes: await files.readBytes(abs), mode: await files.modeOf(abs) };
+  }
+
+  /** Refuse `abs` when a file stands where one of its folders would be: nothing is below a file, as on a disk (`ENOTDIR`). */
+  private async refuseBelowFile(files: StoreReadFiles, abs: string, shownAs: string): Promise<void> {
+    const root = this.place.repoDir;
+    for (let dir = path.dirname(abs); dir !== root && dir.startsWith(root); dir = path.dirname(dir)) {
+      if ((await files.lstatOrNull(dir))?.isFile()) throw new NotDirectoryError(shownAs);
+    }
   }
 
   /** The files below the folder `abs`, absolute; just `abs` when it is not a folder. */
@@ -162,6 +168,7 @@ export class DraftWriter {
     if (!this.holds(abs)) throw new PermissionError(shownAs, 'write');
     const files = await this.place.read.files();
     if (await files.linkAlong(path.dirname(abs))) throw new PermissionError(shownAs, 'write');
+    await this.refuseBelowFile(files, abs, shownAs);
     const entry = await files.lstatOrNull(abs);
     if (entry === null) return [];
     const out: DraftChange[] = [];
@@ -203,10 +210,17 @@ export class DraftWriter {
     if (rows.length === 0) return priors;
     // Noted before the saves land, so a change is never there without what it replaced;
     // confirmed after, so a file is never confirmed as something it is not yet.
+    let noted: readonly string[] = [];
     if (this.by === 'agent') {
-      await this.deps.review?.noteBefore(workspaceId, changes.map((c, i) => ({ path: rows[i]!.path, before: c.before })));
+      noted = (await this.deps.review?.noteBefore(workspaceId, changes.map((c, i) => ({ path: rows[i]!.path, before: c.before })))) ?? [];
     }
-    await this.deps.saves.recordMany(rows);
+    try {
+      await this.deps.saves.recordMany(rows);
+    } catch (err) {
+      // No save landed, so there is no change to review: the rows made for it go (and only those).
+      await this.deps.review?.confirm(workspaceId, noted).catch(() => undefined);
+      throw err;
+    }
     if (this.by === 'person') await this.deps.review?.confirm(workspaceId, rows.map((r) => r.path));
     return priors;
   }

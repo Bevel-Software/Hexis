@@ -478,7 +478,7 @@ export const draftSaves = pgTable('draft_saves', {
   // A removal has no content and no mode; a file has both, and a mode git knows.
   contentCheck: check(
     'draft_saves_content',
-    sql`(${t.blobId} IS NULL AND ${t.mode} IS NULL) OR (${t.blobId} IS NOT NULL AND ${t.mode} IN ('100644', '100755', '120000'))`,
+    sql`(${t.blobId} IS NULL AND ${t.mode} IS NULL) OR (${t.blobId} IS NOT NULL AND ${t.mode} IS NOT NULL AND ${t.mode} IN ('100644', '100755', '120000'))`,
   ),
 }));
 

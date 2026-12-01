@@ -19,7 +19,7 @@ CREATE TABLE "draft_saves" (
 	"save_id" uuid DEFAULT gen_random_uuid() NOT NULL,
 	"touches_access" boolean DEFAULT false NOT NULL,
 	CONSTRAINT "draft_saves_workspace_id_path_pk" PRIMARY KEY("workspace_id","path"),
-	CONSTRAINT "draft_saves_content" CHECK (("draft_saves"."blob_id" IS NULL AND "draft_saves"."mode" IS NULL) OR ("draft_saves"."blob_id" IS NOT NULL AND "draft_saves"."mode" IN ('100644', '100755', '120000')))
+	CONSTRAINT "draft_saves_content" CHECK (("draft_saves"."blob_id" IS NULL AND "draft_saves"."mode" IS NULL) OR ("draft_saves"."blob_id" IS NOT NULL AND "draft_saves"."mode" IS NOT NULL AND "draft_saves"."mode" IN ('100644', '100755', '120000')))
 );
 --> statement-breakpoint
 CREATE INDEX "draft_saves_by_saved_at" ON "draft_saves" USING btree ("saved_at");
