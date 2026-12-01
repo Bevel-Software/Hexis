@@ -271,6 +271,15 @@ describe('a merge into a draft with no checkout', () => {
     expect(await store.published('mine.md')).toBeNull();
     expect(await store.hasCheckout()).toBe(false);
 
+    // A draft that moved since it was last read here: nothing is published over the commit that came, and the caller is told.
+    const busy = await world('busy', { 'shared.md': 'line 1\nline 2, by the draft\nline 3\n' }, {});
+    expect(await busy.gitService.hasNoCheckout(WS)).toBe(true);
+    const moved = await busy.commit(DRAFT, { 'late.md': 'landed meanwhile\n' });
+    const late = busy.gitService.restorePathsInStore(WS, busy.theirs, ['shared.md'], ANN, 'Revert shared.md');
+    await expect(late).rejects.toMatchObject({ status: 409, payload: { kind: 'branch-busy', branch: DRAFT } });
+    expect(await busy.remoteTip()).toBe(moved);
+    expect(busy.landed).toEqual([]);
+
     // A draft that has a checkout is changed there, never behind it.
     const onDisk = await world('disk', { 'mine.md': 'only the draft\n' }, {});
     await onDisk.ws.getOrCreateForBranch(DRAFT);

@@ -495,6 +495,28 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
   );
 
   it(
+    'has its request closed once every file of it is declined, with no checkout made to find that out',
+    async () => {
+      const p = await startPlatform();
+      const draft = 'admin/emptied';
+      await p.tool('create_branch', { branch: 'main', name: draft });
+      const ws = encodeURIComponent(draft);
+      await p.ok('PUT', `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/KnowledgeBase/Guide.md`)}`, { content: '# Guide\n\nBy the draft.\n' });
+      const opened = (await p.ok('POST', '/workflow/change-requests', { sourceBranch: draft, targetBranch: 'main', title: 'One file' })) as { number: number };
+      const made = vi.spyOn(p.core.workspaceService, 'getOrCreateForBranch');
+
+      // The only file is declined: the request proposes nothing any more, which is asked of the published tips, and it closes.
+      const reverted = await p.ok('POST', `/workflow/change-requests/${opened.number}/files/revert`, { path: 'KnowledgeBase/Guide.md' });
+      expect(reverted).toEqual({ closed: true, remainingPaths: [] });
+      const after = (await p.ok('GET', `/workflow/change-requests/${opened.number}`)) as { state: string };
+      expect(after.state).toBe('closed');
+      expect(made.mock.calls.map(([branch]) => branch)).not.toContain(draft);
+      made.mockRestore();
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
     'deletes a whole folder of a draft with no checkout, and keeps the folder that held it',
     async () => {
       const p = await startPlatform();
