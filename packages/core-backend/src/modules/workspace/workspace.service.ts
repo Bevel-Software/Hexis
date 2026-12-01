@@ -3839,20 +3839,33 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   /**
-   * True when the branch of `workspaceId` can be worked on here with nothing
-   * made for the asking: it has a checkout ({@link hasBootstrappedWorkspace}),
+   * True when the branch of `workspaceId` can be worked on here with no
+   * checkout made for the asking: it has one ({@link hasBootstrappedWorkspace}),
    * or it is a branch of the remote read from the repository with none
    * (`readCheckoutlessFromStore`). What a caller handed a workspace id in a
    * request asks before it stages a file beside the branch or lists what is on
-   * it: an id that names no branch answers false, and no clone is made to
+   * it. An id that names no branch answers false, and no checkout is made to
    * find that out. False too when the repository cannot say (a fetch that
    * failed): the caller refuses, and the next ask is a new one.
+   *
+   * Either spelling of the id is the same branch (a route's decoded
+   * `alice/feature`, a tool's `alice%2Ffeature`). The shared repository is
+   * asked as every read of a draft asks it: fetched within the usual window,
+   * and made by that fetch on a server that has not made it yet. That is the
+   * one repository of all branches, not something of the branch asked about.
    */
   async holdsBranch(workspaceId: string): Promise<boolean> {
-    if (await this.hasBootstrappedWorkspace(workspaceId)) return true;
+    let id: string;
+    try {
+      id = canonicalWorkspaceId(workspaceId);
+    } catch {
+      return false;
+    }
+    if (!id) return false;
+    if (await this.hasBootstrappedWorkspace(id)) return true;
     if (!this.storeObjects) return false;
     try {
-      return (await this.storeViewOf(workspaceId)) !== null;
+      return (await this.storeViewOf(id)) !== null;
     } catch {
       return false;
     }

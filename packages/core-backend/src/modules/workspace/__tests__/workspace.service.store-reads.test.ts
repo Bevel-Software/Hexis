@@ -307,7 +307,17 @@ describe('the workspace service reads a draft with no checkout from the reposito
     await svc.getOrCreateForBranch(DRAFT);
     expect(await svc.hasBootstrappedWorkspace(WS)).toBe(true);
     expect(await svc.holdsBranch(WS)).toBe(true);
+    // Found on disk under either spelling, by a service that has not opened the branch itself.
     expect(await diskOnly.holdsBranch(WS)).toBe(true);
+    expect(await diskOnly.holdsBranch(DRAFT)).toBe(true);
+  }, 120_000);
+
+  it('does not hold a draft when the repository cannot say, and makes no checkout to find out', async () => {
+    expect(await service().holdsBranch(WS)).toBe(true);
+    // The remote goes away; a later service (a fresh fetch window) cannot fetch.
+    await fs.rename(upstream, `${upstream}.gone`);
+    expect(await service().holdsBranch(WS)).toBe(false);
+    expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 
   it('says a git failure, rather than making a checkout, when the remote branch cannot be read', async () => {
