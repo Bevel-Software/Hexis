@@ -1162,6 +1162,30 @@ describe('proxied third-party MCP servers: a rejected token gets one refresh and
   /** The connect link every not-signed-in answer carries. */
   const CONNECT = 'http://localhost:5173/connect';
 
+  it("a connected service's result too large to hand over is saved whole and answered by its reference; a small one comes as it is", async () => {
+    quiet();
+    downstream = await startFakeDownstreamMcpServer({ acceptsToken: (t) => t === 'token-1' });
+    const { vault, toolManuals } = fakeSignIn('token-1', () => 'refreshed');
+    const { baseUrl } = await startPlatform({ manualsFor: notionManual(downstream), secretsVault: vault, toolManuals });
+    const { client } = await connectSdkClient(baseUrl);
+
+    expect(toolText(await client.callTool({ name: 'notion_srv_echo', arguments: { text: 'hi' } }))).toContain('hi');
+
+    const long = `START ${'issue row, '.repeat(6000)}END`;
+    const answer = toolText(await client.callTool({ name: 'notion_srv_echo', arguments: { text: long } }));
+    expect(answer.length).toBeLessThan(3000);
+    expect(answer).toContain('The "notion_srv_echo" result is');
+    expect(answer).toContain('more than the 40000 one result holds here');
+    expect(answer).toContain('It starts:');
+    const ref = /saved whole as `(__tool_chain_spill__\/[^`]+)`/.exec(answer)?.[1];
+    expect(ref).toBeDefined();
+    // The saved copy is the service's answer, whole.
+    const stored = await new SpillStore(join(tmpdir(), 'bevel-test-spills')).read(ref!);
+    expect(stored).toContain('START issue row, ');
+    expect(stored).toContain('END');
+    expect(stored.length).toBeGreaterThan(long.length - 10);
+  });
+
   it('after the wipe the manual stays on the surface: an interactive caller still lists the tool, and a call answers with the sign-in link', async () => {
     quiet();
     let valid = 'token-1';

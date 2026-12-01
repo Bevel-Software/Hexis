@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CodeModeUtcpClient } from '@utcp/code-mode';
 import type { ProxiedTool } from '../proxied-tool.js';
 import { dispatchToolCall } from '../dispatch.js';
+import { mcpImageResult } from '../results.js';
 import { DownstreamToolError } from '../downstream-tool-errors.js';
 
 const tool: ProxiedTool = {
@@ -46,6 +47,48 @@ describe('dispatchToolCall', () => {
     const result = await dispatchToolCall(clientYielding(['partial'], new Error('boom')), tool, {});
     expect(result.isError).toBe(true);
     expect((result.content[0] as { text: string }).text).toMatch(/read_file.*failed.*boom/);
+  });
+
+  describe('a result too large to hand over whole', () => {
+    const saved: string[] = [];
+    const park = { limit: 100, write: vi.fn(async (text: string) => (saved.push(text), { ref: '__tool_chain_spill__/r1.json', bytes: text.length })) };
+    const big = { issues: Array.from({ length: 40 }, (_, i) => ({ key: `HELP-${i}`, summary: 'a request' })) };
+    const text = (r: { content: unknown[] }) => (r.content[0] as { text: string }).text;
+
+    it('is saved whole and answered by its reference, how to read it, and how it starts', async () => {
+      saved.length = 0;
+      const result = await dispatchToolCall(clientYielding([big]), tool, {}, undefined, { park });
+      const whole = JSON.stringify(big);
+      expect(saved).toEqual([whole]);
+      expect(result.content).toHaveLength(1);
+      expect(text(result)).toContain(`The "read_file" result is ${whole.length} characters, more than the 100 one result holds here`);
+      expect(text(result)).toContain('saved whole as `__tool_chain_spill__/r1.json` and is not shown');
+      expect(text(result)).toContain('Read it with `read_file`: that ref as `path`');
+      expect(text(result)).toContain('call the tool again asking for less');
+      expect(text(result)).toContain(`It starts:\n${whole.slice(0, 60)}`);
+      expect(result.isError).toBeUndefined();
+      // Never the whole result a second way.
+      const structured = await dispatchToolCall(clientYielding([big]), tool, {}, undefined, { park, structured: true });
+      expect(structured.structuredContent).toBeUndefined();
+    });
+
+    it('leaves a result that fits, a picture, and every result of a surface that parks nothing, as they are', async () => {
+      saved.length = 0;
+      park.write.mockClear();
+      expect(await dispatchToolCall(clientYielding([{ ok: true }]), tool, {}, undefined, { park })).toEqual({ content: [{ type: 'text', text: '{"ok":true}' }] });
+      const picture = mcpImageResult('x'.repeat(500), 'image/png', 'a picture');
+      const shown = await dispatchToolCall(clientYielding([picture]), tool, {}, undefined, { park });
+      expect(shown.content[0]).toMatchObject({ type: 'image', mimeType: 'image/png' });
+      expect(text(await dispatchToolCall(clientYielding([big]), tool, {}))).toBe(JSON.stringify(big));
+      expect(park.write).not.toHaveBeenCalled();
+    });
+
+    it('answers the whole result when it cannot be saved: the whole answer beats none', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const failing = { limit: 100, write: async () => Promise.reject(new Error('store away')) };
+      expect(text(await dispatchToolCall(clientYielding([big]), tool, {}, undefined, { park: failing }))).toBe(JSON.stringify(big));
+      warn.mockRestore();
+    });
   });
 
   describe('a note for a failure a credential could explain', () => {

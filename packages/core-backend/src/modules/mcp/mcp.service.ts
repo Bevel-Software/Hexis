@@ -2132,7 +2132,13 @@ export class McpService {
             message,
           },
         }),
-      { structured, accessFailureNote: () => this.accessFailureNote(catalogName) },
+      {
+        structured,
+        accessFailureNote: () => this.accessFailureNote(catalogName),
+        // A connected service's tool only: the platform's own tools bound what they answer themselves,
+        // and `read_file` is how a parked result is read back.
+        ...(tool.manualName !== this.opts.manualName ? { park: this.opts.spillStore } : {}),
+      },
     );
   }
 

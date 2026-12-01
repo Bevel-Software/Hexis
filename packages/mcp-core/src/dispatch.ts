@@ -2,7 +2,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { CodeModeUtcpClient } from '@utcp/code-mode';
 import type { CallTemplate } from '@utcp/sdk';
 import type { ProxiedTool } from './proxied-tool.js';
-import { toCallToolResult, toolError, describeToolFailure, isAccessFailure, renderProgress } from './results.js';
+import { toCallToolResult, toolError, describeToolFailure, isAccessFailure, parkLargeResult, renderProgress } from './results.js';
 import { installCallGuards } from './call-guards.js';
 import { installGetHasNoBody } from './get-has-no-body.js';
 import { DownstreamToolError } from './downstream-tool-errors.js';
@@ -111,6 +111,13 @@ export async function dispatchToolCall(
      * call its service with the caller's own credential.
      */
     accessFailureNote?: () => Promise<string | undefined>;
+    /**
+     * Where a result too large to hand over whole is saved (see
+     * `parkLargeResult`). Given for a connected service's tool; the
+     * surface's own tools bound their answers themselves, and `read_file`
+     * must not park the slice of a parked result it was asked for.
+     */
+    park?: { limit?: number; write(text: string): Promise<{ ref: string; bytes: number }> };
   },
 ): Promise<CallToolResult> {
   let prev: unknown;
@@ -160,5 +167,6 @@ export async function dispatchToolCall(
     return toolError(`The "${tool.mcpName}" tool produced no output: its stream ended without a result.`);
   }
 
-  return toCallToolResult(prev, options);
+  const answer = toCallToolResult(prev, options);
+  return options?.park ? parkLargeResult(tool.mcpName, answer, options.park) : answer;
 }
