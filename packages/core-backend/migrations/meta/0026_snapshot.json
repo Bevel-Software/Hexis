@@ -1,5 +1,5 @@
 {
-  "id": "c69a14ee-1aba-4302-a00d-d0953c542bfe",
+  "id": "2827ae36-23ef-44d2-91b9-76c689e57203",
   "prevId": "19b1c338-5932-40b6-8660-d62b4a83dec1",
   "version": "7",
   "dialect": "postgresql",
@@ -886,6 +886,12 @@
         },
         "mode": {
           "name": "mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "base_blob_id": {
+          "name": "base_blob_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false

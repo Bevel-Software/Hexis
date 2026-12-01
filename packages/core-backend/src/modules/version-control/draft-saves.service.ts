@@ -20,6 +20,8 @@ export interface DraftSave {
   readonly saveId: string;
   /** Whether the save changed the access rules (see `draft_saves.touches_access`). */
   readonly touchesAccess: boolean;
+  /** What the file held before the first save of this row (see `draft_saves.base_blob_id`); null when no file was there. */
+  readonly baseBlobId: string | null;
 }
 
 export interface RecordDraftSaveInput {
@@ -33,6 +35,8 @@ export interface RecordDraftSaveInput {
   readonly authorName: string;
   /** Whether the save changed the access rules; false when not said. */
   readonly touchesAccess?: boolean;
+  /** What the file held when it was saved (`draft_saves.base_blob_id`); null, or absent, when no file was there. */
+  readonly baseBlobId?: string | null;
 }
 
 const MODES: ReadonlySet<string> = new Set(['100644', '100755', '120000']);
@@ -66,7 +70,8 @@ export class DraftSavesService {
     };
     await this.db
       .insert(draftSaves)
-      .values({ workspaceId: canonicalWorkspaceId(input.workspaceId), branch: input.branch, path: input.path, ...row })
+      // What the file held before is the FIRST save's to say: a later save of the row was made over that save, and leaves it.
+      .values({ workspaceId: canonicalWorkspaceId(input.workspaceId), branch: input.branch, path: input.path, baseBlobId: input.baseBlobId ?? null, ...row })
       .onConflictDoUpdate({ target: [draftSaves.workspaceId, draftSaves.path], set: row });
   }
 
@@ -110,7 +115,7 @@ export class DraftSavesService {
     return row ? toSave(row) : null;
   }
 
-  /** The drafts with a save made before `savedBefore`: the ones a bundle is due for. */
+  /** The drafts holding a save made more than `ageMs` ago, by the database's clock (the one that stamped it): what the bundler's pass bundles. */
   async draftsWithSavesOlderThan(ageMs: number): Promise<Array<{ workspaceId: string; branch: string }>> {
     return this.db
       .selectDistinct({ workspaceId: draftSaves.workspaceId, branch: draftSaves.branch })
@@ -145,6 +150,7 @@ function toSave(row: typeof draftSaves.$inferSelect): DraftSave {
     savedAt: row.savedAt,
     saveId: row.saveId,
     touchesAccess: row.touchesAccess,
+    baseBlobId: row.baseBlobId,
   };
 }
 

@@ -356,6 +356,24 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       await p.tool('merge_change_request', { number: opened.number });
       expect((await run('git', ['show', 'main:KnowledgeBase/Mine.md'], { cwd: p.repository })).stdout).toBe('# Mine\n');
       expect((await run('git', ['show', 'main:KnowledgeBase/News.md'], { cwd: p.repository })).stdout).toBe('# News\n');
+    'keeps both when a save was made before the default branch changed the same file: neither replaces the other',
+    async () => {
+      const p = await startPlatform();
+      const draft = 'admin/before-main-moved';
+      await p.tool('create_branch', { branch: 'main', name: draft });
+      const ws = encodeURIComponent(draft);
+      const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
+      // The person saves the guide as the draft has it. Only then does the default branch change the same line.
+      await p.ok('PUT', file('KnowledgeBase/Guide.md'), { content: '# Guide\n\nBy the draft.\n' });
+      await p.mainMovesOn({ 'KnowledgeBase/Guide.md': '# Guide\n\nBy main.\n' });
+      // The draft reads its own save; the bundle commits it on the draft as it is.
+      expect((await p.call('GET', file('KnowledgeBase/Guide.md'))).body.content).toBe('# Guide\n\nBy the draft.\n');
+      await p.ok('POST', `/workspace/${ws}/workflow/branches`, { name: 'admin/before-main-moved-child' });
+      expect(await p.published(draft, 'KnowledgeBase/Guide.md')).toBe('# Guide\n\nBy the draft.\n');
+      // The default branch's change was not merged in and written over: the two meet as a conflict.
+      expect((await run('git', ['rev-list', '--merges', '--count', draft], { cwd: p.repository })).stdout.trim()).toBe('0');
+      expect((await run('git', ['show', 'main:KnowledgeBase/Guide.md'], { cwd: p.repository })).stdout).toBe('# Guide\n\nBy main.\n');
+      await expect(run('git', ['merge-tree', '--write-tree', 'main', draft], { cwd: p.repository })).rejects.toThrow();
       expect(await p.checkedOut(draft)).toBe(false);
     },
     PG_TEST_TIMEOUT,

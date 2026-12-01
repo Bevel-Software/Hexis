@@ -75,9 +75,9 @@ export interface DraftBundlerOptions {
  *
  * A draft is read over the default branch as it stands now
  * (`FloatingReads`): a file it did not change is the default branch's of
- * today. So a save of a file the default branch has changed since the draft
- * left it, and the draft had not, was made over the default branch's
- * version, which the draft's own history does not hold. Such a save is
+ * today. So a save can be made over the default branch's newer version of a
+ * file, which the draft's own history does not hold; each save says which
+ * version it was made over (`baseBlobId`). Such a save is
  * committed AFTER the default branch is merged into the draft, in the store:
  * the draft then holds the version the person edited, and the save is a
  * change to it. Committed on the draft alone it would read as the draft's
@@ -244,10 +244,10 @@ export class DraftBundler {
   /**
    * `saves` in two: those committed on the draft as it is (`plain`), and
    * those committed after the default branch is merged in (`after`): a save
-   * of a file the default branch has changed since the commit the two share
-   * (`base`), where the draft had not changed it, or the save puts it back
-   * to exactly what `base` has. The latter (`must`) cannot be kept without
-   * the merge.
+   * made over the default branch's version of a file it has changed since
+   * the commit the two share (`base`). Of those, one that puts the file
+   * back to exactly what `base` has (`must`) cannot be kept without the
+   * merge.
    */
   private async split(
     tip: string,
@@ -265,14 +265,22 @@ export class DraftBundler {
     }
     if (base === null || base === main) return { plain: saves, after: [], must: [], base };
     const paths = saves.map((s) => s.path);
-    const [then, now, own] = await Promise.all([this.entriesAt(base, paths), this.entriesAt(main, paths), this.entriesAt(tip, paths)]);
+    const [then, now] = await Promise.all([this.entriesAt(base, paths), this.entriesAt(main, paths)]);
     const saved = (s: DraftSave) => (s.blobId === null ? undefined : `${s.mode} ${s.blobId}`);
-    const changedOnMain = (s: DraftSave) => then.get(s.path) !== now.get(s.path);
-    const must = saves.filter((s) => changedOnMain(s) && saved(s) === then.get(s.path));
-    // A save that leaves the file as the default branch has it today changes nothing there: it needs no merge.
+    const contentOf = (entry: string | undefined) => (entry === undefined ? null : entry.slice(entry.indexOf(' ') + 1));
+    // A save made OVER the default branch's newer version of the file: the
+    // default branch changed the file since the draft left it, and what the
+    // save was made over (`baseBlobId`) is what the default branch holds
+    // now. A save made before the default branch changed the file was made
+    // over the old version: it is committed on the draft as it is, and meets
+    // the default branch's change as a conflict when the two are merged,
+    // never by replacing it. A save that leaves the file as the default
+    // branch has it changes nothing there, and needs no merge.
     const after = saves.filter(
-      (s) => changedOnMain(s) && (must.includes(s) || (own.get(s.path) === then.get(s.path) && saved(s) !== now.get(s.path))),
+      (s) => then.get(s.path) !== now.get(s.path) && s.baseBlobId === contentOf(now.get(s.path)) && saved(s) !== now.get(s.path),
     );
+    // Of those, the ones a commit on the draft alone could not keep at all.
+    const must = after.filter((s) => saved(s) === then.get(s.path));
     return { plain: after.length === 0 ? saves : saves.filter((s) => !after.includes(s)), after, must, base };
   }
 

@@ -95,8 +95,9 @@ function savesTable() {
       return [...out.values()];
     },
   };
-  const record = (p: string, blobId: string | null, who: { authorName: string; authorEmail: string }, mode: '100644' | '100755' = '100644', at = new Date(Date.now() + n)) => {
-    rows.set(`${WS} ${p}`, { workspaceId: WS, branch: DRAFT, path: p, blobId, mode: blobId === null ? null : mode, ...who, savedAt: at, saveId: `save-${++n}` });
+  const record = (p: string, blobId: string | null, who: { authorName: string; authorEmail: string }, mode: '100644' | '100755' = '100644', at = new Date(Date.now() + n), base: string | null = null) => {
+    // `base`: what the file held when it was saved (its content id), null for a file that was not there.
+    rows.set(`${WS} ${p}`, { workspaceId: WS, branch: DRAFT, path: p, blobId, mode: blobId === null ? null : mode, ...who, savedAt: at, saveId: `save-${++n}`, baseBlobId: base });
   };
   return { saves, record, rows };
 }
@@ -272,6 +273,8 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
     await git(repo, ['fetch', '-q', 'origin']);
   }
   const defaultBranch = { name: () => 'main', head: async () => git(repo, ['rev-parse', 'refs/remotes/origin/main']) };
+  /** The content id of a file as a branch holds it now: what a save made over that version says it was made over. */
+  const heldBy = (branch: string, p: string) => git(repo, ['rev-parse', `refs/remotes/origin/${branch}:${p}`]);
   /** A runner that counts the fetches made through it. */
   function counting() {
     const real = new NodeGitRunner();
@@ -291,8 +294,8 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
     const store = new GitDraftStore(new NodeGitRunner(), repo);
     const { saves, record, rows } = savesTable();
     // Ann removes the file the default branch added, and puts the guide back to what it was when the draft left.
-    record('KnowledgeBase/Added.md', null, ANN);
-    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide\n')), ANN);
+    record('KnowledgeBase/Added.md', null, ANN, '100644', undefined, await heldBy('main', 'KnowledgeBase/Added.md'));
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide\n')), ANN, '100644', undefined, await heldBy('main', 'KnowledgeBase/Guide.md'));
     // Bob's save is an ordinary one.
     record('KnowledgeBase/New.md', await store.putContent(Buffer.from('# New\n')), BOB);
     const landed: Array<{ paths: string[] }> = [];
@@ -335,7 +338,7 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
     const store = new GitDraftStore(new NodeGitRunner(), repo);
     const { saves, record, rows } = savesTable();
     // Ann edited the guide as the default branch has it today: the very line the default branch changed.
-    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide, by main, edited by Ann\n')), ANN);
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide, by main, edited by Ann\n')), ANN, '100644', undefined, await heldBy('main', 'KnowledgeBase/Guide.md'));
     await new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo, defaultBranch }).bundle(WS, DRAFT);
     expect(rows.size).toBe(0);
     expect((await git(upstream, ['log', '--first-parent', '--format=%s', '-2', DRAFT])).split('\n')).toEqual([
@@ -348,15 +351,32 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
     await git(upstream, ['merge-tree', '--write-tree', 'main', DRAFT]);
   });
 
+  it('commits a save made BEFORE the default branch changed the file on the draft as it is, so the two meet as a conflict and neither replaces the other', async () => {
+    // Ann saved the guide as the draft had it (the version from when it left). Then the default branch changed the same line.
+    const asTheDraftHadIt = await heldBy('main', 'KnowledgeBase/Guide.md');
+    await mainMovesOn();
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record, rows } = savesTable();
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide, by Ann, before main moved\n')), ANN, '100644', undefined, asTheDraftHadIt);
+    await new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo, defaultBranch }).bundle(WS, DRAFT);
+    expect(rows.size).toBe(0);
+    // On the draft, with the default branch not merged in: its change to the guide is not written over.
+    expect(await git(upstream, ['rev-list', '--merges', '--count', DRAFT])).toBe('0');
+    expect(await git(upstream, ['merge-base', DRAFT, 'main'])).not.toBe(await git(upstream, ['rev-parse', 'main']));
+    expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/Guide.md`])).toBe('# Guide, by Ann, before main moved');
+    // The two versions of the line meet when the branches are merged, as a conflict a person settles.
+    await expect(git(upstream, ['merge-tree', '--write-tree', 'main', DRAFT])).rejects.toThrow();
+  });
+
   it('commits a save of a file the draft had already changed, and a save that leaves a file as the default branch has it, with no merge', async () => {
-    // The draft and the default branch both rewrote Old.md, to the same words: a merge of the two would be clean.
+    // The draft rewrote Old.md; the default branch did other things.
     await draftCommits({ 'KnowledgeBase/Old.md': '# Old, rewritten\n' });
-    await mainMovesOn({ 'KnowledgeBase/Old.md': '# Old, rewritten\n' });
+    await mainMovesOn();
     const store = new GitDraftStore(new NodeGitRunner(), repo);
     const { saves, record, rows } = savesTable();
     // Old.md is the draft's own already; Added.md is saved as the default branch has it.
-    record('KnowledgeBase/Old.md', await store.putContent(Buffer.from('# Old, rewritten, again\n')), ANN);
-    record('KnowledgeBase/Added.md', await store.putContent(Buffer.from('# Added on main\n')), ANN);
+    record('KnowledgeBase/Old.md', await store.putContent(Buffer.from('# Old, rewritten, again\n')), ANN, '100644', undefined, await heldBy(DRAFT, 'KnowledgeBase/Old.md'));
+    record('KnowledgeBase/Added.md', await store.putContent(Buffer.from('# Added on main\n')), ANN, '100644', undefined, await heldBy('main', 'KnowledgeBase/Added.md'));
     await new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo, defaultBranch }).bundle(WS, DRAFT);
     expect(rows.size).toBe(0);
     expect(await git(upstream, ['rev-list', '--merges', '--count', DRAFT])).toBe('0');
@@ -366,7 +386,7 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
   it('moves a draft with no commit of its own on to the default branch before such a save', async () => {
     const main = await mainMovesOn();
     const { saves, record, rows } = savesTable();
-    record('KnowledgeBase/Added.md', null, ANN);
+    record('KnowledgeBase/Added.md', null, ANN, '100644', undefined, await heldBy('main', 'KnowledgeBase/Added.md'));
     expect((await new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo, defaultBranch }).bundle(WS, DRAFT)).kind).toBe('committed');
     expect(rows.size).toBe(0);
     expect(await git(upstream, ['rev-parse', `${DRAFT}~1`])).toBe(main);
@@ -379,10 +399,10 @@ describe('DraftBundler, for a draft read over the default branch as it stands no
     await mainMovesOn({ 'KnowledgeBase/Old.md': '# Old, by main\n' });
     const store = new GitDraftStore(new NodeGitRunner(), repo);
     const { saves, record, rows } = savesTable();
-    record('KnowledgeBase/Added.md', null, ANN);
+    record('KnowledgeBase/Added.md', null, ANN, '100644', undefined, await heldBy('main', 'KnowledgeBase/Added.md'));
     record('KnowledgeBase/New.md', await store.putContent(Buffer.from('# New\n')), ANN);
     // An edit of the default branch's version of the guide: it would have gone after the merge, and lands without it.
-    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide, by main, edited by Ann\n')), ANN);
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide, by main, edited by Ann\n')), ANN, '100644', undefined, await heldBy('main', 'KnowledgeBase/Guide.md'));
     const { runner, seen } = counting();
     const bundler = new DraftBundler({ saves, runner, repoDir: repo, defaultBranch });
 

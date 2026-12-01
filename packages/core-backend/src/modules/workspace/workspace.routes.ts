@@ -26,7 +26,7 @@ import { FolderTooLargeError, type ArchiveLandingFor, type ReadTreeFilter, Entry
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { AuthService } from '../auth/index.js';
-import { frontmatterHead, frontmatterHeadOfBytes, type IAccessControl } from '../access/index.js';
+import { frontmatterHead, frontmatterHeadOfBytes, frontmatterHeadOfStart, type IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath, resolveReadableMap, toKbRelative, isRolesYamlPath, assertRolesYamlParsable, decidesListing, fencedHead } from '../access-model/index.js';
 import type { ICreatorAccess, IChangeReadGate } from '../access-model/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
@@ -426,11 +426,12 @@ export function createWorkspaceRoutes(
       // A draft whose writes are saves is read where they are, with no checkout made.
       if (await workspaceService.writesToStore(workspaceId)) {
         if ((await workspaceService.kindAt(workspaceId, targetPath)) !== 'file') return null;
-        // Its head alone, as the disk's probe reads a file's: the block is at the start, and the
-        // file may be large. All of it only when the block is still open where the head ends.
-        const head = await workspaceService.readFileHead(workspaceId, targetPath, PROBE_HEAD_BYTES);
-        const open = head.length >= PROBE_HEAD_BYTES && head.subarray(0, 3).toString('latin1') === '---' && head.indexOf('\n---', 3) < 0;
-        return fencedHead(frontmatterHeadOfBytes(open ? await workspaceService.readFileBinary(workspaceId, targetPath) : head));
+        // Its start alone, as the disk's probe reads a file's: the block is at the start, and the
+        // file may be large. All of it only when the block is still open where the start ends.
+        const start = await workspaceService.readFileHead(workspaceId, targetPath, PROBE_HEAD_BYTES);
+        // Whether the start holds the whole block is the shared scanner's to say, by the one fence rule.
+        const head = frontmatterHeadOfStart(start, start.length < PROBE_HEAD_BYTES);
+        return fencedHead(head ?? frontmatterHeadOfBytes(await workspaceService.readFileBinary(workspaceId, targetPath)));
       }
       const absolute = await absoluteInRepo(workspaceId, targetPath);
       if (!(await fs.lstat(absolute)).isFile()) return null;

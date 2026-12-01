@@ -68,6 +68,24 @@ describe.skipIf(!PG_ADMIN_URL)('DraftSavesService', () => {
     expect(await saves.removeBundled(ws, [])).toBe(0);
   });
 
+  it('keeps what a file held before its first save through the saves that follow, and starts again once the row is gone', async () => {
+    const ws = 'eve%2Fdraft';
+    const save = (blobId: string | null, baseBlobId: string | null) =>
+      saves.record({ workspaceId: ws, branch: 'eve/draft', path: 'E.md', blobId, mode: blobId === null ? null : '100644', ...ANN, baseBlobId });
+    const base = async () => (await saves.saveAt(ws, 'E.md'))!.baseBlobId;
+    await save(BLOB_A, 'c'.repeat(40));
+    expect(await base()).toBe('c'.repeat(40));
+    // A second save was made over the first; what the draft read before either is still the first's to say.
+    await save(BLOB_B, BLOB_A);
+    await save(null, BLOB_B);
+    expect(await base()).toBe('c'.repeat(40));
+    expect((await saves.savesOf(ws)).map((s) => s.baseBlobId)).toEqual(['c'.repeat(40)]);
+    // Bundled (the row gone): the next save of the file says what it was made over afresh, a new file included.
+    await saves.forget(ws, 'E.md');
+    await save(BLOB_A, null);
+    expect(await base()).toBeNull();
+  });
+
   it('names the drafts with a save older than a moment, for the bundler', async () => {
     const ws = 'cy%2Fdraft';
     await saves.record({ workspaceId: ws, branch: 'cy/draft', path: 'C.md', blobId: BLOB_A, mode: '100644', ...ANN });

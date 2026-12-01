@@ -11,6 +11,7 @@ import { createGitInternalsRouteGuard } from '../git-internals.middleware.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { GitDraftStore, GitStoreObjects, type DraftSaveRecord } from '../index.js';
 import { GitRunError } from '../../../shared/git.contract.js';
+import { gitBlobSha } from '../../../shared/git-blob-sha.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import type { WorkspaceService } from '../workspace.service.js';
 
@@ -591,9 +592,15 @@ describe("a person's writes to a draft with no checkout", () => {
     expect(await table.savesOf(WS)).toEqual([
       expect.objectContaining({ path: 'KnowledgeBase/Guide.md', authorEmail: ANN.email, authorName: ANN.name, mode: '100644', touchesAccess: false }),
     ]);
+    // Each save says what it was made over: the file as the draft read it then, or nothing for a new file.
+    expect((await table.saveAt(WS, 'KnowledgeBase/Guide.md'))!.baseBlobId).toBe(gitBlobSha(Buffer.from('# Guide\n')));
     await svc.writeFileBinary(WS, 'KnowledgeBase/new.bin', BINARY, ANN);
     expect(await svc.readFileBinary(WS, 'KnowledgeBase/new.bin')).toEqual(BINARY);
     await svc.writeFile(WS, 'KnowledgeBase/Fresh.md', '# Fresh\n', { author: ANN, failIfExists: true });
+    expect((await table.saveAt(WS, 'KnowledgeBase/Fresh.md'))!.baseBlobId).toBeNull();
+    // A removal says it too.
+    await svc.deleteFile(WS, 'KnowledgeBase/Team/Alpha.md', ANN);
+    expect((await table.saveAt(WS, 'KnowledgeBase/Team/Alpha.md'))!.baseBlobId).toBe(gitBlobSha(Buffer.from('# Alpha\n')));
     expect(await svc.kindAt(WS, 'KnowledgeBase/Fresh.md')).toBe('file');
     expect(await svc.kindAt(WS, 'KnowledgeBase/Team')).toBe('dir');
     expect(await svc.kindAt(WS, 'KnowledgeBase/Nothing.md')).toBeNull();
