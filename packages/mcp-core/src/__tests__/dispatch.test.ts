@@ -113,6 +113,40 @@ describe('dispatchToolCall', () => {
       expect(text(result)).toContain(`(${Buffer.byteLength(whole)} bytes)`);
       expect(text(result)).toContain('`offset`/`limit`, counted in bytes');
     });
+
+    it('counts the limit in characters: a result under it in characters and over it in bytes is handed over whole', async () => {
+      const write = vi.fn(async (t: string) => ({ ref: 'r', bytes: Buffer.byteLength(t) }));
+      const umlauts = { text: 'ä'.repeat(80) };
+      const whole = JSON.stringify(umlauts);
+      expect(whole.length).toBeLessThan(100);
+      expect(Buffer.byteLength(whole)).toBeGreaterThan(100);
+      expect(text(await dispatchToolCall(clientYielding([umlauts]), tool, {}, undefined, { park: { limit: 100, write } }))).toBe(whole);
+      expect(write).not.toHaveBeenCalled();
+    });
+
+    it("parks a failure a transport reports with the service's whole error body, and the note follows as a block of its own", async () => {
+      saved.length = 0;
+      const body = 'the query matched too many rows. '.repeat(20);
+      const failed = Object.assign(new Error('Request failed with status code 403'), { response: { status: 403, data: { error: body } } });
+      const result = await dispatchToolCall(clientYielding([], failed), tool, {}, undefined, { park, accessFailureNote: async () => 'Check your credential.' });
+      expect(result.isError).toBe(true);
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toContain(body);
+      expect(text(result)).toContain('saved whole as `__tool_chain_spill__/r1.json`');
+      expect(result.content.at(-1)).toEqual({ type: 'text', text: 'Check your credential.' });
+      // One that fits is answered as before: one block, the note at its end.
+      const small = Object.assign(new Error('Request failed with status code 403'), { response: { status: 403, data: { error: 'no' } } });
+      const fits = await dispatchToolCall(clientYielding([], small), tool, {}, undefined, { park, accessFailureNote: async () => 'Check your credential.' });
+      expect(fits.content).toHaveLength(1);
+      expect(text(fits)).toMatch(/failed: .*no.* Check your credential\.$/);
+    });
+
+    it("keeps the service's `_meta` on a parked result", async () => {
+      const failed = new DownstreamToolError({ content: [{ type: 'text', text: 'x'.repeat(300) }], isError: true, _meta: { requestId: 'abc' } });
+      const result = await dispatchToolCall(clientYielding([], failed), tool, {}, undefined, { park });
+      expect(text(result)).toContain('saved whole as');
+      expect(result._meta).toEqual({ requestId: 'abc' });
+    });
   });
 
   describe('a note for a failure a credential could explain', () => {

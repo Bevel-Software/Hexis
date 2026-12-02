@@ -159,7 +159,15 @@ export async function dispatchToolCall(
     }
     const said = describeToolFailure(err);
     const note = await noteFor(said);
-    return toolError(`The "${tool.mcpName}" tool failed: ${said}${note ? ` ${note}` : ''}`);
+    // A failure a transport reports can carry the service's whole error body,
+    // so it is parked as any other answer. The note then follows as a block of
+    // its own: inside the saved text nobody would read it.
+    const whole = toolError(`The "${tool.mcpName}" tool failed: ${said}`);
+    const result = options?.park ? await parkLargeResult(tool.mcpName, whole, options.park) : whole;
+    if (!note) return result;
+    return result === whole
+      ? toolError(`The "${tool.mcpName}" tool failed: ${said} ${note}`)
+      : { ...result, content: [...result.content, { type: 'text', text: note }] };
   }
 
   // A stream that closes without ever yielding is a transport fault, not an

@@ -981,7 +981,12 @@ export async function parkLargeResult(
     '`offset`/`limit`, counted in bytes, to take it a slice at a time. Often better: call the tool again asking for less (fewer fields, a smaller page, a narrower query). ' +
     `It starts:\n${text.slice(0, PARKED_RESULT_PREVIEW)}`;
   // No `structuredContent`: it would carry the whole result a second way.
-  return { ...(result.isError ? { isError: true } : {}), content: [{ type: 'text', text: said }] };
+  // `_meta` is the service's note about its answer, not the answer, and stays.
+  return {
+    ...(result._meta ? { _meta: result._meta } : {}),
+    ...(result.isError ? { isError: true } : {}),
+    content: [{ type: 'text', text: said }],
+  };
 }
 
 /**
