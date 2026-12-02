@@ -1,6 +1,5 @@
 import { CallTemplateSerializer, type CallTemplate } from '@utcp/sdk';
 import type { RawManual } from './deployment.js';
-import { reportedClientHeader } from './handshake.js';
 
 const callTemplateSerializer = new CallTemplateSerializer();
 
@@ -23,11 +22,16 @@ export const REMOTE_MANUAL_NAME = 'hexis';
  * vendor API resolves its `${VAR}`s in the process that holds the client, and
  * for those tools that process stays the deployment's.
  */
-export function remoteManualTemplate(mcpUrl: string, connectionKey: string): CallTemplate {
-  // The harness behind this proxy, reported on every upstream MCP request of
-  // the session this template registers, beside the credential, so the
-  // workspace can name the harness and not this proxy's own MCP client.
-  const client = reportedClientHeader();
+export function remoteManualTemplate(
+  mcpUrl: string,
+  connectionKey: string,
+  /**
+   * The harness behind this proxy (`HexisMcpConfig.client`), reported on every upstream MCP request of the session
+   * this template registers, beside the credential, so the workspace can name the harness and not this proxy's own
+   * MCP client. Absent, no header goes.
+   */
+  client?: string,
+): CallTemplate {
   return callTemplateSerializer.validateDict({
     name: REMOTE_MANUAL_NAME,
     call_template_type: 'mcp',

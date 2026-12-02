@@ -3,20 +3,16 @@ import http from 'node:http';
 import '@utcp/mcp'; // side effect: registers the 'mcp' call-template protocol the manual uses
 import { remoteManualTemplate, REMOTE_MANUAL_NAME } from '../manuals.js';
 import { fetchAgentInstructions, resolveDeployment } from '../deployment.js';
-import { agentDisplayName, clientHeaderValue, MAX_CLIENT_PART_LENGTH, setReportedClient } from '../handshake.js';
+import { agentDisplayName, clientHeaderValue, MAX_CLIENT_PART_LENGTH, reportedClient } from '../handshake.js';
 import type { HexisMcpConfig } from '../config.js';
 
 /**
  * The harness the proxy reports upstream, at both request builders the header
  * travels on: the remote manual's MCP transport (every tool call of the
- * session) and the REST reads (`getJson`). The value comes from the
- * handshake; a process-tree guess becomes no header at all.
+ * session) and the REST reads (`getJson`). The value is the config's
+ * `client`, which the CLI takes from the handshake; a process-tree guess
+ * becomes no header at all.
  */
-
-afterEach(() => {
-  // Module state: each test sets what it needs, and nothing leaks out.
-  setReportedClient(null);
-});
 
 describe('clientHeaderValue (the header value)', () => {
   it('joins name and version with a slash, and sends the name alone without a version', () => {
@@ -41,6 +37,16 @@ describe('clientHeaderValue (the header value)', () => {
   });
 });
 
+describe('reportedClient (what the CLI puts in the config)', () => {
+  it("reports the harness's own word, and never the process-tree guess", () => {
+    expect(reportedClient({ name: 'claude-code', version: '2.1.3', guessed: false })).toBe('claude-code/2.1.3');
+    expect(reportedClient({ name: 'cursor', version: '1.4' })).toBe('cursor/1.4');
+    expect(reportedClient({ name: 'claude', version: '1.0', guessed: true })).toBeUndefined();
+    expect(reportedClient(null)).toBeUndefined();
+    expect(reportedClient({ name: '   ' })).toBeUndefined();
+  });
+});
+
 describe('agentDisplayName', () => {
   it('looks a name up on own properties only, so prototype keys read as names', () => {
     expect(agentDisplayName({ name: '__proto__' })).toBe('Proto');
@@ -49,31 +55,21 @@ describe('agentDisplayName', () => {
 });
 
 describe('the remote manual template', () => {
-  it('reports the handshake client beside the credential', () => {
-    setReportedClient({ name: 'claude-code', version: '2.1.3', guessed: false });
-    const template = remoteManualTemplate('https://x.example/api/mcp', 'bevel_k') as unknown as {
-      config: { mcpServers: Record<string, { headers: Record<string, string> }> };
-    };
-    const headers = template.config.mcpServers[REMOTE_MANUAL_NAME]!.headers;
+  const headersOf = (template: unknown) =>
+    (template as { config: { mcpServers: Record<string, { headers: Record<string, string> }> } }).config.mcpServers[
+      REMOTE_MANUAL_NAME
+    ]!.headers;
+
+  it('reports the client it is given beside the credential', () => {
+    const headers = headersOf(remoteManualTemplate('https://x.example/api/mcp', 'bevel_k', 'claude-code/2.1.3'));
     expect(headers.Authorization).toBe('Bearer bevel_k');
     expect(headers['X-Bevel-Client']).toBe('claude-code/2.1.3');
   });
 
-  it('carries no client header when the harness named no client', () => {
-    setReportedClient(null);
-    const template = remoteManualTemplate('https://x.example/api/mcp', 'bevel_k') as unknown as {
-      config: { mcpServers: Record<string, { headers: Record<string, string> }> };
-    };
-    expect(template.config.mcpServers[REMOTE_MANUAL_NAME]!.headers['X-Bevel-Client']).toBeUndefined();
-    expect(template.config.mcpServers[REMOTE_MANUAL_NAME]!.headers.Authorization).toBe('Bearer bevel_k');
-  });
-
-  it('never sends the process-tree guess', () => {
-    setReportedClient({ name: 'claude', version: '1.0', guessed: true });
-    const template = remoteManualTemplate('https://x.example/api/mcp', 'bevel_k') as unknown as {
-      config: { mcpServers: Record<string, { headers: Record<string, string> }> };
-    };
-    expect(template.config.mcpServers[REMOTE_MANUAL_NAME]!.headers['X-Bevel-Client']).toBeUndefined();
+  it('carries no client header without a client', () => {
+    const headers = headersOf(remoteManualTemplate('https://x.example/api/mcp', 'bevel_k'));
+    expect(headers['X-Bevel-Client']).toBeUndefined();
+    expect(headers.Authorization).toBe('Bearer bevel_k');
   });
 });
 
@@ -101,18 +97,22 @@ describe('the REST reads (getJson)', () => {
     seen.length = 0;
   });
 
-  it('reports the harness on a deployment read', async () => {
-    setReportedClient({ name: 'cursor', version: '1.4' });
-    const config: HexisMcpConfig = { baseUrl: base, connectionKey: 'bevel_k' };
+  it("reports the config's client on a deployment read", async () => {
+    const config: HexisMcpConfig = { baseUrl: base, connectionKey: 'bevel_k', client: 'cursor/1.4' };
     await resolveDeployment(config);
     expect(seen[0]!['x-bevel-client']).toBe('cursor/1.4');
   });
 
-  it('sends no client header when the harness named no client', async () => {
-    setReportedClient(null);
+  it('sends no client header for a config without a client', async () => {
     const config: HexisMcpConfig = { baseUrl: base, connectionKey: 'bevel_k' };
     await resolveDeployment(config);
     expect(seen[0]!['x-bevel-client']).toBeUndefined();
+  });
+
+  it('keeps two configs apart in one process: each read reports its own client', async () => {
+    await resolveDeployment({ baseUrl: base, connectionKey: 'bevel_a', client: 'claude-code/2.1.3' });
+    await resolveDeployment({ baseUrl: base, connectionKey: 'bevel_b', client: 'pi/0.52.0' });
+    expect(seen.map((h) => h['x-bevel-client'])).toEqual(['claude-code/2.1.3', 'pi/0.52.0']);
   });
 
   it('keeps the client header and drops the key on a redirect to another host', async () => {
@@ -124,13 +124,13 @@ describe('the REST reads (getJson)', () => {
     });
     await new Promise<void>((resolve) => redirector.listen(0, 'localhost', resolve));
     try {
-      setReportedClient({ name: 'claude-code', version: '2.1.3' });
       const key = 'bevel_k';
-      await fetchAgentInstructions({ baseUrl: base, connectionKey: key });
+      const client = 'claude-code/2.1.3';
+      await fetchAgentInstructions({ baseUrl: base, connectionKey: key, client });
       expect(seen[0]!.authorization).toBe(`Bearer ${key}`); // a direct read carries the key
       seen.length = 0;
       const port = (redirector.address() as { port: number }).port;
-      await fetchAgentInstructions({ baseUrl: `http://localhost:${port}`, connectionKey: key });
+      await fetchAgentInstructions({ baseUrl: `http://localhost:${port}`, connectionKey: key, client });
       expect(seen[0]!['x-bevel-client']).toBe('claude-code/2.1.3');
       expect(seen[0]!.authorization).toBeUndefined();
     } finally {

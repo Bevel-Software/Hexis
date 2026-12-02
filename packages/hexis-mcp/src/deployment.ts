@@ -1,6 +1,5 @@
 import { SignInRefusedError, type HexisMcpConfig } from './config.js';
 import { renewConnectionKeyNow } from './renewal.js';
-import { reportedClientHeader } from './handshake.js';
 import {
   NOT_AVAILABLE_TO_CONNECTION,
   connectionWireOf,
@@ -67,12 +66,11 @@ export class ConnectionKeyRejectedError extends DeploymentError {
 
 async function getJson(
   url: string,
-  init: RequestInit & { label: string; renew?: () => Promise<string> },
+  init: RequestInit & { label: string; renew?: () => Promise<string>; client?: string },
 ): Promise<unknown> {
-  const { renew, label, ...request } = init;
-  // Every REST read reports the harness behind this process, so the workspace
-  // can name the harness and not the proxy. Null when the harness named no client.
-  const client = reportedClientHeader();
+  const { renew, label, client, ...request } = init;
+  // Every REST read reports the harness behind this process (`HexisMcpConfig.client`), so the workspace can name the
+  // harness and not the proxy. Absent when the harness named no usable client.
   const rest: typeof request = client
     ? { ...request, headers: { 'X-Bevel-Client': client, ...(request.headers as Record<string, string>) } }
     : request;
@@ -224,6 +222,7 @@ export interface ResolvedDeployment {
 export async function resolveDeployment(config: HexisMcpConfig): Promise<ResolvedDeployment> {
   const body = (await getJson(`${config.baseUrl}/api/config`, {
     label: 'the deployment config',
+    client: config.client,
   })) as { mcpUrl?: unknown; agentInstructions?: unknown; catalogRevision?: unknown; toolHints?: unknown };
   return {
     mcpUrl: mcpUrlFromConfig(config, body),
@@ -315,6 +314,7 @@ export async function fetchAgentInstructions(config: HexisMcpConfig): Promise<st
   try {
     const body = (await getJson(`${config.baseUrl}/api/agent/instructions`, {
       label: 'the agent instructions',
+      client: config.client,
       headers: { Authorization: `Bearer ${config.connectionKey}` },
       renew: renewer(config),
     })) as { instructions?: unknown };
@@ -356,6 +356,7 @@ export async function fetchAllManuals(
 ): Promise<{ manuals: RawManual[]; connection?: ConnectionScopeWire }> {
   const body = (await getJson(`${config.baseUrl}/api/agent/all-tools?remote=false`, {
     label: 'the tool manual list',
+    client: config.client,
     headers: { Authorization: `Bearer ${config.connectionKey}` },
     renew: renewer(config),
   })) as { manuals?: unknown };
@@ -394,6 +395,7 @@ export async function fetchLocalOnlyManuals(config: HexisMcpConfig): Promise<Map
   try {
     body = (await getJson(`${config.baseUrl}/api/agent/tools/list_local_tools`, {
       label: 'the local-only tool list',
+      client: config.client,
       method: 'POST',
       headers: {
         Authorization: `Bearer ${config.connectionKey}`,
@@ -469,6 +471,7 @@ export async function fetchCatalogState(config: HexisMcpConfig): Promise<Catalog
   try {
     body = await getJson(`${config.baseUrl}/api/agent/catalog-revision`, {
       label: 'the catalog revision',
+      client: config.client,
       headers: { Authorization: `Bearer ${config.connectionKey}` },
       renew: renewer(config),
     });
@@ -536,6 +539,7 @@ export async function fetchLocalToolVariables(
       `${config.baseUrl}/api/agent/local-tools/${encodeURIComponent(slug)}/variables`,
       {
         label: `the variables for local tool "${slug}"`,
+        client: config.client,
         method: 'POST',
         headers: {
           Authorization: `Bearer ${config.connectionKey}`,
@@ -591,6 +595,7 @@ export async function callKbTool(
 ): Promise<unknown> {
   return getJson(`${config.baseUrl}/api/agent/tools/${tool}`, {
     label: `the ${tool} tool`,
+    client: config.client,
     method: 'POST',
     headers: {
       Authorization: `Bearer ${config.connectionKey}`,
@@ -649,6 +654,7 @@ export async function fetchMcpApps(
   try {
     const body = await getJson(`${config.baseUrl}/api/agent/mcp-app`, {
       label: 'the MCP App manifest',
+      client: config.client,
       headers: { Authorization: `Bearer ${config.connectionKey}` },
       renew: renewer(config),
     });
@@ -722,6 +728,7 @@ export async function fetchToolHints(
   try {
     const body = await getJson(`${config.baseUrl}/api/agent/tool-hints`, {
       label: 'the tool hints',
+      client: config.client,
       headers: { Authorization: `Bearer ${config.connectionKey}` },
       renew: renewer(config),
     });

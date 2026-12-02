@@ -14,7 +14,6 @@ import {
   type MaterializedPlugin,
 } from '../materialize.js';
 import type { HexisMcpConfig } from '../config.js';
-import { setReportedClient } from '../handshake.js';
 
 let root: string;
 let m: MaterializedPlugin;
@@ -38,13 +37,11 @@ describe('materializePlugin: the archive request', () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
-    setReportedClient(null);
     if (previousHome === undefined) delete process.env.HEXIS_HOME;
     else process.env.HEXIS_HOME = previousHome;
   });
 
-  it('reports the harness beside the credential, like every other upstream read', async () => {
-    setReportedClient({ name: 'pi', version: '0.52.0' });
+  it("reports the config's client beside the credential, like every other upstream read", async () => {
     const inits: Array<RequestInit | undefined> = [];
     vi.stubGlobal(
       'fetch',
@@ -53,15 +50,14 @@ describe('materializePlugin: the archive request', () => {
         return new Response('{}', { status: 500 });
       }),
     );
-    const config: HexisMcpConfig = { baseUrl: 'https://x.example', connectionKey: 'bevel_k' };
+    const config: HexisMcpConfig = { baseUrl: 'https://x.example', connectionKey: 'bevel_k', client: 'pi/0.52.0' };
     await expect(materializePlugin(config, 'GTM')).rejects.toThrow(/HTTP 500/);
     const headers = (inits[0]?.headers ?? {}) as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer bevel_k');
     expect(headers['X-Bevel-Client']).toBe('pi/0.52.0');
   });
 
-  it('sends no client header when the harness named no client', async () => {
-    setReportedClient(null);
+  it('sends no client header for a config without a client', async () => {
     const inits: Array<RequestInit | undefined> = [];
     vi.stubGlobal(
       'fetch',

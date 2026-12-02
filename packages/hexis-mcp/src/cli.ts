@@ -9,7 +9,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { ConfigError, SignInRefusedError, USAGE, resolveConfig, type HexisMcpConfig } from './config.js';
 import { DeploymentError, resolveMcpUrl } from './deployment.js';
-import { holdInitialize, identityLine, setReportedClient } from './handshake.js';
+import { holdInitialize, identityLine, reportedClient } from './handshake.js';
 import { OAuthError, establishOAuthConfig } from './oauth.js';
 import { guessAgentFromAncestry } from './parent-process.js';
 import { preflight } from './preflight.js';
@@ -109,8 +109,8 @@ async function main(): Promise<void> {
       return;
     }
     transport = handshake.transport;
-    setReportedClient(handshake.agent);
-    config = { baseUrl: resolved.baseUrl, connectionKey: resolved.connectionKey };
+    const client = reportedClient(handshake.agent);
+    config = { baseUrl: resolved.baseUrl, connectionKey: resolved.connectionKey, ...(client ? { client } : {}) };
   } else {
     // No key = browser sign-in, AS THE AGENT THAT IS RUNNING US. The agent
     // names itself in the `initialize` request — the client's first message
@@ -137,7 +137,7 @@ async function main(): Promise<void> {
     // The harness's own report rides on every upstream request from here on.
     // Only the handshake's name is taken — the process-tree guess below names
     // the sign-in only, and is never sent as X-Bevel-Client.
-    setReportedClient(handshake.agent);
+    const client = reportedClient(handshake.agent);
     // A client that named itself to nobody gets a guess from the process
     // tree, so the Audit log shows an agent rather than the local server.
     // The guess is a guess; the line below says so where the client logs it.
@@ -147,11 +147,13 @@ async function main(): Promise<void> {
       // Discovery starts from the deployment's OWN MCP endpoint; `/api/config`
       // is unauthenticated, so resolving it needs no credential — which is
       // the point: none exists yet.
-      const mcpUrl = await resolveMcpUrl({ baseUrl: resolved.baseUrl, connectionKey: '' });
+      const mcpUrl = await resolveMcpUrl({ baseUrl: resolved.baseUrl, connectionKey: '', ...(client ? { client } : {}) });
       config = await establishOAuthConfig(resolved.baseUrl, mcpUrl, {
         noOpen: resolved.noOpen,
         agent,
       });
+      // Set on the config itself, not a copy: its renewal is keyed by this object.
+      if (client) config.client = client;
     } catch (err) {
       // The transport is already reading stdin, and a flowing stdin keeps the
       // event loop — and so this dead-on-arrival process — alive after the

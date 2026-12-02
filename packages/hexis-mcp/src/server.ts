@@ -754,7 +754,7 @@ export async function createHexisMcpServer(
       // running one more request on the old credential, which the next renewal
       // (or a recovery) will try again.
       if (await deregisterRemoteManual(live, 'for the credential swap')) return;
-      const result = await registerManual(live, remoteManualTemplate(mcpUrl, token));
+      const result = await registerManual(live, remoteManualTemplate(mcpUrl, token, config.client));
       if (!result.ok) {
         console.error(
           `[hexis-mcp] re-registering the remote manual with the renewed credential failed: ${result.error}. ` +
@@ -875,7 +875,7 @@ export async function createHexisMcpServer(
       }
       // The credential is read NOW, not captured: a renewal may have landed
       // between the check and the gate, exactly as it may around a recovery.
-      const result = await registerManual(live, remoteManualTemplate(mcpUrl, config.connectionKey));
+      const result = await registerManual(live, remoteManualTemplate(mcpUrl, config.connectionKey, config.client));
       // THROWN, not logged and swallowed: the checker treats a rejection as
       // "this change is still owed" and tries again on the next call. A
       // registration fails for the reasons everything else here fails — a
@@ -986,7 +986,7 @@ export async function createHexisMcpServer(
     // Read at registration time, not at entry: a renewal during the fetches
     // above must be the credential the remote manual registers with.
     const registeredKey = config.connectionKey;
-    const remote = remoteManualTemplate(mcpUrl, registeredKey);
+    const remote = remoteManualTemplate(mcpUrl, registeredKey, config.client);
 
     const built = await buildClient(config, [remote, ...local], localOnly);
     // Published IMMEDIATELY, before the next await: from here on the client
@@ -1016,7 +1016,7 @@ export async function createHexisMcpServer(
       manualTemplate: (name) => {
         if (closed) return undefined;
         return name === REMOTE_MANUAL_NAME
-          ? remoteManualTemplate(mcpUrl, config.connectionKey)
+          ? remoteManualTemplate(mcpUrl, config.connectionKey, config.client)
           : localByName.get(name);
       },
       // Re-registering rediscovers the deployment's own copies of the code-mode

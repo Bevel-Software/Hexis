@@ -157,27 +157,15 @@ export function clientHeaderValue(client: { name: string; version?: string | nul
 }
 
 /**
- * The harness this process serves, as its `initialize` named it. The CLI sets
- * it once, after the handshake and before any upstream request. Upstream
- * requests (the remote manual's MCP transport and every REST read) send it
- * as `X-Bevel-Client`, so the workspace can tell which harness is behind
- * this proxy. The value is self-reported usage data, not proof of identity.
+ * The `X-Bevel-Client` value that reports `agent` on upstream requests
+ * (`HexisMcpConfig.client`), or undefined when there is none to report. Only
+ * the client's own report counts: a guessed identity (the process-tree
+ * fallback that names the sign-in) gives none, since a guess is not the
+ * harness's word about itself. The value is self-reported usage data, not
+ * proof of identity.
  */
-let reportedClient: AgentIdentity | null = null;
-
-/**
- * Record the harness the upstream requests report. Only the client's own
- * report is kept: a guessed identity (the process-tree fallback that names
- * the sign-in) gives no header. A guess is not the harness's word about
- * itself.
- */
-export function setReportedClient(agent: AgentIdentity | null): void {
-  reportedClient = agent && !agent.guessed ? agent : null;
-}
-
-/** The `X-Bevel-Client` value for upstream requests, or null when the harness named no usable client. */
-export function reportedClientHeader(): string | null {
-  return clientHeaderValue(reportedClient);
+export function reportedClient(agent: AgentIdentity | null): string | undefined {
+  return (agent && !agent.guessed ? clientHeaderValue(agent) : null) ?? undefined;
 }
 
 /** The agent an `initialize` request names, or null for any other message or a nameless client. */

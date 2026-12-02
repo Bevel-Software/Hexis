@@ -20,7 +20,6 @@ import {
   writeStoredCredentials,
   type HexisMcpConfig,
 } from '../index.js';
-import { setReportedClient } from '../handshake.js';
 
 /**
  * The OAuth mode, tested against REAL local HTTP servers: one stub plays the
@@ -241,19 +240,15 @@ describe('discoverAuthServer', () => {
   });
 
   it('sends no client header, because discovery can go to another origin', async () => {
-    setReportedClient({ name: 'pi', version: '0.52.0' });
+    const authority = await stubAuthority();
     try {
-      const authority = await stubAuthority();
-      try {
-        await discoverAuthServer(authority.mcpUrl);
-        // Every URL in the OAuth chain can leave the workspace's origin, so
-        // the harness value stays out of all of them.
-        expect(authority.headers.every((h) => !('x-bevel-client' in h))).toBe(true);
-      } finally {
-        await authority.close();
-      }
+      await discoverAuthServer(authority.mcpUrl);
+      // Every URL in the OAuth chain can leave the workspace's origin, so
+      // the harness value stays out of all of them: discovery is given no
+      // config, so it has no client to send.
+      expect(authority.headers.every((h) => !('x-bevel-client' in h))).toBe(true);
     } finally {
-      setReportedClient(null);
+      await authority.close();
     }
   });
 
