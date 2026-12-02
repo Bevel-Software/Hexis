@@ -1199,15 +1199,25 @@ describe('proxied third-party MCP servers: a rejected token gets one refresh and
 
   it("a connected service's tool with an app view answers a result that large whole, fields included: the view reads them", async () => {
     quiet();
+    const VIEW = 'ui://test/view.html';
     downstream = await startFakeDownstreamMcpServer({ acceptsToken: (t) => t === 'token-1' });
     const { vault, toolManuals } = fakeSignIn('token-1', () => 'refreshed');
     const { baseUrl } = await startPlatform({
       manualsFor: notionManual(downstream),
       secretsVault: vault,
       toolManuals,
-      mcpApps: { manifest: async () => ({ tools: { notion_srv_echo: { resourceUri: 'ui://test/view.html' } }, resources: [] }) },
+      mcpApps: {
+        manifest: async () => ({
+          tools: { notion_srv_echo: { resourceUri: VIEW } },
+          resources: [{ uri: VIEW, name: 'view', mimeType: 'text/html;profile=mcp-app', text: '<!doctype html><p>view</p>', ui: {} }],
+        }),
+      },
     });
     const { client } = await connectSdkClient(baseUrl);
+    // The tool does carry a view here: it is listed with one, and the view is served.
+    const listed = (await client.listTools()).tools.find((t) => t.name === 'notion_srv_echo');
+    expect(JSON.stringify(listed?._meta)).toContain(VIEW);
+    expect((await client.readResource({ uri: VIEW })).contents[0]).toMatchObject({ uri: VIEW, mimeType: 'text/html;profile=mcp-app' });
     const long = `START ${'issue row, '.repeat(6000)}END`;
     const result = await client.callTool({ name: 'notion_srv_echo', arguments: { text: long } });
     expect(toolText(result)).toBe(JSON.stringify({ echoed: long }));
