@@ -87,6 +87,16 @@ describe('localManualTemplates', () => {
     expect(out[0]!.allowed_communication_protocols).toEqual(['cli', 'http']);
   });
 
+  it("reports the harness on the request that fetches a '.tool' manual from the deployment, and on no other service's", () => {
+    const withHeaders = { ...platformRef, headers: { Accept: 'application/json' } };
+    const out = localManualTemplates([withHeaders, localHttp], new Set(['git', 'localbox']), 'claude-code/2.1.3');
+    expect((out[0] as { headers?: unknown }).headers).toEqual({ Accept: 'application/json', 'X-Bevel-Client': 'claude-code/2.1.3' });
+    // A local manual that calls another service never carries the report there.
+    expect((out[1] as { headers?: unknown }).headers).toBeUndefined();
+    // No report, no header.
+    expect((localManualTemplates([platformRef], new Set(['git']))[0] as { headers?: unknown }).headers).toBeUndefined();
+  });
+
   it('widens ONLY the platform reference shape — a genuine local http integration stays strict', () => {
     const out = localManualTemplates([localHttp], new Set(['localbox']));
     expect(out[0]!.allowed_communication_protocols).toBeUndefined();

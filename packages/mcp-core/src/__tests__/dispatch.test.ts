@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CodeModeUtcpClient } from '@utcp/code-mode';
 import type { ProxiedTool } from '../proxied-tool.js';
 import { dispatchToolCall } from '../dispatch.js';
-import { mcpImageResult } from '../results.js';
+import { describeToolFailure, mcpImageResult } from '../results.js';
 import { DownstreamToolError } from '../downstream-tool-errors.js';
 
 const tool: ProxiedTool = {
@@ -130,7 +130,9 @@ describe('dispatchToolCall', () => {
       const failed = Object.assign(new Error('Request failed with status code 403'), { response: { status: 403, data: { error: body } } });
       const result = await dispatchToolCall(clientYielding([], failed), tool, {}, undefined, { park, accessFailureNote: async () => 'Check your credential.' });
       expect(result.isError).toBe(true);
-      expect(saved).toHaveLength(1);
+      // The saved copy is the failure as it would have been answered, whole, and
+      // nothing else: the note is not part of what the service said.
+      expect(saved).toEqual([`The "read_file" tool failed: ${describeToolFailure(failed)}`]);
       expect(saved[0]).toContain(body);
       expect(text(result)).toContain('saved whole as `__tool_chain_spill__/r1.json`');
       expect(result.content.at(-1)).toEqual({ type: 'text', text: 'Check your credential.' });

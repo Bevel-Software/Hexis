@@ -850,7 +850,7 @@ export async function createHexisMcpServer(
       connection = connectionNow;
       const local = await prepareLocalManuals(
         config,
-        localManualTemplates(allManuals, new Set(localOnlyNow.keys())),
+        localManualTemplates(allManuals, new Set(localOnlyNow.keys()), config.client),
         localOnlyNow,
       );
       // In place: the variable-resolver binding holds this map by reference.
@@ -978,7 +978,7 @@ export async function createHexisMcpServer(
     for (const [name, info] of localOnlyFound) localOnly.set(name, info);
     const local = await prepareLocalManuals(
       config,
-      localManualTemplates(allManuals, new Set(localOnly.keys())),
+      localManualTemplates(allManuals, new Set(localOnly.keys()), config.client),
       localOnly,
     );
     for (const manual of local) localByName.set(String(manual.name), manual);

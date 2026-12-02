@@ -63,6 +63,13 @@ export function remoteManualTemplate(
 export function localManualTemplates(
   manuals: RawManual[],
   localOnlyNames: ReadonlySet<string>,
+  /**
+   * The harness behind this proxy (`HexisMcpConfig.client`), reported on the
+   * request that fetches a `.tool` manual from the deployment, as on every
+   * other upstream request. It goes on the platform's own reference only: a
+   * local manual that calls another service never carries it there.
+   */
+  client?: string,
 ): CallTemplate[] {
   const out: CallTemplate[] = [];
   for (const raw of manuals) {
@@ -93,6 +100,10 @@ export function localManualTemplates(
         /\/api\/tools\/[^/]+\/manual$/.test(url.split('?')[0]!);
       if (isPlatformToolReference && template.allowed_communication_protocols == null) {
         template.allowed_communication_protocols = ['cli', 'http'];
+      }
+      if (isPlatformToolReference && client) {
+        const reference = template as { headers?: Record<string, string> };
+        reference.headers = { ...reference.headers, 'X-Bevel-Client': client };
       }
       out.push(template);
     } catch (err) {

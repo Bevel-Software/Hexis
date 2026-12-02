@@ -87,57 +87,39 @@ async function main(): Promise<void> {
   process.on('SIGINT', exitAfterShutdown);
   process.on('SIGTERM', exitAfterShutdown);
 
+  // The handshake is held ONCE, before the credential decides anything: the
+  // agent names itself in the `initialize` request — the client's first
+  // message — and both modes need that name before their first upstream
+  // request. So the transport starts now and that request is held; the server
+  // built afterwards gets the held messages replayed (see handshake.ts). A
+  // client that hangs up before saying anything is a let-go like any other.
+  const stdio = new StdioServerTransport();
+  // The transport learns of a hang-up only through its own close(); stdin's
+  // EOF is what actually says the client is gone, so the hold listens for it
+  // too, or a client that dies before its first message would leave the hold
+  // waiting forever (and only the force-exit would end the process).
+  const hangUp = new Promise<void>((resolve) => {
+    process.stdin.once('end', () => resolve());
+    process.stdin.once('close', () => resolve());
+  });
+  const handshake = await holdInitialize(stdio, { hangUp });
+  if (holder.exitRequested) {
+    await stdio.close().catch(() => {});
+    return;
+  }
+  const transport: Transport = handshake.transport;
+  // The harness's own report rides on every upstream request from here on.
+  // Only the handshake's name is taken: a guess from the process tree names
+  // the sign-in only, and is never sent as X-Bevel-Client.
+  const client = reportedClient(handshake.agent);
+
   let config: HexisMcpConfig;
-  let transport: Transport;
   if (resolved.connectionKey !== undefined) {
-    // Key mode: autonomous, exactly the pre-OAuth behavior — except the
-    // handshake is held here too, without a sign-in step. The harness's own
-    // name from `initialize` must be known before the first upstream request,
-    // because that is what the X-Bevel-Client header reports; there is no
-    // process-tree guess in this mode, and none is sent.
-    const stdio = new StdioServerTransport();
-    // Same hang-up listener as sign-in mode: stdin's EOF is what actually says
-    // the client is gone, and without it a client that dies before its first
-    // message would leave the hold waiting forever.
-    const hangUp = new Promise<void>((resolve) => {
-      process.stdin.once('end', () => resolve());
-      process.stdin.once('close', () => resolve());
-    });
-    const handshake = await holdInitialize(stdio, { hangUp });
-    if (holder.exitRequested) {
-      await stdio.close().catch(() => {});
-      return;
-    }
-    transport = handshake.transport;
-    const client = reportedClient(handshake.agent);
-    config = { baseUrl: resolved.baseUrl, connectionKey: resolved.connectionKey, ...(client ? { client } : {}) };
+    // Key mode: autonomous, with no sign-in step and no process-tree guess.
+    config = { baseUrl: resolved.baseUrl, connectionKey: resolved.connectionKey };
   } else {
-    // No key = browser sign-in, AS THE AGENT THAT IS RUNNING US. The agent
-    // names itself in the `initialize` request — the client's first message
-    // — so the transport starts now and that request is held while the
-    // sign-in runs with the name in hand; the server built afterwards gets
-    // the held messages replayed (see handshake.ts). A client that hangs up
-    // before saying anything is a let-go like any other: nothing to sign
-    // in for.
-    const stdio = new StdioServerTransport();
-    // The transport learns of a hang-up only through its own close(); stdin's
-    // EOF is what actually says the client is gone, so the hold listens for
-    // it too, or a client that dies before its first message would leave the
-    // hold waiting forever (and only the force-exit would end the process).
-    const hangUp = new Promise<void>((resolve) => {
-      process.stdin.once('end', () => resolve());
-      process.stdin.once('close', () => resolve());
-    });
-    const handshake = await holdInitialize(stdio, { hangUp });
-    if (holder.exitRequested) {
-      await stdio.close().catch(() => {});
-      return;
-    }
-    transport = handshake.transport;
-    // The harness's own report rides on every upstream request from here on.
-    // Only the handshake's name is taken — the process-tree guess below names
-    // the sign-in only, and is never sent as X-Bevel-Client.
-    const client = reportedClient(handshake.agent);
+    // No key = browser sign-in, AS THE AGENT THAT IS RUNNING US: the sign-in
+    // runs with the held name in hand.
     // A client that named itself to nobody gets a guess from the process
     // tree, so the Audit log shows an agent rather than the local server.
     // The guess is a guess; the line below says so where the client logs it.
@@ -152,8 +134,6 @@ async function main(): Promise<void> {
         noOpen: resolved.noOpen,
         agent,
       });
-      // Set on the config itself, not a copy: its renewal is keyed by this object.
-      if (client) config.client = client;
     } catch (err) {
       // The transport is already reading stdin, and a flowing stdin keeps the
       // event loop — and so this dead-on-arrival process — alive after the
@@ -163,6 +143,9 @@ async function main(): Promise<void> {
       throw err;
     }
   }
+  // ONE place the report reaches the config, whichever mode made it. Set on
+  // the config itself, not a copy: a sign-in's renewal is keyed by this object.
+  if (client) config.client = client;
 
   try {
     const { server, shutdown } = await createHexisMcpServer(config, packageVersion());
