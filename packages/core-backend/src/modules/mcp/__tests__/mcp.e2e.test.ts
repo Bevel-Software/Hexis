@@ -133,6 +133,8 @@ interface PlatformOptions {
   extraTools?: string[];
   /** The Audit log's recorder; absent, nothing is recorded, as in a deployment without one. */
   auditRecorder?: IAgentEventRecorder;
+  /** Which tools carry an MCP App view; absent, none does, as in a deployment without a packaged view. */
+  mcpApps?: ConstructorParameters<typeof McpService>[6];
 }
 
 const platforms: Platform[] = [];
@@ -191,7 +193,7 @@ async function startPlatform(opts: PlatformOptions = {}): Promise<Platform> {
     readAgentPreamble: opts.readAgentPreamble,
     defaultBranch: opts.defaultBranch,
     downstreamPool: opts.poolNow ? { now: opts.poolNow } : undefined,
-  }, opts.secretsVault, opts.toolManuals, undefined, undefined, opts.auditRecorder);
+  }, opts.secretsVault, opts.toolManuals, undefined, undefined, opts.auditRecorder, opts.mcpApps);
   const stub = {} as never;
   app.use('/api', createMcpRoutes(service, stub, fakeAuth, fakeAuth, stub, stub, stub, ''));
   // The loopback catalog is served per caller, from the bearer it carries.
@@ -1183,6 +1185,33 @@ describe('proxied third-party MCP servers: a rejected token gets one refresh and
     const stored = await new SpillStore(join(tmpdir(), 'bevel-test-spills')).read(ref!);
     expect(stored).toBe(JSON.stringify({ echoed: long }));
     expect(answer).toContain(`(${Buffer.byteLength(stored)} bytes)`);
+  });
+
+  it("the platform's own tool answers a result that large whole: it is never saved for a reference", async () => {
+    const { baseUrl } = await startPlatform();
+    const { client } = await connectSdkClient(baseUrl);
+    const long = `START ${'a line of the answer, '.repeat(3000)}END`;
+    const answer = toolText(await client.callTool({ name: 'ask', arguments: { body: { prompt: long } } }));
+    expect(answer.length).toBeGreaterThan(40_000);
+    expect(JSON.parse(answer).text).toBe(`echo: ${long} sid=NONE`);
+    expect(answer).not.toContain('saved whole as');
+  });
+
+  it("a connected service's tool with an app view answers a result that large whole, fields included: the view reads them", async () => {
+    quiet();
+    downstream = await startFakeDownstreamMcpServer({ acceptsToken: (t) => t === 'token-1' });
+    const { vault, toolManuals } = fakeSignIn('token-1', () => 'refreshed');
+    const { baseUrl } = await startPlatform({
+      manualsFor: notionManual(downstream),
+      secretsVault: vault,
+      toolManuals,
+      mcpApps: { manifest: async () => ({ tools: { notion_srv_echo: { resourceUri: 'ui://test/view.html' } }, resources: [] }) },
+    });
+    const { client } = await connectSdkClient(baseUrl);
+    const long = `START ${'issue row, '.repeat(6000)}END`;
+    const result = await client.callTool({ name: 'notion_srv_echo', arguments: { text: long } });
+    expect(toolText(result)).toBe(JSON.stringify({ echoed: long }));
+    expect(result.structuredContent).toEqual({ echoed: long });
   });
 
   it('after the wipe the manual stays on the surface: an interactive caller still lists the tool, and a call answers with the sign-in link', async () => {

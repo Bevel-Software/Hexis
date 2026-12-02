@@ -88,13 +88,17 @@ describe('localManualTemplates', () => {
   });
 
   it("reports the harness on the request that fetches a '.tool' manual from the deployment, and on no other service's", () => {
-    const withHeaders = { ...platformRef, headers: { Accept: 'application/json' } };
-    const out = localManualTemplates([withHeaders, localHttp], new Set(['git', 'localbox']), 'claude-code/2.1.3');
-    expect((out[0] as { headers?: unknown }).headers).toEqual({ Accept: 'application/json', 'X-Bevel-Client': 'claude-code/2.1.3' });
-    // A local manual that calls another service never carries the report there.
-    expect((out[1] as { headers?: unknown }).headers).toBeUndefined();
+    const headersOf = (t: unknown) => (t as { headers?: unknown }).headers;
+    // As the deployment writes a reference: its own address as the origin.
+    const hosted = { ...platformRef, url: '${API_URL}/api/tools/git/manual', headers: { Accept: 'application/json' } };
+    // The same path at somebody else's address is not the deployment.
+    const elsewhere = { ...platformRef, name: 'lookalike', url: 'https://tools.example.net/api/tools/git/manual' };
+    const out = localManualTemplates([hosted, elsewhere, localHttp], new Set(['git', 'lookalike', 'localbox']), 'claude-code/2.1.3');
+    expect(headersOf(out[0])).toEqual({ Accept: 'application/json', 'X-Bevel-Client': 'claude-code/2.1.3' });
+    expect(headersOf(out[1])).toBeUndefined();
+    expect(headersOf(out[2])).toBeUndefined();
     // No report, no header.
-    expect((localManualTemplates([platformRef], new Set(['git']))[0] as { headers?: unknown }).headers).toBeUndefined();
+    expect(headersOf(localManualTemplates([hosted], new Set(['git']))[0])).toEqual({ Accept: 'application/json' });
   });
 
   it('widens ONLY the platform reference shape — a genuine local http integration stays strict', () => {
