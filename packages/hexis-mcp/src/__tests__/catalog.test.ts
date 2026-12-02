@@ -465,7 +465,7 @@ describe('getJson unauthorized messaging', () => {
     expect(err).toBeInstanceOf(DeploymentError);
     expect(err.message).toBe(
       'The connection key was rejected by https://x.example/hexis. Mint a new one in External agent access. ' +
-        '(Claude Code hides this message; run `claude mcp get <name>` or start the command in a terminal to see it.)',
+        '(Claude Code hides this message; run `claude mcp get <name>`, or start the command in a terminal and send it one initialize message, as the README shows.)',
     );
     expect(err.message).not.toContain('bevel_k');
   });

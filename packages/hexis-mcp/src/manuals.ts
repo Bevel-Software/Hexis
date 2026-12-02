@@ -22,7 +22,16 @@ export const REMOTE_MANUAL_NAME = 'hexis';
  * vendor API resolves its `${VAR}`s in the process that holds the client, and
  * for those tools that process stays the deployment's.
  */
-export function remoteManualTemplate(mcpUrl: string, connectionKey: string): CallTemplate {
+export function remoteManualTemplate(
+  mcpUrl: string,
+  connectionKey: string,
+  /**
+   * The harness behind this proxy (`HexisMcpConfig.client`), reported on every upstream MCP request of the session
+   * this template registers, beside the credential, so the workspace can name the harness and not this proxy's own
+   * MCP client. Absent, no header goes.
+   */
+  client?: string,
+): CallTemplate {
   return callTemplateSerializer.validateDict({
     name: REMOTE_MANUAL_NAME,
     call_template_type: 'mcp',
@@ -31,7 +40,10 @@ export function remoteManualTemplate(mcpUrl: string, connectionKey: string): Cal
         [REMOTE_MANUAL_NAME]: {
           transport: 'http',
           url: mcpUrl,
-          headers: { Authorization: `Bearer ${connectionKey}` },
+          headers: {
+            Authorization: `Bearer ${connectionKey}`,
+            ...(client ? { 'X-Bevel-Client': client } : {}),
+          },
           timeout: 60,
           sse_read_timeout: 300,
           terminate_on_close: true,
