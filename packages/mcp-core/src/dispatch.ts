@@ -2,7 +2,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { CodeModeUtcpClient } from '@utcp/code-mode';
 import type { CallTemplate } from '@utcp/sdk';
 import type { ProxiedTool } from './proxied-tool.js';
-import { toCallToolResult, toolError, describeToolFailure, isAccessFailure, renderProgress } from './results.js';
+import { toCallToolResult, toolError, describeToolFailure, isAccessFailure, parkLargeResult, renderProgress } from './results.js';
 import { installCallGuards } from './call-guards.js';
 import { installGetHasNoBody } from './get-has-no-body.js';
 import { DownstreamToolError } from './downstream-tool-errors.js';
@@ -111,6 +111,13 @@ export async function dispatchToolCall(
      * call its service with the caller's own credential.
      */
     accessFailureNote?: () => Promise<string | undefined>;
+    /**
+     * Where a result too large to hand over whole is saved (see
+     * `parkLargeResult`). Given for a connected service's tool; the
+     * surface's own tools bound their answers themselves, and `read_file`
+     * must not park the slice of a parked result it was asked for.
+     */
+    park?: { limit?: number; write(text: string): Promise<{ ref: string; bytes: number }> };
   },
 ): Promise<CallToolResult> {
   let prev: unknown;
@@ -144,7 +151,9 @@ export async function dispatchToolCall(
     // answer on as the success path below would, marked as the failure it is.
     // The note is a block of its own after it, so the answer stays as sent.
     if (err instanceof DownstreamToolError) {
-      const result = err.toCallToolResult(options);
+      // A failed answer can be as large as any other, and is parked the same way; the note follows either.
+      const whole = err.toCallToolResult(options);
+      const result = options?.park ? await parkLargeResult(tool.mcpName, whole, options.park) : whole;
       const note = await noteFor(err.message);
       return note ? { ...result, content: [...result.content, { type: 'text', text: note }] } : result;
     }
@@ -160,5 +169,6 @@ export async function dispatchToolCall(
     return toolError(`The "${tool.mcpName}" tool produced no output: its stream ended without a result.`);
   }
 
-  return toCallToolResult(prev, options);
+  const answer = toCallToolResult(prev, options);
+  return options?.park ? parkLargeResult(tool.mcpName, answer, options.park) : answer;
 }

@@ -932,6 +932,58 @@ export function toolError(message: string): CallToolResult {
   return { isError: true, content: [{ type: 'text', text: message }] };
 }
 
+/** The most text one result of a connected service's tool hands an agent: about ten thousand tokens. */
+export const PARKED_RESULT_LIMIT = 40_000;
+
+/** How much of a parked result's start the answer shows, so the agent sees its shape. */
+const PARKED_RESULT_PREVIEW = 1_500;
+
+/**
+ * A result too large to hand an agent whole is saved and answered by its
+ * reference: `result` when its text fits `park.limit`, else a short answer
+ * naming the saved copy, how to read it, and how the result starts.
+ *
+ * A search in a connected service answered 306,000 characters in one line
+ * (1 Dec 2026). A client refuses a result that size, and one model's session
+ * filled its context on three of them and ended. The service's answer is not
+ * cut or reshaped: the saved copy is its text as it came, whole (an answer in
+ * several text blocks is saved block after block, a newline between them),
+ * and `read_file` reads it in slices. Only what reaches the agent at once
+ * changes.
+ *
+ * The limit and the preview count characters, since they bound what an agent
+ * reads; `read_file` slices a saved result by bytes, so the answer gives the
+ * saved size in bytes and says so.
+ *
+ * Left as it is: a result with a picture (the picture is the result), and a
+ * result that could not be saved (the whole answer beats none).
+ */
+export async function parkLargeResult(
+  toolName: string,
+  result: CallToolResult,
+  park: { limit?: number; write(text: string): Promise<{ ref: string; bytes: number }> },
+): Promise<CallToolResult> {
+  const limit = park.limit ?? PARKED_RESULT_LIMIT;
+  const blocks = result.content;
+  if (blocks.some((block) => block.type !== 'text')) return result;
+  const text = blocks.map((block) => (block as { text: string }).text).join('\n');
+  if (text.length <= limit) return result;
+  let saved: { ref: string; bytes: number };
+  try {
+    saved = await park.write(text);
+  } catch (err) {
+    console.warn('[mcp] a large tool result could not be saved, so it is answered whole:', err);
+    return result;
+  }
+  const said =
+    `The "${toolName}" result is ${text.length} characters, more than the ${limit} one result holds here, so it was saved whole as ` +
+    `\`${saved.ref}\` (${saved.bytes} bytes) and is not shown. Read it with \`read_file\`: that ref as \`path\`, any existing branch as \`branch\`, and ` +
+    '`offset`/`limit`, counted in bytes, to take it a slice at a time. Often better: call the tool again asking for less (fewer fields, a smaller page, a narrower query). ' +
+    `It starts:\n${text.slice(0, PARKED_RESULT_PREVIEW)}`;
+  // No `structuredContent`: it would carry the whole result a second way.
+  return { ...(result.isError ? { isError: true } : {}), content: [{ type: 'text', text: said }] };
+}
+
 /**
  * The result returned when the caller is missing personal credentials a tool
  * needs. Marked `isError` so the external agent surfaces it to the person rather
