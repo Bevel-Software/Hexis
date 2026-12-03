@@ -1083,7 +1083,8 @@ const PersonalFolderContext = createContext<PersonalFolder | null>(null);
  * `target` as a write may use it: unchanged — and at once, so every other
  * write is sent exactly when it was — unless it is inside the personal
  * folder. Then the server is asked for the folder first, every time: it
- * makes the folder or gives an unprovisioned one its private rules, and the
+ * answers the person's private folder, making it (or giving a folder at its
+ * path that has no rules the private ones) when there is none, and the
  * path is re-rooted on the one it answered (found by the id, so it may sit
  * under an older email part). The tree's own view of the folder decides
  * nothing here; a folder that cannot be made rejects, and the write is not
