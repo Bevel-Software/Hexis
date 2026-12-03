@@ -44,6 +44,7 @@ import { ToolReadOnlyHints } from '../modules/tool-registry/read-only-hints.js';
 import type { IToolReadOnlyHints } from '../modules/tool-registry/read-only-hints.contract.js';
 import { KbSyncService } from '../modules/kb-sync/kb-sync.service.js';
 import { StoreBranchSync } from '../modules/version-control/store-branch-sync.js';
+import { fetchInstant } from '../modules/workspace/fetch-instant.js';
 import { NodeFs } from '../modules/kb-fs/node-fs.js';
 import type { LockingFilesystemContext } from '../modules/kb-fs/index.js';
 import type { LocalFilesystem } from '@mastra/core/workspace';
@@ -2148,7 +2149,8 @@ async function buildCoreServices(
     new StoreBranchSync({
       runner: gitRunner,
       repoDir: kbRepository.dir,
-      fetch: () => kbRepository.fetch({ maxAgeMs: 0, force: true }),
+      // One that STARTS now: a fetch already under way may have asked the remote before the push the caller is telling of.
+      fetch: () => kbRepository.fetch({ maxAgeMs: 0, fetchedSince: fetchInstant() }),
       mirror: draftMirror,
       moved: (branch) => eventBus.emit({ kind: 'fs-tree-changed', workspaceId: workspaceIdForBranch(branch), branch }),
     }),
