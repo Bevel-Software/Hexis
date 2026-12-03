@@ -28,7 +28,7 @@ import { ToolRegistry } from '../../tool-registry/index.js';
 import type { AuthService } from '../../auth/index.js';
 import type { VersionControlEventBus } from '../../version-control/index.js';
 import type { IAdminAccessService } from '../../admin/index.js';
-import { DocExtractService, SpillStore, ToolDescriptionNotes, WorkerDocumentExtractor } from '../index.js';
+import { DocExtractService, ToolDescriptionNotes, WorkerDocumentExtractor } from '../index.js';
 import { PushNeedsAgentResolutionError } from '../../../shared/domain-errors.js';
 import type { WorkspaceService } from '../workspace.service.js';
 import { createWorkspaceRoutes } from '../workspace.routes.js';
@@ -277,7 +277,6 @@ async function startTools(
       next();
     },
     createToolHandlerFactory(resolve),
-    new SpillStore(path.join(root, 'spills')),
     new DocExtractService(path.join(root, 'doc-cache'), extractor),
     access,
     kb,

@@ -2,7 +2,15 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { CodeModeUtcpClient } from '@utcp/code-mode';
 import type { CallTemplate } from '@utcp/sdk';
 import type { ProxiedTool } from './proxied-tool.js';
-import { toCallToolResult, toolError, describeToolFailure, isAccessFailure, renderProgress } from './results.js';
+import {
+  toCallToolResult,
+  toolError,
+  describeToolFailure,
+  isAccessFailure,
+  parkLargeResult,
+  renderProgress,
+  type ParkPort,
+} from './results.js';
 import { installCallGuards } from './call-guards.js';
 import { installGetHasNoBody } from './get-has-no-body.js';
 import { DownstreamToolError } from './downstream-tool-errors.js';
@@ -111,6 +119,13 @@ export async function dispatchToolCall(
      * call its service with the caller's own credential.
      */
     accessFailureNote?: () => Promise<string | undefined>;
+    /**
+     * Where a result too large to hand over whole is saved (see
+     * `parkLargeResult`). Given for a connected service's tool; the
+     * surface's own tools bound their answers themselves, and `read_file`
+     * must not park the slice of a parked result it was asked for.
+     */
+    park?: ParkPort & { limit?: number };
   },
 ): Promise<CallToolResult> {
   let prev: unknown;
@@ -144,13 +159,23 @@ export async function dispatchToolCall(
     // answer on as the success path below would, marked as the failure it is.
     // The note is a block of its own after it, so the answer stays as sent.
     if (err instanceof DownstreamToolError) {
-      const result = err.toCallToolResult(options);
+      // A failed answer can be as large as any other, and is parked the same way; the note follows either.
+      const whole = err.toCallToolResult(options);
+      const result = options?.park ? await parkLargeResult(tool.mcpName, whole, options.park) : whole;
       const note = await noteFor(err.message);
       return note ? { ...result, content: [...result.content, { type: 'text', text: note }] } : result;
     }
     const said = describeToolFailure(err);
     const note = await noteFor(said);
-    return toolError(`The "${tool.mcpName}" tool failed: ${said}${note ? ` ${note}` : ''}`);
+    // A failure a transport reports can carry the service's whole error body,
+    // so it is parked as any other answer. The note then follows as a block of
+    // its own: inside the saved text nobody would read it.
+    const whole = toolError(`The "${tool.mcpName}" tool failed: ${said}`);
+    const result = options?.park ? await parkLargeResult(tool.mcpName, whole, options.park) : whole;
+    if (!note) return result;
+    return result === whole
+      ? toolError(`The "${tool.mcpName}" tool failed: ${said} ${note}`)
+      : { ...result, content: [...result.content, { type: 'text', text: note }] };
   }
 
   // A stream that closes without ever yielding is a transport fault, not an
@@ -160,5 +185,6 @@ export async function dispatchToolCall(
     return toolError(`The "${tool.mcpName}" tool produced no output: its stream ended without a result.`);
   }
 
-  return toCallToolResult(prev, options);
+  const answer = toCallToolResult(prev, options);
+  return options?.park ? parkLargeResult(tool.mcpName, answer, options.park) : answer;
 }

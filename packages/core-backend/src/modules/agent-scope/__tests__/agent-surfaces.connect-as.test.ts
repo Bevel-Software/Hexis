@@ -28,10 +28,8 @@ import { registerAgentGuideTool } from '../../agent-guide/index.js';
 import { agentFile, agentScopeOver, inMemoryKb } from './in-memory-kb.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { McpService } from '../../mcp/mcp.service.js';
-import { SpillStore } from '../../workspace/index.js';
+import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 
 /**
  * Every agent surface a connection reaches, behind the REAL auth gate, tool
@@ -182,7 +180,7 @@ async function mcpClient(base: string, key: string): Promise<Client> {
   const mcp = new McpService({
     loopbackBaseUrl: base,
     manualName: 'KNOWLEDGE_BASE',
-    spillStore: new SpillStore(join(tmpdir(), 'bevel-test-spills')),
+    parkedResults: fakeParkedResults,
     publicFrontendUrl: 'http://localhost:5173',
   });
   const server = await mcp.createRequestServer(

@@ -35,7 +35,6 @@ import type { ISessionSink } from './session-sink.js';
 import { isAbsence, type ITreeWalker } from '../../shared/fs.contract.js';
 import type { AccessDecisionSource, AccessTargetKind, IAccessControl } from '../access/index.js';
 import { accessRoster, resolveAccessView, accessMdPathForFolder, fileCarriesAccessRules, governingFolderOf } from '../access/index.js';
-import type { SpillStore } from './spill-store.js';
 import type { DocExtractService } from './file-readers/doc-extract.service.js';
 import { displayPath, type FileKind, type FileReader, type FileReaderRegistry, type ReadOrigin, type ReadResult } from './file-readers/file-reader.js';
 import { fileTypeOf, needsContent } from './file-readers/content-mode.js';
@@ -1049,9 +1048,8 @@ export function sessionIdInputOf(def: { inputs?: unknown }): { description?: str
  * hook, the access gate, the not-found refusal and the per-extension reader,
  * in that order. Rejects with the same `ToolError`s `read_file` rejects with.
  *
- * `offset`/`limit` and the `__tool_chain_spill__/…` ref are deliberately NOT
- * here: they are `read_file`'s own arguments, not part of what reading a file
- * means.
+ * `offset`/`limit` are deliberately NOT here: they are `read_file`'s own
+ * arguments, not part of what reading a file means.
  */
 export type ReadForTool = (
   branch: string,
@@ -1282,7 +1280,6 @@ export function registerWorkspaceTools(
   router: Router,
   toolAuth: RequestHandler,
   toolHandler: ToolHandlerFactory,
-  spillStore: SpillStore,
   docExtract: DocExtractService,
   accessControl: IAccessControl,
   kb: KbContext,
@@ -1509,9 +1506,9 @@ export function registerWorkspaceTools(
   const assertToolPathsNotGitInternals = async (args: Record<string, unknown>, ctx: ToolContext): Promise<void> => {
     const paths = toolPathArgs(args);
     for (const p of paths) assertNoGitInternalsSegment(p);
-    // A spill ref belongs to no workspace, and a tmp ref to the folder beside
-    // the checkout: neither is judged against the checkout's git folder.
-    const onDisk = paths.filter((p) => !spillStore.isSpillRef(p) && !isTmpRef(p));
+    // A tmp ref belongs to the folder beside the checkout: it is not judged
+    // against the checkout's git folder.
+    const onDisk = paths.filter((p) => !isTmpRef(p));
     if (onDisk.length === 0) return;
     const root = await gitCheckRootFor(args, ctx);
     if (root === null) return;
@@ -2138,16 +2135,9 @@ export function registerWorkspaceTools(
       // names the same workspace path, and a path with no prefix at all is
       // placed under `<kbDirName>/` instead of being refused.
       //
-      // The one exception is `read_file`'s `__tool_chain_spill__/…` ref, which
-      // belongs to no workspace and is left exactly as it came — and it is
-      // `read_file`'s ALONE. `read_file` is the only tool that consumes a
-      // spill ref; for any other, `__tool_chain_spill__/x` is an ordinary
-      // path, and exempting it there would be a workspace-relative path that
-      // never reached the repository — the whole bug, spelled with a prefix.
-      //
-      // The other is a tmp ref (`__tmp__/…`), left as written in exactly the
-      // inputs `TMP_REF_INPUTS` names and refused in every other one first,
-      // so no tool sees one it does not resolve itself.
+      // The one exception is a tmp ref (`__tmp__/…`), left as written in
+      // exactly the inputs `TMP_REF_INPUTS` names and refused in every other
+      // one first, so no tool sees one it does not resolve itself.
       toolHandler(
         async (args, ctx) => {
           // BEFORE the normaliser: see `assertToolPathsNotGitInternals`.
@@ -2157,7 +2147,6 @@ export function registerWorkspaceTools(
           const normalized = normalizePathArgs(args, kbDirName, {
             tool: spec.name,
             tmpRefInputs: TMP_REF_INPUTS[spec.name],
-            skip: spec.name === 'read_file' ? (v) => spillStore.isSpillRef(v) : undefined,
           });
           // The checkout's own name is reserved at the repository root on this
           // surface too. The routes meet that rule inside `WorkspaceService`;
@@ -2333,8 +2322,8 @@ export function registerWorkspaceTools(
 
   /**
    * What reading a workspace file ANSWERS, gate and all — `read_file`'s whole
-   * behaviour minus the spill ref and the `offset`/`limit` slice, which are
-   * that tool's own arguments.
+   * behaviour minus the `offset`/`limit` slice, which are that tool's own
+   * arguments.
    *
    * Factored out because a second tool has to answer the same way: `open_page`
    * (see `modules/embed`) promises the file's text "the way `read_file` does",
@@ -2460,18 +2449,18 @@ export function registerWorkspaceTools(
     description:
       'Read a workspace file as text. Returns `{ path, content, canWrite }`. Per the shared content rule: text as ' +
       'text, documents and email as extracted text, an image as the picture, anything else as a one-line ' +
-      'description. Also reads a `__tool_chain_spill__/…` ref back from a truncated `call_tool_chain`: it ' +
-      'belongs to no workspace: any existing `branch` will do, and no `canWrite` comes back. `offset`/`limit` slice the ' +
-      'content (characters; bytes for a spill ref; ignored for an image): page through large files and ' +
-      'spills, never read multi-MB whole. `canWrite`: may you change this file directly on the default branch. ' +
+      'description. Also reads a `__tmp__/…` ref: a file you staged, or a tool result that was too large to ' +
+      'answer and was saved for you (any existing `branch` reads that one). `offset`/`limit` slice the ' +
+      'content (characters; ignored for an image): page through large files and ' +
+      'saved results, never read multi-MB whole. `canWrite`: may you change this file directly on the default branch. ' +
       CAN_WRITE_CLAUSE,
     inputs: {
       type: 'object',
       properties: {
         branch: BRANCH_INPUT,
-        path: str(`Path to read, under \`${kbDirName}/\` (e.g. \`${kbDirName}/KnowledgeBase/Foo.md\`), with or without a leading slash — a path without that prefix is placed under \`${kbDirName}/\` — or a \`__tool_chain_spill__/…\` ref from a truncated \`call_tool_chain\`, or a \`__tmp__/…\` ref to a file you staged in the workspace's tmp folder.`),
-        offset: int('Start character index (bytes for a spill ref; default 0).'),
-        limit: int('Max characters to return from `offset` (bytes for a spill ref).'),
+        path: str(`Path to read, under \`${kbDirName}/\` (e.g. \`${kbDirName}/KnowledgeBase/Foo.md\`), with or without a leading slash — a path without that prefix is placed under \`${kbDirName}/\` — or a \`__tmp__/…\` ref to a file in your own tmp folder of the branch's workspace or, when it is not there, the default branch's: one you staged, or a saved tool result (those land on the default branch).`),
+        offset: int('Start character index (default 0).'),
+        limit: int('Max characters to return from `offset`.'),
         sessionId: SESSION_ID_INPUT,
       },
       required: ['branch', 'path'],
@@ -2481,12 +2470,12 @@ export function registerWorkspaceTools(
       type: 'object',
       properties: {
         path: str('The path that was read (echoes the input).'),
-        content: str('File (or spill) content, sliced if offset/limit were given.'),
+        content: str('File content, sliced if offset/limit were given.'),
         canWrite: {
           type: 'boolean',
           description:
             'Whether you may commit a change to this file directly on the default branch, under that branch\'s access ' +
-            'rules — the same answer whichever branch you read. Absent for a spill ref.',
+            'rules — the same answer whichever branch you read.',
         },
       },
       required: ['path', 'content'],
@@ -2496,9 +2485,6 @@ export function registerWorkspaceTools(
       const p = a.path as string;
       const offset = typeof a.offset === 'number' ? a.offset : undefined;
       const limit = typeof a.limit === 'number' ? a.limit : undefined;
-      if (spillStore.isSpillRef(p)) {
-        return { path: p, content: await spillStore.read(p, offset, limit) };
-      }
       const slice = (content: string): string => {
         const start = offset && offset > 0 ? offset : 0;
         return offset !== undefined || limit !== undefined

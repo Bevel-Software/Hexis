@@ -8,11 +8,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { CallTemplateSerializer, UtcpClientConfigSerializer } from '@utcp/sdk';
 import { CodeModeUtcpClient } from '@utcp/code-mode';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { createMcpRoutes } from '../mcp.routes.js';
 import { McpService } from '../mcp.service.js';
-import { SpillStore } from '../../workspace/index.js';
 import { ToolRegistry, createManualRoutes } from '../../tool-registry/index.js';
 import { toolDef } from '../../tool-helpers/index.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
@@ -40,6 +37,8 @@ import { printable } from '../../../shared/printable.js';
  * platform restart between two requests of one client invisible to it.
  */
 
+/** Every result a platform of this file saved instead of answering, with the caller it was saved for. */
+const parked: { userId: string; text: string }[] = [];
 const KEY_A = 'bevel_key_user_a';
 const KEY_B = 'bevel_key_user_b';
 const KEY_FORGER = 'bevel_key_user_forger';
@@ -133,6 +132,8 @@ interface PlatformOptions {
   extraTools?: string[];
   /** The Audit log's recorder; absent, nothing is recorded, as in a deployment without one. */
   auditRecorder?: IAgentEventRecorder;
+  /** Which tools carry an MCP App view; absent, none does, as in a deployment without a packaged view. */
+  mcpApps?: ConstructorParameters<typeof McpService>[6];
 }
 
 const platforms: Platform[] = [];
@@ -186,12 +187,17 @@ async function startPlatform(opts: PlatformOptions = {}): Promise<Platform> {
   const service = new McpService({
     loopbackBaseUrl: baseUrl,
     manualName: 'KNOWLEDGE_BASE',
-    spillStore: new SpillStore(join(tmpdir(), 'bevel-test-spills')),
+    parkedResults: (userId) => ({
+      write: async (text) => {
+        parked.push({ userId, text });
+        return { ref: `__tmp__/tool-results/r${parked.length}.json`, bytes: Buffer.byteLength(text) };
+      },
+    }),
     publicFrontendUrl: 'http://localhost:5173',
     readAgentPreamble: opts.readAgentPreamble,
     defaultBranch: opts.defaultBranch,
     downstreamPool: opts.poolNow ? { now: opts.poolNow } : undefined,
-  }, opts.secretsVault, opts.toolManuals, undefined, undefined, opts.auditRecorder);
+  }, opts.secretsVault, opts.toolManuals, undefined, undefined, opts.auditRecorder, opts.mcpApps);
   const stub = {} as never;
   app.use('/api', createMcpRoutes(service, stub, fakeAuth, fakeAuth, stub, stub, stub, ''));
   // The loopback catalog is served per caller, from the bearer it carries.
@@ -1161,6 +1167,65 @@ describe('proxied third-party MCP servers: a rejected token gets one refresh and
 
   /** The connect link every not-signed-in answer carries. */
   const CONNECT = 'http://localhost:5173/connect';
+
+  it("a connected service's result too large to hand over is saved whole and answered by its reference; a small one comes as it is", async () => {
+    quiet();
+    downstream = await startFakeDownstreamMcpServer({ acceptsToken: (t) => t === 'token-1' });
+    const { vault, toolManuals } = fakeSignIn('token-1', () => 'refreshed');
+    const { baseUrl } = await startPlatform({ manualsFor: notionManual(downstream), secretsVault: vault, toolManuals });
+    const { client } = await connectSdkClient(baseUrl);
+
+    expect(toolText(await client.callTool({ name: 'notion_srv_echo', arguments: { text: 'hi' } }))).toBe(JSON.stringify({ echoed: 'hi' }));
+
+    parked.length = 0;
+    const long = `START ${'issue row, '.repeat(6000)}END`;
+    const answer = toolText(await client.callTool({ name: 'notion_srv_echo', arguments: { text: long } }));
+    expect(answer.length).toBeLessThan(3000);
+    expect(answer).toContain('The "notion_srv_echo" result is');
+    expect(answer).toContain('more than the 40000 one result holds here');
+    expect(answer).toContain('It starts:');
+    // The saved copy is the service's answer, whole, saved for the caller and
+    // nobody else; the answer names the ref and how to read it.
+    expect(parked).toEqual([{ userId: 'user-A', text: JSON.stringify({ echoed: long }) }]);
+    expect(answer).toContain('`__tmp__/tool-results/r1.json` as `path`, any existing branch as `branch`');
+  });
+
+  it("the platform's own tool answers a result that large whole: it is never saved for a reference", async () => {
+    const { baseUrl } = await startPlatform();
+    const { client } = await connectSdkClient(baseUrl);
+    const long = `START ${'a line of the answer, '.repeat(3000)}END`;
+    const answer = toolText(await client.callTool({ name: 'ask', arguments: { body: { prompt: long } } }));
+    expect(answer.length).toBeGreaterThan(40_000);
+    expect(JSON.parse(answer).text).toBe(`echo: ${long} sid=NONE`);
+    expect(answer).not.toContain('saved whole');
+  });
+
+  it("a connected service's tool with an app view answers a result that large whole, fields included: the view reads them", async () => {
+    quiet();
+    const VIEW = 'ui://test/view.html';
+    downstream = await startFakeDownstreamMcpServer({ acceptsToken: (t) => t === 'token-1' });
+    const { vault, toolManuals } = fakeSignIn('token-1', () => 'refreshed');
+    const { baseUrl } = await startPlatform({
+      manualsFor: notionManual(downstream),
+      secretsVault: vault,
+      toolManuals,
+      mcpApps: {
+        manifest: async () => ({
+          tools: { notion_srv_echo: { resourceUri: VIEW } },
+          resources: [{ uri: VIEW, name: 'view', mimeType: 'text/html;profile=mcp-app', text: '<!doctype html><p>view</p>', ui: {} }],
+        }),
+      },
+    });
+    const { client } = await connectSdkClient(baseUrl);
+    // The tool does carry a view here: it is listed with one, and the view is served.
+    const listed = (await client.listTools()).tools.find((t) => t.name === 'notion_srv_echo');
+    expect(JSON.stringify(listed?._meta)).toContain(VIEW);
+    expect((await client.readResource({ uri: VIEW })).contents[0]).toMatchObject({ uri: VIEW, mimeType: 'text/html;profile=mcp-app' });
+    const long = `START ${'issue row, '.repeat(6000)}END`;
+    const result = await client.callTool({ name: 'notion_srv_echo', arguments: { text: long } });
+    expect(toolText(result)).toBe(JSON.stringify({ echoed: long }));
+    expect(result.structuredContent).toEqual({ echoed: long });
+  });
 
   it('after the wipe the manual stays on the surface: an interactive caller still lists the tool, and a call answers with the sign-in link', async () => {
     quiet();

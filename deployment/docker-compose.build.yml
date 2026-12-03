@@ -126,11 +126,9 @@ services:
     volumes:
       - workspaces:/app/apps/server/workspaces
       - backups:/app/apps/server/backups
-      - spills:/app/apps/server/tool-chain-spills
     logging: *bounded-logging
 
 volumes:
   pgdata:
   workspaces:
   backups:
-  spills:
