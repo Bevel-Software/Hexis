@@ -19,7 +19,7 @@ export interface TenantHostSettings {
   readonly port: number;
   readonly nodeEnv: string;
   readonly trustProxy: string;
-  /** Each tenant's workspaces live under `<workspacesRoot>/<slug>`; its backups, spills and caches beside them. */
+  /** Each tenant's workspaces live under `<workspacesRoot>/<slug>`; its backups, uploads and caches beside them. */
   readonly workspacesRoot: string;
   readonly kbTemplateDir: string;
   readonly starterPacksDir: string;
@@ -173,7 +173,6 @@ export function tenantConfigFrom(record: TenantRecord, settings: TenantHostSetti
     mcpOAuthTokenPrefix: `${tenantId}-mcp_`,
     workspacesRoot: path.resolve(settings.workspacesRoot, slug),
     backupsRoot: besideWorkspaces('backups'),
-    spillRoot: besideWorkspaces('tool-chain-spills'),
     agentUploadsRoot: besideWorkspaces('agent-uploads'),
     docExtractCacheRoot: besideWorkspaces('doc-extract-cache'),
     jwtSecret: secrets.jwtSecret,

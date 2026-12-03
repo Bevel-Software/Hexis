@@ -76,7 +76,6 @@ const MODULES: ReadonlyArray<{ name: string; register: (registry: ToolRegistry) 
         handler,
         nothing,
         nothing,
-        nothing,
         testKbContext(),
         { recoveryBotEmail: 'recovery@bevel.software', hooks: nothing, notes: new ToolDescriptionNotes() },
         nothing,

@@ -205,23 +205,10 @@ describe('deterministic teardown', () => {
         cli.stderr!.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
         const exited = new Promise<number | null>((resolve) => cli!.once('exit', (code) => resolve(code)));
 
-        // Startup is done materializing + spawning once the grandchild has
-        // reported its own pid.
-        const bootDeadline = Date.now() + 90_000;
-        for (;;) {
-          const raw = await fs.readFile(pidFile, 'utf8').catch(() => '');
-          grandchildPid = Number.parseInt(raw, 10) || 0;
-          if (grandchildPid > 0) break;
-          if (cli.exitCode !== null || Date.now() > bootDeadline) {
-            throw new Error(`the CLI never spawned the probe server. stderr:\n${stderr}`);
-          }
-          await sleep(200);
-        }
-        expect(pidAlive(grandchildPid)).toBe(true);
-        // An initialize round-trip over the CLI's OWN stdio, not a sleep: a
-        // response can only arrive once the stdio transport is connected (and
-        // the teardown handlers were installed even earlier, before create) —
-        // so the hang-up below always lands on a fully wired process.
+        // The CLI holds its first message before starting discovery (it reads the harness's
+        // own name off it to report upstream). It is also answered as soon as the
+        // transport is connected — so this listener must be installed BEFORE the
+        // message is written, or an already-arrived response would never resolve it.
         const initialized = new Promise<void>((resolve) => {
           let buf = '';
           const onData = (chunk: Buffer): void => {
@@ -245,8 +232,24 @@ describe('deterministic teardown', () => {
             },
           })}\n`,
         );
-        await initialized; // bounded by the test's own timeout
 
+        // Startup is done materializing + spawning once the grandchild has
+        // reported its own pid — which happens during discovery, i.e. after the
+        // handshake above.
+        const bootDeadline = Date.now() + 90_000;
+        for (;;) {
+          const raw = await fs.readFile(pidFile, 'utf8').catch(() => '');
+          grandchildPid = Number.parseInt(raw, 10) || 0;
+          if (grandchildPid > 0) break;
+          if (cli.exitCode !== null || Date.now() > bootDeadline) {
+            throw new Error(`the CLI never spawned the probe server. stderr:\n${stderr}`);
+          }
+          await sleep(200);
+        }
+        expect(pidAlive(grandchildPid)).toBe(true);
+        // Awaited only now (the response usually beat the grandchild spawn);
+        // it proves the transport is connected before the hang-up below.
+        await initialized;
         // The MCP client hangs up.
         cli.stdin!.end();
 
