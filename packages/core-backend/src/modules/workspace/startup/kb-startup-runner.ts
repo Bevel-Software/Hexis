@@ -73,6 +73,16 @@ export interface KbStartupRunnerOptions {
   /** The start of the deployment this server-worker belongs to, when it is one of several. */
   bootId?: string;
   kbRepoUrl: () => string;
+  /**
+   * The lock on a checkout, the one the git layer takes for every git command
+   * that writes a checkout's index. The phase takes it too around its own
+   * index writes (bringing a working copy up to its remote, its commit, its
+   * rollback): on a redeploy the outgoing process may still be committing to
+   * the same checkouts, and the lock's holder clears what a dead git process
+   * left there, which is only safe if no index writer runs outside it.
+   * Absent (a suite), the phase takes none.
+   */
+  checkouts?: { run<T>(key: string, fn: () => Promise<T>): Promise<T> };
   workspacesRoot: string;
   /**
    * Where a working copy of a repository that is no longer the configured one
@@ -591,7 +601,7 @@ export class KbStartupRunner {
       }
 
       for (const h of handles.values()) {
-        await this.finalize(h);
+        await this.inCheckout(h.name, () => this.finalize(h));
       }
       // The repository's garbage collection, once per boot, with every
       // branch's work landed and nothing served yet: automatic collection is
@@ -619,7 +629,7 @@ export class KbStartupRunner {
       // pre-existing state in a surviving working clone that no op ever
       // touched. Each reset targets the handle's recorded pre-phase sha, so
       // even a created-but-unpushed finalize commit is rolled back.
-      for (const h of handles.values()) await h.resetUncommitted().catch(() => {});
+      for (const h of handles.values()) await this.inCheckout(h.name, () => h.resetUncommitted()).catch(() => {});
       return;
     } finally {
       // The drafts served from the repository are read through the steps'
@@ -1340,7 +1350,7 @@ export class KbStartupRunner {
       const shape = await workingCopyShape(repoDir);
       const hasGit = shape !== 'none';
       if ((shape === 'worktree' || shape === 'clone') && (await this.hasCommit(repoDir))) {
-        return this.updateClone(branch, repoDir, shape === 'worktree');
+        return this.inCheckout(branch, () => this.updateClone(branch, repoDir, shape === 'worktree'));
       }
       if (pass > PASSES_OVER_ONE_WORKING_COPY) {
         throw new Error('it kept changing while this start was preparing it; something else is working on it');
@@ -1496,6 +1506,11 @@ export class KbStartupRunner {
 
   private fetchWindow(): FetchOptions {
     return { maxAgeMs: STARTUP_FETCH_WINDOW_MS, fetchedSince: this.fetchedSince() };
+  }
+
+  /** `fn` holding the checkout lock of `branch` (see `checkouts`), as one reservation. */
+  private inCheckout<T>(branch: string, fn: () => Promise<T>): Promise<T> {
+    return this.opts.checkouts ? this.opts.checkouts.run(workspaceIdForBranch(branch), fn) : fn();
   }
 
   private async updateClone(branch: string, repoDir: string, worktree = false): Promise<string> {

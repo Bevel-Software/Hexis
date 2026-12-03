@@ -9,6 +9,7 @@ import { NodeGitRunner } from '../../../version-control/git/node-git-runner.js';
 import { gitCredentials, type IGitRunner } from '../../../../shared/git.contract.js';
 import type { OnServerStart, ServerStartContext, StepResult } from '../on-server-start.js';
 import { newKbStartupRunner } from '../../../../__tests__/workspace-service.js';
+import { WorkspaceIdMutex, checkoutUnderRoot, leftoverIndexLockRemover } from '../../../kb-fs/index.js';
 
 /**
  * The startup phase on a knowledge base of WORKTREES: it opens every branch as
@@ -610,4 +611,32 @@ describe('the repository address changes', () => {
       expect((await git(checkoutOf(DEFAULT_BRANCH), ['rev-parse', '--abbrev-ref', 'HEAD'])).trim()).toBe(DEFAULT_BRANCH);
     },
   );
+});
+
+describe('a checkout a stopped server left an index.lock in', () => {
+  it("is brought up to its remote and committed to by the next start, under the checkout's lock, and the file is gone", async () => {
+    await makeRunner([touchDefault]).runAll();
+    const checkout = checkoutOf(DEFAULT_BRANCH);
+    const lock = path.resolve(checkout, (await git(checkout, ['rev-parse', '--git-path', 'index.lock'])).trim());
+    // The remote moved on while the server was down, and the kill left the lock behind.
+    await commitIn(seed, 'moved.md', 'moved on');
+    await git(seed, ['push', '-q', 'origin', DEFAULT_BRANCH]);
+    await fs.writeFile(lock, '');
+
+    const log = { info: vi.fn(), warn: vi.fn() };
+    const checkouts = new WorkspaceIdMutex(undefined, leftoverIndexLockRemover({ checkoutOf: checkoutUnderRoot(workspacesRoot, 'knowledge-base'), log }));
+    const held = vi.spyOn(checkouts, 'run');
+    await makeRunner([step('write', async (ctx) => {
+      const h = await ctx.defaultBranch();
+      await h.repoDir();
+      h.write('maintained.md', 'by the boot');
+      return { outcome: 'ok' };
+    })], { checkouts }).runAll();
+
+    expect(await git(upstream, ['show', `${DEFAULT_BRANCH}:moved.md`])).toBe('moved on');
+    expect(await git(upstream, ['show', `${DEFAULT_BRANCH}:maintained.md`])).toBe('by the boot');
+    await expect(fs.access(lock)).rejects.toThrow();
+    expect(held.mock.calls.map(([key]) => key)).toEqual([DEFAULT_BRANCH, DEFAULT_BRANCH]);
+    expect(log.info).toHaveBeenCalledTimes(1);
+  });
 });

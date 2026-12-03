@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isAbsence } from '../../shared/fs.contract.js';
+import type { ILogger } from '../../shared/logger.contract.js';
 
 /**
  * Where a checkout's git directory is, read from its `.git` without spawning
@@ -50,4 +51,60 @@ export async function gitDirOf(checkoutDir: string): Promise<string | null> {
   if (stat.isDirectory()) return dotGit;
   if (!stat.isFile()) return null;
   return readGitfile(dotGit);
+}
+
+/**
+ * What a checkout's lock does, once granted exclusively, before its holder's
+ * work: remove the `index.lock` a git process left in that checkout's git
+ * directory when it died (a container stopped, a server-worker killed, a
+ * deadline's SIGKILL). Git never removes such a file itself, and every later
+ * command that writes the index refuses at once while it is there.
+ *
+ * Safe only because of WHO calls it: the holder of the checkout's lock, which
+ * every platform command that writes that checkout's index runs under, and
+ * which no other holder shares. Holding it is what says no git command of the
+ * platform is writing that index now, so the file is a leftover. Read-only
+ * commands do not take the file at all (`GIT_OPTIONAL_LOCKS=0`, set on every
+ * command the runner starts). No age test: see the ticket's decision 4.
+ *
+ * `checkoutOf` names the checkout a lock key stands for, or null when the key
+ * names none this can touch; a checkout with no `.git` holds nothing to
+ * remove. Never throws: a file that could not be looked at or removed is left
+ * for git, whose own refusal then reaches the caller, as it did before.
+ */
+export function leftoverIndexLockRemover(opts: {
+  checkoutOf: (key: string) => string | null;
+  log: Pick<ILogger, 'info' | 'warn'>;
+}): (key: string) => Promise<void> {
+  return async (key) => {
+    const checkout = opts.checkoutOf(key);
+    if (checkout === null) return;
+    try {
+      const gitDir = await gitDirOf(checkout);
+      if (gitDir === null) return;
+      await fs.unlink(path.join(gitDir, 'index.lock'));
+    } catch (err) {
+      if (isAbsence(err)) return;
+      opts.log.warn('could not remove a leftover index.lock; git will report it', {
+        checkout: key,
+        error: (err as NodeJS.ErrnoException).code ?? String(err),
+      });
+      return;
+    }
+    opts.log.info('removed an index.lock left by a git process that is no longer running', { checkout: key });
+  };
+}
+
+/**
+ * The checkout a workspace id names: `<workspacesRoot>/<id>/<kbDirName>`, or
+ * null for an id that is not one folder directly under the root (`..`, a
+ * separator, empty), which names no checkout this may touch.
+ */
+export function checkoutUnderRoot(workspacesRoot: string, kbDirName: string): (workspaceId: string) => string | null {
+  const root = path.resolve(workspacesRoot);
+  return (workspaceId) => {
+    const dir = path.resolve(root, workspaceId);
+    if (path.dirname(dir) !== root || path.basename(dir) !== workspaceId) return null;
+    return path.join(dir, kbDirName);
+  };
 }
