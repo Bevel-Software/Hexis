@@ -16,7 +16,6 @@ import { DraftSearchFolders, FloatingReads, GitDraftStore, GitStoreObjects, Ripg
 import { registerWorkspaceTools } from '../workspace.tools.js';
 import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { ToolDescriptionNotes } from '../agent-access.gate.js';
-import { SpillStore } from '../spill-store.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import type { WorkspaceService } from '../workspace.service.js';
@@ -182,7 +181,6 @@ async function start(service: WorkspaceService): Promise<string> {
     router,
     auth,
     createToolHandlerFactory(resolve),
-    new SpillStore(path.join(root, 'spills')),
     new DocExtractService(path.join(root, 'doc-cache'), extractor),
     accessControl,
     testKbContext({ kbDirName: KB_DIR }),
