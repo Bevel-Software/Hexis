@@ -102,6 +102,31 @@ describe('the seeded access templates, resolved', () => {
     expect(await svc.canWrite(workspaceId, 'admin@x.io', 'Plugins/personal-ali/access.md')).toBe(true);
   });
 
+  it('a personal KNOWLEDGE folder and a personal plugin at the new path resolve the same: owner only, root read: everyone or not', async () => {
+    const files = {
+      'roles.yaml': ROLES_YAML,
+      'KnowledgeBase/personal/ali-u1/access.md': personalAccessMd(OWNER),
+      'KnowledgeBase/personal/ali-u1/diary.md': '# Diary\n',
+      'KnowledgeBase/Shared.md': '# Shared\n',
+      'Plugins/personal/ali-u1/plugin.json': '{"name":"personal-u1"}',
+      'Plugins/personal/ali-u1/access.md': personalAccessMd(OWNER),
+      'Plugins/personal/ali-u1/skills/weekly/SKILL.md': '# Weekly\n',
+    };
+    const privatePaths = ['KnowledgeBase/personal/ali-u1/diary.md', 'KnowledgeBase/personal/ali-u1/access.md', 'Plugins/personal/ali-u1/skills/weekly/SKILL.md'];
+    for (const root of ['---\nowner:\n  - Admin\n---\nread:\n  - everyone\nwrite:\n  - Admin\n', '---\nowner:\n  - Admin\n---\nread:\n  - Admin\n']) {
+      const svc = await makeService({ ...files, 'access.md': root });
+      for (const reader of ['bob@x.io', 'admin@x.io']) {
+        const got = await svc.canReadBatch(workspaceId, reader, privatePaths);
+        expect([...got.values()], reader).toEqual([false, false, false]);
+        expect(await svc.canWrite(workspaceId, reader, 'KnowledgeBase/personal/ali-u1/new.md'), reader).toBe(false);
+      }
+      const owner = await svc.canReadBatch(workspaceId, OWNER.email, privatePaths);
+      expect([...owner.values()]).toEqual([true, true, true]);
+      expect(await svc.canWrite(workspaceId, OWNER.email, 'KnowledgeBase/personal/ali-u1/new.md')).toBe(true);
+      expect(await svc.canOwner(workspaceId, OWNER.email, 'KnowledgeBase/personal/ali-u1')).toBe(true);
+    }
+  });
+
   it("the owner reads, writes and owns their space; nobody else writes it", async () => {
     const svc = await makeService({ ...PERSONAL, 'access.md': '---\nowner:\n  - Admin\n---\nwrite:\n  - Admin\n' });
     const skill = 'Plugins/personal-ali/skills/weekly/SKILL.md';

@@ -264,3 +264,19 @@ export async function deleteWorkspace(workspaceId: string): Promise<void> {
   const res = await authFetch(`/api/workspace/${workspaceId}`, { method: 'DELETE' });
   if (!res.ok) throw await toApiError(res);
 }
+
+/**
+ * Ensure the caller's personal knowledge folder
+ * (`<knowledge root>/personal/<email part>-<id>/`) exists — what the tree calls
+ * before the first item added under "Personal". Idempotent; the server answers
+ * once the folder's private `access.md` is COMMITTED, so the item may follow at
+ * once. `path` is repo-relative.
+ */
+export async function ensurePersonalKnowledgeFolder(): Promise<{ path: string; created: boolean }> {
+  const res = await authFetch('/api/knowledge/personal', { method: 'POST' });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Couldn't prepare your personal folder.");
+  }
+  return (await res.json()) as { path: string; created: boolean };
+}

@@ -36,6 +36,7 @@ import { setLogger } from '../../../shared/logging.js';
 import type { ILogger } from '../../../shared/logger.contract.js';
 import { AccessDeniedError } from '../../access-model/index.js';
 import { proposalTitleFor } from '../write-denial.js';
+import { personalAccessMd } from '../../plugins/index.js';
 import { NOT_FOUND_NEXT_STEP } from '../not-found.js';
 import { compileCheck, exampleArguments } from '@bevel-software/platform-mcp-core';
 
@@ -5819,5 +5820,61 @@ describe('a move preview judges the destination as it will be', () => {
       expect(dry.body.reason).toContain('already exists');
       expect(String(await fs.readFile(KB('Work/Notes/note.md'), { encoding: 'utf-8' }))).toContain('note');
     });
+  });
+});
+
+/**
+ * A person's personal knowledge folder, through the read tools, with the REAL
+ * access service over its seeded `access.md` — and the repository root opened
+ * to everyone, the usual way an administrator opens a knowledge base up.
+ * Nobody but the owner gets anything from it: not another person, not Admin.
+ */
+describe('a personal knowledge folder is read by its owner alone', () => {
+  const KB = (p: string) => `${KB_DIR}/${p}`;
+  const OWNER = { name: 'Ali Vega', email: 'ali@x.io' };
+  const FOLDER = 'KnowledgeBase/personal/ali-u1';
+  const rules = (): IAccessControl =>
+    new AccessControlService(
+      { getWorkspacePath: async () => tempDir, ensureRemotesFetched: async () => undefined } as unknown as WorkspaceService,
+      KB_DIR,
+      realDisk(),
+    );
+
+  async function seeded(caller: string): Promise<string> {
+    const base = await start('write', rules(), caller);
+    await fs.writeFile(KB('roles.yaml'), 'roles:\n  Admin:\n    - admin@x.io\n');
+    await fs.writeFile(KB('access.md'), '---\nowner:\n  - Admin\n---\nread:\n  - everyone\nwrite:\n  - Admin\n');
+    await fs.writeFile(KB(`${FOLDER}/access.md`), personalAccessMd(OWNER));
+    await fs.writeFile(KB(`${FOLDER}/diary.md`), 'my private needle\n');
+    await fs.writeFile(KB('KnowledgeBase/Shared.md'), 'a shared needle\n');
+    return base;
+  }
+
+  const grepPaths = async (base: string) =>
+    ((await (await post(`${base}/api/agent/tools/grep`, { pattern: 'needle', path: KB_DIR })).json()) as {
+      matches: { path: string }[];
+    }).matches.map((m) => m.path);
+  const listed = async (base: string, path: string) => {
+    const res = await post(`${base}/api/agent/tools/list_files`, { path });
+    return res.status === 200 ? ((await res.json()) as { entries: { name: string }[] }).entries.map((e) => e.name) : [];
+  };
+
+  for (const caller of ['admin@x.io', 'bob@x.io']) {
+    it(`${caller} gets nothing from it through read_file, grep or list_files`, async () => {
+      const base = await seeded(caller);
+      expect((await post(`${base}/api/agent/tools/read_file`, { path: KB(`${FOLDER}/diary.md`) })).status).not.toBe(200);
+      const paths = await grepPaths(base);
+      expect(paths).toContain(KB('KnowledgeBase/Shared.md'));
+      expect(paths.filter((p) => p.includes('/personal/'))).toEqual([]);
+      expect(await listed(base, KB(FOLDER))).toEqual([]);
+      // (Its NAME in the parent's listing is another ticket's: hx-pp-private-folder-names-hidden.)
+    });
+  }
+
+  it('its owner reads, finds and lists it', async () => {
+    const base = await seeded(OWNER.email);
+    expect((await post(`${base}/api/agent/tools/read_file`, { path: KB(`${FOLDER}/diary.md`) })).status).toBe(200);
+    expect(await grepPaths(base)).toContain(KB(`${FOLDER}/diary.md`));
+    expect(await listed(base, KB(FOLDER))).toContain('diary.md');
   });
 });

@@ -25,6 +25,7 @@ import {
   PinOff,
   Users,
   Undo2,
+  Lock,
 } from 'lucide-react';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import {
@@ -64,6 +65,9 @@ import {
 } from '../../change-requests';
 import { cancelPullRequest } from '../../pr';
 import { snapshotEntries } from '../utils/readDroppedEntries';
+import { isInsideFolder, splitPersonalFolder } from '../utils/personal-folder';
+import { ensurePersonalKnowledgeFolder } from '../services/workspace.api';
+import { AuthContext } from '../../auth';
 import { useSearchParams } from 'react-router-dom';
 import { CR_FILE_PARAM, CR_PARAM, useFileNav } from '../routing/kb-routes';
 import { rawFileUrl } from '../services/workspace.api';
@@ -1053,6 +1057,39 @@ function RowNotice({
 
 const DRAG_MIME = 'application/x-workspace-path';
 
+/**
+ * The caller's personal knowledge folder, for the rows below it: where it is
+ * (a workspace path), whether it is on disk yet, and how to make it. A write
+ * into it before it exists makes it first (`beforePersonalWrite`), so its
+ * private rules land before anything that should be under them.
+ */
+interface PersonalFolder {
+  path: string;
+  exists: boolean;
+  /** Makes the folder; answers its workspace path, which the server found by the id. */
+  ensure(): Promise<string>;
+}
+const PersonalFolderContext = createContext<PersonalFolder | null>(null);
+
+/**
+ * `target` as a write may use it: unchanged, unless it is inside the personal
+ * folder and that folder is not there yet — then the folder is made first and
+ * the path re-rooted on the one the server answered (the folder is found by
+ * the id, so it may sit under an older email part). Throws when the folder
+ * cannot be made, and the write is then not attempted.
+ */
+function useBeforePersonalWrite(): (target: string) => Promise<string> {
+  const personal = useContext(PersonalFolderContext);
+  return useCallback(
+    async (target: string) => {
+      if (!personal || personal.exists || !isInsideFolder(target, personal.path)) return target;
+      const made = await personal.ensure();
+      return made + target.slice(personal.path.length);
+    },
+    [personal],
+  );
+}
+
 export function FileTreeNode({
   entry,
   depth,
@@ -1061,9 +1098,12 @@ export function FileTreeNode({
   reserved = false,
   absent = false,
   root,
+  privateMark = false,
 }: {
   entry: FileTreeEntry;
   depth: number;
+  /** Marks the row as readable by the caller alone (the "Personal" entry). */
+  privateMark?: boolean;
   // Overrides the depth-based default for whether this node starts expanded.
   // The explorer's Knowledge/Skills roots use this so their own children start
   // collapsed regardless of depth (auto-reveal on deep links still wins).
@@ -1118,6 +1158,7 @@ export function FileTreeNode({
   // Which tree this row belongs to, so an upload's banners land here and not
   // in the other tree on the same page.
   const uploadTarget = useUploadTarget();
+  const beforeWrite = useBeforePersonalWrite();
   // One shared fetch behind this — see `OpenChangeRequestsProvider`.
   const openChangeRequests = useOpenChangeRequests();
   const suggestions = useSuggestions();
@@ -1227,9 +1268,12 @@ export function FileTreeNode({
    */
   const uploadAfterGate = useCallback(
     (input: UploadInput, targetDir: string) => {
-      void dispatchUpload(input, targetDir, uploadTarget);
+      void beforeWrite(targetDir).then(
+        (dir) => dispatchUpload(input, dir, uploadTarget),
+        (err: unknown) => alert(`Couldn't save to your personal folder:\n${err instanceof Error ? err.message : String(err)}`),
+      );
     },
-    [dispatchUpload, uploadTarget],
+    [beforeWrite, dispatchUpload, uploadTarget],
   );
 
   // Where this row's own writes go. Keyed to the PATH, not to `isRoot`: the
@@ -1427,7 +1471,7 @@ export function FileTreeNode({
           run: async () => {
             try {
               setMoveError(null);
-              await moveEntry(sourcePath, newPath);
+              await moveEntry(sourcePath, await beforeWrite(newPath));
             } catch (err) {
               // Same surfacing as rename — a refused move (a name already
               // taken here, a folder the caller may not write) must not read
@@ -1456,7 +1500,7 @@ export function FileTreeNode({
       if (files.length === 0) return;
       uploadAfterGate({ kind: 'files', files }, targetDir);
     },
-    [entry, isRoot, uploadAfterGate, moveEntry, confirm, kbDirName, isAdmin],
+    [entry, isRoot, uploadAfterGate, moveEntry, beforeWrite, confirm, kbDirName, isAdmin],
   );
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -1582,6 +1626,15 @@ export function FileTreeNode({
             ) : (
               <span className="truncate">{entry.name}</span>
             )}
+            {privateMark && (
+              <span
+                className="ml-1 inline-flex shrink-0 items-center gap-0.5 text-label text-ink-faint"
+                title="Only you can see this folder"
+              >
+                <Lock size={10} aria-hidden="true" />
+                Private
+              </span>
+            )}
           </button>
           <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
             {createButtons}
@@ -1611,8 +1664,9 @@ export function FileTreeNode({
                     // 403. Unmounting first breaks that cycle.
                     setCreating(null);
                     try {
-                      if (kind === 'file') await createFile(fullPath);
-                      else await createDirectory(fullPath);
+                      const target = await beforeWrite(fullPath);
+                      if (kind === 'file') await createFile(target);
+                      else await createDirectory(target);
                     } catch (err) {
                       // Surface the refusal (a protected branch's write gate,
                       // or the read-before-write gate: "You don't have
@@ -2415,6 +2469,9 @@ export function FileExplorer({
   fileOnScreen = true,
 }: { roots?: readonly string[]; lead?: GivenNode; fileOnScreen?: boolean } = {}) {
   const { openFilePath, dispatchUpload, kbDirName } = useWorkspace();
+  // Read through the context, so a tree drawn without an `AuthContext` (a
+  // host app's, a test's) still draws: nobody signed in has no personal folder.
+  const user = useContext(AuthContext)?.user ?? null;
   const claims = useRootClaims();
   const { openFile } = useFileNav();
   const [dragOver, setDragOver] = useState(false);
@@ -2529,7 +2586,7 @@ export function FileExplorer({
       const narrowed = roots
         .map((name) => kids.find((c) => c.type === 'directory' && c.name.toLowerCase() === name.toLowerCase()))
         .filter((e): e is FileTreeEntry => e !== undefined);
-      return { knowledge: null, roots: narrowed, looseFiles: [] };
+      return { knowledge: null, personal: null, roots: narrowed, looseFiles: [] };
     }
     const claimed = (name: string) => appClaimingRoot(claims, name) !== undefined;
     const knowledgeBase = findDir(KNOWLEDGE_BASE_DIR);
@@ -2553,24 +2610,41 @@ export function FileExplorer({
     // synthetic so it can relabel `KnowledgeBase` and absorb the stray
     // content folders; it reuses KnowledgeBase's own path so file ops on the
     // row still resolve.
+    // The caller's personal folder is shown once, as "Personal" above
+    // Knowledge, whether or not it exists yet; never as a folder inside it.
+    const split = knowledgeBase && user ? splitPersonalFolder(knowledgeBase, user) : null;
     const knowledge: FileTreeEntry | null = knowledgeBase
       ? {
           ...knowledgeBase,
           name: 'Knowledge',
-          children: [...(knowledgeBase.children ?? []), ...otherDirs],
+          children: [...(split ? split.children : (knowledgeBase.children ?? [])), ...otherDirs],
         }
       : otherDirs.length > 0
         ? { name: 'Knowledge', relativePath: otherDirs[0].relativePath, type: 'directory', children: otherDirs }
         : null;
     return {
       knowledge,
+      personal: split ? { entry: split.personal, exists: split.exists } : null,
       roots: [DATA_DIR, AGENTS_DIR, WORKFLOWS_DIR]
         .filter((name) => !claimed(name))
         .map(asSection)
         .filter((e): e is FileTreeEntry => e !== null),
       looseFiles: kids.filter((c) => c.type === 'file'),
     };
-  }, [checkout, roots, claims]);
+  }, [checkout, roots, claims, user]);
+
+  const personal = sections?.personal ?? null;
+  const personalFolder = useMemo<PersonalFolder | null>(
+    () =>
+      personal && kbDirName
+        ? {
+            path: personal.entry.relativePath,
+            exists: personal.exists,
+            ensure: async () => `${kbDirName}/${(await ensurePersonalKnowledgeFolder()).path}`,
+          }
+        : null,
+    [personal, kbDirName],
+  );
 
   // The flat tree of a clone that predates the split, less the roots an app
   // claims: still the checkout row, with its own path and actions, so a
@@ -2694,6 +2768,20 @@ export function FileExplorer({
           null
         ) : sections ? (
           <>
+            {sections.personal && (
+              // Reserved: the platform's folder, never renamed, moved or
+              // deleted from here. Absent until the first item added under it.
+              <PersonalFolderContext.Provider value={personalFolder}>
+                <FileTreeNode
+                  entry={sections.personal.entry}
+                  depth={0}
+                  reserved
+                  absent={!sections.personal.exists}
+                  privateMark
+                  initiallyExpanded={false}
+                />
+              </PersonalFolderContext.Provider>
+            )}
             {sections.knowledge && (
               <FileTreeNode entry={sections.knowledge} depth={0} collapseChildren />
             )}

@@ -503,7 +503,7 @@ describe('PluginProvisionService.deletePlugin', () => {
 
   it('never deletes a personal folder through the plugin door', async () => {
     await h.svc.ensurePersonalPlugin(USER);
-    const folder = personalPluginFolderName(USER.id);
+    const folder = 'personal/ali-u1-abcd'; // <plugins root>/personal/<email part>-<id>
     await expect(h.svc.deletePlugin(USER, folder)).rejects.toMatchObject({ status: 404 });
     await expect(fs.stat(path.join(h.dir, KB, 'Plugins', folder))).resolves.toBeDefined();
   });
@@ -530,15 +530,16 @@ describe('PluginProvisionService.deletePlugin', () => {
 describe('PluginProvisionService.ensurePersonalPlugin', () => {
   it('creates the private personal folder once, then reports it as existing', async () => {
     const h = await makeHarness();
-    const folder = personalPluginFolderName(USER.id);
+    const folder = 'personal/ali-u1-abcd'; // <plugins root>/personal/<email part>-<id>
 
     const first = await h.svc.ensurePersonalPlugin(USER);
     expect(first).toEqual({
       folder,
       path: `Plugins/${folder}`,
       skillsDir: `Plugins/${folder}/skills`,
-      name: folder,
-      displayName: folder,
+      // The identifier a personal plugin has always had: the path moved, the identity did not.
+      name: personalPluginFolderName(USER.id),
+      displayName: personalPluginFolderName(USER.id),
       created: true,
     });
     const accessMd = await fs.readFile(
@@ -575,7 +576,7 @@ describe('PluginProvisionService.ensurePersonalPlugin', () => {
 
   it('two concurrent ensures both succeed — one creates, the other reports existing', async () => {
     const h = await makeHarness();
-    const folder = personalPluginFolderName(USER.id);
+    const folder = 'personal/ali-u1-abcd'; // <plugins root>/personal/<email part>-<id>
     const [a, b] = await Promise.all([
       h.svc.ensurePersonalPlugin(USER),
       h.svc.ensurePersonalPlugin(USER),
