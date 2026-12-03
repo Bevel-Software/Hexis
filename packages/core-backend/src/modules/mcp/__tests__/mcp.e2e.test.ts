@@ -8,11 +8,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { CallTemplateSerializer, UtcpClientConfigSerializer } from '@utcp/sdk';
 import { CodeModeUtcpClient } from '@utcp/code-mode';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { createMcpRoutes } from '../mcp.routes.js';
 import { McpService } from '../mcp.service.js';
-import { SpillStore } from '../../workspace/index.js';
 import { ToolRegistry, createManualRoutes } from '../../tool-registry/index.js';
 import { toolDef } from '../../tool-helpers/index.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
@@ -40,6 +37,8 @@ import { printable } from '../../../shared/printable.js';
  * platform restart between two requests of one client invisible to it.
  */
 
+/** Every result a platform of this file saved instead of answering, with the caller it was saved for. */
+const parked: { userId: string; text: string }[] = [];
 const KEY_A = 'bevel_key_user_a';
 const KEY_B = 'bevel_key_user_b';
 const KEY_FORGER = 'bevel_key_user_forger';
@@ -188,7 +187,12 @@ async function startPlatform(opts: PlatformOptions = {}): Promise<Platform> {
   const service = new McpService({
     loopbackBaseUrl: baseUrl,
     manualName: 'KNOWLEDGE_BASE',
-    spillStore: new SpillStore(join(tmpdir(), 'bevel-test-spills')),
+    parkedResults: (userId) => ({
+      write: async (text) => {
+        parked.push({ userId, text });
+        return { ref: `__tmp__/tool-results/r${parked.length}.json`, bytes: Buffer.byteLength(text) };
+      },
+    }),
     publicFrontendUrl: 'http://localhost:5173',
     readAgentPreamble: opts.readAgentPreamble,
     defaultBranch: opts.defaultBranch,
@@ -1173,18 +1177,17 @@ describe('proxied third-party MCP servers: a rejected token gets one refresh and
 
     expect(toolText(await client.callTool({ name: 'notion_srv_echo', arguments: { text: 'hi' } }))).toBe(JSON.stringify({ echoed: 'hi' }));
 
+    parked.length = 0;
     const long = `START ${'issue row, '.repeat(6000)}END`;
     const answer = toolText(await client.callTool({ name: 'notion_srv_echo', arguments: { text: long } }));
     expect(answer.length).toBeLessThan(3000);
     expect(answer).toContain('The "notion_srv_echo" result is');
     expect(answer).toContain('more than the 40000 one result holds here');
     expect(answer).toContain('It starts:');
-    const ref = /saved whole as `(__tool_chain_spill__\/[^`]+)`/.exec(answer)?.[1];
-    expect(ref).toBeDefined();
-    // The saved copy is the service's answer, whole.
-    const stored = await new SpillStore(join(tmpdir(), 'bevel-test-spills')).read(ref!);
-    expect(stored).toBe(JSON.stringify({ echoed: long }));
-    expect(answer).toContain(`(${Buffer.byteLength(stored)} bytes)`);
+    // The saved copy is the service's answer, whole, saved for the caller and
+    // nobody else; the answer names the ref and how to read it.
+    expect(parked).toEqual([{ userId: 'user-A', text: JSON.stringify({ echoed: long }) }]);
+    expect(answer).toContain('`__tmp__/tool-results/r1.json` as `path`, any existing branch as `branch`');
   });
 
   it("the platform's own tool answers a result that large whole: it is never saved for a reference", async () => {
@@ -1194,7 +1197,7 @@ describe('proxied third-party MCP servers: a rejected token gets one refresh and
     const answer = toolText(await client.callTool({ name: 'ask', arguments: { body: { prompt: long } } }));
     expect(answer.length).toBeGreaterThan(40_000);
     expect(JSON.parse(answer).text).toBe(`echo: ${long} sid=NONE`);
-    expect(answer).not.toContain('saved whole as');
+    expect(answer).not.toContain('saved whole');
   });
 
   it("a connected service's tool with an app view answers a result that large whole, fields included: the view reads them", async () => {

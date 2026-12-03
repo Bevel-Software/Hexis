@@ -57,7 +57,7 @@ import type { KbLayout } from '@bevel-software/platform-shared';
 import { bevelSecretsLoaderConfig, type ForcedRefreshOutcome, type ISecretsVaultService, scopesCovered, userSecretGap } from '../secrets-vault/index.js';
 import { EXTERNAL_KB_MANUAL_NAME } from '../tool-manuals/index.js';
 import type { IToolManualService } from '../tool-manuals/index.js';
-import type { SpillStore } from '../workspace/index.js';
+import type { ParkedResults } from '../workspace/index.js';
 import { installFileBodies } from '../code-mode/index.js';
 import type { HiddenToolSource } from '../../shared/hidden-tools.js';
 import { seedBevelHostedManualVars } from '../../shared/utcp-namespace.js';
@@ -108,8 +108,8 @@ export { CONNECTION_META_KEY };
 export interface McpProxyOptions {
   loopbackBaseUrl: string;
   manualName: string;
-  /** Shared spill store for oversized `call_tool_chain` results (parity with the in-process agent). */
-  spillStore: SpillStore;
+  /** Where a caller's oversized results are saved: that caller's own tmp folder (parity with the in-process agent). */
+  parkedResults: ParkedResults;
   /** Public web address of the frontend, for the needs-authorization setup link. */
   publicFrontendUrl: string;
   /**
@@ -947,7 +947,7 @@ export class McpService {
       if (META_TOOL_NAMES.has(toolName)) {
         // A meta-tool is the platform's own; its inner tool calls (a chain's)
         // are recorded one by one through the instrumented client.
-        const run = () => this.dispatchMetaTool(client, toolName, args);
+        const run = () => this.dispatchMetaTool(client, toolName, args, userId);
         return audit ? audit.call(toolName, args, run, isErrorResult) : run();
       }
       /**
@@ -1029,7 +1029,7 @@ export class McpService {
       // view reads its fields from there.
       const structured = apps !== null && Object.hasOwn(apps.tools, proxied.mcpName);
       const run = () =>
-        this.dispatch(client, proxied, request, extra, catalogNames.get(proxied.manualName) ?? proxied.manualName, structured);
+        this.dispatch(client, proxied, request, extra, catalogNames.get(proxied.manualName) ?? proxied.manualName, userId, structured);
       return audit ? audit.call(proxied.utcpName, args, run, isErrorResult) : run();
     }));
 
@@ -2116,6 +2116,8 @@ export class McpService {
     extra: { sendNotification: (n: any) => Promise<void> },
     /** The tool's manual by its CATALOG name, which is what the credential catalog keys by. */
     catalogName: string,
+    /** The caller, whose own tmp folder a result too large to answer is saved in. */
+    userId: string,
     structured = false,
   ): Promise<CallToolResult> {
     const progressToken = request.params._meta?.progressToken;
@@ -2138,7 +2140,7 @@ export class McpService {
         // A connected service's tool only: the platform's own tools bound what they answer themselves,
         // and `read_file` is how a parked result is read back. Nor a tool with an app view: the view
         // reads the result's fields, and a reference has none.
-        ...(tool.manualName !== EXTERNAL_KB_MANUAL_NAME && !structured ? { park: this.opts.spillStore } : {}),
+        ...(tool.manualName !== EXTERNAL_KB_MANUAL_NAME && !structured ? { park: this.opts.parkedResults(userId) } : {}),
       },
     );
   }
@@ -2167,16 +2169,17 @@ export class McpService {
    * Handle a code-mode meta-tool. The shared implementation reflects on this
    * request's client, so `list_tools`/`tools_info` describe exactly the catalog
    * this request discovered and `call_tool_chain` runs in that client's
-   * isolated-vm — resolving over loopback with the caller's key. The workspace
-   * spill store is passed in so an oversized chain result comes back as a
+   * isolated-vm — resolving over loopback with the caller's key. An oversized
+   * chain result is saved in the caller's own tmp folder and comes back as a
    * `read_file`-able ref rather than a wall of JSON.
    */
   private async dispatchMetaTool(
     client: CodeModeUtcpClient,
     name: string,
     args: Record<string, unknown>,
+    userId: string,
   ): Promise<CallToolResult> {
-    return dispatchMetaTool(client, name, args, this.opts.spillStore);
+    return dispatchMetaTool(client, name, args, this.opts.parkedResults(userId));
   }
 }
 

@@ -22,7 +22,6 @@ import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { UuidSessionSink, type ISessionSink } from '../session-sink.js';
 import { FIRST_RUN_SECTION_ID, STARTER_GUIDE_FILE, firstRunNote, type FirstRunStarterSource } from '../first-run.js';
 import { SESSION_ID_DESCRIPTION, ToolDescriptionNotes } from '../agent-access.gate.js';
-import { SpillStore } from '../spill-store.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import { OCTET_STREAM_FALLBACK_NOTE } from '../file-readers/content-mode.js';
@@ -385,7 +384,7 @@ async function start(
   const app = express();
   app.use(express.json());
   const router = express.Router();
-  registerWorkspaceTools(registry, router, fakeAuth, toolHandler, new SpillStore(join(tmpdir(), 'bevel-test-spills')), new DocExtractService(docCacheDir, extractor), access, testKbContext({ kbDirName: KB_DIR }), {
+  registerWorkspaceTools(registry, router, fakeAuth, toolHandler, new DocExtractService(docCacheDir, extractor), access, testKbContext({ kbDirName: KB_DIR }), {
     // The hooks and the notes a test registers against; with neither
     // registered (the default, and every Hexis-only deployment) the gate
     // refuses nothing and the descriptions say nothing extra.
@@ -2591,7 +2590,7 @@ describe('start_session', () => {
     sessionExtractor = extractor;
     registerWorkspaceTools(
       registry, router, auth, toolHandler,
-      new SpillStore(join(tmpdir(), 'bevel-test-spills')), new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor), access, testKbContext({ kbDirName: KB_DIR }),
+      new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor), access, testKbContext({ kbDirName: KB_DIR }),
       { recoveryBotEmail: RECOVERY_BOT, hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() },
       new RoutineWritePolicyService(),
       sink ?? fakeSessionSink,
@@ -2651,7 +2650,7 @@ describe('start_session', () => {
       const extractor = new WorkerDocumentExtractor();
       registerWorkspaceTools(
         registry, express.Router(), ((_req, _res, next) => next()) as express.RequestHandler, (() => () => {}) as never,
-        new SpillStore(join(tmpdir(), 'bevel-test-spills')), new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor), allowAll, testKbContext({ kbDirName: KB_DIR }),
+        new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor), allowAll, testKbContext({ kbDirName: KB_DIR }),
         { recoveryBotEmail: RECOVERY_BOT, hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() },
         new RoutineWritePolicyService(),
         {} as never,
@@ -2777,7 +2776,7 @@ describe('start_session', () => {
     const extractor = new WorkerDocumentExtractor();
     registerWorkspaceTools(
       registry, router, noopAuth, (() => () => {}) as never,
-      new SpillStore(join(tmpdir(), 'bevel-test-spills')), new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor), allowAll, testKbContext({ kbDirName: KB_DIR }),
+      new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor), allowAll, testKbContext({ kbDirName: KB_DIR }),
       { recoveryBotEmail: RECOVERY_BOT, hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() },
       new RoutineWritePolicyService(),
       {} as never,
@@ -2961,7 +2960,6 @@ describe('branch is a required parameter in the tool contract', () => {
       router,
       noopAuth,
       toolHandler,
-      new SpillStore(join(tmpdir(), 'bevel-test-spills')),
       new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor),
       allowAll,
       testKbContext({ kbDirName: KB_DIR }),
@@ -3186,22 +3184,14 @@ describe('the tools place an unprefixed path inside the repository', () => {
     expect(await besideCheckout()).toEqual([]);
   });
 
-  it('leaves a spill ref alone — it belongs to no workspace', async () => {
-    const base = await start();
-    const res = await tool(base, 'read_file', { path: '__tool_chain_spill__/nope.json' });
-    // Absent, not refused as a path: the ref reached the spill store as written.
-    expect(res.status).not.toBe(400);
-  });
-
-  it('gives that exception to read_file alone — for every other tool the ref is a path', async () => {
-    // `read_file` is the only tool that consumes a spill ref. Anywhere else,
-    // `__tool_chain_spill__/…` is an ordinary string, and leaving it unnormalised
-    // would be a workspace-relative path that never reached the repository —
-    // beside the checkout, which is the whole bug. So it is placed under the
-    // checkout like any other prefix-less path, and names a file that is not there.
+  it('reads the retired `__tool_chain_spill__/…` ref as an ordinary path, for every tool', async () => {
+    // A saved result is a tmp ref now. The old prefix is an ordinary string:
+    // placed under the checkout like any other prefix-less path, where it
+    // names a file that is not there.
     const base = await start();
     const ref = '__tool_chain_spill__/nope.json';
     for (const [name, body] of [
+      ['read_file', { path: ref }],
       ['file_stat', { path: ref }],
       ['delete_file', { path: ref }],
       ['copy_file', { src: ref, dest: `${KB_DIR}/copied.md` }],
@@ -3212,7 +3202,7 @@ describe('the tools place an unprefixed path inside the repository', () => {
       // The answer names the path the tool actually looked at, and it is the
       // one under the checkout — the ref was normalised, not exempted.
       expect(answer, name).toContain(`${KB_DIR}/__tool_chain_spill__`);
-      expect(res.status, `${name}: ${answer}`).not.toBe(200);
+      expect(res.status, `${name}: ${answer}`).toBe(404);
     }
     // And nothing was written beside the checkout on the way.
     expect(await besideCheckout()).toEqual([]);

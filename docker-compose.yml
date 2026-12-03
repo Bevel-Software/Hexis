@@ -237,8 +237,6 @@ services:
       - workspaces:/app/apps/server/workspaces
       # Diff-review backup ledger (sibling of `workspaces` by config default).
       - backups:/app/apps/server/backups
-      # `call_tool_chain` spill files (sibling of `workspaces` by default).
-      - spills:/app/apps/server/tool-chain-spills
     logging: *bounded-logging
 
   # Public HTTPS in one step, for a server with NO reverse proxy of its own —
@@ -309,7 +307,6 @@ volumes:
   pgdata:
   workspaces:
   backups:
-  spills:
   # Only used by the `https` profile (the caddy service above).
   caddy_data:
   caddy_config:

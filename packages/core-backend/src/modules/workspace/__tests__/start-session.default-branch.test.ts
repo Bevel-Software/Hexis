@@ -17,7 +17,6 @@ import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import { STARTER_GUIDE_FILE, firstRunNote } from '../first-run.js';
 import { RoutineWritePolicyService } from '../routine-write-policy.js';
-import { SpillStore } from '../spill-store.js';
 import { registerWorkspaceTools } from '../workspace.tools.js';
 
 /**
@@ -84,7 +83,6 @@ async function startSession(kb: KbContext, defaultWorkspaceDir?: string): Promis
     router,
     auth,
     toolHandlerFactory(resolve),
-    new SpillStore(join(tmpdir(), 'bevel-test-spills')),
     new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor),
     allowAll,
     kb,

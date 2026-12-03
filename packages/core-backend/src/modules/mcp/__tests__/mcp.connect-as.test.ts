@@ -3,10 +3,8 @@ import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { CONNECTION_META_KEY, McpService, type McpCaller } from '../mcp.service.js';
-import { SpillStore } from '../../workspace/index.js';
+import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 import { ToolRegistry, createManualRoutes } from '../../tool-registry/index.js';
 import { toolDef } from '../../tool-helpers/index.js';
 import type { ConnectionScopeWire } from '../../agent-scope/index.js';
@@ -108,7 +106,7 @@ async function harness(opts: { revisionInProcess?: boolean } = {}) {
   const mcp = new McpService({
     loopbackBaseUrl: state.base,
     manualName: 'KNOWLEDGE_BASE',
-    spillStore: new SpillStore(join(tmpdir(), 'bevel-test-spills')),
+    parkedResults: fakeParkedResults,
     publicFrontendUrl: 'http://localhost:5173',
     // As the composition root wires it: the revision, and the agent the
     // connection is narrowed to, answered by a function for the caller the

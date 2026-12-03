@@ -1304,7 +1304,7 @@ export async function createHexisMcpServer(
       try {
         const name = request.params.name;
         if (META_TOOL_NAMES.has(name)) {
-          // No spill store: this process has nowhere to park an oversized chain
+          // Nothing handed in: this process has nowhere to save an oversized chain
           // result that `read_file` could read back, so the shared dispatcher
           // returns a truncation notice instead of a ref that resolves nowhere.
           return await dispatchMetaTool(live, name, request.params.arguments ?? {});
