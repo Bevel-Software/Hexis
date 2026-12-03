@@ -230,7 +230,7 @@ describe('dispatchMetaTool answers a failed chain', () => {
   it('saves an oversized SUCCESS and answers the ref, the branch to read it on, and how', async () => {
     const { client, callToolChain } = clientWith([]);
     callToolChain.mockResolvedValueOnce({ result: 'x'.repeat(5_000), logs: [] });
-    const park = { write: vi.fn(async () => ({ ref: '__tmp__/tool-results/a.json', branch: 'main', bytes: 5_120 })) };
+    const park = { write: vi.fn(async (_text: string) => ({ ref: '__tmp__/tool-results/a.json', branch: 'main', bytes: 5_120 })) };
     const res = await dispatchMetaTool(client, 'call_tool_chain', { code: 'return 1', max_output_size: 1_000 }, park);
     const payload = JSON.parse(resultText(res)) as { success: boolean; truncated: boolean; result_ref: string; message: string };
     expect(payload).toMatchObject({
@@ -241,6 +241,7 @@ describe('dispatchMetaTool answers a failed chain', () => {
       result_bytes: 5_120,
     });
     expect(payload.message).toContain('`__tmp__/tool-results/a.json` as `path`, `main` as `branch`');
-    expect(park.write).toHaveBeenCalledOnce();
+    // The saved copy is the result and its logs, whole.
+    expect(park.write.mock.calls).toEqual([[JSON.stringify({ result: 'x'.repeat(5_000), logs: [] }, null, 2)]]);
   });
 });

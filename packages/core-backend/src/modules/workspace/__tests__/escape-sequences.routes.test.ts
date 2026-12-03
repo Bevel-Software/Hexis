@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LocalFilesystem } from '@mastra/core/workspace';
 import { ToolRegistry, createManualRoutes, GUIDE_FIRST_SENTENCE } from '../../tool-registry/index.js';
 import { createToolHandlerFactory, VersionControlHooks, createMcpRoutes, McpService } from '../../../__tests__/tool-wiring.js';
+import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 import type { ToolContext } from '../../tool-helpers/index.js';
 import type { ToolAuth } from '../../tool-auth/index.js';
 import type { IAccessControl } from '../../access/index.js';
@@ -163,7 +164,7 @@ async function startPlatform(): Promise<Platform> {
   const service = new McpService({
     loopbackBaseUrl: baseUrl,
     manualName: 'KNOWLEDGE_BASE',
-    parkedResults: () => ({ write: async (text: string) => ({ ref: '__tmp__/tool-results/test.json', branch: 'main', bytes: text.length }) }),
+    parkedResults: fakeParkedResults,
     publicFrontendUrl: 'http://localhost:5173',
   });
   const stub = {} as never;

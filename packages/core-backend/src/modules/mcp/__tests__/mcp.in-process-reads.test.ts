@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallTemplate } from '@utcp/sdk';
 import { McpService, type McpCaller } from '../mcp.service.js';
+import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 import { createManualRoutes, ToolRegistry } from '../../tool-registry/index.js';
 import { toolDef, ToolError } from '../../tool-helpers/index.js';
 import type { AgentEventInput } from '../../audit/index.js';
@@ -130,7 +131,7 @@ async function harness(opts: HarnessOptions = {}) {
     {
       loopbackBaseUrl: state.base,
       manualName: 'KNOWLEDGE_BASE',
-      parkedResults: () => ({ write: async (text: string) => ({ ref: '__tmp__/tool-results/test.json', branch: 'main', bytes: text.length }) }),
+      parkedResults: fakeParkedResults,
       publicFrontendUrl: 'http://localhost:5173',
       readCatalogRevision: async () => ({ revision: 'rev-1' }),
       readManualList: async (bearer, { remoteOnly }) => {

@@ -39,13 +39,14 @@ Until 0.43 a tool result too large to return was saved in a folder of its own
 (`tool-chain-spills`, the `spills` volume), where anyone holding its
 reference could read it. From 0.44 it is saved in the calling account's own
 folder of the workspace's `tmp/`, on the `workspaces` volume: only that
-account reads it back, and an hourly job removes it after seven days.
+account reads it back, and an hourly job removes it within seven days.
 
 Nothing reads the old folder any more, and nothing empties it. After
 upgrading, take the `spills` mount out of your compose file if you copied an
 older one, and delete the volume (`docker volume rm <project>_spills`) or the
-folder (`SPILL_ROOT`, by default `tool-chain-spills` beside the workspaces
-root). A reference handed out before the upgrade no longer resolves.
+folder (`tool-chain-spills` beside the workspaces root, or wherever the
+retired `SPILL_ROOT` setting pointed before the upgrade). A reference handed
+out before the upgrade no longer resolves.
 
 ### Several server-workers (0.43+)
 

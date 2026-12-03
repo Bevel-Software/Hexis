@@ -29,6 +29,7 @@ import { agentFile, agentScopeOver, inMemoryKb } from './in-memory-kb.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpService } from '../../mcp/mcp.service.js';
+import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 
 /**
  * Every agent surface a connection reaches, behind the REAL auth gate, tool
@@ -179,7 +180,7 @@ async function mcpClient(base: string, key: string): Promise<Client> {
   const mcp = new McpService({
     loopbackBaseUrl: base,
     manualName: 'KNOWLEDGE_BASE',
-    parkedResults: () => ({ write: async (text: string) => ({ ref: '__tmp__/tool-results/test.json', branch: 'main', bytes: text.length }) }),
+    parkedResults: fakeParkedResults,
     publicFrontendUrl: 'http://localhost:5173',
   });
   const server = await mcp.createRequestServer(

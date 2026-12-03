@@ -22,6 +22,7 @@ import { WorkerDocumentExtractor, type WorkerDocumentExtractorOptions } from '..
 import type { IAccessControl } from '../../modules/access/access-control.interface.js';
 import { createMcpRoutes } from '../../modules/mcp/mcp.routes.js';
 import { McpService } from '../../modules/mcp/mcp.service.js';
+import { fakeParkedResults } from '../../__tests__/parked-results.js';
 import { testKbContext } from '../../__tests__/kb-context.js';
 import { xrefPdf } from '../../modules/workspace/file-readers/__tests__/fixtures/damaged-pdf.js';
 
@@ -157,7 +158,7 @@ async function startPlatform(extractorOpts: WorkerDocumentExtractorOptions = {})
   const mcp = new McpService({
     loopbackBaseUrl: baseUrl,
     manualName: 'KNOWLEDGE_BASE',
-    parkedResults: () => ({ write: async (text: string) => ({ ref: '__tmp__/tool-results/test.json', branch: 'main', bytes: text.length }) }),
+    parkedResults: fakeParkedResults,
     publicFrontendUrl: 'http://localhost:5173',
   });
   const stub = {} as never;

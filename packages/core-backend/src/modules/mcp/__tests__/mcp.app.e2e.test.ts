@@ -7,6 +7,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { MCP_APP_MIME_TYPE, MCP_APP_UI_META_KEY } from '@bevel-software/platform-mcp-core';
 import { createMcpRoutes } from '../mcp.routes.js';
 import { McpService } from '../mcp.service.js';
+import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 import { createManualRoutes } from '../../tool-registry/manual.routes.js';
 import { ToolRegistry } from '../../tool-registry/tool-registry.js';
 import { toolDef } from '../../tool-helpers/tool-def.js';
@@ -82,7 +83,7 @@ async function connect(opts: { serveApps?: boolean } = {}) {
     {
       loopbackBaseUrl: baseUrl,
       manualName: 'KNOWLEDGE_BASE',
-      parkedResults: () => ({ write: async (text: string) => ({ ref: '__tmp__/tool-results/test.json', branch: 'main', bytes: text.length }) }),
+      parkedResults: fakeParkedResults,
       publicFrontendUrl: PUBLIC,
     },
     undefined,

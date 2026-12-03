@@ -6,6 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createMcpRoutes } from '../mcp.routes.js';
 import { McpService } from '../mcp.service.js';
+import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 import { FileBodyError } from '../../code-mode/index.js';
 import { createManualRoutes, ToolRegistry } from '../../tool-registry/index.js';
 
@@ -165,7 +166,7 @@ async function startPlatform(readFileBody?: (userId: string, ref: string) => Pro
   const service = new McpService({
     loopbackBaseUrl: baseUrl,
     manualName: 'KNOWLEDGE_BASE',
-    parkedResults: () => ({ write: async (text: string) => ({ ref: '__tmp__/tool-results/test.json', branch: 'main', bytes: text.length }) }),
+    parkedResults: fakeParkedResults,
     publicFrontendUrl: 'http://localhost:5173',
     ...(readFileBody ? { readFileBody } : {}),
   });

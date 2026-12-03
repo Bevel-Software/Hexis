@@ -3202,7 +3202,7 @@ describe('the tools place an unprefixed path inside the repository', () => {
       // The answer names the path the tool actually looked at, and it is the
       // one under the checkout — the ref was normalised, not exempted.
       expect(answer, name).toContain(`${KB_DIR}/__tool_chain_spill__`);
-      expect(res.status, `${name}: ${answer}`).not.toBe(200);
+      expect(res.status, `${name}: ${answer}`).toBe(404);
     }
     // And nothing was written beside the checkout on the way.
     expect(await besideCheckout()).toEqual([]);

@@ -85,7 +85,8 @@ undecryptable, so treat it as permanent.
   schema; a tenant's tables never share a name space with another's.
 - **Disk**: `<WORKSPACES_ROOT>/<slug>` for the tenant's clones, with its
   backups, agent uploads and document cache in sibling folders of the same
-  name.
+  name. Staged files (chat attachments, saved tool results) are inside the
+  clones' folder, in each workspace's `tmp/`.
 - **Settings and secrets**: the setup screen, the deployment settings and
   the secrets vault are per schema, so each tenant's admin configures their
   own.

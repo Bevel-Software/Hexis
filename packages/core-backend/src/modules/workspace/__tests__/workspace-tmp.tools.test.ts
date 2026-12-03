@@ -339,10 +339,12 @@ describe('read_file on a tmp ref answers exactly as the same file under a reposi
   it('a tool result saved for the caller reads back whole and in slices, on the branch its answer names', async () => {
     const base = await start();
     const text = JSON.stringify({ rows: 'ä row, '.repeat(50) });
-    const saved = await parkedResultsIn(service, () => DRAFT)(ME).write(text);
+    // Saved on the default branch, which is not the branch the calls here name by default.
+    const saved = await parkedResultsIn(service, () => PROTECTED)(ME).write(text);
 
     expect(saved.ref).toMatch(/^__tmp__\/tool-results\/[0-9a-f-]+\.json$/);
-    expect(saved).toMatchObject({ branch: DRAFT, bytes: Buffer.byteLength(text) });
+    expect(saved).toMatchObject({ branch: PROTECTED, bytes: Buffer.byteLength(text) });
+    expect((await call(base, 'read_file', { branch: DRAFT, path: saved.ref })).status).toBe(404);
     const whole = await call(base, 'read_file', { branch: saved.branch, path: saved.ref });
     expect(whole.status).toBe(200);
     expect(whole.body.content).toBe(text);
@@ -353,11 +355,12 @@ describe('read_file on a tmp ref answers exactly as the same file under a reposi
 
   it('a tool result saved for another account is not there for the caller', async () => {
     const base = await start();
-    const mine = await parkedResultsIn(service, () => DRAFT)(ME).write('mine');
-    const theirs = await parkedResultsIn(service, () => DRAFT)('someone-else').write('theirs');
+    const mine = await parkedResultsIn(service, () => PROTECTED)(ME).write('mine');
+    const theirs = await parkedResultsIn(service, () => PROTECTED)('someone-else').write('theirs');
 
     expect(theirs.ref).not.toBe(mine.ref);
-    const res = await call(base, 'read_file', { path: theirs.ref });
+    expect((await call(base, 'read_file', { branch: mine.branch, path: mine.ref })).body.content).toBe('mine');
+    const res = await call(base, 'read_file', { branch: theirs.branch, path: theirs.ref });
     expect(res.status).toBe(404);
     expect(JSON.stringify(res.body)).not.toContain('theirs');
   });
