@@ -2471,14 +2471,33 @@ export class WorkspaceService implements IWorkspaceService {
   /**
    * The bytes of the one file a tmp ref (`__tmp__/<path>`, see
    * `workspace-tmp.ts`) names in `ownerId`'s own folder of this workspace's
-   * `tmp/`, under the ref's rules: one file, nothing outside that folder, and
+   * `tmp/` (or, when it is not there, of the default branch's: see
+   * {@link inTmpOf}), under the ref's rules: one file, nothing outside that folder, and
    * a missing file — what somebody else staged included — a
    * `PathNotFoundError` naming the ref. This is how a distribution's own tool
    * reads a staged file without a reader of its own; the file tools read the
    * folder through the same resolver, as the calling user.
    */
   async readTmpFile(workspaceId: string, ownerId: string, ref: string): Promise<Buffer> {
-    return readTmpRef(this.workspaceDirForTmp(workspaceId), ownerId, ref);
+    return this.inTmpOf(workspaceId, (workspaceDir) => readTmpRef(workspaceDir, ownerId, ref));
+  }
+
+  /**
+   * A look at `workspaceId`'s `tmp/` and, when the file is not there, at the
+   * default branch's: what was staged where no branch was named (a tool
+   * result too large to answer, see `parked-results.ts`) lands on the default
+   * branch, and its owner reads it back whichever branch their call names.
+   * The owner's own folder in both, so nobody else's file is reached this way.
+   */
+  private async inTmpOf<T>(workspaceId: string, look: (workspaceDir: string) => Promise<T>): Promise<T> {
+    const named = this.workspaceDirForTmp(workspaceId);
+    try {
+      return await look(named);
+    } catch (err) {
+      const onDefault = this.workspaceDirForTmp(workspaceIdForBranch(this.kb.defaultBranch));
+      if (!(err instanceof PathNotFoundError) || onDefault === named) throw err;
+      return look(onDefault);
+    }
   }
 
   /**
@@ -2487,7 +2506,7 @@ export class WorkspaceService implements IWorkspaceService {
    * {@link readTmpFile} resolves it.
    */
   async statTmpFile(workspaceId: string, ownerId: string, ref: string): Promise<TmpFileStat> {
-    return statTmpRef(this.workspaceDirForTmp(workspaceId), ownerId, ref);
+    return this.inTmpOf(workspaceId, (workspaceDir) => statTmpRef(workspaceDir, ownerId, ref));
   }
 
   /**

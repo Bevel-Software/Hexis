@@ -16,7 +16,8 @@ export type ParkedResults = (ownerId: string) => ParkPort;
  * alone, and the hourly sweep removes it, like every other staged file.
  *
  * A tool call names no branch, so the result is staged in the default
- * branch's workspace and the answer names that branch as the one to read on.
+ * branch's workspace, which a tmp ref falls back to from any branch
+ * (`WorkspaceService.readTmpFile`): the read may name whichever branch.
  *
  * `read_file` reads a file holding a NUL character as binary and answers a
  * notice instead of its text. A chain's JSON never holds one, but a connected
@@ -29,15 +30,14 @@ export function parkedResultsIn(
 ): ParkedResults {
   return (ownerId) => ({
     async write(text) {
-      const branch = defaultBranch();
       const bytes = Buffer.from(text.replaceAll('\0', '\\u0000'), 'utf8');
       const ref = await workspace.stageTmpFile(
-        workspaceIdForBranch(branch),
+        workspaceIdForBranch(defaultBranch()),
         ownerId,
         `${PARKED_RESULTS_DIR}/${randomUUID()}.json`,
         bytes,
       );
-      return { ref, branch, bytes: bytes.byteLength };
+      return { ref, bytes: bytes.byteLength };
     },
   });
 }

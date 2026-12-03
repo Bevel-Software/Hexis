@@ -102,7 +102,7 @@ describe('call_tool_chain image scrub', () => {
     const chainClient = {
       callToolChain: vi.fn(async () => ({ result: { pic: sentinel, ok: true }, logs: [] as string[] })),
     } as unknown as CodeModeUtcpClient;
-    const spill = { write: vi.fn(async () => ({ ref: '__tmp__/tool-results/x.json', branch: 'main', bytes: 1 })) };
+    const spill = { write: vi.fn(async () => ({ ref: '__tmp__/tool-results/x.json', bytes: 1 })) };
     const tool = createCallToolChainTool(chainClient, spill, 'KNOWLEDGE_BASE') as unknown as {
       execute: (input: { code: string }) => Promise<unknown>;
     };
@@ -134,21 +134,20 @@ describe('call_tool_chain when the result cannot be delivered', () => {
         error?: string;
         logs?: string[];
         result_ref?: string;
-        result_branch?: string;
         message?: string;
       }>;
     };
     return tool.execute({ code: 'return 1', max_output_size: 1_000 });
   }
 
-  it('saves a result too large to return and answers the ref, the branch to read it on, and how', async () => {
+  it('saves a result too large to return and answers the ref and how to read it', async () => {
     const saved: string[] = [];
     const out = await runWith(
-      { write: async (text) => (saved.push(text), { ref: '__tmp__/tool-results/x.json', branch: 'main', bytes: text.length }) },
+      { write: async (text) => (saved.push(text), { ref: '__tmp__/tool-results/x.json', bytes: text.length }) },
       'x'.repeat(2_000),
     );
-    expect(out).toMatchObject({ success: true, truncated: true, result_ref: '__tmp__/tool-results/x.json', result_branch: 'main' });
-    expect(out.message).toContain('`__tmp__/tool-results/x.json` as `path`, `main` as `branch`');
+    expect(out).toMatchObject({ success: true, truncated: true, result_ref: '__tmp__/tool-results/x.json' });
+    expect(out.message).toContain('`__tmp__/tool-results/x.json` as `path`, any existing branch as `branch`');
     expect(JSON.parse(saved[0]!)).toEqual({ result: 'x'.repeat(2_000), logs: ['[LOG] halfway'] });
   });
 
@@ -166,7 +165,7 @@ describe('call_tool_chain when the result cannot be delivered', () => {
   it('answers with the reason when the chain\'s value cannot be serialized', async () => {
     // A BigInt, not a cycle: `omitImagePayloads` already replaces a cycle with
     // `"[Circular]"`, so a cyclic result serializes fine and is not this case.
-    const out = await runWith({ write: vi.fn(async () => ({ ref: 'r', branch: 'main', bytes: 1 })) }, { n: 1n });
+    const out = await runWith({ write: vi.fn(async () => ({ ref: 'r', bytes: 1 })) }, { n: 1n });
     expect(out.success).toBe(false);
     expect(out.error).toMatch(/could not be returned/);
     expect(out.error).toMatch(/BigInt/);

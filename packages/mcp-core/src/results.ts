@@ -938,10 +938,9 @@ export const PARKED_RESULT_LIMIT = 40_000;
 /** How much of a parked result's start the answer shows, so the agent sees its shape. */
 const PARKED_RESULT_PREVIEW = 1_500;
 
-/** A saved result: the ref `read_file` takes as `path`, the branch it takes as `branch`, and the saved size. */
+/** A saved result: the ref `read_file` takes as `path` (with any branch), and the saved size. */
 export interface ParkedResult {
   ref: string;
-  branch: string;
   bytes: number;
 }
 
@@ -958,7 +957,7 @@ export interface ParkPort {
 /** The one sentence that tells an agent how to read a saved result back. */
 export function howToReadParked(saved: ParkedResult): string {
   return (
-    `Read it with \`read_file\`: \`${saved.ref}\` as \`path\`, \`${saved.branch}\` as \`branch\`, and ` +
+    `Read it with \`read_file\`: \`${saved.ref}\` as \`path\`, any existing branch as \`branch\`, and ` +
     '`offset`/`limit`, counted in characters, to take it a slice at a time. Only you can read it, and it is kept for up to seven days.'
   );
 }

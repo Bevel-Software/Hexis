@@ -51,8 +51,8 @@ describe('dispatchToolCall', () => {
 
   describe('a result too large to hand over whole', () => {
     const saved: string[] = [];
-    const park = { limit: 100, write: vi.fn(async (text: string) => (saved.push(text), { ref: '__tmp__/tool-results/r1.json', branch: 'main', bytes: text.length })) };
-    const HOW_TO_READ = 'Read it with `read_file`: `__tmp__/tool-results/r1.json` as `path`, `main` as `branch`, and `offset`/`limit`, counted in characters';
+    const park = { limit: 100, write: vi.fn(async (text: string) => (saved.push(text), { ref: '__tmp__/tool-results/r1.json', bytes: text.length })) };
+    const HOW_TO_READ = 'Read it with `read_file`: `__tmp__/tool-results/r1.json` as `path`, any existing branch as `branch`, and `offset`/`limit`, counted in characters';
     const big = { issues: Array.from({ length: 40 }, (_, i) => ({ key: `HELP-${i}`, summary: 'a request' })) };
     const text = (r: { content: unknown[] }) => (r.content[0] as { text: string }).text;
 
@@ -107,7 +107,7 @@ describe('dispatchToolCall', () => {
     });
 
     it('counts the limit in characters: a result under it in characters and over it in bytes is handed over whole', async () => {
-      const write = vi.fn(async (t: string) => ({ ref: 'r', branch: 'main', bytes: Buffer.byteLength(t) }));
+      const write = vi.fn(async (t: string) => ({ ref: 'r', bytes: Buffer.byteLength(t) }));
       const umlauts = { text: 'ä'.repeat(80) };
       const whole = JSON.stringify(umlauts);
       expect(whole.length).toBeLessThan(100);

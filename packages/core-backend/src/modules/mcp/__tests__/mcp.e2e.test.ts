@@ -190,7 +190,7 @@ async function startPlatform(opts: PlatformOptions = {}): Promise<Platform> {
     parkedResults: (userId) => ({
       write: async (text) => {
         parked.push({ userId, text });
-        return { ref: `__tmp__/tool-results/r${parked.length}.json`, branch: 'main', bytes: Buffer.byteLength(text) };
+        return { ref: `__tmp__/tool-results/r${parked.length}.json`, bytes: Buffer.byteLength(text) };
       },
     }),
     publicFrontendUrl: 'http://localhost:5173',
@@ -1185,9 +1185,9 @@ describe('proxied third-party MCP servers: a rejected token gets one refresh and
     expect(answer).toContain('more than the 40000 one result holds here');
     expect(answer).toContain('It starts:');
     // The saved copy is the service's answer, whole, saved for the caller and
-    // nobody else; the answer names the ref and the branch to read it on.
+    // nobody else; the answer names the ref and how to read it.
     expect(parked).toEqual([{ userId: 'user-A', text: JSON.stringify({ echoed: long }) }]);
-    expect(answer).toContain('`__tmp__/tool-results/r1.json` as `path`, `main` as `branch`');
+    expect(answer).toContain('`__tmp__/tool-results/r1.json` as `path`, any existing branch as `branch`');
   });
 
   it("the platform's own tool answers a result that large whole: it is never saved for a reference", async () => {

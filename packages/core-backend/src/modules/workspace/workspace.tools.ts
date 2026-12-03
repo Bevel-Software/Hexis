@@ -2450,7 +2450,7 @@ export function registerWorkspaceTools(
       'Read a workspace file as text. Returns `{ path, content, canWrite }`. Per the shared content rule: text as ' +
       'text, documents and email as extracted text, an image as the picture, anything else as a one-line ' +
       'description. Also reads a `__tmp__/…` ref: a file you staged, or a tool result that was too large to ' +
-      'answer and was saved for you, on the branch its answer names. `offset`/`limit` slice the ' +
+      'answer and was saved for you (any existing `branch` reads that one). `offset`/`limit` slice the ' +
       'content (characters; ignored for an image): page through large files and ' +
       'saved results, never read multi-MB whole. `canWrite`: may you change this file directly on the default branch. ' +
       CAN_WRITE_CLAUSE,
