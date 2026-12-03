@@ -8,6 +8,7 @@ import type {
   LastSync,
   SyncRequest,
   SyncResult,
+  SyncStorePort,
   SyncVersionControlPort,
   SyncWorkspacePort,
 } from './kb-sync.interface.js';
@@ -48,6 +49,14 @@ export class KbSyncService implements IKbSyncService {
     private readonly workspaces: SyncWorkspacePort,
     private readonly now: () => number = () => Date.now(),
   ) {}
+
+  /** The branches with no checkout; none until told (a deployment that holds no branch that way is never told). */
+  private store: SyncStorePort | null = null;
+
+  /** A sync also brings the branches held with no checkout up to the remote (`StoreBranchSync`). */
+  syncBranchesWithoutCheckoutWith(store: SyncStorePort): void {
+    this.store = store;
+  }
 
   lastSync(): LastSync | null {
     return this.last;
@@ -175,6 +184,24 @@ export class KbSyncService implements IKbSyncService {
         } catch (err) {
           log.warn(`could not remove the clone of "${branch}":`, { detail: sanitizeError(err) });
         }
+      }
+    }
+
+    // The branches with no checkout: one fetch brings them all to the
+    // remote's commits, and a draft that holds commits not pushed yet is
+    // brought together with what was pushed there. Asked for the branches
+    // that have no clone here (a clone was pulled above), or for all.
+    const notCloned = results.filter((r) => r.outcome === 'not-cloned').map((r) => r.branch);
+    if (this.store && (request.branches === 'all' || notCloned.length > 0)) {
+      const answered = await this.store.sync(request.branches === 'all' ? 'all' : notCloned).catch((err: unknown) => {
+        log.warn('the branches with no checkout could not be synced:', { detail: sanitizeError(err) });
+        return [] as BranchSyncOutcome[];
+      });
+      for (const outcome of answered) {
+        const at = results.findIndex((r) => r.branch === outcome.branch);
+        // A clone's own answer stands: it was pulled, and says how that went.
+        if (at < 0) results.push(outcome);
+        else if (results[at]!.outcome === 'not-cloned') results[at] = outcome;
       }
     }
 

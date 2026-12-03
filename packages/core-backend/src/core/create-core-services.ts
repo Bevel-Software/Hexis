@@ -43,6 +43,7 @@ import { DeploymentSettingsService, retireMergedBranchesOn } from '../modules/se
 import { ToolReadOnlyHints } from '../modules/tool-registry/read-only-hints.js';
 import type { IToolReadOnlyHints } from '../modules/tool-registry/read-only-hints.contract.js';
 import { KbSyncService } from '../modules/kb-sync/kb-sync.service.js';
+import { StoreBranchSync } from '../modules/version-control/store-branch-sync.js';
 import { NodeFs } from '../modules/kb-fs/node-fs.js';
 import type { LockingFilesystemContext } from '../modules/kb-fs/index.js';
 import type { LocalFilesystem } from '@mastra/core/workspace';
@@ -2137,6 +2138,18 @@ async function buildCoreServices(
     kbRepository.fetchBesideMirror(beside);
     workspaceService.fetchBesideMirror(beside);
   }
+  // The remote's webhook (`POST /api/sync`) brings the branches with no
+  // checkout up to it too: one fetch for them all, and a draft ahead here is
+  // brought together with what was pushed to it there.
+  kbSyncService.syncBranchesWithoutCheckoutWith(
+    new StoreBranchSync({
+      runner: gitRunner,
+      repoDir: kbRepository.dir,
+      fetch: () => kbRepository.fetch({ maxAgeMs: 0, force: true }),
+      mirror: draftMirror,
+      moved: (branch) => eventBus.emit({ kind: 'fs-tree-changed', workspaceId: workspaceIdForBranch(branch), branch }),
+    }),
+  );
   const draftBundler = new DraftBundler({
     saves: draftSaves,
     runner: gitRunner,
