@@ -5,6 +5,7 @@ import { PG_TEST_TIMEOUT, PG_ADMIN_URL, dropScratchDatabases, openMigratedScratc
 import { BotService, GONE_REASON, GONE_SENTENCE } from '../bot.service.js';
 import { BotAddressBook } from '../bot-address-book.js';
 import type { BotDefinition, IBotDirectory } from '../index.js';
+import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
 
 /**
  * The bots mechanism on a real Postgres: a users row per bot the
@@ -291,5 +292,25 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
       expect.objectContaining({ id: 'clash', unavailable: 'its address belongs to a person' }),
     ]);
     expect(await service.actAs(PERSON.email, 'clash')).toBeNull();
+  });
+
+  // Several server-workers each keep a copy of the rows and an address book.
+  // A row made on one is read again on the others without their syncing, so
+  // a bot is a bot on every worker, never a person on the ones that did not make it.
+  it('a bot made on one server-worker is a bot on the others', async () => {
+    const { state, dir } = directory();
+    const hub = new MemorySignalHub();
+    const bookA = new BotAddressBook();
+    const bookB = new BotAddressBook();
+    const workerA = new BotService(db, dir, bookA, hub.join('a'));
+    const workerB = new BotService(db, dir, bookB, hub.join('b'));
+    await workerA.load();
+    await workerB.load();
+    expect(bookB.isBot('cross-worker@agent.hexis')).toBe(false);
+
+    state.defs = [def('cross-worker')];
+    await workerA.sync();
+    await hub.settled();
+    expect(bookB.isBot('cross-worker@agent.hexis')).toBe(true);
   });
 });

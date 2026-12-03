@@ -2,6 +2,7 @@ import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import { logger } from '../../shared/logging.js';
 import { canonicalEmail } from '../../shared/email-identity.js';
 import type { Database } from '../database/index.js';
+import type { ISignal, SignalTopic } from '../../contracts/state/index.js';
 import { users } from '../database/index.js';
 import { BotAddressBook, botAddress } from './bot-address-book.js';
 import {
@@ -15,6 +16,13 @@ import {
 } from './bots.contract.js';
 
 const log = logger('bots');
+
+/**
+ * Published by the server-worker that made, retired, brought back or renamed
+ * a bot's row. Every other worker reads the rows again into its own copy (and
+ * so its address book), so a bot made on one worker is a bot on all of them.
+ */
+export const BOTS_CHANGED: SignalTopic<null> = { name: 'bots-changed' };
 
 /** A bot id that can be the local part of an address: lowercase letters, digits, dots, hyphens and underscores. */
 const BOT_ID = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
@@ -64,6 +72,7 @@ interface BotRow {
  * definitions come from the distribution's {@link IBotDirectory}.
  */
 export class BotService implements IBots {
+  // eslint-disable-next-line bevel/no-worker-local-state -- a copy of the bots' rows, read from the users table before every use and read again on every worker when one changes them (BOTS_CHANGED)
   private rows = new Map<string, BotRow>();
 
   constructor(
@@ -77,7 +86,17 @@ export class BotService implements IBots {
      * and auth, and `core/__tests__/bot-check-wired.test.ts` checks that it does.
      */
     readonly addresses: BotAddressBook = new BotAddressBook(),
-  ) {}
+    /**
+     * The deployment's signal (`contracts/state`): a change to the rows made
+     * here is published, and one made on another worker is read here. Absent
+     * (a suite, a single worker), the rows are this object's own.
+     */
+    private readonly signal?: ISignal,
+  ) {
+    // Read again when another worker changed the rows, when a change may have
+    // been missed, and again until it can be when a read failed.
+    signal?.follow(BOTS_CHANGED, () => this.load());
+  }
 
   /**
    * Read the bots' rows into the address book. Call once at boot, before
@@ -110,6 +129,7 @@ export class BotService implements IBots {
     // retired or renamed a bot since this one last looked.
     this.rows = await this.readRows();
     const now = new Date();
+    let changed = false;
     for (const [id, defs] of grouped) {
       if (!BOT_ID.test(id)) continue;
       const name = defs[0].name.trim() || id;
@@ -122,6 +142,7 @@ export class BotService implements IBots {
           .onConflictDoNothing()
           .returning({ id: users.id, email: users.email, name: users.name });
         if (made) {
+          changed = true;
           this.rows.set(id, { id: made.id, botId: id, email: made.email, name: made.name, retiredAt: null });
           log.info(`bot "${id}" has a row of its own now`);
         } else {
@@ -140,6 +161,7 @@ export class BotService implements IBots {
           .update(users)
           .set({ botRetiredAt: null, name, updatedAt: now })
           .where(eq(users.id, row.id));
+        changed = true;
         if (row.retiredAt) log.info(`bot "${id}" is back, with the grants its address still has`);
         this.rows.set(id, { ...row, retiredAt: null, name });
       }
@@ -150,11 +172,13 @@ export class BotService implements IBots {
         .update(users)
         .set({ botRetiredAt: now, updatedAt: now })
         .where(and(eq(users.id, row.id), isNull(users.botRetiredAt)));
+      changed = true;
       this.rows.set(row.botId, { ...row, retiredAt: now });
       // Retired, not deleted: its grants stay written, so the same id coming back inherits them.
       log.info(`bot "${row.botId}" is retired: nothing can act as it, and its grants stay until removed`);
     }
     this.refreshAddresses();
+    if (changed) this.signal?.publish(BOTS_CHANGED, null);
     return grouped;
   }
 

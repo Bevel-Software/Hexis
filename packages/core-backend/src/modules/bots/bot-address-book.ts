@@ -11,6 +11,7 @@ import { DEFAULT_BOTS_DOMAIN, type IBotAddresses } from './bots.contract.js';
  * grant naming it never makes it a person, and nothing can act as it anyway.
  */
 export class BotAddressBook implements IBotAddresses {
+  // eslint-disable-next-line bevel/no-worker-local-state -- a copy of the bots' addresses for the synchronous access checks, replaced whole from the users table by `BotService`, on every worker when the rows change (BOTS_CHANGED)
   private addresses: ReadonlySet<string> = new Set();
 
   /** Replace what the book holds with the addresses of the bots `botIds`. */
