@@ -1485,6 +1485,14 @@ export class VersionControlService implements IVersionControlService {
     user: AuthUser,
     summary: string,
     onlyPaths?: string[],
+    /**
+     * `push: 'queued'`: the commit is made now and its push is left to the
+     * commit queue's worker, as a single file's save is. The caller is
+     * answered once the commit exists here; a push the host refuses raises
+     * the sync banner from the worker. Needs `onlyPaths` (the queue's row
+     * names one of them).
+     */
+    opts?: { push?: 'queued' },
   ): Promise<Change | null> {
     // A draft with no checkout holds the caller's writes as saves, each its
     // author's: they are made its commits now, by the bundler, and published
@@ -1502,9 +1510,27 @@ export class VersionControlService implements IVersionControlService {
     // case; a genuine failure still throws the typed agent-handoff error, with
     // the commit intact for the recovery flow — exactly like `runPendingCommit`.
     // Workspace id IS the encoded branch name (see workspace.service.ts).
-    if (change) {
-      await this.pushWithRecovery(workspaceId, decodeURIComponent(workspaceId), '(batch)', user);
+    if (!change) return change;
+    const carrier = opts?.push === 'queued' ? [...(onlyPaths ?? [])].sort()[0] : undefined;
+    if (carrier !== undefined) {
+      // One row carries the push: its own commit finds the path clean, sees
+      // the branch ahead of the remote, and pushes (`runPendingCommit`), with
+      // the queue's retries behind it. A queue that cannot take the row leaves
+      // the commit unshared with nothing to retry it, so the push is made here.
+      try {
+        await this.pendingCommits.enqueue({
+          workspaceId,
+          branch: decodeURIComponent(workspaceId),
+          path: carrier,
+          authorEmail: user.email,
+          authorName: user.name,
+        });
+        return change;
+      } catch (err) {
+        log.warn(`could not queue the push of a batch on workspace=${workspaceId}; pushing now:`, { err });
+      }
     }
+    await this.pushWithRecovery(workspaceId, decodeURIComponent(workspaceId), '(batch)', user);
     return change;
   }
 
@@ -2047,9 +2073,14 @@ export class VersionControlService implements IVersionControlService {
     branch: string,
     targetPath: string,
     user: AuthUser,
-    /** `summary` overrides the path-derived commit subject; see `commitFile`. */
-    opts?: { systemAuthorized?: boolean; skipValidation?: boolean; summary?: string },
+    /**
+     * `summary` overrides the path-derived commit subject; see `commitFile`.
+     * `push: false` commits and leaves the push to a later row of the same
+     * burst (the queue's worker pushes once for all of them).
+     */
+    opts?: { systemAuthorized?: boolean; skipValidation?: boolean; summary?: string; push?: boolean },
   ): Promise<void> {
+    const push = opts?.push !== false;
     // `skipValidation` is the worker telling us this commit is not the last of
     // a burst. The validator is advisory — it parses the whole KB to produce a
     // report nothing reads but the log — so running it once on the burst's
@@ -2075,7 +2106,7 @@ export class VersionControlService implements IVersionControlService {
       // the same cooperative recovery, so a conflicting divergence throws
       // and the worker's ladder takes over). No `file-changed` either way —
       // there's no new sha.
-      if (await this.git.hasUnpushedCommits(workspaceId)) {
+      if (push && (await this.git.hasUnpushedCommits(workspaceId))) {
         await this.pushWithRecovery(workspaceId, branch, targetPath, user, opts);
       }
       // Nothing landed here, so nothing is announced: the git layer reports
@@ -2083,7 +2114,7 @@ export class VersionControlService implements IVersionControlService {
       // retry this row is), and this row made none.
       return;
     }
-    const { pulled } = await this.pushWithRecovery(workspaceId, branch, targetPath, user, opts);
+    const { pulled } = push ? await this.pushWithRecovery(workspaceId, branch, targetPath, user, opts) : { pulled: false };
     this.events?.emit({
       kind: 'file-changed',
       workspaceId,

@@ -500,10 +500,8 @@ describe('LockingFilesystem — the caller judges under the lock', () => {
     // The dropped path stays OUT of the commit's scope — an unscoped commit
     // there would sweep in whatever another save left dirty on it — and
     // releases untouched, because this batch never wrote a byte to it.
-    expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'batch', [
-      'knowledge-base/a.md',
-      'knowledge-base/c.md',
-    ]);
+    // The push is the commit queue's: the batch is answered once committed.
+    expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'batch', ['knowledge-base/a.md', 'knowledge-base/c.md'], { push: 'queued' });
     expect(versionControl.releaseLockUntouched).toHaveBeenCalledWith('ws-feat', 'feat', 'knowledge-base/b.md', USER);
   });
 
@@ -583,7 +581,7 @@ describe('LockingFilesystem — the caller judges under the lock', () => {
     );
 
     expect(asked).toEqual([['knowledge-base/b.md', refusal]]);
-    expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'batch', ['knowledge-base/a.md', 'knowledge-base/c.md']);
+    expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'batch', ['knowledge-base/a.md', 'knowledge-base/c.md'], { push: 'queued' });
     await expect(fs.access(path.join(root, 'knowledge-base/b.md'))).rejects.toThrow();
     expect(await fs.readFile(path.join(root, 'knowledge-base/c.md'), 'utf-8')).toBe('C');
   });
@@ -656,7 +654,7 @@ describe('LockingFilesystem — the caller judges under the lock', () => {
 
     const locked = (versionControl.acquireLock as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[2]);
     expect(locked).not.toContain('knowledge-base/KnowledgeBase/Mine/access.md');
-    expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'batch', ['knowledge-base/other.md']);
+    expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'batch', ['knowledge-base/other.md'], { push: 'queued' });
     await expect(fs.access(path.join(root, 'knowledge-base/KnowledgeBase/Mine'))).rejects.toThrow();
   });
 });
@@ -902,7 +900,7 @@ describe('LockingFilesystem.writeFiles — a batch longer than a lease', () => {
     await vi.advanceTimersByTimeAsync(1.5 * LEASE_MS);
 
     await expect(landing).resolves.toEqual({});
-    expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'batch', [A, B]);
+    expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'batch', [A, B], { push: 'queued' });
     expect(await fs.readFile(path.join(root, A), 'utf-8')).toBe('A');
     expect(await fs.readFile(path.join(root, B), 'utf-8')).toBe('B');
     expect(versionControl.releaseLockNoCommit).toHaveBeenCalledWith('ws-feat', 'feat', A, USER);

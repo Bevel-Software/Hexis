@@ -1381,10 +1381,14 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     }
   }
 
-  /** Commit a batch's `paths` as one change, now. */
+  /**
+   * Commit a batch's `paths` as one change, now. Its push is the commit
+   * queue's, as a single file's save is: the caller is answered once the
+   * commit exists here, and never waits on the remote.
+   */
   protected commitBatch(summary: string, paths: string[]): Promise<Change | null> {
     const { versionControl, workspaceId, user } = this.lockContext;
-    return versionControl.commitChanges(workspaceId, user, summary, paths);
+    return versionControl.commitChanges(workspaceId, user, summary, paths, { push: 'queued' });
   }
 
   /** Release a lock whose path this filesystem saved: its commit is queued. */

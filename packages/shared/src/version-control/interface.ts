@@ -223,12 +223,18 @@ export interface IVersionControlService {
    * concurrent save whose commit is still queued, and an unscoped commit
    * would sweep them in under this caller's author/summary. Omitted → the
    * whole dirty set (legacy behavior for flows that own the workspace).
+   *
+   * `push: 'queued'` (with `onlyPaths`): the commit is made before this
+   * answers, and its push is left to the commit queue, as a single file's
+   * save is. A push the host refuses is then told by the sync banner, not by
+   * this call.
    */
   commitChanges(
     workspaceId: string,
     user: AuthUser,
     summary: string,
     onlyPaths?: string[],
+    opts?: { push?: 'queued' },
   ): Promise<Change | null>;
   /** Per-file history. Newest first; clamps to ≤ 100 entries. */
   listChangesForFile(workspaceId: string, path: string, limit?: number): Promise<Change[]>;
