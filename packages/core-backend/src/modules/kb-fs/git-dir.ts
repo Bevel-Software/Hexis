@@ -63,7 +63,9 @@ export async function gitDirOf(checkoutDir: string): Promise<string | null> {
  * Safe only because of WHO calls it: the holder of the checkout's lock, which
  * every platform command that writes that checkout's index runs under, and
  * which no other holder shares. Holding it is what says no git command of the
- * platform is writing that index now, so the file is a leftover. Read-only
+ * platform is writing that index now, so the file is a leftover. The one
+ * writer outside it, `git worktree add` making the checkout, marks the
+ * worktree `locked` while it works, and such a worktree is left alone. Read-only
  * commands do not take the file at all (`GIT_OPTIONAL_LOCKS=0`, set on every
  * command the runner starts). No age test: see the ticket's decision 4.
  *
@@ -82,6 +84,10 @@ export function leftoverIndexLockRemover(opts: {
     try {
       const gitDir = await gitDirOf(checkout);
       if (gitDir === null) return;
+      // A worktree git is still making (`worktree add`, run under the
+      // checkout's SETUP lock, not this one) is marked `locked` until its
+      // first checkout is written: that index.lock is live.
+      if (await fs.lstat(path.join(gitDir, 'locked')).then(() => true, (e: unknown) => (isAbsence(e) ? false : Promise.reject(e)))) return;
       await fs.unlink(path.join(gitDir, 'index.lock'));
     } catch (err) {
       if (isAbsence(err)) return;

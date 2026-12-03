@@ -182,6 +182,45 @@ describe('a leftover index.lock', () => {
     expect(log.warn).not.toHaveBeenCalled();
   });
 
+  it('is left alone in a worktree git is still making (marked `locked`), and the write fails as before, retryable', async () => {
+    const { repo: mainRepo } = await cloneCheckout('main');
+    const id = 'making';
+    const workspaceDir = path.join(root, id);
+    const checkout = path.join(workspaceDir, KB);
+    await fs.mkdir(workspaceDir, { recursive: true });
+    await runGit(mainRepo, ['worktree', 'add', '-q', '-b', 'making', checkout]);
+    const lock = await indexLockOf(checkout);
+    // What `git worktree add` holds while it writes the new checkout.
+    await fs.writeFile(path.join(path.dirname(lock), 'locked'), 'initializing');
+    await fs.writeFile(lock, '');
+    const { svc, log } = wired({ [id]: workspaceDir });
+
+    await fs.writeFile(path.join(checkout, 'Page.md'), 'page\n');
+    const err = await svc.commitFile(id, USER, `${KB}/Page.md`).then(() => null, (e: unknown) => e as Error);
+
+    expect(await exists(lock)).toBe(true);
+    expect(log.info).not.toHaveBeenCalled();
+    expect(err?.message).toMatch(/may be tried again/);
+    expect(err?.message).not.toContain(root);
+  });
+
+  it('one that cannot be removed is reported in the log and left for git, whose refusal reaches the caller cleaned', async () => {
+    const { workspaceDir, repo } = await cloneCheckout('main');
+    const lock = await indexLockOf(repo);
+    await fs.mkdir(lock); // unlink refuses a folder
+    const { svc, log } = wired({ main: workspaceDir });
+
+    await fs.writeFile(path.join(repo, 'A.md'), 'a\n');
+    const err = await svc.commitChanges('main', USER, 'A', [`${KB}/A.md`]).then(() => null, (e: unknown) => e as Error);
+
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(log.warn.mock.calls[0]![1]).toMatchObject({ checkout: 'main' });
+    expect(log.info).not.toHaveBeenCalled();
+    expect(err?.message).toMatch(/may be tried again/);
+    expect(err?.message).not.toContain(root);
+    expect(err?.message).not.toMatch(/remove the file/i);
+  });
+
   it('a lock key that names no folder directly under the workspaces root touches nothing', async () => {
     const outside = path.join(root, KB);
     await fs.mkdir(outside, { recursive: true });
