@@ -938,7 +938,7 @@ export const PARKED_RESULT_LIMIT = 40_000;
 /** How much of a parked result's start the answer shows, so the agent sees its shape. */
 const PARKED_RESULT_PREVIEW = 1_500;
 
-/** A saved result: the ref `read_file` takes as `path` (with any branch), and the saved size. */
+/** A saved result: the ref `read_file` takes as `path` (with any branch), and the saved size in bytes. */
 export interface ParkedResult {
   ref: string;
   bytes: number;
