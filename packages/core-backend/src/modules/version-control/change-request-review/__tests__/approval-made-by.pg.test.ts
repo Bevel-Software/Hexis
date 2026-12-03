@@ -61,6 +61,16 @@ describe.skipIf(!PG_ADMIN_URL)("a bot's approval and the person behind it", () =
     expect(rows[0]!.madeByEmail).toBe('dana@acme.com');
   });
 
+  it('keeps the person behind the bot when the approval is carried to a new head', async () => {
+    await approveAs('dana@acme.com', 'head-3');
+    await expect(svc.carryApprovalsForward(7, 'head-3', 'head-4', [])).resolves.toBe(1);
+    const [carried] = await db.select().from(prFileApprovals).where(eq(prFileApprovals.headSha, 'head-4'));
+    expect(carried).toMatchObject({ approverEmail: 'ops@agent.hexis', madeByEmail: 'dana@acme.com', madeByName: 'X' });
+    // Still found by the index the person's erasure looks it up with.
+    const byIndex = await db.select().from(prFileApprovals).where(eq(prFileApprovals.madeByEmailBidx, 'dana@acme.com'));
+    expect(byIndex.map((r) => r.headSha).sort()).toEqual(['head-1', 'head-3', 'head-4']);
+  });
+
   it('refuses, and records nothing, when the person behind the bot has no account any more', async () => {
     await expect(approveAs('gone@acme.com', 'head-2')).rejects.toMatchObject({
       status: 401,

@@ -366,6 +366,33 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
     expect(states[0].isApproved).toBe(false);
   });
 
+  it('lists approvals at earlier heads first, then the current ones, whatever order the rows come in', async () => {
+    const row = (headSha: string, approvedAt: string, approverEmail = ALICE_EMAIL) => ({
+      prNumber: 1,
+      path: 'Knowledge/Foo.md',
+      approverEmail,
+      approverName: 'Alice',
+      headSha,
+      approvedAt: new Date(approvedAt),
+    });
+    // As the unique index returns them: by head sha. The carried copy at the
+    // current head keeps the time of the approval it copies, to the millisecond.
+    const svc = makeService(
+      [
+        row(HEAD, '2026-04-20T12:00:00.000Z'),
+        row(HEAD, '2026-04-19T12:00:00.000Z', 'carol@bevel.software'),
+        row('old-sha', '2026-04-20T12:00:00.000Z'),
+      ],
+      { 'Knowledge/Foo.md': ALICE_ELIGIBLE },
+    );
+    const states = await svc.getApprovalStates(1, [file({ path: 'Knowledge/Foo.md' })], HEAD, BASE, null, 'ws-1');
+    expect(states[0].approvedBy.map((e) => [e.isStale, e.approvedAt])).toEqual([
+      [true, '2026-04-20T12:00:00.000Z'],
+      [false, '2026-04-19T12:00:00.000Z'],
+      [false, '2026-04-20T12:00:00.000Z'],
+    ]);
+  });
+
   it('treats files with no eligible approvers as unapproved (and out of the gate)', async () => {
     const svc = makeService([], {});
     const states = await svc.getApprovalStates(

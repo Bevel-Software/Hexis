@@ -360,7 +360,18 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
         users: [] as { name: string; email: string }[],
         emails: new Set<string>(),
       };
-      const pathRows = rows.filter((r) => r.path === file.path);
+      // In a fixed order, never the one the query happened to return (Postgres
+      // may answer from the unique index, which runs by head sha): approvals
+      // given at earlier heads first, then those at the current head, each by
+      // when it was given. `approvedAt` alone cannot order them: a carried
+      // approval keeps its original time.
+      const pathRows = rows
+        .filter((r) => r.path === file.path)
+        .sort(
+          (a, b) =>
+            Number(a.headSha === headSha) - Number(b.headSha === headSha) ||
+            a.approvedAt.getTime() - b.approvedAt.getTime(),
+        );
 
       const approvedBy: FileApprovalEntry[] = pathRows.map((r) => ({
         email: r.approverEmail,
@@ -1054,6 +1065,10 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
           // column is written with what it is the index of.
           approverEmailBidx: r.approverEmail,
           approverName: r.approverName,
+          // A bot's approval keeps the person behind it (as above for the index).
+          madeByEmail: r.madeByEmail,
+          madeByEmailBidx: r.madeByEmail,
+          madeByName: r.madeByName,
           headSha: toHeadSha,
           approvedAt: r.approvedAt,
         }));
