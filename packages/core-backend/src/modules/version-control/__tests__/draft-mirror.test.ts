@@ -376,6 +376,10 @@ describe('the fetch of every branch, beside drafts that are ahead', () => {
     const current = await tracking('ann/one');
     await expect(m.advance('ann/one', current, 'f'.repeat(current.length))).rejects.toThrow(/does not hold/);
     expect(await m.isAhead('ann/one')).toBe(false);
+    // An object it does hold that is not a commit (a tree) is refused too: a draft's tip is a commit.
+    const tree = await git(repo, ['rev-parse', `${current}^{tree}`]);
+    await expect(m.advance('ann/one', current, tree)).rejects.toThrow(/is a tree/);
+    expect(await tracking('ann/one')).toBe(current);
   });
 
   it('forgets a draft that is being deleted, and says what the remote holds of it', async () => {

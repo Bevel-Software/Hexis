@@ -179,6 +179,9 @@ export class DraftMirror {
       if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut && (err.stderr ?? '').trim() === '') throw new MirrorDoesNotHoldError(to);
       throw err;
     }
+    // And a commit: a draft's tip is read as one everywhere, and any other object held as its tip would fail every read of it.
+    const kind = (await this.git(['cat-file', '-t', to])).trim();
+    if (kind !== 'commit') throw new Error(`the mirror moves a branch to a commit, and ${to} is a ${kind}`);
     return this.aroundFetch(() => this.advanceHeld(branch, from, to));
   }
 
