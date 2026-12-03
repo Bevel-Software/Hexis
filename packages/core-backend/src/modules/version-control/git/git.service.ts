@@ -30,7 +30,7 @@ import { frontmatterHead, frontmatterHeadOfBytes, type IAccessControl } from '..
 import { AccessDeniedError, PushAccessRefusedError, fencedHead } from '../../access-model/index.js';
 import { canonicalEmail } from '../../../shared/email-identity.js';
 import { MirrorDoesNotHoldError, type DraftMirror } from '../draft-mirror.js';
-import { WorkspaceIdMutex, type WorkspaceMutex, assertInsideRepo, cloneTrackingConfigArgs, fetchEveryBranchArgs, readRefSha } from '../../kb-fs/index.js';
+import { ORIGIN_FETCH_REFSPEC, WorkspaceIdMutex, type WorkspaceMutex, assertInsideRepo, cloneTrackingConfigArgs, fetchEveryBranchArgs, readRefSha } from '../../kb-fs/index.js';
 import { isAbsence } from '../../../shared/fs.contract.js';
 import { utf8Text } from '../../../shared/utf8-text.js';
 import { lstatOrNull } from '../../../shared/rename-no-replace.js';
@@ -2970,7 +2970,22 @@ export class GitService implements IGitService {
       // `--no-write-fetch-head`: callers want the remote-tracking refs, not
       // FETCH_HEAD, and leaving that shared file alone keeps this fetch from
       // steering a concurrent refresh in the same clone (see `pull`).
-      await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin']);
+      if (!this.mirror) {
+        await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin']);
+        return;
+      }
+      // With drafts mirrored, a fetch of every branch leaves alone the ones
+      // that are ahead here, and never runs while one is being marked ahead:
+      // a worktree's fetch writes the same remote-tracking refs the shared
+      // repository reads its drafts at, and the remote's older tip would be
+      // written over a draft's commits that are not pushed yet.
+      const exclusions = this.mirror.exclusions.bind(this.mirror);
+      await this.mirror
+        .aroundFetch(async () => {
+          const leave = await exclusions();
+          await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin', ...(leave.length > 0 ? [ORIGIN_FETCH_REFSPEC, ...leave] : [])]);
+        })
+        .finally(() => this.mirror?.heal().catch(() => undefined));
     });
   }
 

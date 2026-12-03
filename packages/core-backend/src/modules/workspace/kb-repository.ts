@@ -714,16 +714,19 @@ export class KbRepository implements IKbRepository {
       // deleted, on the host. One branch, not the whole remote. Not as the
       // administrator: a fetch may take a while, and git locks what it writes.
       let missing = false;
-      // A draft ahead of the remote here is at its newest in this repository:
-      // the remote's tip is older, and fetching it would write it over.
-      const ahead = ((await this.besideMirror?.exclusions()) ?? []).includes(`^refs/heads/${branch}`);
       const fresh =
-        ahead ||
-        (opts.fetchedSince !== undefined &&
-          this.lastSuccessAt > 0 &&
-          this.lastSuccessAt > opts.fetchedSince &&
-          (await this.revParse(`refs/remotes/origin/${branch}`)) !== null);
-      if (!fresh) {
+        opts.fetchedSince !== undefined &&
+        this.lastSuccessAt > 0 &&
+        this.lastSuccessAt > opts.fetchedSince &&
+        (await this.revParse(`refs/remotes/origin/${branch}`)) !== null;
+      const ask = async (): Promise<void> => {
+        // A draft ahead of the remote here is at its newest in this repository:
+        // the remote's tip is older, and fetching it would write it over.
+        // Asked as the fetch is about to run, and with a mirror never beside
+        // what marks a draft ahead (`besideFetch`): a draft marked ahead after
+        // an earlier look would be written over by this fetch, with nothing
+        // to put it back.
+        if (((await this.besideMirror?.exclusions()) ?? []).includes(`^refs/heads/${branch}`)) return;
         try {
           await this.git(['fetch', '--no-write-fetch-head', '--quiet', 'origin',
             `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
@@ -734,7 +737,8 @@ export class KbRepository implements IKbRepository {
           // What the repository still says about it is stale.
           await this.git(['update-ref', '-d', `refs/remotes/origin/${branch}`]).catch(() => undefined);
         }
-      }
+      };
+      if (!fresh) await (this.besideMirror ? this.besideFetch(ask) : ask());
       // As the administrator, from reading the local ref to the config
       // writes: the worktree list is the one thing git does not lock (a prune
       // beside another branch's `worktree add` can take the entry being

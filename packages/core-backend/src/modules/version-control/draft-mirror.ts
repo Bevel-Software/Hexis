@@ -98,6 +98,11 @@ const TRACKING = 'refs/remotes/origin/';
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** How many drafts one `git push` carries: well inside any command-line limit, with two arguments per draft. */
 const PUSH_BATCH = 100;
+/** Git's "there is no such ref or object": exit 1 with nothing said. Anything else is a failure to look. */
+function absent(err: unknown): boolean {
+  return err instanceof GitRunError && err.exitCode === 1 && !err.timedOut && (err.stderr ?? '').trim() === '';
+}
+
 /** How long a draft found unpushable is left alone before it is tried again unasked. */
 const STUCK_RECHECK_MS = 5 * 60_000;
 /** A refusal that says the branch is not where the push expected it. */
@@ -122,7 +127,7 @@ export class DraftMirror {
       return OID.test(out) ? out : null;
     } catch (err) {
       // Exit 1 with nothing said is git's "no such ref"; anything else is a failure to read it.
-      if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut) return null;
+      if (absent(err)) return null;
       throw err;
     }
   }
@@ -167,9 +172,11 @@ export class DraftMirror {
     DraftMirror.assertBranch(branch);
     if (!OID.test(to) || (from !== null && !OID.test(from))) throw new Error(`the mirror moves a branch between commits, not ${String(from)} -> ${to}`);
     try {
-      await this.git(['cat-file', '-e', `${to}^{commit}`]);
+      // By its id alone: git then answers an object it does not have with exit 1 and nothing said.
+      await this.git(['cat-file', '-e', to]);
     } catch (err) {
-      if (err instanceof GitRunError && !err.timedOut) throw new MirrorDoesNotHoldError(to);
+      // Only that answer means "not held"; a repository that cannot be read is a failure, and said.
+      if (absent(err)) throw new MirrorDoesNotHoldError(to);
       throw err;
     }
     return this.aroundFetch(() => this.advanceHeld(branch, from, to));
@@ -188,6 +195,19 @@ export class DraftMirror {
     for (let attempt = 1; attempt <= 5; attempt++) {
       const ahead = await this.read(`${AHEAD}${branch}`);
       const known = await this.read(`${REMOTE}${branch}`);
+      // The draft is ahead, of a commit `to` does not hold: the caller made
+      // `to` on a tip from before it (a fetch that did not leave the draft
+      // alone moved it back to the remote's). Moved there, the commits not
+      // pushed yet would be named by nothing, and lost. The tip is put back,
+      // and the caller makes its commit again on it.
+      if (ahead !== null && ahead !== to && !(await this.isAncestor(ahead, to))) {
+        const at = await this.read(`${TRACKING}${branch}`);
+        if (at !== ahead && (at === null || !(await this.isAncestor(ahead, at)))) {
+          await this.transact([`update ${TRACKING}${branch} ${ahead} ${at ?? zero}`, `verify ${AHEAD}${branch} ${ahead}`]);
+          log.warn(`${branch}: its tip had been moved back from the commits it holds here that are not pushed yet; put back`);
+        }
+        return false;
+      }
       const lines = [`update ${TRACKING}${branch} ${to} ${from ?? zero}`];
       if (ahead === null) {
         // Not ahead until now: the remote holds what the draft was at here (nothing, for a new draft).
@@ -540,10 +560,13 @@ export class DraftMirrorWorker {
   }
 
   async stop(): Promise<void> {
+    // Only the worker that was pushing makes the pass on the way out: a
+    // server-worker that never held the lease is stopped too, and has no pass to finish.
+    const started = this.timer !== null;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     await this.pass;
     // What is still ahead is pushed once more on the way out, so a restart leaves as little waiting as it can.
-    await this.mirror.pushDue().catch(() => undefined);
+    if (started) await this.mirror.pushDue().catch(() => undefined);
   }
 }

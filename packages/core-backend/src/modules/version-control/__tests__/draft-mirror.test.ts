@@ -350,6 +350,26 @@ describe('a pass of the mirror', () => {
     expect([await mark('ahead', 'ann/one'), await mark('remote', 'ann/one')]).toEqual([null, null]);
   });
 
+  it('refuses a commit made on a tip a fetch had moved back, and puts the tip back, so the commits not pushed yet are kept', async () => {
+    const m = mirror();
+    const base = await tracking('ann/one');
+    const ours = await commitHere(base, 'a.md', 'one\nTWO\nthree\n');
+    await m.advance('ann/one', base, ours);
+    // A fetch that did not leave the draft alone: it reads at the remote's commit again.
+    await git(repo, ['fetch', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*']);
+    expect(await tracking('ann/one')).toBe(base);
+
+    // A bundle made on that tip does not hold `ours`.
+    const stale = await commitHere(base, 'b.md', 'made on the old tip\n');
+    expect(await m.advance('ann/one', base, stale)).toBe(false);
+    expect(await tracking('ann/one')).toBe(ours);
+    expect(await mark('ahead', 'ann/one')).toBe(ours);
+    // Made again on the tip put back, it lands.
+    const again = await commitHere(ours, 'b.md', 'made on the old tip\n');
+    expect(await m.advance('ann/one', ours, again)).toBe(true);
+    expect(await tracking('ann/one')).toBe(again);
+  });
+
   it('never writes the draft over commits the remote holds: not after a conflict, not from a process that has forgotten it', async () => {
     const base = await tracking('ann/one');
     const ours = await commitHere(base, 'a.md', 'one\nTWO, here\nthree\n');
@@ -472,6 +492,10 @@ describe('the mirror on a schedule', () => {
       expect(pushDue).toHaveBeenCalledTimes(3);
       await vi.advanceTimersByTimeAsync(5000);
       expect(pushDue).toHaveBeenCalledTimes(3);
+      // A server-worker that never held the lease is stopped too: it was not pushing, and pushes nothing on the way out.
+      const idle = vi.fn(async () => ({ pushed: [], waiting: [], stuck: [] }));
+      await new DraftMirrorWorker({ pushDue: idle }, 1000).stop();
+      expect(idle).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }

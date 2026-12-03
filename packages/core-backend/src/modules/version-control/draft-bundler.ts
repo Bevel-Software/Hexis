@@ -264,8 +264,16 @@ export class DraftBundler {
    */
   private async publishedTip(branch: string): Promise<string | null> {
     if (this.opts.mirror) {
-      const here = (await this.git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).catch(() => '')).trim();
-      return here === '' ? null : here;
+      try {
+        const here = (await this.git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`])).trim();
+        return here === '' ? null : here;
+      } catch (err) {
+        // Exit 1 with nothing said is git's "no such ref". A repository that
+        // could not be read is a failure: thrown, so the draft's people are
+        // told its saves are not landing, not answered "no such draft".
+        if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut && (err.stderr ?? '').trim() === '') return null;
+        throw err;
+      }
     }
     try {
       await this.git(['fetch', '--no-write-fetch-head', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);

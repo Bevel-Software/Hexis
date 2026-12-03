@@ -1,3 +1,5 @@
+import type { FetchBesideMirror } from '../kb-fs/index.js';
+
 /**
  * The knowledge base's one repository, every branch workspace a worktree of
  * it — the contract its consumers (the workspace service, the KB startup
@@ -142,5 +144,4 @@ export interface IKbRepository {
   relinkMovedCopy(movedRepository: string, movedWorktrees: readonly string[]): Promise<string[]>;
   /** Point the repository at `url`, forgetting the old address's fetch freshness. */
   setOriginUrl(url: string): Promise<void>;
-}import type { FetchBesideMirror } from '../kb-fs/index.js';
-
+}
