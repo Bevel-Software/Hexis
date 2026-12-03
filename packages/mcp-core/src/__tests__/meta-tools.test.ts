@@ -81,7 +81,7 @@ describe('dispatchMetaTool call_tool_chain', () => {
     expect(callToolChain).not.toHaveBeenCalled();
   });
 
-  it('reports result_bytes in UTF-8 bytes on the no-spill truncation path — parity with the spill store', async () => {
+  it('reports result_bytes in UTF-8 bytes when there is nowhere to save the result, as a saved one does', async () => {
     const { client, callToolChain } = clientWith([]);
     const value = 'é'.repeat(1200); // 2 UTF-8 bytes per char
     callToolChain.mockResolvedValueOnce({ result: value, logs: [] });
@@ -227,13 +227,20 @@ describe('dispatchMetaTool answers a failed chain', () => {
     expect(text.match(/The branch is protected\./g)).toHaveLength(1);
   });
 
-  it('leaves an oversized SUCCESS spilling exactly as before', async () => {
+  it('saves an oversized SUCCESS and answers the ref, the branch to read it on, and how', async () => {
     const { client, callToolChain } = clientWith([]);
     callToolChain.mockResolvedValueOnce({ result: 'x'.repeat(5_000), logs: [] });
-    const spill = { write: vi.fn(async () => ({ ref: '__tool_chain_spill__/a.json', bytes: 5_120 })) };
-    const res = await dispatchMetaTool(client, 'call_tool_chain', { code: 'return 1', max_output_size: 1_000 }, spill);
-    const payload = JSON.parse(resultText(res)) as { success: boolean; truncated: boolean; result_ref: string };
-    expect(payload).toMatchObject({ success: true, truncated: true, result_ref: '__tool_chain_spill__/a.json' });
-    expect(spill.write).toHaveBeenCalledOnce();
+    const park = { write: vi.fn(async () => ({ ref: '__tmp__/tool-results/a.json', branch: 'main', bytes: 5_120 })) };
+    const res = await dispatchMetaTool(client, 'call_tool_chain', { code: 'return 1', max_output_size: 1_000 }, park);
+    const payload = JSON.parse(resultText(res)) as { success: boolean; truncated: boolean; result_ref: string; message: string };
+    expect(payload).toMatchObject({
+      success: true,
+      truncated: true,
+      result_ref: '__tmp__/tool-results/a.json',
+      result_branch: 'main',
+      result_bytes: 5_120,
+    });
+    expect(payload.message).toContain('`__tmp__/tool-results/a.json` as `path`, `main` as `branch`');
+    expect(park.write).toHaveBeenCalledOnce();
   });
 });

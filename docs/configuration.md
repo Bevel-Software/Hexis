@@ -191,9 +191,8 @@ before.
 
 ## State that survives redeploys
 
-Postgres data plus three app volumes (workspace clones, diff-review backups,
-tool-chain spill files) are named volumes, so a redeploy or image rebuild loses
-nothing.
+Postgres data plus two app volumes (workspace clones, diff-review backups)
+are named volumes, so a redeploy or image rebuild loses nothing.
 
 **Back up the `pgdata` volume and your knowledge-base git repository.**
 Everything else is derivable from those two.

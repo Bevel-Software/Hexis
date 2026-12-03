@@ -938,6 +938,31 @@ export const PARKED_RESULT_LIMIT = 40_000;
 /** How much of a parked result's start the answer shows, so the agent sees its shape. */
 const PARKED_RESULT_PREVIEW = 1_500;
 
+/** A saved result: the ref `read_file` takes as `path`, the branch it takes as `branch`, and the saved size. */
+export interface ParkedResult {
+  ref: string;
+  branch: string;
+  bytes: number;
+}
+
+/**
+ * Where a result too large to answer inline is saved: the caller's own folder
+ * of a workspace's tmp folder on the hosted platform, which `read_file` reads
+ * back for that caller alone. A surface with nowhere to save one (the local
+ * server) hands none in.
+ */
+export interface ParkPort {
+  write(text: string): Promise<ParkedResult>;
+}
+
+/** The one sentence that tells an agent how to read a saved result back. */
+export function howToReadParked(saved: ParkedResult): string {
+  return (
+    `Read it with \`read_file\`: \`${saved.ref}\` as \`path\`, \`${saved.branch}\` as \`branch\`, and ` +
+    '`offset`/`limit`, counted in characters, to take it a slice at a time. Only you can read it, and it is kept for up to seven days.'
+  );
+}
+
 /**
  * A result too large to hand an agent whole is saved and answered by its
  * reference: `result` when its text fits `park.limit`, else a short answer
@@ -951,9 +976,7 @@ const PARKED_RESULT_PREVIEW = 1_500;
  * and `read_file` reads it in slices. Only what reaches the agent at once
  * changes.
  *
- * The limit and the preview count characters, since they bound what an agent
- * reads; `read_file` slices a saved result by bytes, so the answer gives the
- * saved size in bytes and says so.
+ * The limit, the preview and `read_file`'s slices all count characters.
  *
  * Left as it is: a result with a picture (the picture is the result), and a
  * result that could not be saved (the whole answer beats none).
@@ -961,14 +984,14 @@ const PARKED_RESULT_PREVIEW = 1_500;
 export async function parkLargeResult(
   toolName: string,
   result: CallToolResult,
-  park: { limit?: number; write(text: string): Promise<{ ref: string; bytes: number }> },
+  park: ParkPort & { limit?: number },
 ): Promise<CallToolResult> {
   const limit = park.limit ?? PARKED_RESULT_LIMIT;
   const blocks = result.content;
   if (blocks.some((block) => block.type !== 'text')) return result;
   const text = blocks.map((block) => (block as { text: string }).text).join('\n');
   if (text.length <= limit) return result;
-  let saved: { ref: string; bytes: number };
+  let saved: ParkedResult;
   try {
     saved = await park.write(text);
   } catch (err) {
@@ -976,9 +999,8 @@ export async function parkLargeResult(
     return result;
   }
   const said =
-    `The "${toolName}" result is ${text.length} characters, more than the ${limit} one result holds here, so it was saved whole as ` +
-    `\`${saved.ref}\` (${saved.bytes} bytes) and is not shown. Read it with \`read_file\`: that ref as \`path\`, any existing branch as \`branch\`, and ` +
-    '`offset`/`limit`, counted in bytes, to take it a slice at a time. Often better: call the tool again asking for less (fewer fields, a smaller page, a narrower query). ' +
+    `The "${toolName}" result is ${text.length} characters, more than the ${limit} one result holds here, so it was saved whole and is not shown. ` +
+    `${howToReadParked(saved)} Often better: call the tool again asking for less (fewer fields, a smaller page, a narrower query). ` +
     `It starts:\n${text.slice(0, PARKED_RESULT_PREVIEW)}`;
   // No `structuredContent`: it would carry the whole result a second way.
   // `_meta` is the service's note about its answer, not the answer, and stays.

@@ -84,7 +84,7 @@ undecryptable, so treat it as permanent.
   created on the tenant's first request. Migrations and their ledger run per
   schema; a tenant's tables never share a name space with another's.
 - **Disk**: `<WORKSPACES_ROOT>/<slug>` for the tenant's clones, with its
-  backups, spill files and document cache in sibling folders of the same
+  backups, agent uploads and document cache in sibling folders of the same
   name.
 - **Settings and secrets**: the setup screen, the deployment settings and
   the secrets vault are per schema, so each tenant's admin configures their

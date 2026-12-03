@@ -34,7 +34,7 @@ export {
   ToolDescriptionNotes,
   type AgentAccessGate,
 } from './agent-access.gate.js';
-export { SpillStore } from './spill-store.js';
+export { parkedResultsIn, type ParkedResults } from './parked-results.js';
 /**
  * Document text extraction: the content-hash cache wrap, the extractor
  * contract it runs extractions through, and the one extractor — a pooled

@@ -51,7 +51,8 @@ describe('dispatchToolCall', () => {
 
   describe('a result too large to hand over whole', () => {
     const saved: string[] = [];
-    const park = { limit: 100, write: vi.fn(async (text: string) => (saved.push(text), { ref: '__tool_chain_spill__/r1.json', bytes: text.length })) };
+    const park = { limit: 100, write: vi.fn(async (text: string) => (saved.push(text), { ref: '__tmp__/tool-results/r1.json', branch: 'main', bytes: text.length })) };
+    const HOW_TO_READ = 'Read it with `read_file`: `__tmp__/tool-results/r1.json` as `path`, `main` as `branch`, and `offset`/`limit`, counted in characters';
     const big = { issues: Array.from({ length: 40 }, (_, i) => ({ key: `HELP-${i}`, summary: 'a request' })) };
     const text = (r: { content: unknown[] }) => (r.content[0] as { text: string }).text;
 
@@ -62,8 +63,9 @@ describe('dispatchToolCall', () => {
       expect(saved).toEqual([whole]);
       expect(result.content).toHaveLength(1);
       expect(text(result)).toContain(`The "read_file" result is ${whole.length} characters, more than the 100 one result holds here`);
-      expect(text(result)).toContain(`saved whole as \`__tool_chain_spill__/r1.json\` (${whole.length} bytes) and is not shown`);
-      expect(text(result)).toContain('Read it with `read_file`: that ref as `path`');
+      expect(text(result)).toContain('so it was saved whole and is not shown');
+      expect(text(result)).toContain(HOW_TO_READ);
+      expect(text(result)).toContain('Only you can read it, and it is kept for up to seven days.');
       expect(text(result)).toContain('call the tool again asking for less');
       expect(text(result)).toContain(`It starts:\n${whole.slice(0, 60)}`);
       expect(result.isError).toBeUndefined();
@@ -100,22 +102,12 @@ describe('dispatchToolCall', () => {
       const result = await dispatchToolCall(clientYielding([], failed), tool, {}, undefined, { park, accessFailureNote: async () => 'Check your credential.' });
       expect(result.isError).toBe(true);
       expect(saved).toEqual([refusal]);
-      expect(text(result)).toContain('saved whole as `__tool_chain_spill__/r1.json`');
+      expect(text(result)).toContain(HOW_TO_READ);
       expect(result.content.at(-1)).toEqual({ type: 'text', text: 'Check your credential.' });
     });
 
-    it('says the saved size in bytes, which is what read_file slices by', async () => {
-      saved.length = 0;
-      const umlauts = { text: 'ä'.repeat(120) };
-      const result = await dispatchToolCall(clientYielding([umlauts]), tool, {}, undefined, { park: { limit: 100, write: async (t: string) => ({ ref: 'r', bytes: Buffer.byteLength(t) }) } });
-      const whole = JSON.stringify(umlauts);
-      expect(text(result)).toContain(`is ${whole.length} characters`);
-      expect(text(result)).toContain(`(${Buffer.byteLength(whole)} bytes)`);
-      expect(text(result)).toContain('`offset`/`limit`, counted in bytes');
-    });
-
     it('counts the limit in characters: a result under it in characters and over it in bytes is handed over whole', async () => {
-      const write = vi.fn(async (t: string) => ({ ref: 'r', bytes: Buffer.byteLength(t) }));
+      const write = vi.fn(async (t: string) => ({ ref: 'r', branch: 'main', bytes: Buffer.byteLength(t) }));
       const umlauts = { text: 'ä'.repeat(80) };
       const whole = JSON.stringify(umlauts);
       expect(whole.length).toBeLessThan(100);
@@ -134,7 +126,7 @@ describe('dispatchToolCall', () => {
       // nothing else: the note is not part of what the service said.
       expect(saved).toEqual([`The "read_file" tool failed: ${describeToolFailure(failed)}`]);
       expect(saved[0]).toContain(body);
-      expect(text(result)).toContain('saved whole as `__tool_chain_spill__/r1.json`');
+      expect(text(result)).toContain(HOW_TO_READ);
       expect(result.content.at(-1)).toEqual({ type: 'text', text: 'Check your credential.' });
       // One that fits is answered as before: one block, the note at its end.
       const small = Object.assign(new Error('Request failed with status code 403'), { response: { status: 403, data: { error: 'no' } } });
@@ -146,7 +138,7 @@ describe('dispatchToolCall', () => {
     it("keeps the service's `_meta` on a parked result", async () => {
       const failed = new DownstreamToolError({ content: [{ type: 'text', text: 'x'.repeat(300) }], isError: true, _meta: { requestId: 'abc' } });
       const result = await dispatchToolCall(clientYielding([], failed), tool, {}, undefined, { park });
-      expect(text(result)).toContain('saved whole as');
+      expect(text(result)).toContain('saved whole and is not shown');
       expect(result._meta).toEqual({ requestId: 'abc' });
     });
   });

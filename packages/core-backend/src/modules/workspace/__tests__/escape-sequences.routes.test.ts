@@ -14,7 +14,6 @@ import type { IAccessControl } from '../../access/index.js';
 import { registerWorkspaceTools } from '../workspace.tools.js';
 import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { ToolDescriptionNotes } from '../agent-access.gate.js';
-import { SpillStore } from '../spill-store.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
@@ -131,7 +130,6 @@ async function startPlatform(): Promise<Platform> {
     router,
     fakeAuth,
     createToolHandlerFactory(resolve),
-    new SpillStore(join(tempDir, 'spills')),
     new DocExtractService(join(tempDir, 'doc-extract'), new WorkerDocumentExtractor()),
     allowAll,
     testKbContext({ kbDirName: KB_DIR }),
@@ -165,7 +163,7 @@ async function startPlatform(): Promise<Platform> {
   const service = new McpService({
     loopbackBaseUrl: baseUrl,
     manualName: 'KNOWLEDGE_BASE',
-    spillStore: new SpillStore(join(tempDir, 'spills')),
+    parkedResults: () => ({ write: async (text: string) => ({ ref: '__tmp__/tool-results/test.json', branch: 'main', bytes: text.length }) }),
     publicFrontendUrl: 'http://localhost:5173',
   });
   const stub = {} as never;

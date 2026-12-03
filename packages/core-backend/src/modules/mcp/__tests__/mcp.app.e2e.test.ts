@@ -1,7 +1,5 @@
 import type { Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import express, { type RequestHandler } from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -9,7 +7,6 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { MCP_APP_MIME_TYPE, MCP_APP_UI_META_KEY } from '@bevel-software/platform-mcp-core';
 import { createMcpRoutes } from '../mcp.routes.js';
 import { McpService } from '../mcp.service.js';
-import { SpillStore } from '../../workspace/spill-store.js';
 import { createManualRoutes } from '../../tool-registry/manual.routes.js';
 import { ToolRegistry } from '../../tool-registry/tool-registry.js';
 import { toolDef } from '../../tool-helpers/tool-def.js';
@@ -85,7 +82,7 @@ async function connect(opts: { serveApps?: boolean } = {}) {
     {
       loopbackBaseUrl: baseUrl,
       manualName: 'KNOWLEDGE_BASE',
-      spillStore: new SpillStore(join(tmpdir(), 'bevel-test-spills')),
+      parkedResults: () => ({ write: async (text: string) => ({ ref: '__tmp__/tool-results/test.json', branch: 'main', bytes: text.length }) }),
       publicFrontendUrl: PUBLIC,
     },
     undefined,

@@ -75,7 +75,7 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
       tenantId: 'bevel', externalApiKeyPrefix: 'bevel_', internalTokenPrefix: 'bevel-internal_',
       uploadTokenPrefix: 'bevel-upload_', mcpOAuthTokenPrefix: 'bevel-mcp_',
       workspacesRoot: join(root, 'workspaces'), backupsRoot: join(root, 'backups'),
-      spillRoot: join(root, 'spills'), agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
+      agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
       jwtSecret: 'two-workers-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
       oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
       kbRepoUrl: repository, kbDirName: 'knowledge-base', gitUsername: '', gitToken: '',

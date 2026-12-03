@@ -3,11 +3,8 @@ import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { CallTemplate } from '@utcp/sdk';
 import { McpService } from '../mcp.service.js';
-import { SpillStore } from '../../workspace/index.js';
 import { createManualRoutes, ToolRegistry, GUIDE_FIRST_SENTENCE } from '../../tool-registry/index.js';
 import { toolDef } from '../../tool-helpers/index.js';
 import type { AgentEventInput, IAgentEventRecorder } from '../../audit/index.js';
@@ -216,7 +213,7 @@ async function setup(deps?: {
     {
       loopbackBaseUrl: `http://127.0.0.1:${port}`,
       manualName: 'KNOWLEDGE_BASE',
-      spillStore: new SpillStore(join(tmpdir(), 'bevel-test-spills')),
+      parkedResults: () => ({ write: async (text: string) => ({ ref: '__tmp__/tool-results/test.json', branch: 'main', bytes: text.length }) }),
       publicFrontendUrl: 'http://localhost:5173',
       readAgentPreamble: deps?.readAgentPreamble,
     },

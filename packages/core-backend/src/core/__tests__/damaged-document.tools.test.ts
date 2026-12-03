@@ -15,7 +15,6 @@ import { registerWorkspaceTools } from '../../modules/workspace/workspace.tools.
 import { RoutineWritePolicyService } from '../../modules/workspace/routine-write-policy.js';
 import { VersionControlHooks } from '../../modules/version-control/version-control-hooks.js';
 import { ToolDescriptionNotes } from '../../modules/workspace/agent-access.gate.js';
-import { SpillStore } from '../../modules/workspace/spill-store.js';
 import { RipgrepPatternMatcher } from '../../modules/workspace/index.js';
 import { DocExtractService, type UnreadableDocument } from '../../modules/workspace/file-readers/doc-extract.service.js';
 import type { IDocumentExtractor } from '../../modules/workspace/file-readers/document-extractor.contract.js';
@@ -119,7 +118,6 @@ async function startPlatform(extractorOpts: WorkerDocumentExtractorOptions = {})
     router,
     fakeAuth,
     createToolHandlerFactory(resolve),
-    new SpillStore(join(tempDir, 'spills')),
     docExtract,
     allowAll,
     testKbContext({ kbDirName: KB }),
@@ -159,7 +157,7 @@ async function startPlatform(extractorOpts: WorkerDocumentExtractorOptions = {})
   const mcp = new McpService({
     loopbackBaseUrl: baseUrl,
     manualName: 'KNOWLEDGE_BASE',
-    spillStore: new SpillStore(join(tempDir, 'spills')),
+    parkedResults: () => ({ write: async (text: string) => ({ ref: '__tmp__/tool-results/test.json', branch: 'main', bytes: text.length }) }),
     publicFrontendUrl: 'http://localhost:5173',
   });
   const stub = {} as never;

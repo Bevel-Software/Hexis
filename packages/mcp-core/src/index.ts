@@ -71,6 +71,9 @@ export {
   omitImagePayloads,
   NOT_JSON_KIND,
   pageInsteadOfJson,
+  type ParkPort,
+  type ParkedResult,
+  howToReadParked,
 } from './results.js';
 
 export {
@@ -83,7 +86,6 @@ export {
   CHAIN_FAILURES_RULE,
   CHAIN_LARGE_RESULTS_RULE,
   type CodeModeMetaToolsOptions,
-  type SpillPort,
   dispatchMetaTool,
 } from './meta-tools.js';
 

@@ -88,7 +88,6 @@ export interface TenantConfig {
   readonly mcpOAuthTokenPrefix: string;
   readonly workspacesRoot: string;
   readonly backupsRoot: string;
-  readonly spillRoot: string;
   readonly agentUploadsRoot: string;
   readonly docExtractCacheRoot: string;
   readonly jwtSecret: string;
@@ -204,13 +203,6 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
    * the two move together when ops point them at a different volume.
    */
   readonly backupsRoot: string;
-  /**
-   * Sibling-to-`workspacesRoot` location for `call_tool_chain` spill files —
-   * oversized tool-chain results parked outside any workspace so any agent (in-
-   * process or external over MCP) can read them back via `read_file`. Ephemeral,
-   * never committed, best-effort GC'd on write.
-   */
-  readonly spillRoot: string;
   /**
    * Sibling-to-`workspacesRoot` location for the bytes an agent uploads with
    * `request_file_upload`, held until `apply_file_upload` lands them (or their
@@ -453,7 +445,6 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
     }
     this.workspacesRoot = process.env.WORKSPACES_ROOT || path.resolve(process.cwd(), 'workspaces');
     this.backupsRoot = process.env.BACKUPS_ROOT || path.resolve(this.workspacesRoot, '..', 'backups');
-    this.spillRoot = process.env.SPILL_ROOT || path.resolve(this.workspacesRoot, '..', 'tool-chain-spills');
     this.agentUploadsRoot =
       process.env.AGENT_UPLOADS_ROOT || path.resolve(this.workspacesRoot, '..', 'agent-uploads');
     this.docExtractCacheRoot =

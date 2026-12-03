@@ -76,7 +76,7 @@ function parseDomainList(raw: string): string[] {
     .map((d) => d.trim().toLowerCase().replace(/^[@.]+/, ''))
     .filter((d) => d.length > 0);
 }
-import { SpillStore } from '../modules/workspace/spill-store.js';
+import { parkedResultsIn, type ParkedResults } from '../modules/workspace/parked-results.js';
 import { AgentUploadStore, assertUploadsRootOutsideWorkspaces } from '../modules/workspace/agent-upload.store.js';
 import { AgentDownloadStore, type IAgentDownloadStore } from '../modules/workspace/agent-download.store.js';
 import { agentTransferErasure } from '../modules/workspace/agent-transfer-erasure.js';
@@ -295,7 +295,12 @@ export interface CoreServices {
   tenantKey: string;
   /** The scope this graph's vault is registered under with the UTCP variable loader. */
   secretsScope: string;
-  spillStore: SpillStore;
+  /**
+   * Where an account's tool results too large to answer are saved: its own
+   * folder of the default branch workspace's `tmp/`. An agent's
+   * `call_tool_chain` takes `parkedResults(<the account it runs as>)`.
+   */
+  parkedResults: ParkedResults;
   /** The bytes an agent uploaded, held until `apply_file_upload` lands them or their token expires. */
   agentUploadStore: AgentUploadStore;
   /** The bytes `request_file_download` captured, held until their one-time link is fetched or expires. */
@@ -1045,10 +1050,11 @@ async function buildCoreServices(
   // graph is built: what was put in effect meanwhile is taken now.
   takeApplied.mode = (mode) => repositorySource.putInEffect(mode);
   await repositoryModeEverywhere.follow();
-  // Shared, workspace-independent store for oversized `call_tool_chain` results,
-  // read back via `read_file`. Sibling of `workspacesRoot`, never committed.
-  const spillStore = new SpillStore(config.spillRoot);
-  // (What the chat, the SharePoint reader and tool chains stage in a
+  // A tool result too large to answer is saved as a staged file: in the
+  // caller's own folder of the default branch workspace's `tmp/`, read back
+  // via `read_file`.
+  const parkedResults = parkedResultsIn(workspaceService, () => kb.defaultBranch);
+  // (What the chat, the SharePoint reader and tool calls stage in a
   // workspace's `tmp/` folder lives seven days past its last change; the
   // sweep that removes it is a job the workspace service declares, registered
   // with the others at the end of this function.)
@@ -1467,7 +1473,7 @@ async function buildCoreServices(
     disk,
     gitRunner,
   );
-  // Sibling of the workspaces root, like the spill store: one bare repo, one
+  // Sibling of the workspaces root: one bare repo, one
   // git namespace per caller (see marketplace-repo.service.ts).
   const marketplaceRepo = new MarketplaceRepoService(
     path.resolve(config.workspacesRoot, '..', 'marketplace.git'),
@@ -1801,9 +1807,9 @@ async function buildCoreServices(
       loopbackBaseUrl: config.loopbackBaseUrl ?? `http://127.0.0.1:${config.port}`,
       // Manual namespace + UTCP variable prefix (KNOWLEDGE_BASE_API_URL / …).
       manualName: 'KNOWLEDGE_BASE',
-      // Oversized chain results spill here too — an external MCP caller has no
-      // ambient workspace, so it reads the spill back by ref via `read_file`.
-      spillStore,
+      // Oversized results are saved in the caller's own tmp folder, and read
+      // back by ref via `read_file`.
+      parkedResults,
       // For the needs-authorization setup link surfaced to external agents.
       publicFrontendUrl: config.publicFrontendUrl,
       readAgentPreamble: readPreamble,
@@ -2184,7 +2190,7 @@ async function buildCoreServices(
     settings,
     kb,
     kbDirName,
-    spillStore,
+    parkedResults,
     agentUploadStore,
     agentDownloadStore,
     patternMatcher,
