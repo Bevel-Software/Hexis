@@ -7,7 +7,7 @@ import path from 'node:path';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { GitDraftStore } from '../index.js';
 
-/** The store a draft with no checkout saves into: its two operations, on a real repository. */
+/** The store a draft with no checkout saves its content into, on a real repository. */
 
 const execFileAsync = promisify(execFile);
 const git = async (cwd: string, args: string[]) => (await execFileAsync('git', args, { cwd, encoding: 'buffer' })).stdout;
@@ -33,30 +33,5 @@ describe('GitDraftStore', () => {
       // The same bytes, the same id: content is stored once.
       expect(await store.putContent(Buffer.from(bytes))).toBe(id);
     }
-  });
-
-  it('moves a branch only where the caller expected it', async () => {
-    const store = new GitDraftStore(new NodeGitRunner(), repo);
-    const tree = (await new NodeGitRunner().run(repo, ['mktree'], { input: '' })).stdout.trim();
-    const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-    const commit = async (msg: string, parent?: string) =>
-      (await execFileAsync('git', ['commit-tree', tree, '-m', msg, ...(parent ? ['-p', parent] : [])], { cwd: repo, env })).stdout.trim();
-    const first = await commit('first');
-    const second = await commit('second', first);
-    const ref = 'refs/heads/ann/draft';
-    const at = async () => (await execFileAsync('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: repo }).then((r) => r.stdout.trim(), () => null));
-
-    // Made only when it does not exist yet.
-    expect(await store.moveRef(ref, null, first)).toBe(true);
-    expect(await at()).toBe(first);
-    expect(await store.moveRef(ref, null, second)).toBe(false);
-    expect(await at()).toBe(first);
-    // Moved only from where the caller saw it.
-    expect(await store.moveRef(ref, second, second)).toBe(false);
-    expect(await at()).toBe(first);
-    expect(await store.moveRef(ref, first, second)).toBe(true);
-    expect(await at()).toBe(second);
-    // A name that is not a full ref is refused before git is asked.
-    await expect(store.moveRef('ann/draft', second, first)).rejects.toThrow(/full ref/);
   });
 });
