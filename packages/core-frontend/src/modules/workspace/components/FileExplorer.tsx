@@ -1072,19 +1072,19 @@ interface PersonalFolder {
 const PersonalFolderContext = createContext<PersonalFolder | null>(null);
 
 /**
- * `target` as a write may use it: unchanged, unless it is inside the personal
- * folder and that folder is not there yet — then the folder is made first and
+ * `target` as a write may use it: unchanged — and at once, so every other
+ * write is sent exactly when it was — unless it is inside the personal
+ * folder and that folder is not there yet. Then the folder is made first and
  * the path re-rooted on the one the server answered (the folder is found by
- * the id, so it may sit under an older email part). Throws when the folder
- * cannot be made, and the write is then not attempted.
+ * the id, so it may sit under an older email part); a folder that cannot be
+ * made rejects, and the write is not attempted.
  */
-function useBeforePersonalWrite(): (target: string) => Promise<string> {
+function useBeforePersonalWrite(): (target: string) => string | Promise<string> {
   const personal = useContext(PersonalFolderContext);
   return useCallback(
-    async (target: string) => {
+    (target: string) => {
       if (!personal || personal.exists || !isInsideFolder(target, personal.path)) return target;
-      const made = await personal.ensure();
-      return made + target.slice(personal.path.length);
+      return personal.ensure().then((made) => made + target.slice(personal.path.length));
     },
     [personal],
   );
@@ -1268,8 +1268,13 @@ export function FileTreeNode({
    */
   const uploadAfterGate = useCallback(
     (input: UploadInput, targetDir: string) => {
-      void beforeWrite(targetDir).then(
-        (dir) => dispatchUpload(input, dir, uploadTarget),
+      const dir = beforeWrite(targetDir);
+      if (typeof dir === 'string') {
+        void dispatchUpload(input, dir, uploadTarget);
+        return;
+      }
+      dir.then(
+        (made) => dispatchUpload(input, made, uploadTarget),
         (err: unknown) => alert(`Couldn't save to your personal folder:\n${err instanceof Error ? err.message : String(err)}`),
       );
     },
@@ -1471,7 +1476,8 @@ export function FileTreeNode({
           run: async () => {
             try {
               setMoveError(null);
-              await moveEntry(sourcePath, await beforeWrite(newPath));
+              const target = beforeWrite(newPath);
+              await moveEntry(sourcePath, typeof target === 'string' ? target : await target);
             } catch (err) {
               // Same surfacing as rename — a refused move (a name already
               // taken here, a folder the caller may not write) must not read
@@ -1664,7 +1670,8 @@ export function FileTreeNode({
                     // 403. Unmounting first breaks that cycle.
                     setCreating(null);
                     try {
-                      const target = await beforeWrite(fullPath);
+                      const pending = beforeWrite(fullPath);
+                      const target = typeof pending === 'string' ? pending : await pending;
                       if (kind === 'file') await createFile(target);
                       else await createDirectory(target);
                     } catch (err) {
