@@ -102,7 +102,7 @@ export interface DraftBundlerOptions {
  */
 export class DraftBundler {
   /** One bundle of a draft at a time in this process. */
-  // eslint-disable-next-line bevel/no-worker-local-state -- spares this worker a second bundle of a draft it is already bundling; two workers bundling one draft are settled by the push (the later one is made again on the first's commit, and commits nothing)
+  // eslint-disable-next-line bevel/no-worker-local-state -- spares this worker a second bundle of a draft it is already bundling; two workers bundling one draft are settled by the push (the later one is refused, reads the saves again, and is made on the first's commit)
   private readonly running = new Map<string, Promise<BundleOutcome>>();
 
   constructor(private readonly opts: DraftBundlerOptions) {}
@@ -153,8 +153,8 @@ export class DraftBundler {
   }
 
   private async bundleOnce(workspaceId: string, branch: string, settle: boolean): Promise<BundleOutcome> {
-    const saves = await this.opts.saves.savesOf(workspaceId);
-    if (saves.length === 0) {
+    const waiting = await this.opts.saves.savesOf(workspaceId);
+    if (waiting.length === 0) {
       this.heldAt.delete(workspaceId);
       return { kind: 'nothing' };
     }
@@ -168,11 +168,23 @@ export class DraftBundler {
     const heldBefore = this.heldAt.get(workspaceId);
     if (heldBefore !== undefined && !settle && Date.now() - heldBefore.at < HELD_RECHECK_MS) {
       const known = (await this.git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).catch(() => '')).trim();
-      if (heldBefore.key === heldKey(known, main, saves)) return { kind: 'held', paths: saves.map((s) => s.path) };
+      if (heldBefore.key === heldKey(known, main, waiting)) return { kind: 'held', paths: waiting.map((s) => s.path) };
     }
     for (let attempt = 1; ; attempt++) {
       const tip = await this.publishedTip(branch);
       if (tip === null) return { kind: 'no-branch' };
+      // Read AFTER the tip, on every attempt: another server-worker bundling
+      // this draft may have committed a NEWER save of a file and removed its
+      // row since. Saves read before the tip would then be laid over that
+      // commit and put the older content back. Read after it, a save that
+      // another worker committed is either gone from here or its commit is
+      // not in `tip`, and then the draft is no longer at `tip` when this
+      // bundle is published: it is refused, and made again.
+      const saves = await this.opts.saves.savesOf(workspaceId);
+      if (saves.length === 0) {
+        this.heldAt.delete(workspaceId);
+        return { kind: 'nothing' };
+      }
       const { plain, after, must, base } =
         main === null ? { plain: saves, after: [], must: [], base: null } : await this.split(tip, main, saves);
       const commits = await this.commitsFor(tip, plain);

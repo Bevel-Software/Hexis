@@ -167,6 +167,33 @@ describe('DraftBundler', () => {
     expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/Guide.md`])).toBe('# Guide, saved');
   });
 
+  it('never lays a save over the newer one another server-worker committed meanwhile', async () => {
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record, rows } = savesTable();
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# first\n')), ANN);
+    // While this bundle asks for the draft's tip, the person saves the file
+    // again and another worker's bundle commits that save, publishes it and
+    // removes its row.
+    const real = new NodeGitRunner();
+    let raced = false;
+    const racing = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
+      run: (async (cwd: string, args: string[], opts?: unknown) => {
+        if (args[0] === 'fetch' && !raced) {
+          raced = true;
+          record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# second\n')), ANN);
+          expect((await new DraftBundler({ saves, runner: real, repoDir: repo }).bundle(WS, DRAFT)).kind).toBe('committed');
+          expect(rows.size).toBe(0);
+        }
+        return (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+      }) as NodeGitRunner['run'],
+    });
+    const outcome = await new DraftBundler({ saves, runner: racing, repoDir: repo }).bundle(WS, DRAFT);
+    // The save it started from is gone, replaced and committed: it commits nothing.
+    expect(outcome).toEqual({ kind: 'nothing' });
+    expect(await git(upstream, ['show', `${DRAFT}:KnowledgeBase/Guide.md`])).toBe('# second');
+    expect((await git(upstream, ['log', '--format=%s', '-2', DRAFT])).split('\n')).toEqual(['Update KnowledgeBase/Guide.md', 'main']);
+  });
+
   it('keeps a save that lands while the bundle is made, for the next one', async () => {
     const store = new GitDraftStore(new NodeGitRunner(), repo);
     const { saves, record, rows } = savesTable();
