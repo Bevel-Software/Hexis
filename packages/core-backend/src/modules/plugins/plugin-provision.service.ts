@@ -25,16 +25,19 @@
  *     reads `everyone` — anyone may open the FILE, see the plugin listed, and
  *     ask to join — while the BODY (the folder's actual rules) names only
  *     the creator under read, write and owner.
- *   - A PERSONAL folder (`personal-<user-id>`): private by design, in both
- *     blocks. The frontmatter denies `everyone` and names only the owner,
- *     so nobody else can even see it exists; the body says the same of the
- *     folder. Created lazily (ensure semantics) on the first personal skill.
+ *   - A PERSONAL folder (`<root>/personal/<email part>-<id>`): private by
+ *     design, in both blocks. The frontmatter denies `everyone` and names
+ *     only the owner, so nobody else can even see it exists; the body says the
+ *     same of the folder. Created lazily (ensure semantics), and found by the
+ *     owner's id. Two roots have one: the plugins root (the person's skills
+ *     and tools, with a manifest) and the knowledge root (their private
+ *     knowledge, nothing seeded but the rules). One door serves both.
  */
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { IFsProbe } from '../../shared/fs.contract.js';
+import { isAbsence, type IFsProbe } from '../../shared/fs.contract.js';
 import type { Discovery, PluginSource } from './discovery/plugin-source.js';
 
 import {
@@ -44,9 +47,12 @@ import {
   pluginIdentityOf,
   pluginManifestName,
   renderPluginManifest,
+  PERSONAL_DIR,
   PERSONAL_PLUGIN_PREFIX,
-  isPersonalPluginDir,
   isPersonalPluginFolder,
+  isReservedPersonalPluginName,
+  personalFolderPath,
+  personalLeafHoldsId,
   personalPluginFolderName,
   validateFilename,
   type AuthUser,
@@ -116,6 +122,14 @@ export interface ProvisionedPlugin {
    */
   displayName: string;
   /** False when an ensure found the folder already there. */
+  created: boolean;
+}
+
+/** The caller's personal knowledge folder, as `my_knowledge_folder` answers it. */
+export interface PersonalKnowledgeFolder {
+  /** Repo-relative: `<knowledge root>/personal/<email part>-<id>`, the path the file tools address. */
+  path: string;
+  /** False when the folder was already there. */
   created: boolean;
 }
 
@@ -220,13 +234,14 @@ export class PluginProvisionService {
     // folders publish manifests like any plugin, so "Personal Abc" (slug
     // `personal-abc`) squats the namespace exactly as "personal-abc" would —
     // a name-only check let it through.
-    if (pluginManifestName(name).startsWith(PERSONAL_PLUGIN_PREFIX)) {
+    // `personal` itself is the folder everyone's personal plugin sits in.
+    if (isReservedPersonalPluginName(name)) {
       // The message names the DERIVED slug: for a spelling like "Personal
       // Abc" the reservation is invisible in the name itself, and a refusal
       // the user can't trace to their input is a refusal they can't fix.
       throw new PluginProvisionError(
         `"${name}" would publish the manifest name "${pluginManifestName(name)}" — ` +
-          `the "${PERSONAL_PLUGIN_PREFIX}" namespace is reserved for personal folders. Pick another name.`,
+          `the name "${PERSONAL_DIR}" and the "${PERSONAL_PLUGIN_PREFIX}" namespace are reserved for personal folders. Pick another name.`,
         422,
       );
     }
@@ -260,7 +275,7 @@ export class PluginProvisionService {
       const folder = parent ? `${parent}/${name}` : name;
       // `name` is the creator's own spelling, trimmed — the folder's leaf AND
       // the display name persisted for it, whether or not it equals either.
-      await this.provision(user, folder, name, pluginAccessMd(user));
+      await this.provision(user, `${this.pluginsRoot}/${folder}`, pluginAccessMd(user), name);
       return provisioned(this.pluginsRoot, folder, pluginManifestName(name), name, true);
     });
   }
@@ -311,33 +326,125 @@ export class PluginProvisionService {
   }
 
   /**
-   * Ensure the caller's personal folder exists — idempotent, keyed to the
-   * stable user id. Returns `created: false` when it is already there, and
-   * with it the `name` and `displayName` the existing manifest carries (see
+   * Ensure the caller's personal plugin exists — idempotent, found by the
+   * stable user id. Looked for at `<plugins root>/personal/<email part>-<id>`
+   * first and at the legacy `<plugins root>/personal-<id>` second (a folder
+   * the start-up move could not move keeps working where it is); made at the
+   * first. Returns `created: false` when it is already there, and with it
+   * the `name` and `displayName` the existing manifest carries (see
    * {@link persistedNames}): the answer is what the file says when the call
    * reads it, so a repeated call with no edit in between answers as the call
    * that made the folder did.
+   *
+   * The manifest of a new one carries the identifier `personal-<id>`, as a
+   * personal plugin's always has: the folder is where it lives, the
+   * identifier is what grants and URLs spell, and a move changes only the
+   * first. When the plugins root already holds a PLUGIN named `personal`
+   * (the move refused for that reason), a new personal plugin is made at the
+   * legacy path, where it works, rather than inside that plugin, where
+   * discovery would count it as part of somebody else's.
    */
   async ensurePersonalPlugin(user: AuthUser): Promise<ProvisionedPlugin> {
-    const folder = personalPluginFolderName(user.id);
-    const alreadyThere = async (onDisk: string): Promise<ProvisionedPlugin> => {
-      const { name, displayName } = await this.persistedNames(onDisk, folder);
-      return provisioned(this.pluginsRoot, folder, name, displayName, false);
-    };
-    return this.creations.run(`plugin:${pluginManifestName(folder)}`, async () => {
-      const existing = await this.existingFolder(folder);
-      if (existing !== null) return alreadyThere(existing);
+    const identity = personalPluginFolderName(user.id);
+    return this.creations.run(`plugin:${pluginManifestName(identity)}`, async () => {
+      const legacy = `${this.pluginsRoot}/${identity}`;
+      const found = (await this.findPersonalFolder(this.pluginsRoot, user)) ?? (await this.exactRepoFolder(legacy));
+      const target = found ?? (await this.newPersonalPluginPath(user, legacy));
+      const folder = target.slice(this.pluginsRoot.length + 1);
+      const alreadyThere = async (): Promise<ProvisionedPlugin> => {
+        const { name, displayName } = await this.persistedNames(folder, identity);
+        return provisioned(this.pluginsRoot, folder, name, displayName, false);
+      };
+      if (found !== null) return alreadyThere();
       try {
-        await this.provision(user, folder, folder, personalAccessMd(user));
+        await this.provision(user, target, personalAccessMd(user), identity);
       } catch (err) {
         // ENSURE semantics even under a race the lock cannot see (another
         // process, a checkout that appeared between check and write): the
         // folder existing is this method's success case, never its error.
-        if (err instanceof PluginProvisionError && err.status === 409) return alreadyThere(folder);
+        if (err instanceof PluginProvisionError && err.status === 409) return alreadyThere();
         throw err;
       }
-      return provisioned(this.pluginsRoot, folder, pluginManifestName(folder), folder, true);
+      return provisioned(this.pluginsRoot, folder, pluginManifestName(identity), identity, true);
     });
+  }
+
+  /**
+   * Ensure the caller's personal KNOWLEDGE folder exists:
+   * `<knowledge root>/personal/<email part>-<id>/`, holding nothing but its
+   * private `access.md` when made. The same door as the personal plugin —
+   * one lock per person, one exclusive write, one synchronous commit — minus
+   * the manifest, which only a plugin has. Found by the id, so a person whose
+   * email changed gets the folder made under the old one. A `personal`
+   * folder the knowledge base already had is the parent; its own files are
+   * not touched.
+   */
+  async ensurePersonalKnowledgeFolder(user: AuthUser): Promise<PersonalKnowledgeFolder> {
+    const root = this.kb.layout.knowledgeBaseDir;
+    return this.creations.run(`personal-knowledge:${user.id}`, async () => {
+      const found = await this.findPersonalFolder(root, user);
+      if (found !== null) return { path: found, created: false };
+      const target = personalFolderPath(root, user);
+      try {
+        await this.provision(user, target, personalAccessMd(user), null);
+      } catch (err) {
+        if (err instanceof PluginProvisionError && err.status === 409) return { path: target, created: false };
+        throw err;
+      }
+      return { path: target, created: true };
+    });
+  }
+
+  /**
+   * The repo-relative folder below `<root>/personal/` that belongs to `user`,
+   * or null. Found by the id ({@link personalLeafHoldsId}), never by the
+   * email part. Two leaves can hold the same id only when ids are not
+   * UUIDs and one is the other's tail (`a-b-7`, `b-7`); then the one whose
+   * rules name the user decides, and a tie is refused rather than guessed —
+   * a guess here would hand someone another person's private folder.
+   */
+  private async findPersonalFolder(root: string, user: AuthUser): Promise<string | null> {
+    const wsDir = await this.workspaceService.getWorkspacePath(await this.readyWorkspaceId());
+    const parentRel = `${root}/${PERSONAL_DIR}`;
+    const parentDir = path.join(wsDir, this.kbDirName, root, PERSONAL_DIR);
+    // Absent: nobody has a folder here yet. Unreadable: refused as incomplete,
+    // never read as "absent" — that would make a second folder for someone.
+    const entries = await listDirOrIncomplete(this.disk, parentDir, parentRel);
+    const leaves = (entries ?? []).filter((e) => e.isDirectory() && personalLeafHoldsId(e.name, user.id)).map((e) => e.name);
+    if (leaves.length <= 1) return leaves.length === 1 ? `${parentRel}/${leaves[0]}` : null;
+    const email = user.email.toLowerCase();
+    const named: string[] = [];
+    for (const leaf of leaves) {
+      const rules = await this.disk.readTextFile(path.join(parentDir, leaf, 'access.md')).catch((err: unknown) => {
+        if (isAbsence(err)) return '';
+        throw err;
+      });
+      if (rules.toLowerCase().includes(`<${email}>`)) named.push(leaf);
+    }
+    if (named.length === 1) return `${parentRel}/${named[0]}`;
+    throw new PluginProvisionError(
+      `More than one folder under ${parentRel}/ could be yours (${leaves.join(', ')}). Ask an admin to remove the one that is not.`,
+      409,
+    );
+  }
+
+  /** `relFolder` (repo-relative) when it is a folder spelled exactly so on disk, else null. */
+  private async exactRepoFolder(relFolder: string): Promise<string | null> {
+    const wsDir = await this.workspaceService.getWorkspacePath(await this.readyWorkspaceId());
+    const [root, ...segments] = relFolder.split('/');
+    return (await this.exactFolderExists(path.join(wsDir, this.kbDirName, root!), segments)) ? relFolder : null;
+  }
+
+  /**
+   * Where a NEW personal plugin of `user` goes: the shared layout, unless a
+   * plugin already claims `<plugins root>/personal` — then `legacy`, where
+   * discovery reads it as the person's own and not as part of that plugin.
+   */
+  private async newPersonalPluginPath(user: AuthUser, legacy: string): Promise<string> {
+    const { claimed, unreadable } = await this.discovered();
+    if (unreadable.length > 0) throw incompleteDiscovery(unreadable);
+    const parent = `${this.pluginsRoot}/${PERSONAL_DIR}`;
+    return claimed.some((c) => c.toLowerCase() === parent.toLowerCase()) ? legacy : personalFolderPath(this.pluginsRoot, user);
   }
 
   /**
@@ -379,9 +486,10 @@ export class PluginProvisionService {
     if (!name || segments.some((s) => validateFilename(s) !== null || s.startsWith('.'))) {
       throw new PluginProvisionError('A plugin needs a name.', 422);
     }
-    if (isPersonalPluginDir(`${this.pluginsRoot}/${name}`, this.kb.layout)) {
+    if (isPersonalPluginFolder(segments[0]!)) {
       // Personal folders are not plugins (the catalog never lists them), and
-      // nobody deletes somebody's private shelf through the plugin door.
+      // nobody deletes somebody's private shelf through the plugin door —
+      // nor the `personal` folder holding everyone's.
       throw new PluginProvisionError('Unknown plugin', 404);
     }
     const wsId = await this.readyWorkspaceId();
@@ -552,12 +660,13 @@ export class PluginProvisionService {
   }
 
   /**
-   * Seed `Plugins/<folder>/` — `folder` being the path below the root, `leaf`
-   * its last segment, which names the manifest — and commit it.
+   * Seed the repo-relative `folder` with its `access.md` and, for a plugin,
+   * the manifest `leaf` names (null for a folder that is no plugin, a
+   * personal knowledge folder) — and commit it.
    */
-  private async provision(user: AuthUser, folder: string, leaf: string, accessMd: string): Promise<void> {
+  private async provision(user: AuthUser, folder: string, accessMd: string, leaf: string | null): Promise<void> {
     const wsId = await this.readyWorkspaceId();
-    const folderPath = `${this.kbDirName}/${this.pluginsRoot}/${folder}`;
+    const folderPath = `${this.kbDirName}/${folder}`;
     const wsRelPath = `${folderPath}/access.md`;
     try {
       // Exclusive create — the fs is the arbiter of a same-name race, not
@@ -583,11 +692,9 @@ export class PluginProvisionService {
       // folds to. Every door into here (the dialog's route, the
       // `create_plugin` tool, the personal-folder ensure) arrives through
       // this one write, so no two of them can derive a different name.
-      await this.workspaceService.writeFile(
-        wsId,
-        `${folderPath}/${PLUGIN_MANIFEST_FILE}`,
-        renderPluginManifest(leaf),
-      );
+      if (leaf !== null) {
+        await this.workspaceService.writeFile(wsId, `${folderPath}/${PLUGIN_MANIFEST_FILE}`, renderPluginManifest(leaf));
+      }
       // Inline, not enqueued: the gate reads rules at HEAD, so the folder is
       // only real once this commit lands. `runPendingCommit` is the same
       // commit+push (with pull-rebase recovery) the queue worker runs.
@@ -607,9 +714,9 @@ export class PluginProvisionService {
       // so a concurrent writer's bytes can't be collateral.
       try {
         const wsDir = await this.workspaceService.getWorkspacePath(wsId);
-        const folderDir = path.join(wsDir, this.kbDirName, this.pluginsRoot, folder);
+        const folderDir = path.join(wsDir, this.kbDirName, ...folder.split('/'));
         await fs.rm(path.join(folderDir, 'access.md'), { force: true });
-        await fs.rm(path.join(folderDir, PLUGIN_MANIFEST_FILE), { force: true });
+        if (leaf !== null) await fs.rm(path.join(folderDir, PLUGIN_MANIFEST_FILE), { force: true });
         await fs.rmdir(folderDir).catch(() => {});
       } catch {
         /* leave it for the next attempt's wx conflict — better than masking the real error */

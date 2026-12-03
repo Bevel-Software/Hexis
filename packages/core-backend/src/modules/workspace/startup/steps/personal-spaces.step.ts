@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { isPersonalPluginFolder } from '@bevel-software/platform-shared';
+import { PERSONAL_DIR, PERSONAL_PLUGIN_PREFIX } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../../../shared/kb-context.js';
 import {
   EVERYONE_CANONICAL,
@@ -17,7 +17,12 @@ import type { KbBranch, OnServerStart, ServerStartContext, StepResult } from '..
 
 /**
  * Keep every personal space closed to everyone but its owner — Admin
- * included — and let its access.md say so in both blocks.
+ * included — and let its access.md say so in both blocks. A personal space
+ * is a folder under `<root>/personal/` of the plugins root (a personal
+ * plugin) or of the knowledge root (a personal knowledge folder), or a
+ * personal plugin still at its legacy `<plugins root>/personal-<id>/`: one
+ * rule for all three, with the one exception — a space its owner opened on
+ * purpose stays as the owner wrote it.
  *
  * A personal folder's access.md used to be seeded with the owner's grants
  * alone. That is private only while nothing above it grants read — and the
@@ -47,9 +52,6 @@ export class PersonalSpacesStep implements OnServerStart {
     private readonly kb: Pick<KbContext, 'layout'>,
   ) {}
 
-  private get pluginsDir(): string {
-    return this.kb.layout.pluginsDir;
-  }
 
   async run(ctx: ServerStartContext): Promise<StepResult> {
     for (const branch of await ctx.allBranches()) {
@@ -60,12 +62,17 @@ export class PersonalSpacesStep implements OnServerStart {
 
   private async closePersonalSpaces(branch: KbBranch): Promise<void> {
     const repoDir = await branch.repoDir();
-    const entries = await this.disk.listDir(path.join(repoDir, this.pluginsDir));
-    if (entries === null) return;
+    const { pluginsDir, knowledgeBaseDir } = this.kb.layout;
+    const spaces: string[] = [];
+    for (const root of [pluginsDir, knowledgeBaseDir]) {
+      for (const leaf of await this.folders(repoDir, `${root}/${PERSONAL_DIR}`)) spaces.push(`${root}/${PERSONAL_DIR}/${leaf}`);
+    }
+    for (const name of await this.folders(repoDir, pluginsDir)) {
+      if (name.startsWith(PERSONAL_PLUGIN_PREFIX)) spaces.push(`${pluginsDir}/${name}`);
+    }
     const closed: string[] = [];
-    for (const entry of entries) {
-      if (!entry.isDirectory() || !isPersonalPluginFolder(entry.name)) continue;
-      const rel = `${this.pluginsDir}/${entry.name}/access.md`;
+    for (const space of spaces) {
+      const rel = `${space}/access.md`;
       let text: string;
       try {
         text = await this.disk.readTextFile(path.join(repoDir, rel));
@@ -76,11 +83,17 @@ export class PersonalSpacesStep implements OnServerStart {
       const next = closePersonalSpaceRules(text, rel);
       if (next === null) continue;
       branch.write(rel, next);
-      closed.push(entry.name);
+      closed.push(rel);
     }
     if (closed.length === 0) return;
     branch.note(`Keep ${closed.length === 1 ? 'a personal space' : `${closed.length} personal spaces`} private`);
-    for (const name of closed) branch.note(`${this.pluginsDir}/${name}/access.md: read denies everyone`);
+    for (const rel of closed) branch.note(`${rel}: read denies everyone`);
+  }
+
+  /** The names of the folders directly in the repo-relative `dir`; none when it is absent. */
+  private async folders(repoDir: string, dir: string): Promise<string[]> {
+    const entries = await this.disk.listDir(path.join(repoDir, ...dir.split('/')));
+    return (entries ?? []).filter((e) => e.isDirectory()).map((e) => e.name);
   }
 }
 

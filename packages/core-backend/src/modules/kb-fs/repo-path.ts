@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { PERSONAL_DIR, currentKbLayout } from '@bevel-software/platform-shared';
 import { VersionControlValidationError } from '../../shared/domain-errors.js';
 import { sanitizedPath } from '../../shared/printable.js';
 import { assertTmpRefsTaken, isTmpRef } from './tmp-ref.js';
@@ -235,6 +236,7 @@ export function normalizeWorkspacePath(wsPath: string, kbDirName: string): strin
  */
 export function assertRepoRootNameFree(wsPath: string, kbDirName: string): void {
   const segments = String(wsPath).replace(/\/+$/, '').split('/');
+  assertPersonalPluginsNameFree(segments, kbDirName);
   const reserved = kbDirName.toLowerCase();
   if (segments[0] !== kbDirName || segments[1]?.toLowerCase() !== reserved) return;
   throw new VersionControlValidationError(
@@ -244,6 +246,26 @@ export function assertRepoRootNameFree(wsPath: string, kbDirName: string): void 
       // refusal stays one sentence about one name.
       (segments[1] === kbDirName ? '' : ` A different case is the same folder wherever the repository is cloned onto a case-insensitive filesystem, so "${kbDirName}" is refused in every spelling.`),
     { kind: 'reserved-root-name', path: wsPath, kbDirName },
+  );
+}
+
+/**
+ * Refuse `<plugins root>/personal` as something to CREATE, move or rename
+ * to, in every case. It is the folder that holds everyone's personal plugin
+ * (`personal/<email part>-<id>/`), made by the platform; a plugin or a
+ * folder put there by hand would claim every one of them as its own. The
+ * same destinations as the checkout's name, so both surfaces meet it here: a
+ * path BELOW it (a personal plugin's own files) is not refused, and neither
+ * is a move out of it.
+ */
+function assertPersonalPluginsNameFree(segments: string[], kbDirName: string): void {
+  const pluginsDir = currentKbLayout().pluginsDir;
+  if (segments.length !== 3 || segments[0] !== kbDirName || segments[1] !== pluginsDir) return;
+  if (segments[2]!.toLowerCase() !== PERSONAL_DIR) return;
+  throw new VersionControlValidationError(
+    `"${pluginsDir}/${segments[2]}" is reserved: the folder "${PERSONAL_DIR}" directly under ${pluginsDir}/ holds everyone's personal plugin, ` +
+      'so nothing can be created, moved to or renamed to that name. Pick another name.',
+    { kind: 'reserved-root-name', path: segments.join('/'), kbDirName },
   );
 }
 
