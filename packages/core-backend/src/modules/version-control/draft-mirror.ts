@@ -98,15 +98,23 @@ const TRACKING = 'refs/remotes/origin/';
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** How many drafts one `git push` carries: well inside any command-line limit, with two arguments per draft. */
 const PUSH_BATCH = 100;
+/** How long a draft found unpushable is left before the remote is asked about it again. */
+const STUCK_RECHECK_MS = 5 * 60_000;
 /** A refusal that says the branch is not where the push expected it. */
 const MOVED = /\((?:stale info|non-fast-forward|fetch first)\)/i;
 
 export class DraftMirror {
   constructor(private readonly opts: DraftMirrorOptions) {}
 
-  /** What was last found unpushable, by draft: the two tips then. The same pair is not tried again; a new one is. */
+  /**
+   * What was last found unpushable, by draft: the two tips then, and when.
+   * The same pair is not tried again at once; a new one is. After
+   * {@link STUCK_RECHECK_MS} the same pair is tried again too: a draft that
+   * is ahead is left out of every fetch, so a commit that settles it on the
+   * REMOTE side is only seen by asking the remote again.
+   */
   // eslint-disable-next-line bevel/no-worker-local-state -- a memo that spares a trial merge; a worker without it makes the merge again and comes to the same answer
-  private readonly stuckAt = new Map<string, string>();
+  private readonly stuckAt = new Map<string, { key: string; at: number }>();
   /** When the host first went unanswered, until a pass reaches it again. */
   private unreachableSince: number | null = null;
 
@@ -120,7 +128,7 @@ export class DraftMirror {
       return OID.test(out) ? out : null;
     } catch (err) {
       // Exit 1 with nothing said is git's "no such ref"; anything else is a failure to read it.
-      if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut) return null;
+      if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut && (err.stderr ?? '').trim() === '') return null;
       throw err;
     }
   }
@@ -165,9 +173,10 @@ export class DraftMirror {
     DraftMirror.assertBranch(branch);
     if (!OID.test(to) || (from !== null && !OID.test(from))) throw new Error(`the mirror moves a branch between commits, not ${String(from)} -> ${to}`);
     try {
-      await this.git(['cat-file', '-e', `${to}^{commit}`]);
+      // By its id alone: an object the repository lacks is exit 1 with nothing said. Anything else is a failure to ask.
+      await this.git(['cat-file', '-e', to]);
     } catch (err) {
-      if (err instanceof GitRunError && !err.timedOut) throw new MirrorDoesNotHoldError(to);
+      if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut && (err.stderr ?? '').trim() === '') throw new MirrorDoesNotHoldError(to);
       throw err;
     }
     return this.aroundFetch(() => this.advanceHeld(branch, from, to));
@@ -295,7 +304,8 @@ export class DraftMirror {
     for (const [branch, sha] of ahead) {
       if (only && !only.includes(branch)) continue;
       const known = remote.get(branch) ?? null;
-      if (this.stuckAt.get(branch) === `${sha} ${known ?? ''}`) pass.stuck.push(branch);
+      const stuck = this.stuckAt.get(branch);
+      if (stuck !== undefined && stuck.key === `${sha} ${known ?? ''}` && Date.now() - stuck.at < STUCK_RECHECK_MS) pass.stuck.push(branch);
       else todo.push({ branch, sha, known });
     }
     for (let i = 0; i < todo.length; i += PUSH_BATCH) {
@@ -384,8 +394,10 @@ export class DraftMirror {
 
   private stick(branch: string, sha: string, known: string | null, reason: string): void {
     const key = `${sha} ${known ?? ''}`;
-    if (this.stuckAt.get(branch) === key) return;
-    this.stuckAt.set(branch, key);
+    const before = this.stuckAt.get(branch);
+    this.stuckAt.set(branch, { key, at: Date.now() });
+    // Told once per state: a recheck that finds the same two tips says nothing new.
+    if (before?.key === key) return;
     log.warn(`${branch} is not pushed until a person acts: ${reason}`);
     this.tell(() => this.opts.stuck?.({ branch, reason }));
   }
@@ -506,8 +518,10 @@ export class DraftMirrorWorker {
   async stop(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    // No last pass on the way out: a worker is stopped when it gives the
+    // lease up, and a push made after that would be made beside the next
+    // holder's. What is still ahead stays marked, and the next holder's first
+    // pass pushes it.
     await this.pass;
-    // What is still ahead is pushed once more on the way out, so a restart leaves as little waiting as it can.
-    await this.mirror.pushDue().catch(() => undefined);
   }
 }

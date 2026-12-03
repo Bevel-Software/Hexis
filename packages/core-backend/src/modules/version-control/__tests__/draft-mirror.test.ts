@@ -265,6 +265,30 @@ describe('a pass of the mirror', () => {
     expect(await mark('ahead', 'ann/one')).toBeNull();
   });
 
+  it('asks the remote again about a stuck draft after a while, and merges once the remote side is settled there', async () => {
+    const stuck = vi.fn();
+    const m = mirror({ stuck });
+    const base = await tracking('ann/one');
+    const ours = await commitHere(base, 'a.md', 'one\nTWO, here\nthree\n');
+    await m.advance('ann/one', base, ours);
+    await pushedElsewhere('ann/one', 'a.md', 'one\nTWO, on the remote\nthree\n');
+    expect((await m.pushDue()).stuck).toEqual(['ann/one']);
+    // Settled on the REMOTE side: the line is put as the draft has it here. Nothing moved here, and a fetch leaves an ahead draft out.
+    await pushedElsewhere('ann/one', 'a.md', 'one\nTWO, here\nthree\n');
+    expect((await m.pushDue()).stuck).toEqual(['ann/one']);
+    const realNow = Date.now;
+    try {
+      // Five minutes on: the same two tips are tried again, the remote is asked, and the two now merge.
+      Date.now = () => realNow() + 6 * 60_000;
+      await m.pushDue();
+      expect((await m.pushDue()).pushed).toEqual(['ann/one']);
+    } finally {
+      Date.now = realNow;
+    }
+    expect(await onRemote('ann/one')).toBe(await tracking('ann/one'));
+    expect(stuck).toHaveBeenCalledTimes(1);
+  });
+
   it('follows the remote when it already holds everything the draft has here', async () => {
     const m = mirror();
     const base = await tracking('ann/one');
@@ -349,7 +373,8 @@ describe('the fetch of every branch, beside drafts that are ahead', () => {
 
   it('refuses to hold a commit the shared repository does not have', async () => {
     const m = mirror();
-    await expect(m.advance('ann/one', await tracking('ann/one'), 'f'.repeat(40))).rejects.toThrow(/does not hold/);
+    const current = await tracking('ann/one');
+    await expect(m.advance('ann/one', current, 'f'.repeat(current.length))).rejects.toThrow(/does not hold/);
     expect(await m.isAhead('ann/one')).toBe(false);
   });
 
@@ -372,7 +397,7 @@ describe('the mirror on a schedule', () => {
     expect([mirrorIntervalMs('1000'), mirrorIntervalMs(' 5000 ')]).toEqual([1000, 5000]);
   });
 
-  it('makes a pass on each tick while started, one at a time, and one more on the way out', async () => {
+  it('makes a pass on each tick while started, one at a time, and none on the way out', async () => {
     vi.useFakeTimers();
     try {
       let release!: () => void;
@@ -389,13 +414,13 @@ describe('the mirror on a schedule', () => {
       await vi.advanceTimersByTimeAsync(1000);
       expect(pushDue).toHaveBeenCalledTimes(2);
       release();
+      // Stopped (the lease is given up): the pass in flight is waited for, and no other is made, then or after.
       const stopping = worker.stop();
-      await vi.advanceTimersByTimeAsync(0);
       release();
       await stopping;
-      expect(pushDue).toHaveBeenCalledTimes(3);
+      expect(pushDue).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(5000);
-      expect(pushDue).toHaveBeenCalledTimes(3);
+      expect(pushDue).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }

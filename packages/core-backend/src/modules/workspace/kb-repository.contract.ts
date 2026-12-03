@@ -142,5 +142,6 @@ export interface IKbRepository {
   relinkMovedCopy(movedRepository: string, movedWorktrees: readonly string[]): Promise<string[]>;
   /** Point the repository at `url`, forgetting the old address's fetch freshness. */
   setOriginUrl(url: string): Promise<void>;
-}import type { FetchBesideMirror } from '../kb-fs/index.js';
+}
+import type { FetchBesideMirror } from '../kb-fs/index.js';
 

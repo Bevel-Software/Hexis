@@ -252,7 +252,13 @@ export class DraftBundler {
    */
   private async publishedTip(branch: string): Promise<string | null> {
     if (this.opts.mirror) {
-      const here = (await this.git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).catch(() => '')).trim();
+      const here = (
+        await this.git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).catch((err: unknown) => {
+          // Only git's own "no such ref" (exit 1, nothing said) is an absent draft; any other failure is the bundle's to fail on.
+          if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut && (err.stderr ?? '').trim() === '') return '';
+          throw err;
+        })
+      ).trim();
       return here === '' ? null : here;
     }
     try {

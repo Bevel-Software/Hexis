@@ -714,25 +714,34 @@ export class KbRepository implements IKbRepository {
       // deleted, on the host. One branch, not the whole remote. Not as the
       // administrator: a fetch may take a while, and git locks what it writes.
       let missing = false;
-      // A draft ahead of the remote here is at its newest in this repository:
-      // the remote's tip is older, and fetching it would write it over.
-      const ahead = ((await this.besideMirror?.exclusions()) ?? []).includes(`^refs/heads/${branch}`);
       const fresh =
-        ahead ||
-        (opts.fetchedSince !== undefined &&
-          this.lastSuccessAt > 0 &&
-          this.lastSuccessAt > opts.fetchedSince &&
-          (await this.revParse(`refs/remotes/origin/${branch}`)) !== null);
+        opts.fetchedSince !== undefined &&
+        this.lastSuccessAt > 0 &&
+        this.lastSuccessAt > opts.fetchedSince &&
+        (await this.revParse(`refs/remotes/origin/${branch}`)) !== null;
       if (!fresh) {
-        try {
-          await this.git(['fetch', '--no-write-fetch-head', '--quiet', 'origin',
-            `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          if (!/couldn't find remote ref/i.test(message)) throw err;
-          missing = true;
-          // What the repository still says about it is stale.
-          await this.git(['update-ref', '-d', `refs/remotes/origin/${branch}`]).catch(() => undefined);
+        // Beside the mirror, as the fetch of every branch is: whether the
+        // draft is ahead of the remote here is asked INSIDE the fetch lock,
+        // so it cannot become ahead between the asking and the fetch. A draft
+        // that is ahead is at its newest in this repository: the remote's tip
+        // is older, and fetching it would write it over.
+        const fetchIt = async (): Promise<void> => {
+          if (((await this.besideMirror?.exclusions()) ?? []).includes(`^refs/heads/${branch}`)) return;
+          try {
+            await this.git(['fetch', '--no-write-fetch-head', '--quiet', 'origin',
+              `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            if (!/couldn't find remote ref/i.test(message)) throw err;
+            missing = true;
+            // What the repository still says about it is stale.
+            await this.git(['update-ref', '-d', `refs/remotes/origin/${branch}`]).catch(() => undefined);
+          }
+        };
+        if (this.besideMirror) {
+          await this.besideFetch(fetchIt).finally(() => this.besideMirror?.fetched().catch(() => undefined));
+        } else {
+          await fetchIt();
         }
       }
       // As the administrator, from reading the local ref to the config
