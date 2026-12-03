@@ -220,9 +220,11 @@ describe('the name personal under the plugins root is reserved', () => {
 
   it('refuses a move or a rename to Plugins/personal, and nothing below it', () => {
     for (const dest of [`${KB}/Plugins/personal`, `${KB}/Plugins/Personal/`]) {
-      expect(() => assertRepoRootNameFree(dest, KB), dest).toThrow(/is reserved: the folder "personal"/);
+      expect(() => assertRepoRootNameFree(dest, KB, 'Plugins'), dest).toThrow(/is reserved: the folder "personal"/);
     }
-    expect(() => assertRepoRootNameFree(`${KB}/Plugins/personal/ali-u1/skills/x/SKILL.md`, KB)).not.toThrow();
-    expect(() => assertRepoRootNameFree(`${KB}/KnowledgeBase/personal`, KB)).not.toThrow();
+    expect(() => assertRepoRootNameFree(`${KB}/Plugins/personal/ali-u1/skills/x/SKILL.md`, KB, 'Plugins')).not.toThrow();
+    expect(() => assertRepoRootNameFree(`${KB}/KnowledgeBase/personal`, KB, 'Plugins')).not.toThrow();
+    // The deployment's own plugins root name decides.
+    expect(() => assertRepoRootNameFree(`${KB}/Extensions/personal`, KB, 'Extensions')).toThrow(/reserved/);
   });
 });

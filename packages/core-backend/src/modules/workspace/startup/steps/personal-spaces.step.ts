@@ -5,6 +5,7 @@ import {
   EVERYONE_CANONICAL,
   KNOWN_VERBS,
   accessMdDeclaresBodyRules,
+  isPrivateAccessMd,
   parseAccessFile,
   parseOwnAccessEntries,
   sourceVerbsFor,
@@ -63,9 +64,18 @@ export class PersonalSpacesStep implements OnServerStart {
   private async closePersonalSpaces(branch: KbBranch): Promise<void> {
     const repoDir = await branch.repoDir();
     const { pluginsDir, knowledgeBaseDir } = this.kb.layout;
+    // Under the knowledge root, `personal/` may also hold folders a knowledge
+    // base kept there before personal folders existed, under rules of their
+    // own: only a folder whose access file says it is private (the seeded
+    // shape) is a personal space there.
+    const knowledgeSpaces = new Set<string>();
     const spaces: string[] = [];
     for (const root of [pluginsDir, knowledgeBaseDir]) {
-      for (const leaf of await this.folders(repoDir, `${root}/${PERSONAL_DIR}`)) spaces.push(`${root}/${PERSONAL_DIR}/${leaf}`);
+      for (const leaf of await this.folders(repoDir, `${root}/${PERSONAL_DIR}`)) {
+        const space = `${root}/${PERSONAL_DIR}/${leaf}`;
+        spaces.push(space);
+        if (root === knowledgeBaseDir) knowledgeSpaces.add(space);
+      }
     }
     for (const name of await this.folders(repoDir, pluginsDir)) {
       if (name.startsWith(PERSONAL_PLUGIN_PREFIX)) spaces.push(`${pluginsDir}/${name}`);
@@ -80,6 +90,7 @@ export class PersonalSpacesStep implements OnServerStart {
         if (isAbsence(err)) continue; // a folder with no rules is not a provisioned space
         throw err;
       }
+      if (knowledgeSpaces.has(space) && !isPrivateAccessMd(text)) continue;
       const next = closePersonalSpaceRules(text, rel);
       if (next === null) continue;
       branch.write(rel, next);

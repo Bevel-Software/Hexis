@@ -5871,6 +5871,17 @@ describe('a personal knowledge folder is read by its owner alone', () => {
     });
   }
 
+  it('nothing can be moved or renamed to the plugins root\'s personal folder, which the refusal says is reserved', async () => {
+    const base = await seeded('admin@x.io');
+    await fs.writeFile(KB('Plugins/Tools/plugin.json'), '{"name":"tools"}');
+    for (const dest of [KB('Plugins/personal'), KB('Plugins/Personal')]) {
+      const res = await post(`${base}/api/agent/tools/move_file`, { src: KB('Plugins/Tools'), dest });
+      expect(res.status, dest).toBeGreaterThanOrEqual(400);
+      expect(JSON.stringify(await res.json()), dest).toContain('is reserved');
+    }
+    expect(await fs.exists(KB('Plugins/Tools/plugin.json'))).toBe(true);
+  });
+
   it('its owner reads, finds and lists it', async () => {
     const base = await seeded(OWNER.email);
     expect((await post(`${base}/api/agent/tools/read_file`, { path: KB(`${FOLDER}/diary.md`) })).status).toBe(200);

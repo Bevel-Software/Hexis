@@ -322,28 +322,28 @@ describe('normalizeWorkspacePath — THE normaliser', () => {
 
 describe('assertRepoRootNameFree', () => {
   it('reserves the checkout folder name at the repository root, and says why', () => {
-    expect(() => assertRepoRootNameFree('knowledge-base/knowledge-base', KB)).toThrow(/is reserved/);
-    expect(() => assertRepoRootNameFree('knowledge-base/knowledge-base', KB)).toThrow(
+    expect(() => assertRepoRootNameFree('knowledge-base/knowledge-base', KB, 'Plugins')).toThrow(/is reserved/);
+    expect(() => assertRepoRootNameFree('knowledge-base/knowledge-base', KB, 'Plugins')).toThrow(
       /it is the checkout folder's name/,
     );
-    expect(() => assertRepoRootNameFree('knowledge-base/knowledge-base/Notes.md', KB)).toThrow(/is reserved/);
-    expect(() => assertRepoRootNameFree('knowledge-base/knowledge-base/', KB)).toThrow(/is reserved/);
+    expect(() => assertRepoRootNameFree('knowledge-base/knowledge-base/Notes.md', KB, 'Plugins')).toThrow(/is reserved/);
+    expect(() => assertRepoRootNameFree('knowledge-base/knowledge-base/', KB, 'Plugins')).toThrow(/is reserved/);
   });
 
   it('reserves it in every case, because one filesystem in three folds them together', () => {
     // `Knowledge-Base/` and `knowledge-base/` are ONE folder on macOS and on
     // Windows, so a case variant creates exactly the unreachable folder this
     // refuses. Refused everywhere, so a repository stays clonable onto all three.
-    expect(() => assertRepoRootNameFree('knowledge-base/Knowledge-Base/x.md', KB)).toThrow(
+    expect(() => assertRepoRootNameFree('knowledge-base/Knowledge-Base/x.md', KB, 'Plugins')).toThrow(
       /"Knowledge-Base" is reserved/,
     );
-    expect(() => assertRepoRootNameFree('knowledge-base/KNOWLEDGE-BASE', KB)).toThrow(
+    expect(() => assertRepoRootNameFree('knowledge-base/KNOWLEDGE-BASE', KB, 'Plugins')).toThrow(
       /refused in every spelling/,
     );
     // The exact-case refusal keeps its one sentence, with no aside about case.
     let message = '';
     try {
-      assertRepoRootNameFree('knowledge-base/knowledge-base', KB);
+      assertRepoRootNameFree('knowledge-base/knowledge-base', KB, 'Plugins');
     } catch (e) {
       message = (e as Error).message;
     }
@@ -352,10 +352,10 @@ describe('assertRepoRootNameFree', () => {
   });
 
   it('leaves every other name alone, the namesakes deeper down included', () => {
-    expect(() => assertRepoRootNameFree('knowledge-base/KnowledgeBase/knowledge-base', KB)).not.toThrow();
-    expect(() => assertRepoRootNameFree('knowledge-base/knowledge-base-old', KB)).not.toThrow();
-    expect(() => assertRepoRootNameFree('knowledge-base', KB)).not.toThrow();
-    expect(() => assertRepoRootNameFree('knowledge-base/KnowledgeBase/Foo.md', KB)).not.toThrow();
+    expect(() => assertRepoRootNameFree('knowledge-base/KnowledgeBase/knowledge-base', KB, 'Plugins')).not.toThrow();
+    expect(() => assertRepoRootNameFree('knowledge-base/knowledge-base-old', KB, 'Plugins')).not.toThrow();
+    expect(() => assertRepoRootNameFree('knowledge-base', KB, 'Plugins')).not.toThrow();
+    expect(() => assertRepoRootNameFree('knowledge-base/KnowledgeBase/Foo.md', KB, 'Plugins')).not.toThrow();
   });
 });
 
@@ -453,18 +453,18 @@ describe('assertRepoRootNameFreeArgs', () => {
   const reserved = `${KB}/${KB}/x.md`;
 
   it('refuses the reserved name on the inputs a tool creates at, batch entries included', () => {
-    expect(() => assertRepoRootNameFreeArgs({ path: reserved }, KB, ['path'])).toThrow(/is reserved/);
-    expect(() => assertRepoRootNameFreeArgs({ dest: `${KB}/${KB}` }, KB, ['dest'])).toThrow(/is reserved/);
-    expect(() => assertRepoRootNameFreeArgs({ files: [{ path: `${KB}/ok.md` }, { path: reserved }] }, KB, ['files'])).toThrow(
+    expect(() => assertRepoRootNameFreeArgs({ path: reserved }, KB, ['path'], 'Plugins')).toThrow(/is reserved/);
+    expect(() => assertRepoRootNameFreeArgs({ dest: `${KB}/${KB}` }, KB, ['dest'], 'Plugins')).toThrow(/is reserved/);
+    expect(() => assertRepoRootNameFreeArgs({ files: [{ path: `${KB}/ok.md` }, { path: reserved }] }, KB, ['files'], 'Plugins')).toThrow(
       /is reserved/,
     );
   });
 
   it('looks only at the keys it is given, so a source or a delete of an existing one is left possible', () => {
     // A move OUT of the reserved folder: `src` is not a creation.
-    expect(() => assertRepoRootNameFreeArgs({ src: reserved, dest: `${KB}/elsewhere/x.md` }, KB, ['dest'])).not.toThrow();
-    expect(() => assertRepoRootNameFreeArgs({ path: reserved }, KB, [])).not.toThrow();
-    expect(() => assertRepoRootNameFreeArgs({ path: undefined, files: 'not-a-list' }, KB, ['path', 'files'])).not.toThrow();
+    expect(() => assertRepoRootNameFreeArgs({ src: reserved, dest: `${KB}/elsewhere/x.md` }, KB, ['dest'], 'Plugins')).not.toThrow();
+    expect(() => assertRepoRootNameFreeArgs({ path: reserved }, KB, [], 'Plugins')).not.toThrow();
+    expect(() => assertRepoRootNameFreeArgs({ path: undefined, files: 'not-a-list' }, KB, ['path', 'files'], 'Plugins')).not.toThrow();
   });
 });
 

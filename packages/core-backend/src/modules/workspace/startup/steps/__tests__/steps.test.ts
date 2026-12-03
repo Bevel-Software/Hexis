@@ -1401,18 +1401,26 @@ describe('PersonalPluginsLayoutStep', () => {
       ...(await fullScaffold()),
       'Plugins/personal-u1/plugin.json': '{"name":"personal-u1"}',
       'Plugins/personal-u1/access.md': LEGACY,
-      'KnowledgeBase/personal/ali-u1/access.md': LEGACY,
-      // A folder the knowledge base already had there, with no rules of its own: not a personal space.
+      // The seeded shape, its folder's denial since removed by hand.
+      'KnowledgeBase/personal/ali-u1/access.md': '---\nread:\n  - deny everyone\n  - Ali <ali@x.io>\n---\nread:\n  - Ali <ali@x.io>\n',
+      // Folders the knowledge base already kept there, one under rules of its
+      // own: not personal spaces, and left exactly as they are.
       'KnowledgeBase/personal/team/notes.md': 'notes\n',
+      'KnowledgeBase/personal/shared/access.md': '---\nread:\n  - everyone\n---\nwrite:\n  - Admin\n',
     });
     await makeRunner([
       new PersonalPluginsLayoutStep(realDisk(), kbContext, lookup),
       new PersonalSpacesStep(realDisk(), kbContext),
     ]).runAll();
     const dir = await checkout(DEFAULT_BRANCH);
-    for (const rel of ['Plugins/personal/ali.vega-u1/access.md', 'KnowledgeBase/personal/ali-u1/access.md']) {
-      expect(norm(await fs.readFile(path.join(dir, rel), 'utf8')), rel).toMatch(/---\nread:\n  - Ali <ali@x.io>\n  - deny everyone\n/);
-    }
+    expect(norm(await fs.readFile(path.join(dir, 'Plugins/personal/ali.vega-u1/access.md'), 'utf8'))).toMatch(
+      /---\nread:\n {2}- Ali <ali@x.io>\n {2}- deny everyone\n/,
+    );
+    const knowledge = norm(await fs.readFile(path.join(dir, 'KnowledgeBase/personal/ali-u1/access.md'), 'utf8'));
+    expect(knowledge.slice(knowledge.indexOf('\n---\n', 4) + 5)).toMatch(/read:\n {2}- Ali <ali@x.io>\n {2}- deny everyone/);
+    expect(await fs.readFile(path.join(dir, 'KnowledgeBase/personal/shared/access.md'), 'utf8')).toBe(
+      '---\nread:\n  - everyone\n---\nwrite:\n  - Admin\n',
+    );
     expect(await fs.readFile(path.join(dir, 'KnowledgeBase/personal/team/notes.md'), 'utf8')).toBe('notes\n');
     expect(await exists(dir, 'KnowledgeBase/personal/team/access.md')).toBe(false);
   });

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { PERSONAL_DIR, currentKbLayout } from '@bevel-software/platform-shared';
+import { PERSONAL_DIR } from '@bevel-software/platform-shared';
 import { VersionControlValidationError } from '../../shared/domain-errors.js';
 import { sanitizedPath } from '../../shared/printable.js';
 import { assertTmpRefsTaken, isTmpRef } from './tmp-ref.js';
@@ -234,9 +234,9 @@ export function normalizeWorkspacePath(wsPath: string, kbDirName: string): strin
  * Linux they are two, and refusing the variant costs a name nobody should
  * want at the root of a repository that is cloned onto all three.
  */
-export function assertRepoRootNameFree(wsPath: string, kbDirName: string): void {
+export function assertRepoRootNameFree(wsPath: string, kbDirName: string, pluginsDir: string): void {
   const segments = String(wsPath).replace(/\/+$/, '').split('/');
-  assertPersonalPluginsNameFree(segments, kbDirName);
+  assertPersonalPluginsNameFree(segments, kbDirName, pluginsDir);
   const reserved = kbDirName.toLowerCase();
   if (segments[0] !== kbDirName || segments[1]?.toLowerCase() !== reserved) return;
   throw new VersionControlValidationError(
@@ -258,8 +258,7 @@ export function assertRepoRootNameFree(wsPath: string, kbDirName: string): void 
  * path BELOW it (a personal plugin's own files) is not refused, and neither
  * is a move out of it.
  */
-function assertPersonalPluginsNameFree(segments: string[], kbDirName: string): void {
-  const pluginsDir = currentKbLayout().pluginsDir;
+function assertPersonalPluginsNameFree(segments: string[], kbDirName: string, pluginsDir: string): void {
   if (segments.length !== 3 || segments[0] !== kbDirName || segments[1] !== pluginsDir) return;
   if (segments[2]!.toLowerCase() !== PERSONAL_DIR) return;
   throw new VersionControlValidationError(
@@ -285,18 +284,20 @@ export function assertRepoRootNameFreeArgs(
   args: Record<string, unknown>,
   kbDirName: string,
   keys: readonly string[],
+  /** The deployment's plugins root, whose `personal` folder is reserved too. */
+  pluginsDir: string,
 ): void {
   for (const key of keys) {
     if (key === 'files') {
       if (!Array.isArray(args.files)) continue;
       for (const f of args.files) {
         const p = f && typeof f === 'object' ? (f as Record<string, unknown>).path : undefined;
-        if (typeof p === 'string') assertRepoRootNameFree(p, kbDirName);
+        if (typeof p === 'string') assertRepoRootNameFree(p, kbDirName, pluginsDir);
       }
       continue;
     }
     const value = args[key];
-    if (typeof value === 'string' && value.length > 0) assertRepoRootNameFree(value, kbDirName);
+    if (typeof value === 'string' && value.length > 0) assertRepoRootNameFree(value, kbDirName, pluginsDir);
   }
 }
 

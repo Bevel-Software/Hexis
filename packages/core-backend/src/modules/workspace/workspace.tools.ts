@@ -1227,7 +1227,7 @@ export function archiveEntryJudge(
       // corrected-path reason, like any other refused entry.
       assertInsideRepo(wsPath, kb.kbDirName);
       assertNoGitInternalsSegment(wsPath);
-      assertRepoRootNameFree(wsPath, kb.kbDirName);
+      assertRepoRootNameFree(wsPath, kb.kbDirName, kb.layout.pluginsDir);
       if (ruleFileOf(wsPath, wsPath) === 'never') throw neverRefusal(wsPath);
       await also?.(wsPath);
       if (kind === 'file') return;
@@ -2155,7 +2155,7 @@ export function registerWorkspaceTools(
           // CREATES at, never on a source, so an existing reserved folder can
           // still be moved out of or deleted.
           const creates = RESERVED_ROOT_NAME_TARGETS[spec.name];
-          if (creates) assertRepoRootNameFreeArgs(normalized, kbDirName, creates);
+          if (creates) assertRepoRootNameFreeArgs(normalized, kbDirName, creates, kb.layout.pluginsDir);
           // The git folder is refused before the handler — and so before the
           // write-denial wrapper below, which would otherwise offer to propose
           // a change to it.
