@@ -795,7 +795,8 @@ describe.skipIf(!PG_ADMIN_URL)('a draft with no checkout, mirrored to the remote
       await p.ok('PUT', file('KnowledgeBase/Last.md'), { content: '# Last, saved just before the apply\n' });
       expect(await mirror.aheadBranches()).toEqual([draft]);
       await p.tool('merge_change_request', { number: opened.number });
-      for (const [path, content] of Object.entries({ 'KnowledgeBase/Mine.md': '# Mine', 'KnowledgeBase/Second.md': '# Second', 'KnowledgeBase/Elsewhere.md': '# Elsewhere', 'KnowledgeBase/Last.md': '# Last, saved just before the apply' })) {
+      // What only the target held is still there: the update merged it in, and the apply did not drop it.
+      for (const [path, content] of Object.entries({ 'KnowledgeBase/Mine.md': '# Mine', 'KnowledgeBase/Second.md': '# Second', 'KnowledgeBase/Elsewhere.md': '# Elsewhere', 'KnowledgeBase/Last.md': '# Last, saved just before the apply', 'KnowledgeBase/News.md': '# News' })) {
         expect((await run('git', ['show', `main:${path}`], { cwd: p.repository })).stdout.trim()).toBe(content);
       }
       // The draft is retired once merged, on the remote too, and nothing is left marked.

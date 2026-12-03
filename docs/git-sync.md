@@ -66,8 +66,8 @@ webhook never fails because of its payload shape.
 ```
 
 Other outcomes: `up-to-date` (origin had nothing new), `not-cloned` (Hexis
-has no clone of that branch yet — it clones one the first time someone
-opens it, so there is nothing to refresh), `remote-gone` (the branch was
+does not hold that branch at all, so there is nothing to refresh),
+`remote-gone` (the branch was
 deleted on the host; Hexis removes its stale clone), `conflict` and `error`
 (below). A push that deletes a branch names it like any push; the sync finds it gone and retires the clone.
 
@@ -191,6 +191,27 @@ answers `200` once recovery has landed the branch. If the banner stays,
 recovery could not settle it without a person: open each file the banner
 lists, bring it to the content you want, and save — saving pushes your
 reconciled version, and the next sync goes through.
+
+## 5. Drafts, and changes Hexis has not pushed yet
+
+Hexis holds most drafts without a clone of their own, and pushes some of its
+commits in the background rather than inside the request that made them. A
+sync covers both:
+
+- A draft Hexis holds without a clone is brought to the host's commit by the
+  same call, and answers `updated` or `up-to-date` like any branch.
+- If someone pushed to a branch on the host while Hexis held commits on it
+  that it had not pushed yet, Hexis keeps both: it merges the host's commits
+  with its own and pushes the result. Hexis never replaces commits on the
+  host with its own.
+- When the two sides changed the same lines, nothing is merged and neither
+  side is changed. The sync answers `409` and names the files, and the branch
+  shows the banner. It is settled by a commit on either side that removes the
+  contradiction; the next sync (or a retry Hexis makes by itself every five
+  minutes) then merges and pushes.
+
+With the hook wired up this happens within the request that reports the push.
+Without it, Hexis finds out when it next pushes or fetches the branch.
 
 ## Limits
 

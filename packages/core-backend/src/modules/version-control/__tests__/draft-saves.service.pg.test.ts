@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
-import type { Database } from '../../database/connection.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
 import { DraftSavesService } from '../draft-saves.service.js';
-import { draftSaves } from '../../database/index.js';
+import { draftSaves, type Database } from '../../database/index.js';
 
 /**
  * The saves of a draft with no checkout, held in `draft_saves` until a bundle

@@ -164,10 +164,13 @@ import { PullRequestService } from '../modules/version-control/git/pull-request.
 import { WorkspaceIdMutex, WorkspaceMutex } from '../modules/kb-fs/mutex.js';
 import { assertGitVersion } from '../modules/version-control/git/git-version.js';
 import { DiffService } from '../modules/diff/diff.service.js';
-import { DraftReviewLedger } from '../modules/diff/index.js';
+import { DraftReviewLedger } from '../modules/diff/draft-review-ledger.js';
 import { ChangeRequestReviewService } from '../modules/version-control/change-request-review/change-request-review.service.js';
 import { FileLockService } from '../modules/version-control/file-lock.service.js';
-import { DraftBundleWorker, DraftBundler, DraftMirror, DraftMirrorWorker, DraftSavesService, VersionControlEventBus, bundleWindowMs, mirrorIntervalMs } from '../modules/version-control/index.js';
+import { VersionControlEventBus } from '../modules/version-control/index.js';
+import { DraftBundleWorker, DraftBundler, bundleWindowMs } from '../modules/version-control/draft-bundler.js';
+import { DraftMirror, DraftMirrorWorker, mirrorIntervalMs } from '../modules/version-control/draft-mirror.js';
+import { DraftSavesService } from '../modules/version-control/draft-saves.service.js';
 import { FileChangeNotifier } from '../modules/kb-fs/file-change-notifier.js';
 import { StarterPackService } from '../modules/onboarding/starter-pack.service.js';
 import { VersionControlService } from '../modules/version-control/version-control.service.js';

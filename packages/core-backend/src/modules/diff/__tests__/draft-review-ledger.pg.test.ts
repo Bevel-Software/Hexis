@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Database } from '../../database/connection.js';
+import type { Database } from '../../database/index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
-import { DraftReviewLedger } from '../index.js';
+import { DraftReviewLedger } from '../draft-review-ledger.js';
 
 /**
  * The review ledger of a draft with no checkout, on its table: what a file

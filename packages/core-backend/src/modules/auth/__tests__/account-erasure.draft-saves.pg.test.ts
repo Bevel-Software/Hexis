@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Database } from '../../database/connection.js';
-import { users } from '../../database/index.js';
+import { users, type Database } from '../../database/index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
 import { DraftSavesService } from '../../version-control/index.js';
 import { AccountErasureService } from '../account-erasure.service.js';
@@ -38,5 +37,23 @@ describe.skipIf(!PG_ADMIN_URL)('account erasure and a draft\'s saves held in the
     expect(byPath['Plan.md']).toMatchObject({ blobId: blob, authorName: 'Deleted user' });
     expect(byPath['Plan.md']!.authorEmail).not.toContain('ann');
     expect(byPath['Other.md']).toMatchObject({ authorEmail: 'bob@x.io', authorName: 'Bob' });
+  });
+
+  it('rewrites a save the person was inside when the erasure committed', async () => {
+    const [cat] = await db.insert(users).values({ email: 'cat@x.io', emailBidx: 'cat@x.io', name: 'Cat' }).returning({ id: users.id });
+    const saves = new DraftSavesService(db);
+    const blob = 'b'.repeat(40);
+    // A write in flight: its save is recorded on another connection, after the
+    // erasure has rewritten the rows it could see and before it commits.
+    const late = {
+      inTransaction: async () => {
+        await saves.record({ workspaceId: 'cat%2Fdraft', branch: 'cat/draft', path: 'Late.md', blobId: blob, mode: '100644', authorEmail: 'cat@x.io', authorName: 'Cat' });
+      },
+    };
+    const erasure = new AccountErasureService(db, { eraseApprover: async () => undefined } as never, [late]);
+    expect(await erasure.eraseUser(cat!.id)).toBe(true);
+    const [save] = await saves.savesOf('cat%2Fdraft');
+    expect(save).toMatchObject({ path: 'Late.md', blobId: blob, authorName: 'Deleted user' });
+    expect(save!.authorEmail).not.toContain('cat');
   });
 });

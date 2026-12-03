@@ -445,7 +445,9 @@ describe('the fetch of every branch, beside drafts that are ahead', () => {
 
   it('refuses to hold a commit the shared repository does not have', async () => {
     const m = mirror();
-    await expect(m.advance('ann/one', await tracking('ann/one'), 'f'.repeat(40))).rejects.toThrow(/does not hold/);
+    const tip = await tracking('ann/one');
+    // An id of the repository's own length (SHA-1 or SHA-256) that names nothing in it.
+    await expect(m.advance('ann/one', tip, 'f'.repeat(tip.length))).rejects.toThrow(/does not hold/);
     expect(await m.isAhead('ann/one')).toBe(false);
   });
 

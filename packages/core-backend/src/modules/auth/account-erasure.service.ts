@@ -351,6 +351,20 @@ export class AccountErasureService implements IAccountErasureService {
         ),
       );
 
+    // And a draft's saves held in the database: a write this person (or an
+    // agent acting as them) was inside when the commit landed records its
+    // save after the rewrite above, in the real name, and the bundle would
+    // author a commit with it. Same statement, same guard, same reason.
+    await this.db
+      .update(draftSaves)
+      .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
+      .where(
+        and(
+          eq(draftSaves.authorEmailBidx, emailBidx),
+          notExists(this.db.select({ id: users.id }).from(users).where(eq(users.emailBidx, emailBidx))),
+        ),
+      );
+
     // Post-commit callbacks (e.g. Mastra memory cleanup for chat threads
     // captured inside the transaction).
     for (const cb of postCommit) await cb();
