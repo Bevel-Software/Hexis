@@ -353,6 +353,16 @@ describe('read_file on a tmp ref answers exactly as the same file under a reposi
     expect(slice.body.content).toBe(text.slice(9, 14));
   });
 
+  it('a saved result holding a NUL character still reads as text, the NUL written as JSON writes it', async () => {
+    const base = await start();
+    const saved = await parkedResultsIn(service, () => PROTECTED)(ME).write('before\0after ä');
+
+    const read = await call(base, 'read_file', { branch: saved.branch, path: saved.ref });
+    expect(read.status).toBe(200);
+    expect(read.body.content).toBe('before\\u0000after ä');
+    expect(saved.bytes).toBe(Buffer.byteLength('before\\u0000after ä'));
+  });
+
   it('a tool result saved for another account is not there for the caller', async () => {
     const base = await start();
     const mine = await parkedResultsIn(service, () => PROTECTED)(ME).write('mine');
