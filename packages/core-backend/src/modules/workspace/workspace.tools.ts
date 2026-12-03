@@ -151,10 +151,9 @@ async function assertCanRead(gate: ReadGate, wsPath: string): Promise<void> {
 
 /**
  * Drop the file entries the caller may not read from a directory listing.
- * Directory entries and non-KB files are always kept (a directory itself has
- * no `read:` verdict; its restricted children are filtered when read/listed) —
- * this is the AGENT's inclusion policy and differs from the explorer tree,
- * which hides restricted directories outright. Uses the FULL `canReadBatch`
+ * Directory entries and non-KB files are kept here; `list_files` then narrows
+ * a listing of a folder the caller may not read to the way to what they may
+ * read below it (`waysThrough`), as the explorer tree does. Uses the FULL `canReadBatch`
  * (per-node frontmatter honoured), via the shared `resolveReadableMap`. One
  * batched ACL load per directory.
  */
@@ -171,6 +170,47 @@ async function filterReadableEntries(
   if (fileWsPaths.length === 0) return entries;
   const readable = await readableFiles(gate, fileWsPaths);
   return entries.filter((e) => e.type === 'directory' || readable.has(dir ? `${dir}/${e.name}` : e.name));
+}
+
+/**
+ * May the caller read the folder (or file) `wsPath` itself? A path outside the
+ * repository, the repository folder and the workspace root carry no rules.
+ */
+async function readableAt(gate: ReadGate, wsPath: string): Promise<boolean> {
+  return (await readableFiles(gate, [wsPath])).has(wsPath);
+}
+
+/**
+ * The entries of `dir`, a folder the caller may NOT read, that lead to
+ * something they may: the readable files (`entries` holds only those already)
+ * and each subfolder they may read or that holds, at any depth, something they
+ * may read: a grant below makes the folders above it the way there, the
+ * explorer tree's rule. Everything else in it stays unnamed.
+ */
+async function waysThrough(gate: ReadGate, fs: LocalFilesystem, dir: string, entries: DirEntry[]): Promise<DirEntry[]> {
+  const kept: DirEntry[] = [];
+  for (const e of entries) {
+    if (e.type !== 'directory') kept.push(e);
+    else if (!e.isSymlink && (await holdsReadable(gate, fs, dir ? `${dir}/${e.name}` : e.name))) kept.push(e);
+  }
+  return kept;
+}
+
+/**
+ * Whether the caller may read the folder `dir` or anything under it: one
+ * batched verdict per folder, stopping at the first readable entry. A folder
+ * that cannot be listed fails the call: a partial walk would answer "nothing
+ * here" for a part it never looked at.
+ */
+async function holdsReadable(gate: ReadGate, fs: LocalFilesystem, dir: string): Promise<boolean> {
+  if (await readableAt(gate, dir)) return true;
+  const entries = withoutPlaceholder((await fs.readdir(dir)) as DirEntry[]).filter((e) => !hasGitInternalsSegment(e.name));
+  const paths = entries.map((e) => `${dir}/${e.name}`);
+  if ((await readableFiles(gate, paths)).size > 0) return true;
+  for (const e of entries) {
+    if (e.type === 'directory' && !e.isSymlink && (await holdsReadable(gate, fs, `${dir}/${e.name}`))) return true;
+  }
+  return false;
 }
 
 /**
@@ -2682,19 +2722,27 @@ export function registerWorkspaceTools(
       const fs = await readFilesystem(ctx, a.branch as string);
       // A missing folder (ENOENT) and a file named as one (ENOTDIR) are both
       // the caller's path to correct: the one not_found answer, not a 500.
-      // No read gate stands in front: folders are never gated (a listing
-      // shows every subfolder), so the 404 tells nothing the parent's
-      // listing does not; only files are filtered, below.
+      // The folder itself is judged after the read, below: one the caller
+      // may not read answers this same 404 when nothing readable lies
+      // beneath it.
       const entries = withoutPlaceholder(
         (await orNotFound(dir, () => fs.readdir(dir || '.'), 'Nothing to list')) as DirEntry[],
       );
-      const filtered = await filterReadableEntries(readGateFor(a.branch as string, ctx), dir, entries);
+      const gate = readGateFor(a.branch as string, ctx);
+      const filtered = await filterReadableEntries(gate, dir, entries);
+      // A folder the caller may not read shows only the way to what they may
+      // read below it, as the explorer tree does; with nothing on that way it
+      // answers what a path that is not there answers, so another person's
+      // personal folder names nothing of what is inside.
+      const readable = await readableAt(gate, dir);
+      const listed = readable ? filtered : await waysThrough(gate, fs, dir, filtered);
+      if (!readable && listed.length === 0) throw notFound(dir, 'Nothing to list');
       // One batch for the listing. A folder is judged at its own path, whose
       // rules (its `access.md` and those above it) are what a file added
       // directly inside it would get.
       const wsPathOf = (e: DirEntry): string => (dir ? `${dir}/${e.name}` : e.name);
-      const verdicts = await canWriteAt(ctx, filtered.map(wsPathOf));
-      return { path: a.path ?? '', entries: filtered.map((e) => ({ ...e, canWrite: verdicts.get(wsPathOf(e)) === true })) };
+      const verdicts = await canWriteAt(ctx, listed.map(wsPathOf));
+      return { path: a.path ?? '', entries: listed.map((e) => ({ ...e, canWrite: verdicts.get(wsPathOf(e)) === true })) };
     },
   });
 
