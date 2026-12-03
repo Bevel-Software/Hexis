@@ -16,7 +16,6 @@ import { registerWorkspaceTools } from '../../workspace/workspace.tools.js';
 import { RoutineWritePolicyService } from '../../workspace/routine-write-policy.js';
 import { VersionControlHooks } from '../../version-control/version-control-hooks.js';
 import { ToolDescriptionNotes } from '../../workspace/agent-access.gate.js';
-import { SpillStore } from '../../workspace/spill-store.js';
 import { DocExtractService, WorkerDocumentExtractor } from '../../workspace/index.js';
 import { AccessControlService } from '../../access/access-control.service.js';
 import type { IAccessControl } from '../../access/access-control.interface.js';
@@ -86,7 +85,6 @@ let base = '';
 let server: HttpServer;
 let access: AccessControlService;
 let skills: SkillService;
-let spills: SpillStore;
 let caller = ENG;
 let scope: 'read' | 'write' = 'write';
 /** Calls the access layer took for write verdicts, by method, since the last reset. */
@@ -162,7 +160,6 @@ beforeAll(async () => {
     },
   }) as unknown as IAccessControl;
   skills = new SkillService(workspaceService, counted, kb, new NodeFs());
-  spills = new SpillStore(join(root, 'spills'));
 
   const resolve = async (auth: ToolAuth, signal: AbortSignal, sessionId?: string): Promise<ToolContext> => ({
     user: { id: caller, email: caller, name: caller },
@@ -189,7 +186,6 @@ beforeAll(async () => {
     router,
     toolAuth,
     toolHandler,
-    spills,
     new DocExtractService(docCache, new WorkerDocumentExtractor()),
     counted,
     kb,
@@ -524,14 +520,6 @@ describe('read_file carries canWrite for the file read', () => {
     const refused = await call<Read>('read_file', { branch: DRAFT, path }, ADMIN);
     expect(refused.content).toContain('Our conventions');
     expect(refused.canWrite).toBe(false);
-    expect(writeChecks).toEqual([]);
-  });
-
-  it('carries no canWrite for a spill ref', async () => {
-    const { ref } = await spills.write('spilled');
-    const read = await call<Read>('read_file', { branch: MAIN, path: ref });
-    expect(read.content).toBe('spilled');
-    expect(read).not.toHaveProperty('canWrite');
     expect(writeChecks).toEqual([]);
   });
 });

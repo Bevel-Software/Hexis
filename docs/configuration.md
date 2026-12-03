@@ -48,6 +48,10 @@ are entered in the app and nowhere else; see the *retired* rows below.
 | `UPDATE_CHECK` | no | `false` disables the release check behind the admin upgrade banner, the app's one outbound request (air-gapped deployments) |
 | `GIT_TIMEOUT_MS` | no | Default ceiling on a git command (default 120000, two minutes). Raise it for a large repository on a slow git host. Two paths set their own: the clones and pushes made at boot and on setup get at least ten minutes, and the setup screen's connection test gives up after twenty seconds |
 | `LOG_LEVEL` | no | Log verbosity of the server (`debug`, `info`, `warn`, `error`; default `info`) |
+| `SERVER_WORKERS` | no | How many server processes answer requests (default `1`, at most `64`). See [Several server-workers](#several-server-workers) |
+| `STATE_BACKEND` | no | Where the server keeps what its processes must agree on: `memory` or `postgres`. Unset, it is `memory` for one worker and `postgres` for several; `memory` with several is refused |
+| `DB_POOL_MAX` | no | The most database connections each server-worker opens (default `10`, lowered automatically above eight workers) |
+| `KB_REMOVE_DRAFT_CHECKOUTS` | no | Set to `1` for one start to give back the disk that drafts' working copies take. A draft's working copy is removed only when it holds nothing the repository does not (no unpushed commit, no unsaved file, nothing queued or locked); the draft itself is untouched and gets a working copy again when someone writes to it. Remove the setting afterwards |
 
 ## Generating the two secrets
 
@@ -128,11 +132,67 @@ setting, with a log line naming the variable to delete; where a saved value
 already differs, the saved value wins and the start warns that the variable is
 ignored.
 
+## Several server-workers
+
+One server process uses one CPU core. When many people or agents work at the
+same time, set `SERVER_WORKERS` to run several: the container then starts that
+many identical server-workers behind the one port, and each connection is
+taken by a worker that is free. Nothing else changes: one container, one database, one
+set of volumes, one address.
+
+```
+SERVER_WORKERS=4
+```
+
+Start with **one worker for every three CPU threads** the container may use,
+and allow about 1 GB of memory per worker. The rest of the CPU is not idle:
+every worker starts `git` and search processes, and they need cores too. More
+workers than that made things slower in our tests, not faster. On a machine
+with 12 threads, four workers served 750 simulated agents (155 tool calls a
+second) with one call in ten thousand failing, where one worker reached its
+limit near 200 agents; six and eight workers on the same machine did worse.
+
+After a start, each worker builds its own caches. For the first minute or two
+under heavy use, calls are slower than they will be and some can time out; the
+more workers, the longer this takes. Expect it after every start and after a
+rolling restart. In our tests, eight workers started cold under 750 simulated
+agents failed a third of their calls in the first two minutes; the same
+workers, once warm, did not.
+
+What to know:
+
+- **The workers agree through Postgres.** Locks, sign-in limits, upload and
+  download links and change notifications are shared, so it does not matter
+  which worker answers. A change made through one worker is seen by the others
+  within milliseconds.
+- **Background work runs once.** One worker at a time writes queued commits
+  and runs the periodic clean-ups. If it stops, another takes over within
+  seconds.
+- **A worker that crashes is restarted** while the others keep answering. If
+  workers keep failing right after starting, the container exits so that its
+  restart policy and your monitoring see it.
+- **Database connections.** Each worker opens up to `DB_POOL_MAX` connections
+  (about a quarter of them, rounded and at least one, are kept for what the
+  workers share with each other) and two more, so the database must allow
+  `SERVER_WORKERS × (DB_POOL_MAX + 2)`. With `DB_POOL_MAX` unset the pool is
+  sized so that up to sixteen workers fit the default limit of 100
+  connections; with more workers, or a `DB_POOL_MAX` of your own, check that
+  sum against `max_connections`. A connection pooler in front of Postgres must
+  be in session mode.
+- **Restarting without a gap.** Sending `SIGHUP` to the container's main
+  process replaces the workers one at a time, each new one answering before
+  the old one stops: `docker compose kill -s HUP app`.
+- **Logs** carry a `worker` field with the worker's number, and every response
+  an `X-Server-Worker` header. When there is little to do, a few workers may
+  answer most requests; under load all of them do.
+
+With `SERVER_WORKERS` unset or `1`, the server runs as a single process as
+before.
+
 ## State that survives redeploys
 
-Postgres data plus three app volumes (workspace clones, diff-review backups,
-tool-chain spill files) are named volumes, so a redeploy or image rebuild loses
-nothing.
+Postgres data plus two app volumes (workspace clones, diff-review backups)
+are named volumes, so a redeploy or image rebuild loses nothing.
 
 **Back up the `pgdata` volume and your knowledge-base git repository.**
 Everything else is derivable from those two.

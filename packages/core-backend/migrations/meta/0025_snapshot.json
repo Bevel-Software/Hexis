@@ -1,5 +1,5 @@
 {
-  "id": "596c7fce-fcc5-40ad-89bb-dcbacd618874",
+  "id": "19b1c338-5932-40b6-8660-d62b4a83dec1",
   "prevId": "e3ca6ba2-8dcb-48e3-9fc3-5fea8bd7a4cb",
   "version": "7",
   "dialect": "postgresql",
@@ -113,12 +113,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "bot_user_id": {
-          "name": "bot_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -127,21 +121,6 @@
           "columns": [
             {
               "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "agent_connections_by_bot": {
-          "name": "agent_connections_by_bot",
-          "columns": [
-            {
-              "expression": "bot_user_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -200,19 +179,6 @@
             "client_id"
           ],
           "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "agent_connections_bot_user_id_users_id_fk": {
-          "name": "agent_connections_bot_user_id_users_id_fk",
-          "tableFrom": "agent_connections",
-          "tableTo": "users",
-          "columnsFrom": [
-            "bot_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },
@@ -284,12 +250,6 @@
         "duration_ms": {
           "name": "duration_ms",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "bot_user_id": {
-          "name": "bot_user_id",
-          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
@@ -400,21 +360,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "agent_events_by_bot": {
-          "name": "agent_events_by_bot",
-          "columns": [
-            {
-              "expression": "bot_user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -455,19 +400,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "agent_events_bot_user_id_users_id_fk": {
-          "name": "agent_events_bot_user_id_users_id_fk",
-          "tableFrom": "agent_events",
-          "tableTo": "users",
-          "columnsFrom": [
-            "bot_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },
@@ -641,24 +573,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "made_by_email": {
-          "name": "made_by_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_email_bidx": {
-          "name": "made_by_email_bidx",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_name": {
-          "name": "made_by_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "state": {
           "name": "state",
@@ -968,12 +882,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "bot_user_id": {
-          "name": "bot_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -982,21 +890,6 @@
           "columns": [
             {
               "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "api_tokens_by_bot": {
-          "name": "api_tokens_by_bot",
-          "columns": [
-            {
-              "expression": "bot_user_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1020,19 +913,6 @@
             "id"
           ],
           "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "api_tokens_bot_user_id_users_id_fk": {
-          "name": "api_tokens_bot_user_id_users_id_fk",
-          "tableFrom": "api_tokens",
-          "tableTo": "users",
-          "columnsFrom": [
-            "bot_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },
@@ -1408,12 +1288,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "bot_user_id": {
-          "name": "bot_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -1422,21 +1296,6 @@
           "columns": [
             {
               "expression": "expires_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "oauth_auth_codes_by_bot": {
-          "name": "oauth_auth_codes_by_bot",
-          "columns": [
-            {
-              "expression": "bot_user_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1473,19 +1332,6 @@
             "id"
           ],
           "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "oauth_auth_codes_bot_user_id_users_id_fk": {
-          "name": "oauth_auth_codes_bot_user_id_users_id_fk",
-          "tableFrom": "oauth_auth_codes",
-          "tableTo": "users",
-          "columnsFrom": [
-            "bot_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },
@@ -1815,24 +1661,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "made_by_email": {
-          "name": "made_by_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_email_bidx": {
-          "name": "made_by_email_bidx",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_name": {
-          "name": "made_by_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "queued_at": {
           "name": "queued_at",
           "type": "timestamp",
@@ -2117,24 +1945,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "made_by_email": {
-          "name": "made_by_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_email_bidx": {
-          "name": "made_by_email_bidx",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_name": {
-          "name": "made_by_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "head_sha": {
           "name": "head_sha",
           "type": "text",
@@ -2240,24 +2050,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "made_by_email": {
-          "name": "made_by_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_email_bidx": {
-          "name": "made_by_email_bidx",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_name": {
-          "name": "made_by_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "head_sha_at_merge": {
           "name": "head_sha_at_merge",
@@ -2515,6 +2307,74 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.shared_state": {
+      "name": "shared_state",
+      "schema": "",
+      "columns": {
+        "store": {
+          "name": "store",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "shared_state_expires_at_idx": {
+          "name": "shared_state_expires_at_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "shared_state_store_key_pk": {
+          "name": "shared_state_store_key_pk",
+          "columns": [
+            "store",
+            "key"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.users": {
       "name": "users",
       "schema": "",
@@ -2576,18 +2436,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "bot_id": {
-          "name": "bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "bot_retired_at": {
-          "name": "bot_retired_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -2618,33 +2466,13 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "users_bot_id_unq": {
-          "name": "users_bot_id_unq",
-          "columns": [
-            {
-              "expression": "bot_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "users_bot_retired_only_bots": {
-          "name": "users_bot_retired_only_bots",
-          "value": "\"users\".\"bot_retired_at\" IS NULL OR \"users\".\"bot_id\" IS NOT NULL"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     }
   },

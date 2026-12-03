@@ -65,8 +65,10 @@ import {
   isPlatformRestoreShape,
   CHANGE_REQUEST_DESCRIPTION_MAX,
   CHANGE_REQUEST_TITLE_MAX,
+  ownDraftPrefixFor,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
+import { ownershipOf, type ChangeRequestOwnership, type EligibleHoldersAtRef } from './change-request-ownership.js';
 import { readableAtCommits, ReadOnBranchDeniedError } from './read-on-branch.js';
 import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../database/index.js';
@@ -90,6 +92,8 @@ import {
   type IChangeRequestHooks,
 } from './change-request-hooks.js';
 import { WorkspaceMutex, assertValidBranchName } from '../kb-fs/index.js';
+import type { IKeyedLock, JobDeclaration } from '../../contracts/state/index.js';
+import { LOCKS } from '../../contracts/locks.js';
 import { canonicalEmail, hashEmail } from '../../shared/email-identity.js';
 import { madeByColumns, writeNamingActor } from './made-by.js';
 import {
@@ -107,8 +111,9 @@ import {
   VersionControlDomainError,
   VersionControlValidationError,
 } from '../../shared/domain-errors.js';
+import { ApprovalCarryPendingError } from './approval-carry-pending-error.js';
 import { RECOVERY_BOT_EMAIL, RECOVERY_BOT_NAME } from './recovery-bot.js';
-import { AccessDeniedError, EVERYONE_CANONICAL, PushAccessRefusedError, ROLES_YAML_BASENAME, pushAccessRefusalSentence, type IChangeReadGate } from '../access-model/index.js';
+import { AccessDeniedError, EVERYONE_CANONICAL, PushAccessRefusedError, ROLES_YAML_BASENAME, listingUnchangedBy, pushAccessRefusalSentence, toKbRelative, unwritableRefusal, type IChangeReadGate } from '../access-model/index.js';
 import { printable } from '../../shared/printable.js';
 
 const execFileAsync = promisify(execFile);
@@ -141,6 +146,15 @@ const OPEN_PAIR_CONSTRAINT = 'change_requests_open_pair_unq';
 
 /** Cap on a persisted apply refusal — long enough to name the files a gate waits on. */
 const APPLY_FAILURE_MAX_LEN = 1000;
+
+/**
+ * What an update from the target says when it landed but the approvals on the
+ * files it left alone could not be carried onto the new head.
+ */
+const APPROVAL_CARRY_OWED_NOTICE =
+  'This request was brought up to date, but the approvals already given could not be carried over to the updated draft yet. ' +
+  'The server tries again to carry over the approvals of files the update left alone the next time the request is opened; ' +
+  'a file the update changed needs approving again, as after any update.';
 
 /**
  * True only for a Postgres unique violation (23505) on the open-CR-per-pair
@@ -235,8 +249,11 @@ function assertEditable(state: string): void {
   }
 }
 
-/** What the access layer answers for the changed paths of a request, or null when it cannot. */
-type EligibleWritersAtRef = Awaited<ReturnType<IAccessControl['eligibleWritersForPathsAtRef']>>;
+/** The state contracts the version-control service is handed (see `contracts/state`). */
+export interface VersionControlState {
+  /** The deployment's lock, for the branch lifecycle. */
+  locks?: IKeyedLock;
+}
 
 /**
  * The one question the open asks of accounts: which of these addresses have
@@ -358,12 +375,20 @@ export class VersionControlService implements IVersionControlService {
      * `core/__tests__/bot-check-wired.test.ts` checks that it does.
      */
     private readonly isBot: (email: string) => boolean = () => false,
+    /**
+     * What this service keeps beyond one request, as the deployment's state
+     * contracts (`contracts/state`). The composition root passes the ones
+     * every server-worker shares; absent (a harness), each is this object's
+     * own and reaches no other worker.
+     */
+    state: VersionControlState = {},
   ) {
     // The type already requires it; this holds for a caller the compiler did
     // not see (plain JavaScript, a positional slip in a harness).
     if (!changeGate || typeof changeGate.assertMayChange !== 'function') {
       throw new Error('VersionControlService requires a read-before-write gate (IChangeReadGate)');
     }
+    this.branchLifecycle = new WorkspaceMutex(LOCKS.branch, state.locks);
   }
 
   // ── Branches ──────────────────────────────────────────────────────────────
@@ -399,6 +424,14 @@ export class VersionControlService implements IVersionControlService {
     return branches;
   }
 
+  async draftNameFor(workspaceId: string, name: string, user: AuthUser): Promise<string> {
+    // A protected name stays as asked, so `createBranch` refuses it rather
+    // than this turning the refusal into a draft nobody meant.
+    if (name.includes('/') || this.kb.isProtectedBranch(name)) return name;
+    if (await this.mayDelete(workspaceId, name, user)) return name;
+    return `${ownDraftPrefixFor(user)}${name}`;
+  }
+
   createBranch(workspaceId: string, name: string, fromBase?: string): Promise<Branch> {
     // Under the branch's lifecycle lock, like `deleteBranch` and the
     // retirement of a clone the host deleted: creating a branch is the one
@@ -416,10 +449,10 @@ export class VersionControlService implements IVersionControlService {
    * name. Without it, `retireMergedSourceBranch`'s check-then-delete could
    * interleave with `openChangeRequest`'s check-then-insert (which spans a
    * multi-second auto-merge and push) and delete a branch a request was
-   * being opened from. In-process only, which matches the deployment model:
-   * one server process owns the workspaces directory.
+   * being opened from. Taken through the deployment's lock, so it holds
+   * across server-workers; the key is the branch name.
    */
-  private readonly branchLifecycle = new WorkspaceMutex();
+  private readonly branchLifecycle: WorkspaceMutex;
 
   /**
    * Hold the lifecycle lock of BOTH branches a change request names, so a
@@ -528,7 +561,7 @@ export class VersionControlService implements IVersionControlService {
       if (!opts?.systemCleanup && !opts?.onlyIfNoRemote) {
         let open = await this.openChangeRequestOn(name);
         if (open !== null && !this.kb.isProtectedBranch(name) && (await this.mayDelete(workspaceId, name, user))) {
-          closed = await this.closeEmptyRequestsOn(name, user.id, { workspaceId, fresh: false });
+          closed = await this.closeRequestsOnDelete(name, user.id, { workspaceId, fresh: false });
           open = await this.openChangeRequestOn(name);
         }
         if (open !== null) {
@@ -660,51 +693,76 @@ export class VersionControlService implements IVersionControlService {
     const summary = await this.prs.getPr(number);
     if (!summary || summary.state !== 'open') return null;
     if (!(await this.proposesNothing(summary, opts))) return null;
+    const closed = await this.closeOpenRequest(summary, `by ${opts.actor}: it proposes nothing (${opts.reason})`);
+    return closed ? { base: summary.base } : null;
+  }
+
+  /**
+   * The one write that closes an open change request without merging it:
+   * closed state and closing time, guarded on `state = 'open'` so a
+   * concurrent merge or withdrawal wins, then the cache, the event and the
+   * log line every such close owes. `why` ends that line. Answers whether
+   * this call closed it.
+   */
+  private async closeOpenRequest(
+    summary: { number: number; branch: string; base: string },
+    why: string,
+  ): Promise<boolean> {
     const now = new Date();
     const updated = await this.db
       .update(changeRequests)
       .set({ state: 'closed', closedAt: now, updatedAt: now })
-      .where(and(eq(changeRequests.number, number), eq(changeRequests.state, 'open')))
+      .where(and(eq(changeRequests.number, summary.number), eq(changeRequests.state, 'open')))
       .returning({ id: changeRequests.id });
-    if (updated.length === 0) return null;
-    this.prs.invalidateDetailCache(number);
-    this.events?.emit({ kind: 'change-request-rejected', number });
-    crLog.info(
-      `closed change request #${number} ("${summary.branch}" into "${summary.base}") by ${opts.actor}: ` +
-        `it proposes nothing (${opts.reason})`,
-    );
-    return { base: summary.base };
+    if (updated.length === 0) return false;
+    this.prs.invalidateDetailCache(summary.number);
+    this.events?.emit({ kind: 'change-request-rejected', number: summary.number });
+    crLog.info(`closed change request #${summary.number} ("${summary.branch}" into "${summary.base}") ${why}`);
+    return true;
   }
 
   /**
-   * The deletion's close-empty move: every open request from or into
-   * `branch` that proposes nothing is closed. Best effort per request — one
-   * that cannot be judged or closed stays open, and the open-request check
-   * after this refuses on it. Never retires a branch: the caller holds
-   * `branch`'s lifecycle lock, and the deletion itself removes it. Answers
-   * the numbers it closed, so a deletion that then fails can reopen them
+   * The deletion's close move. A request FROM `branch` is withdrawn, whatever
+   * it proposes: deleting a draft is how its change request is taken back, and
+   * who may delete the branch (its author, or an Admin) is who may withdraw or
+   * decline it. A request INTO `branch` is someone else's proposal and is
+   * closed only when it proposes nothing. Best effort per request — one that
+   * cannot be judged or closed stays open, and the open-request check after
+   * this refuses on it. Never retires a branch: the caller holds `branch`'s
+   * lifecycle lock, and the deletion itself removes it. Answers the numbers
+   * it closed, so a deletion that then fails can reopen them
    * ({@link reopenAfterFailedDelete}).
    */
-  private async closeEmptyRequestsOn(
+  private async closeRequestsOnDelete(
     branch: string,
     actor: string,
-    opts: { workspaceId?: string; fresh?: boolean },
+    // `withdraw` is the agent's delete. The app's own delete leaves a request
+    // that proposes something open: its page has a Withdraw button for that.
+    opts: { workspaceId?: string; fresh?: boolean; withdraw?: boolean },
   ): Promise<number[]> {
     const closed: number[] = [];
     for (const cr of await this.openChangeRequestsOn(branch)) {
       try {
         if (await this.closeIfEmpty(cr.number, { ...opts, actor, reason: `empty when "${branch}" was deleted` })) {
           closed.push(cr.number);
+        } else if (opts.withdraw && cr.end === 'source') {
+          const summary = await this.prs.getPr(cr.number);
+          if (
+            summary?.state === 'open' &&
+            (await this.closeOpenRequest(summary, `by ${actor}: withdrawn when "${branch}" was deleted`))
+          ) {
+            closed.push(cr.number);
+          }
         }
       } catch (err) {
-        crLog.warn(`could not close empty change request #${cr.number} before deleting "${branch}":`, { err });
+        crLog.warn(`could not close change request #${cr.number} before deleting "${branch}":`, { err });
       }
     }
     return closed;
   }
 
   /**
-   * Undo {@link closeEmptyRequestsOn} for a deletion that failed after it: a
+   * Undo {@link closeRequestsOnDelete} for a deletion that failed after it: a
    * refused deletion changes nothing, and the requests it closed are open
    * again. Still under the branch's lifecycle lock, so nothing can have
    * merged, withdrawn or declined them in between; guarded on `closed` all
@@ -772,7 +830,13 @@ export class VersionControlService implements IVersionControlService {
       'open-change-request',
       branch,
       `Change request #${cr.number} (${cr.url}) is open ${cr.end === 'source' ? 'from' : 'into'} "${branch}" and still ` +
-        `proposes changes. Its author can withdraw it, or an Admin can decline it, in the app; then the branch can be deleted.`,
+        `proposes changes. ` +
+        // One FROM the branch is withdrawn by the deletion, so it is named here
+        // only when that withdrawal did not go through.
+        (cr.end === 'source'
+          ? `It could not be withdrawn just now: try again, or an Admin can decline it in the app; `
+          : `Its author withdraws it by deleting its own source branch, or an Admin can decline it in the app; `) +
+        `then the branch can be deleted.`,
       { number: cr.number, url: cr.url },
     );
   }
@@ -859,10 +923,14 @@ export class VersionControlService implements IVersionControlService {
           ...cr,
           url: summary?.url ?? `/change-requests/${cr.number}`,
           proposesNothing: empty,
+          // Only a request that could be read can be withdrawn: the deletion
+          // closes it from that reading, so one it cannot read still blocks.
+          withdrawn: !empty && cr.end === 'source' && summary !== null,
           visible,
         });
       }
-      const blocking = open.find((cr) => !cr.proposesNothing);
+      // A request FROM the branch does not block: the deletion withdraws it.
+      const blocking = open.find((cr) => !cr.proposesNothing && !cr.withdrawn);
       if (blocking) refusals.push(this.openRequestRefusal(name, blocking, blocking.visible));
       // Not coverable by `discardUnmerged`: these are a person's saves on
       // their way into the branch, not work already on it.
@@ -890,7 +958,13 @@ export class VersionControlService implements IVersionControlService {
           canDelete: refusals.length === 0,
           refusals: refusals.map((r) => r.message),
           unmergedCommits: state.unmergedCommits,
-          openChangeRequests: open.map(({ number, end, url, proposesNothing }) => ({ number, end, url, proposesNothing })),
+          openChangeRequests: open.map(({ number, end, url, proposesNothing, withdrawn }) => ({
+            number,
+            end,
+            url,
+            proposesNothing,
+            withdrawn,
+          })),
           lastCommit: state.lastCommit,
         };
       }
@@ -900,6 +974,7 @@ export class VersionControlService implements IVersionControlService {
       // The saves check above is a snapshot; a save could take its file lock
       // since. With no lock grantable on the branch, it is made again and
       // nothing can start landing between it and the deletion.
+      let closedChangeRequests: number[] = [];
       const { lastCommit } = await this.fileLocks.whileNoneAcquired(name, async () => {
         if (await this.savesInFlight(workspaceIdForBranch(name))) throw this.savesLandingRefusal(name);
         // Every open request proposes nothing: close them, each re-judged at
@@ -908,7 +983,7 @@ export class VersionControlService implements IVersionControlService {
         // lifecycle lock, so a request whose source IS this branch cannot make
         // the deletion wait on itself. Should the deletion still fail (the
         // leased push below), the requests closed here are reopened.
-        const closed = await this.closeEmptyRequestsOn(name, user.id, { workspaceId: wsId, fresh: true });
+        const closed = await this.closeRequestsOnDelete(name, user.id, { workspaceId: wsId, fresh: true, withdraw: true });
         try {
           const still = (await this.openChangeRequestsOn(name))[0];
           if (still) {
@@ -921,9 +996,11 @@ export class VersionControlService implements IVersionControlService {
           }
           // Leased on the tip the checks above were made against, so a commit
           // pushed since is refused by the host instead of deleted unseen.
-          return await this.deleteBranchUnlocked(wsId, name, user, {
+          const deleted = await this.deleteBranchUnlocked(wsId, name, user, {
             ...(state.lastCommit ? { expectTip: state.lastCommit } : {}),
           });
+          closedChangeRequests = closed;
+          return deleted;
         } catch (err) {
           await this.reopenAfterFailedDelete(closed, name, user.id);
           throw err;
@@ -934,6 +1011,7 @@ export class VersionControlService implements IVersionControlService {
         branch: name,
         lastCommit: lastCommit ?? state.lastCommit ?? '',
         discardedCommits: state.unmergedCommits,
+        closedChangeRequests,
       };
     });
   }
@@ -959,8 +1037,8 @@ export class VersionControlService implements IVersionControlService {
   // `discardWorkingChanges` removed: under save=share there's nothing dirty
   // to discard.
 
-  shareCurrentBranch(workspaceId: string, user: AuthUser): Promise<void> {
-    return this.pushWithRecovery(workspaceId, branchForWorkspaceId(workspaceId), '(share)', user);
+  async shareCurrentBranch(workspaceId: string, user: AuthUser): Promise<void> {
+    await this.pushWithRecovery(workspaceId, branchForWorkspaceId(workspaceId), '(share)', user);
   }
 
   refreshRemotes(workspaceId: string): Promise<void> {
@@ -1066,6 +1144,121 @@ export class VersionControlService implements IVersionControlService {
    * workspace, merged with whatever that sync finds.
    */
   private readonly owedAnnouncements = new Map<string, { after: string; changedPaths: string[] }>();
+
+  /**
+   * Head moves whose approval carry a change request is still OWED, per
+   * request number, oldest first.
+   *
+   * The server moves a draft's head itself in two places: an update from the
+   * target, and the roles.yaml restore Apply makes. Each time, the approvals
+   * on the files that commit left alone are copied onto the new head
+   * (`carryApprovalsAcross`). When that copy fails, the approvals stay on the
+   * old head and read as out of date, and nothing later would repair them:
+   * the head has already moved, so no later call sees a move to carry across.
+   * The move is remembered here and replayed by the next read of the request.
+   *
+   * While a request owes one, every later move of its head is appended too,
+   * carried or not: a replay of A to B lands rows on B, and they still have
+   * to travel B to C. The carry is idempotent, so replaying one that already
+   * succeeded writes nothing.
+   *
+   * In memory, like `owedAnnouncements`: a restart forgets what is owed, and
+   * the approvals concerned then need giving again.
+   */
+  private readonly owedApprovalCarries = new Map<
+    number,
+    Array<{ workspaceId: string; from: string; to: string }>
+  >();
+  /** One replay per request at a time: two reads at once must not both splice the list. */
+  private readonly settlingApprovalCarries = new Map<number, Promise<void>>();
+  /** Past this many owed moves a request's list is dropped: it is not coming back. */
+  private static readonly OWED_APPROVAL_CARRY_CAP = 20;
+
+  /**
+   * Carry the approvals of change request `number` across a commit the SERVER
+   * put on its draft: every file whose bytes are the same at `from` and `to`
+   * keeps its approval, decided by git's own diff between the two heads.
+   *
+   * Answers the paths that differ and how many approval rows were written,
+   * or `null` when the diff or the copy failed. A failure is never thrown:
+   * the commit is already published and the caller's work must go on. It is
+   * logged, and the move is remembered in `owedApprovalCarries` so the next
+   * read of the request tries again.
+   */
+  private async carryApprovalsAcross(
+    number: number,
+    workspaceId: string,
+    from: string,
+    to: string,
+    when: string,
+  ): Promise<{ changedPaths: string[]; carried: number } | null> {
+    let outcome: { changedPaths: string[]; carried: number } | null = null;
+    try {
+      const changedPaths = await this.git.pathsChangedBetween(workspaceId, from, to);
+      const carried = await this.changeRequestReview.carryApprovalsForward(number, from, to, changedPaths);
+      outcome = { changedPaths, carried };
+    } catch (err) {
+      log.warn(
+        `could not carry approvals forward on change request #${number} ${when}; the next read of the request tries again`,
+        { err },
+      );
+    }
+    // The map is read HERE, after the awaits above and with none below: two
+    // carries of one request failing at once then append to one list, where a
+    // list looked up before the awaits would be two lists and the second
+    // `set` would drop the first one's move.
+    if (outcome === null || this.owedApprovalCarries.has(number)) {
+      const list = this.owedApprovalCarries.get(number) ?? [];
+      if (!list.some((move) => move.from === from && move.to === to)) list.push({ workspaceId, from, to });
+      if (list.length > VersionControlService.OWED_APPROVAL_CARRY_CAP) {
+        log.warn(
+          `change request #${number} owes more than ${VersionControlService.OWED_APPROVAL_CARRY_CAP} approval carries; giving up on them`,
+        );
+        this.owedApprovalCarries.delete(number);
+      } else {
+        this.owedApprovalCarries.set(number, list);
+      }
+    }
+    return outcome;
+  }
+
+  /**
+   * Replay the approval carries change request `number` is owed, oldest
+   * first, stopping at the first that fails. Never throws: this runs in front
+   * of a read, and a read must not fail because of bookkeeping.
+   */
+  private settleOwedApprovalCarries(number: number): Promise<void> {
+    const running = this.settlingApprovalCarries.get(number);
+    if (running) return running;
+    const run = (async () => {
+      const owed = this.owedApprovalCarries.get(number);
+      if (!owed) return;
+      let settled = 0;
+      try {
+        // By index, and re-reading the length: a move appended while this
+        // runs is replayed by this same pass.
+        for (let i = 0; i < owed.length; i++) {
+          const move = owed[i]!;
+          const changedPaths = await this.git.pathsChangedBetween(move.workspaceId, move.from, move.to);
+          await this.changeRequestReview.carryApprovalsForward(number, move.from, move.to, changedPaths);
+          settled++;
+        }
+      } catch (err) {
+        log.warn(`change request #${number} is still owed an approval carry; the next read tries again`, { err });
+      }
+      if (settled === 0) return;
+      owed.splice(0, settled);
+      if (owed.length === 0 && this.owedApprovalCarries.get(number) === owed) {
+        this.owedApprovalCarries.delete(number);
+      }
+      this.prs.invalidateDetailCache(number);
+      log.info(`settled ${settled} owed approval carr${settled === 1 ? 'y' : 'ies'} on change request #${number}`);
+    })().finally(() => {
+      this.settlingApprovalCarries.delete(number);
+    });
+    this.settlingApprovalCarries.set(number, run);
+    return run;
+  }
 
   /**
    * The latest RUNNING apply attempt per change-request number (see
@@ -1419,16 +1612,14 @@ export class VersionControlService implements IVersionControlService {
     ) {
       return 'restore';
     }
-    const eligible = await this.accessControl.eligibleWritersAtRef(
+    // A caller who may not read the path is told that, and not who may write
+    // it. A lock is always taken on a file, so the path is asked about as one.
+    throw await unwritableRefusal(
+      { accessControl: this.accessControl, changeGate: this.changeGate },
       workspaceId,
-      `HEAD`,
-      repoRelative,
+      userEmail,
+      { wsPath: targetPath, repoRelative, kind: 'file' },
     );
-    throw new AccessDeniedError({
-      path: targetPath,
-      eligibleRoles: eligible?.roles ?? [],
-      eligibleUsers: eligible?.users ?? [],
-    });
   }
 
   // ── File locks ────────────────────────────────────────────────────────────
@@ -1586,6 +1777,8 @@ export class VersionControlService implements IVersionControlService {
       );
     }
     const change = await this.git.commitFile(workspaceId, user, targetPath, summary);
+    // Set when the push below had to pull first: see `pushWithRecovery`.
+    let pulled = false;
     // Push the autosave commit so other users on the branch see it
     // without waiting for the eventual lock release. Best-effort, same
     // semantics as the push in `releaseLock`.
@@ -1612,6 +1805,7 @@ export class VersionControlService implements IVersionControlService {
         if (looksLikeNonFastForward) {
           try {
             // Same as `pushWithRecovery`: keep a stranded merge a merge.
+            pulled = true;
             await this.pullWorkspace(workspaceId, { preserveMerges: true });
             await this.git.push(workspaceId, user);
             recovered = true;
@@ -1652,6 +1846,7 @@ export class VersionControlService implements IVersionControlService {
         newSha: change.sha,
         byUserId: user.id,
         byUserName: user.name,
+        ...(pulled ? {} : this.listingMark(change, targetPath)),
       });
     }
     return change;
@@ -1820,7 +2015,7 @@ export class VersionControlService implements IVersionControlService {
       // retry this row is), and this row made none.
       return;
     }
-    await this.pushWithRecovery(workspaceId, branch, targetPath, user, opts);
+    const { pulled } = await this.pushWithRecovery(workspaceId, branch, targetPath, user, opts);
     this.events?.emit({
       kind: 'file-changed',
       workspaceId,
@@ -1829,7 +2024,21 @@ export class VersionControlService implements IVersionControlService {
       newSha: change.sha,
       byUserId: user.id,
       byUserName: user.name,
+      // A push that had to pull first brought other people's commits into
+      // the checkout: the listing may differ whatever this commit did.
+      ...(pulled ? {} : this.listingMark(change, targetPath)),
     });
+  }
+
+  /**
+   * The `listingUnchanged` mark of the `file-changed` event for `change`, a
+   * commit of the one file at `targetPath`: set when the commit edited a file
+   * that was already there and the file decides nobody's access, so that an
+   * open file explorer keeps its tree instead of asking for all of it again.
+   */
+  private listingMark(change: Change, targetPath: string): { listingUnchanged?: true } {
+    const repoRelative = toKbRelative(targetPath, this.kbDirName) ?? targetPath;
+    return listingUnchangedBy(change.contentEdit, repoRelative, this.kb.layout.pluginsDir) ? { listingUnchanged: true } : {};
   }
 
   /**
@@ -1954,19 +2163,27 @@ export class VersionControlService implements IVersionControlService {
     targetPath: string,
     user: AuthUser,
     opts?: { systemAuthorized?: boolean },
-  ): Promise<void> {
+  ): Promise<{ pulled: boolean }> {
+    // Whether the recovery pulled: other people's commits then arrived in the
+    // checkout with this push, and what the caller announces must not claim
+    // the tree is as it was.
+    let pulled = false;
     // No explicit `undefined` third argument when there are no options: the
     // call shape stays the bare `push(workspaceId, user)` every caller made.
-    return this.pushWithRecoveryVia(
+    await this.pushWithRecoveryVia(
       {
         push: () => (opts ? this.git.push(workspaceId, user, opts) : this.git.push(workspaceId, user)),
-        pull: () => this.pullWorkspace(workspaceId, { preserveMerges: true }),
+        pull: () => {
+          pulled = true;
+          return this.pullWorkspace(workspaceId, { preserveMerges: true });
+        },
       },
       workspaceId,
       branch,
       targetPath,
       user,
     );
+    return { pulled };
   }
 
   /**
@@ -2316,6 +2533,9 @@ export class VersionControlService implements IVersionControlService {
     number: number,
     opts?: { fresh?: boolean; workspaceId?: string; viewerEmail?: string; patches?: boolean },
   ): Promise<ChangeRequestDetail | null> {
+    // A request that is owed an approval carry gets it tried again here, in
+    // front of the approvals this read reports. One map lookup otherwise.
+    if (this.owedApprovalCarries.has(number)) await this.settleOwedApprovalCarries(number);
     const detail = await this.prs.getPrDetail(number, opts);
     if (!detail || detail.state !== 'open' || !opts?.viewerEmail || !opts.workspaceId || !this.isBot(opts.viewerEmail)) {
       return detail;
@@ -2407,7 +2627,7 @@ export class VersionControlService implements IVersionControlService {
     workspaceId: string,
     user: AuthUser,
     input: OpenChangeRequestInput,
-  ): Promise<ChangeRequestDetail & { notified: string[] }> {
+  ): Promise<ChangeRequestDetail & { notified: string[] } & ChangeRequestOwnership> {
     if (!input.sourceBranch) throw new VersionControlValidationError('sourceBranch is required');
     if (!input.targetBranch) throw new VersionControlValidationError('targetBranch is required');
     if (input.sourceBranch === input.targetBranch) {
@@ -2440,7 +2660,7 @@ export class VersionControlService implements IVersionControlService {
     // on either branch. So the locked part answers what it made — the detail,
     // or the refusal — and the telling follows.
     const outcome = await this.runOnBranchPair(input.sourceBranch, input.targetBranch, async (): Promise<
-      { number: number; eligible: EligibleWritersAtRef } & (
+      { number: number; eligible: EligibleHoldersAtRef; owners: EligibleHoldersAtRef; ownership: ChangeRequestOwnership } & (
         | { detail: ChangeRequestDetail; pushRefused: null; detailError: null }
         | { detail: null; pushRefused: PushNeedsAgentResolutionError; detailError: null }
         | { detail: null; pushRefused: null; detailError: Error }
@@ -2502,9 +2722,9 @@ export class VersionControlService implements IVersionControlService {
     const cwd = path.join(workspacePath, this.kbDirName);
 
     // Touched paths between target and source — the diff the request will
-    // surface — and the eligible approvers per path at the target, resolved
-    // once for the opened event, which hands the same people to the
-    // deployment's listeners. None of it is written into the body: the request
+    // surface — and the eligible approvers and the owners per path at the
+    // target, resolved once for the opened event, which hands the same people
+    // to the deployment's listeners. None of it is written into the body: the request
     // is a DB row whose author is a column, whose body is the description and
     // nothing else, and whose access-request level and note are columns of
     // their own. Who must approve each file is resolved live, per file,
@@ -2514,7 +2734,9 @@ export class VersionControlService implements IVersionControlService {
       input.targetBranch,
       input.sourceBranch,
     );
-    const eligible = await this.eligibleWritersFor(workspaceId, input.targetBranch, touchedPaths);
+    const eligible = await this.holdersAtTarget('write', workspaceId, input.targetBranch, touchedPaths);
+    const owners = await this.holdersAtTarget('owner', workspaceId, input.targetBranch, touchedPaths);
+    const ownership = ownershipOf(touchedPaths, owners, input.targetBranch);
     const note = input.accessRequest?.note?.trim();
 
     let prNumber: number;
@@ -2598,7 +2820,7 @@ export class VersionControlService implements IVersionControlService {
       // refused push never moved — answering the refusal is what the caller
       // needs, not a detail read that may fail on a branch the host lacks.
       this.events?.emit(opened);
-      return { number: prNumber, eligible, detail: null, pushRefused, detailError: null };
+      return { number: prNumber, eligible, owners, ownership, detail: null, pushRefused, detailError: null };
     }
 
     // The row exists and the push landed: every tab is told, whatever the
@@ -2619,10 +2841,12 @@ export class VersionControlService implements IVersionControlService {
     } catch (err) {
       detailError = err instanceof Error ? err : new Error(String(err));
     }
-    if (detail) return { number: prNumber, eligible, detail, pushRefused: null, detailError: null };
+    if (detail) return { number: prNumber, eligible, owners, ownership, detail, pushRefused: null, detailError: null };
     return {
       number: prNumber,
       eligible,
+      owners,
+      ownership,
       detail: null,
       pushRefused: null,
       detailError:
@@ -2636,27 +2860,36 @@ export class VersionControlService implements IVersionControlService {
     // branch's next push, and what that is worth to a reviewer is each
     // listener's call) and when its detail could not be read back. Only
     // then is the refusal or the failed read the caller's answer.
-    const notified = await this.notifyOpened(outcome.number, input, user, outcome.eligible, outcome.pushRefused !== null);
+    const notified = await this.notifyOpened(
+      outcome.number, input, user, outcome.eligible, outcome.owners, outcome.pushRefused !== null,
+    );
     if (outcome.pushRefused) throw outcome.pushRefused;
     if (outcome.detailError) throw outcome.detailError;
-    return { ...outcome.detail, notified };
+    return { ...outcome.detail, notified, ...outcome.ownership };
   }
 
   /**
    * Tell the deployment's listeners the request was opened (see
-   * {@link IChangeRequestHooks}); the channels that reached the approvers.
-   * Never throws: a listener's failure is the hooks' to log, and a failed
-   * read of the approvers' accounts hands the listeners none of them, counted
-   * as unresolved.
+   * {@link IChangeRequestHooks}); the channels that reached them. Never
+   * throws: a listener's failure is the hooks' to log, and a failed read of
+   * the accounts hands the listeners none of them, counted as unresolved.
    */
   private async notifyOpened(
     number: number,
     input: OpenChangeRequestInput,
     user: AuthUser,
-    eligible: EligibleWritersAtRef,
+    eligible: EligibleHoldersAtRef,
+    owners: EligibleHoldersAtRef,
     pushPending: boolean,
   ): Promise<string[]> {
-    const { approvers, unresolvedApprovers } = await this.resolveApprovers(eligible);
+    // An `owner: everyone` grant names nobody to tell: its path adds no one
+    // to the owners, however many people the access model would expand it to.
+    // The expansion names every person the access tree names, so an owner named beside
+    // `everyone` cannot be told apart and is left out too.
+    const [approvers, ownedBy] = await this.resolvePeople([
+      { eligible, everyoneListsNobody: false },
+      { eligible: owners, everyoneListsNobody: true },
+    ]);
     // Only an address a person can open from outside is handed over; the
     // relative in-app path (no `PUBLIC_FRONTEND_URL`) is the listener's to
     // complete.
@@ -2667,48 +2900,59 @@ export class VersionControlService implements IVersionControlService {
       sourceBranch: input.sourceBranch,
       targetBranch: input.targetBranch,
       openedBy: { id: user.id, email: user.email, name: user.name },
-      approvers,
-      unresolvedApprovers,
+      approvers: approvers.people,
+      unresolvedApprovers: approvers.unresolved,
+      owners: ownedBy.people,
+      unresolvedOwners: ownedBy.unresolved,
       ...(link.urlNote === undefined ? { url: link.url } : {}),
       pushPending,
     });
   }
 
   /**
-   * The distinct people eligible to approve some changed path, as accounts.
-   * Each path's eligibility already expands its roles and groups to the
-   * addresses the access model names (`emails`), so a person is one address
-   * however many paths or roles name them; the addresses are looked up as
-   * live accounts in one read. An address with no account, or with one
-   * switched off, and the built-in `everyone` (anyone signed in may approve;
-   * nobody can be listed for that), are counted, not handed over.
+   * The distinct people of each eligibility map, as accounts, in one read of
+   * the accounts for them all. Each path's eligibility already expands its
+   * roles and groups to the addresses the access model names (`emails`), so
+   * a person is one address however many paths or roles name them. An
+   * address with no account, or with one switched off, and the built-in
+   * `everyone` (anyone signed in; nobody can be listed for that), are
+   * counted, not handed over. With `everyoneListsNobody`, a path granted to
+   * `everyone` contributes that count alone and none of its addresses.
    */
-  private async resolveApprovers(
-    eligible: EligibleWritersAtRef,
-  ): Promise<{ approvers: ChangeRequestPerson[]; unresolvedApprovers: number }> {
-    const addresses = new Set<string>();
-    let everyone = false;
-    for (const info of eligible?.values() ?? []) {
-      for (const email of info.emails) addresses.add(canonicalEmail(email));
-      if (info.roles.includes(EVERYONE_CANONICAL)) everyone = true;
-    }
+  private async resolvePeople(
+    lists: { eligible: EligibleHoldersAtRef; everyoneListsNobody: boolean }[],
+  ): Promise<{ people: ChangeRequestPerson[]; unresolved: number }[]> {
+    const wanted = lists.map(({ eligible, everyoneListsNobody }) => {
+      const addresses = new Set<string>();
+      let everyone = false;
+      for (const info of eligible?.values() ?? []) {
+        const toEveryone = info.roles.includes(EVERYONE_CANONICAL);
+        if (toEveryone) everyone = true;
+        if (toEveryone && everyoneListsNobody) continue;
+        for (const email of info.emails) addresses.add(canonicalEmail(email));
+      }
+      return { addresses, everyone };
+    });
+    const all = new Set(wanted.flatMap(({ addresses }) => [...addresses]));
     let accounts = new Map<string, { id: string; email: string; name: string }>();
-    if (addresses.size > 0 && this.accounts) {
+    if (all.size > 0 && this.accounts) {
       try {
-        accounts = await this.accounts.findActiveAccountsByEmail([...addresses]);
+        accounts = await this.accounts.findActiveAccountsByEmail([...all]);
       } catch (err) {
-        crLog.warn('the approvers of a change request could not be read as accounts; the listeners are handed none:', { err });
+        crLog.warn('the people of a change request could not be read as accounts; the listeners are handed none:', { err });
       }
     }
-    const approvers: ChangeRequestPerson[] = [];
-    let unresolvedApprovers = everyone ? 1 : 0;
-    for (const address of addresses) {
-      const account = accounts.get(address);
-      if (account) approvers.push({ id: account.id, email: account.email, name: account.name });
-      else unresolvedApprovers++;
-    }
-    approvers.sort((a, b) => a.email.localeCompare(b.email));
-    return { approvers, unresolvedApprovers };
+    return wanted.map(({ addresses, everyone }) => {
+      const people: ChangeRequestPerson[] = [];
+      let unresolved = everyone ? 1 : 0;
+      for (const address of addresses) {
+        const account = accounts.get(address);
+        if (account) people.push({ id: account.id, email: account.email, name: account.name });
+        else unresolved++;
+      }
+      people.sort((x, y) => x.email.localeCompare(y.email));
+      return { people, unresolved };
+    });
   }
 
   /**
@@ -2886,9 +3130,10 @@ export class VersionControlService implements IVersionControlService {
     // The merge is a commit the APPROVERS did not make. Re-pin their
     // approvals onto the new head for every file whose bytes it left alone —
     // git's own two-dot diff between the two heads is the verdict on which
-    // those are. Best effort: a request that IS up to date is worth far more
-    // than the bookkeeping, so a failure here is logged and the fresh detail
-    // still goes back.
+    // those are. A request that IS up to date is worth far more than the
+    // bookkeeping, so a carry that fails does not fail the update: the fresh
+    // detail still goes back, with a sentence saying the approvals were not
+    // carried, and the carry is owed (see `owedApprovalCarries`).
     //
     // The head moving is the real gate: nothing moved, nothing moved under
     // anyone. It also covers the sha that is not a sha — a resolve that
@@ -2907,30 +3152,25 @@ export class VersionControlService implements IVersionControlService {
     // that the dialog then re-read would be the dialog discarding content the
     // server just called unchanged.
     let updatedPaths: string[] = [];
+    let approvalCarryNotice: string | undefined;
     if (headMoved) {
-      try {
-        updatedPaths = await this.git.pathsChangedBetween(
-          workspaceId,
-          headBeforeMerge,
-          headAfterMerge,
-        );
-        await this.changeRequestReview.carryApprovalsForward(
-          number,
-          headBeforeMerge,
-          headAfterMerge,
-          updatedPaths,
-        );
-      } catch (err) {
-        log.warn(
-          `could not carry approvals forward on change request #${number} after updating from target`,
-          { err },
-        );
-        // The diff is what failed, so which files moved is unknown. Say so as
-        // "every file this request had", which is every file a caller can
-        // already be showing: slow beats a dialog that goes on presenting
-        // pre-merge text as current. Anything the merge ADDED is not on the
-        // list and does not need to be — no caller has read it yet.
+      const carry = await this.carryApprovalsAcross(
+        number,
+        workspaceId,
+        headBeforeMerge,
+        headAfterMerge,
+        'after updating from target',
+      );
+      if (carry) {
+        updatedPaths = carry.changedPaths;
+      } else {
+        // Which files moved is not known for certain. Say so as "every file
+        // this request had", which is every file a caller can already be
+        // showing: slow beats a dialog that goes on presenting pre-merge text
+        // as current. Anything the merge ADDED is not on the list and does
+        // not need to be — no caller has read it yet.
         updatedPaths = (detail.files ?? []).map((f) => f.path);
+        approvalCarryNotice = APPROVAL_CARRY_OWED_NOTICE;
       }
     }
     this.prs.invalidateDetailCache(number);
@@ -2944,7 +3184,7 @@ export class VersionControlService implements IVersionControlService {
         `Refreshed change request #${number} but could not re-fetch its detail.`,
       );
     }
-    return { ...refreshed, updatedPaths };
+    return { ...refreshed, updatedPaths, ...(approvalCarryNotice ? { approvalCarryNotice } : {}) };
   }
 
   async approveFile(
@@ -4098,6 +4338,47 @@ export class VersionControlService implements IVersionControlService {
   }
 
   /**
+   * The work this service wants done at start, for the server-worker to run
+   * (see `contracts/state/job.contract.ts`).
+   *
+   * Closing the change requests whose source branch has been deleted, then
+   * the tidy-up: ONCE across the deployment. It clears the requests stranded
+   * while nothing was running; several server-workers starting together
+   * would each close the same requests and announce each one several times.
+   * It runs after the startup phase (the server-worker starts its jobs
+   * then), because the sweep's fetch opens the default branch's checkout,
+   * which that phase maintains, and on a brand-new deployment the remote is
+   * not seeded before it. Nothing waits for it: a slow or unreachable remote
+   * must not hold up the server, and the requests it closes have been
+   * unusable since their branch went away. It fails safe by closing nothing.
+   */
+  jobs(): JobDeclaration[] {
+    return [
+      {
+        name: 'change-requests-with-deleted-branches',
+        runs: 'once',
+        run: async (signal) => {
+          // Told to stop (this worker no longer holds the lease, or is
+          // shutting down): each step that has not started yet is left to
+          // the worker that runs the job next.
+          if (signal.aborted) return;
+          try {
+            const n = await this.closeChangeRequestsWithDeletedBranches();
+            if (n > 0) crLog.info(`closed ${n} change request${n === 1 ? '' : 's'} with a deleted branch`);
+          } catch (err) {
+            crLog.warn('deleted-branch sweep failed:', { err });
+          }
+          if (signal.aborted) return;
+          // Then the tidy-up: open requests that propose nothing are closed,
+          // and the branches merged requests left behind removed (behind its
+          // own setting). Fails safe on a failed fetch, and never throws.
+          await this.tidyAfterSweep();
+        },
+      },
+    ];
+  }
+
+  /**
    * What follows every sweep for deleted branches — at startup, on a remote
    * sync, after a merge and on demand: first the open requests that propose
    * nothing are closed and their source branch removed
@@ -4401,18 +4682,50 @@ export class VersionControlService implements IVersionControlService {
     // Fail CLOSED: if the fresh detail can't be loaded we abort rather than fall
     // back to the stale inputs — merging on outdated gate inputs after a
     // security-sensitive rewrite is exactly what this path exists to prevent.
+    //
+    // The restore commit is the SERVER's, and it touches roles.yaml alone, so
+    // the approvals given on the head it replaced are carried across it by
+    // content, exactly as an update from the target carries them. From the
+    // head the restore REPLACED, as the guard resolved it, not from the
+    // caller's `headSha`: if the author pushed in between, the approvals on
+    // the caller's head are out of date by that push and stay so. Without the
+    // carry every approval on the request went out of date here, seconds after
+    // it was given, and the gate below told the approver to approve again
+    // files nobody had changed. That happened to every draft cut before the
+    // target's roles.yaml last changed: the guard compares the draft's copy
+    // with the target's current one, so an old copy counts as a change.
     let mergeHeadSha = headSha;
     let mergeApprovals = approvals;
     if (preserved) {
-      const fresh = await this.getChangeRequestDetail(number, {
-        fresh: true,
-        workspaceId,
-        viewerEmail: user.email,
-      });
-      if (!fresh) {
-        throw new RolesYamlPreservationError(
-          `could not reload change request #${number} after roles.yaml preservation; refusing to merge on stale gate inputs`,
+      const reload = async (): Promise<ChangeRequestDetail> => {
+        const fresh = await this.getChangeRequestDetail(number, {
+          fresh: true,
+          workspaceId,
+          viewerEmail: user.email,
+        });
+        if (!fresh) {
+          throw new RolesYamlPreservationError(
+            `could not reload change request #${number} after roles.yaml preservation; refusing to merge on stale gate inputs`,
+          );
+        }
+        return fresh;
+      };
+      let fresh = await reload();
+      const replacedHead = preserved.replacedHead;
+      if (replacedHead && fresh.headSha && fresh.headSha !== replacedHead) {
+        const carry = await this.carryApprovalsAcross(
+          number,
+          workspaceId,
+          replacedHead,
+          fresh.headSha,
+          'after restoring roles.yaml',
         );
+        // The detail above was assembled before the rows existed. Read again
+        // only when rows were written; this is the restore path alone.
+        if (carry && carry.carried > 0) {
+          this.prs.invalidateDetailCache(number);
+          fresh = await reload();
+        }
       }
       mergeHeadSha = fresh.headSha;
       mergeApprovals = fresh.approvals;
@@ -4440,14 +4753,41 @@ export class VersionControlService implements IVersionControlService {
       if (err instanceof ChangeRequestConflictsError) {
         return { kind: 'conflicts-need-resolution', conflictedPaths: err.conflictedPaths };
       }
+      // The gate is waiting on approvals while a carry is still owed: some of
+      // its reasons may name approvals that are out of date only because the
+      // server could not copy them, others a file the head move really
+      // changed. Say what happened, and name the files the gate waits on.
+      // Only that refusal: one that says the request is already merged,
+      // closed or empty carries the same `mergeBlockedReasons` and is true as
+      // worded. An approver who approves again anyway passes the gate, so
+      // this can never hold a request for good.
+      if (
+        this.owedApprovalCarries.has(number) &&
+        err instanceof VersionControlDomainError &&
+        err.payload?.awaitingApprovals === true
+      ) {
+        const paths = err.payload.waitingPaths;
+        throw new ApprovalCarryPendingError(Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []);
+      }
       throw err;
     }
+    this.owedApprovalCarries.delete(number);
+    // The row says `merged` from here, so the cached lists are wrong from
+    // here: drop them now, on every server-worker, not after the pull below.
+    // The pull is git IO that can take seconds, and for that long a worker
+    // holding a cached list would keep serving the request as open while a
+    // worker without one already reads it as merged.
+    this.prs.invalidateDetailCache(number);
     await this.pullMergeTarget(baseBranch, user);
+    // Again after the pull: a list read in between resolved its touched paths
+    // against the tree as it was before the merge arrived in it.
     this.prs.invalidateDetailCache(number);
     this.events?.emit({ kind: 'change-request-merged', number });
     // AFTER the event: the applying UI is waiting on `change-request-merged`,
-    // and branch retirement is git IO it must never wait behind.
-    await this.retireMergedSourceBranch(number, baseBranch, user);
+    // and branch retirement is git IO it must never wait behind. Only at the
+    // head the merge landed: a push that reached the branch after the merge
+    // read it is on no other branch, and must not be deleted with this one.
+    await this.retireMergedSourceBranch(number, baseBranch, user, mergeHeadSha);
     // A merge can empty OTHER open requests into the same target; the sweep's
     // tidy-up closes those. Detached and coalesced, like every kick.
     this.kickDeletedBranchSweep();
@@ -4615,7 +4955,7 @@ export class VersionControlService implements IVersionControlService {
     // branch's key at either end; a draft source's key is held, and every
     // competing request from this source takes it too.
     return this.runOnBranchPair(sourceBranch, targetBranch, async () => {
-      // A person merges a change request. Only the request's OWN direction is
+      // A change request lands through its own gate. Only the request's OWN direction is
       // blocked: the target merged into the source is how a draft under review
       // stays current, and that must keep working while the request is open.
       const open = await this.openRequestBlockingMerge(sourceBranch, targetBranch);
@@ -4865,11 +5205,18 @@ export class VersionControlService implements IVersionControlService {
    * merger need not be the branch's author — the merge itself was the
    * authorization. Never throws: the merge has already succeeded, and a
    * cleanup failure only means the next proposal falls back to branch reuse.
+   *
+   * `mergedTip` is the commit of the branch a merge has just landed. When it
+   * is given, the shared repository deletes the branch only while it is still
+   * at that commit (`expectTip`), so a commit pushed to the branch after the
+   * merge read it keeps its branch. The two callers that close a request
+   * without merging its head here pass none.
    */
   private async retireMergedSourceBranch(
     number: number,
     baseBranch: string,
     user: AuthUser,
+    mergedTip?: string,
   ): Promise<void> {
     try {
       const rows = await this.db
@@ -4897,7 +5244,10 @@ export class VersionControlService implements IVersionControlService {
         // The remote-tracking ref must be current, or deleteBranch's
         // "does origin still have it?" probe skips the remote delete.
         await this.workspaceService.ensureRemotesFetched(targetWs.id).catch(() => {});
-        await this.deleteBranchUnlocked(targetWs.id, sourceBranch, user, { systemCleanup: true });
+        await this.deleteBranchUnlocked(targetWs.id, sourceBranch, user, {
+          systemCleanup: true,
+          ...(mergedTip ? { expectTip: mergedTip } : {}),
+        });
         mergeLog.info(`retired merged source branch "${sourceBranch}"`);
       });
     } catch (err) {
@@ -4944,12 +5294,15 @@ export class VersionControlService implements IVersionControlService {
    * Fail-CLOSED: any error restoring the base version throws
    * {@link RolesYamlPreservationError}, aborting the merge. We must never let a
    * roles.yaml change slip through because the neutralisation step failed.
+   *
+   * Answers `null` when nothing was restored, else the published head the
+   * restore replaced (`replacedHead`, `null` when it could not be resolved).
    */
   private async preserveBaseRolesYaml(
     number: number,
     user: AuthUser,
     baseBranch: string,
-  ): Promise<boolean> {
+  ): Promise<{ replacedHead: string | null } | null> {
     const ROLES_YAML = 'roles.yaml';
     let headBranch: string;
     try {
@@ -4965,7 +5318,7 @@ export class VersionControlService implements IVersionControlService {
       // A CR into a protected branch is the only escalation vector we're closing;
       // base is always a protected branch here, head is always a feature branch.
       // Guard against a degenerate self-targeting CR (head === base) just in case.
-      if (!headBranch || headBranch === summary.base) return false;
+      if (!headBranch || headBranch === summary.base) return null;
 
       // Work in the SOURCE branch's own per-branch workspace (already checked out
       // on that branch). Fetch so we read the CR's TRUE published roles.yaml from
@@ -4981,7 +5334,24 @@ export class VersionControlService implements IVersionControlService {
       const headRoles = await this.git.readFileAtRef(ws.id, `origin/${headBranch}`, ROLES_YAML);
 
       // Identical (incl. both-absent) → the CR doesn't change roles.yaml. Done.
-      if (baseRoles === headRoles) return false;
+      if (baseRoles === headRoles) return null;
+
+      // The published head the restore commit is about to replace: the head
+      // the approvals are carried FROM. Resolved here, from the refs the
+      // fetch above just brought, and not taken from the caller: an author
+      // may have pushed since the caller read the request, and approvals
+      // given before that push are out of date by the author's commit, which
+      // no carry may undo. Bookkeeping only, so a failure costs the carry and
+      // never the guard.
+      let replacedHead: string | null = null;
+      try {
+        replacedHead = (await this.git.resolvePrShas(ws.id, summary.base, headBranch)).headSha;
+      } catch (err) {
+        mergeLog.warn(
+          `could not resolve the published head of change request #${number} before restoring roles.yaml; its approvals will not be carried across the restore`,
+          { err },
+        );
+      }
 
       // The restore below writes roles.yaml directly to the shared per-branch
       // working tree. `LockingFilesystem` serializes every OTHER roles.yaml edit
@@ -5061,7 +5431,7 @@ export class VersionControlService implements IVersionControlService {
         }
         await this.pushWithRecovery(ws.id, headBranch, ROLES_YAML, user);
         this.accessControl.invalidate(ws.id);
-        return true;
+        return { replacedHead };
       } finally {
         // We already committed inline, so drop the lock row directly rather than
         // going through `releaseLock` (which would enqueue a duplicate commit).
@@ -5086,52 +5456,54 @@ export class VersionControlService implements IVersionControlService {
    * Names of files changed between the target branch (on origin) and the
    * source (HEAD) — the diff the CR will surface. Three-dot range so
    * commits that exist only on origin/target but not on source don't
-   * inflate the list. Failures fall back to an empty list — a missing
-   * affected-owners block is cosmetic, not a reason to abort CR creation.
+   * inflate the list. Read NUL-separated (`-z`), so a non-ASCII or
+   * whitespace name arrives verbatim, not quoted, and matches its access
+   * rules. Null when git cannot list them, never an empty list, which would
+   * read as a request that changes nothing; the open goes on.
    */
   private async listChangedPathsBetweenBranches(
     cwd: string,
     targetBranch: string,
     sourceBranch: string,
-  ): Promise<string[]> {
+  ): Promise<string[] | null> {
     try {
       const { stdout } = await execFileAsync(
         'git',
-        ['-C', cwd, 'diff', '--name-only', `origin/${targetBranch}...${sourceBranch}`],
+        ['-C', cwd, 'diff', '--name-only', '-z', `origin/${targetBranch}...${sourceBranch}`],
         { env: { ...process.env }, maxBuffer: 4 * 1024 * 1024 },
       );
-      return stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+      return stdout.split('\0').filter(Boolean);
     } catch (err) {
       log.warn('listChangedPathsBetweenBranches failed:', {
         detail: redactTokens(err instanceof Error ? err.message : String(err), this.git.credentials?.token()),
       });
-      return [];
+      return null;
     }
   }
 
   /**
-   * The eligible approvers (roles + named users, and the addresses they
-   * expand to) per changed path, per the access tree on
-   * `origin/<targetBranch>` — the same tree the approval gate uses
-   * server-side, so what the body advertises and the listeners are told
-   * matches who can actually approve at merge time. Null when there are no
-   * touched paths or no resolvable eligibility: a missing affected-owners
-   * block is cosmetic, not a reason to abort the open.
+   * The holders of `verb` per changed path — the eligible approvers
+   * (`write`) or the owners — per the access tree on `origin/<targetBranch>`,
+   * the same tree the approval gate uses server-side, so what the listeners
+   * are told matches who can actually approve at merge time. Null when there
+   * are no touched paths, they could not be listed, or the tree cannot be
+   * resolved: telling nobody is not a reason to abort the open.
    */
-  private async eligibleWritersFor(
+  private async holdersAtTarget(
+    verb: 'write' | 'owner',
     workspaceId: string,
     targetBranch: string,
-    paths: string[],
-  ): Promise<EligibleWritersAtRef> {
-    if (paths.length === 0) return null;
+    paths: string[] | null,
+  ): Promise<EligibleHoldersAtRef> {
+    if (!paths?.length) return null;
+    const ref = `origin/${targetBranch}`;
     try {
-      return await this.accessControl.eligibleWritersForPathsAtRef(
-        workspaceId,
-        `origin/${targetBranch}`,
-        paths,
-      );
+      return verb === 'write'
+        ? await this.accessControl.eligibleWritersForPathsAtRef(workspaceId, ref, paths)
+        : await this.accessControl.eligibleOwnersForPathsAtRef(workspaceId, ref, paths);
     } catch (err) {
-      log.warn('eligibleWritersForPathsAtRef failed:', { err });
+      const message = redactTokens(err instanceof Error ? err.message : String(err), this.git.credentials?.token());
+      log.warn(`the ${verb} holders of a change request's paths could not be resolved:`, { message });
       return null;
     }
   }
@@ -5159,12 +5531,14 @@ export class VersionControlService implements IVersionControlService {
         { kind: 'protected-update-target', branch },
       );
     }
-    // The one merge a person makes: a change request's. An update that would
-    // land an OPEN request from `from` into this draft is that merge by
-    // another name, and `mergeBranch`'s gate refuses it here too — asked once
-    // before waiting, and again under the locks below, where the answer
-    // counts. (The other direction, the request's target into its source, is
-    // how a draft under review stays current, and is never blocked.)
+    // An open change request lands by being applied, and `mergeBranch`
+    // refuses a merge of its source into its target while it is open. An
+    // update that would land an OPEN request from `from` into this draft is
+    // that merge by another name, and the same gate refuses it here too —
+    // asked once before waiting, and again under the locks below, where the
+    // answer counts. (The other direction, the request's target into its
+    // source, is how a draft under review stays current, and is never
+    // blocked.)
     if (from !== branch) {
       const openBefore = await this.openRequestBlockingMerge(from, branch);
       if (openBefore !== null) throw new OpenChangeRequestBlocksMergeError(from, branch, openBefore, this.isBot(user.email));

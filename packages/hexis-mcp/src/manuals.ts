@@ -1,4 +1,5 @@
 import { CallTemplateSerializer, type CallTemplate } from '@utcp/sdk';
+import { isPlatformHostedUrl } from '@bevel-software/platform-mcp-core';
 import type { RawManual } from './deployment.js';
 
 const callTemplateSerializer = new CallTemplateSerializer();
@@ -22,7 +23,16 @@ export const REMOTE_MANUAL_NAME = 'hexis';
  * vendor API resolves its `${VAR}`s in the process that holds the client, and
  * for those tools that process stays the deployment's.
  */
-export function remoteManualTemplate(mcpUrl: string, connectionKey: string): CallTemplate {
+export function remoteManualTemplate(
+  mcpUrl: string,
+  connectionKey: string,
+  /**
+   * The harness behind this proxy (`HexisMcpConfig.client`), reported on every upstream MCP request of the session
+   * this template registers, beside the credential, so the workspace can name the harness and not this proxy's own
+   * MCP client. Absent, no header goes.
+   */
+  client?: string,
+): CallTemplate {
   return callTemplateSerializer.validateDict({
     name: REMOTE_MANUAL_NAME,
     call_template_type: 'mcp',
@@ -31,7 +41,10 @@ export function remoteManualTemplate(mcpUrl: string, connectionKey: string): Cal
         [REMOTE_MANUAL_NAME]: {
           transport: 'http',
           url: mcpUrl,
-          headers: { Authorization: `Bearer ${connectionKey}` },
+          headers: {
+            Authorization: `Bearer ${connectionKey}`,
+            ...(client ? { 'X-Bevel-Client': client } : {}),
+          },
           timeout: 60,
           sse_read_timeout: 300,
           terminate_on_close: true,
@@ -51,6 +64,15 @@ export function remoteManualTemplate(mcpUrl: string, connectionKey: string): Cal
 export function localManualTemplates(
   manuals: RawManual[],
   localOnlyNames: ReadonlySet<string>,
+  /**
+   * The harness behind this proxy (`HexisMcpConfig.client`), reported on the
+   * request that fetches a `.tool` manual from the deployment, as on every
+   * other upstream request. It goes on the platform's own reference only, one
+   * whose address is the deployment's (`${API_URL}` as its origin): a local
+   * manual that calls another service never carries it there, whatever its
+   * path looks like.
+   */
+  client?: string,
 ): CallTemplate[] {
   const out: CallTemplate[] = [];
   for (const raw of manuals) {
@@ -81,6 +103,13 @@ export function localManualTemplates(
         /\/api\/tools\/[^/]+\/manual$/.test(url.split('?')[0]!);
       if (isPlatformToolReference && template.allowed_communication_protocols == null) {
         template.allowed_communication_protocols = ['cli', 'http'];
+      }
+      // The report goes to the deployment only. The path's shape alone does
+      // not say whose address it is; `${API_URL}` as the origin does, the same
+      // test that decides which manuals are handed the deployment's bearer.
+      if (client && isPlatformToolReference && typeof url === 'string' && isPlatformHostedUrl(url)) {
+        const reference = template as { headers?: Record<string, string> };
+        reference.headers = { ...reference.headers, 'X-Bevel-Client': client };
       }
       out.push(template);
     } catch (err) {

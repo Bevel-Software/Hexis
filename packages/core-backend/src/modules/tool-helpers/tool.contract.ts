@@ -75,6 +75,13 @@ export interface ToolContext {
   /** Build the lock-aware filesystem for `branch`'s workspace (cached). The tool supplies `branch` from its own input. */
   getFilesystem(branch: string): Promise<LocalFilesystem>;
   /**
+   * A filesystem for a tool that only READS `branch`: a branch with no
+   * checkout is read from the repository (`StoreReadFilesystem`) and no
+   * checkout is made for it; any other is `getFilesystem`'s. Absent (a
+   * context built without it), `getFilesystem` answers.
+   */
+  getReadFilesystem?(branch: string): Promise<LocalFilesystem>;
+  /**
    * The agent's pre-disk write gate for `branch`'s workspace (cached) — the
    * one the filesystem above runs before a byte lands (`roles.yaml`: must
    * parse, no new role, no unknown group). A tool that writes content by

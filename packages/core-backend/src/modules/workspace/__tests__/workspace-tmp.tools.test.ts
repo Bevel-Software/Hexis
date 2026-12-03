@@ -23,11 +23,13 @@ import { registerWorkspaceTools } from '../workspace.tools.js';
 import { RipgrepPatternMatcher } from '../ripgrep-search.js';
 import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { ToolDescriptionNotes } from '../agent-access.gate.js';
-import { SpillStore } from '../spill-store.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import type { WorkspaceService } from '../workspace.service.js';
-import { TMP_MAX_AGE_MS, TmpSweeper } from '../workspace-tmp.js';
+import { TMP_MAX_AGE_MS } from '../workspace-tmp.js';
+import { parkedResultsIn } from '../parked-results.js';
+import { JobRunner } from '../../../state-memory/index.js';
+import { AlwaysHeldLease } from '../../../__tests__/always-held-lease.js';
 
 /**
  * The reserved `__tmp__/` ref, end to end: the REAL tool routes, the REAL
@@ -232,7 +234,6 @@ async function start(): Promise<string> {
     router,
     auth,
     createToolHandlerFactory(resolve),
-    new SpillStore(join(tmpdir(), 'bevel-test-spills')),
     new DocExtractService(docCacheDir, extractor),
     access,
     testKbContext({ kbDirName: KB_DIR }),
@@ -335,11 +336,60 @@ describe('read_file on a tmp ref answers exactly as the same file under a reposi
     expect((await call(base, 'read_file', { path: '__tmp__/notes.txt', offset: 2, limit: 3 })).body.content).toBe('cde');
   });
 
-  it('reads the workspace of the branch the call names, and no other', async () => {
+  it('a tool result saved for the caller reads back whole and in slices, whichever branch the read names', async () => {
     const base = await start();
-    await stage('only-here.txt', 'protected copy', PROTECTED);
-    expect((await call(base, 'read_file', { branch: PROTECTED, path: '__tmp__/only-here.txt' })).body.content).toBe('protected copy');
-    expect((await call(base, 'read_file', { branch: DRAFT, path: '__tmp__/only-here.txt' })).status).toBe(404);
+    const text = JSON.stringify({ rows: 'ä row, '.repeat(50) });
+    // Saved on the default branch, which is not the branch the calls here name by default.
+    const saved = await parkedResultsIn(service, () => PROTECTED)(ME).write(text);
+
+    expect(saved.ref).toMatch(/^__tmp__\/tool-results\/[0-9a-f-]+\.json$/);
+    expect(saved.bytes).toBe(Buffer.byteLength(text));
+    for (const branch of [DRAFT, PROTECTED]) {
+      const whole = await call(base, 'read_file', { branch, path: saved.ref });
+      expect(whole.status, branch).toBe(200);
+      expect(whole.body.content, branch).toBe(text);
+    }
+    // Slices count characters, as for every other file.
+    const slice = await call(base, 'read_file', { path: saved.ref, offset: 9, limit: 5 });
+    expect(slice.body.content).toBe(text.slice(9, 14));
+  });
+
+  it('a saved result holding a NUL character still reads as text, the NUL written as JSON writes it', async () => {
+    const base = await start();
+    const saved = await parkedResultsIn(service, () => PROTECTED)(ME).write('before\0after ä');
+
+    const read = await call(base, 'read_file', { path: saved.ref });
+    expect(read.status).toBe(200);
+    expect(read.body.content).toBe('before\\u0000after ä');
+    expect(saved.bytes).toBe(Buffer.byteLength('before\\u0000after ä'));
+  });
+
+  it('a tool result saved for another account is not there for the caller', async () => {
+    const base = await start();
+    const mine = await parkedResultsIn(service, () => PROTECTED)(ME).write('mine');
+    const theirs = await parkedResultsIn(service, () => PROTECTED)('someone-else').write('theirs');
+
+    expect(theirs.ref).not.toBe(mine.ref);
+    expect((await call(base, 'read_file', { path: mine.ref })).body.content).toBe('mine');
+    const res = await call(base, 'read_file', { path: theirs.ref });
+    expect(res.status).toBe(404);
+    expect(JSON.stringify(res.body)).not.toContain('theirs');
+  });
+
+  it('reads the workspace of the branch the call names, then the default branch\'s, and no other', async () => {
+    const base = await start();
+    await stage('on-default.txt', 'default copy', PROTECTED);
+    await stage('on-draft.txt', 'draft copy', DRAFT);
+    await stage('on-both.txt', 'default copy', PROTECTED);
+    await stage('on-both.txt', 'draft copy', DRAFT);
+    // What is staged on the default branch reads from any branch.
+    expect((await call(base, 'read_file', { branch: PROTECTED, path: '__tmp__/on-default.txt' })).body.content).toBe('default copy');
+    expect((await call(base, 'read_file', { branch: DRAFT, path: '__tmp__/on-default.txt' })).body.content).toBe('default copy');
+    expect((await call(base, 'file_stat', { branch: DRAFT, path: '__tmp__/on-default.txt' })).status).toBe(200);
+    // The named branch's own file comes first.
+    expect((await call(base, 'read_file', { branch: DRAFT, path: '__tmp__/on-both.txt' })).body.content).toBe('draft copy');
+    // What is staged on another branch stays there.
+    expect((await call(base, 'read_file', { branch: PROTECTED, path: '__tmp__/on-draft.txt' })).status).toBe(404);
   });
 });
 
@@ -830,25 +880,42 @@ describe('the periodic sweep of every workspace\'s tmp folder', () => {
     expect(await readFile(join(workspaceDir(DRAFT), KB_DIR, 'keep.md'), 'utf8')).toBe('kept');
   });
 
+  it('is a job the workspace service declares: hourly, once across the deployment', async () => {
+    await start();
+    expect(service.jobs().map(({ name, runs, everyMs }) => ({ name, runs, everyMs }))).toEqual([
+      { name: 'workspace-tmp-sweep', runs: 'once', everyMs: 60 * 60 * 1000 },
+    ]);
+  });
+
   it('is what the platform runs on its timer: at start, then every interval, until stopped', async () => {
+    await start();
+    const abs = await stage('old.txt', 'x');
+    await age(abs, 8);
+    // The declared job, run as a server-worker runs it, at a pace a test can wait for.
+    const runner = new JobRunner(new AlwaysHeldLease());
     let sweeps = 0;
-    const sweeper = new TmpSweeper(async () => {
-      sweeps += 1;
+    const [job] = service.jobs();
+    runner.register({
+      ...job!,
+      everyMs: 20,
+      run: async (signal) => {
+        sweeps += 1;
+        await job!.run(signal);
+      },
     });
-    sweeper.startSweeping(20);
-    sweeper.startSweeping(20); // idempotent
-    await sweeper.drainSweep();
-    expect(sweeps).toBe(1);
-    await new Promise((r) => setTimeout(r, 70));
-    sweeper.stopSweeping();
-    await sweeper.drainSweep();
+    runner.start();
+    // Until it has run twice, however long a sweep takes on this disk: the
+    // next period starts when a run ends, so no fixed wait fits two of them.
+    await vi.waitFor(() => expect(sweeps).toBeGreaterThanOrEqual(2), { timeout: 10_000, interval: 10 });
+    await runner.stop();
+    await expect(stat(abs)).rejects.toThrow();
     const stopped = sweeps;
     expect(stopped).toBeGreaterThanOrEqual(2);
     await new Promise((r) => setTimeout(r, 60));
     expect(sweeps).toBe(stopped);
   });
 
-  it('stopping cancels the sweep in flight: it removes nothing more, and the drain waits for it to end', async () => {
+  it('stopping cancels the sweep in flight: it removes nothing more, and the stop waits for it to end', async () => {
     await start();
     const files: string[] = [];
     for (const ws of [DRAFT, PROTECTED]) {
@@ -861,17 +928,26 @@ describe('the periodic sweep of every workspace\'s tmp folder', () => {
     const signals: AbortSignal[] = [];
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
-    const sweeper = new TmpSweeper(async (signal) => {
-      signals.push(signal);
-      // Stopped before the sweep gets to look at anything.
-      await held;
-      return service.sweepTmp(undefined, undefined, signal);
+    let ended = false;
+    const runner = new JobRunner(new AlwaysHeldLease());
+    const [job] = service.jobs();
+    runner.register({
+      ...job!,
+      run: async (signal) => {
+        signals.push(signal);
+        // Stopped before the sweep gets to look at anything.
+        await held;
+        await job!.run(signal);
+        ended = true;
+      },
     });
-    sweeper.startSweeping(60_000);
-    sweeper.stopSweeping();
+    runner.start();
+    await new Promise((r) => setTimeout(r, 20));
+    const stopping = runner.stop();
     expect(signals[0]!.aborted).toBe(true);
     release();
-    await sweeper.drainSweep();
+    await stopping;
+    expect(ended).toBe(true);
     for (const abs of files) expect(await readFile(abs, 'utf8')).toBe('x');
     // Not cancelled, the same sweep removes them all.
     await service.sweepTmp();

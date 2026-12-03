@@ -1,0 +1,150 @@
+import path from 'node:path';
+import type {
+  EntryStat,
+  IFsProbe,
+  ITreeWalker,
+  TreeWalkOptions,
+  WalkListener,
+  WalkResult,
+  WalkedEntry,
+} from '../../shared/fs.contract.js';
+import { isSkippedEntry } from '../../shared/fs.contract.js';
+import { comparePathComponents } from '../../shared/path-order.js';
+import type { GitInternalsLinks } from '../../shared/git-internals.js';
+import { BevelIgnoreStack, walkFiles, walkTree } from '../kb-fs/index.js';
+import type { StoreTree } from './startup/store-tree.js';
+
+/**
+ * A workspace whose knowledge base has no checkout, as the workspace service
+ * reads it: the repository folder (`<workspaceDir>/<kbDirName>`) answered
+ * from the repository (`StoreTree`), and everything beside it (the staged
+ * files under `tmp/`) from the disk, where it is. The workspace folder itself
+ * lists both, as it would were the checkout there. Read only: a write makes
+ * the checkout, and from then on the workspace is read from it.
+ */
+export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLinks {
+  private readonly workspaceDir: string;
+  private readonly repoName: string;
+
+  constructor(
+    private readonly tree: StoreTree,
+    private readonly disk: IFsProbe & ITreeWalker,
+  ) {
+    this.workspaceDir = path.dirname(tree.root);
+    this.repoName = path.basename(tree.root);
+  }
+
+  private isWorkspaceDir(p: string): boolean {
+    return path.resolve(p) === path.resolve(this.workspaceDir);
+  }
+
+  private source(p: string): IFsProbe & ITreeWalker {
+    return this.tree.holds(p) ? this.tree : this.disk;
+  }
+
+  /** The commit the repository folder is read at. */
+  get commit(): string | null {
+    return this.tree.commit;
+  }
+
+  /** The workspace folder: no folder may be there yet, and none is made. */
+  get root(): string {
+    return this.workspaceDir;
+  }
+
+  /** Whether `p` is the repository folder or below it: the paths the repository answers. */
+  holds(p: string): boolean {
+    return this.tree.holds(p);
+  }
+
+  /** The size of the file at `p` below the repository folder, following a link; null for a folder or nothing. */
+  sizeOf(p: string): Promise<number | null> {
+    return this.tree.sizeOf(p);
+  }
+
+  /** The bytes of a file below the repository folder, as the repository holds them. */
+  readBytes(p: string): Promise<Buffer> {
+    return this.tree.readBytes(p);
+  }
+
+  /** At most the first `n` bytes of a file below the repository folder, never holding more of it (`StoreTree.readHead`). */
+  readHead(p: string, n: number): Promise<Buffer> {
+    return this.tree.readHead(p, n);
+  }
+
+  /** {@link readHead} of many files below the repository folder, in order, read together (`StoreTree.readHeads`). */
+  readHeads(paths: readonly string[], n: number): Promise<Buffer[]> {
+    return this.tree.readHeads(paths, n);
+  }
+
+  /** What the link at `p` holds; null when `p` is no link (`StoreTree.linkTarget`). */
+  linkTarget(p: string): Promise<string | null> {
+    return this.tree.linkTarget(p);
+  }
+
+  /**
+   * The git-folder rule's view of this workspace's links (`GitInternalsLinks`):
+   * where `p` lands with every link the repository holds followed, inside the
+   * repository folder or not (`StoreTree.landing`), null for a loop or past the hop limit, and
+   * undefined beside the repository folder, where the disk answers.
+   */
+  realPath(p: string): Promise<string | null | undefined> {
+    return this.tree.holds(p) ? this.tree.landing(p) : Promise.resolve(undefined);
+  }
+
+  /** Whether a link the repository holds lies along `p` (the path itself included). */
+  linkAlong(p: string): Promise<boolean> {
+    return this.tree.linkAlong(p);
+  }
+
+  async listDir(p: string): Promise<WalkedEntry[] | null> {
+    if (!this.isWorkspaceDir(p)) return this.source(p).listDir(p);
+    const beside = ((await this.disk.listDir(p)) ?? []).filter((e) => e.name !== this.repoName);
+    const repo: WalkedEntry = { name: this.repoName, isFile: () => false, isDirectory: () => true, isSymbolicLink: () => false };
+    return [...beside, repo].sort((a, b) => comparePathComponents(a.name, b.name));
+  }
+
+  async lstatOrNull(p: string): Promise<EntryStat | null> {
+    if (this.isWorkspaceDir(p)) return (await this.disk.lstatOrNull(p)) ?? { isFile: () => false, isDirectory: () => true, isSymbolicLink: () => false };
+    return this.source(p).lstatOrNull(p);
+  }
+
+  async statOrNull(p: string): Promise<EntryStat | null> {
+    if (this.isWorkspaceDir(p)) return (await this.disk.statOrNull(p)) ?? { isFile: () => false, isDirectory: () => true, isSymbolicLink: () => false };
+    return this.source(p).statOrNull(p);
+  }
+
+  async exists(p: string): Promise<boolean> {
+    return (await this.lstatOrNull(p)) !== null;
+  }
+
+  async isDirectory(p: string): Promise<boolean> {
+    return (await this.lstatOrNull(p))?.isDirectory() ?? false;
+  }
+
+  readTextFile(p: string): Promise<string> {
+    return this.source(p).readTextFile(p);
+  }
+
+  readJsonObject(p: string): Promise<Record<string, unknown> | null> {
+    return this.source(p).readJsonObject(p);
+  }
+
+  freeBytes(p: string): Promise<number | null> {
+    return this.disk.freeBytes(this.tree.holds(p) ? this.workspaceDir : p);
+  }
+
+  walk(root: string, options: TreeWalkOptions, listeners: readonly WalkListener[]): Promise<WalkResult> {
+    // Folder by folder through this view, so a walk from the workspace folder
+    // goes down into the repository's folders and the disk's alike.
+    return walkTree(this, BevelIgnoreStack.empty((file) => this.readTextFile(file)), root, options, listeners);
+  }
+
+  walkKb(root: string, listeners: readonly WalkListener[], options: Omit<TreeWalkOptions, 'skip'> = {}): Promise<WalkResult> {
+    return this.walk(root, { ...options, skip: (e) => isSkippedEntry(e.name) }, listeners);
+  }
+
+  walkFiles(root: string, match: (basename: string) => boolean, opts: { strict?: boolean } = {}): Promise<string[]> {
+    return walkFiles(this, root, match, opts);
+  }
+}

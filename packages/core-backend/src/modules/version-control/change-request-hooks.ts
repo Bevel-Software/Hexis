@@ -40,6 +40,24 @@ export interface ChangeRequestOpenedEvent {
    */
   unresolvedApprovers: number;
   /**
+   * The distinct people who hold `owner` on at least one changed path not
+   * granted `owner: everyone` (see `unresolvedOwners`), as
+   * accounts, resolved like `approvers` (the access tree on
+   * `origin/<target>`, nearest rule, roles and groups expanded, each person
+   * once, sorted by email). The Admin role makes nobody an owner: an Admin is
+   * here only where an access.md names them, their role or their group under
+   * `owner`. Empty when no changed path has an owner, and when the owners
+   * could not be resolved. The author is not left out.
+   */
+  owners: ChangeRequestPerson[];
+  /**
+   * Owners the event cannot hand over as accounts, each counted once: a
+   * person named as owner who has no active account, and an
+   * `owner: everyone` grant. Its paths add nobody to `owners`, not even a
+   * person named as owner beside `everyone`.
+   */
+  unresolvedOwners: number;
+  /**
    * The request's address, when the deployment has a public address
    * configured (`PUBLIC_FRONTEND_URL`). Absent otherwise: a listener that
    * knows where the app is builds the link to `/change-requests/<number>`

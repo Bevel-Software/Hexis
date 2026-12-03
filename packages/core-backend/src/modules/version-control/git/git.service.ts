@@ -1,3 +1,4 @@
+import { refAtCommit } from '../../../shared/ref-at-commit.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { logger } from '../../../shared/logging.js';
@@ -20,12 +21,13 @@ import type {
   ShareChangesRequest,
   WorkingTreeStatus,
 } from '@bevel-software/platform-shared';
-import { isFolderPlaceholder } from '@bevel-software/platform-shared';
+import { isFolderPlaceholder, isOwnBranch } from '@bevel-software/platform-shared';
 import { mergeCommitMessageNames } from './merge-commit.js';
-import type { WorkspaceService } from '../../workspace/index.js';
+import type { FetchOptions, WorkspaceService } from '../../workspace/index.js';
 import type { VersionControlHooks, CommitValidationContext } from '../version-control-hooks.js';
-import type { IAccessControl } from '../../access/index.js';
-import { AccessDeniedError, PushAccessRefusedError } from '../../access-model/index.js';
+import { SourceHeadMovedError } from '../source-head-moved-error.js';
+import { frontmatterHead, frontmatterHeadOfBytes, type IAccessControl } from '../../access/index.js';
+import { AccessDeniedError, PushAccessRefusedError, fencedHead } from '../../access-model/index.js';
 import { canonicalEmail } from '../../../shared/email-identity.js';
 import { madeByTrailer } from '../made-by.js';
 import { WorkspaceIdMutex, type WorkspaceMutex, assertInsideRepo, cloneTrackingConfigArgs, SAFE_IMPLICIT_FETCH_ARGS, readRefSha } from '../../kb-fs/index.js';
@@ -36,8 +38,6 @@ import { linkedAncestor } from '../../../shared/no-link-below.js';
 import {
   assertValidBranchName,
   assertValidRelativePath,
-  isBranchAuthoredBy,
-  isOwnSuggestionsBranch,
 } from '../../kb-fs/index.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import {
@@ -54,7 +54,6 @@ import {
 } from '../../../shared/domain-errors.js';
 import {
   GitRunError,
-  assertOneSpecPerLine,
   redactGitToken,
   type GitCredentials,
   type GitRunOptions,
@@ -62,6 +61,7 @@ import {
   type IGitRunner,
 } from '../../../shared/git.contract.js';
 import { NodeGitRunner } from './node-git-runner.js';
+import { catFileBatchBytes } from '../../../shared/cat-file-batch.js';
 import { printable } from '../../../shared/printable.js';
 import { branchForWorkspaceId } from '../../../shared/workspace-id.js';
 import { sanitizeError } from '../sanitize-error.js';
@@ -355,6 +355,9 @@ function parseUnpushedLog(stdout: string): UnpushedCommit[] {
   return commits;
 }
 
+/** A branch with no checkout, and the one commit it is read at (`GitService.refsPlace`). */
+type OwnBranch = { branch: string; commit: string };
+
 export class GitService implements IGitService {
   // Per-workspace fetch state, kept OUTSIDE the workspace mutex on purpose.
   // `git fetch` only writes `refs/remotes/origin/*` and packs new objects —
@@ -606,7 +609,10 @@ export class GitService implements IGitService {
     workspaceId: string,
     opts: { freshFetch?: boolean; strictFetch?: boolean } = {},
   ): Promise<BranchInfo[]> {
-    const cwd = await this.repoDir(workspaceId);
+    // A branch read from the repository: the listing is the repository's
+    // refs, as a worktree's are, and its own branch is named by the workspace.
+    const store = await this.storePlaceOf(workspaceId);
+    const cwd = store ? store.gitDir : await this.repoDir(workspaceId);
     // Run the fetch BEFORE entering the mutex so a slow origin can't block
     // local-only git ops (checkout/status) on this workspace. The fetch has
     // its own per-workspace lock + TTL, so concurrent listBranches callers
@@ -614,7 +620,13 @@ export class GitService implements IGitService {
     // bypasses the TTL — used for user-initiated refreshes (opening the branch
     // selector) so a draft another workspace just deleted is pruned right away
     // instead of lingering up to one TTL window.
-    const fresh = await this.fetchOriginIfStale(cwd, workspaceId, opts.freshFetch);
+    const fresh = store
+      ? await store.fetch({
+          maxAgeMs: GitService.IMPLICIT_FETCH_TTL_MS,
+          failureBackoffMs: GitService.IMPLICIT_FETCH_TTL_MS,
+          force: opts.freshFetch,
+        })
+      : await this.fetchOriginIfStale(cwd, workspaceId, opts.freshFetch);
     // `strictFetch` is for callers that USE the list to prove absence — the
     // deleted-branch sweep closes change requests on it. The degrade-to-stale
     // behaviour below is right for a UI listing (stale branches beat a 500),
@@ -645,12 +657,14 @@ export class GitService implements IGitService {
         'refs/heads',
         'refs/remotes/origin',
       ]);
-      const ownBranch = (
-        await this.git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']).then(
-          (r) => r.stdout,
-          () => '',
-        )
-      ).trim();
+      const ownBranch = store
+        ? store.branch
+        : (
+            await this.git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']).then(
+              (r) => r.stdout,
+              () => '',
+            )
+          ).trim();
 
       type Row = { shortName: string; hasLocal: boolean; hasRemote: boolean };
       const buckets = new Map<string, Row>();
@@ -692,6 +706,10 @@ export class GitService implements IGitService {
         }
       }
 
+      // A branch read from the repository has no local head yet; its checkout
+      // would have one, and the listing puts local heads first.
+      const own = store ? buckets.get(store.branch) : undefined;
+      if (own) own.hasLocal = true;
       const rows = Array.from(buckets.values()).sort((a, b) => {
         if (a.hasLocal !== b.hasLocal) return a.hasLocal ? -1 : 1;
         return a.shortName.localeCompare(b.shortName);
@@ -722,6 +740,13 @@ export class GitService implements IGitService {
 
   async branchCounts(workspaceId: string): Promise<BranchCounts> {
     return this.mutex.run(workspaceId, async () => {
+      // A branch read from the repository: what its checkout, made now at its
+      // upstream's tip, would answer (its local head against that upstream).
+      const store = await this.storePlaceOf(workspaceId);
+      if (store) {
+        const tip = `refs/remotes/origin/${store.branch}`;
+        return (await this.tryAheadBehind(store.gitDir, tip, tip)) ?? { ahead: null, behind: null };
+      }
       const cwd = await this.repoDir(workspaceId);
       const branch = branchForWorkspaceId(workspaceId);
       // The workspace's own branch is its local head while it is checked out;
@@ -1002,16 +1027,15 @@ export class GitService implements IGitService {
    * predicate is the existing source of truth for `Admin`-role membership
    * inside the access model — no separate `isAdmin()` plumbing needed.
    *
-   * Two authorship conventions: `<localpart>/…` UI drafts, and the
-   * `suggestions/<who>-<id8>/…` namespace the propose flow files its branches
-   * under — a user resetting THEIR OWN suggestion bundle is deleting their
-   * own branch.
+   * Authorship is read by `isOwnBranch`, the one predicate the branch
+   * switcher's delete button reads too. Two conventions make a branch
+   * theirs: `<localpart>/…` drafts, and their `suggestions/<who>-<id8>/…`
+   * prefix, which holds the Knowledge bundle the propose flow files (a user
+   * resetting THEIR OWN bundle is deleting their own branch) and the drafts
+   * of a person whose address has no usable localpart.
    */
   async mayDeleteBranch(workspaceId: string, name: string, user: AuthUser): Promise<boolean> {
-    const isAuthor =
-      isBranchAuthoredBy(name, user.email) ||
-      isOwnSuggestionsBranch(name, { email: user.email, id: user.id });
-    if (isAuthor) return true;
+    if (isOwnBranch(name, { email: user.email, id: user.id })) return true;
     return this.accessControl
       ? await this.accessControl.canWrite(workspaceId, user.email, 'roles.yaml')
       : false;
@@ -1317,6 +1341,8 @@ export class GitService implements IGitService {
         await this.assertNoBytesBesideRepo(workspaceId, cwd, relativePath, repoRelativePath);
         return null;
       }
+      // Read now, while HEAD still holds the bytes this commit replaces.
+      const contentEdit = await this.contentEditOf(cwd, scoped, repoRelativePath);
 
       // **No access check at commit time.** Per the "disk is the source of
       // truth" rule, by the time content is on disk it must not be rejected.
@@ -1356,11 +1382,16 @@ export class GitService implements IGitService {
         throw new VersionControlValidationError('commit summary must be a single line');
       }
 
+      // Committed WITH the pathspec, as a scoped `commitChanges` is: it records
+      // this one path, so an entry something else left staged neither rides
+      // along under this user's name nor makes `contentEdit` (told from this
+      // path's status alone) describe a commit that holds more.
       await this.git(cwd, [
         'commit',
         `--author=${user.name} <${user.email}>`,
         '-m', subject,
         ...madeByArgs(user.madeBy),
+        '--', repoRelativePath,
       ]);
       // The commit exists from here on: reported now, before the attribution
       // read, which can fail without unmaking it — with the files the commit
@@ -1380,7 +1411,44 @@ export class GitService implements IGitService {
         authorEmail: authorEmail ?? '',
         subject: subj ?? subject,
         committedAt: committedAt?.trim() ?? new Date().toISOString(),
+        ...(contentEdit ? { contentEdit } : {}),
       };
+    }
+  }
+
+  /**
+   * Whether the one-path change `git status` just reported (`porcelain`, its
+   * `--porcelain=v1` answer for the path) is an edit of a file that was
+   * already there: the fact `CommitAttribution.contentEdit` carries. Told
+   * from the status code alone, so it costs no process: a tracked file
+   * modified, with nothing added (`A`, `??`), removed (`D`), renamed (`R`) or
+   * turned into another kind of entry (`T`). Anything else, or more than one
+   * line, answers `undefined`.
+   *
+   * The file's leading `---` block on disk is compared with the one at HEAD,
+   * each read as the access gate reads a file's own entries (its start, up to
+   * the frontmatter's end). That is for every kind of file: the gate enforces
+   * a `.txt` or `.csv` that opens with one too. A comparison that fails
+   * counts as changed.
+   */
+  private async contentEditOf(
+    cwd: string,
+    porcelain: string,
+    repoRelativePath: string,
+  ): Promise<{ frontmatterChanged: boolean } | undefined> {
+    const lines = porcelain.split('\n').filter((l) => l.trim());
+    if (lines.length !== 1) return undefined;
+    const code = lines[0]!.slice(0, 2);
+    if (!/^(?: M|M |MM)$/.test(code)) return undefined;
+    try {
+      const [before, after] = await Promise.all([
+        this.blobAtRef(cwd, 'HEAD', repoRelativePath),
+        frontmatterHead(path.join(cwd, repoRelativePath)),
+      ]);
+      if (!before) return { frontmatterChanged: true };
+      return { frontmatterChanged: fencedHead(frontmatterHeadOfBytes(before.bytes)) !== fencedHead(after) };
+    } catch {
+      return { frontmatterChanged: true };
     }
   }
 
@@ -2062,16 +2130,16 @@ export class GitService implements IGitService {
     assertValidBranchName(branch);
     const repoRelativePath = this.stripRepoPrefix(relativePath);
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
+      const { cwd, own } = await this.refsPlace(workspaceId);
       // The PUBLISHED tip: what the branch's own workspace holds and has not
       // shared is nobody else's to read, so `origin/<branch>` comes first and
       // the local head serves only a branch origin does not have.
-      const { ref, sha } = await this.resolvePublishedBranch(cwd, branch);
+      const { ref, sha } = await this.resolvePublishedBranch(cwd, branch, own);
       // The caller's verdict, at every commit the branch resolves to here
       // (the served one first), BEFORE anything is said about the path at
       // it: a refusal that names what the path is (a folder) is an answer
       // about content the caller may not read.
-      if (authorize) await authorize(await this.branchCommits(cwd, branch, sha));
+      if (authorize) await authorize(await this.branchCommits(cwd, branch, sha, own));
       // Per file, as every history read: a folder's content at a commit is
       // every child's, which the per-file gate never checked.
       await this.assertNotTreeAtRef(cwd, sha, repoRelativePath, relativePath);
@@ -2141,6 +2209,19 @@ export class GitService implements IGitService {
       appliedChangeNumber?: number;
       /** The request's stored title, so a merge commit in the old message format is recognised too. */
       appliedChangeTitle?: string;
+      /**
+       * The source commit the caller's approval gate judged. When given, the
+       * merge lands that commit or nothing: if the published source is at any
+       * other commit once the fetch below has run, it refuses with
+       * {@link SourceHeadMovedError} before anything is merged or pushed, and
+       * leaves the clone on the published target with nothing uncommitted.
+       *
+       * Compared HERE, inside the reservation, and not by the caller: the
+       * caller read the head before it asked the gate, and a push landing
+       * between that reading and this fetch would otherwise be merged on the
+       * strength of approvals given to the commit before it.
+       */
+      expectedSourceHead?: string;
     } = {},
   ): Promise<AppliedMergeResult> {
     assertValidBranchName(sourceBranch);
@@ -2201,6 +2282,21 @@ export class GitService implements IGitService {
         // discards a prior attempt's state, never real work.
         await this.git(cwd, ['checkout', targetBranch]);
         await this.git(cwd, ['reset', '--hard', `origin/${targetBranch}`]);
+        // The source commit this attempt merges, read once from the ref the
+        // fetch above just wrote and named by its id from here on. The ref
+        // itself can move again under this reservation: `resolvePrShas`
+        // fetches into a clone before it takes the clone's turn. So the paths
+        // `authorize` judges and the commit merged are one commit, and it is
+        // the commit a caller's `expectedSourceHead` was compared with.
+        //
+        // After the reset above, so a refusal on a LATER attempt leaves the
+        // clone on the published target too: the attempt before it committed
+        // a merge whose push was rejected, and that commit is gone by here.
+        const { stdout: sourceTipOut } = await this.git(cwd, ['rev-parse', `origin/${sourceBranch}`]);
+        const sourceTip = sourceTipOut.trim();
+        if (opts.expectedSourceHead !== undefined && sourceTip !== opts.expectedSourceHead) {
+          throw new SourceHeadMovedError(sourceBranch);
+        }
 
         if (opts.authorize) {
           // The tip this attempt merges into, and the paths it writes against
@@ -2213,7 +2309,7 @@ export class GitService implements IGitService {
           const changedPaths = await this.prChangedPathsAt(
             cwd,
             `origin/${targetBranch}`,
-            `origin/${sourceBranch}`,
+            sourceTip,
             { forAccessCheck: true },
           );
           await opts.authorize({ sha: targetSha.trim(), sourceSha: sourceSha.trim(), changedPaths });
@@ -2222,7 +2318,7 @@ export class GitService implements IGitService {
         // `--no-commit --no-ff` so we author the merge commit as the human and
         // never fast-forward past the merge record.
         try {
-          await this.git(cwd, ['merge', '--no-commit', '--no-ff', `origin/${sourceBranch}`]);
+          await this.git(cwd, ['merge', '--no-commit', '--no-ff', sourceTip]);
         } catch (err) {
           const paths = await this.conflictedPaths(cwd);
           await this.git(cwd, ['merge', '--abort']).catch(() => undefined);
@@ -3105,11 +3201,13 @@ export class GitService implements IGitService {
   async resolveForkBase(workspaceId: string, branch: string): Promise<string | null> {
     assertValidBranchName(branch);
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
+      const { cwd, own } = await this.refsPlace(workspaceId);
+      // A branch with no checkout is its one commit, never a local head the repository may still hold.
+      const tip = own?.branch === branch ? own.commit : branch;
       let best: { base: string; ahead: number } | null = null;
       for (const p of this.kb.protectedBranches) {
         if (p === branch) continue;
-        const res = await this.tryAheadBehind(cwd, branch, `origin/${p}`);
+        const res = await this.tryAheadBehind(cwd, tip, `origin/${p}`);
         if (res && (best === null || res.ahead < best.ahead)) {
           best = { base: p, ahead: res.ahead };
         }
@@ -3201,6 +3299,8 @@ export class GitService implements IGitService {
 
   async pendingChanges(workspaceId: string): Promise<string[]> {
     return this.mutex.run(workspaceId, async () => {
+      // A branch with no checkout has no working tree, so nothing waits in one.
+      if ((await this.refsPlace(workspaceId)).own) return [];
       const cwd = await this.repoDir(workspaceId);
       const { stdout } = await this.git(cwd, ['status', '--porcelain=v1', '-z']);
       return parsePorcelainZ(stdout);
@@ -3229,7 +3329,7 @@ export class GitService implements IGitService {
     const max = Math.max(1, Math.min(limit, 100));
     const repoRelativePath = this.stripRepoPrefix(relativePath);
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
+      const { cwd, head } = await this.historyPlace(workspaceId);
       // Same per-file rule as the diff endpoints: `git log -- <dir>` lists
       // every child's commits, and even metadata (subjects, authors, when)
       // is history the per-file gate never authorized for the children. A
@@ -3238,12 +3338,14 @@ export class GitService implements IGitService {
       // what the log itself TOUCHED: `--name-only` lists the paths behind
       // each listed commit, and any name that is not exactly the requested
       // path means the pathspec matched a tree somewhere in the range.
-      await this.assertNotTreeAtRef(cwd, 'HEAD', repoRelativePath, relativePath);
+      await this.assertNotTreeAtRef(cwd, head, repoRelativePath, relativePath);
       const { stdout } = await this.git(cwd, [
         'log',
         `--max-count=${max}`,
         '--name-only',
         '--pretty=format:%x01%H%x00%an%x00%ae%x00%s%x00%aI',
+        // A branch read from the repository: its own commit, never the repository's HEAD.
+        ...(head === 'HEAD' ? [] : [head]),
         '--',
         repoRelativePath,
       ]);
@@ -3294,11 +3396,11 @@ export class GitService implements IGitService {
     }
     const repoRelativePath = this.stripRepoPrefix(relativePath);
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
+      const { cwd, head } = await this.historyPlace(workspaceId);
       // Branch-scoped, like the bytes route: a patch is a past version too,
       // and leaving this route open would let a sha refused there be read
       // here instead.
-      await this.assertOnBranchHistory(cwd, sha);
+      await this.assertOnBranchHistory(cwd, sha, head);
       // BOTH sides: at a commit that DELETES a directory the path is absent
       // at `sha` but a tree at `sha^` — and the diff of that deletion is
       // every child's content, exactly what the per-file gate never checked.
@@ -3349,17 +3451,17 @@ export class GitService implements IGitService {
     }
     const repoRelativePath = this.stripRepoPrefix(relativePath);
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
+      const { cwd, head } = await this.historyPlace(workspaceId);
       // Same branch rule as the patch and the bytes: this route serves the
       // FULL text of both sides, so it is the most generous of the three and
       // the least safe one to leave ungated.
-      await this.assertOnBranchHistory(cwd, sha);
+      await this.assertOnBranchHistory(cwd, sha, head);
       await this.assertNotTreeAtRef(cwd, sha, repoRelativePath, relativePath);
       await this.assertNotTreeAtRef(cwd, `${sha}^`, repoRelativePath, relativePath);
-      const current = await this.readFileAtRef(workspaceId, sha, repoRelativePath);
+      const current = await this.showAtRefIn(cwd, sha, repoRelativePath);
       let baseline: string | null;
       try {
-        baseline = await this.readFileAtRef(workspaceId, `${sha}^`, repoRelativePath);
+        baseline = await this.showAtRefIn(cwd, `${sha}^`, repoRelativePath);
       } catch (err) {
         // `readFileAtRef` maps "path absent at ref" to null but propagates an
         // unresolvable ref. `<sha>^` on a root commit is exactly that (git
@@ -3390,11 +3492,11 @@ export class GitService implements IGitService {
     }
     const repoRelativePath = this.stripRepoPrefix(relativePath);
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
+      const { cwd, own } = await this.refsPlace(workspaceId);
       // Each side's COMMIT, read once here and diffed from here on: what the
       // caller authorizes the answer at. The ref is a name a fetch may move.
-      const fromRef = (await this.git(cwd, ['rev-parse', await this.resolveBranchRef(cwd, fromBranch)])).stdout.trim();
-      const toRef = (await this.git(cwd, ['rev-parse', await this.resolveBranchRef(cwd, toBranch)])).stdout.trim();
+      const fromRef = (await this.git(cwd, ['rev-parse', await this.resolveBranchRef(cwd, fromBranch, own)])).stdout.trim();
+      const toRef = (await this.git(cwd, ['rev-parse', await this.resolveBranchRef(cwd, toBranch, own)])).stdout.trim();
       const pinned = (diff: string): { diff: string; from: string; to: string } => ({ diff, from: fromRef, to: toRef });
       // The caller's verdict at every commit each side resolves to here (the
       // served one first) BEFORE anything is said about the path at either:
@@ -3402,8 +3504,8 @@ export class GitService implements IGitService {
       // about content the caller may not read.
       if (authorize) {
         await authorize({
-          from: await this.branchCommits(cwd, fromBranch, fromRef),
-          to: await this.branchCommits(cwd, toBranch, toRef),
+          from: await this.branchCommits(cwd, fromBranch, fromRef, own),
+          to: await this.branchCommits(cwd, toBranch, toRef, own),
         });
       }
       await this.assertNotTreeAtRef(cwd, fromRef, repoRelativePath, relativePath);
@@ -3413,7 +3515,12 @@ export class GitService implements IGitService {
       // that haven't been committed yet (which is the normal state in the
       // share-changes flow) are invisible — the user just edited the file
       // and would see "identical" if we always compared committed states.
-      const current = await this.currentBranch(cwd);
+      // A branch with no checkout is still the current one, but has no
+      // working tree: a checkout made now would hold its commit, clean, so
+      // its commit stands in for the working tree below (`worktree`), in the
+      // same diff, and nothing is untracked.
+      const current = own ? own.branch : await this.currentBranch(cwd);
+      const worktree = own ? [own.commit] : [];
       const isToCurrent = toBranch === current;
       const isFromCurrent = fromBranch === current;
       // `git diff <ref> -- <path>` ignores untracked working-tree files, so a
@@ -3422,6 +3529,7 @@ export class GitService implements IGitService {
       // the path is untracked locally, synthesize an added/removed diff —
       // same pattern diffFileWorking uses for HEAD-vs-working-tree.
       if (
+        !own &&
         isToCurrent !== isFromCurrent &&
         (await this.isPathUntracked(cwd, repoRelativePath))
       ) {
@@ -3432,11 +3540,11 @@ export class GitService implements IGitService {
         // `git diff <ref>` compares ref → working tree, with the working
         // tree's contents shown as `+`. That's exactly the +/- direction
         // we want when "to" is the current branch.
-        args.push(fromRef);
+        args.push(fromRef, ...worktree);
       } else if (isFromCurrent && !isToCurrent) {
         // Reverse so the +/- direction matches "from current → to ref":
         // ref's contents show as `+`, working tree shows as `-`.
-        args.push('-R', toRef);
+        args.push('-R', toRef, ...worktree);
       } else {
         // Neither side is the current branch — pure commit-vs-commit.
         // Two-dot, not three-dot: three-dot would be merge-base semantics
@@ -3830,8 +3938,10 @@ export class GitService implements IGitService {
     assertValidBranchName(baseBranch);
     assertValidBranchName(headBranch);
     // Fetch outside the mutex (network round-trip) so origin latency can't hold
-    // the workspace lock; the lock guards only the local diff below.
-    const cwd = await this.repoDir(workspaceId);
+    // the workspace lock; the lock guards only the local diff below. Both
+    // ends are published tips, which the repository answers alike for a
+    // branch with no checkout (`refsPlace`).
+    const { cwd } = await this.refsPlace(workspaceId);
     // The skip decision and the diff are ONE reading of the refs, not two.
     // Both are resolved here, to COMMITS, and the commits are what the diff
     // below runs on — the same pinning `changedFilesForPr`'s `at` does. A
@@ -4374,7 +4484,10 @@ export class GitService implements IGitService {
   private async resolvePublishedBranch(
     cwd: string,
     branch: string,
+    own?: OwnBranch | null,
   ): Promise<{ ref: string; sha: string }> {
+    // A branch with no checkout is its one commit (`refsPlace`).
+    if (own?.branch === branch) return { ref: `refs/remotes/origin/${branch}`, sha: own.commit };
     for (const ref of [`refs/remotes/origin/${branch}`, `refs/heads/${branch}`]) {
       // The ref file first (`readRefSha`): no process, same answer, same
       // freshness. Git is asked only for what the files cannot decide — a
@@ -4406,8 +4519,10 @@ export class GitService implements IGitService {
    * carry rules its published tip does not, and the other way round) — the
    * rule the compare route always applied to both refs, pinned to commits.
    */
-  private async branchCommits(cwd: string, branch: string, served: string): Promise<string[]> {
+  private async branchCommits(cwd: string, branch: string, served: string, own?: OwnBranch | null): Promise<string[]> {
     const commits = [served];
+    // A branch with no checkout is its one commit (`refsPlace`), never a stale local head.
+    if (own?.branch === branch) return own.commit === served ? commits : [served, own.commit];
     for (const ref of [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`]) {
       // Null is ABSENT and nothing else (`revParseOrNull`): a lookup that
       // fails otherwise throws, so this list never quietly loses a commit.
@@ -4424,7 +4539,9 @@ export class GitService implements IGitService {
    * branches are reachable through `origin/` even when the user has never
    * personally checked them out.
    */
-  private async resolveBranchRef(cwd: string, branch: string): Promise<string> {
+  private async resolveBranchRef(cwd: string, branch: string, own?: OwnBranch | null): Promise<string> {
+    // A branch with no checkout is its one commit (`refsPlace`).
+    if (own?.branch === branch) return own.commit;
     for (const ref of [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`]) {
       try {
         await this.git(cwd, ['rev-parse', '--verify', '--quiet', ref]);
@@ -4438,7 +4555,84 @@ export class GitService implements IGitService {
 
   // ── internals ──────────────────────────────────────────────────────────
 
+  private readsFromStore = false;
+
+  /**
+   * From here on, the status and the branch list of a branch read from the
+   * repository with no checkout (`WorkspaceService.readPlaceOf`, which must
+   * be on too) are answered with no checkout made. Off, both make it, as
+   * before.
+   */
+  readCheckoutlessFromStore(): void {
+    this.readsFromStore = true;
+  }
+
+  /**
+   * For a branch read from the repository with no checkout: its name, where
+   * git runs for it (the repository, whose `HEAD` is never read for it) and
+   * the repository's fetch. Null when its checkout is read.
+   */
+  private async storePlaceOf(
+    workspaceId: string,
+  ): Promise<{ branch: string; gitDir: string; fetch: (opts: FetchOptions) => Promise<boolean> } | null> {
+    if (!this.readsFromStore) return null;
+    const place = await this.workspaceService.readPlaceOf(workspaceId);
+    return place.store ? { branch: branchForWorkspaceId(workspaceId), gitDir: place.gitDir, fetch: place.store.fetch } : null;
+  }
+
+  /**
+   * Where a file's history is read: the checkout at its `HEAD`, or, for a
+   * branch read from the repository, the repository at the branch's commit
+   * (the repository's own `HEAD` is the default branch's).
+   */
+  private async historyPlace(workspaceId: string): Promise<{ cwd: string; head: string }> {
+    if (this.readsFromStore) {
+      const place = await this.workspaceService.readPlaceOf(workspaceId);
+      if (place.store) return { cwd: place.gitDir, head: place.store.commit };
+    }
+    return { cwd: await this.repoDir(workspaceId), head: 'HEAD' };
+  }
+
+  /**
+   * Where a read that names branches runs: the checkout, or, for a branch
+   * read from the repository with no checkout, the repository, with the
+   * branch's own name answered by the commit every other read of it uses
+   * (`readPlaceOf`): its published tip, where a checkout made now would
+   * stand. Never a local head of it the repository may still hold from an
+   * earlier checkout. Every other branch's refs are the repository's, alike
+   * for every checkout.
+   */
+  private async refsPlace(workspaceId: string): Promise<{ cwd: string; own: OwnBranch | null }> {
+    if (this.readsFromStore) {
+      const place = await this.workspaceService.readPlaceOf(workspaceId);
+      if (place.store) return { cwd: place.gitDir, own: { branch: branchForWorkspaceId(workspaceId), commit: place.store.commit } };
+    }
+    return { cwd: await this.repoDir(workspaceId), own: null };
+  }
+
+  /**
+   * Where a read "at `ref`" is asked: the checkout, or, for a branch read
+   * from the repository, the repository with `ref` anchored to the branch's
+   * commit (`refAtCommit`: `HEAD` and its steps are the branch's, any other
+   * name is the repository's alike for every checkout). A name only a
+   * checkout has is asked of the checkout, as before.
+   */
+  private async atRefPlace(workspaceId: string, ref: string): Promise<{ cwd: string; ref: string }> {
+    if (this.readsFromStore) {
+      const place = await this.workspaceService.readPlaceOf(workspaceId);
+      if (place.store) {
+        const anchored = refAtCommit(ref, place.store.commit);
+        if (anchored !== null) return { cwd: place.gitDir, ref: anchored };
+      }
+    }
+    return { cwd: await this.repoDir(workspaceId), ref };
+  }
+
   private async statusInternal(workspaceId: string): Promise<WorkingTreeStatus> {
+    // A branch read from the repository is read at its remote-tracking tip: a
+    // checkout made now would stand there, clean, with origin no further on.
+    const store = await this.storePlaceOf(workspaceId);
+    if (store) return { branch: store.branch, hasUpstream: true, unmergedFromUpstream: false };
     const cwd = await this.repoDir(workspaceId);
     const branch = await this.currentBranch(cwd);
     // Defensive sanity check. Under save=share a dirty working tree has two
@@ -4603,7 +4797,12 @@ export class GitService implements IGitService {
     ref: string,
     repoRelativePath: string,
   ): Promise<string | null> {
-    const cwd = await this.repoDir(workspaceId);
+    const at = await this.atRefPlace(workspaceId, ref);
+    return this.showAtRefIn(at.cwd, at.ref, repoRelativePath);
+  }
+
+  /** {@link readFileAtRef}, in a given repository folder (a checkout, or the repository for a branch with none). */
+  private async showAtRefIn(cwd: string, ref: string, repoRelativePath: string): Promise<string | null> {
     try {
       const { stdout } = await this.git(cwd, ['show', `${ref}:${repoRelativePath}`]);
       return stdout;
@@ -4631,7 +4830,8 @@ export class GitService implements IGitService {
    * lossless round trip: every byte sequence that is not valid UTF-8 comes
    * back as U+FFFD and the file is ruined. A past version has to be delivered
    * byte for byte, so this reads through `cat-file --batch`, whose framing is
-   * in BYTES (`<oid> <type> <size>\n<size bytes>\n`) rather than characters.
+   * in BYTES (`<oid> <type> <size>\n<size bytes>\n`) rather than characters,
+   * with the one reader of that protocol (`catFileBatchBytes`).
    *
    * One invocation, and absence is a PROTOCOL answer (`<spec> missing`) rather
    * than a parsed error message — which also covers `<sha>^` of a root commit,
@@ -4649,31 +4849,14 @@ export class GitService implements IGitService {
   ): Promise<{ bytes: Buffer; blobId: string } | null> {
     // The spec has to be ONE line: the path is refused a control character
     // twice over before it gets here (at the route's normaliser and again at
-    // `assertValidRelativePath`), and this is the fence at the protocol —
+    // `assertValidRelativePath`), and the reader refuses one at the protocol —
     // `--batch` would otherwise read `<sha>:Docs/x.md\nzzz` as two object
     // names and answer about the first, under the gates of the second.
-    const spec = `${ref}:${repoRelativePath}`;
-    assertOneSpecPerLine([spec]);
-    const { stdout } = await this.gitBytes(cwd, ['cat-file', '--batch'], {
-      input: `${spec}\n`,
-    });
-    const nl = stdout.indexOf(0x0a);
-    if (nl < 0) throw new Error('unexpected end of git cat-file output');
-    // The spec may itself contain spaces (a KB file routinely does), hence the
-    // endsWith checks rather than a split — same protocol reading as the
-    // access resolver's `catFileBatch`.
-    const header = stdout.subarray(0, nl).toString('utf-8');
-    if (header.endsWith(' missing') || header.endsWith(' ambiguous')) return null;
-    const [blobId, type, rawSize] = header.split(' ');
+    const [outcome] = await catFileBatchBytes(this.gitRunner, cwd, [`${ref}:${repoRelativePath}`]);
     // A tree here would be the per-file gate bypassed, and `assertNotTreeAtRef`
     // is what refuses it before this runs; anything else non-blob (a tag, a
     // commit) is not a file either. Nothing to serve in either case.
-    if (type !== 'blob' || blobId === undefined) return null;
-    const size = Number(rawSize);
-    if (!Number.isSafeInteger(size) || size < 0) {
-      throw new Error(`unexpected git cat-file header: ${header}`);
-    }
-    return { bytes: stdout.subarray(nl + 1, nl + 1 + size), blobId };
+    return outcome?.kind === 'blob' ? { bytes: outcome.bytes, blobId: outcome.objectId } : null;
   }
 
   /**
@@ -4696,9 +4879,9 @@ export class GitService implements IGitService {
    * not a guard, and one that reports them as a refusal is worse than no
    * message at all.
    */
-  private async assertOnBranchHistory(cwd: string, sha: string): Promise<void> {
+  private async assertOnBranchHistory(cwd: string, sha: string, head = 'HEAD'): Promise<void> {
     try {
-      await this.git(cwd, ['merge-base', '--is-ancestor', sha, 'HEAD']);
+      await this.git(cwd, ['merge-base', '--is-ancestor', sha, head]);
     } catch (err) {
       if (err instanceof GitRunError && !err.timedOut) {
         if (err.exitCode === 1) throw new VersionNotOnBranchError();
@@ -4752,8 +4935,9 @@ export class GitService implements IGitService {
     }
     const repoRelativePath = this.stripRepoPrefix(relativePath);
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
-      await this.assertOnBranchHistory(cwd, sha);
+      // As the other history reads: the draft's commit for a branch read from the repository.
+      const { cwd, head } = await this.historyPlace(workspaceId);
+      await this.assertOnBranchHistory(cwd, sha, head);
       const ref = side === 'before' ? `${sha}^` : sha;
       await this.assertNotTreeAtRef(cwd, ref, repoRelativePath, relativePath);
       return this.blobAtRef(cwd, ref, repoRelativePath);
@@ -4772,11 +4956,11 @@ export class GitService implements IGitService {
     repoRelativePath: string,
     limit: number,
   ): Promise<string[]> {
-    const cwd = await this.repoDir(workspaceId);
-    const { stdout } = await this.git(cwd, [
+    const at = await this.atRefPlace(workspaceId, ref);
+    const { stdout } = await this.git(at.cwd, [
       'rev-list',
       `--max-count=${Math.max(1, Math.trunc(limit))}`,
-      ref,
+      at.ref,
       '--',
       repoRelativePath,
     ]);
@@ -4790,8 +4974,8 @@ export class GitService implements IGitService {
    * a leading or trailing space keeps it.
    */
   async listFilesAtRef(workspaceId: string, ref: string, folder: string): Promise<string[]> {
-    const cwd = await this.repoDir(workspaceId);
-    const { stdout } = await this.git(cwd, ['ls-tree', '-r', '-z', '--name-only', ref, '--', folder]);
+    const at = await this.atRefPlace(workspaceId, ref);
+    const { stdout } = await this.git(at.cwd, ['ls-tree', '-r', '-z', '--name-only', at.ref, '--', folder]);
     return stdout.split('\0').filter((line) => line.length > 0);
   }
 
@@ -4902,27 +5086,6 @@ export class GitService implements IGitService {
   private async asRepositoryAdministrator<T>(cwd: string, run: () => Promise<T>): Promise<T> {
     const repository = (await this.workspaceService.repositoryOfCheckout?.(cwd)) ?? null;
     return repository ? repository.exclusive(run) : run();
-  }
-
-  /**
-   * {@link git}, with stdout as raw BYTES.
-   *
-   * A sibling rather than an `encoding` option on `git()` itself: every other
-   * caller in this service reads text, and the two return types (`string` vs
-   * `Buffer`) are not interchangeable at any call site. Same
-   * `GIT_LITERAL_PATHSPECS` and same runner deadline — the only difference is
-   * that the bytes are not decoded.
-   */
-  private gitBytes(
-    cwd: string,
-    args: string[],
-    opts?: Omit<GitRunOptions, 'encoding'>,
-  ): Promise<GitRunResult<Buffer>> {
-    return this.gitRunner.run(cwd, args, {
-      ...opts,
-      encoding: 'buffer',
-      env: { GIT_LITERAL_PATHSPECS: '1', ...opts?.env },
-    });
   }
 }
 

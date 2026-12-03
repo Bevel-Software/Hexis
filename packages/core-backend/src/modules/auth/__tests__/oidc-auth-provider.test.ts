@@ -5,6 +5,7 @@ import { OidcAuthProvider, oidcRedirectUri, oidcSettingsFrom, type OidcSettings 
 import { createAuthRoutes, type AuthProviderPlugin } from '../auth.routes.js';
 import type { AuthService } from '../auth.service.js';
 import { setLogger } from '../../../shared/logging.js';
+import { MemorySharedState } from '../../../state-memory/index.js';
 import { capturingLogger } from '../../../__tests__/capturing-logger.js';
 import { realDeploymentSettings } from '../../../__tests__/real-settings.js';
 
@@ -359,7 +360,7 @@ describe('OidcAuthProvider — live configuration', () => {
     app.use(express.json());
     app.use(
       '/api',
-      createAuthRoutes(authService, (_req, _res, next) => next(), [overlay, oidc]),
+      createAuthRoutes(authService, (_req, _res, next) => next(), [overlay, oidc], true, { shared: new MemorySharedState(), attemptKeySecret: 'a-secret' }),
     );
     const base = await listen(app);
     const probe = async () =>

@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SkillSummary } from '../../modules/skills/index.js';
-import { catalogRevision, createCatalogRevisionRoutes } from '../catalog-revision.js';
+import { catalogRevision, createCatalogRevisionReader, createCatalogRevisionRoutes } from '../catalog-revision.js';
 import { ConnectionScope } from '../../modules/agent-scope/index.js';
 
 /**
@@ -154,6 +154,63 @@ describe('GET /agent/catalog-revision', () => {
       listSkills,
     };
   }
+
+  it('the reader, called as a function, answers the fingerprint of what the two services list that caller', async () => {
+    // The hosted MCP endpoint calls the reader directly, on every request. The
+    // expectation is computed here from the lists, not read back off the route.
+    const manuals = [manualLine('serper'), manualLine('granola')];
+    const skills = [skill(), skill({ name: 'brief', path: 'Skills/Ops/brief' })];
+    const view = { uri: 'ui://hexis/page.html', text: '<html>v1</html>' };
+    const catalogFingerprints = vi.fn(async () => manuals);
+    const listSkills = vi.fn(async () => skills);
+    const resolveUserEmail = vi.fn(async () => 'someone@example.com');
+
+    const read = createCatalogRevisionReader({
+      toolManuals: { catalogFingerprints } as never,
+      skills: { listSkills } as never,
+      resolveUserEmail,
+      mcpApps: { manifest: async () => ({ resources: [view] }) },
+    });
+
+    expect(await read({ userId: 'u1' })).toEqual({
+      revision: catalogRevision(manuals, skills, [view]),
+      tools: 2,
+      skills: 2,
+    });
+    // Asked as that caller, by their email: the access filtering is the services' own.
+    expect(resolveUserEmail).toHaveBeenCalledWith('u1');
+    expect(catalogFingerprints).toHaveBeenCalledWith('someone@example.com');
+    expect(listSkills).toHaveBeenCalledWith('someone@example.com');
+    // A caller nobody can resolve is an empty catalog, never a failure, and the lists are not asked.
+    catalogFingerprints.mockClear();
+    expect(await read({})).toEqual({ revision: catalogRevision([], [], [view]), tools: 0, skills: 0 });
+    expect(catalogFingerprints).not.toHaveBeenCalled();
+  });
+
+  it('serves the reader it is handed, asked for the caller its auth resolved', async () => {
+    const read = vi.fn(async () => ({ revision: 'from-the-reader', tools: 3, skills: 4 }));
+    const connection = ConnectionScope.asBot({ path: 'support@agent.hexis', name: 'support' }, null, 'bot-support');
+    const app = express();
+    app.use(
+      createCatalogRevisionRoutes({
+        manualAuth: (req, _res, next) => {
+          req.toolAuth = { userId: 'u1', connection } as never;
+          next();
+        },
+        read,
+      }),
+    );
+    http = app.listen(0);
+    await new Promise<void>((resolve) => http!.once('listening', resolve));
+    const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
+
+    expect(await (await fetch(`${url}/agent/catalog-revision`)).json()).toEqual({
+      revision: 'from-the-reader',
+      tools: 3,
+      skills: 4,
+    });
+    expect(read).toHaveBeenCalledWith({ userId: 'u1', connection });
+  });
 
   it("answers the caller's own fingerprint, with the counts behind it", async () => {
     const { url, catalogFingerprints, listSkills } = await mount({

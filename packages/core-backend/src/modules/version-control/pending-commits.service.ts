@@ -307,6 +307,19 @@ export class PendingCommitsService {
   }
 
   /**
+   * The workspaces that have at least one `pending` row, ready or not: where
+   * the worker has something to drain now or soon. Read from the queue, so
+   * it names a workspace whichever server-worker queued the row.
+   */
+  async workspacesWithPendingRows(): Promise<string[]> {
+    const rows = await this.db
+      .selectDistinct({ workspaceId: pendingCommits.workspaceId })
+      .from(pendingCommits)
+      .where(eq(pendingCommits.status, 'pending'));
+    return rows.map((row) => row.workspaceId);
+  }
+
+  /**
    * Whether another row is ready for `workspaceId` right now — a peek, with
    * the same readiness rule `claimNext` uses but claiming nothing.
    *

@@ -5,8 +5,9 @@
  * registrars that take their dependencies by hand, the session sink, the
  * routine write policy, the access resolver, the version-control hooks, the
  * manual auth middleware and the auth cookie reader, the MCP routes and service,
- * the OAuth consent routes, the session and key-or-session middlewares, and
- * the connection-key and change-request review services.
+ * the OAuth consent routes, the session and key-or-session middlewares, the
+ * connection-key and change-request review services, and the git-folder guard
+ * every `/api/workspace/:id` route sits behind.
  *
  * A module's entry holds its contracts, and a suite asserts through entries.
  * These are not contracts: they are what the root composes, so a suite that
@@ -38,3 +39,4 @@ export { keyOrSessionAuth } from '../modules/tool-auth/key-or-session.middleware
 export { createAuthMiddleware } from '../modules/auth/auth.middleware.js';
 export { ExternalApiKeyService } from '../modules/tool-auth/external-api-key.service.js';
 export { ChangeRequestReviewService } from '../modules/version-control/change-request-review/change-request-review.service.js';
+export { createGitInternalsRouteGuard } from '../modules/workspace/git-internals.middleware.js';

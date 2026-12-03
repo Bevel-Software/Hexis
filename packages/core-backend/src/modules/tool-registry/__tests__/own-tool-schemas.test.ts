@@ -82,7 +82,6 @@ const MODULES: ReadonlyArray<{ name: string; register: (registry: ToolRegistry) 
         handler,
         nothing,
         nothing,
-        nothing,
         testKbContext(),
         { recoveryBotEmail: 'recovery@bevel.software', hooks: nothing, notes: new ToolDescriptionNotes() },
         nothing,
@@ -116,6 +115,7 @@ const MODULES: ReadonlyArray<{ name: string; register: (registry: ToolRegistry) 
     name: 'registerToolManualsTools',
     register: (registry) =>
       registerToolManualsTools(registry, express.Router(), pass, handler, nothing, {
+        publicFrontendUrl: 'https://kb.example',
         accessControl: nothing,
         variableStatus: nothing,
         kb: testKbContext(),

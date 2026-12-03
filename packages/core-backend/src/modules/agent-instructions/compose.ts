@@ -35,6 +35,15 @@ import { sharedFileRulesSection } from './shared-file-rules.js';
 
 export { PREAMBLE_CAP, PREAMBLE_FILE, TOOL_PREFIX_CAP };
 
+/**
+ * The one tool that returns the platform's guide (see `modules/agent-guide`).
+ * Named here, where the text that sends an agent to it is composed, and read
+ * from here by tool-registry's guide-first sentence: tool-registry already
+ * imports this module (`PREFIXED_TOOLS`), and this module imports no value
+ * from any other module, so neither import closes a cycle.
+ */
+export const GET_AGENT_GUIDE_TOOL = 'get_agent_guide';
+
 /** The tools whose descriptions carry the prefix. Every other tool is untouched. */
 export const PREFIXED_TOOLS: ReadonlySet<string> = new Set(['start_session', 'grep', 'list_files', 'read_file']);
 
@@ -58,9 +67,13 @@ export const PLATFORM_HEADER =
   // handshake stays the text an agent gets before it reads the guide, not a
   // second copy of the guide's routing.
   // Said here as well as on the write tools: agents wrote to the default
-  // branch without asking (the agent-guide benchmark, 2026-10-26), and this
-  // text reaches an agent that never fetches the guide.
-  'A write to the default branch is live for everyone: unless the person said where, ask first whether to write there or on a draft. ' +
+  // branch what nobody had asked for (the agent-guide benchmark, 2026-10-26),
+  // and this text reaches an agent that never fetches the guide. It no longer
+  // has the agent ask where a change should go (30 Nov 2026): the person's
+  // access decides that, and a refused write says whether it can be proposed
+  // and how. The guide's own rule for doubt stands (`access-control`), so it
+  // is named here: unsure, the agent proposes, it does not ask.
+  'A write to the default branch is live for everyone: write only what the person asked for, never ask where it should go, and when unsure propose a draft. ' +
   // There is no one calling shape to state: the knowledge-base tools take
   // their arguments under `body`, a tool that calls another service takes them
   // flat, and an agent told one rule for all of them sends a GET with a body.
@@ -91,7 +104,7 @@ export const TOOL_PREFIX_LINE = "This organisation's knowledge base. Search it b
  * distribution's rule, not this text's, and is left as it is.
  */
 export const GUIDE_FIRST_LINE =
-  'Before anything else, call `get_agent_guide` and read the guide: it says what this deployment is and what this connection loads.';
+  `Before anything else, call \`${GET_AGENT_GUIDE_TOOL}\` and read the guide: it says what this deployment is and what this connection loads.`;
 
 /**
  * The whole platform-owned part of the handshake text: the guide-first line,

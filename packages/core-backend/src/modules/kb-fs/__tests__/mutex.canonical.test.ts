@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { WorkspaceIdMutex, WorkspaceMutex } from '../mutex.js';
+import { LOCK_REFUSED } from '../../../contracts/state/index.js';
 
 /**
  * `WorkspaceIdMutex`: a workspace id in either spelling — a route's decoded
@@ -19,6 +20,24 @@ describe('WorkspaceIdMutex', () => {
     return { task, begun, release: () => release() };
   };
   const settled = () => new Promise<void>((r) => setImmediate(r));
+
+  /**
+   * A shared hold is refused while the key is held exclusively. Asked under
+   * the other spelling of the same workspace, it must be refused all the
+   * same: let in, a reader would run beside the one operation that was meant
+   * to have the checkout to itself.
+   */
+  it('refuses a shared hold under one spelling while the other spelling holds the checkout', async () => {
+    const mutex = new WorkspaceIdMutex();
+    const first = held();
+    const exclusive = mutex.run('alice/feature', first.task);
+    await first.begun;
+    expect(await mutex.tryShared('alice%2Ffeature', async () => 'in')).toBe(LOCK_REFUSED);
+    expect(await mutex.tryShared('alice/feature', async () => 'in')).toBe(LOCK_REFUSED);
+    first.release();
+    await exclusive;
+    expect(await mutex.tryShared('alice%2Ffeature', async () => 'in')).toBe('in');
+  });
 
   it('queues the decoded and the encoded spelling of one workspace on the same key', async () => {
     const mutex = new WorkspaceIdMutex();

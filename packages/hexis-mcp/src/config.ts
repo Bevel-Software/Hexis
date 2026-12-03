@@ -31,6 +31,15 @@ export interface HexisMcpConfig {
    */
   connectionKey: string;
   /**
+   * The harness this process serves, as its `X-Bevel-Client` value
+   * (`<name>[/<version>]`, URI-encoded: see `clientHeaderValue`). Sent on
+   * every upstream MCP and REST request so the workspace can name the harness
+   * behind the proxy; absent, no header goes. The CLI sets it from the
+   * harness's own `initialize`, never from a guess. It is self-reported usage
+   * data, not proof of identity.
+   */
+  client?: string;
+  /**
    * OAuth mode only: mint a fresh bearer (refresh → re-exchange). Never called
    * directly by request code — `renewal.ts` wraps it in the ONE single-flight
    * renewal per config, which `deployment.ts` consults on a mid-run 401 and a
