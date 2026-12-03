@@ -199,7 +199,8 @@ Hexis holds most drafts without a clone of their own. A sync covers them:
 - A draft Hexis holds without a clone is brought to the host's commit by the
   same call. A call that names the branch answers `updated` or `up-to-date`
   for it, like any branch. A call for every branch lists such a draft only
-  when it is in conflict.
+  when it cannot be pushed until a person acts: its two sides conflict, or
+  the host refused the push.
 
 By default Hexis pushes a draft's commits inside the request that made them.
 With `KB_DRAFT_MIRROR_INTERVAL_MS` set, it pushes them in the background
@@ -212,8 +213,9 @@ commits the host does not have yet. For those:
 - When the two sides changed the same lines, nothing is merged and neither
   side is changed. A sync that names the branch answers `409` with the
   files, and the branch shows the banner. It is settled by a commit on either
-  side that removes the contradiction; the next sync, or a retry Hexis makes
-  by itself every five minutes, then merges and pushes.
+  side that removes the contradiction; the next sync then merges and pushes.
+  Without a sync, Hexis tries again by itself on its first background pass
+  after five minutes.
 - A draft whose commits could not be pushed yet (the host was away) answers
   `503` until they are.
 

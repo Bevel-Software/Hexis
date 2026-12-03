@@ -50,9 +50,18 @@ export class StoreBranchSync {
    */
   async sync(branches: readonly string[] | 'all'): Promise<BranchSyncOutcome[]> {
     const named = branches === 'all' ? [] : [...new Set(branches)];
-    // A deployment with no shared repository holds no branch this way: nothing to answer for.
-    if (!(await fs.access(this.opts.repoDir).then(() => true, () => false))) return [];
     try {
+      // A deployment with no shared repository holds no branch this way:
+      // nothing to answer for. Only when the folder is not there; one that
+      // is there and cannot be opened is a failure, answered below.
+      const there = await fs.access(this.opts.repoDir).then(
+        () => true,
+        (err: unknown) => {
+          if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return false;
+          throw err;
+        },
+      );
+      if (!there) return [];
       const before = await this.tips();
       if (!(await this.opts.fetch())) {
         // For `'all'` nothing is added: every checkout's own pull has met the same remote, and says so.
