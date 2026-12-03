@@ -369,12 +369,12 @@ describe('KbSyncService — branches held with no checkout', () => {
     expect(r.status).toBe('partial');
   });
 
-  it('a store that throws costs its branches their answer, not the sync', async () => {
+  it('a store that throws is an error for the branches asked of it, never "not cloned"; the clones still sync', async () => {
     const store = { sync: vi.fn(async (): Promise<BranchSyncOutcome[]> => Promise.reject(new Error('boom'))) };
     const svc = new KbSyncService(versionControl(), workspaces(['main']));
     svc.syncBranchesWithoutCheckoutWith(store);
     const r = await svc.sync({ branches: ['main', 'ann/draft'] });
-    expect(r.results).toEqual([updated('main'), { branch: 'ann/draft', outcome: 'not-cloned' }]);
-    expect(r.status).toBe('synced');
+    expect(r.results).toEqual([updated('main'), { branch: 'ann/draft', outcome: 'error', error: expect.stringContaining('boom') }]);
+    expect(r.status).toBe('partial');
   });
 });

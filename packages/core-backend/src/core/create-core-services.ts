@@ -51,6 +51,7 @@ import type { LocalFilesystem } from '@mastra/core/workspace';
 import { assertKbDirNameFree } from '../modules/kb-fs/repo-path.js';
 import type { IFsProbe, ITreeWalker } from '../shared/fs.contract.js';
 import type { IGitRunner } from '../shared/git.contract.js';
+import { VersionControlDomainError } from '../shared/domain-errors.js';
 import { ManagedRepository, MANAGED_DEFAULT_BRANCH } from '../modules/settings/managed-repository.js';
 import { RepositorySource, type GitMode } from '../modules/settings/repository-source.js';
 import { AppliedEverywhere } from './applied-everywhere.js';
@@ -2182,7 +2183,12 @@ async function buildCoreServices(
     bundle: async (workspaceId, branch) => {
       // Every save becomes a commit (`settle`): a request opened or applied, a merge, a draft forked from
       // this one all act on the draft's commits, and a save left waiting would be left out of them.
-      await draftBundler.bundle(workspaceId, branch, { settle: true });
+      const outcome = await draftBundler.bundle(workspaceId, branch, { settle: true });
+      // The draft's branch is not there to commit on, and its saves are still
+      // only saves: what was asked for would go ahead without them.
+      if (outcome.kind === 'no-branch') {
+        throw new VersionControlDomainError(`"${branch}" holds saved changes, but its branch could not be found to commit them on. Nothing was done; try again.`, 409, { kind: 'branch-busy', branch });
+      }
     },
     pending: async (workspaceId) => (await draftSaves.savesOf(workspaceId)).length > 0,
     writesToStore: (workspaceId) => workspaceService.writesToStore(workspaceId),

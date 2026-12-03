@@ -74,8 +74,13 @@ export class FloatingReads {
       return found;
     }
     found = this.make(tip, main);
-    // One that failed is not remembered: the next read asks git again.
-    found.catch(() => this.answers.delete(key));
+    const made = found;
+    // One that failed is not remembered: the next read asks git again. Only
+    // if it is still the one remembered: evicted and asked again since, the
+    // key holds a newer answer, which this failure says nothing of.
+    found.catch(() => {
+      if (this.answers.get(key) === made) this.answers.delete(key);
+    });
     this.answers.set(key, found);
     while (this.answers.size > REMEMBERED) this.answers.delete(this.answers.keys().next().value!);
     return found;
@@ -104,7 +109,10 @@ export class FloatingReads {
       found = this.runner
         .run(this.repoDir, ['diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', from, to])
         .then((r) => parseRawDiff(r.stdout));
-      found.catch(() => this.changeLists.delete(key));
+      const made = found;
+      found.catch(() => {
+        if (this.changeLists.get(key) === made) this.changeLists.delete(key);
+      });
       this.changeLists.set(key, found);
       while (this.changeLists.size > REMEMBERED) this.changeLists.delete(this.changeLists.keys().next().value!);
     }

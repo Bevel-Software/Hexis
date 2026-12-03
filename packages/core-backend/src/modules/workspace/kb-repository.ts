@@ -463,7 +463,7 @@ export class KbRepository implements IKbRepository {
    */
   private async keepContent(): Promise<void> {
     if (!this.keptContent) return;
-    const ids = [...new Set(await this.keptContent())].filter((id) => /^[0-9a-f]{40,64}$/.test(id));
+    const ids = [...new Set(await this.keptContent())].filter((id) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id));
     if (ids.length === 0) {
       await this.git(['update-ref', '-d', KEPT_CONTENT_REF]).catch(() => undefined);
       return;

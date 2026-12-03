@@ -194,8 +194,10 @@ export class KbSyncService implements IKbSyncService {
     const notCloned = results.filter((r) => r.outcome === 'not-cloned').map((r) => r.branch);
     if (this.store && (request.branches === 'all' || notCloned.length > 0)) {
       const answered = await this.store.sync(request.branches === 'all' ? 'all' : notCloned).catch((err: unknown) => {
-        log.warn('the branches with no checkout could not be synced:', { detail: sanitizeError(err) });
-        return [] as BranchSyncOutcome[];
+        // A failure, never "not here": each branch asked about answers an error, and the sync is partial.
+        const error = sanitizeError(err);
+        log.warn('the branches with no checkout could not be synced:', { detail: error });
+        return notCloned.map((branch): BranchSyncOutcome => ({ branch, outcome: 'error', error }));
       });
       for (const outcome of answered) {
         const at = results.findIndex((r) => r.branch === outcome.branch);

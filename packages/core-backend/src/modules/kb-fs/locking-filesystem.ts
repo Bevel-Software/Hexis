@@ -216,6 +216,14 @@ export interface LockingFilesystemContext {
    * gate. Absent (tests, non-KB filesystems) → no grants.
    */
   creatorAccess?: ICreatorAccess;
+  /**
+   * A batch's push is left to the commit queue: the caller is answered once
+   * its commit exists here, and never waits on the remote. For the agent's
+   * file tools, whose single-file writes already answer that way. Absent, a
+   * batch is pushed before it answers: an admin flow that reads the remote
+   * right after (a roles change, the starter pack) keeps that.
+   */
+  queueBatchPush?: boolean;
 }
 
 export class LockingFilesystem extends GitGuardedFilesystem {
@@ -1381,14 +1389,12 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     }
   }
 
-  /**
-   * Commit a batch's `paths` as one change, now. Its push is the commit
-   * queue's, as a single file's save is: the caller is answered once the
-   * commit exists here, and never waits on the remote.
-   */
+  /** Commit a batch's `paths` as one change, now; its push now too, or the commit queue's (`queueBatchPush`). */
   protected commitBatch(summary: string, paths: string[]): Promise<Change | null> {
-    const { versionControl, workspaceId, user } = this.lockContext;
-    return versionControl.commitChanges(workspaceId, user, summary, paths, { push: 'queued' });
+    const { versionControl, workspaceId, user, queueBatchPush } = this.lockContext;
+    return queueBatchPush
+      ? versionControl.commitChanges(workspaceId, user, summary, paths, { push: 'queued' })
+      : versionControl.commitChanges(workspaceId, user, summary, paths);
   }
 
   /** Release a lock whose path this filesystem saved: its commit is queued. */

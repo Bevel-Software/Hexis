@@ -7,7 +7,8 @@ import type { StoreReadFiles } from './workspace.service.js';
 /** The first link at or above `absolute` below `repoDir` in a draft's files, or null. */
 async function linkedAncestorIn(files: StoreReadFiles, repoDir: string, absolute: string): Promise<string | null> {
   const rel = path.relative(repoDir, absolute);
-  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  // Outside the repository only when it climbs out of it: a name that merely begins with two dots (`..notes`) is inside.
+  if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
   let at = repoDir;
   for (const part of rel.split(path.sep)) {
     at = path.join(at, part);

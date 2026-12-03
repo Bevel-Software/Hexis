@@ -431,8 +431,15 @@ export class DraftMirror {
       ...(known === null ? [] : [`delete ${REMOTE}${branch} ${known}`]),
     ]);
     if (cleared) return;
-    // It moved on while the push was made: still ahead, of what the remote now holds.
-    await this.git(['update-ref', `${REMOTE}${branch}`, sha]);
+    // It moved on while the push was made: still ahead, of what the remote
+    // now holds. Only if it IS still ahead: another pass (a second
+    // server-worker's, a sync's) may have cleared both marks meanwhile, and
+    // a mark of the remote written then would stand with no draft ahead.
+    const ahead = await this.read(`${AHEAD}${branch}`);
+    if (ahead === null) return;
+    const zero = '0'.repeat(sha.length);
+    const now = await this.read(`${REMOTE}${branch}`);
+    await this.transact([`verify ${AHEAD}${branch} ${ahead}`, `update ${REMOTE}${branch} ${sha} ${now ?? zero}`]);
   }
 
   private stick(branch: string, sha: string, known: string | null, reason: string, paths: readonly string[] = []): void {

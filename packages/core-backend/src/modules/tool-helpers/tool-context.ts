@@ -202,6 +202,8 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
                 // same one.
                 validateWrite: await getWriteValidator(branch),
                 creatorAccess: deps.creatorAccess,
+                // A batch answers once committed here, as a single file's write does; the commit queue pushes it.
+                queueBatchPush: true,
               },
             )
           : new ReadOnlyFilesystem({ basePath, contained: true });

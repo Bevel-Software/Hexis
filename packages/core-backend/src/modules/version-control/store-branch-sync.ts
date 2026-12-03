@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import type { BranchSyncOutcome } from '@bevel-software/platform-shared';
 import type { IGitRunner } from '../../shared/git.contract.js';
 import { logger } from '../../shared/logging.js';
@@ -43,17 +44,21 @@ export class StoreBranchSync {
   /**
    * Sync the branches named, or every one. Answers for each NAMED branch the
    * repository holds (a branch it does not hold gets no answer: it is not
-   * here); for `'all'`, only for the drafts that could not be brought
-   * together with the remote. Never throws.
+   * here); for `'all'`, only for the drafts whose two sides conflict. A
+   * repository that could not be read or synced is an `error` for each
+   * branch named. Never throws.
    */
   async sync(branches: readonly string[] | 'all'): Promise<BranchSyncOutcome[]> {
     const named = branches === 'all' ? [] : [...new Set(branches)];
+    // A deployment with no shared repository holds no branch this way: nothing to answer for.
+    if (!(await fs.access(this.opts.repoDir).then(() => true, () => false))) return [];
     try {
       const before = await this.tips();
       if (!(await this.opts.fetch())) {
+        // For `'all'` nothing is added: every checkout's own pull has met the same remote, and says so.
         return named
           .filter((branch) => before.has(branch))
-          .map((branch) => ({ branch, outcome: 'error', error: 'the remote could not be reached; the branch is as it was' }));
+          .map((branch) => ({ branch, outcome: 'error', error: 'the branch could not be fetched from the remote; it is as it was. The server log says why.' }));
       }
       const met = this.opts.mirror ? await this.opts.mirror.meetRemote(branches === 'all' ? null : named) : null;
       const after = await this.tips();
@@ -87,6 +92,8 @@ export class StoreBranchSync {
         const from = before.get(branch) ?? null;
         const to = after.get(branch) ?? null;
         if (met?.stuck.includes(branch)) outcomes.push(conflict(branch));
+        // Still ahead: the push did not land (the remote was not reached for it, or it moved again). Not in sync, and said.
+        else if (met?.waiting.includes(branch)) outcomes.push({ branch, outcome: 'error', error: `"${branch}" holds commits that could not be pushed to the remote yet; it is tried again shortly.` });
         else if (to === null && from !== null) outcomes.push({ branch, outcome: 'remote-gone' });
         else if (to === null) continue;
         else if (to === from) outcomes.push({ branch, outcome: 'up-to-date', to });
@@ -94,12 +101,11 @@ export class StoreBranchSync {
       }
       return outcomes;
     } catch (err) {
-      const error = err instanceof Error ? err.message.split('\n')[0]! : String(err);
-      // Nothing is answered: the branches stay "not here" for the caller, as
-      // on a deployment with no shared repository. A webhook's host turns a
-      // subscription off after repeated failures, and this is not one of its branch's.
-      log.warn('the branches with no checkout could not be synced:', { detail: error });
-      return [];
+      // The repository is there and could not be read or brought together
+      // with the remote: a failure, answered as one for each branch asked
+      // about, never as "not here".
+      log.warn('the branches with no checkout could not be synced:', { detail: err instanceof Error ? err.message.split('\n')[0]! : String(err) });
+      return named.map((branch) => ({ branch, outcome: 'error', error: 'the shared repository could not be synced; the server log says why' }));
     }
   }
 

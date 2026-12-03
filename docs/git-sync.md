@@ -194,21 +194,28 @@ reconciled version, and the next sync goes through.
 
 ## 5. Drafts, and changes Hexis has not pushed yet
 
-Hexis holds most drafts without a clone of their own, and pushes some of its
-commits in the background rather than inside the request that made them. A
-sync covers both:
+Hexis holds most drafts without a clone of their own. A sync covers them:
 
 - A draft Hexis holds without a clone is brought to the host's commit by the
-  same call, and answers `updated` or `up-to-date` like any branch.
-- If someone pushed to a branch on the host while Hexis held commits on it
-  that it had not pushed yet, Hexis keeps both: it merges the host's commits
-  with its own and pushes the result. Hexis never replaces commits on the
-  host with its own.
+  same call. A call that names the branch answers `updated` or `up-to-date`
+  for it, like any branch. A call for every branch lists such a draft only
+  when it is in conflict.
+
+By default Hexis pushes a draft's commits inside the request that made them.
+With `KB_DRAFT_MIRROR_INTERVAL_MS` set, it pushes them in the background
+instead (see [configuration](configuration.md)), and a draft can then hold
+commits the host does not have yet. For those:
+
+- If someone pushed to the draft on the host meanwhile, Hexis keeps both: it
+  merges the host's commits with its own and pushes the result. Hexis never
+  replaces commits on the host with its own.
 - When the two sides changed the same lines, nothing is merged and neither
-  side is changed. The sync answers `409` and names the files, and the branch
-  shows the banner. It is settled by a commit on either side that removes the
-  contradiction; the next sync (or a retry Hexis makes by itself every five
-  minutes) then merges and pushes.
+  side is changed. A sync that names the branch answers `409` with the
+  files, and the branch shows the banner. It is settled by a commit on either
+  side that removes the contradiction; the next sync, or a retry Hexis makes
+  by itself every five minutes, then merges and pushes.
+- A draft whose commits could not be pushed yet (the host was away) answers
+  `503` until they are.
 
 With the hook wired up this happens within the request that reports the push.
 Without it, Hexis finds out when it next pushes or fetches the branch.

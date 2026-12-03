@@ -159,7 +159,7 @@ export class DraftBundler {
       return { kind: 'nothing' };
     }
     const ref = `refs/remotes/origin/${branch}`;
-    const main = (await this.opts.defaultBranch?.head()) ?? null;
+    const mainThen = (await this.opts.defaultBranch?.head()) ?? null;
     // What was held stays held while nothing it was weighed against has moved: no fetch is spent on it.
     // Only for a while: the draft's tip is read here as this repository last
     // heard of it, and a draft that moved on the remote since (a merge that
@@ -168,7 +168,7 @@ export class DraftBundler {
     const heldBefore = this.heldAt.get(workspaceId);
     if (heldBefore !== undefined && !settle && Date.now() - heldBefore.at < HELD_RECHECK_MS) {
       const known = (await this.git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).catch(() => '')).trim();
-      if (heldBefore.key === heldKey(known, main, waiting)) return { kind: 'held', paths: waiting.map((s) => s.path) };
+      if (heldBefore.key === heldKey(known, mainThen, waiting)) return { kind: 'held', paths: waiting.map((s) => s.path) };
     }
     for (let attempt = 1; ; attempt++) {
       const tip = await this.publishedTip(branch);
@@ -185,6 +185,11 @@ export class DraftBundler {
         this.heldAt.delete(workspaceId);
         return { kind: 'nothing' };
       }
+      // The default branch, read after the saves and on every attempt: a save
+      // says which version of a file it was made over, and one made over a
+      // version the default branch reached a moment ago must be weighed
+      // against a head that holds it, not one from before.
+      const main = (await this.opts.defaultBranch?.head()) ?? null;
       const { plain, after, must, base } =
         main === null ? { plain: saves, after: [], must: [], base: null } : await this.split(tip, main, saves);
       const commits = await this.commitsFor(tip, plain);
@@ -372,7 +377,7 @@ export class DraftBundler {
       if (err instanceof GitRunError && !err.timedOut && (err.exitCode === 1 || err.exitCode === 129)) return null;
       throw err;
     }
-    if (!/^[0-9a-f]{40,64}$/.test(tree)) throw new Error(`git merge-tree answered no tree: ${tree}`);
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tree)) throw new Error(`git merge-tree answered no tree: ${tree}`);
     const name = this.opts.defaultBranch?.name() ?? 'the default branch';
     return (
       await this.git(['commit-tree', tree, '-p', head, '-p', main, '-F', '-'], {

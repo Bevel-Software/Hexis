@@ -227,7 +227,9 @@ export interface IVersionControlService {
    * `push: 'queued'` (with `onlyPaths`): the commit is made before this
    * answers, and its push is left to the commit queue, as a single file's
    * save is. A push the host refuses is then told by the sync banner, not by
-   * this call.
+   * this call. One exception: when the queue cannot take the push (its
+   * database is away), the push is made before this answers after all, and a
+   * refusal is this call's, as without the option.
    */
   commitChanges(
     workspaceId: string,

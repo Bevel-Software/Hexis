@@ -167,12 +167,35 @@ describe('the remote sync, for branches with no checkout', () => {
     expect(await sync.sync('all')).toEqual([expect.objectContaining({ branch: 'ann/one', outcome: 'conflict' })]);
   });
 
-  it('answers an error for the branches it holds when the remote cannot be reached, and nothing when the repository cannot be read', async () => {
+  it('answers an error for the branches it holds when the fetch fails, and nothing on a deployment with no shared repository', async () => {
     const unreachable = new StoreBranchSync({ runner: new NodeGitRunner(), repoDir: repo, mirror: null, fetch: async () => false });
     expect(await unreachable.sync(['ann/one', 'nobody/here'])).toEqual([
-      { branch: 'ann/one', outcome: 'error', error: expect.stringContaining('could not be reached') },
+      { branch: 'ann/one', outcome: 'error', error: expect.stringContaining('could not be fetched') },
     ]);
     const missing = new StoreBranchSync({ runner: new NodeGitRunner(), repoDir: path.join(root, 'no-such-repo'), mirror: null, fetch: async () => true });
     expect(await missing.sync(['ann/one'])).toEqual([]);
+  });
+
+  it('answers an error, never "not here", when the repository is there and cannot be read', async () => {
+    const notARepo = path.join(root, 'not-a-repo');
+    await fs.mkdir(notARepo);
+    const broken = new StoreBranchSync({ runner: new NodeGitRunner(), repoDir: notARepo, mirror: null, fetch: async () => true });
+    expect(await broken.sync(['ann/one'])).toEqual([{ branch: 'ann/one', outcome: 'error', error: expect.stringContaining('could not be synced') }]);
+  });
+
+  it('answers an error for a draft whose commits could not be pushed yet, not "up to date"', async () => {
+    const mirror = mirrorHere();
+    const { sync } = syncWith(mirror);
+    const base = await tracking('ann/one');
+    const ours = await commitHere(base, 'a.md', 'one\ntwo\nTHREE, here\n');
+    await mirror.advance('ann/one', base, ours);
+    // The remote goes away between the fetch and the push.
+    const real = mirror.meetRemote.bind(mirror);
+    mirror.meetRemote = async (only) => {
+      await git(repo, ['remote', 'set-url', 'origin', path.join(root, 'gone.git')]);
+      return real(only);
+    };
+    expect(await sync.sync(['ann/one'])).toEqual([{ branch: 'ann/one', outcome: 'error', error: expect.stringContaining('could not be pushed') }]);
+    expect(await tracking('ann/one')).toBe(ours);
   });
 });
