@@ -94,7 +94,7 @@ export const CHAIN_FAILURES_RULE = `Failures are answered, never dropped: a chai
 
 /** What a chain does with a result too large to return. Placed as {@link CHAIN_FAILURES_RULE} is. */
 export const CHAIN_LARGE_RESULTS_RULE =
-  'Large results: if the combined result+logs exceed `max_output_size` (default 200000 chars) the full JSON is not returned. Where the server saves it, you get a `__tmp__/…` ref and its branch, yours alone: read it with `read_file` (plus `offset`/`limit`). Better, and the only way elsewhere: re-run a narrower chain that returns only what you need.';
+  'Large results: if the combined result+logs exceed `max_output_size` (default 200000 chars) the full JSON is not returned. Where the server saves it, you get a `__tmp__/…` ref and its branch, yours alone: read it with `read_file` (the ref as `path`, the branch as `branch`, plus `offset`/`limit`). Better, and the only way elsewhere: re-run a narrower chain.';
 
 /**
  * What a chained read of an IMAGE gives back. On a surface with the shared
