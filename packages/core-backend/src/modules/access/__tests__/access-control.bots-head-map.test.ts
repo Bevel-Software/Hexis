@@ -94,9 +94,13 @@ describe('a bot on the head map’s path', () => {
       undefined,
       undefined,
       new HeadMaps<AccessModel>(runner, new TreeIndexer(), HEAD_MAP_LIMITS),
+      undefined,
       book,
     );
 
+    // The map of the checkout's commit is built by a first read, as every
+    // worker's first read builds it; what is asserted is the reads after it.
+    await access.canReadBatch('ws', 'admin@x.io', PATHS);
     opened = [];
     const realOpen = fs.open.bind(fs);
     const realReadFile = fs.readFile.bind(fs);

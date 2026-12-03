@@ -15,6 +15,8 @@ import { createCoreServices, createCoreServer, stopCore, defaultKbTemplateDir, d
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../../__tests__/pg-scratch.js';
 import { startFakeDownstreamMcpServer, type FakeDownstreamMcpServer } from './fake-downstream-mcp-server.js';
 import type { IBotDirectory } from '../../bots/index.js';
+import { eq } from 'drizzle-orm';
+import { externalApiKeys } from '../../database/index.js';
 
 /**
  * A client of the public server composition, over real Streamable HTTP and a
@@ -58,7 +60,7 @@ async function startPlatform(opts: PlatformOptions = {}) {
       `---\nname: ${name}\ndescription: The ${name} skill of the test knowledge base.\n---\n\n# ${name}\n\nFollow the ${name} steps.\n`,
     );
     // A bot is not part of everyone: the reader bot is granted it by its address.
-    if (open) await writeFile(join(repository, 'Skills', name, 'access.md'), `---\nowner:\n  - Admin\n---\nread:\n  - everyone\n  - ${READER_ADDRESS}\n`);
+    if (open) await writeFile(join(repository, 'Skills', name, 'access.md'), `---\nowner:\n  - Admin\n---\nread:\n  - everyone\n  - Reader <${READER_ADDRESS}>\n`);
   }
   // An inline `.tool`: a manual this server hosts, whose one tool calls another
   // service. Only an admin reads it (read is default-deny).
@@ -219,6 +221,16 @@ async function readerKeyOf(core: Awaited<ReturnType<typeof startPlatform>>['core
   return (await core.externalApiKeyService.mint(userId, 'as-the-reader', { botUserId: bot!.id })).plaintext;
 }
 
+/**
+ * A key made "as an agent" before bots, as the upgrade finds it: a key row
+ * that names the path and no bot. (A key is no longer minted that way.)
+ */
+async function legacyAgentKey(core: Awaited<ReturnType<typeof startPlatform>>['core'], userId: string): Promise<string> {
+  const minted = await core.externalApiKeyService.mint(userId, 'as-an-agent');
+  await core.db.update(externalApiKeys).set({ agentPath: AGENT_PATH }).where(eq(externalApiKeys.id, minted.summary.id));
+  return minted.plaintext;
+}
+
 /** The caller a key resolves to, as the routes' auth resolves it. */
 async function callerOf(core: Awaited<ReturnType<typeof startPlatform>>['core'], key: string) {
   const auth = await core.resolveToolCaller(key);
@@ -348,7 +360,7 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint reads the catalog revisi
   // it only when it is asked for the caller that key resolves to.
   it('asks for the caller its key resolves to: a key recorded as an agent is told about that agent at the handshake', async () => {
     const { baseUrl, core, userId, hits } = await startPlatform();
-    const { plaintext: agentKey } = await core.externalApiKeyService.mint(userId, 'as-an-agent', { agentPath: AGENT_PATH });
+    const agentKey = await legacyAgentKey(core, userId);
     const told = 'made as a bot';
     const client = await connect(baseUrl, agentKey);
     expect(client.getInstructions()).toContain(told);
@@ -402,7 +414,7 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint reads the manual list an
 
   it('lists each caller the prompts the skill route lists them: an admin, a person in no role, and a key made as an agent', async () => {
     const { baseUrl, key: adminKey, core, userId } = await startPlatform();
-    const { plaintext: agentKey } = await core.externalApiKeyService.mint(userId, 'as-an-agent', { agentPath: AGENT_PATH });
+    const agentKey = await legacyAgentKey(core, userId);
     const callers = [
       { who: 'admin', key: adminKey, narrowed: false, reads: [ADMIN_SKILL, OPEN_SKILL] },
       { who: 'member', key: await memberKey(core), narrowed: false, reads: [OPEN_SKILL] },
@@ -449,7 +461,7 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint reads the manual list an
 
   it('reads the manual list for the caller the route reads it for, and answers what the route answers', async () => {
     const { baseUrl, key: adminKey, core, userId, manualLists } = await startPlatform();
-    const { plaintext: agentKey } = await core.externalApiKeyService.mint(userId, 'as-an-agent', { agentPath: AGENT_PATH });
+    const agentKey = await legacyAgentKey(core, userId);
     const member = await core.authService.getOrCreateByEmail(MEMBER);
     const callers = [
       { who: 'admin', key: adminKey },
@@ -615,7 +627,7 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint discovers the tools it h
     const { baseUrl, key: adminKey, core, userId } = await startPlatform();
     const member = await core.authService.getOrCreateByEmail('member@example.com');
     const { plaintext: memberKey } = await core.externalApiKeyService.mint(member!.id, 'member');
-    const { plaintext: agentKey } = await core.externalApiKeyService.mint(userId, 'as-an-agent', { agentPath: AGENT_PATH });
+    const agentKey = await legacyAgentKey(core, userId);
     const readerKey = await readerKeyOf(core, userId);
     const META_TOOLS = ['call_tool_chain', 'list_tools', 'tools_info'];
     for (const [who, key] of [['admin', adminKey], ['member', memberKey], ['gone agent', agentKey], ['reader bot', readerKey]] as const) {

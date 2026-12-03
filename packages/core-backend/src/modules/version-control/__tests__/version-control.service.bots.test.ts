@@ -111,6 +111,7 @@ function makeService(
     undefined,
     undefined,
     undefined,
+    undefined,
     isBot,
   );
   return { svc, acquire, mergePr, landed, git, canWriteBatchAtRef };
@@ -203,14 +204,15 @@ describe('a bot merging a branch that an open change request proposes', () => {
   /** A database whose one answer is the open request #12 from the source into the target. */
   const openRequest = { select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ number: 12 }] }) }) }) };
 
-  it('is pointed at apply_change_request, where the request\'s own gate decides; a person is pointed at the app', async () => {
+  it('is pointed at apply_change_request, where the request\'s own gate decides; a person is pointed at merge_change_request', async () => {
     const { svc } = makeService({}, openRequest);
     const forBot = await svc.mergeBranch(BOT, DRAFT, 'main').catch((e: unknown) => e as Error);
     expect(forBot.message).toMatch(/Change request #12 proposes merging "bots\/proposal" into "main" and is still open\./);
     expect(forBot.message).toMatch(/use `apply_change_request` with number 12 if this connection is offered it; otherwise a person applies #12 in the app\./);
     expect(forBot.message).not.toMatch(/ask the user/);
     const forPerson = await svc.mergeBranch(PERSON, DRAFT, 'main').catch((e: unknown) => e as Error);
-    expect(forPerson.message).toMatch(/A change request is merged by a person: ask the user to review #12 in the app\./);
+    expect(forPerson.message).toMatch(/Apply #12 with `merge_change_request`, or ask the user to apply it in the app\./);
+    expect(forPerson.message).not.toMatch(/apply_change_request/);
   });
 });
 

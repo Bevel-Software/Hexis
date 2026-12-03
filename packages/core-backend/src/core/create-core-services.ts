@@ -1144,9 +1144,9 @@ async function buildCoreServices(
       new DbHeadSeedStore(db, { reading: ACCESS_READING_VERSION, sha: GIT_SHA }),
       Date.now,
     ),
-    botAddresses,
     // So a checkout reported changed to this server-worker is reported to the others.
     state.signal,
+    botAddresses,
   );
   // And checked where it is read: at its commit, with no checkout made to check it.
   accessControl.readCheckoutlessFromStore();
@@ -1382,11 +1382,11 @@ async function buildCoreServices(
     // The opened event names the approvers as accounts; auth answers which
     // of the addresses the access model names have one.
     authService,
+    // What it keeps beyond a request, shared with the other server-workers.
+    { locks: state.locks },
     // A bot merges only where it may write every changed file: the access
     // module says who is one.
     (email) => accessControl.isBot(email),
-    // What it keeps beyond a request, shared with the other server-workers.
-    { locks: state.locks },
   );
   // The leftover-branch cleanup asks the Deployment page at every round, so
   // switching it off there applies without a restart.

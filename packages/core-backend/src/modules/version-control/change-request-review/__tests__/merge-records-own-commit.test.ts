@@ -10,6 +10,7 @@ import type { GitService } from '../../git/git.service.js';
 import type { AppliedMergeResult, AuthUser, FileApprovalState } from '@bevel-software/platform-shared';
 import type { IAccessControl } from '../../../access/index.js';
 import { VersionControlDomainError } from '../../../../shared/domain-errors.js';
+import { SourceHeadMovedError } from '../../source-head-moved-error.js';
 
 /**
  * What `mergePr` records as a change request's `merged_sha`, which is the only
@@ -409,9 +410,11 @@ describe('mergePr — a request whose merge commit was pushed but never recorded
 
 /**
  * The gate judges the approvals at the head the caller read; the merge lands
- * whatever the source holds when it runs. `mergePr` asks again inside the
- * merge, at the source commit that attempt merges, so a push in between is
- * refused instead of landing a head nobody approved.
+ * whatever the source holds when it runs. `mergePr` pins the merge to that
+ * head (`expectedSourceHead`), which the git layer compares with the source
+ * commit that attempt merges before the caller's own check runs, so a push in
+ * between is refused instead of landing a head nobody approved. The double
+ * below does what the git layer does, in that order.
  */
 describe('mergePr — the head the approvals were read at', () => {
   type Hook = (t: { sha: string; sourceSha: string; changedPaths: string[] }) => Promise<void>;
@@ -419,7 +422,8 @@ describe('mergePr — the head the approvals were read at', () => {
     const captured: Captured[] = [];
     const landed = { count: 0 };
     const mergeChangeRequest = vi.fn(async (...args: unknown[]) => {
-      const opts = args[5] as { authorize?: Hook };
+      const opts = args[5] as { authorize?: Hook; expectedSourceHead?: string };
+      if (opts.expectedSourceHead !== undefined && opts.expectedSourceHead !== sourceSha) throw new SourceHeadMovedError('draft');
       await opts.authorize?.({ sha: 'target-tip', sourceSha, changedPaths: [APPROVED.path] });
       landed.count += 1;
       return { kind: 'merged', sha: 'merge-1', mergeCommit: 'merge-1' } as AppliedMergeResult;
@@ -441,7 +445,7 @@ describe('mergePr — the head the approvals were read at', () => {
     const { merge, landed, captured } = makeMergingAt('a-later-push');
     await expect(merge()).rejects.toMatchObject({
       status: 422,
-      payload: { mergeBlockedReasons: [expect.stringMatching(/changed after its approvals were read/)] },
+      payload: { mergeBlockedReasons: [expect.stringMatching(/changed after its approvals were checked/)] },
     });
     expect(landed.count).toBe(0);
     const log = captured.find((c) => c.kind === 'update' && c.table === prMergeLog);

@@ -1806,14 +1806,6 @@ export class AccessControlService implements IAccessControl {
       limits.now,
     ),
     /**
-     * Which addresses are bots' (`modules/bots`), read on every decision.
-     * Defaulted for the same reason as `deploymentOwners`: the fixtures that
-     * construct this service directly run without bots. Without it every bot
-     * reads as a person, so the composition root must pass the real book;
-     * `core/__tests__/bot-check-wired.test.ts` checks that it does.
-     */
-    private readonly bots: IBotAddresses = NO_BOTS,
-    /**
      * The deployment's signal (`contracts/state`). Every server-worker keeps
      * its own copy of what this service remembers of a checkout, and a
      * change reported to one of them ({@link invalidate}) makes all the
@@ -1821,6 +1813,14 @@ export class AccessControlService implements IAccessControl {
      * a single worker), a report stays in this object.
      */
     signal?: ISignal,
+    /**
+     * Which addresses are bots' (`modules/bots`), read on every decision.
+     * Defaulted for the same reason as `deploymentOwners`: the fixtures that
+     * construct this service directly run without bots. Without it every bot
+     * reads as a person, so the composition root must pass the real book;
+     * `core/__tests__/bot-check-wired.test.ts` checks that it does.
+     */
+    private readonly bots: IBotAddresses = NO_BOTS,
   ) {
     this.deploymentOwners = new Set(
       deploymentOwners.filter(Boolean).map((e) => canonicalEmail(e)),

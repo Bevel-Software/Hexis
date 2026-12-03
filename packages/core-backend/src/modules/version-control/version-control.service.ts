@@ -368,6 +368,13 @@ export class VersionControlService implements IVersionControlService {
      */
     private readonly accounts?: ApproverAccounts,
     /**
+     * What this service keeps beyond one request, as the deployment's state
+     * contracts (`contracts/state`). The composition root passes the ones
+     * every server-worker shares; absent (a harness), each is this object's
+     * own and reaches no other worker.
+     */
+    state: VersionControlState = {},
+    /**
      * Whether an address is a bot's (`modules/bots`): a bot merges a change
      * request only where it may write every file it changes. Defaulted for the harnesses that construct
      * this service without bots. Without it every bot reads as a person, so
@@ -375,13 +382,6 @@ export class VersionControlService implements IVersionControlService {
      * `core/__tests__/bot-check-wired.test.ts` checks that it does.
      */
     private readonly isBot: (email: string) => boolean = () => false,
-    /**
-     * What this service keeps beyond one request, as the deployment's state
-     * contracts (`contracts/state`). The composition root passes the ones
-     * every server-worker shares; absent (a harness), each is this object's
-     * own and reaches no other worker.
-     */
-    state: VersionControlState = {},
   ) {
     // The type already requires it; this holds for a caller the compiler did
     // not see (plain JavaScript, a positional slip in a harness).
