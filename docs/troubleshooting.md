@@ -38,9 +38,12 @@ right scopes.
 Git was stopped while it wrote a branch's index (a restart, a deploy, a crash)
 and left its lock file behind. The next write to that branch removed it, and
 the line names the branch's checkout. Nothing to do. The platform removes the
-file only while it holds that checkout's lock, which every git command that writes
-the index there takes, so it never removes a file a running command of its own holds.
-Do not run git by hand in a live checkout.
+file only while it holds that checkout's lock, which every git command of its
+own that writes the index of an existing checkout takes. Making a new checkout
+(`git worktree add`) runs under a separate lock; git marks such a checkout as
+being made while it writes it, and the file there is left alone. So the
+platform never removes a file a running command of its own holds. Do not run
+git by hand in a live checkout.
 
 ## Coding agents (the local MCP server)
 

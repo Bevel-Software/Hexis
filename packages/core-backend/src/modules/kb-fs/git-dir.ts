@@ -65,7 +65,8 @@ export async function gitDirOf(checkoutDir: string): Promise<string | null> {
  * which no other holder shares. Holding it is what says no git command of the
  * platform is writing that index now, so the file is a leftover. The one
  * writer outside it, `git worktree add` making the checkout, marks the
- * worktree `locked` while it works, and such a worktree is left alone. Read-only
+ * worktree `locked` as `initializing` while it works, and such a worktree is
+ * left alone. Read-only
  * commands do not take the file at all (`GIT_OPTIONAL_LOCKS=0`, set on every
  * command the runner starts). No age test: see the ticket's decision 4.
  *
@@ -85,9 +86,11 @@ export function leftoverIndexLockRemover(opts: {
       const gitDir = await gitDirOf(checkout);
       if (gitDir === null) return;
       // A worktree git is still making (`worktree add`, run under the
-      // checkout's SETUP lock, not this one) is marked `locked` until its
-      // first checkout is written: that index.lock is live.
-      if (await fs.lstat(path.join(gitDir, 'locked')).then(() => true, (e: unknown) => (isAbsence(e) ? false : Promise.reject(e)))) return;
+      // checkout's SETUP lock, not this one) is marked `locked` with the
+      // reason `initializing` until its first checkout is written: that
+      // index.lock is live. Any other reason is a lock someone set with
+      // `git worktree lock` on a finished checkout, and its leftover goes.
+      if ((await readMarker(path.join(gitDir, 'locked'))) === WORKTREE_BEING_MADE) return;
       await fs.unlink(path.join(gitDir, 'index.lock'));
     } catch (err) {
       if (isAbsence(err)) return;
@@ -99,6 +102,23 @@ export function leftoverIndexLockRemover(opts: {
     }
     opts.log.info('removed an index.lock left by a git process that is no longer running', { checkout: key });
   };
+}
+
+/**
+ * The reason `git worktree add` writes into a worktree's `locked` file while
+ * it makes it, unless asked to keep it locked (then the reason is the
+ * caller's, or `added with --lock`). Untranslated: the runner sets `LC_ALL=C`.
+ */
+const WORKTREE_BEING_MADE = 'initializing';
+
+/** A marker file's text, trimmed, or null when there is none. */
+async function readMarker(file: string): Promise<string | null> {
+  try {
+    return (await fs.readFile(file, 'utf8')).trim();
+  } catch (err) {
+    if (isAbsence(err)) return null;
+    throw err;
+  }
 }
 
 /**

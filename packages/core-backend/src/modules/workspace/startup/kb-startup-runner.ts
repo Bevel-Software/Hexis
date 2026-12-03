@@ -1347,11 +1347,17 @@ export class KbStartupRunner {
     for (let pass = 1; ; pass++) {
       // A worktree whose link to the repository is broken has a `.git` and is
       // no working copy: it is set aside as an unfinished clone is, below.
-      const shape = await workingCopyShape(repoDir);
-      const hasGit = shape !== 'none';
-      if ((shape === 'worktree' || shape === 'clone') && (await this.hasCommit(repoDir))) {
-        return this.inCheckout(branch, () => this.updateClone(branch, repoDir, shape === 'worktree'));
-      }
+      // Read under the checkout's lock the update takes, so the update acts
+      // on what is there after the wait for it.
+      const read = await this.inCheckout(branch, async (): Promise<{ updated: string } | { shape: WorkingCopyShape }> => {
+        const shape = await workingCopyShape(repoDir);
+        if ((shape === 'worktree' || shape === 'clone') && (await this.hasCommit(repoDir))) {
+          return { updated: await this.updateClone(branch, repoDir, shape === 'worktree') };
+        }
+        return { shape };
+      });
+      if ('updated' in read) return read.updated;
+      const hasGit = read.shape !== 'none';
       if (pass > PASSES_OVER_ONE_WORKING_COPY) {
         throw new Error('it kept changing while this start was preparing it; something else is working on it');
       }

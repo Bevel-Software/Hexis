@@ -106,7 +106,7 @@ describe('a leftover index.lock', () => {
     expect(log.info.mock.calls[0]![1]).toEqual({ checkout: id });
   });
 
-  it('the first write after a git killed in the middle of writing the index succeeds', async () => {
+  it('the first write after a git killed while its commit editor holds the index lock succeeds', async () => {
     const { workspaceDir, repo } = await cloneCheckout('main');
     const lock = await indexLockOf(repo);
     await fs.writeFile(path.join(repo, 'Seed.md'), 'seed, edited\n');
@@ -119,10 +119,14 @@ describe('a leftover index.lock', () => {
       stdio: 'ignore',
     });
     const exited = new Promise((resolve) => killed.on('exit', resolve));
-    for (let i = 0; i < 200 && !(await exists(lock)); i++) await new Promise((r) => setTimeout(r, 25));
-    expect(await exists(lock)).toBe(true);
-    process.kill(-killed.pid!, 'SIGKILL');
-    await exited;
+    try {
+      for (let i = 0; i < 200 && !(await exists(lock)); i++) await new Promise((r) => setTimeout(r, 25));
+      expect(await exists(lock)).toBe(true);
+    } finally {
+      // Also when the wait above fails: never leave git and its editor running past the test.
+      process.kill(-killed.pid!, 'SIGKILL');
+      await exited;
+    }
     expect(await exists(lock)).toBe(true);
 
     const { svc } = wired({ main: workspaceDir });
@@ -204,6 +208,26 @@ describe('a leftover index.lock', () => {
     expect(err?.message).not.toContain(root);
   });
 
+  it('is removed in a finished worktree someone locked with `git worktree lock`: that marker says nothing about the index', async () => {
+    const { repo: mainRepo } = await cloneCheckout('main');
+    const id = 'kept';
+    const workspaceDir = path.join(root, id);
+    const checkout = path.join(workspaceDir, KB);
+    await fs.mkdir(workspaceDir, { recursive: true });
+    await runGit(mainRepo, ['worktree', 'add', '-q', '-b', 'kept', checkout]);
+    await runGit(mainRepo, ['worktree', 'lock', checkout]);
+    const lock = await indexLockOf(checkout);
+    await fs.writeFile(lock, '');
+    const { svc, log } = wired({ [id]: workspaceDir });
+
+    await fs.writeFile(path.join(checkout, 'Page.md'), 'page\n');
+    const change = await svc.commitFile(id, USER, `${KB}/Page.md`);
+
+    expect(change?.sha).toBeTruthy();
+    expect(await exists(lock)).toBe(false);
+    expect(log.info).toHaveBeenCalledTimes(1);
+  });
+
   it('one that cannot be removed is reported in the log and left for git, whose refusal reaches the caller cleaned', async () => {
     const { workspaceDir, repo } = await cloneCheckout('main');
     const lock = await indexLockOf(repo);
@@ -257,6 +281,19 @@ describe('when git still finds a lock file', () => {
     }
   });
 
+  it('a lock file other than the index lock is not called retryable: nobody removes it, so git says what it is', async () => {
+    const { repo } = await cloneCheckout('main');
+    await fs.writeFile(path.resolve(repo, await gitOut(repo, ['rev-parse', '--git-path', 'refs/heads/main.lock'])), '');
+
+    const err = await new NodeGitRunner().run(repo, ['commit', '-q', '--allow-empty', '-m', 'x']).then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+
+    expect(err?.message).toMatch(/main\.lock': File exists/);
+    expect(err?.message).not.toMatch(/may be tried again/);
+  });
+
   it("a read takes no index lock of its own (GIT_OPTIONAL_LOCKS=0 on every command)", async () => {
     const { repo } = await cloneCheckout('main');
     const { stdout } = await new NodeGitRunner().run(repo, ['-c', 'alias.optional-locks=!printenv GIT_OPTIONAL_LOCKS', 'optional-locks']);
@@ -273,12 +310,18 @@ describe('one place clears it', () => {
         const p = path.join(dir, entry.name);
         if (entry.isDirectory()) {
           if (entry.name !== '__tests__') await walk(p);
-        } else if (entry.name.endsWith('.ts') && /leftoverIndexLockRemover\(/.test(await fs.readFile(p, 'utf8'))) {
-          callers.push(path.relative(src, p).split(path.sep).join('/'));
+        } else if (entry.name.endsWith('.ts')) {
+          // A call, not the definition.
+          const text = (await fs.readFile(p, 'utf8')).replace(/function leftoverIndexLockRemover\(/g, '');
+          if (/leftoverIndexLockRemover\(/.test(text)) callers.push(path.relative(src, p).split(path.sep).join('/'));
         }
       }
     };
     await walk(src);
-    expect(callers.sort()).toEqual(['core/create-core-services.ts', 'modules/kb-fs/git-dir.ts']);
+    expect(callers).toEqual(['core/create-core-services.ts']);
+    // And there it is the checkout lock's hook, the one place every checkout's holder passes.
+    const composition = await fs.readFile(path.join(src, 'core/create-core-services.ts'), 'utf8');
+    expect(composition.match(/leftoverIndexLockRemover\(/g)).toHaveLength(1);
+    expect(composition).toMatch(/new WorkspaceIdMutex\(\s*state\.locks,\s*leftoverIndexLockRemover\(/);
   });
 });

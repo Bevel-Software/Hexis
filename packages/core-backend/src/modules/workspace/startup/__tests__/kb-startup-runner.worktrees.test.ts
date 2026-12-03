@@ -640,3 +640,26 @@ describe('a checkout a stopped server left an index.lock in', () => {
     expect(log.info).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("what the phase reads of a working copy, it reads holding the checkout's lock", () => {
+  it('a working copy taken away while the phase waits for the lock is cloned again, not updated', async () => {
+    await makeRunner([touchDefault]).runAll();
+    const checkout = checkoutOf(DEFAULT_BRANCH);
+    let first = true;
+    // Whoever held the lock before the phase got it took the working copy away (set it aside).
+    const checkouts = {
+      run: async <T>(_key: string, fn: () => Promise<T>): Promise<T> => {
+        if (first) {
+          first = false;
+          await fs.rm(checkout, { recursive: true, force: true });
+        }
+        return fn();
+      },
+    };
+
+    await makeRunner([touchDefault], { checkouts }).runAll();
+
+    expect(first).toBe(false);
+    expect((await git(checkout, ['rev-parse', 'HEAD'])).trim()).toBe(await upstreamTip(DEFAULT_BRANCH));
+  });
+});
