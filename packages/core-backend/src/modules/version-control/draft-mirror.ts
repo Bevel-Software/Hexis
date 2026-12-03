@@ -33,8 +33,8 @@ const log = logger('draft-mirror');
  * refspecs).
  *
  * SOMEONE ELSE PUSHED TO THE DRAFT ON THE REMOTE while it was ahead here:
- * the push is refused (it is made only onto the commit the remote was known
- * to hold), the remote's tip is fetched, and the two are merged in the
+ * the push is refused (a plain push, which lands only when the remote holds
+ * nothing the draft does not), the remote's tip is fetched, and the two are merged in the
  * repository as the server; the merge is the next thing pushed. Two sides
  * that conflict are not merged: the draft stays as it is here, is not pushed,
  * and its people are told (`stuck`). It is tried again when either side
@@ -98,6 +98,8 @@ const TRACKING = 'refs/remotes/origin/';
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** How many drafts one `git push` carries: well inside any command-line limit, with two arguments per draft. */
 const PUSH_BATCH = 100;
+/** How long a draft found unpushable is left alone before it is tried again unasked. */
+const STUCK_RECHECK_MS = 5 * 60_000;
 /** A refusal that says the branch is not where the push expected it. */
 const MOVED = /\((?:stale info|non-fast-forward|fetch first)\)/i;
 
@@ -106,7 +108,7 @@ export class DraftMirror {
 
   /** What was last found unpushable, by draft: the two tips then. The same pair is not tried again; a new one is. */
   // eslint-disable-next-line bevel/no-worker-local-state -- a memo that spares a trial merge; a worker without it makes the merge again and comes to the same answer
-  private readonly stuckAt = new Map<string, string>();
+  private readonly stuckAt = new Map<string, { key: string; at: number; paths: readonly string[] }>();
   /** When the host first went unanswered, until a pass reaches it again. */
   private unreachableSince: number | null = null;
 
@@ -273,6 +275,30 @@ export class DraftMirror {
   }
 
   /**
+   * The remote says it changed (its webhook, `POST /api/sync`): bring the
+   * drafts that are ahead here together with it now, `only` those named or
+   * every one. Each is pushed; where someone pushed to it there meanwhile
+   * the push is refused, their commits are fetched and merged in here, and
+   * the merge is pushed. A draft found unpushable earlier is tried again whatever it
+   * was weighed against: the remote moving is what settles it. Answers the
+   * pass, and for each draft the two sides still conflict in, the files.
+   */
+  async meetRemote(only: readonly string[] | null): Promise<MirrorPass & { conflicts: Map<string, readonly string[]> }> {
+    if (only === null) this.stuckAt.clear();
+    else for (const branch of only) this.stuckAt.delete(branch);
+    await this.heal();
+    const first = await this.pushSome(only);
+    // A draft merged with the remote's commits just now is pushed at once, so the caller is answered for where it ends.
+    const again = first.waiting.length > 0 ? await this.pushSome(first.waiting) : { pushed: [], waiting: [], stuck: [] };
+    const pass: MirrorPass = {
+      pushed: [...first.pushed, ...again.pushed],
+      waiting: again.waiting,
+      stuck: [...first.stuck, ...again.stuck],
+    };
+    return { ...pass, conflicts: new Map(pass.stuck.map((branch) => [branch, this.stuckAt.get(branch)?.paths ?? []])) };
+  }
+
+  /**
    * Push `branch` now, and answer only once the remote holds its tip. For a
    * caller that needs the remote to have it (the draft is about to be read
    * from the remote by something else). Throws when it cannot be pushed.
@@ -295,7 +321,11 @@ export class DraftMirror {
     for (const [branch, sha] of ahead) {
       if (only && !only.includes(branch)) continue;
       const known = remote.get(branch) ?? null;
-      if (this.stuckAt.get(branch) === `${sha} ${known ?? ''}`) pass.stuck.push(branch);
+      // Left alone only for a while: an ahead draft is not fetched, so commits
+      // pushed to it on the remote since (the ones that settle the conflict)
+      // are only found by trying again.
+      const stuck = this.stuckAt.get(branch);
+      if (stuck?.key === `${sha} ${known ?? ''}` && Date.now() - stuck.at < STUCK_RECHECK_MS) pass.stuck.push(branch);
       else todo.push({ branch, sha, known });
     }
     for (let i = 0; i < todo.length; i += PUSH_BATCH) {
@@ -331,14 +361,17 @@ export class DraftMirror {
   }
 
   /**
-   * One push of `batch`, each draft only onto the commit the remote is known
-   * to hold. Answers what the host said of each, or null when it was not
+   * One push of `batch`, each draft only when the remote holds nothing it
+   * does not. Answers what the host said of each, or null when it was not
    * reached at all.
    */
   private async push(batch: ReadonlyArray<{ branch: string; sha: string; known: string | null }>): Promise<Map<string, { ok: boolean; summary: string }> | null> {
+    // A plain push, never a lease: a lease is a FORCE, and replaces whatever
+    // the remote holds once the lease names it. After a conflict the remote's
+    // commits are what it is known to hold, so a lease on them would write
+    // the draft over them. A plain push lands only when the remote holds
+    // nothing the draft does not; anything else is refused, and reconciled.
     const args = ['push', '--porcelain', 'origin'];
-    // An empty expectation is git's "the branch must not exist there yet".
-    for (const { branch, known } of batch) args.push(`--force-with-lease=refs/heads/${branch}:${known ?? ''}`);
     for (const { branch, sha } of batch) args.push(`${sha}:refs/heads/${branch}`);
     let out: string;
     try {
@@ -382,10 +415,12 @@ export class DraftMirror {
     await this.git(['update-ref', `${REMOTE}${branch}`, sha]);
   }
 
-  private stick(branch: string, sha: string, known: string | null, reason: string): void {
+  private stick(branch: string, sha: string, known: string | null, reason: string, paths: readonly string[] = []): void {
     const key = `${sha} ${known ?? ''}`;
-    if (this.stuckAt.get(branch) === key) return;
-    this.stuckAt.set(branch, key);
+    const told = this.stuckAt.get(branch)?.key === key;
+    this.stuckAt.set(branch, { key, at: Date.now(), paths });
+    // Told once per state: found stuck again on the same two commits, its people already know.
+    if (told) return;
     log.warn(`${branch} is not pushed until a person acts: ${reason}`);
     this.tell(() => this.opts.stuck?.({ branch, reason }));
   }
@@ -426,7 +461,8 @@ export class DraftMirror {
     // Each side holds commits the other does not: merged here, as the server, and the merge is what is pushed.
     const merged = await mergeInStore(this.opts.runner, this.opts.repoDir, ours, theirs);
     if (merged.conflicts.length > 0) {
-      this.stick(branch, ours, theirs, `commits pushed to it on the remote conflict with it here in ${merged.conflicts.map((c) => c.path).join(', ')}`);
+      const paths = merged.conflicts.map((c) => c.path);
+      this.stick(branch, ours, theirs, `commits pushed to it on the remote conflict with it here in ${paths.join(', ')}`, paths);
       return 'stuck';
     }
     const commit = await commitInStore(

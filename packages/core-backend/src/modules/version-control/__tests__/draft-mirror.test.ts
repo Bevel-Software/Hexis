@@ -265,6 +265,67 @@ describe('a pass of the mirror', () => {
     expect(await mark('ahead', 'ann/one')).toBeNull();
   });
 
+  it('meets the remote when it says it moved: merges what was pushed there and pushes the merge, in the one call', async () => {
+    const m = mirror();
+    const base = await tracking('ann/one');
+    const ours = await commitHere(base, 'a.md', 'one\ntwo\nTHREE, here\n');
+    await m.advance('ann/one', base, ours);
+    const theirs = await pushedElsewhere('ann/one', 'elsewhere.md', 'pushed on the remote\n');
+
+    const met = await m.meetRemote(['ann/one']);
+    expect(met.pushed).toEqual(['ann/one']);
+    expect(met.stuck).toEqual([]);
+    const merge = await tracking('ann/one');
+    expect(await git(repo, ['show', '-s', '--format=%P', merge])).toBe(`${ours} ${theirs}`);
+    expect(await onRemote('ann/one')).toBe(merge);
+    expect([await mark('ahead', 'ann/one'), await mark('remote', 'ann/one')]).toEqual([null, null]);
+  });
+
+  it('tries a draft that conflicted again when the remote says it moved, though nothing moved here', async () => {
+    const m = mirror();
+    const base = await tracking('ann/one');
+    const ours = await commitHere(base, 'a.md', 'one\nTWO, here\nthree\n');
+    await m.advance('ann/one', base, ours);
+    await pushedElsewhere('ann/one', 'a.md', 'one\nTWO, on the remote\nthree\n');
+
+    const first = await m.meetRemote(['ann/one']);
+    expect(first.stuck).toEqual(['ann/one']);
+    expect(first.conflicts.get('ann/one')).toEqual(['a.md']);
+    // Left alone by the pass on a schedule: nothing it was weighed against moved here.
+    expect((await m.pushDue()).stuck).toEqual(['ann/one']);
+
+    // Whoever pushed there takes their line back out: only the remote moved.
+    const theirs = await pushedElsewhere('ann/one', 'a.md', 'one\ntwo\nthree\n');
+    const second = await m.meetRemote(null);
+    expect(second.stuck).toEqual([]);
+    expect(second.pushed).toEqual(['ann/one']);
+    const merge = await tracking('ann/one');
+    expect(await git(repo, ['show', '-s', '--format=%P', merge])).toBe(`${ours} ${theirs}`);
+    expect(await git(upstream, ['show', 'ann/one:a.md'])).toBe('one\nTWO, here\nthree');
+  });
+
+  it('tries a draft that conflicted again by itself after a while, so one with no webhook is not stuck for good', async () => {
+    const m = mirror();
+    const base = await tracking('ann/one');
+    const ours = await commitHere(base, 'a.md', 'one\nTWO, here\nthree\n');
+    await m.advance('ann/one', base, ours);
+    await pushedElsewhere('ann/one', 'a.md', 'one\nTWO, on the remote\nthree\n');
+    expect((await m.pushDue()).stuck).toEqual(['ann/one']);
+    await pushedElsewhere('ann/one', 'a.md', 'one\ntwo\nthree\n');
+    expect((await m.pushDue()).stuck).toEqual(['ann/one']);
+
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 6 * 60_000);
+    try {
+      // The push is refused again, the remote's new commit is fetched, and the two now merge.
+      expect(await m.pushDue()).toEqual({ pushed: [], waiting: ['ann/one'], stuck: [] });
+      expect((await m.pushDue()).pushed).toEqual(['ann/one']);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(await git(upstream, ['show', 'ann/one:a.md'])).toBe('one\nTWO, here\nthree');
+  });
+
   it('follows the remote when it already holds everything the draft has here', async () => {
     const m = mirror();
     const base = await tracking('ann/one');
@@ -284,9 +345,24 @@ describe('a pass of the mirror', () => {
     const ours = await commitHere(base, 'a.md', 'one\nTWO\nthree\n');
     await m.advance('ann/one', base, ours);
     await git(upstream, ['update-ref', '-d', 'refs/heads/ann/one']);
-    expect((await m.pushDue()).waiting).toEqual(['ann/one']);
     expect((await m.pushDue()).pushed).toEqual(['ann/one']);
     expect(await onRemote('ann/one')).toBe(ours);
+    expect([await mark('ahead', 'ann/one'), await mark('remote', 'ann/one')]).toEqual([null, null]);
+  });
+
+  it('never writes the draft over commits the remote holds: not after a conflict, not from a process that has forgotten it', async () => {
+    const base = await tracking('ann/one');
+    const ours = await commitHere(base, 'a.md', 'one\nTWO, here\nthree\n');
+    const first = mirror();
+    await first.advance('ann/one', base, ours);
+    const theirs = await pushedElsewhere('ann/one', 'a.md', 'one\nTWO, on the remote\nthree\n');
+    expect((await first.pushDue()).stuck).toEqual(['ann/one']);
+
+    // Another server-worker, or this one after a restart: it remembers nothing of the conflict.
+    const second = mirror();
+    expect(await second.pushDue()).toEqual({ pushed: [], waiting: [], stuck: ['ann/one'] });
+    expect(await onRemote('ann/one')).toBe(theirs);
+    expect(await tracking('ann/one')).toBe(ours);
   });
 
   it('is told a refusal of the host\'s own once, and does not retry it until the draft moves', async () => {
