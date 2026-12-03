@@ -285,7 +285,10 @@ export type CreateSkillInput = {
   | {
       /**
        * The skill is the caller's own: it lands in their personal folder
-       * (`Plugins/personal/<email part>-<id>/`), which the provisioning endpoint ensures —
+       * (`Plugins/personal/<email part>-<id>/`, or the legacy
+       * `Plugins/personal-<id>/` while the start-up move could not move it,
+       * or a plugin already holds `Plugins/personal`: use the path the
+       * endpoint answers, never this one), which the provisioning endpoint ensures —
        * and commits — first. Always a direct write: the ensured folder's
        * access.md names the caller as owner, so the write gate passes on its
        * own, with no permission special-case anywhere.

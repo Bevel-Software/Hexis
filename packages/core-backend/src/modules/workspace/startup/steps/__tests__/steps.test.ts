@@ -1351,10 +1351,12 @@ describe('PersonalPluginsLayoutStep', () => {
       expect(await readJson(dir, 'Plugins/personal/ali.vega-u1/plugin.json')).toEqual({ name: 'personal-u1', displayName: 'My kit' });
       expect(await fs.readFile(path.join(dir, 'Plugins/personal/ali.vega-u1/access.md'), 'utf8')).toBe(PLUGIN('u1', '')['Plugins/personal-u1/access.md']);
       expect(await readJson(dir, 'Plugins/personal/u9/plugin.json')).toEqual({ name: 'personal-u9', displayName: 'Old kit' });
+      // Its skills too, each branch with its own: the draft keeps its edit, at the new path.
+      expect(await fs.readFile(path.join(dir, 'Plugins/personal/ali.vega-u1/skills/weekly/SKILL.md'), 'utf8'), branch).toBe(
+        branch === 'ali/draft' ? '# Weekly, edited on a draft\n' : '# Weekly\n',
+      );
+      expect(await fs.readFile(path.join(dir, 'Plugins/personal/u9/skills/weekly/SKILL.md'), 'utf8'), branch).toBe('# Weekly\n');
     }
-    // The draft keeps its own edit, at the new path.
-    const draft = await checkout('ali/draft');
-    expect(await fs.readFile(path.join(draft, 'Plugins/personal/ali.vega-u1/skills/weekly/SKILL.md'), 'utf8')).toBe('# Weekly, edited on a draft\n');
     const main = await checkout(DEFAULT_BRANCH);
     const log = (await git(main, ['log', '-1', '--format=%B'])).trim();
     expect(log).toContain('Move 2 personal plugins to Plugins/personal/');
@@ -1379,6 +1381,23 @@ describe('PersonalPluginsLayoutStep', () => {
     expect(await exists(dir, 'Plugins/personal-u1/plugin.json')).toBe(true);
     expect(await exists(dir, 'Plugins/personal/ali.vega-u1')).toBe(false);
     expect(partialReason(warn)).toMatch(/Plugins\/personal-u1 \(Plugins\/personal is already a plugin or a folder of other content \(it holds access\.md\)\)/);
+  });
+
+  it('then the step that closes personal folders leaves the subfolders of a plugin named personal as they are', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const OPEN = '---\nread:\n  - everyone\n---\nread:\n  - everyone\n';
+    await seedUpstream({
+      ...(await fullScaffold()),
+      'Plugins/personal/plugin.json': '{"name":"personal-tools"}',
+      'Plugins/personal/access.md': '---\nread:\n  - everyone\n---\n',
+      'Plugins/personal/skills/access.md': OPEN,
+    });
+    await makeRunner([
+      new PersonalPluginsLayoutStep(realDisk(), kbContext, lookup),
+      new PersonalSpacesStep(realDisk(), kbContext),
+    ]).runAll();
+    const dir = await checkout(DEFAULT_BRANCH);
+    expect(await fs.readFile(path.join(dir, 'Plugins/personal/skills/access.md'), 'utf8')).toBe(OPEN);
   });
 
   it('leaves a folder whose owner cannot be looked up where it is, and moves the rest', async () => {

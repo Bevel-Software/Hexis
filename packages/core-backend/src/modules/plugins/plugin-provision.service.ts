@@ -60,7 +60,7 @@ import {
 import type { KbContext } from '../../shared/kb-context.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { IAccessControl } from '../access/index.js';
-import { creatorPrincipal, spliceGrant } from '../access-model/index.js';
+import { creatorPrincipal, isPrivateAccessMd, spliceGrant } from '../access-model/index.js';
 import { WorkspaceMutex } from '../kb-fs/index.js';
 import type { IKeyedLock } from '../../contracts/state/index.js';
 import { LOCKS } from '../../contracts/locks.js';
@@ -382,14 +382,23 @@ export class PluginProvisionService {
   async ensurePersonalKnowledgeFolder(user: AuthUser): Promise<PersonalKnowledgeFolder> {
     const root = this.kb.layout.knowledgeBaseDir;
     return this.creations.run(`personal-knowledge:${user.id}`, async () => {
-      const found = await this.findPersonalFolder(root, user);
+      const found = await this.findPersonalFolder(root, user, true);
       if (found !== null) return { path: found, created: false };
+      // A folder at the target with no rules of its own gets the private ones
+      // here, before anything of the owner's goes in.
       const target = personalFolderPath(root, user);
       try {
         await this.provision(user, target, personalAccessMd(user), null);
       } catch (err) {
-        if (err instanceof PluginProvisionError && err.status === 409) return { path: target, created: false };
-        throw err;
+        if (!(err instanceof PluginProvisionError && err.status === 409)) throw err;
+        // Made by a racing call, or rules somebody else wrote there: only the
+        // first is the person's folder.
+        const raced = await this.findPersonalFolder(root, user, true);
+        if (raced !== null) return { path: raced, created: false };
+        throw new PluginProvisionError(
+          `${target}/ is already there with rules that do not keep it private, so it was not used as your personal folder. Ask an admin to move it.`,
+          409,
+        );
       }
       return { path: target, created: true };
     });
@@ -402,24 +411,35 @@ export class PluginProvisionService {
    * UUIDs and one is the other's tail (`a-b-7`, `b-7`); then the one whose
    * rules name the user decides, and a tie is refused rather than guessed —
    * a guess here would hand someone another person's private folder.
+   *
+   * `privateOnly` (the knowledge root, where `personal/` may hold folders
+   * nobody provisioned): a leaf counts only when its `access.md` keeps it
+   * private ({@link isPrivateAccessMd}, the start-up step's own test), so a
+   * folder somebody made by hand under a person's name is never handed to
+   * them as private.
    */
-  private async findPersonalFolder(root: string, user: AuthUser): Promise<string | null> {
+  private async findPersonalFolder(root: string, user: AuthUser, privateOnly = false): Promise<string | null> {
     const wsDir = await this.workspaceService.getWorkspacePath(await this.readyWorkspaceId());
     const parentRel = `${root}/${PERSONAL_DIR}`;
     const parentDir = path.join(wsDir, this.kbDirName, root, PERSONAL_DIR);
     // Absent: nobody has a folder here yet. Unreadable: refused as incomplete,
     // never read as "absent" — that would make a second folder for someone.
     const entries = await listDirOrIncomplete(this.disk, parentDir, parentRel);
-    const leaves = (entries ?? []).filter((e) => e.isDirectory() && personalLeafHoldsId(e.name, user.id)).map((e) => e.name);
+    const rulesOf = (leaf: string) =>
+      this.disk.readTextFile(path.join(parentDir, leaf, 'access.md')).catch((err: unknown) => {
+        if (isAbsence(err)) return '';
+        throw err;
+      });
+    const leaves: string[] = [];
+    for (const e of entries ?? []) {
+      if (!e.isDirectory() || !personalLeafHoldsId(e.name, user.id)) continue;
+      if (!privateOnly || isPrivateAccessMd(await rulesOf(e.name))) leaves.push(e.name);
+    }
     if (leaves.length <= 1) return leaves.length === 1 ? `${parentRel}/${leaves[0]}` : null;
     const email = user.email.toLowerCase();
     const named: string[] = [];
     for (const leaf of leaves) {
-      const rules = await this.disk.readTextFile(path.join(parentDir, leaf, 'access.md')).catch((err: unknown) => {
-        if (isAbsence(err)) return '';
-        throw err;
-      });
-      if (rules.toLowerCase().includes(`<${email}>`)) named.push(leaf);
+      if ((await rulesOf(leaf)).toLowerCase().includes(`<${email}>`)) named.push(leaf);
     }
     if (named.length === 1) return `${parentRel}/${named[0]}`;
     throw new PluginProvisionError(

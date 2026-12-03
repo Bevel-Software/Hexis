@@ -351,6 +351,23 @@ describe('assertRepoRootNameFree', () => {
     expect(message).not.toContain('in every spelling');
   });
 
+  it('reserves the plugins root\'s personal folder and anything directly in it, in every case', () => {
+    for (const p of [
+      'knowledge-base/Plugins/personal',
+      'knowledge-base/Plugins/Personal/',
+      'knowledge-base/plugins/personal',
+      'knowledge-base/Plugins/personal/new.md',
+      'knowledge-base/Plugins/personal/ali-u1',
+    ]) {
+      expect(() => assertRepoRootNameFree(p, KB, 'Plugins'), p).toThrow(/is reserved/);
+    }
+    // A personal plugin's own files, and namesakes elsewhere, stay writable.
+    expect(() => assertRepoRootNameFree('knowledge-base/Plugins/personal/ali-u1/access.md', KB, 'Plugins')).not.toThrow();
+    expect(() => assertRepoRootNameFree('knowledge-base/Plugins/personal/ali-u1/skills/x/SKILL.md', KB, 'Plugins')).not.toThrow();
+    expect(() => assertRepoRootNameFree('knowledge-base/KnowledgeBase/personal/new.md', KB, 'Plugins')).not.toThrow();
+    expect(() => assertRepoRootNameFree('knowledge-base/Plugins/Tools/personal', KB, 'Plugins')).not.toThrow();
+  });
+
   it('leaves every other name alone, the namesakes deeper down included', () => {
     expect(() => assertRepoRootNameFree('knowledge-base/KnowledgeBase/knowledge-base', KB, 'Plugins')).not.toThrow();
     expect(() => assertRepoRootNameFree('knowledge-base/knowledge-base-old', KB, 'Plugins')).not.toThrow();

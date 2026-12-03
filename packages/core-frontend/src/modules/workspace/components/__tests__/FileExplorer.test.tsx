@@ -4620,12 +4620,34 @@ describe('FileExplorer: the Personal entry', () => {
     expect(dispatchUpload).toHaveBeenCalledWith({ kind: 'files', files: [dropped] }, OWN, KNOWLEDGE_UPLOAD_TARGET);
   });
 
-  it('a page added once the folder exists asks for nothing first', async () => {
-    const own = dir('ali-u1', 'KnowledgeBase/personal/ali-u1');
+  it('a page added where the tree already shows a folder still asks the server first, and goes where it answers', async () => {
+    // The tree's view decides nothing: a folder it shows may lack its rules
+    // (made by hand) or be another folder whose name ends in the same id.
+    const shown = dir('x-ali-u1', 'KnowledgeBase/personal/x-ali-u1');
+    mockAuthFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ path: 'KnowledgeBase/personal/ali-u1', created: false }) });
     const createFile = vi.fn().mockResolvedValue(undefined);
-    renderExplorer({ fileTree: tree(dir('personal', 'KnowledgeBase/personal', [own])), user: ALI, createFile });
-    await addPageUnderPersonal('notes.md');
-    expect(mockAuthFetch).not.toHaveBeenCalledWith('/api/knowledge/personal', expect.anything());
+    renderExplorer({ fileTree: tree(dir('personal', 'KnowledgeBase/personal', [shown])), user: ALI, createFile });
+    await act(async () => {
+      fireEvent.click(within(document.querySelector(`[data-tree-path="${kbPath('KnowledgeBase/personal/x-ali-u1')}"]`)!.parentElement as HTMLElement).getByTitle('New file'));
+    });
+    const input = screen.getByPlaceholderText('filename') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { value: 'notes.md' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(mockAuthFetch).toHaveBeenCalledWith('/api/knowledge/personal', expect.objectContaining({ method: 'POST' }));
     expect(createFile).toHaveBeenCalledWith(`${OWN}/notes.md`);
+  });
+
+  it('offers neither Manage access nor anything else that acts on the folder directly before it exists', () => {
+    renderExplorer({ fileTree: tree(), user: ALI });
+    fireEvent.contextMenu(within(personalRow()!).getByText('Personal'), { clientX: 40, clientY: 40 });
+    expect(screen.queryByRole('menuitem', { name: /Manage access/i })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: /New file/i })).toBeInTheDocument();
+
+    cleanup();
+    renderExplorer({ fileTree: tree(dir('personal', 'KnowledgeBase/personal', [dir('ali-u1', 'KnowledgeBase/personal/ali-u1')])), user: ALI });
+    fireEvent.contextMenu(within(personalRow()!).getByText('Personal'), { clientX: 40, clientY: 40 });
+    expect(screen.getByRole('menuitem', { name: /Manage access/i })).toBeInTheDocument();
   });
 });

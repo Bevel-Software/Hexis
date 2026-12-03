@@ -141,6 +141,22 @@ describe('the personal knowledge folder', () => {
     expect(await h.children('KnowledgeBase/personal')).toEqual(['README.md', 'ali-u1-abcd', 'team']);
   });
 
+  it('gives a folder made by hand under the person\'s name the private rules before handing it to them', async () => {
+    const h = await harness({ 'KnowledgeBase/personal/ali-u1-abcd/planted.md': 'x\n' });
+    expect(await h.svc.ensurePersonalKnowledgeFolder(ALI)).toEqual({ path: 'KnowledgeBase/personal/ali-u1-abcd', created: true });
+    expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(personalAccessMd(ALI));
+  });
+
+  it('never hands over a folder holding the id whose rules do not keep it private', async () => {
+    const open = '---\nread:\n  - everyone\n---\nread:\n  - everyone\n';
+    const h = await harness({ 'KnowledgeBase/personal/ali-u1-abcd/access.md': open });
+    await expect(h.svc.ensurePersonalKnowledgeFolder(ALI)).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('do not keep it private'),
+    });
+    expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(open);
+  });
+
   it('two calls at once make one folder, and both answer it', async () => {
     const h = await harness();
     const [a, b] = await Promise.all([h.svc.ensurePersonalKnowledgeFolder(ALI), h.svc.ensurePersonalKnowledgeFolder(ALI)]);

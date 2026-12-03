@@ -5952,6 +5952,24 @@ describe('list_files in a folder closed to the caller', () => {
     }
   });
 
+  it('reads a closed subfolder deleted mid-walk as holding nothing, not as a failure', async () => {
+    // The verdict on Board/Closed is the walk's last look before listing it:
+    // deleting it there is the concurrent delete the probe must survive.
+    const vanishing = {
+      ...access,
+      canReadBatch: async (_w: string, _u: string, paths: string[]) => {
+        if (paths.some((p) => p.endsWith('KnowledgeBase/Board/Closed'))) {
+          await rm(join(tempDir, KB('KnowledgeBase/Board/Closed')), { recursive: true, force: true });
+        }
+        return new Map(paths.map((p) => [p, readable(p)]));
+      },
+    } as unknown as IAccessControl;
+    const base = await start('write', vanishing);
+    await fs.writeFile(KB('KnowledgeBase/Board/Closed/Deeper/plan.md'), 'closed\n');
+    await fs.writeFile(KB('KnowledgeBase/Board/Projects/Shared/agenda.md'), 'shared\n');
+    expect(await list(base, 'KnowledgeBase/Board')).toEqual({ status: 200, names: ['Projects'] });
+  });
+
   it('lists a readable folder as before, closed subfolders included', async () => {
     const base = await seeded();
     expect((await list(base, 'KnowledgeBase')).names).toEqual(expect.arrayContaining(['Board']));

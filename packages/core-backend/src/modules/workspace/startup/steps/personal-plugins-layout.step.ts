@@ -124,8 +124,19 @@ export class PersonalPluginsLayoutStep implements OnServerStart {
     if (parent.name !== PERSONAL_DIR || !parent.isDirectory()) {
       return `${pluginsDir}/${parent.name} is already there and is not the folder personal plugins go in`;
     }
-    const inside = (await this.disk.listDir(path.join(repoDir, pluginsDir, PERSONAL_DIR))) ?? [];
-    const file = inside.find((e) => !e.isDirectory() && !e.name.startsWith('.'));
-    return file ? `${pluginsDir}/${PERSONAL_DIR} is already a plugin or a folder of other content (it holds ${file.name})` : null;
+    const file = claimedBy((await this.disk.listDir(path.join(repoDir, pluginsDir, PERSONAL_DIR))) ?? []);
+    return file ? `${pluginsDir}/${PERSONAL_DIR} is already a plugin or a folder of other content (it holds ${file})` : null;
   }
+}
+
+/**
+ * The file that makes `<plugins root>/personal` somebody's plugin or folder
+ * rather than the folder personal plugins sit in, given its entries: any
+ * file directly in it (a manifest, an access file, a readme) — or null when
+ * it holds nothing but folders. One test for both start-up steps: the move
+ * does not move into such a folder, and the step that keeps personal spaces
+ * closed does not read its subfolders as anybody's.
+ */
+export function claimedBy(inside: ReadonlyArray<{ name: string; isDirectory(): boolean }>): string | null {
+  return inside.find((e) => !e.isDirectory() && !e.name.startsWith('.'))?.name ?? null;
 }

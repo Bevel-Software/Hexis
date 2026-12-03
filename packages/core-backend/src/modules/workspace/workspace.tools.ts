@@ -199,12 +199,20 @@ async function waysThrough(gate: ReadGate, fs: LocalFilesystem, dir: string, ent
 /**
  * Whether the caller may read the folder `dir` or anything under it: one
  * batched verdict per folder, stopping at the first readable entry. A folder
- * that cannot be listed fails the call: a partial walk would answer "nothing
- * here" for a part it never looked at.
+ * gone since its parent was listed (a concurrent delete) holds nothing; one
+ * that is there but cannot be listed fails the call: a partial walk would
+ * answer "nothing here" for a part it never looked at.
  */
 async function holdsReadable(gate: ReadGate, fs: LocalFilesystem, dir: string): Promise<boolean> {
   if (await readableAt(gate, dir)) return true;
-  const entries = withoutPlaceholder((await fs.readdir(dir)) as DirEntry[]).filter((e) => !hasGitInternalsSegment(e.name));
+  let listed: DirEntry[];
+  try {
+    listed = (await fs.readdir(dir)) as DirEntry[];
+  } catch (err) {
+    if (isAbsence(err)) return false;
+    throw err;
+  }
+  const entries = withoutPlaceholder(listed).filter((e) => !hasGitInternalsSegment(e.name));
   const paths = entries.map((e) => `${dir}/${e.name}`);
   if ((await readableFiles(gate, paths)).size > 0) return true;
   for (const e of entries) {

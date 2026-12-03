@@ -254,16 +254,19 @@ export function assertRepoRootNameFree(wsPath: string, kbDirName: string, plugin
  * to, in every case. It is the folder that holds everyone's personal plugin
  * (`personal/<email part>-<id>/`), made by the platform; a plugin or a
  * folder put there by hand would claim every one of them as its own. The
- * same destinations as the checkout's name, so both surfaces meet it here: a
- * path BELOW it (a personal plugin's own files) is not refused, and neither
- * is a move out of it.
+ * same destinations as the checkout's name, so both surfaces meet it here.
+ * Anything DIRECTLY in it is refused too: a write there would make the folder
+ * by the way, and its children are made by the platform alone, each with its
+ * owner's rules. A path inside a personal plugin (its own files) is not
+ * refused, and neither is a move out of it. Case-insensitively, for the
+ * reason {@link assertRepoRootNameFree} gives.
  */
 function assertPersonalPluginsNameFree(segments: string[], kbDirName: string, pluginsDir: string): void {
-  if (segments.length !== 3 || segments[0] !== kbDirName || segments[1] !== pluginsDir) return;
-  if (segments[2]!.toLowerCase() !== PERSONAL_DIR) return;
+  if (segments.length < 3 || segments.length > 4 || segments[0] !== kbDirName) return;
+  if (segments[1]!.toLowerCase() !== pluginsDir.toLowerCase() || segments[2]!.toLowerCase() !== PERSONAL_DIR) return;
   throw new VersionControlValidationError(
     `"${pluginsDir}/${segments[2]}" is reserved: the folder "${PERSONAL_DIR}" directly under ${pluginsDir}/ holds everyone's personal plugin, ` +
-      'so nothing can be created, moved to or renamed to that name. Pick another name.',
+      'so nothing can be created, moved to or renamed to that name, nor put directly in it. Pick another name.',
     { kind: 'reserved-root-name', path: segments.join('/'), kbDirName },
   );
 }

@@ -427,6 +427,7 @@ function ContextMenu({
   deletable = true,
   extraItems = [],
   proposed = false,
+  unprovisioned = false,
 }: {
   x: number;
   y: number;
@@ -440,6 +441,14 @@ function ContextMenu({
    * access — which follows the file to the proposal — are offered.
    */
   proposed?: boolean;
+  /**
+   * The personal folder, not made yet (the "Personal" row before its first
+   * item). Nothing that would act on it directly is offered: neither its
+   * access rules nor a deployment's own folder entries, which would write
+   * there before its private rules are made. The tree's own create items go
+   * through `beforePersonalWrite`, which makes them first.
+   */
+  unprovisioned?: boolean;
   /** False for a folder the platform owns (a reserved root): no Delete. */
   deletable?: boolean;
   onClose: () => void;
@@ -511,7 +520,7 @@ function ContextMenu({
   // where nothing here could create anything.
   const { folderMenuItems } = useAppRegistry();
   const { open: openPath } = useTreeNav();
-  const offersRegistered = entry.type === 'directory' && !proposed && folderMenuItems.length > 0;
+  const offersRegistered = entry.type === 'directory' && !proposed && !unprovisioned && folderMenuItems.length > 0;
   // Answered by the hook the tree's own write hints use, so an entry is told
   // the same thing about this folder that the rest of the explorer believes.
   // It short-circuits outside the repository and on an unprotected branch, so
@@ -788,7 +797,7 @@ function ContextMenu({
           <span className="flex items-center gap-2"><Link2 size={14} />Copy path</span>
         </MenuItem>
       )}
-      {offersManageAccess(entry) && (
+      {!unprovisioned && offersManageAccess(entry) && (
         <>
           <div className="my-1 border-t border-line" />
           <MenuItem role="menuitem" onClick={() => { openManageAccess(entry); onClose(); }}>
@@ -1059,13 +1068,12 @@ const DRAG_MIME = 'application/x-workspace-path';
 
 /**
  * The caller's personal knowledge folder, for the rows below it: where it is
- * (a workspace path), whether it is on disk yet, and how to make it. A write
- * into it before it exists makes it first (`beforePersonalWrite`), so its
- * private rules land before anything that should be under them.
+ * (a workspace path) and how to make it. Every write into it asks for it
+ * first (`beforePersonalWrite`), so its private rules land before anything
+ * that should be under them.
  */
 interface PersonalFolder {
   path: string;
-  exists: boolean;
   /** Makes the folder; answers its workspace path, which the server found by the id. */
   ensure(): Promise<string>;
 }
@@ -1074,16 +1082,18 @@ const PersonalFolderContext = createContext<PersonalFolder | null>(null);
 /**
  * `target` as a write may use it: unchanged — and at once, so every other
  * write is sent exactly when it was — unless it is inside the personal
- * folder and that folder is not there yet. Then the folder is made first and
- * the path re-rooted on the one the server answered (the folder is found by
- * the id, so it may sit under an older email part); a folder that cannot be
- * made rejects, and the write is not attempted.
+ * folder. Then the server is asked for the folder first, every time: it
+ * makes the folder or gives an unprovisioned one its private rules, and the
+ * path is re-rooted on the one it answered (found by the id, so it may sit
+ * under an older email part). The tree's own view of the folder decides
+ * nothing here; a folder that cannot be made rejects, and the write is not
+ * attempted.
  */
 function useBeforePersonalWrite(): (target: string) => string | Promise<string> {
   const personal = useContext(PersonalFolderContext);
   return useCallback(
     (target: string) => {
-      if (!personal || personal.exists || !isInsideFolder(target, personal.path)) return target;
+      if (!personal || !isInsideFolder(target, personal.path)) return target;
       return personal.ensure().then((made) => made + target.slice(personal.path.length));
     },
     [personal],
@@ -1732,6 +1742,7 @@ export function FileTreeNode({
             renameRefusal={platformRefusal}
             deletable={!reserved}
             onDownload={absent ? undefined : handleDownload}
+            unprovisioned={privateMark && absent}
             extraItems={nav.menuItems?.(entry)}
             returnFocusTo={rowRef}
           />
@@ -2646,7 +2657,6 @@ export function FileExplorer({
       personal && kbDirName
         ? {
             path: personal.entry.relativePath,
-            exists: personal.exists,
             ensure: async () => `${kbDirName}/${(await ensurePersonalKnowledgeFolder()).path}`,
           }
         : null,

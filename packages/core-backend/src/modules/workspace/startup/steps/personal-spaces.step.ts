@@ -15,6 +15,7 @@ import {
 import { spliceGrant } from '../../../access-model/index.js';
 import { isAbsence, type IFsProbe } from '../../../../shared/fs.contract.js';
 import type { KbBranch, OnServerStart, ServerStartContext, StepResult } from '../on-server-start.js';
+import { claimedBy } from './personal-plugins-layout.step.js';
 
 /**
  * Keep every personal space closed to everyone but its owner — Admin
@@ -71,7 +72,11 @@ export class PersonalSpacesStep implements OnServerStart {
     const knowledgeSpaces = new Set<string>();
     const spaces: string[] = [];
     for (const root of [pluginsDir, knowledgeBaseDir]) {
-      for (const leaf of await this.folders(repoDir, `${root}/${PERSONAL_DIR}`)) {
+      const inside = (await this.disk.listDir(path.join(repoDir, root, PERSONAL_DIR))) ?? [];
+      // A plugin that holds the name under the plugins root (the move refused
+      // for that reason) is that plugin: its subfolders are nobody's space.
+      if (root === pluginsDir && claimedBy(inside) !== null) continue;
+      for (const leaf of inside.filter((e) => e.isDirectory()).map((e) => e.name)) {
         const space = `${root}/${PERSONAL_DIR}/${leaf}`;
         spaces.push(space);
         if (root === knowledgeBaseDir) knowledgeSpaces.add(space);

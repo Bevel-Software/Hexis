@@ -37,8 +37,11 @@ the manifest. Each is idempotent, so a second start writes nothing.
 
 The first start of 0.45 moves every personal plugin from
 `<plugins root>/personal-<id>/` to `<plugins root>/personal/<email part>-<id>/`,
-in one commit per branch, drafts included. Nothing else about a plugin changes:
-its identifier, display name, skills, tools and access rules stay as they were.
+in one commit per branch, drafts included. The move changes nothing but the
+path: identifier, display name, skills, tools and access file go with the
+folder as they are. (A separate start-up step, the one that keeps personal
+spaces closed, then adds `deny everyone` to the read rules of any personal
+folder seeded before that denial existed, as it already did at the old path.)
 Links people saved to the old paths stop working.
 
 A folder that cannot move stays where it is and keeps working there; the boot

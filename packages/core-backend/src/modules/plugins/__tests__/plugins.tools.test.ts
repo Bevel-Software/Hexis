@@ -11,7 +11,7 @@ import { testKbContext } from '../../../__tests__/kb-context.js';
 import { CLIENT_SHORT_CUT, TOOL_DESCRIPTION_CAP, clientVisibleLength } from '../../tool-registry/description-length.js';
 import { GUIDE_FIRST_SENTENCE } from '../../tool-registry/guide-first.js';
 import { registerPluginsTools, CREATE_PLUGIN, myKnowledgeFolderDef, myPluginDef, myPluginDescription } from '../plugins.tools.js';
-import { declaresWrite } from '../../tool-registry/index.js';
+import { createManualRoutes } from '../../tool-registry/index.js';
 import { createPluginCreationRoutes } from '../plugins.routes.js';
 import { PluginProvisionError } from '../plugin-provision.service.js';
 import type { IAgentScopeResolver } from '../../agent-scope/index.js';
@@ -95,11 +95,36 @@ describe('what my_knowledge_folder tells an agent', () => {
     expect(description).toContain('`Docs/personal/<email part>-<id>`');
   });
 
-  it('is hosted at POST /api/knowledge/personal, takes nothing, and is a write tool a read-only connection is not offered', () => {
+  it('is hosted at POST /api/knowledge/personal and takes nothing', () => {
     const def = myKnowledgeFolderDef(DEFAULT_KB_LAYOUT);
     expect((def.tool_call_template as { url: string }).url).toBe('${API_URL}/api/knowledge/personal');
     expect((def.tool_call_template as { http_method: string }).http_method).toBe('POST');
-    expect(declaresWrite(def)).toBe(true);
+  });
+
+  it('is left out of the manual a read-only connection is served, and offered to a read-write one', async () => {
+    const registry = new ToolRegistry();
+    registerPluginsTools(registry, testKbContext());
+    let scope: 'read' | 'write' = 'read';
+    const app = express();
+    app.use(
+      createManualRoutes(registry, (req, _res, next) => {
+        req.toolAuth = { source: 'internal', scope, userId: ALICE.id };
+        next();
+      }),
+    );
+    const server = await new Promise<HttpServer>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const { port } = server.address() as { port: number };
+      const names = async () =>
+        ((await (await fetch(`http://127.0.0.1:${port}/agent/internal/utcp`)).json()) as { tools: { name: string }[] }).tools.map((t) => t.name);
+      expect(await names()).not.toContain('my_knowledge_folder');
+      scope = 'write';
+      expect(await names()).toContain('my_knowledge_folder');
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
   });
 });
 

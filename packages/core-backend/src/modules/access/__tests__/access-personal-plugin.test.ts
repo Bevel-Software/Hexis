@@ -119,11 +119,16 @@ describe('the seeded access templates, resolved', () => {
         const got = await svc.canReadBatch(workspaceId, reader, privatePaths);
         expect([...got.values()], reader).toEqual([false, false, false]);
         expect(await svc.canWrite(workspaceId, reader, 'KnowledgeBase/personal/ali-u1/new.md'), reader).toBe(false);
+        expect(await svc.canWrite(workspaceId, reader, 'Plugins/personal/ali-u1/skills/new/SKILL.md'), reader).toBe(false);
+        expect(await svc.canOwner(workspaceId, reader, 'KnowledgeBase/personal/ali-u1'), reader).toBe(false);
+        expect(await svc.canOwner(workspaceId, reader, 'Plugins/personal/ali-u1'), reader).toBe(false);
       }
       const owner = await svc.canReadBatch(workspaceId, OWNER.email, privatePaths);
       expect([...owner.values()]).toEqual([true, true, true]);
-      expect(await svc.canWrite(workspaceId, OWNER.email, 'KnowledgeBase/personal/ali-u1/new.md')).toBe(true);
-      expect(await svc.canOwner(workspaceId, OWNER.email, 'KnowledgeBase/personal/ali-u1')).toBe(true);
+      for (const folder of ['KnowledgeBase/personal/ali-u1', 'Plugins/personal/ali-u1']) {
+        expect(await svc.canWrite(workspaceId, OWNER.email, `${folder}/new.md`), folder).toBe(true);
+        expect(await svc.canOwner(workspaceId, OWNER.email, folder), folder).toBe(true);
+      }
     }
   });
 
