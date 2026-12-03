@@ -72,7 +72,13 @@ export class DraftSavesService {
       .insert(draftSaves)
       // What the file held before is the FIRST save's to say: a later save of the row was made over that save, and leaves it.
       .values({ workspaceId: canonicalWorkspaceId(input.workspaceId), branch: input.branch, path: input.path, baseBlobId: input.baseBlobId ?? null, ...row })
-      .onConflictDoUpdate({ target: [draftSaves.workspaceId, draftSaves.path], set: row });
+      .onConflictDoUpdate({
+        target: [draftSaves.workspaceId, draftSaves.path],
+        // Once a save of the file touched access, the file's waiting change
+        // does until it is committed: a later save judges only its own step
+        // (rules taken out, then a plain edit), and would say it does not.
+        set: { ...row, touchesAccess: sql`${draftSaves.touchesAccess} or ${input.touchesAccess ?? false}` },
+      });
   }
 
   /** Record several saves together: all of them, or none (a move is a save at each end). */

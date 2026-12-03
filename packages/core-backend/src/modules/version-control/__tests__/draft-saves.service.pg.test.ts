@@ -85,6 +85,19 @@ describe.skipIf(!PG_ADMIN_URL)('DraftSavesService', () => {
     expect(await base()).toBeNull();
   });
 
+  it('keeps a file\'s waiting change marked as touching access through a later plain save of it, until the row is gone', async () => {
+    const ws = 'ann%2Faccess';
+    const save = (touchesAccess: boolean) =>
+      saves.record({ workspaceId: ws, branch: 'ann/access', path: 'Page.md', blobId: BLOB_A, mode: '100644', touchesAccess, ...ANN });
+    await save(true);
+    await save(false);
+    expect((await saves.saveAt(ws, 'Page.md'))!.touchesAccess).toBe(true);
+    // Committed, the row goes; the next save of the file says for itself.
+    await saves.removeBundled(ws, await saves.savesOf(ws));
+    await save(false);
+    expect((await saves.saveAt(ws, 'Page.md'))!.touchesAccess).toBe(false);
+  });
+
   it('names the drafts with a save older than a moment, for the bundler', async () => {
     const ws = 'cy%2Fdraft';
     await saves.record({ workspaceId: ws, branch: 'cy/draft', path: 'C.md', blobId: BLOB_A, mode: '100644', ...ANN });
