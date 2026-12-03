@@ -233,7 +233,9 @@ describe('the read tools on a draft with no checkout', () => {
     expect(answer(3).status).toBe(200);
     expect(JSON.stringify(answer(3).body)).toContain('Notes.md');
     expect(JSON.stringify(answer(3).body)).toContain('{"name":"data.csv","type":"file","size":8'); // a,b 1,2
-    expect(answer(4).status).toBe(200);
+    // Closed/ is the admins': its listing answers as a path that is not there.
+    expect(answer(4).status).toBe(404);
+    expect(answer(5).status).toBe(404);
     expect(JSON.stringify(answer(4).body)).not.toContain('Secret.md');
     expect(answer(10).body).toMatchObject({ content: DRAFT_FILES['KnowledgeBase/Team/Notes.md'] });
     expect(answer(13).status).toBe(403); // Closed/ is the admins'
