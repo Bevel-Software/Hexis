@@ -35,15 +35,21 @@ he approves the pictures.
   `window.__APP_REG__` is set.
 - `apps/web/mock-app-reg.html` + `apps/web/src/mock-app-reg.tsx`: renders the
   REAL page on canned data (fetch is stubbed). Screens by `?s=`: `today`,
-  `closed`, `closed-ok`, `open`, `open-no-expiry`, `other`, `menu`,
-  `extended`, `reveal`, `empty`, `error`, `member`.
+  `member`, `closed`, `closed-ok`, `closed-error`, `open`, `open-no-expiry`,
+  `long`, `other`, `menu`, `extending`, `extend-failed`, `extended`,
+  `confirm-secret`, `confirm-remove`, `values`, `registering`,
+  `register-failed`, `reveal`, `reveal-values`, `registered`, `empty`,
+  `error`.
 - `ux-mock/shoot.mjs`: the screenshot script. With the mock running,
   `node ux-mock/shoot.mjs` retakes every screen at 1440, 700 and 375.
-- `ux-mock/shots-round-1/`: the first screenshots, kept for comparison. The
-  700 and 375 ones predate the last round-1 fix.
-- `ux-mock/shots-round-2/` and `ux-mock/UX-Mock.md`: round 2. Every screen
-  retaken and looked at, the never-expires variant added, the pictures in
-  reading order with the open questions at the end. Start there.
+- `ux-mock/shots-round-1/`: the first screenshots, kept for comparison. They
+  show the design before the audit.
+- `ux-mock/UX-Mock.md` and `ux-mock/shots-round-2/`: the review document.
+  Every screen in reading order, the never-expires variant, what the audit
+  found, and the open questions at the end. Start there.
+- `ux-mock/audit-2026-12-04/`: the audit by a fresh reviewer (`AUDIT.md`,
+  `index.html`), the recheck after the fixes (`recheck/`), and `STATUS.md`
+  with one line per finding. `plan.json` retakes its captures.
 
 Run it: `pnpm install`, `pnpm --filter @bevel-software/platform-shared build`,
 then `npx vite --port 5181 --host 127.0.0.1` in `apps/web`, and open
@@ -54,33 +60,37 @@ then `npx vite --port 5181 --host 127.0.0.1` in `apps/web`, and open
 - A fourth closed row, admins only, in the same accordion group as API keys.
   Closed, its right side says the worst state: "1 secret expired" (danger),
   "1 secret expires soon" (wait), else "3 active".
-- Open: one hint line; a two-way choice (Microsoft Copilot / Another agent,
-  which reveals a Redirect address field); Name + Register; then the list.
-- Each registration: name; a meta line that leads with the secret's state in
-  words ("Secret expired 29 Nov, sign-ins fail", "Secret expires in 12 days",
-  "Secret expires 2 Sep 2027"), then people signed in and last used. One
-  button, "Extend 1 year", only where the secret is running out or has run
-  out. A "..." menu on every row: New secret..., Show setup values, Remove...
-- Register (and New secret) open "Save this secret now": Client ID, Client
-  secret, Authorization URL, Token URL and refresh URL, Scope, each with copy.
+- Open: one hint line; then the list; then, under a small "New registration"
+  label, a two-way choice (Microsoft Copilot / Another agent, which reveals a
+  Redirect address field) and Name + Register. Register is off until filled.
+- Each registration: name (cut when long, whole on hover); a meta line that
+  leads with the secret's state in words ("Secret expired 5d ago, sign-ins
+  fail", a dot and "Secret expires in 12 days", "Secret expires Sep 2,
+  2027"), then "Used by 14 people" and last used. One button, "Extend 1
+  year", only where the secret is running out or has run out. After it, the
+  row says "Secret extended to Dec 4, 2027. Nothing to change in Copilot."
+  A "..." menu on every row: New secret..., Show setup values, Remove
+  registration... The first and the last ask first.
+- Register (and New secret) open "Save this secret now": the client secret
+  alone, and one closed row "Setup values" with Client ID, Authorization URL,
+  Token URL and refresh URL, and Scope, each with copy. "Show setup values"
+  opens the same values without the secret.
 
 ## Still to do
 
-Round 2 did item 1 and item 4. Item 2 is open: the skill it names was not in
-the environment round 2 ran in (see "What was not done" in UX-Mock.md).
-
-1. Read every screenshot. Two fixes were applied and are unverified: the
-   dialog's fields are now full width (values were cut in a two-column grid),
-   and at phone width a row's actions wrap under its text (the name was cut).
-2. Run the checks of `references/ui-heuristics.md` section 9 of the
-   create-ui-design skill on every state at 1440, 700 and 375.
-3. Follow the rules in that skill, in Hexis's
+1. Done: every screenshot was read, at all three widths.
+2. Done another way: the mock was audited with the `audit-ux` skill by a
+   fresh reviewer, and its findings in the mock were fixed. The verdict and
+   what is left are in UX-Mock.md, section "The audit".
+3. Standing rules for any further change: the create-ui-design skill, Hexis's
    `KnowledgeBase/Engineering/Knowledge/Hexis/UX-Principles.md` (Bevel KB) and
    Juan's house style: minimal, title plus one action, no explanatory text
    beyond one hint line, one name per thing, no em dashes in UI copy, invented
    people and companies only (acme.com).
-4. Put the result where Juan can review it without his computer (see the
-   brief the agent was started with).
+4. Done: the result is `ux-mock/UX-Mock.md` on this branch, readable on
+   GitHub.
+5. Next: Juan answers the four questions below. No ticket and no product code
+   before that.
 
 ## Open questions for Juan (ask, do not decide)
 

@@ -6,21 +6,24 @@ proposed row added for admins. Background and the reason for the work are in
 [HANDOFF.md](HANDOFF.md).
 
 Every screen is shown at three widths: 1440 (cropped to the page's 800px
-column), 700 and 375. All files are in [shots-round-2/](shots-round-2/).
+column), 700 and 375. All 69 files are in [shots-round-2/](shots-round-2/).
+The mock is static: each picture is one state, reached by its address, and the
+new row's buttons do nothing when clicked.
 
-## The proposal in five lines
+## The proposal in six lines
 
 - A fourth row, "App registrations", for admins only, under the two rows that
   are there today.
 - Closed, its right side says the worst state: "1 secret expired", "1 secret
   expires soon", or "3 active".
-- Open: one hint line, a two-way choice (Microsoft Copilot or another agent),
-  a name and Register, then the list.
+- Open: one hint line, then the list, then the form that adds one.
 - Each registration says its secret's state first, in words. One button,
   "Extend 1 year", only where a secret is running out or has run out. The rest
-  is in the "..." menu.
-- Register and "New secret..." open "Save this secret now" with the five
-  values Copilot asks for, each with a copy button.
+  is in the "..." menu: New secret, Show setup values, Remove registration.
+- After "Extend 1 year" the row says what happened and that nothing changes in
+  the agent.
+- Register and "New secret..." open "Save this secret now": the secret alone,
+  the values that never change in one closed row.
 
 ## 1. Today
 
@@ -31,8 +34,8 @@ The page as it is in 0.44.0. Admin view.
 
 ## 2. What a member sees
 
-No change. The new row is for admins only, so a member's page is the same as
-today.
+No change. The new row is for admins only. The audit compared this picture with
+"today" and found them identical at all three widths.
 
 <img src="shots-round-2/member-1440.png" width="100%">
 <img src="shots-round-2/member-700.png" width="58%"> <img src="shots-round-2/member-375.png" width="31%">
@@ -53,9 +56,11 @@ Same wording as the API keys row above it.
 
 ## 5. Open
 
-One expired secret, one that expires in 12 days, one that is fine. On a phone
-the secret's state gets its own line, "Extend 1 year" drops under the text and
-the menu stays in the row's top corner.
+One expired secret, one that expires in 12 days, one that is fine. The list
+comes first, because an admin returns here to keep a registration working. The
+form that adds one sits under it, under its own small label. "Expires soon" is
+a dot and plain words. On a phone the secret's state gets its own line, the fix
+drops under the text and the menu stays in the row's top corner.
 
 <img src="shots-round-2/open-1440.png" width="100%">
 <img src="shots-round-2/open-700.png" width="58%"> <img src="shots-round-2/open-375.png" width="31%">
@@ -64,8 +69,8 @@ the menu stays in the row's top corner.
 
 The same screen if a registration made here has no expiry, like an API key on
 the same page (open question 1). The secret line gives way to "Registered",
-"Extend 1 year" goes away, and the closed row always reads "3 active". The menu
-and the dialog stay as they are.
+"Extend 1 year" and both warning states go away, and the closed row always
+reads "3 active". The menu and the dialogs stay as they are.
 
 | Open, as mocked (expires after a year) | Variant (never expires) |
 | --- | --- |
@@ -73,14 +78,21 @@ and the dialog stay as they are.
 | <img src="shots-round-2/open-700.png"> | <img src="shots-round-2/open-no-expiry-700.png"> |
 | <img src="shots-round-2/open-375.png" width="70%"> | <img src="shots-round-2/open-no-expiry-375.png" width="70%"> |
 
-## 6. Registering another agent
+## 6. Extend 1 year
 
-Copilot's redirect address is always the same, so it is not asked for. Another
-agent needs it, so the choice reveals a second field. On a phone the two fields
-take a line each.
+While it runs, the button says so and is off.
 
-<img src="shots-round-2/other-1440.png" width="100%">
-<img src="shots-round-2/other-700.png" width="58%"> <img src="shots-round-2/other-375.png" width="31%">
+<img src="shots-round-2/extending-1440.png" width="45%"> <img src="shots-round-2/extending-700.png" width="33%"> <img src="shots-round-2/extending-375.png" width="18%">
+
+Done. The row says what happened and that nothing changes in Copilot: the same
+secret works again. The row's summary falls back to the next worst state.
+
+<img src="shots-round-2/extended-1440.png" width="100%">
+<img src="shots-round-2/extended-700.png" width="58%"> <img src="shots-round-2/extended-375.png" width="31%">
+
+If it fails, the failure is said above the list and the button is back.
+
+<img src="shots-round-2/extend-failed-1440.png" width="45%"> <img src="shots-round-2/extend-failed-700.png" width="33%"> <img src="shots-round-2/extend-failed-375.png" width="18%">
 
 ## 7. The menu on a registration
 
@@ -90,73 +102,152 @@ part of the row, as the app's other menus do.
 <img src="shots-round-2/menu-1440.png" width="100%">
 <img src="shots-round-2/menu-700.png" width="58%"> <img src="shots-round-2/menu-375.png" width="31%">
 
-## 8. After "Extend 1 year" on the expired one
+## 8. New secret asks first
 
-The first row is fine again, its button is gone, and the row's summary falls
-back to the next worst state.
+The current secret stops working at once, so the product's own confirm says so.
 
-<img src="shots-round-2/extended-1440.png" width="100%">
-<img src="shots-round-2/extended-700.png" width="58%"> <img src="shots-round-2/extended-375.png" width="31%">
+<img src="shots-round-2/confirm-secret-1440.png" width="45%"> <img src="shots-round-2/confirm-secret-700.png" width="33%"> <img src="shots-round-2/confirm-secret-375.png" width="18%">
 
-## 9. Save this secret now
+## 9. Remove registration asks first
 
-Opens after Register and after "New secret...". It has no close button: the
-only way out is "Done: I've saved it". On a phone a long value wraps so it is
-shown whole.
+<img src="shots-round-2/confirm-remove-1440.png" width="45%"> <img src="shots-round-2/confirm-remove-700.png" width="33%"> <img src="shots-round-2/confirm-remove-375.png" width="18%">
+
+## 10. Show setup values
+
+The values that never change, any time, without the secret.
+
+<img src="shots-round-2/values-1440.png" width="45%"> <img src="shots-round-2/values-700.png" width="33%"> <img src="shots-round-2/values-375.png" width="18%">
+
+## 11. Registering
+
+Register is off until there is a name. Copilot's redirect address is always the
+same, so it is not asked for. Another agent needs it, so the choice reveals a
+second field, and Register waits for both. On a phone the two fields take a
+line each.
+
+<img src="shots-round-2/other-1440.png" width="100%">
+<img src="shots-round-2/other-700.png" width="58%"> <img src="shots-round-2/other-375.png" width="31%">
+
+While it runs:
+
+<img src="shots-round-2/registering-1440.png" width="45%"> <img src="shots-round-2/registering-700.png" width="33%"> <img src="shots-round-2/registering-375.png" width="18%">
+
+If it fails, the name stays in the field and the failure is said under it:
+
+<img src="shots-round-2/register-failed-1440.png" width="45%"> <img src="shots-round-2/register-failed-700.png" width="33%"> <img src="shots-round-2/register-failed-375.png" width="18%">
+
+## 12. Save this secret now
+
+Opens after Register and after "New secret...". The secret is the one thing
+shown once, so it stands alone. It has no close button: the only way out is
+"Done: I've saved it". On a phone a long value wraps so it is shown whole.
 
 <img src="shots-round-2/reveal-1440.png" width="100%">
 <img src="shots-round-2/reveal-700.png" width="58%"> <img src="shots-round-2/reveal-375.png" width="31%">
 
-## 10. No registrations yet
+With the closed row opened:
 
-<img src="shots-round-2/empty-1440.png" width="100%">
-<img src="shots-round-2/empty-700.png" width="58%"> <img src="shots-round-2/empty-375.png" width="31%">
+<img src="shots-round-2/reveal-values-1440.png" width="45%"> <img src="shots-round-2/reveal-values-700.png" width="33%"> <img src="shots-round-2/reveal-values-375.png" width="18%">
 
-## 11. The list could not be loaded
+## 13. Where a new registration lands
 
-<img src="shots-round-2/error-1440.png" width="100%">
-<img src="shots-round-2/error-700.png" width="58%"> <img src="shots-round-2/error-375.png" width="31%">
+First in the list, "Not used yet".
 
-## What changed since round 1
+<img src="shots-round-2/registered-1440.png" width="45%"> <img src="shots-round-2/registered-700.png" width="33%"> <img src="shots-round-2/registered-375.png" width="18%">
 
-All 36 screenshots were retaken after the last change and each one was looked
-at.
+## 14. The edges
 
-- The two fixes round 1 left unverified hold: the dialog's fields are full
-  width and no value is cut at 1440 or 700, and at 375 a row's name is no
-  longer cut.
-- Dialog at 375: long values (client ID, secret, authorization URL) were cut
-  after one line. They now wrap and show whole.
-- "Another agent" at 375: the name and redirect fields were squeezed so far
-  that both placeholders were cut. Each field now takes its own line.
-- List rows at 375: the meta line broke in the middle of a fact ("14 people /
-  signed in"), and the "..." button sat in a different place from row to row.
-  The secret's state now has its own line, facts stay whole, the button under
-  the text is left aligned and the menu is always in the top corner.
-- Sample data: two registrations carried the names of real products. They are
-  now "Acme Copilot (test)" and "Helpdesk assistant".
-- The 700 and 375 pictures are cropped to the content, like the 1440 ones.
-- New screen: the never-expires variant in 5b.
+No registrations yet:
+
+<img src="shots-round-2/empty-1440.png" width="45%"> <img src="shots-round-2/empty-700.png" width="33%"> <img src="shots-round-2/empty-375.png" width="18%">
+
+The list could not be loaded, row open and row closed:
+
+<img src="shots-round-2/error-1440.png" width="45%"> <img src="shots-round-2/error-700.png" width="33%"> <img src="shots-round-2/error-375.png" width="18%">
+
+<img src="shots-round-2/closed-error-1440.png" width="45%"> <img src="shots-round-2/closed-error-700.png" width="33%"> <img src="shots-round-2/closed-error-375.png" width="18%">
+
+Long names. One with no place to break is cut, with the whole name on hover.
+The name field takes 200 characters at most, like the API keys field.
+
+<img src="shots-round-2/long-1440.png" width="45%"> <img src="shots-round-2/long-700.png" width="33%"> <img src="shots-round-2/long-375.png" width="18%">
+
+## The audit (audit-ux)
+
+The mock was audited with the `audit-ux` skill, version 0.6.0, by a fresh
+reviewer who did not build it and saw none of the builder's notes. The report
+is [audit-2026-12-04/AUDIT.md](audit-2026-12-04/AUDIT.md), with a browsable
+page beside it (`index.html`). It is an expert inspection of a static mock, not
+a user test.
+
+**First verdict: Not done, 3 of 8.** One thing, aim met and one reader passed.
+The reviewer said plainly that no redesign is needed: everything that failed
+could be repaired in the mock.
+
+**The recheck of the fixed mock is still running.** This section gets its
+verdict when it reports. Until then the screen counts as Not done.
+
+What the audit found in the mock, and what was changed:
+
+| Finding | What was wrong | What changed |
+| --- | --- | --- |
+| F01 | The dialog showed five values to copy at one weight, the one-time secret second | The secret stands alone. The other four wait in one closed row (screen 12) |
+| F02 | With a secret expired, the add form sat above the one to repair | The list leads, the form is under it (screen 5) |
+| F03 | The switch read as tabs over the list | It sits with the form, under a "New registration" label |
+| F04 | Nothing said what "Extend 1 year" did to the secret | The row says "Secret extended to ... Nothing to change in Copilot." (screen 6) |
+| F05 | A long name ran over the button, and off the page on a phone | Cut, whole on hover, 200 characters at most (screen 14) |
+| F06 | "Expires soon" was amber text at 2.81 to 1 | A dot and plain words |
+| F07 | Register looked ready with an empty name | Off until filled |
+| F08 | Menu items had no icons, "Remove..." did not name its object | Icons, "Remove registration..." (screen 7) |
+| F09 | "14 people signed in": ever or now? | "Used by 14 people" |
+| F10 | Dates written by hand in another order than the product's | The page's own formatter |
+| F11 | Confirm, waiting, failed and landing states were not drawn | Ten new states (screens 6, 8, 9, 10, 11, 13, 14) |
+
+Four more findings (F12 to F15) are in the existing page, not the mock. They
+are in the report and were left alone.
+
+**Cold reads.** Fresh models that saw one picture each and four questions. After
+the fixes they named the right first action on every screen. The reader of the
+extended row answered "No" to "do you have to change anything in Copilot now?".
+The reader of the dialog said which value is shown once and which can be shown
+again. Two things readers still asked:
+
+- Before the click, whether "Extend 1 year" keeps the same secret. The row says
+  so only after. This goes away if registrations never expire (question 1).
+- What "Used by 14 people" counts, and over what period.
+
+What the audit's evidence says about the open questions, without deciding them:
+
+- **Expiry.** With expiry, readers went straight to the right fix. The variant
+  without it has no fix button and no warning states at all.
+- **Place.** A member's page does not change by one pixel and the admin's page
+  stays one screen. But the page then has three things that sound like "add an
+  agent", and readers could not tell Register from "Connect another agent".
+- **Name.** The reader who saw only the closed row did not understand "App
+  registrations". Readers who saw the hint line under it did.
+- **Which clients.** One reader looked for Claude in the list and did not find
+  it.
+
+One fact checked for F04: in the MCP SDK the product uses (1.30.0), a secret is
+refused only while its expiry date is in the past. Moving the date forward
+makes the same secret valid again, so "Nothing to change in Copilot" is true as
+long as the product only moves the date.
 
 ## What was not done
 
-- `audit-ux` was not run. It does not exist in the environment this was
-  finished in: not as a skill, a command, a script or a plugin.
-- The create-ui-design skill and the UX principles page named in the handoff
-  are not there either, so the checks of its section 9 were not run against
-  the text. What was checked instead: every picture by eye for cut, cramped
-  or wrong-state content, and a script check on every screen and width for
-  text cut by its box, anything wider than the window, content that still
-  scrolls, and console errors. All came back clean.
+- No real person tried the screen, and nothing was tested in the product: the
+  mock's buttons do nothing.
+- Keyboard use of the menu, where focus goes when a layer closes, and what a
+  browser that refuses the clipboard shows were not reached.
 - In the product, the dialog's values should stay fields that can be selected
-  from the keyboard and still grow on a phone. The mock uses the wrapping
-  block instead, because the field does not grow.
+  from the keyboard and still grow on a phone. The mock uses the wrapping block
+  instead, because the field does not grow.
 
 ## Open questions
 
-1. **Expiry.** A year with a warning and "Extend 1 year" (screen 5), or no
-   expiry at all for registrations made here, like API keys on the same page
-   (screen 5b)?
+1. **Expiry.** A year with a warning and "Extend 1 year" (screens 5 and 6), or
+   no expiry at all for registrations made here, like API keys on the same
+   page (screen 5b)?
 2. **Place.** This row on External agent access, as asked, or a card on the
    Deployment page, where the other workspace-wide setting ("What agents are
    told") went in 0.44.0?

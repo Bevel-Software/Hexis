@@ -1,0 +1,250 @@
+[
+  {
+    "image": "screenshots/reveal-1440.png",
+    "out": "annotated/f01-reveal-1440.png",
+    "scale": 1,
+    "title": "F01. Reveal dialog at 1440: five values to copy at one weight, the one-time secret is second",
+    "boxes": [
+      {
+        "rect": "rects.copy2",
+        "from": "measures/reveal-1440.json",
+        "label": "The only one-time value",
+        "note": "The client secret is the one thing that cannot be read again. It sits second and looks like the other four."
+      },
+      {
+        "rect": "rects.copy1",
+        "from": "measures/reveal-1440.json",
+        "label": "Copy 1 of 5, and where focus lands",
+        "note": "Keyboard focus opens on Copy client ID, not on the secret."
+      },
+      {
+        "rect": "rects.copy3",
+        "from": "measures/reveal-1440.json",
+        "label": "Copy 3 of 5"
+      },
+      {
+        "rect": "rects.copy4",
+        "from": "measures/reveal-1440.json",
+        "label": "Copy 4 of 5",
+        "note": "One field named as two: Token URL and refresh URL."
+      },
+      {
+        "rect": "rects.copy5",
+        "from": "measures/reveal-1440.json",
+        "label": "Copy 5 of 5"
+      },
+      {
+        "rect": "rects.dhint",
+        "from": "measures/reveal-1440.json",
+        "label": "Says which place, not which registration",
+        "note": "Names Copilot also when the registration is for another agent (state not drawn)."
+      }
+    ]
+  },
+  {
+    "image": "screenshots/open-1440.png",
+    "out": "annotated/f02-open-1440.png",
+    "scale": 1,
+    "title": "F02 and F03. Open row at 1440 with one secret expired: the form to add a registration sits above the one to repair",
+    "boxes": [
+      {
+        "rect": [
+          377,
+          446,
+          686,
+          36
+        ],
+        "label": "Leads: add a new registration",
+        "note": "Switch, name field and Register take 82px between the hint and the list. The admin came for the red line below."
+      },
+      {
+        "rect": "rects.choice",
+        "from": "measures/open-1440.json",
+        "label": "Reads as tabs over the list (F03)",
+        "note": "Two of three cold readers could not tell if it filters the list or only changes the form."
+      },
+      {
+        "rect": "rects.li1",
+        "from": "measures/open-1440.json",
+        "label": "The job of this state",
+        "note": "The expired registration and its one fix start 170px below the row's top edge."
+      },
+      {
+        "rect": "rects.extend1",
+        "from": "measures/open-1440.json",
+        "label": "The fix",
+        "note": "Same size and weight as the same button on the row that is only expiring soon, and smaller than Register."
+      }
+    ]
+  },
+  {
+    "image": "screenshots/extended-1440.png",
+    "out": "annotated/f04-extended-1440.png",
+    "scale": 1,
+    "title": "F04. After Extend 1 year at 1440: nothing says what was done or what it means for Copilot",
+    "boxes": [
+      {
+        "rect": "rects.li1",
+        "from": "measures/extended-1440.json",
+        "label": "The result",
+        "note": "Only the date changed and the button went away. No line says the same secret works again and nothing needs changing in Copilot. No Undo."
+      },
+      {
+        "rect": "rects.status",
+        "from": "measures/extended-1440.json",
+        "label": "Status moved on to the next warning",
+        "note": "Correct, but it reads as if a warning is still open for the row just fixed."
+      }
+    ]
+  },
+  {
+    "image": "screenshots/b-open-long-names-1440.png",
+    "out": "annotated/f05-long-names-1440.png",
+    "scale": 1,
+    "title": "F05. Long names at 1440 (names injected by the audit as a sample): an unbroken name runs over the action",
+    "boxes": [
+      {
+        "rect": [
+          390,
+          581,
+          584,
+          20
+        ],
+        "label": "Name painted over Extend 1 year",
+        "note": "A name without spaces does not wrap or shorten. The API keys row beside it cuts long names and shows the full one on hover."
+      },
+      {
+        "rect": [
+          390,
+          505,
+          502,
+          40
+        ],
+        "label": "A name with spaces wraps",
+        "note": "This holds: the row grows and the button stays clear."
+      }
+    ]
+  },
+  {
+    "image": "screenshots/b-open-long-names-375.png",
+    "out": "annotated/f05-long-names-375.png",
+    "scale": 1,
+    "title": "F05. Long names at 375 (sample): the name leaves the card and the page scrolls sideways",
+    "boxes": [
+      {
+        "rect": [
+          46,
+          686,
+          327,
+          22
+        ],
+        "label": "Runs out of the card",
+        "note": "Measured: the page overflows by 253px and the name covers the menu button."
+      }
+    ]
+  },
+  {
+    "image": "screenshots/extended-1440.png",
+    "out": "annotated/f06-contrast-1440.png",
+    "scale": 1,
+    "title": "F06. The expires-soon warning at 1440: amber text at 2.81 to 1",
+    "boxes": [
+      {
+        "rect": "rects.status",
+        "from": "measures/extended-1440.json",
+        "label": "2.81:1 at 11.5px",
+        "note": "Measured: #c79100 on white. The need is 4.5:1 for text this size."
+      },
+      {
+        "rect": [
+          390,
+          582,
+          136,
+          14
+        ],
+        "label": "2.81:1 at 11.5px",
+        "note": "The warning the admin opens the row to read is the faintest text in it."
+      }
+    ]
+  },
+  {
+    "image": "annotated/pair-keys-open-1440.png",
+    "out": "annotated/f07-register-enabled-1440.png",
+    "scale": 1,
+    "title": "F07 and F10. Sibling row and new row side by side at 1440",
+    "boxes": [
+      {
+        "rect": [
+          1004,
+          357,
+          102,
+          28
+        ],
+        "label": "Create key is off until a name is typed",
+        "note": "The existing row."
+      },
+      {
+        "rect": [
+          2498,
+          518,
+          84,
+          30
+        ],
+        "label": "Register looks ready with an empty name (F07)",
+        "note": "The mock draws it enabled, also with the redirect address empty."
+      },
+      {
+        "rect": [
+          428,
+          435,
+          224,
+          14
+        ],
+        "label": "Oct 25, 2026",
+        "note": "The existing row uses the product's date formatter."
+      },
+      {
+        "rect": [
+          1908,
+          709,
+          160,
+          14
+        ],
+        "label": "2 Sep 2027, 29 Nov (F10)",
+        "note": "The mock writes its dates by hand in another order."
+      }
+    ]
+  },
+  {
+    "image": "screenshots/menu-1440.png",
+    "out": "annotated/f08-menu-1440.png",
+    "scale": 1,
+    "title": "F08. The menu of one registration at 1440",
+    "boxes": [
+      {
+        "rect": "rects.menu",
+        "from": "measures/menu-1440.json",
+        "label": "No icons, and Remove does not say what",
+        "note": "The product's own more-menu gives every item an icon and names the object (Rename plugin). New secret has no drawn confirm, though the old secret would stop working."
+      }
+    ]
+  },
+  {
+    "image": "screenshots/open-375.png",
+    "out": "annotated/f09-people-375.png",
+    "scale": 1,
+    "title": "F09. Open row at 375: the counts under each name",
+    "boxes": [
+      {
+        "rect": [
+          46,
+          576,
+          215,
+          16
+        ],
+        "label": "14 people signed in",
+        "note": "Two cold readers asked: ever, or now? The row holds at this width: each fact stays whole and the fix drops under the text."
+      }
+    ]
+  }
+]

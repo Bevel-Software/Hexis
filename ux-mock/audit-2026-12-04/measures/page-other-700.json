@@ -1,0 +1,180 @@
+{
+  "area": {
+    "readingWords": 81,
+    "sentences": [
+      "Connected. Claude reached this knowledge base 2h ago.",
+      "For agents that ask for a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 29 Nov, sign-ins fail"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 2,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Connect another agent",
+        "Register",
+        "Extend 1 year",
+        "Extend 1 year"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 124,
+      "14": 3,
+      "15": 21,
+      "12.5": 204,
+      "11.5": 229
+    },
+    "textStyles": 11,
+    "boxes": 11
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 113,
+  "controls": 14,
+  "filled": [],
+  "fontSizes": {
+    "13": 124,
+    "14": 3,
+    "15": 21,
+    "12.5": 204,
+    "11.5": 229
+  },
+  "fontWeights": {
+    "400": 301,
+    "500": 179,
+    "600": 101
+  },
+  "boxes": 11,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        625,
+        516,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        625,
+        573,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        625,
+        630,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Secret expires in 12 days",
+      "ratio": 2.81,
+      "size": 11.5,
+      "colour": "#c79100",
+      "on": "#ffffff",
+      "box": [
+        54,
+        582,
+        136,
+        14
+      ]
+    },
+    {
+      "text": "Microsoft Copilot",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        43,
+        402,
+        306,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 41,
+      "count": 4
+    },
+    {
+      "x": 25,
+      "count": 3
+    },
+    {
+      "x": 54,
+      "count": 3
+    },
+    {
+      "x": 618,
+      "count": 3
+    },
+    {
+      "x": 500,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 25,
+      "onLine": 3,
+      "off": 24,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            24,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "44": 1,
+    "58": 1,
+    "189": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {},
+  "share": {}
+}

@@ -1,0 +1,152 @@
+{
+  "area": {
+    "readingWords": 28,
+    "sentences": [
+      "The secret is shown only now. Paste these into Copilot’s OAuth settings."
+    ],
+    "choices": 0,
+    "toCopy": 5,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 5
+    },
+    "textSizes": {
+      "13": 39,
+      "12.5": 221,
+      "11.5": 69
+    },
+    "textStyles": 5,
+    "boxes": 5
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 37,
+  "controls": 6,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 39,
+    "12.5": 221,
+    "11.5": 69
+  },
+  "fontWeights": {
+    "400": 290,
+    "500": 19,
+    "600": 20
+  },
+  "boxes": 6,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 79,
+      "count": 7
+    },
+    {
+      "x": 80,
+      "count": 5
+    },
+    {
+      "x": 589,
+      "count": 5
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 1,
+    "25": 1,
+    "58": 4
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy client ID",
+  "rects": {
+    "dialog": [
+      62,
+      188,
+      576,
+      524
+    ],
+    "dtitle": [
+      79,
+      201,
+      130,
+      20
+    ],
+    "dhint": [
+      79,
+      246,
+      542,
+      19
+    ],
+    "done": [
+      475,
+      663,
+      146,
+      36
+    ],
+    "copy1": [
+      589,
+      307,
+      24,
+      24
+    ],
+    "copy2": [
+      589,
+      382,
+      24,
+      24
+    ],
+    "copy3": [
+      589,
+      457,
+      24,
+      24
+    ],
+    "copy4": [
+      589,
+      531,
+      24,
+      24
+    ],
+    "copy5": [
+      589,
+      606,
+      24,
+      24
+    ]
+  },
+  "share": {
+    "dialog": 47.9,
+    "dtitle": 0.4,
+    "dhint": 1.6,
+    "done": 0.8,
+    "copy1": 0.1,
+    "copy2": 0.1,
+    "copy3": 0.1,
+    "copy4": 0.1,
+    "copy5": 0.1
+  }
+}

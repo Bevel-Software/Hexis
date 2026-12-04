@@ -1,0 +1,308 @@
+{
+  "area": {
+    "readingWords": 0,
+    "sentences": [],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [],
+      "quiet": 0
+    },
+    "textSizes": {
+      "13": 17,
+      "11.5": 14
+    },
+    "textStyles": 2,
+    "boxes": 0
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 31,
+  "controls": 4,
+  "filled": [],
+  "fontSizes": {
+    "13": 67,
+    "15": 21,
+    "12.5": 74,
+    "11.5": 30
+  },
+  "fontWeights": {
+    "400": 69,
+    "500": 35,
+    "600": 88
+  },
+  "boxes": 5,
+  "shadows": 0,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 361,
+      "count": 3
+    },
+    {
+      "x": 377,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 361,
+      "onLine": 3,
+      "off": 360,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            360,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "14": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "API keys 1 active",
+  "tabWalk": [
+    {
+      "name": "Connect another agent",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        377,
+        153,
+        163,
+        28
+      ]
+    },
+    {
+      "name": "API keys 1 active",
+      "tag": "summary",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        361,
+        211,
+        718,
+        44
+      ]
+    },
+    {
+      "name": "Install skills as native plugins Optional",
+      "tag": "summary",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        361,
+        268,
+        718,
+        44
+      ]
+    },
+    {
+      "name": "App registrations 1 secret expired",
+      "tag": "summary",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        361,
+        326,
+        718,
+        44
+      ]
+    },
+    {
+      "name": null,
+      "inDialog": null
+    },
+    {
+      "name": "Connect another agent",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        377,
+        153,
+        163,
+        28
+      ]
+    },
+    {
+      "name": "API keys 1 active",
+      "tag": "summary",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        361,
+        211,
+        718,
+        44
+      ]
+    }
+  ],
+  "rects": {
+    "row": [
+      360,
+      325,
+      720,
+      46
+    ],
+    "summary": [
+      361,
+      326,
+      718,
+      44
+    ],
+    "status": [
+      955,
+      339,
+      86,
+      17
+    ],
+    "hint": [
+      377,
+      369,
+      686,
+      19
+    ],
+    "choice": [
+      377,
+      400,
+      686,
+      34
+    ],
+    "name": null,
+    "redirect": null,
+    "register": null,
+    "list": [
+      377,
+      494,
+      686,
+      173
+    ],
+    "li1": [
+      378,
+      495,
+      684,
+      57
+    ],
+    "li2": [
+      378,
+      552,
+      684,
+      57
+    ],
+    "li3": [
+      378,
+      609,
+      684,
+      56
+    ],
+    "extend1": null,
+    "extend2": null,
+    "more1": [
+      1022,
+      509,
+      28,
+      28
+    ],
+    "more2": [
+      1022,
+      566,
+      28,
+      28
+    ],
+    "more3": [
+      1022,
+      623,
+      28,
+      28
+    ],
+    "meta1": [
+      390,
+      524,
+      502,
+      17
+    ],
+    "meta2": [
+      390,
+      581,
+      502,
+      17
+    ],
+    "menu": null,
+    "banner": null,
+    "retry": null,
+    "agent": [
+      360,
+      72,
+      720,
+      126
+    ],
+    "keys": [
+      360,
+      210,
+      720,
+      46
+    ],
+    "plugins": [
+      360,
+      267,
+      720,
+      46
+    ],
+    "title": [
+      360,
+      32,
+      160,
+      24
+    ],
+    "connect": [
+      377,
+      153,
+      163,
+      28
+    ]
+  },
+  "share": {
+    "row": 2.5,
+    "summary": 2.4,
+    "status": 0.1,
+    "hint": 1,
+    "choice": 1.8,
+    "list": 9.1,
+    "li1": 3,
+    "li2": 3,
+    "li3": 3,
+    "more1": 0.1,
+    "more2": 0.1,
+    "more3": 0.1,
+    "meta1": 0.6,
+    "meta2": 0.6,
+    "agent": 7,
+    "keys": 2.5,
+    "plugins": 2.5,
+    "title": 0.3,
+    "connect": 0.4
+  }
+}

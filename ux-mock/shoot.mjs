@@ -15,10 +15,10 @@ try {
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
-const ALL = 'today,member,closed,closed-ok,open,open-no-expiry,other,menu,extended,reveal,empty,error';
-const screens = (process.argv[2] ?? ALL).split(',');
-const widths = (process.argv[3] ?? '1440,700,375').split(',').map(Number);
-const out = resolve(process.argv[4] ?? `${here}/shots-round-2`);
+const ALL = 'today,member,closed,closed-ok,closed-error,open,open-no-expiry,long,other,menu,extending,extend-failed,extended,confirm-secret,confirm-remove,values,registering,register-failed,reveal,reveal-values,registered,empty,error';
+const screens = (process.argv[2] || ALL).split(',');
+const widths = (process.argv[3] || '1440,700,375').split(',').map(Number);
+const out = resolve(process.argv[4] || `${here}/shots-round-2`);
 mkdirSync(out, { recursive: true });
 
 const browser = await chromium.launch();

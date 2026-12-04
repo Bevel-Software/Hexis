@@ -1,0 +1,122 @@
+{
+  "area": {
+    "readingWords": 35,
+    "sentences": [
+      "A connected agent already has your skills. This also installs them as plugins in Claude Co",
+      "Cowork and claude.ai need a marketplace first:"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Create install command"
+      ],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 54,
+      "11.5": 8,
+      "12.5": 216
+    },
+    "textStyles": 4,
+    "boxes": 1
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 68,
+  "controls": 5,
+  "filled": [],
+  "fontSizes": {
+    "13": 72,
+    "15": 21,
+    "12.5": 290,
+    "11.5": 16
+  },
+  "fontWeights": {
+    "400": 285,
+    "500": 43,
+    "600": 71
+  },
+  "boxes": 5,
+  "shadows": 0,
+  "prose": [
+    {
+      "words": 27,
+      "text": "A connected agent already has your skills. This also installs them as plugins in Claude Code or Codex, with a command that includes a new API key.",
+      "box": [
+        41,
+        312,
+        618,
+        38
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 41,
+      "count": 5
+    },
+    {
+      "x": 25,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 2,
+    "44": 1,
+    "131": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Install skills as native plugins Optional",
+  "read": {
+    "keysOpenAfter": null
+  },
+  "rects": {
+    "agent": [
+      24,
+      72,
+      652,
+      126
+    ],
+    "keys": [
+      24,
+      210,
+      652,
+      46
+    ],
+    "plugins": [
+      24,
+      267,
+      652,
+      177
+    ],
+    "appreg": null,
+    "title": [
+      24,
+      32,
+      160,
+      24
+    ]
+  },
+  "share": {
+    "agent": 13,
+    "keys": 4.7,
+    "plugins": 18.3,
+    "title": 0.6
+  }
+}

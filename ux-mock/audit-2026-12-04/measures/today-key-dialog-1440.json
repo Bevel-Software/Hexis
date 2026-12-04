@@ -1,0 +1,123 @@
+{
+  "area": {
+    "readingWords": 18,
+    "sentences": [
+      "Shown only now. If you lose it, disconnect it and create a new one."
+    ],
+    "choices": 0,
+    "toCopy": 1,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 36,
+      "12.5": 215
+    },
+    "textStyles": 4,
+    "boxes": 1
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 48,
+  "controls": 6,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 36,
+    "12.5": 215
+  },
+  "fontWeights": {
+    "400": 215,
+    "500": 19,
+    "600": 17
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [
+    {
+      "name": "Use it in a pipeline or CI",
+      "box": [
+        449,
+        429,
+        542,
+        18
+      ]
+    },
+    {
+      "name": "Use it in Claude Code",
+      "box": [
+        449,
+        459,
+        542,
+        18
+      ]
+    },
+    {
+      "name": "Use it in Langdock",
+      "box": [
+        449,
+        489,
+        542,
+        18
+      ]
+    },
+    {
+      "name": "Use it in a coding agent on your machine",
+      "box": [
+        449,
+        520,
+        542,
+        18
+      ]
+    }
+  ],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 449,
+      "count": 6
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 3,
+    "25": 1,
+    "64": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy API key",
+  "rects": {
+    "dialog": [
+      432,
+      289,
+      576,
+      322
+    ]
+  },
+  "share": {
+    "dialog": 14.3
+  }
+}

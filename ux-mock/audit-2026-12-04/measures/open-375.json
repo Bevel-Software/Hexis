@@ -1,0 +1,339 @@
+{
+  "area": {
+    "readingWords": 65,
+    "sentences": [
+      "For agents that ask for a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 29 Nov, sign-ins fail"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Register",
+        "Extend 1 year",
+        "Extend 1 year"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 74,
+      "14": 3,
+      "11.5": 210,
+      "12.5": 130
+    },
+    "textStyles": 9,
+    "boxes": 5
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 110,
+  "controls": 13,
+  "filled": [],
+  "fontSizes": {
+    "13": 124,
+    "14": 3,
+    "15": 21,
+    "12.5": 204,
+    "11.5": 226
+  },
+  "fontWeights": {
+    "400": 294,
+    "500": 179,
+    "600": 105
+  },
+  "boxes": 10,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        547,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        656,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        766,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Secret expires in 12 days",
+      "ratio": 2.81,
+      "size": 11.5,
+      "colour": "#c79100",
+      "on": "#ffffff",
+      "box": [
+        46,
+        669,
+        243,
+        17
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        189,
+        437,
+        152,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 46,
+      "count": 8
+    },
+    {
+      "x": 33,
+      "count": 4
+    },
+    {
+      "x": 17,
+      "count": 3
+    },
+    {
+      "x": 301,
+      "count": 3
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 3,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            16,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "21": 2,
+    "25": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      16,
+      341,
+      343,
+      499
+    ],
+    "summary": [
+      17,
+      342,
+      341,
+      44
+    ],
+    "status": [
+      234,
+      355,
+      86,
+      17
+    ],
+    "hint": [
+      33,
+      385,
+      309,
+      38
+    ],
+    "choice": [
+      33,
+      435,
+      309,
+      34
+    ],
+    "name": [
+      33,
+      481,
+      218,
+      36
+    ],
+    "redirect": null,
+    "register": [
+      259,
+      481,
+      83,
+      36
+    ],
+    "list": [
+      33,
+      529,
+      309,
+      295
+    ],
+    "li1": [
+      34,
+      530,
+      307,
+      110
+    ],
+    "li2": [
+      34,
+      639,
+      307,
+      110
+    ],
+    "li3": [
+      34,
+      749,
+      307,
+      73
+    ],
+    "extend1": [
+      46,
+      600,
+      106,
+      28
+    ],
+    "extend2": [
+      46,
+      710,
+      106,
+      28
+    ],
+    "more1": [
+      301,
+      540,
+      28,
+      28
+    ],
+    "more2": [
+      301,
+      649,
+      28,
+      28
+    ],
+    "more3": [
+      301,
+      759,
+      28,
+      28
+    ],
+    "meta1": [
+      46,
+      559,
+      243,
+      33
+    ],
+    "meta2": [
+      46,
+      669,
+      243,
+      33
+    ],
+    "menu": null,
+    "banner": null,
+    "retry": null,
+    "agent": [
+      16,
+      72,
+      343,
+      142
+    ],
+    "keys": [
+      16,
+      226,
+      343,
+      46
+    ],
+    "plugins": [
+      16,
+      283,
+      343,
+      46
+    ],
+    "title": [
+      16,
+      32,
+      160,
+      24
+    ],
+    "connect": [
+      33,
+      169,
+      163,
+      28
+    ]
+  },
+  "share": {
+    "row": 50.8,
+    "summary": 4.4,
+    "status": 0.4,
+    "hint": 3.4,
+    "choice": 3.1,
+    "name": 2.3,
+    "register": 0.9,
+    "list": 27,
+    "li1": 10,
+    "li2": 10,
+    "li3": 6.6,
+    "extend1": 0.9,
+    "extend2": 0.9,
+    "more1": 0.2,
+    "more2": 0.2,
+    "more3": 0.2,
+    "meta1": 2.4,
+    "meta2": 2.4,
+    "agent": 14.4,
+    "keys": 4.6,
+    "plugins": 4.6,
+    "title": 1.1,
+    "connect": 1.4
+  }
+}
