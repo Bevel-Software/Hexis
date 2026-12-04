@@ -4707,6 +4707,26 @@ describe('FileExplorer: the Personal entry', () => {
     expect(dispatchUpload).toHaveBeenCalledWith({ kind: 'files', files: [dropped] }, OWN, KNOWLEDGE_UPLOAD_TARGET);
   });
 
+  it('uploads nothing, and says so, when the folder for files dropped on Personal cannot be made', async () => {
+    mockAuthFetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: 'Try again shortly.' }) });
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    try {
+      const dispatchUpload = vi.fn();
+      renderExplorer({ fileTree: tree(), user: ALI, dispatchUpload });
+      await act(async () => {
+        fireEvent.drop(within(personalRow()!).getByText('Personal'), {
+          dataTransfer: { getData: () => '', files: [new File(['x'], 'scan.pdf')] },
+        });
+      });
+      await waitFor(() => expect(alertSpy).toHaveBeenCalled());
+      expect(alertSpy.mock.calls[0]?.[0]).toContain('Try again shortly.');
+      expect(mockAuthFetch).toHaveBeenCalledWith('/api/knowledge/personal', expect.objectContaining({ method: 'POST' }));
+      expect(dispatchUpload).not.toHaveBeenCalled();
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
+
   it('a page added where the tree already shows a folder still asks the server first, and goes where it answers', async () => {
     // The tree's view decides nothing: a folder it shows may lack its rules
     // (made by hand) or be another folder whose name ends in the same id.

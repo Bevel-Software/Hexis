@@ -60,7 +60,7 @@ import {
 import type { KbContext } from '../../shared/kb-context.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { IAccessControl } from '../access/index.js';
-import { creatorPrincipal, keepsFolderPrivate, spliceGrant } from '../access-model/index.js';
+import { creatorPrincipal, keepsFolderPrivate, parseAccessFile, spliceGrant } from '../access-model/index.js';
 import { WorkspaceMutex } from '../kb-fs/index.js';
 import type { IKeyedLock } from '../../contracts/state/index.js';
 import { LOCKS } from '../../contracts/locks.js';
@@ -409,8 +409,9 @@ export class PluginProvisionService {
    * or null. Found by the id ({@link personalLeafHoldsId}), never by the
    * email part. Two leaves can hold the same id only when ids are not
    * UUIDs and one is the other's tail (`a-b-7`, `b-7`); then the one whose
-   * rules name the user decides, and a tie is refused rather than guessed —
-   * a guess here would hand someone another person's private folder.
+   * rules grant the user `owner` decides ({@link namesOwner}), and a tie is
+   * refused, naming none of them, rather than guessed — a guess here would
+   * hand someone another person's private folder.
    *
    * `privateOnly` (the knowledge root, where `personal/` may hold folders
    * nobody provisioned): the leaf found that way is the person's only when
@@ -438,14 +439,15 @@ export class PluginProvisionService {
     const leaves = (entries ?? []).filter((e) => e.isDirectory() && personalLeafHoldsId(e.name, user.id)).map((e) => e.name);
     let leaf = leaves[0];
     if (leaves.length > 1) {
-      const email = user.email.toLowerCase();
       const named: string[] = [];
       for (const l of leaves) {
-        if ((await rulesOf(l)).toLowerCase().includes(`<${email}>`)) named.push(l);
+        if (namesOwner(await rulesOf(l), `${parentRel}/${l}/access.md`, user.email)) named.push(l);
       }
+      // No folder names: the other candidates are other people's, and the
+      // caller may not learn that they exist.
       if (named.length !== 1) {
         throw new PluginProvisionError(
-          `More than one folder under ${parentRel}/ could be yours (${leaves.join(', ')}). Ask an admin to remove the one that is not.`,
+          `More than one folder under ${parentRel}/ could be yours. Ask an admin to remove the one that is not.`,
           409,
         );
       }
@@ -838,6 +840,18 @@ export function personalAccessMd(creator: { name: string; email: string }): stri
     creator,
   );
   return spliceGrant(seeded, 'read', creatorPrincipal(creator), { allowScalar: false, target: 'node' }).text;
+}
+
+/**
+ * Whether the rules that govern a folder (`text`, its `access.md`, read by
+ * {@link parseAccessFile}) grant `owner` to the person with `email`. Parsed,
+ * never matched as text: an address in a comment, a denial or another verb
+ * names no owner.
+ */
+function namesOwner(text: string, relativePath: string, email: string): boolean {
+  const parsed = parseAccessFile(text, relativePath);
+  const wanted = email.trim().toLowerCase();
+  return parsed.ok && parsed.file.entries.owner.some((e) => e.kind === 'user' && !e.deny && e.email === wanted);
 }
 
 /**

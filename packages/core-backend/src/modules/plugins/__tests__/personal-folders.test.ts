@@ -183,10 +183,24 @@ describe('the personal knowledge folder', () => {
       'KnowledgeBase/personal/ann-7/planted.md': 'x\n',
       'KnowledgeBase/personal/x-b-7/access.md': personalAccessMd({ name: 'Xi', email: 'x@x.io' }),
     });
-    await expect(h.svc.ensurePersonalKnowledgeFolder(seven)).rejects.toMatchObject({
-      status: 409,
-      message: expect.stringContaining('More than one folder'),
+    const refusal = await h.svc.ensurePersonalKnowledgeFolder(seven).catch((err: unknown) => err as Error & { status: number });
+    expect(refusal).toMatchObject({ status: 409, message: expect.stringContaining('More than one folder') });
+    // Names neither candidate: one is somebody else's, and the caller may not learn it exists.
+    expect(refusal.message).not.toMatch(/x-b-7|ann-7/);
+  });
+
+  it("tells candidates apart by the parsed owner grant: the caller's address in a comment or a denial names no owner", async () => {
+    const seven = { id: '7', email: 'ann@x.io', name: 'Ann' } as AuthUser;
+    const xi = personalAccessMd({ name: 'Xi', email: 'x@x.io' }).replace(
+      'read:\n  - deny everyone\n',
+      '# was shared with Ann <ann@x.io>\nread:\n  - deny everyone\n  - deny Ann <ann@x.io>\n',
+    );
+    expect(xi).toContain('<ann@x.io>');
+    const h = await harness({
+      'KnowledgeBase/personal/x-b-7/access.md': xi,
+      'KnowledgeBase/personal/ann-7/access.md': personalAccessMd(seven),
     });
+    expect(await h.svc.ensurePersonalKnowledgeFolder(seven)).toEqual({ path: 'KnowledgeBase/personal/ann-7', created: false });
   });
 
   it('two calls at once make one folder, and both answer it', async () => {

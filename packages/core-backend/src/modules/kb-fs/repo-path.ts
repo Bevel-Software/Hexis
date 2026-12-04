@@ -255,11 +255,16 @@ export function assertRepoRootNameFree(wsPath: string, kbDirName: string, plugin
  * (`personal/<email part>-<id>/`), made by the platform; a plugin or a
  * folder put there by hand would claim every one of them as its own. The
  * same destinations as the checkout's name, so both surfaces meet it here.
- * Anything DIRECTLY in it is refused too: a write there would make the folder
- * by the way, and its children are made by the platform alone, each with its
- * owner's rules. A path inside a personal plugin (its own files) is not
- * refused, and neither is a move out of it. Case-insensitively, for the
- * reason {@link assertRepoRootNameFree} gives.
+ * Anything DIRECTLY in it is refused too: a file there is what makes the
+ * folder read as a plugin claiming the name (`claimedBy`). A deeper path is
+ * not refused: it is a personal plugin's own file, or it makes a
+ * `personal/<leaf>/` folder by the way, which discovery and the start-up
+ * steps read as a personal folder, never as a plugin named `personal`.
+ * Whether someone may write there is the access rules' answer; a leaf made
+ * before its owner's first use is not refused here (that is
+ * hx-personal-plugin-folder-never-pre-seeded). A move out of it is not
+ * refused either. Case-insensitively, for the reason
+ * {@link assertRepoRootNameFree} gives.
  */
 function assertPersonalPluginsNameFree(segments: string[], kbDirName: string, pluginsDir: string): void {
   if (segments.length < 3 || segments.length > 4 || segments[0] !== kbDirName) return;

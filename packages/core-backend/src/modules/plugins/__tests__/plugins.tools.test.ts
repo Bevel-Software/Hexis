@@ -12,14 +12,8 @@ import {
   inMemoryKb,
   keyOrSessionAuth,
 } from '../../../__tests__/tool-wiring.js';
-import {
-  CLIENT_SHORT_CUT,
-  GUIDE_FIRST_SENTENCE,
-  TOOL_DESCRIPTION_CAP,
-  ToolRegistry,
-  clientVisibleLength,
-  createManualRoutes,
-} from '../../tool-registry/index.js';
+import { CLIENT_SHORT_CUT, clientVisibleLength } from '../../../__tests__/tool-description-measure.js';
+import { GUIDE_FIRST_SENTENCE, TOOL_DESCRIPTION_CAP, ToolRegistry, createManualRoutes } from '../../tool-registry/index.js';
 import { registerPluginsTools, CREATE_PLUGIN, myKnowledgeFolderDef, myPluginDef, myPluginDescription } from '../plugins.tools.js';
 import { createPluginCreationRoutes } from '../plugins.routes.js';
 import { PluginProvisionError } from '../plugin-provision.service.js';
