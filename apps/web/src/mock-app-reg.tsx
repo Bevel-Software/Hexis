@@ -1,5 +1,5 @@
 // UX MOCK entry: the real External agent access page on canned data.
-// ?s=today | closed | closed-ok | open | other | menu | extended | reveal | empty | error | member
+// ?s=today | closed | closed-ok | open | open-no-expiry | other | menu | extended | reveal | empty | error | member
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import './index.css'

@@ -3,6 +3,7 @@ import { Banner, Button, IconButton, MenuItem, MenuPanel, TextField } from '../s
 import { Dialog } from '../shared/components/Dialog';
 import { MoreRow, SnippetBlock } from '../shared/mcp';
 import { SegmentedChoice } from '../modules/onboarding/components/SegmentedChoice';
+import { cn } from '../lib/utils';
 
 /**
  * UX MOCK, not product code: the "App registrations" row proposed for the
@@ -14,6 +15,7 @@ export type AppRegScreen =
   | 'closed'
   | 'closed-ok'
   | 'open'
+  | 'open-no-expiry'
   | 'other'
   | 'menu'
   | 'extended'
@@ -46,7 +48,7 @@ const SAMPLE: Registration[] = [
   },
   {
     id: 'b',
-    name: 'Copilot for Sales (test)',
+    name: 'Acme Copilot (test)',
     registered: '16 Nov',
     people: '2 people signed in',
     lastUsed: 'Last used 2h ago',
@@ -55,7 +57,7 @@ const SAMPLE: Registration[] = [
   },
   {
     id: 'c',
-    name: 'Langdock',
+    name: 'Helpdesk assistant',
     registered: '2 Sep',
     people: '31 people signed in',
     lastUsed: 'Last used 5 min ago',
@@ -78,16 +80,36 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
   const [kind, setKind] = useState<Kind>(screen === 'other' ? 'other' : 'copilot');
   const [name, setName] = useState('');
 
+  // The variant for open question 1: a registration made here never expires, like an API key.
+  const noExpiry = screen === 'open-no-expiry';
+
   const rows: Registration[] =
     screen === 'empty' || screen === 'error'
       ? []
-      : screen === 'extended'
-        ? SAMPLE.map((r) =>
-            r.id === 'a' ? { ...r, secret: 'ok' as const, secretLine: 'Secret expires 4 Dec 2027' } : r,
-          )
-        : screen === 'closed-ok'
-          ? SAMPLE.map((r) => ({ ...r, secret: 'ok' as const, secretLine: 'Secret expires 2 Sep 2027' }))
-          : SAMPLE;
+      : noExpiry
+        ? SAMPLE.map((r) => ({
+            ...r,
+            secret: 'ok' as const,
+            secretLine: `Registered ${r.registered}`,
+            lastUsed: r.id === 'a' ? 'Last used 1h ago' : r.lastUsed,
+          }))
+        : screen === 'extended'
+          ? SAMPLE.map((r) =>
+              r.id === 'a'
+                ? {
+                    ...r,
+                    secret: 'ok' as const,
+                    secretLine: 'Secret expires 4 Dec 2027',
+                  }
+                : r,
+            )
+          : screen === 'closed-ok'
+            ? SAMPLE.map((r) => ({
+                ...r,
+                secret: 'ok' as const,
+                secretLine: 'Secret expires 2 Sep 2027',
+              }))
+            : SAMPLE;
 
   const expired = rows.filter((r) => r.secret === 'expired').length;
   const soon = rows.filter((r) => r.secret === 'soon').length;
@@ -137,20 +159,21 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
           value={kind}
           onChange={setKind}
         />
-        <div className="mt-3 flex items-center gap-2">
+        {/* On a phone the fields take a line each, so a placeholder is never cut. */}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           <TextField
             aria-label="Name of the new registration"
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Name, e.g. Acme Copilot"
-            className="py-[7px]"
+            className="min-w-[180px] flex-1 py-[7px]"
           />
           {/* Only another agent needs it said: Copilot's redirect address is always the same. */}
           {kind === 'other' && (
             <TextField
               aria-label="Redirect address of the agent"
               placeholder="Redirect address, https://…"
-              className="py-[7px]"
+              className="min-w-[180px] flex-1 py-[7px]"
               defaultValue=""
             />
           )}
@@ -172,19 +195,24 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
           <ul className="mt-3 divide-y divide-line rounded-md border border-line" aria-label="App registrations">
             {rows.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
-                {/* On a phone the actions drop under the text, so a name is never cut for a button. */}
-                <div className="min-w-0 flex-1 basis-[220px]">
-                  <div className="text-ui font-medium text-ink">
-                    {r.name}
-                  </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-ui font-medium text-ink">{r.name}</div>
+                  {/* Each fact stays whole: a narrow row breaks between facts, never inside one. */}
                   <div className="text-meta text-ink-muted">
-                    <span className={SECRET_TONE[r.secret]}>{r.secretLine}</span> · {r.people} · {r.lastUsed}
+                    <span className={cn('block sm:inline', SECRET_TONE[r.secret])}>{r.secretLine}</span>
+                    <span className="hidden sm:inline"> · </span>
+                    <span className="whitespace-nowrap">{r.people} ·</span>{' '}
+                    <span className="whitespace-nowrap">{r.lastUsed}</span>
                   </div>
                 </div>
-                {/* One fix where a secret is running out or has run out; everything else is in the menu. */}
-                <div className="ml-auto flex flex-none items-center gap-3">
-                {r.secret !== 'ok' && <Button size="sm">Extend 1 year</Button>}
-                <div className="relative flex-none">
+                {/* One fix where a secret is running out or has run out; everything else is in the menu.
+                    On a phone it drops under the text, and the menu stays in the row's top corner. */}
+                {r.secret !== 'ok' && (
+                  <div className="order-3 basis-full sm:order-none sm:basis-auto">
+                    <Button size="sm">Extend 1 year</Button>
+                  </div>
+                )}
+                <div className="relative flex-none self-start sm:self-center">
                   <IconButton
                     aria-label={`More actions for ${r.name}`}
                     aria-haspopup="menu"
@@ -207,7 +235,6 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
                     </div>
                   )}
                 </div>
-                </div>
               </li>
             ))}
           </ul>
@@ -225,26 +252,31 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
       >
         <div className="space-y-3">
           <p className={HINT}>The secret is shown only now. Paste these into Copilot’s OAuth settings.</p>
-          <SnippetBlock label="Client ID" value="7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77" copyLabel="Copy client ID" rows={1} />
+          <SnippetBlock
+            label="Client ID"
+            value="7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77"
+            copyLabel="Copy client ID"
+            wrap
+          />
           <SnippetBlock
             label="Client secret"
             value="hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi"
             copyLabel="Copy client secret"
-            rows={1}
+            wrap
           />
           <SnippetBlock
             label="Authorization URL"
             value="https://acme.hexis.software/authorize"
             copyLabel="Copy authorization URL"
-            rows={1}
+            wrap
           />
           <SnippetBlock
             label="Token URL and refresh URL"
             value="https://acme.hexis.software/token"
             copyLabel="Copy token URL"
-            rows={1}
+            wrap
           />
-          <SnippetBlock label="Scope" value="mcp" copyLabel="Copy scope" rows={1} />
+          <SnippetBlock label="Scope" value="mcp" copyLabel="Copy scope" wrap />
         </div>
       </Dialog>
     </>

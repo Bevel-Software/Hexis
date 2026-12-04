@@ -35,12 +35,15 @@ he approves the pictures.
   `window.__APP_REG__` is set.
 - `apps/web/mock-app-reg.html` + `apps/web/src/mock-app-reg.tsx`: renders the
   REAL page on canned data (fetch is stubbed). Screens by `?s=`: `today`,
-  `closed`, `closed-ok`, `open`, `other`, `menu`, `extended`, `reveal`,
-  `empty`, `error`, `member`.
-- `ux-mock/shoot.mjs`: the screenshot script (paths are from Juan's Mac: change
-  them). `ux-mock/shots-round-1/`: the first screenshots. The 1440 ones were
-  taken after the last fix, the 700 and 375 ones before it; none of the
-  post-fix ones has been looked at yet.
+  `closed`, `closed-ok`, `open`, `open-no-expiry`, `other`, `menu`,
+  `extended`, `reveal`, `empty`, `error`, `member`.
+- `ux-mock/shoot.mjs`: the screenshot script. With the mock running,
+  `node ux-mock/shoot.mjs` retakes every screen at 1440, 700 and 375.
+- `ux-mock/shots-round-1/`: the first screenshots, kept for comparison. The
+  700 and 375 ones predate the last round-1 fix.
+- `ux-mock/shots-round-2/` and `ux-mock/UX-Mock.md`: round 2. Every screen
+  retaken and looked at, the never-expires variant added, the pictures in
+  reading order with the open questions at the end. Start there.
 
 Run it: `pnpm install`, `pnpm --filter @bevel-software/platform-shared build`,
 then `npx vite --port 5181 --host 127.0.0.1` in `apps/web`, and open
@@ -62,6 +65,9 @@ then `npx vite --port 5181 --host 127.0.0.1` in `apps/web`, and open
   secret, Authorization URL, Token URL and refresh URL, Scope, each with copy.
 
 ## Still to do
+
+Round 2 did item 1 and item 4. Item 2 is open: the skill it names was not in
+the environment round 2 ran in (see "What was not done" in UX-Mock.md).
 
 1. Read every screenshot. Two fixes were applied and are unverified: the
    dialog's fields are now full width (values were cut in a two-column grid),
