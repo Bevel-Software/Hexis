@@ -191,16 +191,25 @@ describe('the personal knowledge folder', () => {
 
   it("tells candidates apart by the parsed owner grant: the caller's address in a comment or a denial names no owner", async () => {
     const seven = { id: '7', email: 'ann@x.io', name: 'Ann' } as AuthUser;
-    const xi = personalAccessMd({ name: 'Xi', email: 'x@x.io' }).replace(
-      'read:\n  - deny everyone\n',
-      '# was shared with Ann <ann@x.io>\nread:\n  - deny everyone\n  - deny Ann <ann@x.io>\n',
-    );
-    expect(xi).toContain('<ann@x.io>');
-    const h = await harness({
-      'KnowledgeBase/personal/x-b-7/access.md': xi,
-      'KnowledgeBase/personal/ann-7/access.md': personalAccessMd(seven),
-    });
-    expect(await h.svc.ensurePersonalKnowledgeFolder(seven)).toEqual({ path: 'KnowledgeBase/personal/ann-7', created: false });
+    // Ann in the body's `owner:` block, the one `namesOwner` reads: denied, or granted (the control).
+    const xiWithAnn = (entry: string) => {
+      const base = personalAccessMd({ name: 'Xi', email: 'x@x.io' });
+      const text = base.replace('owner:\n  - Xi <x@x.io>', `# was shared with Ann <ann@x.io>\nowner:\n  - Xi <x@x.io>\n  - ${entry}`);
+      expect(text).not.toBe(base);
+      return text;
+    };
+    const folders = (xi: string) =>
+      harness({
+        'KnowledgeBase/personal/x-b-7/access.md': xi,
+        'KnowledgeBase/personal/ann-7/access.md': personalAccessMd(seven),
+      });
+
+    const denied = await folders(xiWithAnn('deny Ann <ann@x.io>'));
+    expect(await denied.svc.ensurePersonalKnowledgeFolder(seven)).toEqual({ path: 'KnowledgeBase/personal/ann-7', created: false });
+
+    // The same file granting Ann `owner` names her in both folders: the denial above is what decided.
+    const granted = await folders(xiWithAnn('Ann <ann@x.io>'));
+    await expect(granted.svc.ensurePersonalKnowledgeFolder(seven)).rejects.toMatchObject({ status: 409 });
   });
 
   it('two calls at once make one folder, and both answer it', async () => {
