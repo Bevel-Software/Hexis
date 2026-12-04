@@ -165,6 +165,17 @@ describe('the personal knowledge folder', () => {
     expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(opened);
   });
 
+  it.each(['write', 'download', 'owner'])(
+    'never hands over a folder whose rules deny everyone read but grant %s, which confers read, to a role',
+    async (verb) => {
+      const rules = `read:\n  - deny everyone\n  - Ali Vega <ali@example.com>\n${verb}:\n  - everyone\n`;
+      const opened = `---\n${rules}---\n${rules}`;
+      const h = await harness({ 'KnowledgeBase/personal/ali-u1-abcd/access.md': opened });
+      await expect(h.svc.ensurePersonalKnowledgeFolder(ALI)).rejects.toMatchObject({ status: 409 });
+      expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(opened);
+    },
+  );
+
   it("does not hand over another person's private folder when the caller's own candidate is not private", async () => {
     // `ann-7`, made by hand, has no rules; `x-b-7` is b-7's, private, and also ends in `-7`.
     const seven = { id: '7', email: 'ann@x.io', name: 'Ann' } as AuthUser;

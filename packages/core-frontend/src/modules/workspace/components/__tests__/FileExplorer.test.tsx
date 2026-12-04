@@ -4657,14 +4657,26 @@ describe('FileExplorer: the Personal entry', () => {
       // The dialog's access lookup: nothing to report.
       return { ok: false, status: 500, json: async () => ({}) };
     };
+    const calls: string[] = [];
     mockAuthFetch.mockImplementation(
-      answer(() => ({ ok: true, status: 200, json: async () => ({ path: 'KnowledgeBase/personal/ali-u1', created: true }) })),
+      // Recorded when the answer is read, so 'ensure' means the request completed.
+      answer(() => ({
+        ok: true,
+        status: 200,
+        json: async () => {
+          calls.push('ensure');
+          return { path: 'KnowledgeBase/personal/ali-u1', created: true };
+        },
+      })),
     );
-    const moveEntry = vi.fn().mockResolvedValue(undefined);
+    const moveEntry = vi.fn(async () => {
+      calls.push('move');
+    });
     renderExplorer({ fileTree: tree(file('memo.md', 'KnowledgeBase/memo.md')), user: ALI, moveEntry });
     await moveOntoPersonal();
     await waitFor(() => expect(moveEntry).toHaveBeenCalledWith(MEMO, `${OWN}/memo.md`));
     expect(mockAuthFetch).toHaveBeenCalledWith('/api/knowledge/personal', expect.objectContaining({ method: 'POST' }));
+    expect(calls).toEqual(['ensure', 'move']);
 
     cleanup();
     mockAuthFetch.mockReset();

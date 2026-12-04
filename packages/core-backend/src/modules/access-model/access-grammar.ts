@@ -1031,7 +1031,8 @@ function verbValuesNeedFullYaml(root: unknown): boolean {
 
 /**
  * Whether an access.md's FRONTMATTER says the file is private: its `read`
- * denies `everyone` and names nobody but people — the shape the personal
+ * denies `everyone`, and every verb that confers read names nobody but
+ * people ({@link readsPrivately}) — the shape the personal
  * template seeds (`deny everyone` and the owner), and what a person writes
  * to keep a plugin to a few named colleagues. A role or group beside the
  * denial is a roster, not a private list; no frontmatter, or a `read` that
@@ -1042,7 +1043,7 @@ function verbValuesNeedFullYaml(root: unknown): boolean {
  */
 export function isPrivateAccessMd(text: string): boolean {
   const own = parseOwnAccessEntries(text);
-  return own !== null && readsPrivately(own.read);
+  return own !== null && readsPrivately(own);
 }
 
 /**
@@ -1055,13 +1056,21 @@ export function isPrivateAccessMd(text: string): boolean {
 export function keepsFolderPrivate(text: string, relativePath: string): boolean {
   if (!isPrivateAccessMd(text)) return false;
   const parsed = parseAccessFile(text, relativePath);
-  return parsed.ok && readsPrivately(parsed.file.entries.read);
+  return parsed.ok && readsPrivately(parsed.file.entries);
 }
 
-/** A `read` list that denies `everyone` and names nobody but people. */
-function readsPrivately(read: ParsedEntry[]): boolean {
+/**
+ * Rules whose `read` denies `everyone` and whose every grant that confers
+ * read (`sourceVerbsFor('read')`: read, write, download, owner) names a
+ * person. A role, a group or `everyone` granted any of those verbs could
+ * open what the denial closes: a grant wins over a denial at the same scope.
+ */
+function readsPrivately(entries: Record<Verb, ParsedEntry[]>): boolean {
   const deniesEveryone = (e: ParsedEntry) => e.kind === 'role' && e.deny && e.role === EVERYONE_CANONICAL;
-  return read.some(deniesEveryone) && read.every((e) => deniesEveryone(e) || (e.kind === 'user' && !e.deny));
+  return (
+    entries.read.some(deniesEveryone) &&
+    sourceVerbsFor('read').every((verb) => entries[verb].every((e) => e.deny || e.kind === 'user'))
+  );
 }
 
 /**
