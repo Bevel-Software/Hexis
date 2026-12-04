@@ -2636,6 +2636,9 @@ export function FileExplorer({
     // row still resolve.
     // The caller's personal folder is shown once, as "Personal" above
     // Knowledge, whether or not it exists yet; never as a folder inside it.
+    // The knowledge root is always in the tree, also for a reader who may read
+    // nothing in it: the server keeps the reserved roots as (empty) folders
+    // (`GET /files`, workspace.routes.ts), so "Personal" never waits on a grant.
     const split = knowledgeBase && user ? splitPersonalFolder(knowledgeBase, user) : null;
     const knowledge: FileTreeEntry | null = knowledgeBase
       ? {

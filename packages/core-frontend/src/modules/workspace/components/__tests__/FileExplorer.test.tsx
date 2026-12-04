@@ -4566,6 +4566,20 @@ describe('FileExplorer: the Personal entry', () => {
     expect(screen.queryByText('ali.old-u1')).toBeNull();
   });
 
+  it('shows "Personal" to a reader who may read nothing in the knowledge root, and a first page there makes the folder', async () => {
+    // The tree the server sends such a reader: the reserved root kept as an
+    // empty folder, everything in it withheld (workspace.routes.read-gate.test.ts
+    // pins the server half).
+    const denied = dir('.', '.', [{ ...dir('KnowledgeBase', 'KnowledgeBase'), withheld: 3 }]);
+    mockAuthFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ path: 'KnowledgeBase/personal/ali-u1', created: true }) });
+    const createFile = vi.fn(async () => {});
+    renderExplorer({ fileTree: denied, user: ALI, createFile });
+    expect(within(personalRow()!).getByText('Personal')).toBeInTheDocument();
+    await addPageUnderPersonal('notes.md');
+    expect(mockAuthFetch).toHaveBeenCalledWith('/api/knowledge/personal', expect.objectContaining({ method: 'POST' }));
+    expect(createFile).toHaveBeenCalledWith(kbPath('KnowledgeBase/personal/ali-u1/notes.md'));
+  });
+
   async function addPageUnderPersonal(name: string) {
     await act(async () => {
       fireEvent.click(within(personalRow()!.parentElement!).getByTitle('New file'));
