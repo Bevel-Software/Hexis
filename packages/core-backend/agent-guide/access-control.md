@@ -43,8 +43,9 @@ write:
   joined, which admits nobody to the plugin). Write roles and groups with
   their prefix, as the app does: a bare name means the role when one has that
   name, the group otherwise, in a denial too. A person's
-  personal plugin (`{{pluginsDir}}/personal-<id>/`) grants its owner access and
-  denies `everyone` outright, so opening a parent folder never opens it.
+  personal folders (`{{knowledgeBaseDir}}/personal/<email part>-<id>/` and
+  `{{pluginsDir}}/personal/<email part>-<id>/`) grant their owner access and
+  deny `everyone` outright, so opening a parent folder never opens them.
 - **Plugin tokens.** `plugin/<name>/read`, `plugin/<name>/write` and
   `plugin/<name>/owner` mean everyone the body of that plugin's own
   `access.md` grants that verb or a higher one (grants inherited from folders

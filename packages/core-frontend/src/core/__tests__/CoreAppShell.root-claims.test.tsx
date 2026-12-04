@@ -20,7 +20,7 @@ const session = vi.hoisted(() => ({ workspace: null as WorkspaceContextValue | n
 
 vi.mock('../../modules/auth/hooks/useAuthState', () => ({
   useAuthState: () => ({
-    user: { email: 'ada@example.com', name: 'Ada', role: 'Admin' },
+    user: { id: 'u-ada', email: 'ada@example.com', name: 'Ada', role: 'Admin' },
     token: 't',
     isLoading: false,
     login: async () => {},

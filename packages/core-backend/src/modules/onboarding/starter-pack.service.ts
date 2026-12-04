@@ -54,8 +54,8 @@
 
 import path from 'node:path';
 import {
-  PERSONAL_PLUGIN_PREFIX,
   PLUGIN_MANIFEST_FILE,
+  isReservedPersonalPluginName,
   pluginManifestName,
   renderPluginManifest,
   type AuthUser,
@@ -503,7 +503,7 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
     }
     for (const [folder, pluginFiles] of plugins) {
       const slug = pluginManifestName(folder);
-      if (slug.startsWith(PERSONAL_PLUGIN_PREFIX)) {
+      if (isReservedPersonalPluginName(folder)) {
         log.warn(`starter pack "${pack.id}": "${folder}" is a personal folder's name — plugin skipped.`);
         continue;
       }

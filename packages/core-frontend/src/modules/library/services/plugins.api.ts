@@ -183,7 +183,7 @@ export async function deletePlugin(name: string): Promise<void> {
 }
 
 /**
- * Ensure the caller's personal folder (`Plugins/personal-<id>/`) exists.
+ * Ensure the caller's personal folder (`Plugins/personal/<email part>-<id>/`) exists.
  * Idempotent; the server answers only after the folder's access.md is
  * COMMITTED, so a write into the folder may follow immediately.
  */

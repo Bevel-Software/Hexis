@@ -26,7 +26,7 @@ export interface PersonalAddDialogProps {
  * the plugin dialog's first half was a LINK into the destination folder, and
  * this page is defined as the items in no folder, so there was nothing to open.
  * That objection died with the link: a personal skill has a perfectly definite
- * home — the caller's own `Plugins/personal-<id>/` folder, which
+ * home — the caller's own `Plugins/personal/<email part>-<id>/` folder, which
  * `createEmptySkill` ensures through the provisioning endpoint before the
  * first write. The folder's seeded access.md names you as its owner, so the
  * write that follows passes the ordinary gate on its own merits — no

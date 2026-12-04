@@ -493,7 +493,7 @@ export class WorkspaceService implements IWorkspaceService {
      */
     kbRepoUrl: string | (() => string),
     /** The checkout folder's name, and which branch a caller lands on when naming none. */
-    private readonly kb: Pick<KbContext, 'kbDirName' | 'defaultBranch'>,
+    private readonly kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout'>,
     private readonly disk: ITreeWalker,
     /**
      * How git is run — see `shared/git.contract.ts`. The composition root
@@ -2612,7 +2612,7 @@ export class WorkspaceService implements IWorkspaceService {
       await this.resolveInsideRepo(workspaceId, newWsPath);
     // A move and a rename are the same call, so this is where the checkout's
     // own name is reserved at the repository root for both.
-    assertRepoRootNameFree(newRelativePath, this.kbDirName);
+    assertRepoRootNameFree(newRelativePath, this.kbDirName, this.kb.layout.pluginsDir);
     assertNoGitInternalsSegment(oldRelativePath);
     assertNoGitInternalsSegment(newRelativePath);
     assertValidPath(newRelativePath);
@@ -2924,7 +2924,7 @@ export class WorkspaceService implements IWorkspaceService {
     // A write creates the folders on the way to it, so the reserved root name
     // is refused here too — otherwise `knowledge-base/knowledge-base/x.md`
     // would bring the unreachable folder into existence around the file.
-    assertRepoRootNameFree(relativePath, this.kbDirName);
+    assertRepoRootNameFree(relativePath, this.kbDirName, this.kb.layout.pluginsDir);
     assertNoGitInternalsSegment(relativePath);
     assertValidPath(relativePath);
     await this.withResolvedPathTurn(absolutePath, async () => {
@@ -2966,7 +2966,7 @@ export class WorkspaceService implements IWorkspaceService {
 
   async createDirectory(workspaceId: string, wsPath: string): Promise<void> {
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
-    assertRepoRootNameFree(relativePath, this.kbDirName);
+    assertRepoRootNameFree(relativePath, this.kbDirName, this.kb.layout.pluginsDir);
     assertNoGitInternalsSegment(relativePath);
     assertValidPath(relativePath);
     await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
@@ -3006,7 +3006,7 @@ export class WorkspaceService implements IWorkspaceService {
 
   async writeFileBinary(workspaceId: string, wsPath: string, data: Uint8Array): Promise<void> {
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
-    assertRepoRootNameFree(relativePath, this.kbDirName);
+    assertRepoRootNameFree(relativePath, this.kbDirName, this.kb.layout.pluginsDir);
     assertNoGitInternalsSegment(relativePath);
     assertValidPath(relativePath);
     // An upload over a path is a mutation of that path, so it takes the same

@@ -4,7 +4,9 @@
  * handler factory and context resolver, the tool-auth middleware, the two
  * registrars that take their dependencies by hand, the session sink, the
  * routine write policy, the access resolver, the version-control hooks, the
- * manual auth middleware and the auth cookie reader, the MCP routes and service, and
+ * manual auth middleware and the auth cookie reader, the MCP routes and service, the
+ * key-or-session gate and the session middleware, a distribution's agent
+ * configurations held in memory, and
  * the git-folder guard every `/api/workspace/:id` route sits behind.
  *
  * A module's entry holds its contracts, and a suite asserts through entries.
@@ -31,3 +33,8 @@ export type { ToolBranchPort } from '../modules/tool-helpers/tool-handler.js';
 export { createMcpRoutes } from '../modules/mcp/mcp.routes.js';
 export { McpService } from '../modules/mcp/mcp.service.js';
 export { createGitInternalsRouteGuard } from '../modules/workspace/git-internals.middleware.js';
+export { keyOrSessionAuth } from '../modules/tool-auth/key-or-session.middleware.js';
+export { createAuthMiddleware } from '../modules/auth/auth.middleware.js';
+// What the root takes from a distribution, not from core: its agent
+// configurations, here held in memory behind the real IAgentScopeResolver.
+export { agentFile, agentScopeOver, inMemoryKb } from '../modules/agent-scope/__tests__/in-memory-kb.js';

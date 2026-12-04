@@ -336,6 +336,8 @@ describe('PluginRenameService', () => {
       ['Sales Team', 'bad-name'],
       ['sales--team', 'bad-name'],
       ['personal-mia', 'bad-name'],
+      // The folder every personal plugin sits in: reserved too.
+      ['personal', 'bad-name'],
       // Kebab-case but longer than the slug the marketplace keys on: not its own slug.
       [`${'a'.repeat(60)}-${'b'.repeat(10)}`, 'bad-name'],
       ['ops', 'name-taken'],

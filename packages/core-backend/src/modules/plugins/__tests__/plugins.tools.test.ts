@@ -1,20 +1,23 @@
 import type { Server as HttpServer } from 'node:http';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ToolRegistry } from '../../tool-registry/tool-registry.js';
-import { InternalTokenService } from '../../tool-auth/internal-token.service.js';
-import { createToolAuthMiddleware } from '../../tool-auth/tool-auth.middleware.js';
-import { keyOrSessionAuth } from '../../tool-auth/key-or-session.middleware.js';
-import { createAuthMiddleware } from '../../auth/auth.middleware.js';
 import { DEFAULT_KB_LAYOUT, validateKbLayout } from '@bevel-software/platform-shared';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { CLIENT_SHORT_CUT, TOOL_DESCRIPTION_CAP, clientVisibleLength } from '../../tool-registry/description-length.js';
-import { GUIDE_FIRST_SENTENCE } from '../../tool-registry/guide-first.js';
-import { registerPluginsTools, CREATE_PLUGIN, myPluginDef, myPluginDescription } from '../plugins.tools.js';
+import {
+  InternalTokenService,
+  agentFile,
+  agentScopeOver,
+  createAuthMiddleware,
+  createToolAuthMiddleware,
+  inMemoryKb,
+  keyOrSessionAuth,
+} from '../../../__tests__/tool-wiring.js';
+import { CLIENT_SHORT_CUT, clientVisibleLength } from '../../../__tests__/tool-description-measure.js';
+import { GUIDE_FIRST_SENTENCE, TOOL_DESCRIPTION_CAP, ToolRegistry, createManualRoutes } from '../../tool-registry/index.js';
+import { registerPluginsTools, CREATE_PLUGIN, myKnowledgeFolderDef, myPluginDef, myPluginDescription } from '../plugins.tools.js';
 import { createPluginCreationRoutes } from '../plugins.routes.js';
 import { PluginProvisionError } from '../plugin-provision.service.js';
 import type { IAgentScopeResolver } from '../../agent-scope/index.js';
-import { agentFile, agentScopeOver, inMemoryKb } from '../../agent-scope/__tests__/in-memory-kb.js';
 
 /**
  * The plugin tools are DESCRIPTIONS of the app's own creation endpoints.
@@ -39,10 +42,10 @@ async function listedMyPlugin(layout = DEFAULT_KB_LAYOUT): Promise<{ description
 const RULE = [
   'personal plugin',
   'their own skills and tools',
-  'they go under the knowledge root',
-  'ask where under the knowledge root',
-  'restricted so only they can read it',
-  'never write it here, even if asked',
+  'It holds only skills and tools.',
+  'Notes, knowledge and other documents do NOT go here',
+  'what the person calls private goes in their personal knowledge folder (`my_knowledge_folder`), without asking where',
+  'anything else goes where it belongs under the knowledge root',
 ];
 
 describe('the tool definitions', () => {
@@ -54,7 +57,75 @@ describe('the tool definitions', () => {
     const registry = new ToolRegistry();
     registerPluginsTools(registry, testKbContext());
     for (const tools of [await registry.listExternal({ userEmail: ALICE.email }), await registry.listInternal({ userEmail: ALICE.email })]) {
-      expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['my_plugin', 'create_plugin']));
+      expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['my_plugin', 'create_plugin', 'my_knowledge_folder']));
+    }
+  });
+});
+
+/**
+ * `my_knowledge_folder`: the person's private knowledge folder. It says the
+ * rule first (what the person calls private goes here, without a question),
+ * names the path in the deployment's own root name, and is a WRITE tool, so a
+ * read-only connection's catalog leaves it out (`declaresWrite`, which the
+ * manual routes filter on).
+ */
+describe('what my_knowledge_folder tells an agent', () => {
+  async function listed(layout: Parameters<typeof myKnowledgeFolderDef>[0] = DEFAULT_KB_LAYOUT): Promise<string> {
+    const registry = new ToolRegistry();
+    registerPluginsTools(registry, testKbContext({ layout }));
+    return (await registry.listExternal({ userEmail: ALICE.email })).find((t) => t.name === 'my_knowledge_folder')!.description!;
+  }
+
+  it('states the rule within the cut, names the path in the deployment root, and points skills at my_plugin', async () => {
+    for (const layout of [DEFAULT_KB_LAYOUT, { knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' }]) {
+      const description = await listed(layout);
+      const cut = description.slice(0, CLIENT_SHORT_CUT);
+      expect(cut).toContain('where anything the person calls private goes');
+      expect(cut).toContain('without asking them where');
+      expect(description).toContain(`\`${layout.knowledgeBaseDir}/personal/<email part>-<id>\``);
+      expect(description).toContain('Skills and tools go in the personal plugin (`my_plugin`), not here.');
+      expect(clientVisibleLength({ name: 'my_knowledge_folder', description })).toBeLessThanOrEqual(TOOL_DESCRIPTION_CAP);
+    }
+  });
+
+  it('follows a layout applied after registration', async () => {
+    const registry = new ToolRegistry();
+    const kb = testKbContext();
+    registerPluginsTools(registry, kb);
+    kb.applyLayout({ knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' });
+    const description = (await registry.listInternal()).find((t) => t.name === 'my_knowledge_folder')!.description!;
+    expect(description).toContain('`Docs/personal/<email part>-<id>`');
+  });
+
+  it('is hosted at POST /api/knowledge/personal and takes nothing', () => {
+    const def = myKnowledgeFolderDef(DEFAULT_KB_LAYOUT);
+    expect((def.tool_call_template as { url: string }).url).toBe('${API_URL}/api/knowledge/personal');
+    expect((def.tool_call_template as { http_method: string }).http_method).toBe('POST');
+  });
+
+  it('is left out of the manual a read-only connection is served, and offered to a read-write one', async () => {
+    const registry = new ToolRegistry();
+    registerPluginsTools(registry, testKbContext());
+    let scope: 'read' | 'write' = 'read';
+    const app = express();
+    app.use(
+      createManualRoutes(registry, (req, _res, next) => {
+        req.toolAuth = { source: 'internal', scope, userId: ALICE.id };
+        next();
+      }),
+    );
+    const server = await new Promise<HttpServer>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const { port } = server.address() as { port: number };
+      const names = async () =>
+        ((await (await fetch(`http://127.0.0.1:${port}/agent/internal/utcp`)).json()) as { tools: { name: string }[] }).tools.map((t) => t.name);
+      expect(await names()).not.toContain('my_knowledge_folder');
+      scope = 'write';
+      expect(await names()).toContain('my_knowledge_folder');
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
     }
   });
 });
@@ -72,13 +143,15 @@ describe('what my_plugin tells an agent about the personal plugin', () => {
   it('states the rule, naming this deployment\'s knowledge root', async () => {
     const { description } = await listedMyPlugin();
     expect(description).toContain("The caller's personal plugin: their own skills and tools");
-    expect(description).toContain('Notes, knowledge and other documents do NOT go here; they go under the knowledge root.');
+    expect(description).toContain('It holds only skills and tools.');
     expect(description).toContain('The knowledge root here is `KnowledgeBase/`.');
-    // A private request gets a QUESTION and the restrictable folder, never the
-    // personal plugin — not even when the user asks for it outright.
-    expect(description).toContain('ask where under the knowledge root it should go');
-    expect(description).toContain('restricted so only they can read it');
-    expect(description).toContain('never write it here, even if asked');
+    // A private request goes to the personal knowledge folder, without a
+    // question — never to the personal plugin.
+    expect(description).toContain(
+      'what the person calls private goes in their personal knowledge folder (`my_knowledge_folder`), without asking where',
+    );
+    // The September rule (ask where under the knowledge root) is gone.
+    expect(description).not.toContain('ask where');
     // The name the app shows, and none of the three phrases that sent agents here.
     for (const retired of ['personal space', 'private space', 'own space']) {
       expect(description, retired).not.toContain(retired);
@@ -193,6 +266,10 @@ describe('the creation endpoints behind the key-or-session gate', () => {
     name: `personal-${user.id}`,
     created: true,
   }));
+  const ensurePersonalKnowledgeFolder = vi.fn(async (user: { id: string }) => ({
+    path: `KnowledgeBase/personal/alice-${user.id}`,
+    created: true,
+  }));
   const createPlugin = vi.fn(async (_user: unknown, name: string, parent?: string) => {
     const folder = parent ? `${parent}/${name}` : name;
     return { folder, path: `Plugins/${folder}`, skillsDir: `Plugins/${folder}/skills`, name: name.toLowerCase(), created: true };
@@ -229,7 +306,7 @@ describe('the creation endpoints behind the key-or-session gate', () => {
         toolAuth: createToolAuthMiddleware(externalApiKeyService, internalToken),
         isToolCredential: (t) => internalToken.looksLikeInternalToken(t) || externalApiKeyService.looksLikeExternalApiKey(t),
       }),
-      createPluginCreationRoutes({ ensurePersonalPlugin, createPlugin } as never, async (req) =>
+      createPluginCreationRoutes({ ensurePersonalPlugin, ensurePersonalKnowledgeFolder, createPlugin } as never, async (req) =>
         req.userId ? ((await (authService as { getUserById(id: string): Promise<unknown> }).getUserById(req.userId)) as never) : null,
         agentScope,
       ),
@@ -277,6 +354,22 @@ describe('the creation endpoints behind the key-or-session gate', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ path: 'Plugins/personal-user-alice', skillsDir: 'Plugins/personal-user-alice/skills' });
     expect(ensurePersonalPlugin).toHaveBeenCalledWith(expect.objectContaining({ id: ALICE.id }));
+  });
+
+  it("my_knowledge_folder's endpoint ensures the caller's own knowledge folder for a key holder and a session", async () => {
+    myKnowledgeFolderDef(DEFAULT_KB_LAYOUT); // declares the tool's arguments, as registration does
+    const base = await start();
+    for (const bearer of ['bevel_alice', 'session-alice']) {
+      const res = await post(base, '/api/knowledge/personal', {}, bearer);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ path: 'KnowledgeBase/personal/alice-user-alice', created: true });
+      expect(ensurePersonalKnowledgeFolder).toHaveBeenLastCalledWith(expect.objectContaining({ id: ALICE.id }));
+    }
+    expect((await post(base, '/api/knowledge/personal', {}, 'bevel_nobody')).status).toBe(401);
+    // The tool takes no arguments: a stray one is refused before anything is made.
+    ensurePersonalKnowledgeFolder.mockClear();
+    expect((await post(base, '/api/knowledge/personal', { path: 'x' }, 'bevel_alice')).status).toBe(400);
+    expect(ensurePersonalKnowledgeFolder).not.toHaveBeenCalled();
   });
 
   it("refuses a bad key and a bad session alike, and passes the service's refusal through with its status", async () => {
