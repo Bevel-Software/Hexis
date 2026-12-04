@@ -2596,7 +2596,7 @@ export class VersionControlService implements IVersionControlService {
    * this and judges for itself. A verdict that could not be reached is not
    * kept. Bounded, oldest first.
    */
-  // eslint-disable-next-line bevel/no-worker-local-state -- a short-lived memo keyed by the two commits, so every worker reaches the same verdict on its own; the merge never reads it
+  // eslint-disable-next-line bevel/no-worker-local-state -- a short-lived display memo keyed by the two commits; it also reads each worker's copy of the bots' rows, so workers may differ until it expires, and the merge never reads it
   private readonly botApplyVerdicts = new Map<string, { at: number; refusal: string | null }>();
   private static readonly BOT_APPLY_VERDICT_TTL_MS = 30_000;
   private static readonly BOT_APPLY_VERDICTS_MAX = 500;

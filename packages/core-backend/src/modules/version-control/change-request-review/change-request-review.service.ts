@@ -364,13 +364,16 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       // may answer from the unique index, which runs by head sha): approvals
       // given at earlier heads first, then those at the current head, each by
       // when it was given. `approvedAt` alone cannot order them: a carried
-      // approval keeps its original time.
+      // approval keeps its original time. Ties go by approver, then head: the
+      // row's unique key, so no two rows compare equal.
       const pathRows = rows
         .filter((r) => r.path === file.path)
         .sort(
           (a, b) =>
             Number(a.headSha === headSha) - Number(b.headSha === headSha) ||
-            a.approvedAt.getTime() - b.approvedAt.getTime(),
+            a.approvedAt.getTime() - b.approvedAt.getTime() ||
+            a.approverEmail.localeCompare(b.approverEmail) ||
+            a.headSha.localeCompare(b.headSha),
         );
 
       const approvedBy: FileApprovalEntry[] = pathRows.map((r) => ({

@@ -1208,8 +1208,9 @@ async function buildCoreServices(
   // checks above decide with; its rows are read now, before anything is
   // decided. Core owns the mechanism and no bot (see `modules/bots`).
   const botDirectory = ports.bots?.({ workspaceService, accessControl, kb, disk, pluginLinkIndex }) ?? noBots();
-  // With the deployment's signal, so a bot made on one server-worker is a bot on all.
-  const botService = new BotService(db, botDirectory, botAddresses, state.signal);
+  // With the deployment's signal, so a bot made on one server-worker is a bot on all;
+  // its rows are read through the state services' time-limited handle, as the settings are.
+  const botService = new BotService(db, botDirectory, botAddresses, state.signal, state.db ?? db);
   // The rows made so far. A bot the distribution names since the last boot
   // gets its row on the first look that needs it — a listing of choices or a
   // connection, each of which syncs first; until then its address is in no

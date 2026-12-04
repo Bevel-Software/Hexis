@@ -117,6 +117,7 @@ describe('createCallerResolver', () => {
       expect(await inProcess(key)).toEqual(route);
     }
     expect((await inProcess('bevel_as_agent')).body).toMatchObject({ userId: 'ada', tokenId: 'tok-agent' });
+    expect((await inProcess('bevel_as_agent')).body).not.toHaveProperty('agentPath');
     // Never the person's access: the connection it resolves to loads nothing.
     expect((await resolve('bevel_as_agent')).connection?.loadsAnything()).toBe(false);
     expect((await resolve('bevel_plain')).connection).toBeUndefined();

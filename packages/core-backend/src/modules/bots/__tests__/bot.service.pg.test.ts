@@ -313,4 +313,37 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
     await hub.settled();
     expect(bookB.isBot('cross-worker@agent.hexis')).toBe(true);
   });
+
+  it('a sync that throws part-way still tells the other workers what it made', async () => {
+    const { state, dir } = directory();
+    state.defs = [def('pub-gone')];
+    await new BotService(db, dir).sync();
+    // Every write after the first insert fails: the retirement below throws.
+    const updatesFail = new Proxy(db, {
+      get(target, key) {
+        if (key === 'update') return () => { throw new Error('connection lost'); };
+        const value = Reflect.get(target, key, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const hub = new MemorySignalHub();
+    const bookB = new BotAddressBook();
+    const workerA = new BotService(updatesFail, dir, new BotAddressBook(), hub.join('a'));
+    const workerB = new BotService(db, dir, bookB, hub.join('b'));
+    await workerA.load();
+    await workerB.load();
+
+    state.defs = [def('pub-new')];
+    await expect(workerA.sync()).rejects.toThrow('connection lost');
+    await hub.settled();
+    expect(bookB.isBot('pub-new@agent.hexis')).toBe(true);
+  });
+
+  it('reads the rows through the handle it is given for reading, so a stalled read fails within its limit', async () => {
+    const stalled = {
+      select: () => { throw new Error('canceling statement due to statement timeout'); },
+    } as unknown as Database;
+    const service = new BotService(db, directory().dir, new BotAddressBook(), undefined, stalled);
+    await expect(service.load()).rejects.toThrow('statement timeout');
+  });
 });

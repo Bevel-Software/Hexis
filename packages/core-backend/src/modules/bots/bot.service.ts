@@ -92,6 +92,14 @@ export class BotService implements IBots {
      * (a suite, a single worker), the rows are this object's own.
      */
     private readonly signal?: ISignal,
+    /**
+     * The handle the rows are READ through, when it is not `db`: the state
+     * services' own, whose statements have a time limit, as the settings
+     * service reads through it. A re-read after another worker's change then
+     * fails within that limit when the database does not answer, and is made
+     * again, instead of waiting for as long as the database says nothing.
+     */
+    private readonly readThrough: Database = db,
   ) {
     // Read again when another worker changed the rows, when a change may have
     // been missed, and again until it can be when a read failed.
@@ -109,7 +117,7 @@ export class BotService implements IBots {
 
   /** The bots' rows as the database has them now. */
   private async readRows(): Promise<Map<string, BotRow>> {
-    const rows = await this.db
+    const rows = await this.readThrough
       .select({ id: users.id, botId: users.botId, email: users.email, name: users.name, retiredAt: users.botRetiredAt })
       .from(users)
       .where(isNotNull(users.botId));
@@ -130,55 +138,60 @@ export class BotService implements IBots {
     this.rows = await this.readRows();
     const now = new Date();
     let changed = false;
-    for (const [id, defs] of grouped) {
-      if (!BOT_ID.test(id)) continue;
-      const name = defs[0].name.trim() || id;
-      const row = this.rows.get(id);
-      if (!row) {
-        const address = botAddress(id);
-        const [made] = await this.db
-          .insert(users)
-          .values({ email: address, emailBidx: address, name, botId: id })
-          .onConflictDoNothing()
-          .returning({ id: users.id, email: users.email, name: users.name });
-        if (made) {
-          changed = true;
-          this.rows.set(id, { id: made.id, botId: id, email: made.email, name: made.name, retiredAt: null });
-          log.info(`bot "${id}" has a row of its own now`);
-        } else {
-          // Another replica made it, or a PERSON holds the address: read what is there.
-          const [existing] = await this.db
-            .select({ id: users.id, botId: users.botId, email: users.email, name: users.name, retiredAt: users.botRetiredAt })
-            .from(users)
-            .where(eq(users.botId, id))
-            .limit(1);
-          if (existing) this.rows.set(id, { ...existing, botId: id });
+    try {
+      for (const [id, defs] of grouped) {
+        if (!BOT_ID.test(id)) continue;
+        const name = defs[0].name.trim() || id;
+        const row = this.rows.get(id);
+        if (!row) {
+          const address = botAddress(id);
+          const [made] = await this.db
+            .insert(users)
+            .values({ email: address, emailBidx: address, name, botId: id })
+            .onConflictDoNothing()
+            .returning({ id: users.id, email: users.email, name: users.name });
+          if (made) {
+            changed = true;
+            this.rows.set(id, { id: made.id, botId: id, email: made.email, name: made.name, retiredAt: null });
+            log.info(`bot "${id}" has a row of its own now`);
+          } else {
+            // Another replica made it, or a PERSON holds the address: read what is there.
+            const [existing] = await this.db
+              .select({ id: users.id, botId: users.botId, email: users.email, name: users.name, retiredAt: users.botRetiredAt })
+              .from(users)
+              .where(eq(users.botId, id))
+              .limit(1);
+            if (existing) this.rows.set(id, { ...existing, botId: id });
+          }
+          continue;
         }
-        continue;
+        if (row.retiredAt || row.name !== name) {
+          await this.db
+            .update(users)
+            .set({ botRetiredAt: null, name, updatedAt: now })
+            .where(eq(users.id, row.id));
+          changed = true;
+          if (row.retiredAt) log.info(`bot "${id}" is back, with the grants its address still has`);
+          this.rows.set(id, { ...row, retiredAt: null, name });
+        }
       }
-      if (row.retiredAt || row.name !== name) {
+      for (const row of this.rows.values()) {
+        if (grouped.has(row.botId) || row.retiredAt) continue;
         await this.db
           .update(users)
-          .set({ botRetiredAt: null, name, updatedAt: now })
-          .where(eq(users.id, row.id));
+          .set({ botRetiredAt: now, updatedAt: now })
+          .where(and(eq(users.id, row.id), isNull(users.botRetiredAt)));
         changed = true;
-        if (row.retiredAt) log.info(`bot "${id}" is back, with the grants its address still has`);
-        this.rows.set(id, { ...row, retiredAt: null, name });
+        this.rows.set(row.botId, { ...row, retiredAt: now });
+        // Retired, not deleted: its grants stay written, so the same id coming back inherits them.
+        log.info(`bot "${row.botId}" is retired: nothing can act as it, and its grants stay until removed`);
       }
+    } finally {
+      // Whatever landed is announced, also when a later write threw: the next
+      // sync finds those rows already made and would never announce them.
+      this.refreshAddresses();
+      if (changed) this.signal?.publish(BOTS_CHANGED, null);
     }
-    for (const row of this.rows.values()) {
-      if (grouped.has(row.botId) || row.retiredAt) continue;
-      await this.db
-        .update(users)
-        .set({ botRetiredAt: now, updatedAt: now })
-        .where(and(eq(users.id, row.id), isNull(users.botRetiredAt)));
-      changed = true;
-      this.rows.set(row.botId, { ...row, retiredAt: now });
-      // Retired, not deleted: its grants stay written, so the same id coming back inherits them.
-      log.info(`bot "${row.botId}" is retired: nothing can act as it, and its grants stay until removed`);
-    }
-    this.refreshAddresses();
-    if (changed) this.signal?.publish(BOTS_CHANGED, null);
     return grouped;
   }
 

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { prFileApprovals, users, type Database } from '../../../database/index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../../__tests__/pg-scratch.js';
 import { ChangeRequestReviewService } from '../change-request-review.service.js';
@@ -51,8 +51,8 @@ describe.skipIf(!PG_ADMIN_URL)("a bot's approval and the person behind it", () =
     await dropScratchDatabases();
   }, PG_TEST_TIMEOUT);
 
-  const approveAs = (madeBy: string, head: string) =>
-    svc.approveFile(7, FILE.path, { id: botId, email: 'ops@agent.hexis', name: 'Ops', madeBy: { name: 'X', email: madeBy } }, [FILE], head, 'main', null, 'ws');
+  const approveAs = (madeBy: string, head: string, pr = 7) =>
+    svc.approveFile(pr, FILE.path, { id: botId, email: 'ops@agent.hexis', name: 'Ops', madeBy: { name: 'X', email: madeBy } }, [FILE], head, 'main', null, 'ws');
 
   it('records the person behind the bot when they have an account', async () => {
     await expect(approveAs('Dana@Acme.com', 'head-1')).resolves.toHaveLength(1);
@@ -62,13 +62,17 @@ describe.skipIf(!PG_ADMIN_URL)("a bot's approval and the person behind it", () =
   });
 
   it('keeps the person behind the bot when the approval is carried to a new head', async () => {
-    await approveAs('dana@acme.com', 'head-3');
-    await expect(svc.carryApprovalsForward(7, 'head-3', 'head-4', [])).resolves.toBe(1);
+    // A change request of its own, so no other test's rows are in what it reads.
+    await approveAs('dana@acme.com', 'head-3', 8);
+    await expect(svc.carryApprovalsForward(8, 'head-3', 'head-4', [])).resolves.toBe(1);
     const [carried] = await db.select().from(prFileApprovals).where(eq(prFileApprovals.headSha, 'head-4'));
     expect(carried).toMatchObject({ approverEmail: 'ops@agent.hexis', madeByEmail: 'dana@acme.com', madeByName: 'X' });
     // Still found by the index the person's erasure looks it up with.
-    const byIndex = await db.select().from(prFileApprovals).where(eq(prFileApprovals.madeByEmailBidx, 'dana@acme.com'));
-    expect(byIndex.map((r) => r.headSha).sort()).toEqual(['head-1', 'head-3', 'head-4']);
+    const byIndex = await db
+      .select()
+      .from(prFileApprovals)
+      .where(and(eq(prFileApprovals.madeByEmailBidx, 'dana@acme.com'), eq(prFileApprovals.prNumber, 8)));
+    expect(byIndex.map((r) => r.headSha).sort()).toEqual(['head-3', 'head-4']);
   });
 
   it('refuses, and records nothing, when the person behind the bot has no account any more', async () => {
