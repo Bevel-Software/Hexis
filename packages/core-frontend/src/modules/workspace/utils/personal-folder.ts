@@ -44,8 +44,3 @@ export function splitPersonalFolder(
     children: rest.length > 0 ? children.map((c) => (c === parent ? { ...parent, children: rest } : c)) : children.filter((c) => c !== parent),
   };
 }
-
-/** Whether a workspace path is the personal folder at `folderPath` or lies inside it. */
-export function isInsideFolder(path: string, folderPath: string): boolean {
-  return path === folderPath || path.startsWith(`${folderPath}/`);
-}

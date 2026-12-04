@@ -11,7 +11,7 @@ import {
   DEFAULT_KB_LAYOUT,
   type AuthUser,
 } from '@bevel-software/platform-shared';
-import { NodeFs } from '../../kb-fs/node-fs.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
 import { assertRepoRootNameFree } from '../../kb-fs/index.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import type { WorkspaceService } from '../../workspace/index.js';
@@ -59,8 +59,8 @@ async function harness(seed: Record<string, string> = {}) {
     { invalidate: vi.fn() } as unknown as IAccessControl,
     kb,
     { emit: vi.fn() },
-    new KbPluginSource(new NodeFs(), kb),
-    new NodeFs(),
+    new KbPluginSource(realDisk(), kb),
+    realDisk(),
   );
   const exists = (rel: string) => fs.stat(path.join(dir, KB, rel)).then(() => true, () => false);
   const read = (rel: string) => fs.readFile(path.join(dir, KB, rel), 'utf-8');
@@ -155,6 +155,27 @@ describe('the personal knowledge folder', () => {
       message: expect.stringContaining('do not keep it private'),
     });
     expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(open);
+  });
+
+  it('never hands over a folder whose file says private while the rules that govern the folder open it', async () => {
+    // A body that declares rules governs the folder; the frontmatter only the file.
+    const opened = '---\nread:\n  - deny everyone\n  - Ali Vega <ali@example.com>\n---\nread:\n  - everyone\n';
+    const h = await harness({ 'KnowledgeBase/personal/ali-u1-abcd/access.md': opened });
+    await expect(h.svc.ensurePersonalKnowledgeFolder(ALI)).rejects.toMatchObject({ status: 409 });
+    expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(opened);
+  });
+
+  it("does not hand over another person's private folder when the caller's own candidate is not private", async () => {
+    // `ann-7`, made by hand, has no rules; `x-b-7` is b-7's, private, and also ends in `-7`.
+    const seven = { id: '7', email: 'ann@x.io', name: 'Ann' } as AuthUser;
+    const h = await harness({
+      'KnowledgeBase/personal/ann-7/planted.md': 'x\n',
+      'KnowledgeBase/personal/x-b-7/access.md': personalAccessMd({ name: 'Xi', email: 'x@x.io' }),
+    });
+    await expect(h.svc.ensurePersonalKnowledgeFolder(seven)).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('More than one folder'),
+    });
   });
 
   it('two calls at once make one folder, and both answer it', async () => {

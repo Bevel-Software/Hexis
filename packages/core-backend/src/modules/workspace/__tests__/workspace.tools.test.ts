@@ -5856,34 +5856,21 @@ describe('a personal knowledge folder is read by its owner alone', () => {
     ((await (await post(`${base}/api/agent/tools/grep`, { pattern: 'needle', path: KB_DIR })).json()) as {
       matches: { path: string }[];
     }).matches.map((m) => m.path);
+
   const listed = async (base: string, path: string) => {
     const res = await post(`${base}/api/agent/tools/list_files`, { path });
     return res.status === 200 ? ((await res.json()) as { entries: { name: string }[] }).entries.map((e) => e.name) : [];
   };
-  /** The answer `list_files` gives, with the path it names taken out, so two paths' answers compare. */
-  const listing = async (base: string, path: string) => {
-    const res = await post(`${base}/api/agent/tools/list_files`, { path });
-    return { status: res.status, body: JSON.stringify(await res.json()).split(path).join('<path>') };
-  };
 
+  // list_files on it for anyone else, which walks the real workspace
+  // service's tree, is pinned in workspace.tools.store-reads.test.ts.
   for (const caller of ['admin@x.io', 'bob@x.io']) {
-    it(`${caller} gets nothing from it through read_file, grep or list_files`, async () => {
+    it(`${caller} gets nothing from it through read_file or grep`, async () => {
       const base = await seeded(caller);
       expect((await post(`${base}/api/agent/tools/read_file`, { path: KB(`${FOLDER}/diary.md`) })).status).not.toBe(200);
       const paths = await grepPaths(base);
       expect(paths).toContain(KB('KnowledgeBase/Shared.md'));
       expect(paths.filter((p) => p.includes('/personal/'))).toEqual([]);
-      expect(await listed(base, KB(FOLDER))).toEqual([]);
-      // Its folders are not named either, at any depth: each answers exactly
-      // what a path that is not there answers.
-      const missing = await listing(base, KB('KnowledgeBase/personal/nobody-u9'));
-      expect(missing.status).toBe(404);
-      for (const path of [FOLDER, `${FOLDER}/`, `${FOLDER}/Project Notes`, `${FOLDER}/Project Notes/Deep`, `${FOLDER}/Empty`]) {
-        const answer = await listing(base, KB(path));
-        expect(answer, path).toEqual(missing);
-        expect(answer.body, path).not.toContain('Project Notes');
-      }
-      // (Its NAME in the parent's listing is another ticket's: hx-pp-private-folder-names-hidden.)
     });
   }
 
@@ -5907,71 +5894,4 @@ describe('a personal knowledge folder is read by its owner alone', () => {
     expect(await listed(base, KB(`${FOLDER}/Empty`))).toEqual([]);
   });
 
-});
-
-/**
- * `list_files` on a folder the caller may not read names only the way to
- * what they may read below it (the explorer tree's rule), and answers a
- * folder with nothing of theirs beneath it as a path that is not there.
- */
-describe('list_files in a folder closed to the caller', () => {
-  const KB = (p: string) => `${KB_DIR}/${p}`;
-  // Board/ is closed; Board/Projects/Shared/ is shared with the caller.
-  const readable = (rel: string) => !rel.startsWith('KnowledgeBase/Board') || rel.startsWith('KnowledgeBase/Board/Projects/Shared');
-  const access = {
-    ...allowAll,
-    canRead: async (_w: string, _u: string, rel: string) => readable(rel),
-    canReadBatch: async (_w: string, _u: string, paths: string[]) => new Map(paths.map((p) => [p, readable(p)])),
-  } as unknown as IAccessControl;
-
-  async function seeded(): Promise<string> {
-    const base = await start('write', access);
-    await fs.writeFile(KB('KnowledgeBase/Board/minutes.md'), 'closed\n');
-    await fs.writeFile(KB('KnowledgeBase/Board/Closed/Deeper/plan.md'), 'closed\n');
-    await fs.writeFile(KB('KnowledgeBase/Board/Projects/Other/x.md'), 'closed\n');
-    await fs.writeFile(KB('KnowledgeBase/Board/Projects/Shared/agenda.md'), 'shared\n');
-    return base;
-  }
-  const list = async (base: string, path: string) => {
-    const res = await post(`${base}/api/agent/tools/list_files`, { path: KB(path) });
-    const body = (await res.json()) as { entries?: { name: string }[] };
-    return { status: res.status, names: body.entries?.map((e) => e.name) ?? null };
-  };
-
-  it('names the way to the shared folder and nothing else', async () => {
-    const base = await seeded();
-    expect(await list(base, 'KnowledgeBase/Board')).toEqual({ status: 200, names: ['Projects'] });
-    expect(await list(base, 'KnowledgeBase/Board/Projects')).toEqual({ status: 200, names: ['Shared'] });
-    expect(await list(base, 'KnowledgeBase/Board/Projects/Shared')).toEqual({ status: 200, names: ['agenda.md'] });
-  });
-
-  it('answers a closed folder with nothing of the caller\'s beneath it as a path that is not there', async () => {
-    const base = await seeded();
-    for (const path of ['KnowledgeBase/Board/Closed', 'KnowledgeBase/Board/Closed/Deeper', 'KnowledgeBase/Board/Projects/Other', 'KnowledgeBase/Nowhere']) {
-      expect(await list(base, path), path).toEqual({ status: 404, names: null });
-    }
-  });
-
-  it('reads a closed subfolder deleted mid-walk as holding nothing, not as a failure', async () => {
-    // The verdict on Board/Closed is the walk's last look before listing it:
-    // deleting it there is the concurrent delete the probe must survive.
-    const vanishing = {
-      ...access,
-      canReadBatch: async (_w: string, _u: string, paths: string[]) => {
-        if (paths.some((p) => p.endsWith('KnowledgeBase/Board/Closed'))) {
-          await rm(join(tempDir, KB('KnowledgeBase/Board/Closed')), { recursive: true, force: true });
-        }
-        return new Map(paths.map((p) => [p, readable(p)]));
-      },
-    } as unknown as IAccessControl;
-    const base = await start('write', vanishing);
-    await fs.writeFile(KB('KnowledgeBase/Board/Closed/Deeper/plan.md'), 'closed\n');
-    await fs.writeFile(KB('KnowledgeBase/Board/Projects/Shared/agenda.md'), 'shared\n');
-    expect(await list(base, 'KnowledgeBase/Board')).toEqual({ status: 200, names: ['Projects'] });
-  });
-
-  it('lists a readable folder as before, closed subfolders included', async () => {
-    const base = await seeded();
-    expect((await list(base, 'KnowledgeBase')).names).toEqual(expect.arrayContaining(['Board']));
-  });
 });

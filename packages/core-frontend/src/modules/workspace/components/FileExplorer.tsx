@@ -38,6 +38,7 @@ import {
   SKILLS_DIR,
   AGENTS_DIR,
   WORKFLOWS_DIR,
+  pathUnderRoot,
 } from '@bevel-software/platform-shared';
 import {
   KNOWLEDGE_UPLOAD_TARGET,
@@ -65,7 +66,7 @@ import {
 } from '../../change-requests';
 import { cancelPullRequest } from '../../pr';
 import { snapshotEntries } from '../utils/readDroppedEntries';
-import { isInsideFolder, splitPersonalFolder } from '../utils/personal-folder';
+import { splitPersonalFolder } from '../utils/personal-folder';
 import { ensurePersonalKnowledgeFolder } from '../services/workspace.api';
 import { AuthContext } from '../../auth';
 import { useSearchParams } from 'react-router-dom';
@@ -1094,7 +1095,7 @@ function useBeforePersonalWrite(): (target: string) => string | Promise<string> 
   const personal = useContext(PersonalFolderContext);
   return useCallback(
     (target: string) => {
-      if (!personal || !isInsideFolder(target, personal.path)) return target;
+      if (!personal || !pathUnderRoot(target, personal.path)) return target;
       return personal.ensure().then((made) => made + target.slice(personal.path.length));
     },
     [personal],

@@ -4601,6 +4601,81 @@ describe('FileExplorer: the Personal entry', () => {
     }
   });
 
+  it('a first folder under Personal makes the folder, then adds the folder in it; nothing when that fails', async () => {
+    const newFolder = async () => {
+      await act(async () => {
+        fireEvent.click(within(personalRow()!.parentElement!).getByTitle('New folder'));
+      });
+      const input = screen.getByPlaceholderText('folder name') as HTMLInputElement;
+      await act(async () => {
+        fireEvent.change(input, { target: { value: 'Ideas' } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+      });
+    };
+    const calls: string[] = [];
+    mockAuthFetch.mockImplementation(async (url: string) => {
+      calls.push(url);
+      return { ok: true, status: 200, json: async () => ({ path: 'KnowledgeBase/personal/ali-u1', created: true }) };
+    });
+    const createDirectory = vi.fn(async () => {
+      calls.push('createDirectory');
+    });
+    renderExplorer({ fileTree: tree(), user: ALI, createDirectory });
+    await newFolder();
+    expect(calls).toEqual(['/api/knowledge/personal', 'createDirectory']);
+    expect(createDirectory).toHaveBeenCalledWith(`${OWN}/Ideas`);
+
+    cleanup();
+    mockAuthFetch.mockReset();
+    mockAuthFetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: 'Try again shortly.' }) });
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    try {
+      const refused = vi.fn();
+      renderExplorer({ fileTree: tree(), user: ALI, createDirectory: refused });
+      await newFolder();
+      expect(refused).not.toHaveBeenCalled();
+      expect(alertSpy.mock.calls[0]?.[0]).toContain('Try again shortly.');
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
+
+  it('a page moved onto Personal makes the folder first, then moves into it; nothing moves when that fails', async () => {
+    const MEMO = kbPath('KnowledgeBase/memo.md');
+    const moveOntoPersonal = async () => {
+      await act(async () => {
+        fireEvent.drop(within(personalRow()!).getByText('Personal'), {
+          dataTransfer: { getData: (t: string) => (t === 'application/x-workspace-path' ? MEMO : ''), files: [] },
+        });
+      });
+      await act(async () => {
+        fireEvent.click(await screen.findByRole('button', { name: 'Move' }));
+      });
+    };
+    const answer = (ensure: () => object) => async (url: string) => {
+      if (String(url) === '/api/knowledge/personal') return ensure();
+      // The dialog's access lookup: nothing to report.
+      return { ok: false, status: 500, json: async () => ({}) };
+    };
+    mockAuthFetch.mockImplementation(
+      answer(() => ({ ok: true, status: 200, json: async () => ({ path: 'KnowledgeBase/personal/ali-u1', created: true }) })),
+    );
+    const moveEntry = vi.fn().mockResolvedValue(undefined);
+    renderExplorer({ fileTree: tree(file('memo.md', 'KnowledgeBase/memo.md')), user: ALI, moveEntry });
+    await moveOntoPersonal();
+    await waitFor(() => expect(moveEntry).toHaveBeenCalledWith(MEMO, `${OWN}/memo.md`));
+    expect(mockAuthFetch).toHaveBeenCalledWith('/api/knowledge/personal', expect.objectContaining({ method: 'POST' }));
+
+    cleanup();
+    mockAuthFetch.mockReset();
+    mockAuthFetch.mockImplementation(answer(() => ({ ok: false, status: 503, json: async () => ({ error: 'Try again shortly.' }) })));
+    const refused = vi.fn();
+    renderExplorer({ fileTree: tree(file('memo.md', 'KnowledgeBase/memo.md')), user: ALI, moveEntry: refused });
+    await moveOntoPersonal();
+    await waitFor(() => expect(screen.getByText(/Try again shortly\./)).toBeInTheDocument());
+    expect(refused).not.toHaveBeenCalled();
+  });
+
   it('files dropped on Personal before the folder exists make it first, then upload into it', async () => {
     const calls: string[] = [];
     mockAuthFetch.mockImplementation(async (url: string) => {

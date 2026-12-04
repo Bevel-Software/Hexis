@@ -153,7 +153,7 @@ async function assertCanRead(gate: ReadGate, wsPath: string): Promise<void> {
  * Drop the file entries the caller may not read from a directory listing.
  * Directory entries and non-KB files are kept here; `list_files` then narrows
  * a listing of a folder the caller may not read to the way to what they may
- * read below it (`waysThrough`), as the explorer tree does. Uses the FULL `canReadBatch`
+ * read below it, by the explorer tree's own walk. Uses the FULL `canReadBatch`
  * (per-node frontmatter honoured), via the shared `resolveReadableMap`. One
  * batched ACL load per directory.
  */
@@ -178,47 +178,6 @@ async function filterReadableEntries(
  */
 async function readableAt(gate: ReadGate, wsPath: string): Promise<boolean> {
   return (await readableFiles(gate, [wsPath])).has(wsPath);
-}
-
-/**
- * The entries of `dir`, a folder the caller may NOT read, that lead to
- * something they may: the readable files (`entries` holds only those already)
- * and each subfolder they may read or that holds, at any depth, something they
- * may read: a grant below makes the folders above it the way there, the
- * explorer tree's rule. Everything else in it stays unnamed.
- */
-async function waysThrough(gate: ReadGate, fs: LocalFilesystem, dir: string, entries: DirEntry[]): Promise<DirEntry[]> {
-  const kept: DirEntry[] = [];
-  for (const e of entries) {
-    if (e.type !== 'directory') kept.push(e);
-    else if (!e.isSymlink && (await holdsReadable(gate, fs, dir ? `${dir}/${e.name}` : e.name))) kept.push(e);
-  }
-  return kept;
-}
-
-/**
- * Whether the caller may read the folder `dir` or anything under it: one
- * batched verdict per folder, stopping at the first readable entry. A folder
- * gone since its parent was listed (a concurrent delete) holds nothing; one
- * that is there but cannot be listed fails the call: a partial walk would
- * answer "nothing here" for a part it never looked at.
- */
-async function holdsReadable(gate: ReadGate, fs: LocalFilesystem, dir: string): Promise<boolean> {
-  if (await readableAt(gate, dir)) return true;
-  let listed: DirEntry[];
-  try {
-    listed = (await fs.readdir(dir)) as DirEntry[];
-  } catch (err) {
-    if (isAbsence(err)) return false;
-    throw err;
-  }
-  const entries = withoutPlaceholder(listed).filter((e) => !hasGitInternalsSegment(e.name));
-  const paths = entries.map((e) => `${dir}/${e.name}`);
-  if ((await readableFiles(gate, paths)).size > 0) return true;
-  for (const e of entries) {
-    if (e.type === 'directory' && !e.isSymlink && (await holdsReadable(gate, fs, `${dir}/${e.name}`))) return true;
-  }
-  return false;
 }
 
 /**
@@ -2743,7 +2702,19 @@ export function registerWorkspaceTools(
       // answers what a path that is not there answers, so another person's
       // personal folder names nothing of what is inside.
       const readable = await readableAt(gate, dir);
-      const listed = readable ? filtered : await waysThrough(gate, fs, dir, filtered);
+      let listed = filtered;
+      if (!readable) {
+        // The explorer tree's walk of this folder, with the same read filter:
+        // what it keeps directly inside is the way through.
+        const tree = await ctx.workspaceService.listFilesUnder(gate.workspaceId, dir, {
+          readFilter: async (paths) => {
+            const ok = await readableFiles(gate, paths);
+            return new Map(paths.map((p) => [p, ok.has(p)]));
+          },
+        });
+        const through = new Set((tree?.children ?? []).map((c) => c.name));
+        listed = filtered.filter((e) => through.has(e.name));
+      }
       if (!readable && listed.length === 0) throw notFound(dir, 'Nothing to list');
       // One batch for the listing. A folder is judged at its own path, whose
       // rules (its `access.md` and those above it) are what a file added

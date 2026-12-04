@@ -6,7 +6,7 @@ import {
   personalLeafHoldsId,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../../../shared/kb-context.js';
-import type { IFsProbe } from '../../../../shared/fs.contract.js';
+import { isSkippedEntry, type IFsProbe } from '../../../../shared/fs.contract.js';
 import type { KbBranch, OnServerStart, ServerStartContext, StepResult } from '../on-server-start.js';
 
 /**
@@ -138,5 +138,5 @@ export class PersonalPluginsLayoutStep implements OnServerStart {
  * closed does not read its subfolders as anybody's.
  */
 export function claimedBy(inside: ReadonlyArray<{ name: string; isDirectory(): boolean }>): string | null {
-  return inside.find((e) => !e.isDirectory() && !e.name.startsWith('.'))?.name ?? null;
+  return inside.find((e) => !e.isDirectory() && !isSkippedEntry(e.name))?.name ?? null;
 }

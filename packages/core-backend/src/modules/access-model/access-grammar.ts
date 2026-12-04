@@ -1042,10 +1042,26 @@ function verbValuesNeedFullYaml(root: unknown): boolean {
  */
 export function isPrivateAccessMd(text: string): boolean {
   const own = parseOwnAccessEntries(text);
-  if (!own) return false;
+  return own !== null && readsPrivately(own.read);
+}
+
+/**
+ * Whether an access.md keeps its FOLDER private: the file says so
+ * ({@link isPrivateAccessMd}) and so do the rules that govern the folder
+ * ({@link parseAccessFile}: the body when it declares rules, else that same
+ * frontmatter). A private frontmatter over a body that opens the folder is
+ * not a private folder. A file that does not parse is not one either.
+ */
+export function keepsFolderPrivate(text: string, relativePath: string): boolean {
+  if (!isPrivateAccessMd(text)) return false;
+  const parsed = parseAccessFile(text, relativePath);
+  return parsed.ok && readsPrivately(parsed.file.entries.read);
+}
+
+/** A `read` list that denies `everyone` and names nobody but people. */
+function readsPrivately(read: ParsedEntry[]): boolean {
   const deniesEveryone = (e: ParsedEntry) => e.kind === 'role' && e.deny && e.role === EVERYONE_CANONICAL;
-  if (!own.read.some(deniesEveryone)) return false;
-  return own.read.every((e) => deniesEveryone(e) || (e.kind === 'user' && !e.deny));
+  return read.some(deniesEveryone) && read.every((e) => deniesEveryone(e) || (e.kind === 'user' && !e.deny));
 }
 
 /**

@@ -60,7 +60,7 @@ import {
 import type { KbContext } from '../../shared/kb-context.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { IAccessControl } from '../access/index.js';
-import { creatorPrincipal, isPrivateAccessMd, spliceGrant } from '../access-model/index.js';
+import { creatorPrincipal, keepsFolderPrivate, spliceGrant } from '../access-model/index.js';
 import { WorkspaceMutex } from '../kb-fs/index.js';
 import type { IKeyedLock } from '../../contracts/state/index.js';
 import { LOCKS } from '../../contracts/locks.js';
@@ -413,10 +413,15 @@ export class PluginProvisionService {
    * a guess here would hand someone another person's private folder.
    *
    * `privateOnly` (the knowledge root, where `personal/` may hold folders
-   * nobody provisioned): a leaf counts only when its `access.md` keeps it
-   * private ({@link isPrivateAccessMd}, the start-up step's own test), so a
-   * folder somebody made by hand under a person's name is never handed to
-   * them as private.
+   * nobody provisioned): the leaf found that way is the person's only when
+   * its `access.md` keeps the folder private ({@link keepsFolderPrivate}:
+   * the file says so, and so do the rules that govern the folder), so a
+   * folder somebody made by hand under a person's name, or one whose rules
+   * open it, is never handed to them as private. (The start-up step knows a
+   * space by the file alone and closes its folder rules, so a space it
+   * closed is found here.) Judged after the
+   * candidates are told apart, never before: dropping an open candidate
+   * first would leave another person's private folder as the only one.
    */
   private async findPersonalFolder(root: string, user: AuthUser, privateOnly = false): Promise<string | null> {
     const wsDir = await this.workspaceService.getWorkspacePath(await this.readyWorkspaceId());
@@ -430,22 +435,25 @@ export class PluginProvisionService {
         if (isAbsence(err)) return '';
         throw err;
       });
-    const leaves: string[] = [];
-    for (const e of entries ?? []) {
-      if (!e.isDirectory() || !personalLeafHoldsId(e.name, user.id)) continue;
-      if (!privateOnly || isPrivateAccessMd(await rulesOf(e.name))) leaves.push(e.name);
+    const leaves = (entries ?? []).filter((e) => e.isDirectory() && personalLeafHoldsId(e.name, user.id)).map((e) => e.name);
+    let leaf = leaves[0];
+    if (leaves.length > 1) {
+      const email = user.email.toLowerCase();
+      const named: string[] = [];
+      for (const l of leaves) {
+        if ((await rulesOf(l)).toLowerCase().includes(`<${email}>`)) named.push(l);
+      }
+      if (named.length !== 1) {
+        throw new PluginProvisionError(
+          `More than one folder under ${parentRel}/ could be yours (${leaves.join(', ')}). Ask an admin to remove the one that is not.`,
+          409,
+        );
+      }
+      leaf = named[0];
     }
-    if (leaves.length <= 1) return leaves.length === 1 ? `${parentRel}/${leaves[0]}` : null;
-    const email = user.email.toLowerCase();
-    const named: string[] = [];
-    for (const leaf of leaves) {
-      if ((await rulesOf(leaf)).toLowerCase().includes(`<${email}>`)) named.push(leaf);
-    }
-    if (named.length === 1) return `${parentRel}/${named[0]}`;
-    throw new PluginProvisionError(
-      `More than one folder under ${parentRel}/ could be yours (${leaves.join(', ')}). Ask an admin to remove the one that is not.`,
-      409,
-    );
+    if (leaf === undefined) return null;
+    if (privateOnly && !keepsFolderPrivate(await rulesOf(leaf), `${parentRel}/${leaf}/access.md`)) return null;
+    return `${parentRel}/${leaf}`;
   }
 
   /** `relFolder` (repo-relative) when it is a folder spelled exactly so on disk, else null. */

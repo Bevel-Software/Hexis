@@ -12,7 +12,7 @@ import { GroupsToPluginsStep } from '../groups-to-plugins.step.js';
 import { PluginDisplayNamesStep } from '../plugin-display-names.step.js';
 import { PluginManifestsStep } from '../plugin-manifests.step.js';
 import { PersonalSpacesStep } from '../personal-spaces.step.js';
-import { PersonalPluginsLayoutStep } from '../personal-plugins-layout.step.js';
+import { PersonalPluginsLayoutStep, claimedBy } from '../personal-plugins-layout.step.js';
 import { RolesYamlStep } from '../roles-yaml.step.js';
 import { TemplateFilesStep } from '../template-files.step.js';
 import { buildSeedTree } from '../seed-tree.js';
@@ -1398,6 +1398,13 @@ describe('PersonalPluginsLayoutStep', () => {
     ]).runAll();
     const dir = await checkout(DEFAULT_BRANCH);
     expect(await fs.readFile(path.join(dir, 'Plugins/personal/skills/access.md'), 'utf8')).toBe(OPEN);
+  });
+
+  it('reads Plugins/personal as claimed only by a file the walk does not skip', () => {
+    const file = (name: string) => ({ name, isDirectory: () => false });
+    const folder = (name: string) => ({ name, isDirectory: () => true });
+    expect(claimedBy([folder('ali-u1'), file('.DS_Store'), file('node_modules')])).toBeNull();
+    expect(claimedBy([folder('ali-u1'), file('node_modules'), file('plugin.json')])).toBe('plugin.json');
   });
 
   it('leaves a folder whose owner cannot be looked up where it is, and moves the rest', async () => {
