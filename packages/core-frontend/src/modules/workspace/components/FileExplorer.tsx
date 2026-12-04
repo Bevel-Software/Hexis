@@ -31,6 +31,7 @@ import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import {
   currentBranchModel,
   isProtectedBranch,
+  protectedBranchDisplayName,
   validateFilename,
   KNOWLEDGE_BASE_DIR,
   DATA_DIR,
@@ -1075,7 +1076,10 @@ const DRAG_MIME = 'application/x-workspace-path';
  */
 interface PersonalFolder {
   path: string;
-  /** Makes the folder; answers its workspace path, which the server found by the id. */
+  /**
+   * Makes the folder; answers its workspace path, which the server found by
+   * the id. Rejects on any branch but the default one, where the server makes it.
+   */
   ensure(): Promise<string>;
 }
 const PersonalFolderContext = createContext<PersonalFolder | null>(null);
@@ -1088,8 +1092,8 @@ const PersonalFolderContext = createContext<PersonalFolder | null>(null);
  * path that has no rules the private ones) when there is none, and the
  * path is re-rooted on the one it answered (found by the id, so it may sit
  * under an older email part). The tree's own view of the folder decides
- * nothing here; a folder that cannot be made rejects, and the write is not
- * attempted.
+ * nothing here; a folder that cannot be made, or a branch other than the
+ * default one, rejects, and the write is not attempted.
  */
 function useBeforePersonalWrite(): (target: string) => string | Promise<string> {
   const personal = useContext(PersonalFolderContext);
@@ -2488,7 +2492,7 @@ export function FileExplorer({
   lead,
   fileOnScreen = true,
 }: { roots?: readonly string[]; lead?: GivenNode; fileOnScreen?: boolean } = {}) {
-  const { openFilePath, dispatchUpload, kbDirName } = useWorkspace();
+  const { openFilePath, dispatchUpload, kbDirName, workspaceBranch } = useWorkspace();
   // Read through the context, so a tree drawn without an `AuthContext` (a
   // host app's, a test's) still draws: nobody signed in has no personal folder.
   const user = useContext(AuthContext)?.user ?? null;
@@ -2654,15 +2658,27 @@ export function FileExplorer({
   }, [checkout, roots, claims, user]);
 
   const personal = sections?.personal ?? null;
+  // The server makes the folder, and its private rules, on the default branch
+  // only. Another branch may not hold those rules (a draft forked before the
+  // folder was made), and an item written there would be read under the
+  // knowledge root's rules, so a write under "Personal" on any other branch is
+  // refused before anything is sent.
   const personalFolder = useMemo<PersonalFolder | null>(
     () =>
       personal && kbDirName
         ? {
             path: personal.entry.relativePath,
-            ensure: async () => `${kbDirName}/${(await ensurePersonalKnowledgeFolder()).path}`,
+            ensure: async () => {
+              const model = currentBranchModel();
+              if (workspaceBranch !== model.defaultBranch) {
+                const name = protectedBranchDisplayName(model, model.defaultBranch) ?? model.defaultBranch;
+                throw new Error(`Your personal notes are kept on ${name}. Switch to it to add them.`);
+              }
+              return `${kbDirName}/${(await ensurePersonalKnowledgeFolder()).path}`;
+            },
           }
         : null,
-    [personal, kbDirName],
+    [personal, kbDirName, workspaceBranch],
   );
 
   // The flat tree of a clone that predates the split, less the roots an app

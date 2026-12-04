@@ -4516,6 +4516,12 @@ describe('FileExplorer: the Personal entry', () => {
   beforeEach(() => {
     cleanup();
     mockAuthFetch.mockReset();
+    // The fixture's workspace (`ws-1`) is the default branch: the folder is
+    // made there, and only there.
+    configureBranchModel({ defaultBranch: 'ws-1', protectedBranches: ['ws-1'] });
+  });
+  afterEach(() => {
+    configureBranchModel({ defaultBranch: 'main', protectedBranches: ['main'] });
   });
 
   it('shows "Personal", marked private, above Knowledge before the folder exists', () => {
@@ -4596,6 +4602,30 @@ describe('FileExplorer: the Personal entry', () => {
       await addPageUnderPersonal('notes.md');
       expect(createFile).not.toHaveBeenCalled();
       expect(alertSpy.mock.calls[0]?.[0]).toContain('Try again shortly.');
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
+
+  it('adds nothing on another branch, says so, and never asks the server: the folder and its rules are made on the default branch', async () => {
+    // A draft forked before the folder was made has no rules there, so a page
+    // written into it would be read under the knowledge root's rules.
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    try {
+      const createFile = vi.fn();
+      const dispatchUpload = vi.fn();
+      renderExplorer({ fileTree: tree(), user: ALI, createFile, dispatchUpload, workspaceId: 'ali%2Fdraft' });
+      await addPageUnderPersonal('notes.md');
+      await act(async () => {
+        fireEvent.drop(within(personalRow()!).getByText('Personal'), {
+          dataTransfer: { getData: () => '', files: [new File(['x'], 'scan.pdf')] },
+        });
+      });
+      await waitFor(() => expect(alertSpy).toHaveBeenCalledTimes(2));
+      expect(alertSpy.mock.calls[0]?.[0]).toContain('Your personal notes are kept on');
+      expect(createFile).not.toHaveBeenCalled();
+      expect(dispatchUpload).not.toHaveBeenCalled();
+      expect(mockAuthFetch).not.toHaveBeenCalledWith('/api/knowledge/personal', expect.anything());
     } finally {
       alertSpy.mockRestore();
     }

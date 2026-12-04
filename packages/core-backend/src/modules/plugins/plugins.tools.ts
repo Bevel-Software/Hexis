@@ -115,7 +115,7 @@ export function myKnowledgeFolderDescription(layout: KbLayout): string {
   return (
     "The caller's personal knowledge folder, created on first use: where anything the person calls private goes " +
     '(a note to keep private, their own drafts), without asking them where. Write pages and subfolders in it with ' +
-    'the file tools; tell the person it is in their personal notes. Readable only by its owner — not even admins. ' +
+    'the file tools, on the default branch (it holds the private rules); tell the person it is in their personal notes. Readable only by its owner — not even admins. ' +
     `Returns \`path\` (\`${knowledge}/personal/<email part>-<id>\`) and \`created\`. ` +
     'Skills and tools go in the personal plugin (`my_plugin`), not here. Idempotent: calling it again returns the same folder.'
   );
