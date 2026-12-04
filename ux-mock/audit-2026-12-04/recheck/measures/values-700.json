@@ -1,0 +1,142 @@
+{
+  "area": {
+    "readingWords": 29,
+    "sentences": [
+      "Setup values for Acme Copilot (test)",
+      "The secret is not shown again. If it is lost, use New secret."
+    ],
+    "choices": 0,
+    "toCopy": 4,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Done"
+      ],
+      "quiet": 5
+    },
+    "textSizes": {
+      "13": 40,
+      "12.5": 170,
+      "11.5": 56
+    },
+    "textStyles": 5,
+    "boxes": 5
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 34,
+  "controls": 6,
+  "filled": [],
+  "fontSizes": {
+    "13": 40,
+    "12.5": 170,
+    "11.5": 56
+  },
+  "fontWeights": {
+    "400": 226,
+    "500": 4,
+    "600": 36
+  },
+  "boxes": 6,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 79,
+      "count": 6
+    },
+    {
+      "x": 80,
+      "count": 4
+    },
+    {
+      "x": 589,
+      "count": 4
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 1,
+    "27": 1,
+    "58": 3
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Close",
+  "rects": {
+    "dialog": [
+      62,
+      223,
+      576,
+      453
+    ],
+    "dtitle": [
+      79,
+      239,
+      227,
+      20
+    ],
+    "dhint": [
+      79,
+      285,
+      542,
+      19
+    ],
+    "done": [
+      556,
+      628,
+      65,
+      36
+    ],
+    "copy1": [
+      589,
+      347,
+      24,
+      24
+    ],
+    "copy2": null,
+    "copy3": [
+      589,
+      422,
+      24,
+      24
+    ],
+    "copy4": [
+      589,
+      496,
+      24,
+      24
+    ],
+    "copy5": [
+      589,
+      571,
+      24,
+      24
+    ],
+    "valuesrow": null,
+    "confirm": null,
+    "cancel": null
+  },
+  "share": {
+    "dialog": 41.5,
+    "dtitle": 0.7,
+    "dhint": 1.6,
+    "done": 0.4,
+    "copy1": 0.1,
+    "copy3": 0.1,
+    "copy4": 0.1,
+    "copy5": 0.1
+  }
+}

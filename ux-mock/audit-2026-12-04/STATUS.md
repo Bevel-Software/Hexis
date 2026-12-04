@@ -1,0 +1,54 @@
+# Status of audit-2026-12-04
+
+After the recheck of 4 December 2026 by a fresh reviewer. The recheck is in `recheck/` (`AUDIT.md`, `index.html`). The first audit (`AUDIT.md` in this folder) is kept as it was.
+
+**Verdict of the recheck:** Not done, 6 of 8 (first audit: 3 of 8). Row 4 fails on F16. Row 5 fails on F04, F09 and F17, and on two of the owner's open questions.
+
+Status words: fixed and verified, fixed but unverified, fixed but the fix broke something, deferred with the reason, out of scope. "Open" is used where a change was made, its check was run and the check failed.
+
+| ID | Priority | Status | Acceptance check and its result |
+| --- | --- | --- | --- |
+| F01 | P1 | Fixed and verified | `area.toCopy` is 1 when the secret dialog opens, at 1440, 700 and 375. Focus opens on "Copy client secret". Two readers answered "all but the secret". Before and after: `recheck/annotated/pair-f01-reveal-1440.png`. With the closed row opened the count is 5: see F16 |
+| F02 | P2 | Fixed and verified | The list starts at y 400, 12px under the hint, above the name field at y 657. The blurred picture leads with the list. In `error` the banner is first under the hint. `recheck/annotated/pair-f02-open-1440.png` |
+| F03 | P2 | Fixed and verified | In the final cold read the reader said the switch chooses "what kind of agent the new registration is for". No reader of the final build said it filters the list |
+| F04 | P2 | Partly fixed. After the click: fixed and verified. Before the click: open | Check 1 passed: two readers of `extended` answered "no" to "do you have to change anything in Copilot now?". Check 2 failed: the readers of `open` still list the question. The new line's claim was confirmed in the server library's code. `recheck/annotated/pair-f04-extended-1440.png` |
+| F05 | P2 | Fixed and verified. The fix has a side effect, F20 | The first audit's sample at three widths: no sideways scroll at 375. The name ends at x 892 and the button starts at 904 at 1440. At 700: 488 and 500. `recheck/annotated/pair-f05-long-1440.png`, `pair-f05-long-375.png` |
+| F06 | P2 | Fixed and verified | `lowContrast` holds no "Secret expires…" and no "1 secret expires soon" in `open` and `extended` at three widths |
+| F07 | P3 | Fixed and verified | Register is disabled in `open` and enabled once a name is typed. For "Another agent" it stays off until the redirect address is typed too |
+| F08 | P3 | Fixed and verified | By looking at `menu`: three icons in one line, "Remove registration…". `recheck/annotated/pair-f08-menu-1440.png` |
+| F09 | P3 | Open. The words changed, the check failed | "In the next cold read of `open`, no reader asks what the count means." Failed: both readers of the final build ask what "Used by 14 people" counts |
+| F10 | P3 | Fixed and verified | The sibling row shows "Oct 25, 2026" and the new row "Sep 2, 2027", from the page's one formatter. `recheck/annotated/pair-keys-open-1440.png` |
+| F11 | P2 | Fixed and verified for six of seven lines. One line open | Confirm for "New secret…", confirm for "Remove registration…", "Show setup values", waiting and failed for Register and for Extend, where a new registration lands, and the closed row when loading failed all open by URL at three widths and were judged. Not drawn: the secret dialog for a registration that is not Copilot |
+| F12 | P3 | Out of scope: the product's shared more-button | Still measured: "⋯" at 2.61 to 1 |
+| F13 | P3 | Out of scope: the product's shared segmented control | Still measured: the unselected option at 4.45 to 1 |
+| F14 | P2 | Out of scope: the existing page | Not run. All four readers of the final build said it again |
+| F15 | P3 | Out of scope: the product's shared closed row | Still measured: 542 by 18. It now also shows in the new secret dialog, since F01's fix reuses that row |
+| F16 | P1 by the bar's rule | New. Deferred: needs the owner's decision | `area.toCopy` is 4 in `values` and 5 in `reveal-values`. The budget fails at 3. Foreseen by F01, made visible by F11's fix. `recheck/annotated/f16-values-1440.png` |
+| F17 | P3 | New, caused by the wording fixes for F01 and F11. Open | The dialog's hint is 23 words on two lines (38px) at 1440 and names "Copilot" where the first build named "Copilot's OAuth settings". A reader could not tell where in Copilot the secret goes |
+| F18 | P3 | New. Open | In `extend-failed` the failure is a banner above the list (list at y 454, in `open` at y 400), and the row has 5 text sizes |
+| F19 | P3 | New, caused by F04's fix. Open | In `extended` at 1440 the repaired row is 74px tall (57 before) and the next "Extend 1 year" moves from y 472 to y 489 |
+| F20 | P3 | New, caused by F05's fix. Open | In `long` at 375 both long names are cut after about 30 characters. Names with spaces wrapped before |
+
+**Decisions made:** none recorded.
+
+**Decisions waiting for the owner:** the four that were open before the first audit (expiry, place, the name "App registrations", which existing clients the list shows), and a fifth: accept four setup values to copy at once, or ask for one block with one copy button (F16). The evidence for each is in `recheck/AUDIT.md`, section 12.
+
+**Next:** the builder can still repair F04 (before the click), F09, F17, F18, F19, F20 and the last state of F11 in the mock, then retake `recheck/plan.json` and run a quick check with three new cold reads (`open`, `extended`, `reveal`). A full recheck is worth running only after the owner has answered F16.
+
+## After the recheck: the builder's repairs (quick check, not a verdict)
+
+The verdict above stands until a fresh reviewer rechecks. What the builder changed afterwards, and what three fresh readers said, is in `quick-check.md`.
+
+| ID | Status after the repairs | What the quick check showed |
+| --- | --- | --- |
+| F04 | Fixed but unverified by a reviewer | The reader of `open` answered that nothing changes in Copilot, from "Extending keeps the same secret." |
+| F09 | Fixed but unverified by a reviewer | "14 users so far" was read as a running total of people who signed in through the registration. The reader could not tell if they are unique people |
+| F11 | Fixed but unverified by a reviewer | The last state, `reveal-other`, is drawn. No reader saw it |
+| F17 | Fixed but unverified by a reviewer | The hint is one line at 1440 and 700. The reader said where the secret goes and which values can be shown again. Still not said: where in Copilot that screen is |
+| F18 | Fixed but unverified by a reviewer | The failure is on the registration's own line and the list does not move. The reader named what happened and to which item. Not said: why it failed |
+| F19 | Partly fixed, unverified | One line at 1440. At 700 and 375 the sentence takes a line of its own |
+| F20 | Fixed but unverified by a reviewer | Both long names show two lines at 375, the unbroken one too, with no sideways scroll |
+| F16 | Deferred: needs the owner's decision | Not changed |
+
+**Next:** the owner's answer on F16, then a full recheck.
+

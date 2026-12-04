@@ -1,0 +1,32 @@
+{
+ "baseUrl": "http://127.0.0.1:5181",
+ "out": ".",
+ "widths": [
+  1440,
+  700,
+  375
+ ],
+ "height": 900,
+ "scale": 1,
+ "area": "[data-testid=\"app-registrations-row\"]",
+ "timeout": 6000,
+ "states": [
+  {
+   "name": "b-open-long-names",
+   "goto": "/mock-app-reg.html?s=open",
+   "steps": [
+    {
+     "eval": "(() => { const li = document.querySelectorAll('[data-testid=\"app-registrations-row\"] ul > li'); li[0].querySelector('.text-ui').textContent = 'Acme Copilot for the customer service department in Northern Europe (production tenant)'; li[1].querySelector('.text-ui').textContent = 'AcmeCopilotWithOneVeryLongUnbrokenNameThatHasNoSpacesAnywhereInItAtAllForTesting'; })()"
+    }
+   ],
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]"
+   }
+  }
+ ]
+}

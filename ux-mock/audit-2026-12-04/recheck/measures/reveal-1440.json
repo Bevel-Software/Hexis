@@ -1,0 +1,140 @@
+{
+  "area": {
+    "readingWords": 29,
+    "sentences": [
+      "is shown only now. Paste it into",
+      "with the setup values, which can be shown again."
+    ],
+    "choices": 0,
+    "toCopy": 1,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 39,
+      "12.5": 194,
+      "11.5": 13
+    },
+    "textStyles": 5,
+    "boxes": 1
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 40,
+  "controls": 3,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 39,
+    "12.5": 194,
+    "11.5": 13
+  },
+  "fontWeights": {
+    "400": 207,
+    "500": 19,
+    "600": 20
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [
+    {
+      "name": "Setup values: client ID, URLs, scope",
+      "box": [
+        449,
+        495,
+        542,
+        18
+      ]
+    }
+  ],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 449,
+      "count": 4
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 1,
+    "25": 1,
+    "58": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy client secret",
+  "rects": {
+    "dialog": [
+      432,
+      313,
+      576,
+      273
+    ],
+    "dtitle": [
+      449,
+      326,
+      130,
+      20
+    ],
+    "dhint": [
+      449,
+      371,
+      542,
+      38
+    ],
+    "done": [
+      845,
+      538,
+      146,
+      36
+    ],
+    "copy1": null,
+    "copy2": [
+      959,
+      451,
+      24,
+      24
+    ],
+    "copy3": null,
+    "copy4": null,
+    "copy5": null,
+    "valuesrow": [
+      449,
+      495,
+      542,
+      18
+    ],
+    "confirm": null,
+    "cancel": null
+  },
+  "share": {
+    "dialog": 12.2,
+    "dtitle": 0.2,
+    "dhint": 1.6,
+    "done": 0.4,
+    "copy2": 0,
+    "valuesrow": 0.8
+  }
+}

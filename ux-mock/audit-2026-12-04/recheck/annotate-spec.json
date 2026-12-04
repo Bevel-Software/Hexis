@@ -1,0 +1,42 @@
+[
+ {"image":"screenshots/values-1440.png","out":"annotated/f16-values-1440.png","scale":1,
+  "title":"F16. Show setup values at 1440: four values to copy at one weight",
+  "boxes":[
+   {"rect":"rects.copy1","from":"measures/values-1440.json","label":"Copy 1 of 4"},
+   {"rect":"rects.copy3","from":"measures/values-1440.json","label":"Copy 2 of 4"},
+   {"rect":"rects.copy4","from":"measures/values-1440.json","label":"Copy 3 of 4","note":"One field named as two: Token URL and refresh URL."},
+   {"rect":"rects.copy5","from":"measures/values-1440.json","label":"Copy 4 of 4"}]},
+ {"image":"screenshots/reveal-values-1440.png","out":"annotated/f16-reveal-values-1440.png","scale":1,
+  "title":"F16. The new-secret dialog with its closed row opened: five values to copy in view",
+  "boxes":[
+   {"rect":"rects.copy2","from":"measures/reveal-values-1440.json","label":"The one-time secret, still first"},
+   {"rect":"rects.valuesrow","from":"measures/reveal-values-1440.json","label":"The row the reader opened","note":"18px tall (F15, the product's shared closed row)."},
+   {"rect":"rects.copy1","from":"measures/reveal-values-1440.json","label":"Copy 2 of 5"},
+   {"rect":"rects.copy3","from":"measures/reveal-values-1440.json","label":"Copy 3 of 5"},
+   {"rect":"rects.copy4","from":"measures/reveal-values-1440.json","label":"Copy 4 of 5"},
+   {"rect":"rects.copy5","from":"measures/reveal-values-1440.json","label":"Copy 5 of 5"}]},
+ {"image":"screenshots/open-1440.png","out":"annotated/f04-f09-open-1440.png","scale":1,
+  "title":"F04 and F09, still open. Open row at 1440: what readers still could not tell",
+  "boxes":[
+   {"rect":"rects.extend1","from":"measures/open-1440.json","label":"Same secret, or a new one to paste?","note":"Readers B, C, F and I all wrote that the page does not say, before the click."},
+   {"rect":[586,429,110,18],"label":"Used by 14 people","note":"Readers I and J still ask over what period, and whether it means sign-ins through this registration."}]},
+ {"image":"screenshots/reveal-1440.png","out":"annotated/f17-reveal-1440.png","scale":1,
+  "title":"F17. The dialog's hint after the wording fixes: two sentences on two lines, and the place is less exact",
+  "boxes":[
+   {"rect":"rects.dhint","from":"measures/reveal-1440.json","label":"Two lines, 23 words","note":"Before: 'Paste these into Copilot's OAuth settings.' Now: 'into Copilot'. Reader K: it does not say where in Copilot."}]},
+ {"image":"screenshots/extend-failed-1440.png","out":"annotated/f18-extend-failed-1440.png","scale":1,
+  "title":"F18. Extend failed at 1440: the failure is said above the list, the success is said on the row",
+  "boxes":[
+   {"rect":"rects.banner","from":"measures/extend-failed-1440.json","label":"The failure, away from its row","note":"With many registrations it is far from the one it names. A fifth text size (13.5)."},
+   {"rect":"rects.li1","from":"measures/extend-failed-1440.json","label":"The row it is about","note":"Unchanged. Its own status line is where the success is said in the extended state."}]},
+ {"image":"screenshots/extended-1440.png","out":"annotated/f19-extended-1440.png","scale":1,
+  "title":"F19. After Extend at 1440: the repaired row grows by 17px and moves the next button",
+  "boxes":[
+   {"rect":"rects.li1","from":"measures/extended-1440.json","label":"74px tall, the others are 57","note":"The line that says what happened takes a line of its own at every width."},
+   {"rect":"rects.extend2","from":"measures/extended-1440.json","label":"Was at y 472, now at y 489","note":"The next thing the admin clicks moves under the pointer."}]},
+ {"image":"screenshots/b-open-long-names-375.png","out":"annotated/f20-long-names-375.png","scale":1,
+  "title":"F20. Long names at 375 (the first audit's sample): names with room to wrap are now cut",
+  "boxes":[
+   {"rect":"rects.li1name","from":"measures/b-open-long-names-375.json","label":"Cut. It wrapped before","note":"The end of a name is often what tells two registrations apart. No hover on a phone."},
+   {"rect":"rects.li2name","from":"measures/b-open-long-names-375.json","label":"Cut. It left the card before","note":"This is the fix F05 asked for. It holds."}]}
+]

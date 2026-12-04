@@ -31,6 +31,7 @@ export type AppRegScreen =
   | 'register-failed'
   | 'reveal'
   | 'reveal-values'
+  | 'reveal-other'
   | 'registered'
   | 'empty'
   | 'error';
@@ -58,7 +59,7 @@ const SAMPLE: Registration[] = [
   {
     id: 'a',
     name: 'Acme Copilot',
-    agent: 'Copilot',
+    agent: 'Microsoft Copilot',
     registeredAt: now - 35 * DAY,
     expiresAt: now - 5 * DAY,
     people: 14,
@@ -68,7 +69,7 @@ const SAMPLE: Registration[] = [
   {
     id: 'b',
     name: 'Acme Copilot (test)',
-    agent: 'Copilot',
+    agent: 'Microsoft Copilot',
     registeredAt: now - 18 * DAY,
     expiresAt: now + 12 * DAY,
     people: 2,
@@ -91,7 +92,7 @@ const SAMPLE: Registration[] = [
 const NEW: Registration = {
   id: 'n',
   name: 'Acme Copilot (EU)',
-  agent: 'Copilot',
+  agent: 'Microsoft Copilot',
   registeredAt: now,
   expiresAt: NEXT_YEAR,
   people: 0,
@@ -116,13 +117,15 @@ const SECRET_TONE: Record<SecretState, string> = {
 const SOON_DOT = <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full bg-wait-dot align-middle" />;
 
 /** What a row says about its secret, in words, with the page's own date formatter. */
-function secretLine(r: Registration, noExpiry: boolean): string {
+function secretLine(r: Registration, noExpiry: boolean, failed: boolean): string {
+  // A failure is said on the registration it was for, where its button is.
+  if (failed) return 'Could not extend the secret, sign-ins still fail';
   if (noExpiry) return `Registered ${formatRelativeTime(r.registeredAt)}`;
   if (r.secret === 'expired') return `Secret expired ${formatRelativeTime(r.expiresAt)}, sign-ins fail`;
   if (r.secret === 'soon') return `Secret expires in ${Math.round((r.expiresAt - now) / DAY)} days`;
   // The same secret goes on working: say so, or the admin goes looking in the agent's settings.
   if (r.secret === 'extended')
-    return `Secret extended to ${formatRelativeTime(r.expiresAt)}. Nothing to change in ${r.agent}.`;
+    return `Secret extended to ${formatRelativeTime(r.expiresAt)}. Nothing to change in the agent.`;
   return `Secret expires ${formatRelativeTime(r.expiresAt)}`;
 }
 
@@ -139,7 +142,7 @@ const SETUP_VALUES = (
       wrap
     />
     <SnippetBlock
-      label="Token URL and refresh URL"
+      label="Token URL, also the refresh URL"
       value="https://acme.hexis.software/token"
       copyLabel="Copy token URL"
       wrap
@@ -196,6 +199,10 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
     rows.length > 0 && `${rows.length} active`
   );
 
+  const canExtend = !noExpiry && rows.some((r) => r.secret === 'expired' || r.secret === 'soon');
+  // Whose secret the dialog hands over: the one just registered, or one that is not Copilot.
+  const made = screen === 'reveal-other' ? SAMPLE[2]! : NEW;
+
   // The two menu actions that cost something ask first, with the product's own confirm.
   useEffect(() => {
     const target = <span className="font-medium">&ldquo;{SAMPLE[1]!.name}&rdquo;</span>;
@@ -205,7 +212,7 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
         message: (
           <p className="text-detail leading-snug text-ink">
             Issue a new secret for {target}? The current one stops working now, and sign-ins fail until the new one is
-            in Copilot.
+            in {SAMPLE[1]!.agent}.
           </p>
         ),
         confirmLabel: 'New secret',
@@ -244,7 +251,11 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
           </>
         }
       >
-        <p className={HINT}>For agents that ask for a client ID and secret, such as Microsoft Copilot.</p>
+        <p className={HINT}>
+          For agents that ask for a client ID and secret, such as Microsoft Copilot.
+          {/* Said before the click, where there is something to extend: the agent keeps what it has. */}
+          {canExtend && ' Extending keeps the same secret.'}
+        </p>
 
         {/* A failure, once, where the list would be, with the way out beside it. */}
         <div className="mt-3 space-y-3 empty:hidden">
@@ -258,11 +269,6 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
               </div>
             </Banner>
           )}
-          {screen === 'extend-failed' && (
-            <Banner tone="danger" role="alert">
-              Could not extend the secret of {SAMPLE[0]!.name}. Try again.
-            </Banner>
-          )}
         </div>
 
         {/* The list leads: an admin comes back here to keep a registration working, not to add one. */}
@@ -270,19 +276,27 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
           <ul className="mt-3 divide-y divide-line rounded-md border border-line" aria-label="App registrations">
             {rows.map((r) => {
               const said = !noExpiry && r.secret === 'extended';
+              const failed = screen === 'extend-failed' && r.id === 'a';
               return (
                 <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
                   <div className="min-w-0 flex-1">
-                    {/* The full name on hover: a long one is cut to the row. */}
-                    <div className="truncate text-ui font-medium text-ink" title={r.name}>
+                    {/* A long name takes a second line, then is cut, with the full name on hover. */}
+                    <div className="line-clamp-2 text-ui font-medium text-ink [overflow-wrap:anywhere]" title={r.name}>
                       {r.name}
                     </div>
                     {/* Each fact stays whole: a narrow row breaks between facts, never inside one. */}
                     <div className="text-meta text-ink-muted">
-                      {/* What an action just did gets a line of its own at every width. */}
-                      <span className={cn('block', !said && 'sm:inline', !noExpiry && SECRET_TONE[r.secret])}>
+                      {/* What an action just did is a longer line: it joins the facts only where there is room. */}
+                      <span
+                        role={failed ? 'alert' : undefined}
+                        className={cn(
+                          'block',
+                          said || failed ? 'lg:inline' : 'sm:inline',
+                          !noExpiry && SECRET_TONE[r.secret],
+                        )}
+                      >
                         {!noExpiry && r.secret === 'soon' && SOON_DOT}
-                        {secretLine(r, noExpiry)}
+                        {secretLine(r, noExpiry, failed)}
                       </span>
                       {r.lastUsedAt === null ? (
                         <>
@@ -291,8 +305,8 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
                         </>
                       ) : (
                         <>
-                          {!said && <span className="hidden sm:inline"> · </span>}
-                          <span className="whitespace-nowrap">Used by {r.people} people ·</span>{' '}
+                          <span className={cn('hidden', said || failed ? 'lg:inline' : 'sm:inline')}> · </span>
+                          <span className="whitespace-nowrap">{r.people} users so far ·</span>{' '}
                           <span className="whitespace-nowrap">Last used {formatRelativeTime(r.lastUsedAt)}</span>
                         </>
                       )}
@@ -396,26 +410,27 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
       {/* After Register and after "New secret…". The secret is the one thing shown once, so it leads
           alone; the values that never change wait in a closed row. */}
       <Dialog
-        open={screen === 'reveal' || screen === 'reveal-values'}
+        open={screen === 'reveal' || screen === 'reveal-values' || screen === 'reveal-other'}
         onClose={() => {}}
-        title="Save this secret now"
+        title={`Save the secret for ${made.name} now`}
         size="xl"
         busy
         hideClose
         footer={<Button variant="primary">Done: I’ve saved it</Button>}
       >
         <div className="space-y-3">
-          <p className={HINT}>
-            The secret for {NEW.name} is shown only now. Paste it into {NEW.agent} with the setup values, which can be
-            shown again.
-          </p>
+          <p className={HINT}>Paste it into {made.agent}’s OAuth settings now. It is not shown again.</p>
           <SnippetBlock
             label="Client secret"
             value="hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi"
             copyLabel="Copy client secret"
             wrap
           />
-          <MoreRow summary="Setup values: client ID, URLs, scope" group="reg-values" open={screen === 'reveal-values'}>
+          <MoreRow
+            summary="Setup values, also shown later: client ID, URLs, scope"
+            group="reg-values"
+            open={screen === 'reveal-values'}
+          >
             {SETUP_VALUES}
           </MoreRow>
         </div>

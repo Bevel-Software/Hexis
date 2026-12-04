@@ -1,0 +1,93 @@
+{
+  "area": {
+    "readingWords": 13,
+    "sentences": [
+      "Connected. Claude reached this knowledge base 2h ago."
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Connect another agent"
+      ],
+      "quiet": 0
+    },
+    "textSizes": {
+      "13": 67,
+      "15": 21,
+      "12.5": 74,
+      "11.5": 30
+    },
+    "textStyles": 5,
+    "boxes": 5
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 31,
+  "controls": 4,
+  "filled": [],
+  "fontSizes": {
+    "13": 67,
+    "15": 21,
+    "12.5": 74,
+    "11.5": 30
+  },
+  "fontWeights": {
+    "400": 83,
+    "500": 21,
+    "600": 88
+  },
+  "boxes": 5,
+  "shadows": 0,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 17,
+      "count": 3
+    },
+    {
+      "x": 33,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 3,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            16,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "14": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {},
+  "share": {}
+}

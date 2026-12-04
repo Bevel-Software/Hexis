@@ -1,0 +1,324 @@
+{
+  "area": {
+    "readingWords": 66,
+    "sentences": [
+      "For agents that ask for a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, sign-ins fail"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 74,
+      "14": 3,
+      "11.5": 212,
+      "12.5": 130
+    },
+    "textStyles": 9,
+    "boxes": 5
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 111,
+  "controls": 13,
+  "filled": [],
+  "fontSizes": {
+    "13": 124,
+    "14": 3,
+    "15": 21,
+    "12.5": 204,
+    "11.5": 228
+  },
+  "fontWeights": {
+    "400": 296,
+    "500": 179,
+    "600": 105
+  },
+  "boxes": 10,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        453,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        563,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        673,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        189,
+        770,
+        152,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 46,
+      "count": 8
+    },
+    {
+      "x": 33,
+      "count": 5
+    },
+    {
+      "x": 17,
+      "count": 3
+    },
+    {
+      "x": 301,
+      "count": 3
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 3,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            16,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "21": 2,
+    "25": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Register",
+  "read": {
+    "registerDisabledTyped": null,
+    "nameAfter": "Acme Copilot (pilot)",
+    "listAfter": "Acme Copilot\nSecret expired 5d ago, sign-ins fail\nUsed by 14 people · Last used 1w ago\nExtend 1 year\n⋯\nAcme Copilot (test)\nSecret expires in 12 days\nUsed by 2 people · Last used 2h ago\nExtend 1 year\n⋯\nHelpdesk assistant\nSecret expires Sep 2, 2027\nUsed by 31 people · Last used 5m ago\n⋯"
+  },
+  "rects": {
+    "row": [
+      16,
+      341,
+      343,
+      526
+    ],
+    "summary": [
+      17,
+      342,
+      341,
+      44
+    ],
+    "status": [
+      234,
+      355,
+      86,
+      17
+    ],
+    "hint": [
+      33,
+      385,
+      309,
+      38
+    ],
+    "choice": [
+      33,
+      768,
+      309,
+      34
+    ],
+    "name": [
+      33,
+      814,
+      218,
+      36
+    ],
+    "redirect": null,
+    "register": [
+      259,
+      814,
+      83,
+      36
+    ],
+    "list": [
+      33,
+      435,
+      309,
+      295
+    ],
+    "li1": [
+      34,
+      436,
+      307,
+      110
+    ],
+    "li2": [
+      34,
+      546,
+      307,
+      110
+    ],
+    "li3": [
+      34,
+      656,
+      307,
+      73
+    ],
+    "li1name": [
+      46,
+      446,
+      243,
+      20
+    ],
+    "li2name": [
+      46,
+      556,
+      243,
+      20
+    ],
+    "li3name": [
+      46,
+      666,
+      243,
+      20
+    ],
+    "li1line": [
+      46,
+      465,
+      243,
+      17
+    ],
+    "li2line": [
+      46,
+      575,
+      243,
+      17
+    ],
+    "extend1": [
+      46,
+      507,
+      106,
+      28
+    ],
+    "extend2": [
+      46,
+      617,
+      106,
+      28
+    ],
+    "more1": [
+      301,
+      446,
+      28,
+      28
+    ],
+    "more2": [
+      301,
+      556,
+      28,
+      28
+    ],
+    "more3": [
+      301,
+      666,
+      28,
+      28
+    ],
+    "newlabel": [
+      33,
+      746,
+      309,
+      17
+    ],
+    "banner": null,
+    "retry": null,
+    "menu": null
+  },
+  "share": {
+    "row": 53.5,
+    "summary": 4.4,
+    "status": 0.4,
+    "hint": 3.4,
+    "choice": 3.1,
+    "name": 2.3,
+    "register": 0.9,
+    "list": 27,
+    "li1": 10,
+    "li2": 10,
+    "li3": 6.6,
+    "li1name": 1.4,
+    "li2name": 1.4,
+    "li3name": 1.4,
+    "li1line": 1.2,
+    "li2line": 1.2,
+    "extend1": 0.9,
+    "extend2": 0.9,
+    "more1": 0.2,
+    "more2": 0.2,
+    "more3": 0.2,
+    "newlabel": 1.5
+  }
+}

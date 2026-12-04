@@ -38,8 +38,8 @@ he approves the pictures.
   `member`, `closed`, `closed-ok`, `closed-error`, `open`, `open-no-expiry`,
   `long`, `other`, `menu`, `extending`, `extend-failed`, `extended`,
   `confirm-secret`, `confirm-remove`, `values`, `registering`,
-  `register-failed`, `reveal`, `reveal-values`, `registered`, `empty`,
-  `error`.
+  `register-failed`, `reveal`, `reveal-values`, `reveal-other`,
+  `registered`, `empty`, `error`.
 - `ux-mock/shoot.mjs`: the screenshot script. With the mock running,
   `node ux-mock/shoot.mjs` retakes every screen at 1440, 700 and 375.
 - `ux-mock/shots-round-1/`: the first screenshots, kept for comparison. They
@@ -48,8 +48,11 @@ he approves the pictures.
   Every screen in reading order, the never-expires variant, what the audit
   found, and the open questions at the end. Start there.
 - `ux-mock/audit-2026-12-04/`: the audit by a fresh reviewer (`AUDIT.md`,
-  `index.html`), the recheck after the fixes (`recheck/`), and `STATUS.md`
-  with one line per finding. `plan.json` retakes its captures.
+  `index.html`: Not done, 3 of 8), the recheck after the fixes (`recheck/`:
+  Not done, 6 of 8), `quick-check.md` for the repairs after that, and
+  `STATUS.md` with one line per finding. `plan.json` retakes its captures.
+  The audit skill's scripts are not in the repository: fetch them with
+  `get_skill` from the Bevel KB.
 
 Run it: `pnpm install`, `pnpm --filter @bevel-software/platform-shared build`,
 then `npx vite --port 5181 --host 127.0.0.1` in `apps/web`, and open
@@ -63,18 +66,19 @@ then `npx vite --port 5181 --host 127.0.0.1` in `apps/web`, and open
 - Open: one hint line; then the list; then, under a small "New registration"
   label, a two-way choice (Microsoft Copilot / Another agent, which reveals a
   Redirect address field) and Name + Register. Register is off until filled.
-- Each registration: name (cut when long, whole on hover); a meta line that
-  leads with the secret's state in words ("Secret expired 5d ago, sign-ins
-  fail", a dot and "Secret expires in 12 days", "Secret expires Sep 2,
-  2027"), then "Used by 14 people" and last used. One button, "Extend 1
-  year", only where the secret is running out or has run out. After it, the
-  row says "Secret extended to Dec 4, 2027. Nothing to change in Copilot."
-  A "..." menu on every row: New secret..., Show setup values, Remove
-  registration... The first and the last ask first.
-- Register (and New secret) open "Save this secret now": the client secret
-  alone, and one closed row "Setup values" with Client ID, Authorization URL,
-  Token URL and refresh URL, and Scope, each with copy. "Show setup values"
-  opens the same values without the secret.
+- Each registration: name (two lines, then cut, whole on hover); a meta line
+  that leads with the secret's state in words ("Secret expired 5d ago,
+  sign-ins fail", a dot and "Secret expires in 12 days", "Secret expires Sep
+  2, 2027"), then "14 users so far" and last used. One button, "Extend 1
+  year", only where the secret is running out or has run out. The hint says
+  "Extending keeps the same secret." After it, the row says "Secret extended
+  to Dec 4, 2027. Nothing to change in the agent." A failure is said on the
+  same line. A "..." menu on every row: New secret..., Show setup values,
+  Remove registration... The first and the last ask first.
+- Register (and New secret) open "Save the secret for <name> now": the client
+  secret alone, and one closed row "Setup values" with Client ID,
+  Authorization URL, Token URL (also the refresh URL) and Scope, each with
+  copy. "Show setup values" opens the same values without the secret.
 
 ## Still to do
 
@@ -89,8 +93,9 @@ then `npx vite --port 5181 --host 127.0.0.1` in `apps/web`, and open
    people and companies only (acme.com).
 4. Done: the result is `ux-mock/UX-Mock.md` on this branch, readable on
    GitHub.
-5. Next: Juan answers the four questions below. No ticket and no product code
-   before that.
+5. Next: Juan answers the four questions below and the fifth the audit
+   raised (four setup values to copy, or one block: F16). Then a full recheck
+   by a fresh reviewer. No ticket and no product code before that.
 
 ## Open questions for Juan (ask, do not decide)
 

@@ -1,0 +1,1394 @@
+{
+ "baseUrl": "http://127.0.0.1:5181",
+ "out": ".",
+ "widths": [
+  1440,
+  700,
+  375
+ ],
+ "height": 900,
+ "scale": 1,
+ "area": "[data-testid=\"app-registrations-row\"]",
+ "timeout": 6000,
+ "states": [
+  {
+   "name": "today",
+   "goto": "/mock-app-reg.html?s=today",
+   "area": "#root",
+   "rects": {
+    "agent": "[data-testid=\"agent-connection-section\"]",
+    "keys": "[data-testid=\"keys-section\"]",
+    "plugins": "[data-testid=\"plugins-row\"]",
+    "appreg": "[data-testid=\"app-registrations-row\"]",
+    "title": "h1"
+   }
+  },
+  {
+   "name": "member",
+   "goto": "/mock-app-reg.html?s=member",
+   "area": "#root",
+   "rects": {
+    "agent": "[data-testid=\"agent-connection-section\"]",
+    "keys": "[data-testid=\"keys-section\"]",
+    "plugins": "[data-testid=\"plugins-row\"]",
+    "appreg": "[data-testid=\"app-registrations-row\"]",
+    "title": "h1"
+   }
+  },
+  {
+   "name": "closed",
+   "goto": "/mock-app-reg.html?s=closed",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "closed-ok",
+   "goto": "/mock-app-reg.html?s=closed-ok",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "closed-error",
+   "goto": "/mock-app-reg.html?s=closed-error",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "open",
+   "goto": "/mock-app-reg.html?s=open",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "open-no-expiry",
+   "goto": "/mock-app-reg.html?s=open-no-expiry",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "long",
+   "goto": "/mock-app-reg.html?s=long",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "other",
+   "goto": "/mock-app-reg.html?s=other",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "menu",
+   "goto": "/mock-app-reg.html?s=menu",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "extending",
+   "goto": "/mock-app-reg.html?s=extending",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "extend-failed",
+   "goto": "/mock-app-reg.html?s=extend-failed",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "extended",
+   "goto": "/mock-app-reg.html?s=extended",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "registering",
+   "goto": "/mock-app-reg.html?s=registering",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "register-failed",
+   "goto": "/mock-app-reg.html?s=register-failed",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "registered",
+   "goto": "/mock-app-reg.html?s=registered",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "empty",
+   "goto": "/mock-app-reg.html?s=empty",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "error",
+   "goto": "/mock-app-reg.html?s=error",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "confirm-secret",
+   "goto": "/mock-app-reg.html?s=confirm-secret",
+   "rects": {
+    "dialog": "[aria-modal=\"true\"]",
+    "dtitle": "[aria-modal=\"true\"] h2",
+    "dhint": "[aria-modal=\"true\"] p",
+    "done": "[aria-modal=\"true\"] >> role=button[name=/Done/]",
+    "copy1": "role=button[name=\"Copy client ID\"]",
+    "copy2": "role=button[name=\"Copy client secret\"]",
+    "copy3": "role=button[name=\"Copy authorization URL\"]",
+    "copy4": "role=button[name=\"Copy token URL\"]",
+    "copy5": "role=button[name=\"Copy scope\"]",
+    "valuesrow": "[aria-modal=\"true\"] details > summary",
+    "confirm": "[aria-modal=\"true\"] >> role=button[name=/New secret|Remove/]",
+    "cancel": "[aria-modal=\"true\"] >> role=button[name=\"Cancel\"]"
+   }
+  },
+  {
+   "name": "confirm-remove",
+   "goto": "/mock-app-reg.html?s=confirm-remove",
+   "rects": {
+    "dialog": "[aria-modal=\"true\"]",
+    "dtitle": "[aria-modal=\"true\"] h2",
+    "dhint": "[aria-modal=\"true\"] p",
+    "done": "[aria-modal=\"true\"] >> role=button[name=/Done/]",
+    "copy1": "role=button[name=\"Copy client ID\"]",
+    "copy2": "role=button[name=\"Copy client secret\"]",
+    "copy3": "role=button[name=\"Copy authorization URL\"]",
+    "copy4": "role=button[name=\"Copy token URL\"]",
+    "copy5": "role=button[name=\"Copy scope\"]",
+    "valuesrow": "[aria-modal=\"true\"] details > summary",
+    "confirm": "[aria-modal=\"true\"] >> role=button[name=/New secret|Remove/]",
+    "cancel": "[aria-modal=\"true\"] >> role=button[name=\"Cancel\"]"
+   }
+  },
+  {
+   "name": "values",
+   "goto": "/mock-app-reg.html?s=values",
+   "rects": {
+    "dialog": "[aria-modal=\"true\"]",
+    "dtitle": "[aria-modal=\"true\"] h2",
+    "dhint": "[aria-modal=\"true\"] p",
+    "done": "[aria-modal=\"true\"] >> role=button[name=/Done/]",
+    "copy1": "role=button[name=\"Copy client ID\"]",
+    "copy2": "role=button[name=\"Copy client secret\"]",
+    "copy3": "role=button[name=\"Copy authorization URL\"]",
+    "copy4": "role=button[name=\"Copy token URL\"]",
+    "copy5": "role=button[name=\"Copy scope\"]",
+    "valuesrow": "[aria-modal=\"true\"] details > summary",
+    "confirm": "[aria-modal=\"true\"] >> role=button[name=/New secret|Remove/]",
+    "cancel": "[aria-modal=\"true\"] >> role=button[name=\"Cancel\"]"
+   }
+  },
+  {
+   "name": "reveal",
+   "goto": "/mock-app-reg.html?s=reveal",
+   "rects": {
+    "dialog": "[aria-modal=\"true\"]",
+    "dtitle": "[aria-modal=\"true\"] h2",
+    "dhint": "[aria-modal=\"true\"] p",
+    "done": "[aria-modal=\"true\"] >> role=button[name=/Done/]",
+    "copy1": "role=button[name=\"Copy client ID\"]",
+    "copy2": "role=button[name=\"Copy client secret\"]",
+    "copy3": "role=button[name=\"Copy authorization URL\"]",
+    "copy4": "role=button[name=\"Copy token URL\"]",
+    "copy5": "role=button[name=\"Copy scope\"]",
+    "valuesrow": "[aria-modal=\"true\"] details > summary",
+    "confirm": "[aria-modal=\"true\"] >> role=button[name=/New secret|Remove/]",
+    "cancel": "[aria-modal=\"true\"] >> role=button[name=\"Cancel\"]"
+   }
+  },
+  {
+   "name": "reveal-values",
+   "goto": "/mock-app-reg.html?s=reveal-values",
+   "rects": {
+    "dialog": "[aria-modal=\"true\"]",
+    "dtitle": "[aria-modal=\"true\"] h2",
+    "dhint": "[aria-modal=\"true\"] p",
+    "done": "[aria-modal=\"true\"] >> role=button[name=/Done/]",
+    "copy1": "role=button[name=\"Copy client ID\"]",
+    "copy2": "role=button[name=\"Copy client secret\"]",
+    "copy3": "role=button[name=\"Copy authorization URL\"]",
+    "copy4": "role=button[name=\"Copy token URL\"]",
+    "copy5": "role=button[name=\"Copy scope\"]",
+    "valuesrow": "[aria-modal=\"true\"] details > summary",
+    "confirm": "[aria-modal=\"true\"] >> role=button[name=/New secret|Remove/]",
+    "cancel": "[aria-modal=\"true\"] >> role=button[name=\"Cancel\"]"
+   }
+  },
+  {
+   "name": "today-keys-open",
+   "goto": "/mock-app-reg.html?s=today",
+   "steps": [
+    {
+     "click": "[data-testid=\"keys-section\"] > summary"
+    }
+   ],
+   "area": "[data-testid=\"keys-section\"]",
+   "rects": {
+    "agent": "[data-testid=\"agent-connection-section\"]",
+    "keys": "[data-testid=\"keys-section\"]",
+    "plugins": "[data-testid=\"plugins-row\"]",
+    "appreg": "[data-testid=\"app-registrations-row\"]",
+    "title": "h1"
+   }
+  },
+  {
+   "name": "b-closed-clicked",
+   "goto": "/mock-app-reg.html?s=closed",
+   "steps": [
+    {
+     "click": "[data-testid=\"app-registrations-row\"] > summary"
+    },
+    {
+     "read": [
+      "rowOpen",
+      "[data-testid=\"app-registrations-row\"]",
+      "open"
+     ]
+    }
+   ],
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "b-open-then-keys",
+   "goto": "/mock-app-reg.html?s=open",
+   "steps": [
+    {
+     "click": "[data-testid=\"keys-section\"] > summary"
+    },
+    {
+     "read": [
+      "rowOpen",
+      "[data-testid=\"app-registrations-row\"]",
+      "open"
+     ]
+    },
+    {
+     "read": [
+      "keysOpen",
+      "[data-testid=\"keys-section\"]",
+      "open"
+     ]
+    }
+   ],
+   "area": "#root",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "b-open-register-empty",
+   "goto": "/mock-app-reg.html?s=open",
+   "steps": [
+    {
+     "read": [
+      "registerDisabledEmpty",
+      "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Register\"]",
+      "disabled"
+     ]
+    }
+   ],
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "b-open-register-typed",
+   "goto": "/mock-app-reg.html?s=open",
+   "steps": [
+    {
+     "fill": [
+      "role=textbox[name=\"Name of the new registration\"]",
+      "Acme Copilot (pilot)"
+     ]
+    },
+    {
+     "read": [
+      "registerDisabledTyped",
+      "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Register\"]",
+      "disabled"
+     ]
+    },
+    {
+     "click": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Register\"]"
+    },
+    {
+     "wait": 600
+    },
+    {
+     "read": [
+      "nameAfter",
+      "role=textbox[name=\"Name of the new registration\"]"
+     ]
+    },
+    {
+     "read": [
+      "listAfter",
+      "[data-testid=\"app-registrations-row\"] ul"
+     ]
+    }
+   ],
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "b-open-switch-other",
+   "goto": "/mock-app-reg.html?s=open",
+   "steps": [
+    {
+     "click": "role=radio[name=\"Another agent\"]"
+    },
+    {
+     "read": [
+      "checked",
+      "role=radio[name=\"Another agent\"]",
+      "aria-checked"
+     ]
+    },
+    {
+     "fill": [
+      "role=textbox[name=\"Name of the new registration\"]",
+      "Helpdesk assistant 2"
+     ]
+    },
+    {
+     "read": [
+      "registerDisabledNameOnly",
+      "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Register\"]",
+      "disabled"
+     ]
+    },
+    {
+     "fill": [
+      "role=textbox[name=\"Redirect address of the agent\"]",
+      "https://agent.acme.example/callback"
+     ]
+    },
+    {
+     "read": [
+      "registerDisabledBoth",
+      "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Register\"]",
+      "disabled"
+     ]
+    }
+   ],
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "b-open-extend-clicked",
+   "goto": "/mock-app-reg.html?s=open",
+   "steps": [
+    {
+     "click": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=\"Extend 1 year\"]"
+    },
+    {
+     "wait": 600
+    },
+    {
+     "read": [
+      "li1After",
+      "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)"
+     ]
+    }
+   ],
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "b-long-hover-title",
+   "goto": "/mock-app-reg.html?s=long",
+   "steps": [
+    {
+     "read": [
+      "li1Title",
+      "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+      "title"
+     ]
+    },
+    {
+     "read": [
+      "li3Title",
+      "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+      "title"
+     ]
+    },
+    {
+     "read": [
+      "nameMaxLength",
+      "role=textbox[name=\"Name of the new registration\"]",
+      "maxlength"
+     ]
+    }
+   ],
+   "widths": [
+    1440
+   ],
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "b-reveal-copied",
+   "goto": "/mock-app-reg.html?s=reveal",
+   "steps": [
+    {
+     "click": "role=button[name=\"Copy client secret\"]"
+    },
+    {
+     "read": [
+      "status",
+      "[aria-modal=\"true\"] [role=status] >> nth=1"
+     ]
+    }
+   ],
+   "rects": {
+    "dialog": "[aria-modal=\"true\"]",
+    "dtitle": "[aria-modal=\"true\"] h2",
+    "dhint": "[aria-modal=\"true\"] p",
+    "done": "[aria-modal=\"true\"] >> role=button[name=/Done/]",
+    "copy1": "role=button[name=\"Copy client ID\"]",
+    "copy2": "role=button[name=\"Copy client secret\"]",
+    "copy3": "role=button[name=\"Copy authorization URL\"]",
+    "copy4": "role=button[name=\"Copy token URL\"]",
+    "copy5": "role=button[name=\"Copy scope\"]",
+    "valuesrow": "[aria-modal=\"true\"] details > summary",
+    "confirm": "[aria-modal=\"true\"] >> role=button[name=/New secret|Remove/]",
+    "cancel": "[aria-modal=\"true\"] >> role=button[name=\"Cancel\"]"
+   }
+  },
+  {
+   "name": "b-reveal-open-values",
+   "goto": "/mock-app-reg.html?s=reveal",
+   "steps": [
+    {
+     "click": "[aria-modal=\"true\"] details > summary"
+    },
+    {
+     "read": [
+      "valuesOpen",
+      "[aria-modal=\"true\"] details",
+      "open"
+     ]
+    }
+   ],
+   "rects": {
+    "dialog": "[aria-modal=\"true\"]",
+    "dtitle": "[aria-modal=\"true\"] h2",
+    "dhint": "[aria-modal=\"true\"] p",
+    "done": "[aria-modal=\"true\"] >> role=button[name=/Done/]",
+    "copy1": "role=button[name=\"Copy client ID\"]",
+    "copy2": "role=button[name=\"Copy client secret\"]",
+    "copy3": "role=button[name=\"Copy authorization URL\"]",
+    "copy4": "role=button[name=\"Copy token URL\"]",
+    "copy5": "role=button[name=\"Copy scope\"]",
+    "valuesrow": "[aria-modal=\"true\"] details > summary",
+    "confirm": "[aria-modal=\"true\"] >> role=button[name=/New secret|Remove/]",
+    "cancel": "[aria-modal=\"true\"] >> role=button[name=\"Cancel\"]"
+   }
+  },
+  {
+   "name": "b-error-retry",
+   "goto": "/mock-app-reg.html?s=error",
+   "steps": [
+    {
+     "click": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]"
+    },
+    {
+     "wait": 400
+    },
+    {
+     "read": [
+      "bannerAfter",
+      "[data-testid=\"app-registrations-row\"] [role=alert]"
+     ]
+    }
+   ],
+   "widths": [
+    1440
+   ],
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "k-open",
+   "goto": "/mock-app-reg.html?s=open",
+   "widths": [
+    1440
+   ],
+   "steps": [
+    {
+     "tabWalk": 16
+    }
+   ],
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "k-menu",
+   "goto": "/mock-app-reg.html?s=menu",
+   "widths": [
+    1440
+   ],
+   "steps": [
+    {
+     "press": "Escape"
+    },
+    {
+     "read": [
+      "menuStillOpen",
+      "[data-testid=\"app-registrations-row\"] [role=menu]"
+     ]
+    },
+    {
+     "tabWalk": 14
+    }
+   ],
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "summary": "[data-testid=\"app-registrations-row\"] > summary",
+    "status": "[data-testid=\"app-registrations-row\"] > summary span.ml-auto",
+    "hint": "[data-testid=\"app-registrations-row\"] > div > p",
+    "choice": "[data-testid=\"app-registrations-row\"] [role=radiogroup]",
+    "name": "role=textbox[name=\"Name of the new registration\"]",
+    "redirect": "role=textbox[name=\"Redirect address of the agent\"]",
+    "register": "[data-testid=\"app-registrations-row\"] >> role=button[name=/Regist/]",
+    "list": "[data-testid=\"app-registrations-row\"] ul",
+    "li1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1)",
+    "li2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2)",
+    "li3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3)",
+    "li1name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .truncate",
+    "li2name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .truncate",
+    "li3name": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) .truncate",
+    "li1line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) .text-meta > span:first-child",
+    "li2line": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) .text-meta > span:first-child",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "extend2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) >> role=button[name=/Extend/]",
+    "more1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) [aria-haspopup=menu]",
+    "more2": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(2) [aria-haspopup=menu]",
+    "more3": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(3) [aria-haspopup=menu]",
+    "newlabel": "[data-testid=\"app-registrations-row\"] > div > div.text-meta",
+    "banner": "[data-testid=\"app-registrations-row\"] [role=alert]",
+    "retry": "[data-testid=\"app-registrations-row\"] >> role=button[name=\"Retry\"]",
+    "menu": "[data-testid=\"app-registrations-row\"] [role=menu]"
+   }
+  },
+  {
+   "name": "k-reveal",
+   "goto": "/mock-app-reg.html?s=reveal",
+   "widths": [
+    1440
+   ],
+   "steps": [
+    {
+     "tabWalk": 6
+    },
+    {
+     "press": "Escape"
+    },
+    {
+     "read": [
+      "dialogStillOpen",
+      "[aria-modal=\"true\"] h2"
+     ]
+    }
+   ],
+   "rects": {
+    "dialog": "[aria-modal=\"true\"]",
+    "dtitle": "[aria-modal=\"true\"] h2",
+    "dhint": "[aria-modal=\"true\"] p",
+    "done": "[aria-modal=\"true\"] >> role=button[name=/Done/]",
+    "copy1": "role=button[name=\"Copy client ID\"]",
+    "copy2": "role=button[name=\"Copy client secret\"]",
+    "copy3": "role=button[name=\"Copy authorization URL\"]",
+    "copy4": "role=button[name=\"Copy token URL\"]",
+    "copy5": "role=button[name=\"Copy scope\"]",
+    "valuesrow": "[aria-modal=\"true\"] details > summary",
+    "confirm": "[aria-modal=\"true\"] >> role=button[name=/New secret|Remove/]",
+    "cancel": "[aria-modal=\"true\"] >> role=button[name=\"Cancel\"]"
+   }
+  },
+  {
+   "name": "k-reveal-values",
+   "goto": "/mock-app-reg.html?s=reveal-values",
+   "widths": [
+    1440
+   ],
+   "steps": [
+    {
+     "tabWalk": 10
+    }
+   ],
+   "rects": {
+    "dialog": "[aria-modal=\"true\"]",
+    "dtitle": "[aria-modal=\"true\"] h2",
+    "dhint": "[aria-modal=\"true\"] p",
+    "done": "[aria-modal=\"true\"] >> role=button[name=/Done/]",
+    "copy1": "role=button[name=\"Copy client ID\"]",
+    "copy2": "role=button[name=\"Copy client secret\"]",
+    "copy3": "role=button[name=\"Copy authorization URL\"]",
+    "copy4": "role=button[name=\"Copy token URL\"]",
+    "copy5": "role=button[name=\"Copy scope\"]",
+    "valuesrow": "[aria-modal=\"true\"] details > summary",
+    "confirm": "[aria-modal=\"true\"] >> role=button[name=/New secret|Remove/]",
+    "cancel": "[aria-modal=\"true\"] >> role=button[name=\"Cancel\"]"
+   }
+  },
+  {
+   "name": "k-values",
+   "goto": "/mock-app-reg.html?s=values",
+   "widths": [
+    1440
+   ],
+   "steps": [
+    {
+     "tabWalk": 8
+    },
+    {
+     "press": "Escape"
+    },
+    {
+     "wait": 300
+    },
+    {
+     "read": [
+      "dialogStillOpen",
+      "[aria-modal=\"true\"] h2"
+     ]
+    }
+   ],
+   "rects": {
+    "dialog": "[aria-modal=\"true\"]",
+    "dtitle": "[aria-modal=\"true\"] h2",
+    "dhint": "[aria-modal=\"true\"] p",
+    "done": "[aria-modal=\"true\"] >> role=button[name=/Done/]",
+    "copy1": "role=button[name=\"Copy client ID\"]",
+    "copy2": "role=button[name=\"Copy client secret\"]",
+    "copy3": "role=button[name=\"Copy authorization URL\"]",
+    "copy4": "role=button[name=\"Copy token URL\"]",
+    "copy5": "role=button[name=\"Copy scope\"]",
+    "valuesrow": "[aria-modal=\"true\"] details > summary",
+    "confirm": "[aria-modal=\"true\"] >> role=button[name=/New secret|Remove/]",
+    "cancel": "[aria-modal=\"true\"] >> role=button[name=\"Cancel\"]"
+   }
+  },
+  {
+   "name": "k-confirm-secret",
+   "goto": "/mock-app-reg.html?s=confirm-secret",
+   "widths": [
+    1440
+   ],
+   "steps": [
+    {
+     "tabWalk": 4
+    },
+    {
+     "press": "Escape"
+    },
+    {
+     "wait": 300
+    },
+    {
+     "read": [
+      "dialogStillOpen",
+      "[aria-modal=\"true\"] h2"
+     ]
+    }
+   ],
+   "rects": {
+    "dialog": "[aria-modal=\"true\"]",
+    "dtitle": "[aria-modal=\"true\"] h2",
+    "dhint": "[aria-modal=\"true\"] p",
+    "done": "[aria-modal=\"true\"] >> role=button[name=/Done/]",
+    "copy1": "role=button[name=\"Copy client ID\"]",
+    "copy2": "role=button[name=\"Copy client secret\"]",
+    "copy3": "role=button[name=\"Copy authorization URL\"]",
+    "copy4": "role=button[name=\"Copy token URL\"]",
+    "copy5": "role=button[name=\"Copy scope\"]",
+    "valuesrow": "[aria-modal=\"true\"] details > summary",
+    "confirm": "[aria-modal=\"true\"] >> role=button[name=/New secret|Remove/]",
+    "cancel": "[aria-modal=\"true\"] >> role=button[name=\"Cancel\"]"
+   }
+  },
+  {
+   "name": "k-confirm-remove",
+   "goto": "/mock-app-reg.html?s=confirm-remove",
+   "widths": [
+    1440
+   ],
+   "steps": [
+    {
+     "tabWalk": 4
+    }
+   ],
+   "rects": {
+    "dialog": "[aria-modal=\"true\"]",
+    "dtitle": "[aria-modal=\"true\"] h2",
+    "dhint": "[aria-modal=\"true\"] p",
+    "done": "[aria-modal=\"true\"] >> role=button[name=/Done/]",
+    "copy1": "role=button[name=\"Copy client ID\"]",
+    "copy2": "role=button[name=\"Copy client secret\"]",
+    "copy3": "role=button[name=\"Copy authorization URL\"]",
+    "copy4": "role=button[name=\"Copy token URL\"]",
+    "copy5": "role=button[name=\"Copy scope\"]",
+    "valuesrow": "[aria-modal=\"true\"] details > summary",
+    "confirm": "[aria-modal=\"true\"] >> role=button[name=/New secret|Remove/]",
+    "cancel": "[aria-modal=\"true\"] >> role=button[name=\"Cancel\"]"
+   }
+  }
+ ]
+}

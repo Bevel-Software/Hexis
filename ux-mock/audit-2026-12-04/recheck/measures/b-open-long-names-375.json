@@ -1,0 +1,225 @@
+{
+  "area": {
+    "readingWords": 74,
+    "sentences": [
+      "For agents that ask for a client ID and secret, such as Microsoft Copilot.",
+      "Acme Copilot for the customer service department in Northern Europe (production tenant)",
+      "Secret expired 5d ago, sign-ins fail"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 210,
+      "14": 3,
+      "11.5": 212,
+      "12.5": 130
+    },
+    "textStyles": 9,
+    "boxes": 5
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 119,
+  "controls": 13,
+  "filled": [],
+  "fontSizes": {
+    "13": 260,
+    "14": 3,
+    "15": 21,
+    "12.5": 204,
+    "11.5": 228
+  },
+  "fontWeights": {
+    "400": 296,
+    "500": 315,
+    "600": 105
+  },
+  "boxes": 10,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        453,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        563,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        673,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        189,
+        770,
+        152,
+        30
+      ]
+    }
+  ],
+  "clipped": [
+    {
+      "text": "Acme Copilot for the customer service department i",
+      "box": [
+        46,
+        446,
+        243,
+        20
+      ],
+      "hidden": 317
+    },
+    {
+      "text": "AcmeCopilotWithOneVeryLongUnbrokenNameThatHasNoSpa",
+      "box": [
+        46,
+        556,
+        243,
+        20
+      ],
+      "hidden": 339
+    }
+  ],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 46,
+      "count": 8
+    },
+    {
+      "x": 33,
+      "count": 5
+    },
+    {
+      "x": 17,
+      "count": 3
+    },
+    {
+      "x": 301,
+      "count": 3
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 3,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            16,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "21": 2,
+    "25": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      16,
+      341,
+      343,
+      526
+    ],
+    "li1name": [
+      46,
+      446,
+      243,
+      20
+    ],
+    "li2name": [
+      46,
+      556,
+      243,
+      20
+    ],
+    "extend1": [
+      46,
+      507,
+      106,
+      28
+    ],
+    "extend2": [
+      46,
+      617,
+      106,
+      28
+    ],
+    "more2": [
+      301,
+      556,
+      28,
+      28
+    ]
+  },
+  "share": {
+    "row": 53.5,
+    "li1name": 1.4,
+    "li2name": 1.4,
+    "extend1": 0.9,
+    "extend2": 0.9,
+    "more2": 0.2
+  }
+}

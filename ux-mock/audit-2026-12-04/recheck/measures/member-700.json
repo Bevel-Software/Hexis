@@ -1,0 +1,106 @@
+{
+  "area": {
+    "readingWords": 13,
+    "sentences": [
+      "Connected. Claude reached this knowledge base 2h ago."
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Connect another agent"
+      ],
+      "quiet": 0
+    },
+    "textSizes": {
+      "13": 50,
+      "15": 21,
+      "12.5": 74,
+      "11.5": 16
+    },
+    "textStyles": 5,
+    "boxes": 4
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 26,
+  "controls": 3,
+  "filled": [],
+  "fontSizes": {
+    "13": 50,
+    "15": 21,
+    "12.5": 74,
+    "11.5": 16
+  },
+  "fontWeights": {
+    "400": 69,
+    "500": 21,
+    "600": 71
+  },
+  "boxes": 4,
+  "shadows": 0,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 41,
+      "count": 2
+    },
+    {
+      "x": 25,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "44": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "agent": [
+      24,
+      72,
+      652,
+      126
+    ],
+    "keys": [
+      24,
+      210,
+      652,
+      46
+    ],
+    "plugins": [
+      24,
+      267,
+      652,
+      46
+    ],
+    "appreg": null,
+    "title": [
+      24,
+      32,
+      160,
+      24
+    ]
+  },
+  "share": {
+    "agent": 13,
+    "keys": 4.7,
+    "plugins": 4.7,
+    "title": 0.6
+  }
+}

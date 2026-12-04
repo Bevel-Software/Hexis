@@ -1,0 +1,341 @@
+{
+  "area": {
+    "readingWords": 79,
+    "sentences": [
+      "For agents that ask for a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, sign-ins fail",
+      "Helpdesk assistant for the customer service team in the northern region, second line"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 205,
+      "14": 3,
+      "11.5": 215,
+      "12.5": 130
+    },
+    "textStyles": 9,
+    "boxes": 5
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 124,
+  "controls": 13,
+  "filled": [],
+  "fontSizes": {
+    "13": 255,
+    "14": 3,
+    "15": 21,
+    "12.5": 204,
+    "11.5": 231
+  },
+  "fontWeights": {
+    "400": 299,
+    "500": 310,
+    "600": 105
+  },
+  "boxes": 10,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        1029,
+        422,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        1029,
+        479,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        1029,
+        536,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        721,
+        613,
+        340,
+        30
+      ]
+    }
+  ],
+  "clipped": [
+    {
+      "text": "acme-copilot-production-tenant-europe-west-3-regis",
+      "box": [
+        390,
+        411,
+        502,
+        20
+      ],
+      "hidden": 21
+    }
+  ],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 377,
+      "count": 5
+    },
+    {
+      "x": 361,
+      "count": 3
+    },
+    {
+      "x": 390,
+      "count": 3
+    },
+    {
+      "x": 1022,
+      "count": 3
+    },
+    {
+      "x": 904,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 361,
+      "onLine": 3,
+      "off": 360,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            360,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "44": 1,
+    "52": 1,
+    "189": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "read": {
+    "li1Title": "acme-copilot-production-tenant-europe-west-3-registered-by-platform-team-2026",
+    "li3Title": "Helpdesk assistant for the customer service team in the northern region, second line",
+    "nameMaxLength": "200"
+  },
+  "rects": {
+    "row": [
+      360,
+      325,
+      720,
+      385
+    ],
+    "summary": [
+      361,
+      326,
+      718,
+      44
+    ],
+    "status": [
+      955,
+      339,
+      86,
+      17
+    ],
+    "hint": [
+      377,
+      369,
+      686,
+      19
+    ],
+    "choice": [
+      377,
+      611,
+      686,
+      34
+    ],
+    "name": [
+      377,
+      657,
+      595,
+      36
+    ],
+    "redirect": null,
+    "register": [
+      980,
+      657,
+      83,
+      36
+    ],
+    "list": [
+      377,
+      400,
+      686,
+      173
+    ],
+    "li1": [
+      378,
+      401,
+      684,
+      57
+    ],
+    "li2": [
+      378,
+      458,
+      684,
+      57
+    ],
+    "li3": [
+      378,
+      515,
+      684,
+      56
+    ],
+    "li1name": [
+      390,
+      411,
+      502,
+      20
+    ],
+    "li2name": [
+      390,
+      468,
+      502,
+      20
+    ],
+    "li3name": [
+      390,
+      525,
+      620,
+      20
+    ],
+    "li1line": [
+      390,
+      431,
+      191,
+      14
+    ],
+    "li2line": [
+      390,
+      489,
+      148,
+      14
+    ],
+    "extend1": [
+      904,
+      415,
+      106,
+      28
+    ],
+    "extend2": [
+      904,
+      472,
+      106,
+      28
+    ],
+    "more1": [
+      1022,
+      415,
+      28,
+      28
+    ],
+    "more2": [
+      1022,
+      472,
+      28,
+      28
+    ],
+    "more3": [
+      1022,
+      529,
+      28,
+      28
+    ],
+    "newlabel": [
+      377,
+      588,
+      686,
+      17
+    ],
+    "banner": null,
+    "retry": null,
+    "menu": null
+  },
+  "share": {
+    "row": 21.4,
+    "summary": 2.4,
+    "status": 0.1,
+    "hint": 1,
+    "choice": 1.8,
+    "name": 1.6,
+    "register": 0.2,
+    "list": 9.1,
+    "li1": 3,
+    "li2": 3,
+    "li3": 3,
+    "li1name": 0.8,
+    "li2name": 0.8,
+    "li3name": 0.9,
+    "li1line": 0.2,
+    "li2line": 0.2,
+    "extend1": 0.2,
+    "extend2": 0.2,
+    "more1": 0.1,
+    "more2": 0.1,
+    "more3": 0.1,
+    "newlabel": 0.9
+  }
+}

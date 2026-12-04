@@ -1,0 +1,156 @@
+{
+  "area": {
+    "readingWords": 30,
+    "sentences": [
+      "is shown only now. Paste it into",
+      "with the setup values, which can be shown again."
+    ],
+    "choices": 0,
+    "toCopy": 1,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 39,
+      "14": 6,
+      "12.5": 194,
+      "11.5": 13
+    },
+    "textStyles": 6,
+    "boxes": 1
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 41,
+  "controls": 3,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 39,
+    "14": 6,
+    "12.5": 194,
+    "11.5": 13
+  },
+  "fontWeights": {
+    "400": 213,
+    "500": 19,
+    "600": 20
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [
+    {
+      "name": "Setup values: client ID, URLs, scope",
+      "box": [
+        79,
+        495,
+        542,
+        18
+      ]
+    }
+  ],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [
+    {
+      "text": "Copied",
+      "box": [
+        78,
+        482,
+        1,
+        1
+      ],
+      "hidden": 46
+    }
+  ],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 79,
+      "count": 4
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 1,
+    "25": 1,
+    "58": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy client secret",
+  "read": {
+    "status": ""
+  },
+  "rects": {
+    "dialog": [
+      62,
+      313,
+      576,
+      273
+    ],
+    "dtitle": [
+      79,
+      326,
+      130,
+      20
+    ],
+    "dhint": [
+      79,
+      371,
+      542,
+      38
+    ],
+    "done": [
+      475,
+      538,
+      146,
+      36
+    ],
+    "copy1": null,
+    "copy2": [
+      589,
+      451,
+      24,
+      24
+    ],
+    "copy3": null,
+    "copy4": null,
+    "copy5": null,
+    "valuesrow": [
+      79,
+      495,
+      542,
+      18
+    ],
+    "confirm": null,
+    "cancel": null
+  },
+  "share": {
+    "dialog": 25,
+    "dtitle": 0.4,
+    "dhint": 3.2,
+    "done": 0.8,
+    "copy2": 0.1,
+    "valuesrow": 1.6
+  }
+}

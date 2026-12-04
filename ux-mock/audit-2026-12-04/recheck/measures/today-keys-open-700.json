@@ -1,0 +1,112 @@
+{
+  "area": {
+    "readingWords": 28,
+    "sentences": [
+      "For pipelines and scheduled jobs that cannot sign in through a browser. A key acts as you."
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Create key",
+        "Disconnect"
+      ],
+      "quiet": 0
+    },
+    "textSizes": {
+      "13": 34,
+      "11.5": 44,
+      "12.5": 100
+    },
+    "textStyles": 5,
+    "boxes": 4
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 57,
+  "controls": 6,
+  "filled": [],
+  "fontSizes": {
+    "13": 76,
+    "15": 21,
+    "12.5": 174,
+    "11.5": 52
+  },
+  "fontWeights": {
+    "400": 195,
+    "500": 57,
+    "600": 71
+  },
+  "boxes": 8,
+  "shadows": 0,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 41,
+      "count": 4
+    },
+    {
+      "x": 25,
+      "count": 2
+    },
+    {
+      "x": 54,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 1,
+    "44": 1,
+    "74": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "API keys 1 active",
+  "rects": {
+    "agent": [
+      24,
+      72,
+      652,
+      126
+    ],
+    "keys": [
+      24,
+      210,
+      652,
+      198
+    ],
+    "plugins": [
+      24,
+      420,
+      652,
+      46
+    ],
+    "appreg": null,
+    "title": [
+      24,
+      32,
+      160,
+      24
+    ]
+  },
+  "share": {
+    "agent": 13,
+    "keys": 20.5,
+    "plugins": 4.7,
+    "title": 0.6
+  }
+}

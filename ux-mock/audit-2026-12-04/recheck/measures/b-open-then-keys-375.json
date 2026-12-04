@@ -1,0 +1,242 @@
+{
+  "area": {
+    "readingWords": 41,
+    "sentences": [
+      "Connected. Claude reached this knowledge base 2h ago.",
+      "For pipelines and scheduled jobs that cannot sign in through a browser. A key acts as you."
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Connect another agent",
+        "Create key",
+        "Disconnect"
+      ],
+      "quiet": 0
+    },
+    "textSizes": {
+      "13": 93,
+      "15": 21,
+      "12.5": 174,
+      "11.5": 66
+    },
+    "textStyles": 8,
+    "boxes": 9
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 62,
+  "controls": 7,
+  "filled": [],
+  "fontSizes": {
+    "13": 93,
+    "15": 21,
+    "12.5": 174,
+    "11.5": 66
+  },
+  "fontWeights": {
+    "400": 195,
+    "500": 71,
+    "600": 88
+  },
+  "boxes": 9,
+  "shadows": 0,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 33,
+      "count": 4
+    },
+    {
+      "x": 17,
+      "count": 3
+    },
+    {
+      "x": 46,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 3,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            16,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "12": 1,
+    "60": 1,
+    "74": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "API keys 1 active",
+  "read": {
+    "rowOpen": null,
+    "keysOpen": ""
+  },
+  "rects": {
+    "row": [
+      16,
+      529,
+      343,
+      46
+    ],
+    "summary": [
+      17,
+      530,
+      341,
+      44
+    ],
+    "status": [
+      234,
+      543,
+      86,
+      17
+    ],
+    "hint": [
+      33,
+      573,
+      309,
+      38
+    ],
+    "choice": [
+      33,
+      956,
+      309,
+      34
+    ],
+    "name": null,
+    "redirect": null,
+    "register": null,
+    "list": [
+      33,
+      623,
+      309,
+      295
+    ],
+    "li1": [
+      34,
+      624,
+      307,
+      110
+    ],
+    "li2": [
+      34,
+      734,
+      307,
+      110
+    ],
+    "li3": [
+      34,
+      844,
+      307,
+      73
+    ],
+    "li1name": [
+      46,
+      634,
+      243,
+      20
+    ],
+    "li2name": [
+      46,
+      744,
+      243,
+      20
+    ],
+    "li3name": [
+      46,
+      854,
+      243,
+      20
+    ],
+    "li1line": [
+      46,
+      653,
+      243,
+      17
+    ],
+    "li2line": [
+      46,
+      763,
+      243,
+      17
+    ],
+    "extend1": null,
+    "extend2": null,
+    "more1": [
+      301,
+      634,
+      28,
+      28
+    ],
+    "more2": [
+      301,
+      744,
+      28,
+      28
+    ],
+    "more3": [
+      301,
+      854,
+      28,
+      28
+    ],
+    "newlabel": [
+      33,
+      934,
+      309,
+      17
+    ],
+    "banner": null,
+    "retry": null,
+    "menu": null
+  },
+  "share": {
+    "row": 4.6,
+    "summary": 4.4,
+    "status": 0.4,
+    "hint": 3.4,
+    "choice": 0,
+    "list": 25.4,
+    "li1": 10,
+    "li2": 10,
+    "li3": 5.1,
+    "li1name": 1.4,
+    "li2name": 1.4,
+    "li3name": 1.4,
+    "li1line": 1.2,
+    "li2line": 1.2,
+    "more1": 0.2,
+    "more2": 0.2,
+    "more3": 0.2,
+    "newlabel": 0
+  }
+}

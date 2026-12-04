@@ -6,17 +6,18 @@ proposed row added for admins. Background and the reason for the work are in
 [HANDOFF.md](HANDOFF.md).
 
 Every screen is shown at three widths: 1440 (cropped to the page's 800px
-column), 700 and 375. All 69 files are in [shots-round-2/](shots-round-2/).
+column), 700 and 375. All 72 files are in [shots-round-2/](shots-round-2/).
 The mock is static: each picture is one state, reached by its address, and the
 new row's buttons do nothing when clicked.
 
-## The proposal in six lines
+## The proposal in six points
 
 - A fourth row, "App registrations", for admins only, under the two rows that
   are there today.
 - Closed, its right side says the worst state: "1 secret expired", "1 secret
   expires soon", or "3 active".
-- Open: one hint line, then the list, then the form that adds one.
+- Open: one hint line, then the list, then the form that adds one. Where a
+  secret can be extended, the hint adds "Extending keeps the same secret."
 - Each registration says its secret's state first, in words. One button,
   "Extend 1 year", only where a secret is running out or has run out. The rest
   is in the "..." menu: New secret, Show setup values, Remove registration.
@@ -90,7 +91,7 @@ secret works again. The row's summary falls back to the next worst state.
 <img src="shots-round-2/extended-1440.png" width="100%">
 <img src="shots-round-2/extended-700.png" width="58%"> <img src="shots-round-2/extended-375.png" width="31%">
 
-If it fails, the failure is said above the list and the button is back.
+If it fails, the registration's own line says so and the button is back.
 
 <img src="shots-round-2/extend-failed-1440.png" width="45%"> <img src="shots-round-2/extend-failed-700.png" width="33%"> <img src="shots-round-2/extend-failed-375.png" width="18%">
 
@@ -149,6 +150,10 @@ With the closed row opened:
 
 <img src="shots-round-2/reveal-values-1440.png" width="45%"> <img src="shots-round-2/reveal-values-700.png" width="33%"> <img src="shots-round-2/reveal-values-375.png" width="18%">
 
+For an agent that is not Copilot, the hint names "the agent" instead:
+
+<img src="shots-round-2/reveal-other-1440.png" width="45%"> <img src="shots-round-2/reveal-other-700.png" width="33%"> <img src="shots-round-2/reveal-other-375.png" width="18%">
+
 ## 13. Where a new registration lands
 
 First in the list, "Not used yet".
@@ -167,81 +172,115 @@ The list could not be loaded, row open and row closed:
 
 <img src="shots-round-2/closed-error-1440.png" width="45%"> <img src="shots-round-2/closed-error-700.png" width="33%"> <img src="shots-round-2/closed-error-375.png" width="18%">
 
-Long names. One with no place to break is cut, with the whole name on hover.
-The name field takes 200 characters at most, like the API keys field.
+Long names take a second line and are cut after it, with the whole name on
+hover. The name field takes 200 characters at most, like the API keys field.
 
 <img src="shots-round-2/long-1440.png" width="45%"> <img src="shots-round-2/long-700.png" width="33%"> <img src="shots-round-2/long-375.png" width="18%">
 
 ## The audit (audit-ux)
 
-The mock was audited with the `audit-ux` skill, version 0.6.0, by a fresh
-reviewer who did not build it and saw none of the builder's notes. The report
-is [audit-2026-12-04/AUDIT.md](audit-2026-12-04/AUDIT.md), with a browsable
-page beside it (`index.html`). It is an expert inspection of a static mock, not
-a user test.
+The mock was audited with the `audit-ux` skill, version 0.6.0. The builder did
+not judge its own work: two fresh reviewers did, each without the builder's
+notes. It is an expert inspection of a static mock, not a user test.
 
-**First verdict: Not done, 3 of 8.** One thing, aim met and one reader passed.
-The reviewer said plainly that no redesign is needed: everything that failed
-could be repaired in the mock.
+| Step | Who | Result | Where |
+| --- | --- | --- | --- |
+| Audit | Fresh reviewer 1 | **Not done, 3 of 8.** No redesign needed | [AUDIT.md](audit-2026-12-04/AUDIT.md) |
+| Fixes | Builder | F01 to F11 changed in the mock | this page |
+| Recheck | Fresh reviewer 2 | **Not done, 6 of 8** | [recheck/AUDIT.md](audit-2026-12-04/recheck/AUDIT.md) |
+| Repairs, quick check | Builder, three fresh readers | Not a verdict | [quick-check.md](audit-2026-12-04/quick-check.md) |
 
-**The recheck of the fixed mock is still running.** This section gets its
-verdict when it reports. Until then the screen counts as Not done.
+**Where it stands: Not done.** The last verdict is 6 of 8, and a quick check is
+not a verdict. Per finding: [STATUS.md](audit-2026-12-04/STATUS.md).
 
-What the audit found in the mock, and what was changed:
+The two rows the recheck failed:
+
+- **One focus** fails on one number. "Show setup values" shows four things to
+  copy at one weight, and the secret dialog shows five once its closed row is
+  opened. The budget fails at three. The reviewer could not settle this and
+  neither can the builder: it is question 5 below.
+- **Little to read** failed on three wordings. All three were repaired after
+  the recheck, and the quick check read them right (see below). What readers
+  still do not understand belongs to the questions on place and name.
+
+What the first audit found in the mock, and what was changed:
 
 | Finding | What was wrong | What changed |
 | --- | --- | --- |
 | F01 | The dialog showed five values to copy at one weight, the one-time secret second | The secret stands alone. The other four wait in one closed row (screen 12) |
 | F02 | With a secret expired, the add form sat above the one to repair | The list leads, the form is under it (screen 5) |
 | F03 | The switch read as tabs over the list | It sits with the form, under a "New registration" label |
-| F04 | Nothing said what "Extend 1 year" did to the secret | The row says "Secret extended to ... Nothing to change in Copilot." (screen 6) |
-| F05 | A long name ran over the button, and off the page on a phone | Cut, whole on hover, 200 characters at most (screen 14) |
+| F04 | Nothing said what "Extend 1 year" did to the secret | Before: the hint says "Extending keeps the same secret." After: the row says nothing changes in the agent (screen 6) |
+| F05 | A long name ran over the button, and off the page on a phone | Two lines, then cut, whole on hover, 200 characters at most (screen 14) |
 | F06 | "Expires soon" was amber text at 2.81 to 1 | A dot and plain words |
 | F07 | Register looked ready with an empty name | Off until filled |
 | F08 | Menu items had no icons, "Remove..." did not name its object | Icons, "Remove registration..." (screen 7) |
-| F09 | "14 people signed in": ever or now? | "Used by 14 people" |
+| F09 | "14 people signed in": ever or now? | "14 users so far" |
 | F10 | Dates written by hand in another order than the product's | The page's own formatter |
-| F11 | Confirm, waiting, failed and landing states were not drawn | Ten new states (screens 6, 8, 9, 10, 11, 13, 14) |
+| F11 | Confirm, waiting, failed and landing states were not drawn | Eleven new states (screens 6, 8 to 14) |
 
-Four more findings (F12 to F15) are in the existing page, not the mock. They
-are in the report and were left alone.
+What the recheck added, all small, and what was done after it:
 
-**Cold reads.** Fresh models that saw one picture each and four questions. After
-the fixes they named the right first action on every screen. The reader of the
-extended row answered "No" to "do you have to change anything in Copilot now?".
-The reader of the dialog said which value is shown once and which can be shown
-again. Two things readers still asked:
+| Finding | What was wrong | What changed |
+| --- | --- | --- |
+| F16 | Four and five things to copy in the two value views | Nothing. Question 5 |
+| F17 | The dialog's hint ran to two lines and no longer said where the secret goes | One line: "Paste it into Microsoft Copilot's OAuth settings now. It is not shown again." The title names the registration |
+| F18 | A failed extend was a banner above the list, pushing the list down | Said on the registration's own line |
+| F19 | The extended row grew and moved the next button | One line at 1440. At 700 and on a phone it still takes a second line |
+| F20 | Long names with spaces were cut after one line | Two lines, then cut |
 
-- Before the click, whether "Extend 1 year" keeps the same secret. The row says
-  so only after. This goes away if registrations never expire (question 1).
-- What "Used by 14 people" counts, and over what period.
+Four findings (F12 to F15) are in the existing page, not the mock. They are in
+the reports and were left alone.
 
-What the audit's evidence says about the open questions, without deciding them:
+**The quick check after the repairs.** Three fresh readers, one picture each:
+
+- Asked whether anything must change in Copilot after extending, the reader of
+  the open row said no, from "Extending keeps the same secret".
+- "14 users so far" was read as a running total of people who signed in
+  through that registration.
+- The reader of the failed extend named what happened and to which item.
+- The reader of the dialog said the secret cannot be shown again, the setup
+  values can, and the secret goes into Microsoft Copilot's OAuth settings.
+
+What readers still asked, in every round:
+
+- How "Connect another agent" at the top differs from "New registration" at
+  the bottom, and how API keys differ from app registrations (question 2).
+- What an app registration is, from the closed row alone (question 3).
+- Where in Copilot the OAuth settings are. The mock does not say: that screen
+  is Microsoft's and differs per Copilot product.
+
+What the evidence says about the open questions, without deciding them:
 
 - **Expiry.** With expiry, readers went straight to the right fix. The variant
-  without it has no fix button and no warning states at all.
+  without it has no fix button, no warning states and no question about what
+  extending does.
 - **Place.** A member's page does not change by one pixel and the admin's page
   stays one screen. But the page then has three things that sound like "add an
-  agent", and readers could not tell Register from "Connect another agent".
+  agent".
 - **Name.** The reader who saw only the closed row did not understand "App
   registrations". Readers who saw the hint line under it did.
 - **Which clients.** One reader looked for Claude in the list and did not find
   it.
 
-One fact checked for F04: in the MCP SDK the product uses (1.30.0), a secret is
-refused only while its expiry date is in the past. Moving the date forward
-makes the same secret valid again, so "Nothing to change in Copilot" is true as
-long as the product only moves the date.
+One fact checked for F04, by the builder and again by the second reviewer: in
+the MCP SDK the product uses (1.30.0), a secret is refused only while its
+expiry date is in the past. Moving the date forward makes the same secret valid
+again, so "Extending keeps the same secret" is true as long as the product only
+moves the date.
 
 ## What was not done
 
 - No real person tried the screen, and nothing was tested in the product: the
   mock's buttons do nothing.
+- No full recheck after the last repairs. The reviewer advised running one only
+  once question 5 is answered, since the failing row cannot pass before.
 - Keyboard use of the menu, where focus goes when a layer closes, and what a
   browser that refuses the clipboard shows were not reached.
 - In the product, the dialog's values should stay fields that can be selected
   from the keyboard and still grow on a phone. The mock uses the wrapping block
   instead, because the field does not grow.
+- At 700 wide the hint with "Extending keeps the same secret." takes two lines.
 
 ## Open questions
 
@@ -255,3 +294,12 @@ long as the product only moves the date.
    it, or another name?
 4. **Which clients the list shows.** Only those with a secret? And what happens
    to the self-registered ones, such as Claude's?
+
+One more, raised by the audit, and the only thing its "one focus" row still
+fails on:
+
+5. **Four setup values to copy.** "Show setup values" shows four values, each
+   with its own copy button (screen 10). The audit's budget allows one thing
+   to copy at a time. Keep four, since Copilot's form asks for each one
+   separately, or one block with one copy button? The reviewer recommends
+   keeping four.
