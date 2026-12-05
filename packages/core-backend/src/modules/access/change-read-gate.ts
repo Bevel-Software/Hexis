@@ -49,7 +49,7 @@ export async function isNewTopLevelFolderPath(
 
 export class ChangeReadGate implements IChangeReadGate {
   constructor(
-    private readonly workspaceService: Pick<WorkspaceService, 'getWorkspacePath'>,
+    private readonly workspaceService: Pick<WorkspaceService, 'getWorkspacePath'> & Partial<Pick<WorkspaceService, 'readPlaceOf'>>,
     private readonly accessControl: Pick<IAccessControl, 'canRead' | 'holdsAdminRootWrite'>,
     private readonly kb: KbContext,
     private readonly disk: IFsProbe,
@@ -110,7 +110,13 @@ export class ChangeReadGate implements IChangeReadGate {
       }
       throw err;
     }
-    return { allowed: false, unreadable: await this.unreadablePlace(rel, exists) };
+    // The refusal names the path being changed, whether or not something is
+    // at it. Naming the file when it is there and its folder when it is not
+    // would tell the caller whether a file they may not read exists, one
+    // guessed name at a time. Naming the folder every time would send a
+    // caller who reads the folder, and is refused only the file, to ask for
+    // access they already have.
+    return { allowed: false, unreadable: rel };
   }
 
   async assertMayChange(
@@ -130,22 +136,18 @@ export class ChangeReadGate implements IChangeReadGate {
   }
 
   /**
-   * What to name in the refusal: the target when it is there (a change to
-   * something the caller cannot see), otherwise the folder the new thing
-   * would land in — the place whose rules decided.
-   */
-  private async unreadablePlace(rel: string, exists: (p: string) => Promise<boolean>): Promise<string> {
-    if (await exists(rel)) return rel;
-    const parent = path.posix.dirname(rel);
-    return parent === '.' ? '' : parent;
-  }
-
-  /**
-   * Whether something is at the repo-relative `rel` on this workspace's disk.
+   * Whether something is at the repo-relative `rel` of this workspace: on its
+   * checkout's disk, or, for a draft with no checkout, in its files (its
+   * commit with its saves), with no checkout made to ask.
    * Links are NOT followed: a link, dangling or not, is something there — a
    * folder it stands in for is not "new", and no exception is read through it.
    */
   private async exists(workspaceId: string, rel: string): Promise<boolean> {
+    if (this.workspaceService.readPlaceOf) {
+      const place = await this.workspaceService.readPlaceOf(workspaceId);
+      const files = place.store?.files ?? this.disk;
+      return (await files.lstatOrNull(path.join(place.repoDir, rel))) !== null;
+    }
     const wsDir = await this.workspaceService.getWorkspacePath(workspaceId);
     return (await this.disk.lstatOrNull(path.join(wsDir, this.kbDirName, rel))) !== null;
   }

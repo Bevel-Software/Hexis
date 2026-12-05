@@ -24,7 +24,6 @@ import type { VersionControlEventBus } from '../../version-control/event-bus.js'
 import { VersionControlHooks } from '../../version-control/version-control-hooks.js';
 import { ToolDescriptionNotes } from '../../workspace/agent-access.gate.js';
 import { RoutineWritePolicyService } from '../routine-write-policy.js';
-import { SpillStore } from '../spill-store.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import { registerWorkspaceTools } from '../workspace.tools.js';
@@ -71,7 +70,6 @@ describe('workspace tools — a branch that cannot be opened', () => {
   let httpServer: HttpServer | undefined;
   let root = '';
   let workspaces: WorkspaceService | null = null;
-  let spillRoot = '';
   let docCacheDir = '';
   let patternMatcher: RipgrepPatternMatcher | undefined;
 
@@ -86,11 +84,10 @@ describe('workspace tools — a branch that cannot be opened', () => {
     await patternMatcher?.close();
     patternMatcher = undefined;
     workspaces = null;
-    for (const dir of [root, spillRoot, docCacheDir]) {
+    for (const dir of [root, docCacheDir]) {
       if (dir) await rm(dir, { recursive: true, force: true });
     }
     root = '';
-    spillRoot = '';
     docCacheDir = '';
   });
 
@@ -112,7 +109,6 @@ describe('workspace tools — a branch that cannot be opened', () => {
     } = {},
   ): Promise<string> {
     root = await mkdtemp(join(tmpdir(), 'ws-tools-branch-'));
-    spillRoot = await mkdtemp(join(tmpdir(), 'ws-tools-spill-'));
     docCacheDir = await mkdtemp(join(tmpdir(), 'ws-tools-doc-'));
     const workspacesRoot = join(root, 'workspaces');
     await mkdir(workspacesRoot, { recursive: true });
@@ -190,7 +186,6 @@ describe('workspace tools — a branch that cannot be opened', () => {
         defaultBranch: () => 'target-company-state',
         isMissing: (branch) => workspaces!.isBranchMissing(branch),
       }),
-      new SpillStore(spillRoot),
       new DocExtractService(docCacheDir, new WorkerDocumentExtractor()),
       allowAll,
       testKbContext({ kbDirName: KB_DIR }),

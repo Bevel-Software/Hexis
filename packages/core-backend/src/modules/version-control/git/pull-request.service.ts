@@ -1,5 +1,7 @@
 import { desc, eq, inArray } from 'drizzle-orm';
 import { logger } from '../../../shared/logging.js';
+import { InvalidationRelay } from '../../../shared/invalidation-relay.js';
+import type { ISignal } from '../../../contracts/state/index.js';
 
 const log = logger('cr');
 import type {
@@ -21,6 +23,7 @@ import type { IAccessControl } from '../../access/index.js';
 import { AccessUnreadableError } from '../../access-model/index.js';
 import { AppliedChangeMismatchError, VersionControlValidationError } from '../../../shared/domain-errors.js';
 import { canonicalEmail, hashEmail } from '../../../shared/email-identity.js';
+import { mapPooled } from '../../../shared/map-pooled.js';
 import { changeRequestLink, changeRequestLinkBase } from './change-request-link.js';
 
 /**
@@ -56,20 +59,6 @@ const MAX_MISMATCHED_APPLIED_CHANGES = 5_000;
 /** How many rows a listing reads from git at once. */
 const SUMMARY_CONCURRENCY = 8;
 
-/** `fn` over `items`, at most `limit` in flight, results in order. */
-async function mapWithLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < items.length) {
-      const index = next;
-      next += 1;
-      results[index] = await fn(items[index]!);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
-  return results;
-}
 const DETAIL_CACHE_TTL_MS = 30_000;
 
 type ChangeRequestRow = typeof changeRequests.$inferSelect;
@@ -247,9 +236,29 @@ export class PullRequestService implements IPullRequestService {
     private readonly gitService: IGitService,
     /** Configured public frontend address; null keeps `url` relative (with a `urlNote`). */
     publicFrontendUrl: string | null = null,
+    /**
+     * The deployment's signal (`contracts/state`). Every server-worker caches
+     * the list and the details it served; with the signal, a change made
+     * through one drops the others' copies too, so the page that refetches
+     * after an action is answered with it whichever worker it reaches.
+     * Absent (a suite, a single worker), a drop stays in this object.
+     */
+    signal?: ISignal,
   ) {
     this.linkBase = changeRequestLinkBase(publicFrontendUrl);
+    this.changed = new InvalidationRelay<{ number: number | null }>(
+      signal,
+      { name: 'change-request-caches-stale' },
+      ({ number }) => (number === null ? this.dropListCache() : this.dropDetailCache(number)),
+      () => {
+        this.detailCache.clear();
+        this.dropListCache();
+      },
+    );
   }
+
+  /** Tells the other server-workers when a change made here makes their cached requests stale. */
+  private readonly changed: InvalidationRelay<{ number: number | null }>;
 
   /**
    * The link to change request `number`, as every summary and detail carries
@@ -523,7 +532,7 @@ export class PullRequestService implements IPullRequestService {
     // Bounded fan-out: an applied row's read takes the workspace mutex for
     // its git calls, so a hundred rows launched at once would only queue on
     // it while holding a hundred pending promises.
-    return mapWithLimit(rows, SUMMARY_CONCURRENCY, (row) => this.summaryOf(row, workspaceId, { fetch: false }));
+    return mapPooled(rows, SUMMARY_CONCURRENCY, (row) => this.summaryOf(row, workspaceId, { fetch: false }));
   }
 
   async listPrsAuthoredBy(
@@ -978,6 +987,12 @@ export class PullRequestService implements IPullRequestService {
    * cancel, comment). Keeps the cache-busting plumbing internal to this service.
    */
   invalidateDetailCache(prNumber: number): void {
+    this.dropDetailCache(prNumber);
+    this.changed.announce({ number: prNumber });
+  }
+
+  /** {@link invalidateDetailCache} for THIS server-worker's copies. */
+  private dropDetailCache(prNumber: number): void {
     this.cacheGeneration++;
     const suffix = `:${prNumber}`;
     for (const key of this.detailCache.keys()) {
@@ -992,6 +1007,12 @@ export class PullRequestService implements IPullRequestService {
    * that tree makes them stale without touching any one request.
    */
   invalidateListCache(): void {
+    this.dropListCache();
+    this.changed.announce({ number: null });
+  }
+
+  /** {@link invalidateListCache} for THIS server-worker's copies. */
+  private dropListCache(): void {
     this.cacheGeneration++;
     this.cachedList.clear();
   }

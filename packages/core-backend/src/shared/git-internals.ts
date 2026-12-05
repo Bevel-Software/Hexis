@@ -104,6 +104,19 @@ async function resolvedRealPath(absolutePath: string): Promise<string | null> {
 }
 
 /**
+ * Where the links of a place NOT on disk lead: a branch read from the
+ * repository with no checkout holds its links in its commit, not in a folder.
+ * `realPath` answers the place a path lands with every link along it
+ * followed, as an absolute path under the same root (which has no links of
+ * its own above it), or wherever a link leading out of it points; null when
+ * the links go round in a loop, as `realpath` answers a loop on disk; and
+ * undefined for a path it does not hold, which is then resolved on disk.
+ */
+export interface GitInternalsLinks {
+  realPath(absolutePath: string): Promise<string | null | undefined>;
+}
+
+/**
  * Refuse a path under `rootDir` that names the git folder or resolves into it.
  *
  * `inputPath` is the caller's own spelling (checked lexically, encoded forms
@@ -119,8 +132,17 @@ async function resolvedRealPath(absolutePath: string): Promise<string | null> {
  * is judged on its target's path relative to the root, so a link into
  * another checkout's `.git` is refused too; whether such a link may be
  * followed at all is the containment checks' business.
+ *
+ * `links`, for a place whose links are not on disk (a branch read from the
+ * repository with no checkout), says where they lead in place of the disk;
+ * everything else in the rule is the same. See {@link GitInternalsLinks}.
  */
-export async function assertNotGitInternals(rootDir: string, inputPath: string, absolutePath?: string): Promise<void> {
+export async function assertNotGitInternals(
+  rootDir: string,
+  inputPath: string,
+  absolutePath?: string,
+  links?: GitInternalsLinks,
+): Promise<void> {
   assertNoGitInternalsSegment(inputPath);
   const root = path.resolve(rootDir);
   const realRoot = await resolvedRealPath(root);
@@ -132,7 +154,6 @@ export async function assertNotGitInternals(rootDir: string, inputPath: string, 
   for (const [target, resolved] of targets) {
     const relative = path.relative(root, target);
     if (hasGitInternalsSegment(relative)) throw new GitInternalsError();
-    if (realRoot === null) continue;
     // A raw spelling fans out into candidates, and one of them can name a
     // place outside the workspace entirely — `/etc/…`, a deep climb. Such a
     // candidate is judged by the lexical reading above (a link into another
@@ -146,6 +167,13 @@ export async function assertNotGitInternals(rootDir: string, inputPath: string, 
     // folder — so it is probed like any other entry under the root.
     const climbsOut = relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
     if (!resolved && (relative === '' || climbsOut)) continue;
+    // A place whose links the caller holds is judged where they lead, against the root as given.
+    const linked = links ? await links.realPath(target) : undefined;
+    if (linked !== undefined) {
+      if (linked !== null && hasGitInternalsSegment(path.relative(root, linked))) throw new GitInternalsError();
+      continue;
+    }
+    if (realRoot === null) continue;
     const realTarget = await resolvedRealPath(target);
     if (realTarget !== null && hasGitInternalsSegment(path.relative(realRoot, realTarget))) throw new GitInternalsError();
   }

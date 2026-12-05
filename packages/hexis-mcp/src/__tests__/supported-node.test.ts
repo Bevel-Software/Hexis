@@ -99,6 +99,9 @@ describe('the documentation', () => {
     "the package's own README, which is the npm page": join(pkgDir, 'README.md'),
     "the repo's README": join(repoRoot, 'README.md'),
     'the troubleshooting guide': join(repoRoot, 'docs', 'troubleshooting.md'),
+    // The coding-agents option of the connect-your-agent picker, on the
+    // welcome page and on External agent access: its hint names the versions.
+    'the connect-your-agent picker': join(repoRoot, 'packages', 'core-frontend', 'src', 'modules', 'onboarding', 'agent-clients.ts'),
   };
 
   for (const [what, path] of Object.entries(docs)) {

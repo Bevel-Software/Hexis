@@ -66,6 +66,38 @@ export const SAFE_IMPLICIT_FETCH_ARGS: readonly string[] = [
 ];
 
 /**
+ * {@link SAFE_IMPLICIT_FETCH_ARGS}, leaving alone what `exclusions` name: git's
+ * negative refspecs (`^refs/heads/<branch>`), one per draft whose tip here is
+ * ahead of the remote's (see `DraftMirror`). Such a draft is neither written
+ * over with the remote's older tip nor pruned. A negative refspec needs the
+ * positive one beside it on the command line, so the configured refspec is
+ * spelled out; with nothing to exclude the arguments are the plain ones.
+ */
+export function fetchEveryBranchArgs(exclusions: readonly string[]): string[] {
+  if (exclusions.length === 0) return [...SAFE_IMPLICIT_FETCH_ARGS];
+  return [...SAFE_IMPLICIT_FETCH_ARGS, ORIGIN_FETCH_REFSPEC, ...exclusions];
+}
+
+/**
+ * What a fetch of every branch asks before it runs and does once it has: the
+ * drafts to leave alone, and the check that none was moved back all the same
+ * (a draft marked ahead after the fetch had started). Set by the composition
+ * root when drafts are mirrored; absent, a fetch is the plain one.
+ */
+export interface FetchBesideMirror {
+  exclusions(): Promise<string[]>;
+  fetched(): Promise<void>;
+  /**
+   * Run a fetch of every branch as the one such fetch at a time, and never
+   * while a draft is being marked ahead: `exclusions` is asked INSIDE it, so
+   * no draft becomes ahead between the asking and the fetch (which would then
+   * write the remote's tip over it, or prune it). The shared repository's own
+   * fetch holds this already; a checkout's fetch of every branch takes it.
+   */
+  around<T>(fetch: () => Promise<T>): Promise<T>;
+}
+
+/**
  * `git` argument lists that normalise a clone's tracking config for `branch`.
  * Returns the arguments rather than running them so each caller can use its own
  * git runner (the git service's mutex-aware wrapper, `git -C` from the

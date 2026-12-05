@@ -33,13 +33,15 @@ import {
   flattenManualTool,
   toListedTool,
   toolError,
+  installDownstreamToolErrors,
+  EXCLUDE_TOOLS_KEY,
   seedBevelHostedManualVars,
   printable,
   skillPromptText,
   toListedResource,
   toReadResourceResult,
   CONNECTION_META_KEY,
-  connectionRefusal,
+  unlistedToolAnswer,
   describeConnection,
   type ConnectionScopeWire,
   type McpAppManifest,
@@ -71,6 +73,12 @@ import {
   resetLocalVariableResolver,
 } from './local-variables.js';
 import { closeRenewal } from './renewal.js';
+
+// A downstream MCP server's `isError` must reach our caller as a failed call,
+// not as a success whose text is the error: `@utcp/mcp` drops the flag when it
+// unwraps a result. Here, because it wraps the `mcp` protocol the import of
+// `@utcp/mcp` above registers, and before any client is built.
+installDownstreamToolErrors();
 
 /** Reported on `initialize`; the version is stamped at build time by the package. */
 const SERVER_NAME = 'hexis-mcp';
@@ -355,8 +363,16 @@ async function prepareLocalManuals(
         console.error(`[hexis-mcp] materialized plugin "${folder}" at ${plugin.pluginRoot}`);
       }
       for (const name of stdioNames) {
-        const prepared = await prepareStdioSpec(servers[name]!, plugin);
-        servers[name] = { ...prepared, transport: 'stdio' };
+        const entry = servers[name]!;
+        const prepared = await prepareStdioSpec(entry, plugin);
+        // The prepared spec is all that reaches the protocol, plus the one
+        // key registration reads: the tools the server leaves out.
+        const leftOut = (entry as unknown as Record<string, unknown>)[EXCLUDE_TOOLS_KEY];
+        servers[name] = {
+          ...prepared,
+          transport: 'stdio',
+          ...(leftOut !== undefined ? { [EXCLUDE_TOOLS_KEY]: leftOut } : {}),
+        };
       }
       out.push(template);
     } catch (err) {
@@ -738,7 +754,7 @@ export async function createHexisMcpServer(
       // running one more request on the old credential, which the next renewal
       // (or a recovery) will try again.
       if (await deregisterRemoteManual(live, 'for the credential swap')) return;
-      const result = await registerManual(live, remoteManualTemplate(mcpUrl, token));
+      const result = await registerManual(live, remoteManualTemplate(mcpUrl, token, config.client));
       if (!result.ok) {
         console.error(
           `[hexis-mcp] re-registering the remote manual with the renewed credential failed: ${result.error}. ` +
@@ -834,7 +850,7 @@ export async function createHexisMcpServer(
       connection = connectionNow;
       const local = await prepareLocalManuals(
         config,
-        localManualTemplates(allManuals, new Set(localOnlyNow.keys())),
+        localManualTemplates(allManuals, new Set(localOnlyNow.keys()), config.client),
         localOnlyNow,
       );
       // In place: the variable-resolver binding holds this map by reference.
@@ -859,7 +875,7 @@ export async function createHexisMcpServer(
       }
       // The credential is read NOW, not captured: a renewal may have landed
       // between the check and the gate, exactly as it may around a recovery.
-      const result = await registerManual(live, remoteManualTemplate(mcpUrl, config.connectionKey));
+      const result = await registerManual(live, remoteManualTemplate(mcpUrl, config.connectionKey, config.client));
       // THROWN, not logged and swallowed: the checker treats a rejection as
       // "this change is still owed" and tries again on the next call. A
       // registration fails for the reasons everything else here fails — a
@@ -962,7 +978,7 @@ export async function createHexisMcpServer(
     for (const [name, info] of localOnlyFound) localOnly.set(name, info);
     const local = await prepareLocalManuals(
       config,
-      localManualTemplates(allManuals, new Set(localOnly.keys())),
+      localManualTemplates(allManuals, new Set(localOnly.keys()), config.client),
       localOnly,
     );
     for (const manual of local) localByName.set(String(manual.name), manual);
@@ -970,7 +986,7 @@ export async function createHexisMcpServer(
     // Read at registration time, not at entry: a renewal during the fetches
     // above must be the credential the remote manual registers with.
     const registeredKey = config.connectionKey;
-    const remote = remoteManualTemplate(mcpUrl, registeredKey);
+    const remote = remoteManualTemplate(mcpUrl, registeredKey, config.client);
 
     const built = await buildClient(config, [remote, ...local], localOnly);
     // Published IMMEDIATELY, before the next await: from here on the client
@@ -1000,7 +1016,7 @@ export async function createHexisMcpServer(
       manualTemplate: (name) => {
         if (closed) return undefined;
         return name === REMOTE_MANUAL_NAME
-          ? remoteManualTemplate(mcpUrl, config.connectionKey)
+          ? remoteManualTemplate(mcpUrl, config.connectionKey, config.client)
           : localByName.get(name);
       },
       // Re-registering rediscovers the deployment's own copies of the code-mode
@@ -1288,7 +1304,7 @@ export async function createHexisMcpServer(
       try {
         const name = request.params.name;
         if (META_TOOL_NAMES.has(name)) {
-          // No spill store: this process has nowhere to park an oversized chain
+          // Nothing handed in: this process has nowhere to save an oversized chain
           // result that `read_file` could read back, so the shared dispatcher
           // returns a truncation notice instead of a ref that resolves nowhere.
           return await dispatchMetaTool(live, name, request.params.arguments ?? {});
@@ -1297,7 +1313,7 @@ export async function createHexisMcpServer(
         // On a narrowed connection, a tool off the surface is one its agent
         // does not load: refused by name and agent, never "unknown" — the tool
         // may well exist, for this person, on another connection.
-        if (!tool) return toolError(connection ? connectionRefusal(name, connection) : `Unknown tool "${name}".`);
+        if (!tool) return toolError(unlistedToolAnswer(name, connection));
         const progressToken = request.params._meta?.progressToken;
         return await dispatchToolCall(
           live,
