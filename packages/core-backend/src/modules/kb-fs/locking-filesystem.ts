@@ -216,6 +216,14 @@ export interface LockingFilesystemContext {
    * gate. Absent (tests, non-KB filesystems) → no grants.
    */
   creatorAccess?: ICreatorAccess;
+  /**
+   * A batch's push is left to the commit queue: the caller is answered once
+   * its commit exists here, and never waits on the remote. For the agent's
+   * file tools, whose single-file writes already answer that way. Absent, a
+   * batch is pushed before it answers: an admin flow that reads the remote
+   * right after (a roles change, the starter pack) keeps that.
+   */
+  queueBatchPush?: boolean;
 }
 
 export class LockingFilesystem extends GitGuardedFilesystem {
@@ -264,7 +272,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // `DestinationTakenError`, so the lock is released untouched. Left as the
     // raw failure it would be a failed op, and the discard that follows resets
     // the PATH — throwing away the winner's file, whose commit is still queued.
-    const land = () => super.writeFile(inputPath, toWrite, options);
+    const land = () => this.rawWrite(inputPath, toWrite, options);
     return this.withLock(
       inputPath,
       () => (options?.overwrite === false ? this.asTakenRefusal(inputPath, land) : land()),
@@ -304,7 +312,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     let toWrite: FileContent | null = null;
     return this.withLock(
       inputPath,
-      () => super.writeFile(inputPath, toWrite as FileContent),
+      () => this.rawWrite(inputPath, toWrite as FileContent),
       async () => {
         const next = await rewrite(await this.readIfExists(inputPath));
         // The pre-disk gate judges the bytes that will land, as it does for
@@ -326,7 +334,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     let checked: Buffer | null = null;
     return this.withLock(
       inputPath,
-      () => (checked === null ? super.appendFile(inputPath, content) : super.writeFile(inputPath, checked)),
+      () => (checked === null ? this.rawAppend(inputPath, content) : this.rawWrite(inputPath, checked)),
       async () => {
         checked = await this.validateResultingWrite(inputPath, candidate);
       },
@@ -335,7 +343,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
 
   override async deleteFile(inputPath: string, options?: RemoveOptions): Promise<void> {
     await this.assertNotGitInternals(inputPath);
-    return this.withLock(inputPath, () => super.deleteFile(inputPath, options));
+    return this.withLock(inputPath, () => this.rawDelete(inputPath, options));
   }
 
   override async copyFile(src: string, dest: string, options?: CopyOptions): Promise<void> {
@@ -362,8 +370,8 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       () =>
         this.asTakenRefusal(dest, () =>
           checked === null
-            ? super.copyFile(src, dest, noReplace)
-            : super.writeFile(dest, checked, { overwrite: noReplace.overwrite }),
+            ? this.rawCopy(src, dest, noReplace)
+            : this.rawWrite(dest, checked, { overwrite: noReplace.overwrite }),
         ),
       async () => {
         checked = await this.validateResultingWrite(dest, () => this.readFile(src));
@@ -388,13 +396,13 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       const name = (err as { name?: string } | null)?.name;
       const code = (err as NodeJS.ErrnoException | null)?.code;
       const taken = name === 'FileExistsError' || code === 'EEXIST' || code === 'EISDIR';
-      const absolute = taken ? this.resolveAbsolutePath(dest) : undefined;
+      const absolute = taken && (await this.entryAt(dest)) ? (this.resolveAbsolutePath(dest) ?? dest) : undefined;
       // Only when something really is there: a code alone must not turn an
       // unrelated failure into "already exists". `lstat`, not an existence
       // probe that follows links — a DANGLING link holds the name against an
       // exclusive create while resolving to nothing, and it is an entry the
       // user can see, so it gets the clash sentence like any other.
-      if (absolute !== undefined && (await lstatOrNull(absolute)) !== null) {
+      if (absolute !== undefined) {
         throw await takenError(absolute, dest);
       }
       throw err;
@@ -427,7 +435,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     const check = async () => {
       await this.validateResultingWrite(dest, () => this.readFile(src));
     };
-    const move = () => this.moveNoReplace(src, dest, options);
+    const move = () => this.rawMove(src, dest, options);
     if (src === dest) {
       return this.withLock(dest, move, check);
     }
@@ -454,7 +462,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
    * `overwrite: true` is still honoured, for a caller that means it; nothing
    * in the app passes it today.
    */
-  private async moveNoReplace(src: string, dest: string, options?: CopyOptions): Promise<void> {
+  protected async rawMove(src: string, dest: string, options?: CopyOptions): Promise<void> {
     if (options?.overwrite === true) return super.moveFile(src, dest, options);
     const srcAbsolute = this.resolveAbsolutePath(src);
     const destAbsolute = this.resolveAbsolutePath(dest);
@@ -545,10 +553,10 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     const release = async (mode: 'untouched' | 'enqueue'): Promise<void> => {
       for (const p of acquired) {
         try {
-          if (mode === 'enqueue' && scope.includes(p)) await versionControl.releaseLock(workspaceId, branch, p, user);
-          else if (mode === 'enqueue') await versionControl.releaseLockUntouched(workspaceId, branch, p, user);
-          else if (dirtyLeft.has(p)) await versionControl.releaseLockNoCommit(workspaceId, branch, p, user);
-          else await versionControl.releaseLockUntouched(workspaceId, branch, p, user);
+          if (mode === 'enqueue' && scope.includes(p)) await this.releaseSaved(p);
+          else if (mode === 'enqueue') await this.releaseUntouched(p);
+          else if (dirtyLeft.has(p)) await this.releaseDiscarding(p);
+          else await this.releaseUntouched(p);
         } catch (releaseErr) {
           log.warn(`lock release failed for "${p}" during moveWithEdits:`, { err: releaseErr });
         }
@@ -613,12 +621,12 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     let moved = false;
     const written: { path: string; lockAt: string; before: Buffer | null }[] = [];
     try {
-      await this.moveNoReplace(src, dest);
+      await this.rawMove(src, dest);
       moved = true;
       for (const e of edits) {
         const before = await this.readIfExists(e.path);
         written.push({ path: e.path, lockAt: e.lockAt, before });
-        await super.writeFile(e.path, e.content);
+        await this.rawWrite(e.path, e.content);
       }
       // The commit names every file at both ends: a folder's files one by one,
       // because the scope matches files, not the folders holding them. From
@@ -632,7 +640,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
           ...edits.map((e) => e.path),
         ]),
       ].sort();
-      const change = await versionControl.commitChanges(workspaceId, user, summary, scope);
+      const change = await this.commitBatch(summary, scope);
       await release('untouched');
       return change;
     } catch (err) {
@@ -644,12 +652,8 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       }
       for (const w of written.reverse()) {
         try {
-          if (w.before === null) {
-            const absolute = this.resolveAbsolutePath(w.path);
-            if (absolute) await fs.rm(absolute, { force: true });
-          } else {
-            await super.writeFile(w.path, w.before);
-          }
+          if (w.before === null) await this.rawRemoveIfPresent(w.path);
+          else await this.rawWrite(w.path, w.before);
         } catch (restoreErr) {
           log.warn(`could not restore "${w.path}" after a failed move:`, { err: restoreErr });
           dirtyLeft.add(w.path);
@@ -658,7 +662,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       }
       if (moved) {
         try {
-          await this.moveNoReplace(dest, src);
+          await this.rawMove(dest, src);
         } catch (undoErr) {
           // The folder is still at its new place, holding bytes this move
           // wrote. Nothing may release that as "untouched": every locked path
@@ -680,7 +684,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
    * link — judged by `lstat` on each ancestor, under the locks, right before
    * the rename that would otherwise follow the link out of the repository.
    */
-  private async assertNoLinkBelowBase(inputPath: string): Promise<void> {
+  protected async assertNoLinkBelowBase(inputPath: string): Promise<void> {
     const absolute = this.resolveAbsolutePath(inputPath);
     if (!absolute) return;
     if ((await linkedAncestor(this.basePath, absolute)) !== null) {
@@ -689,7 +693,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
   }
 
   /** Every file at or under `inputPath` (workspace-relative), the path itself when it is a file. */
-  private async filesBelow(inputPath: string): Promise<string[]> {
+  protected async filesBelow(inputPath: string): Promise<string[]> {
     const absolute = this.resolveAbsolutePath(inputPath);
     if (!absolute) return [inputPath];
     const stat = await lstatOrNull(absolute);
@@ -870,13 +874,9 @@ export class LockingFilesystem extends GitGuardedFilesystem {
           continue;
         }
         try {
-          if (mode === 'discard') {
-            await versionControl.releaseLockNoCommit(workspaceId, branch, p, user);
-          } else if (mode === 'enqueue') {
-            await versionControl.releaseLock(workspaceId, branch, p, user);
-          } else {
-            await versionControl.releaseLockUntouched(workspaceId, branch, p, user);
-          }
+          if (mode === 'discard') await this.releaseDiscarding(p);
+          else if (mode === 'enqueue') await this.releaseSaved(p);
+          else await this.releaseUntouched(p);
         } catch (releaseErr) {
           log.warn(`lock release failed for "${p}" during writeFiles:`, { err: releaseErr });
         } finally {
@@ -1041,26 +1041,19 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       // set as ONE change. `commitChanges` only stages + commits what's on disk.
       for (const w of writes) {
         dirtied.add(w.path);
-        await super.writeFile(w.path, w.content);
+        await this.rawWrite(w.path, w.content);
       }
       for (const p of deletes) {
         dirtied.add(p);
-        await super.deleteFile(p);
+        await this.rawDelete(p);
       }
       // Seeds merge into the CURRENT on-disk bytes (read under the lock) so a
       // concurrent creator's grant survives; per-seed failures are best-effort.
       for (const [p, apply] of seeds) {
-        let current = '';
-        let existedBefore = false;
-        const absolute = this.resolveAbsolutePath(p);
-        if (absolute) {
-          try {
-            current = await fs.readFile(absolute, 'utf-8');
-            existedBefore = true;
-          } catch {
-            // Not there yet — the normal case for a brand-new directory.
-          }
-        }
+        // Not there yet (or unreadable) is the normal case for a brand-new directory.
+        const held = await this.readTextIfReadable(p);
+        const current = held ?? '';
+        const existedBefore = held !== null;
         let next: string;
         try {
           next = apply(current);
@@ -1071,7 +1064,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
         }
         if (next === current) continue;
         try {
-          await super.writeFile(p, next);
+          await this.rawWrite(p, next);
           touched.push(p);
           landedSeeds.set(p, { current, existedBefore });
         } catch (err) {
@@ -1095,11 +1088,11 @@ export class LockingFilesystem extends GitGuardedFilesystem {
           let restored = false;
           try {
             if (existedBefore) {
-              await super.writeFile(p, current);
+              await this.rawWrite(p, current);
               restored = true;
-            } else if (absolute) {
+            } else {
               // Didn't exist before — remove whatever the failed write left.
-              await fs.rm(absolute, { force: true });
+              await this.rawRemoveIfPresent(p);
               restored = true;
             }
           } catch {
@@ -1119,7 +1112,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       // seeds): on the shared per-branch workspace another save's bytes may be
       // dirty with their commit still queued, and an unscoped commit would
       // sweep them in under this batch's author/summary.
-      change = await versionControl.commitChanges(workspaceId, user, summary, touched);
+      change = await this.commitBatch(summary, touched);
       if (seeds.size > 0) this.lockContext.creatorAccess?.noteAccessFileWritten(workspaceId);
     } catch (err) {
       if (err instanceof PushNeedsAgentResolutionError) {
@@ -1155,12 +1148,8 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       for (const [p, pre] of landedSeeds) {
         if (leases.lost(p)) continue;
         try {
-          if (pre.existedBefore) {
-            await super.writeFile(p, pre.current);
-          } else {
-            const absolute = this.resolveAbsolutePath(p);
-            if (absolute) await fs.rm(absolute, { force: true });
-          }
+          if (pre.existedBefore) await this.rawWrite(p, pre.current);
+          else await this.rawRemoveIfPresent(p);
         } catch {
           failedSeedDiscards.add(p);
           log.warn(`could not roll back seed bytes for "${p}" after a failed batch — releasing with discard`);
@@ -1209,18 +1198,12 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // attaches to. If the dir already has content (rare; e.g. recursive
     // create where a sibling already exists), we skip the .gitkeep — empty-
     // folder placeholders are only useful for actually-empty folders.
-    await super.mkdir(inputPath, options);
+    await this.rawMkdir(inputPath, options);
     if (plan?.kind === 'seed-access-md') await this.seedAccessMd(plan);
-    const absolutePath = this.resolveAbsolutePath(inputPath);
-    if (!absolutePath) return;
-    let entries: string[];
-    try {
-      entries = await fs.readdir(absolutePath);
-    } catch {
-      // Read-back failed (raced delete? permissions?). Skip the .gitkeep —
-      // recovering here is more complex than the value gained.
-      return;
-    }
+    // Read-back failed (raced delete? permissions?): skip the .gitkeep —
+    // recovering here is more complex than the value gained.
+    const entries = await this.namesIn(inputPath);
+    if (entries === null) return;
     if (entries.length === 0) {
       const gitkeepPath = inputPath.endsWith('/')
         ? `${inputPath}.gitkeep`
@@ -1342,8 +1325,98 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     };
   }
 
+  // ── What the lock cycles act through ────────────────────────────────────────
+  //
+  // Every change this filesystem makes, every read its checks rely on, and
+  // every commit and release step goes through the methods below. Here they
+  // are the disk and the queue, as they always were. A filesystem over a
+  // draft with no checkout (`StoreLockingFilesystem`) answers them from the
+  // repository and the database instead, and inherits every lock, gate,
+  // validator and rollback above unchanged.
+
+  /** Write `content` at `inputPath` (`overwrite: false`: only where nothing is). */
+  protected rawWrite(inputPath: string, content: FileContent, options?: WriteOptions): Promise<void> {
+    return super.writeFile(inputPath, content, options);
+  }
+
+  protected rawAppend(inputPath: string, content: FileContent): Promise<void> {
+    return super.appendFile(inputPath, content);
+  }
+
+  protected rawDelete(inputPath: string, options?: RemoveOptions): Promise<void> {
+    return super.deleteFile(inputPath, options);
+  }
+
+  protected rawCopy(src: string, dest: string, options?: CopyOptions): Promise<void> {
+    return super.copyFile(src, dest, options);
+  }
+
+  protected rawMkdir(inputPath: string, options?: { recursive?: boolean }): Promise<void> {
+    return super.mkdir(inputPath, options);
+  }
+
+  /** Remove whatever is at `inputPath`, if anything: a rollback's undo of a write. */
+  protected async rawRemoveIfPresent(inputPath: string): Promise<void> {
+    const absolute = this.resolveAbsolutePath(inputPath);
+    if (absolute) await fs.rm(absolute, { force: true });
+  }
+
+  /** Whether an entry is at `inputPath` itself, a link included (`lstat`). */
+  protected async entryAt(inputPath: string): Promise<boolean> {
+    const absolute = this.resolveAbsolutePath(inputPath);
+    return absolute !== undefined && (await lstatOrNull(absolute)) !== null;
+  }
+
+  /** The names in the folder at `inputPath`; null when it cannot be listed. */
+  protected async namesIn(inputPath: string): Promise<string[] | null> {
+    const absolute = this.resolveAbsolutePath(inputPath);
+    if (!absolute) return null;
+    try {
+      return await fs.readdir(absolute);
+    } catch {
+      return null;
+    }
+  }
+
+  /** The text at `inputPath`, or null when nothing readable is there. */
+  protected async readTextIfReadable(inputPath: string): Promise<string | null> {
+    const absolute = this.resolveAbsolutePath(inputPath);
+    if (!absolute) return null;
+    try {
+      return await fs.readFile(absolute, 'utf-8');
+    } catch {
+      return null;
+    }
+  }
+
+  /** Commit a batch's `paths` as one change, now; its push now too, or the commit queue's (`queueBatchPush`). */
+  protected commitBatch(summary: string, paths: string[]): Promise<Change | null> {
+    const { versionControl, workspaceId, user, queueBatchPush } = this.lockContext;
+    return queueBatchPush
+      ? versionControl.commitChanges(workspaceId, user, summary, paths, { push: 'queued' })
+      : versionControl.commitChanges(workspaceId, user, summary, paths);
+  }
+
+  /** Release a lock whose path this filesystem saved: its commit is queued. */
+  protected releaseSaved(inputPath: string): Promise<void> {
+    const { versionControl, workspaceId, branch, user } = this.lockContext;
+    return versionControl.releaseLock(workspaceId, branch, inputPath, user);
+  }
+
+  /** Release a lock whose path holds bytes that must not land: they are put back. */
+  protected releaseDiscarding(inputPath: string): Promise<void> {
+    const { versionControl, workspaceId, branch, user } = this.lockContext;
+    return versionControl.releaseLockNoCommit(workspaceId, branch, inputPath, user);
+  }
+
+  /** Release a lock this filesystem changed nothing under. */
+  protected releaseUntouched(inputPath: string): Promise<void> {
+    const { versionControl, workspaceId, branch, user } = this.lockContext;
+    return versionControl.releaseLockUntouched(workspaceId, branch, inputPath, user);
+  }
+
   /** The bytes at `inputPath`, or null when nothing is there. */
-  private async readIfExists(inputPath: string): Promise<Buffer | null> {
+  protected async readIfExists(inputPath: string): Promise<Buffer | null> {
     const absolute = this.resolveAbsolutePath(inputPath);
     if (!absolute) return null;
     try {
@@ -1369,17 +1442,10 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     plan: Extract<CreationGrantPlan, { kind: 'seed-access-md' }>,
   ): Promise<void> {
     await this.withLock(plan.wsRelPath, async () => {
-      let current = '';
-      const absolute = this.resolveAbsolutePath(plan.wsRelPath);
-      if (absolute) {
-        try {
-          current = await fs.readFile(absolute, 'utf-8');
-        } catch {
-          // Not there yet — the normal case for a brand-new directory.
-        }
-      }
+      // Not there yet — the normal case for a brand-new directory.
+      const current = (await this.readTextIfReadable(plan.wsRelPath)) ?? '';
       const next = plan.apply(current);
-      if (next !== current) await super.writeFile(plan.wsRelPath, next);
+      if (next !== current) await this.rawWrite(plan.wsRelPath, next);
     });
     this.lockContext.creatorAccess?.noteAccessFileWritten(this.lockContext.workspaceId);
   }
@@ -1484,9 +1550,9 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       // caller actually cares about.
       try {
         if (err instanceof CheckRefusal || err instanceof DestinationTakenError) {
-          await versionControl.releaseLockUntouched(workspaceId, branch, inputPath, user);
+          await this.releaseUntouched(inputPath);
         } else {
-          await versionControl.releaseLockNoCommit(workspaceId, branch, inputPath, user);
+          await this.releaseDiscarding(inputPath);
         }
       } catch (releaseErr) {
         log.warn(`lock release failed for "${inputPath}" after op error:`, { err: releaseErr });
@@ -1499,7 +1565,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // actual `commitFile + push` out of band. The agent's tool call
     // returns once disk + lock + enqueue are done — the commit lands
     // moments later (typically <1s) without blocking the agent's turn.
-    await versionControl.releaseLock(workspaceId, branch, inputPath, user);
+    await this.releaseSaved(inputPath);
     return result;
   }
 }

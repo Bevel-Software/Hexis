@@ -313,6 +313,12 @@ async function start(
         workspacePathCalls.push(id);
         return tempDir;
       },
+      // A branch with a checkout: the moves and deletes look at its folder.
+      readPlaceOf: async (id: string) => {
+        workspacePathCalls.push(id);
+        const repoDir = join(tempDir, KB_DIR);
+        return { repoDir, gitDir: repoDir, store: null };
+      },
       withFolderTurn: async <T>(id: string, dir: string, op: () => Promise<T>) => {
         folderTurns.push(`${id}:${dir}`);
         return op();

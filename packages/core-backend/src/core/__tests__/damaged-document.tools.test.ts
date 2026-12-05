@@ -91,7 +91,7 @@ async function startPlatform(extractorOpts: WorkerDocumentExtractorOptions = {})
     source: auth.source,
     sessionId,
     abortSignal: signal,
-    workspaceService: { getWorkspacePath: async () => tempDir } as never,
+    workspaceService: { getWorkspacePath: async () => tempDir, readPlaceOf: async () => ({ repoDir: `${tempDir}/knowledge-base`, gitDir: `${tempDir}/knowledge-base`, store: null }) } as never,
     versionControlService: {} as never,
     events: {} as never,
     getFilesystem: async () => fs,

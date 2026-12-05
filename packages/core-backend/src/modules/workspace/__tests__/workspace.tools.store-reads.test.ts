@@ -13,6 +13,7 @@ import { ToolRegistry } from '../../tool-registry/index.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { GitStoreObjects } from '../startup/store-tree.js';
+import { GitDraftStore, StoreLockingFilesystem, type DraftSaveRecord, type DraftSaveRows, type DraftSaveSink } from '../index.js';
 import { registerWorkspaceTools } from '../workspace.tools.js';
 import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { ToolDescriptionNotes } from '../agent-access.gate.js';
@@ -114,23 +115,43 @@ afterEach(async () => {
 });
 
 /** The read tools over a real workspace service, through the composition root's own context resolver. */
-async function start(service: WorkspaceService): Promise<string> {
+async function start(
+  service: WorkspaceService,
+  /** A write-scoped agent whose writes to a draft with no checkout are saves held in `saves`. */
+  write?: { saves: DraftSaveSink & DraftSaveRows; versionControl: unknown },
+): Promise<string> {
   const accessControl = new AccessControlService(service, KB_DIR, realDisk(), [], new NodeGitRunner());
   accessControl.readCheckoutlessFromStore();
   extractor = new WorkerDocumentExtractor();
   const resolve = createToolContextResolver({
     authService: { getUserById: async () => caller } as never,
     workspaceService: service,
-    versionControlService: {} as never,
+    versionControlService: (write?.versionControl ?? {}) as never,
     events: {} as never,
     kbDirName: KB_DIR,
     creatorAccess: {} as never,
+    ...(write && {
+      draftWrites: {
+        writerFor: async (workspaceId: string, lock: never) => {
+          const place = await service.storeWritePlaceOf(workspaceId);
+          return place
+            ? new StoreLockingFilesystem(place.workspaceDir, lock, {
+                repoDir: place.repoDir,
+                store: new GitDraftStore(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')),
+                saves: write.saves,
+                read: place.read,
+                pluginsDir: 'Plugins',
+              })
+            : null;
+        },
+      },
+    }),
   });
   const app = express();
   app.use(express.json());
   const router = express.Router();
   const auth = (req: express.Request, _res: express.Response, next: express.NextFunction) => {
-    req.toolAuth = { source: 'external', userId: ME.id, scope: 'read' };
+    req.toolAuth = { source: 'external', userId: ME.id, scope: write ? 'write' : 'read' };
     next();
   };
   registerWorkspaceTools(
@@ -152,9 +173,9 @@ async function start(service: WorkspaceService): Promise<string> {
   return `http://127.0.0.1:${(httpServer.address() as { port: number }).port}`;
 }
 
-function workspaces(): WorkspaceService {
+function workspaces(saves?: DraftSaveRows): WorkspaceService {
   const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
-  svc.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')));
+  svc.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')), saves);
   return svc;
 }
 
@@ -291,8 +312,69 @@ describe('the read tools on a draft with no checkout', () => {
     expect(((await call(base, 'read_file', { path: 'KnowledgeBase/Team/to-git/config' })) as { status: number }).status).toBe(403);
     expect(await exists(workspaceDir())).toBe(false);
   }, 120_000);
-});
 
+  it('save the write_file of an agent as its save, read it back with read_file, and make no checkout', async () => {
+    const rows = new Map<string, DraftSaveRecord & { saveId: string }>();
+    let n = 0;
+    const saves = {
+      recordMany: async (inputs: ReadonlyArray<DraftSaveRecord>) => {
+        for (const r of inputs) rows.set(r.path, { ...r, saveId: `s${++n}` });
+      },
+      saveAt: async (_ws: string, p: string) => rows.get(p) ?? null,
+      forget: async (_ws: string, p: string) => void rows.delete(p),
+      savesOf: async (ws: string) => (ws === WS ? [...rows.values()] : []),
+    };
+    const versionControl = {
+      acquireLock: async (_w: string, b: string, p: string) => ({ acquired: true, lock: { branch: b, path: p, holderUserId: ME.id, holderName: 'Me', acquiredAt: 'a', lastHeartbeatAt: 'a', expiresAt: 'b' } }),
+      heartbeatLock: async () => ({ acquiredAt: 'a' }),
+      releaseLock: async () => {
+        throw new Error('a draft with no checkout queues no commit');
+      },
+      releaseLockNoCommit: async () => undefined,
+      releaseLockUntouched: async () => undefined,
+    };
+    const base = await start(workspaces(saves), { saves, versionControl });
+    const wrote = await call(base, 'write_file', { path: 'KnowledgeBase/Team/Written.md', content: '# Written by the agent\n' });
+    expect(wrote.status, JSON.stringify(wrote.body)).toBe(200);
+    expect([...rows.keys()]).toEqual(['KnowledgeBase/Team/Written.md']);
+    const read = (await call(base, 'read_file', { path: 'KnowledgeBase/Team/Written.md' })) as { status: number; body: { content?: string } };
+    expect(read.body.content).toBe('# Written by the agent\n');
+    expect(await exists(workspaceDir())).toBe(false);
+  }, 120_000);
+
+  it("keeps the folder an agent's delete emptied, by its placeholder saved with it, and makes no checkout", async () => {
+    const rows = new Map<string, DraftSaveRecord & { saveId: string }>();
+    let n = 0;
+    const saves = {
+      recordMany: async (inputs: ReadonlyArray<DraftSaveRecord>) => {
+        for (const r of inputs) rows.set(r.path, { ...r, saveId: `s${++n}` });
+      },
+      saveAt: async (_ws: string, p: string) => rows.get(p) ?? null,
+      forget: async (_ws: string, p: string) => void rows.delete(p),
+      savesOf: async (ws: string) => (ws === WS ? [...rows.values()] : []),
+    };
+    const versionControl = {
+      acquireLock: async (_w: string, b: string, p: string) => ({ acquired: true, lock: { branch: b, path: p, holderUserId: ME.id, holderName: 'Me', acquiredAt: 'a', lastHeartbeatAt: 'a', expiresAt: 'b' } }),
+      heartbeatLock: async () => ({ acquiredAt: 'a' }),
+      releaseLock: async () => {
+        throw new Error('a draft with no checkout queues no commit');
+      },
+      releaseLockNoCommit: async () => undefined,
+      releaseLockUntouched: async () => undefined,
+    };
+    const base = await start(workspaces(saves), { saves, versionControl });
+    const wrote = await call(base, 'write_file', { path: 'KnowledgeBase/Fresh/only.md', content: '# Only\n' });
+    expect(wrote.status, JSON.stringify(wrote.body)).toBe(200);
+    const deleted = await call(base, 'delete_file', { path: 'KnowledgeBase/Fresh/only.md' });
+    expect(deleted.status, JSON.stringify(deleted.body)).toBe(200);
+    // The file is gone; its folder stays, held by its placeholder.
+    expect(rows.get('KnowledgeBase/Fresh/only.md')?.blobId).toBeNull();
+    expect(rows.get('KnowledgeBase/Fresh/.gitkeep')?.blobId).toEqual(expect.any(String));
+    const listed = (await call(base, 'list_files', { path: 'KnowledgeBase' })) as { body: unknown };
+    expect(JSON.stringify(listed.body)).toContain('Fresh');
+    expect(await exists(workspaceDir())).toBe(false);
+  }, 120_000);
+});
 
 describe('list_files in a folder closed to the caller', () => {
   // Board/ is the admins'; Board/Projects/Shared/ is opened to the members.
@@ -350,6 +432,8 @@ describe('list_files in a folder closed to the caller', () => {
       const base = await seeded();
       const missing = await listing(base, 'KnowledgeBase/personal/nobody-u9');
       expect(missing.status).toBe(404);
+      // Nor is the folder itself named by the listing of the one that holds everybody's.
+      expect(await list(base, 'KnowledgeBase/personal')).toEqual({ status: 200, names: [] });
       for (const at of [PERSONAL, `${PERSONAL}/`, `${PERSONAL}/Project Notes`, `${PERSONAL}/Project Notes/Deep`, `${PERSONAL}/Empty`]) {
         const answer = await listing(base, at);
         expect(answer, at).toEqual(missing);

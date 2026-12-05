@@ -87,10 +87,15 @@ export class CreatorAccessService implements ICreatorAccess {
     if (rel === null) return null;
 
     let repoDir: string;
+    // Where the workspace is read: its checkout, or, for a draft with no
+    // checkout, the repository with its saves (none is made for the plan).
+    let exists = (abs: string) => this.exists(abs);
     try {
-      const wsDir = await this.workspaceService.getWorkspacePath(workspaceId);
-      repoDir = path.join(wsDir, this.kbDirName);
-      if (await this.exists(path.join(repoDir, rel))) return null; // not a create
+      const place = await this.workspaceService.readPlaceOf(workspaceId);
+      repoDir = place.repoDir;
+      const store = place.store;
+      if (store) exists = async (abs) => (await store.files.lstatOrNull(abs)) !== null;
+      if (await exists(path.join(repoDir, rel))) return null; // not a create
       if (await this.accessControl.canRead(workspaceId, creator.email, rel)) return null;
     } catch (err) {
       // Unusable access config (e.g. missing roles.yaml) or workspace lookup
@@ -112,7 +117,7 @@ export class CreatorAccessService implements ICreatorAccess {
     if (root === undefined || segments.length < 2 || !creatableRootDirNames(this.kb.layout).has(root)) return null;
     const top = `${root}/${segments[1]}`;
     try {
-      if (await this.exists(path.join(repoDir, top))) return null;
+      if (await exists(path.join(repoDir, top))) return null;
     } catch (err) {
       // A probe that failed (a permission error, an I/O error) is not "not
       // there": planning on that would seed a grant into a folder that may

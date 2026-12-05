@@ -208,6 +208,8 @@ function harness(opts: {
     } as unknown as IChangeRequestReviewService,
     {
       getOrCreateForBranch: vi.fn(async (b: string) => ({ id: workspaceIdForBranch(b) })),
+      // Opened to be read: the same workspace, with no checkout asked for.
+      openForReading: vi.fn(async (b: string) => ({ id: workspaceIdForBranch(b) })),
       ensureRemotesFetched: fetch,
       hasBootstrappedWorkspace: vi.fn(async () => false),
     } as unknown as WorkspaceService,
@@ -370,6 +372,64 @@ describe('deleteBranchChecked — an agent deletes a branch', () => {
       expect(err.message).toContain('Try again once they have landed');
     }
     expect(h.deleted).toEqual([]);
+  });
+
+  it("makes a draft's saves held in the database its commits before reading it: the commit they make counts as unmerged", async () => {
+    const h = harness({ branches: { 'ali/draft': clean('a1') } });
+    const bundled: string[] = [];
+    let held = true;
+    h.svc.bundleDraftsWith({
+      bundle: async (workspaceId, branch) => {
+        expect(workspaceId).toBe(workspaceIdForBranch(branch));
+        bundled.push(branch);
+        held = false;
+        // The bundle commits the saves: the branch moves on by one commit of its own.
+        await h.git.branchState.mockImplementation(async (_ws: string, name: string) =>
+          name === 'ali/draft' ? { exists: true, lastCommit: 'a2', unmergedCommits: 1 } : { exists: false, lastCommit: null, unmergedCommits: 0 },
+        );
+      },
+      pending: async () => held,
+    });
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft'));
+    expect(bundled).toEqual(['ali/draft']);
+    expect(err.message).toContain('1');
+    expect(h.deleted).toEqual([]);
+    // With discardUnmerged, the deletion goes ahead and reports the saves' commit as discarded.
+    const result = (await h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { discardUnmerged: true })) as DeleteBranchResult;
+    expect(result).toMatchObject({ kind: 'deleted', discardedCommits: 1 });
+    // The deletion is guarded on the tip the saves' commit made.
+    expect(h.git.deleteBranch).toHaveBeenCalledWith(workspaceIdForBranch(DEFAULT), 'ali/draft', ADMIN, { expectTip: 'a2' });
+  });
+
+  it('refuses, and deletes nothing, when the saves held in the database cannot be made commits', async () => {
+    const h = harness({ branches: { 'ali/draft': clean('a1') } });
+    h.svc.bundleDraftsWith({
+      bundle: async () => {
+        throw new Error('the shared repository refused the push');
+      },
+      pending: async () => true,
+    });
+    const err = await refusal(h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { discardUnmerged: true }));
+    expect(err.message).toContain('refused the push');
+    expect(h.deleted).toEqual([]);
+    expect(h.git.deleteBranch).not.toHaveBeenCalled();
+  });
+
+  it('commits nothing for a preview: the saves stay saves, and the draft is judged as its commits stand', async () => {
+    const h = harness({ branches: { 'ali/draft': clean('a1') } });
+    const bundle = vi.fn(async () => {});
+    h.svc.bundleDraftsWith({ bundle, pending: async () => true });
+    await h.svc.deleteBranchChecked(ADMIN, 'ali/draft', { dryRun: true });
+    expect(bundle).not.toHaveBeenCalled();
+    expect(h.deleted).toEqual([]);
+  });
+
+  it('never bundles a protected branch', async () => {
+    const h = harness({});
+    const bundle = vi.fn(async () => {});
+    h.svc.bundleDraftsWith({ bundle, pending: async () => false });
+    await refusal(h.svc.deleteBranchChecked(ADMIN, DEFAULT));
+    expect(bundle).not.toHaveBeenCalled();
   });
 
   it('refuses a branch with a commit still queued and no file held, with or without discardUnmerged', async () => {
@@ -1075,6 +1135,8 @@ describe('deleteBranchChecked over real git — a delete made from another works
     const workspaces = {
       getWorkspacePath: async (id: string) => wsDir(id),
       getOrCreateForBranch: async (b: string) => ({ id: workspaceIdForBranch(b) }),
+      // Opened to be read: the same workspace, with no checkout asked for.
+      openForReading: async (b: string) => ({ id: workspaceIdForBranch(b) }),
       ensureRemotesFetched: async (id: string) => {
         await git(path.join(wsDir(id), 'knowledge-base'), ['fetch', '--prune', 'origin']);
       },

@@ -457,9 +457,8 @@ export function registerVersionControlTools(
   mount({
     name: 'open_change_request',
     description:
-      'Open a change request from a draft branch into a target branch. Auto-merges the latest target ' +
-      'into the source first, pushes, then creates the CR. On conflicts returns a ' +
-      '`change-request-conflicts` error with affected paths. ' +
+      'Open a change request from a draft branch into a target branch. A draft that conflicts with the ' +
+      'latest target is refused (`change-request-conflicts`, with the paths): sync it with `update_branch` first. ' +
       'Answers a SUMMARY, not the request\'s content: `url` first (hand it to the user), then `number`, ' +
       '`title`, `state`, `sourceBranch`, `targetBranch`, `approvals` (who must approve each file), ' +
       '`mergeBlockedReasons` (what blocks the merge), and `files` — the changed paths with their kind of ' +
@@ -822,7 +821,18 @@ export function registerVersionControlTools(
         const readsEveryFile = detail.files.length > 0 && detail.files.every((f) => fileIsReadable(f, mayRead));
         return { detail, mayRead, readsEveryFile };
       };
+      // The caller's own view of the request first (it refuses one they are
+      // not shown), then what is applied is what was saved: the source
+      // draft's saves held in the database become its commits, and the
+      // request is read again at them. A bundle that fails is answered
+      // without its own words, which may name a file the caller cannot read.
       let request = await read();
+      try {
+        await ctx.versionControlService.bundleChangeRequestSource?.(number);
+      } catch (err) {
+        throw new ToolError(APPLY_FAILURE_REASON_WITHHELD, hasHttpStatus(err) ? err.status : 503);
+      }
+      request = await read();
       const approved: string[] = [];
       let outcome: Awaited<ReturnType<ToolContext['versionControlService']['mergeChangeRequest']>>;
       try {
@@ -896,7 +906,7 @@ export function registerVersionControlTools(
     description:
       'Switch the agent to a different draft for the NEXT user turn. The current turn finishes on ' +
       'the original draft (writes from this point still land there), so finish anything important ' +
-      'first. Validates the target exists (use list_branches if unsure) and pre-warms its clone; ' +
+      'first. Validates the target exists (use list_branches if unsure); ' +
       'the frontend navigates on turn completion. After calling, summarise the switch and stop.',
     // Internal-only: this controls OUR agent's next turn — meaningless to a remote caller.
     internalOnly: true,
@@ -930,7 +940,8 @@ export function registerVersionControlTools(
         const known = branches.map((b) => b.name).slice(0, 25).join(', ');
         throw new ToolError(`No draft named "${target}" on this workspace. Known: ${known || '(none)'}.`, 404);
       }
-      await ctx.workspaceService.getOrCreateForBranch(target);
+      // Opened as a read opens it: a draft with no checkout needs none to be switched to.
+      await ctx.workspaceService.openForReading(target);
       const targetWorkspaceId = workspaceIdForBranch(target);
       // Publish keyed on the user (no threadId over the loopback); the frontend
       // follows on turn completion. No-op for callers with no chat session.
@@ -951,16 +962,10 @@ export function registerVersionControlTools(
   // version-control service's gated methods and takes the per-file read the file
   // itself takes.
 
-  /** The branch's workspace, made when it is not on disk yet, and its id: for a tool that writes. */
-  const workspaceOf = async (ctx: ToolContext, branch: string): Promise<string> => {
-    await ctx.workspaceService.getOrCreateForBranch(branch);
-    return workspaceIdForBranch(branch);
-  };
-
   /**
    * The branch's workspace opened to be read, and its id: a branch with no
    * checkout is read from the repository with none made
-   * (`WorkspaceService.openForReading`); any other answers as `workspaceOf`.
+   * (`WorkspaceService.openForReading`); any other is its checkout.
    */
   const workspaceToRead = async (ctx: ToolContext, branch: string): Promise<string> => {
     await ctx.workspaceService.openForReading(branch);
@@ -1330,7 +1335,8 @@ export function registerVersionControlTools(
           return out;
         });
       }
-      const workspaceId = await workspaceOf(ctx, branch);
+      // Opened to be read: a draft with no checkout is merged into in the repository, with none made.
+      const workspaceId = await workspaceToRead(ctx, branch);
       /**
        * Whether the caller may read `rel` on both sides of this merge — at
        * the two COMMITS the answer says the merge was of, which is what its

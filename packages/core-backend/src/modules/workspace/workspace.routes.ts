@@ -26,7 +26,7 @@ import { FolderTooLargeError, type ArchiveLandingFor, type ReadTreeFilter, Entry
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { AuthService } from '../auth/index.js';
-import { frontmatterHead, type IAccessControl } from '../access/index.js';
+import { frontmatterHead, frontmatterHeadOfBytes, frontmatterHeadOfStart, type IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath, resolveReadableMap, toKbRelative, isRolesYamlPath, assertRolesYamlParsable, decidesListing, fencedHead } from '../access-model/index.js';
 import type { ICreatorAccess, IChangeReadGate } from '../access-model/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
@@ -419,8 +419,20 @@ export function createWorkspaceRoutes(
    * write added and removed nothing and changed nobody's access through this
    * file's own entries.
    */
+  /** How much of a draft's file the probe reads for its leading block before it reads the rest. */
+  const PROBE_HEAD_BYTES = 64 * 1024;
   async function listingProbe(workspaceId: string, targetPath: string): Promise<string | null> {
     try {
+      // A draft whose writes are saves is read where they are, with no checkout made.
+      if (await workspaceService.writesToStore(workspaceId)) {
+        if ((await workspaceService.kindAt(workspaceId, targetPath)) !== 'file') return null;
+        // Its start alone, as the disk's probe reads a file's: the block is at the start, and the
+        // file may be large. All of it only when the block is still open where the start ends.
+        const start = await workspaceService.readFileHead(workspaceId, targetPath, PROBE_HEAD_BYTES);
+        // Whether the start holds the whole block is the shared scanner's to say, by the one fence rule.
+        const head = frontmatterHeadOfStart(start, start.length < PROBE_HEAD_BYTES);
+        return fencedHead(head ?? frontmatterHeadOfBytes(await workspaceService.readFileBinary(workspaceId, targetPath)));
+      }
       const absolute = await absoluteInRepo(workspaceId, targetPath);
       if (!(await fs.lstat(absolute)).isFile()) return null;
       return fencedHead(await frontmatterHead(absolute));
@@ -457,15 +469,20 @@ export function createWorkspaceRoutes(
     const dir = trimmed.includes('/') ? trimmed.slice(0, trimmed.lastIndexOf('/')) : '';
     if (!dir.startsWith(`${kbDirName}/`)) return;
     try {
-      const absolute = await absoluteInRepo(workspaceId, dir);
+      // A draft whose writes are saves has a folder while a file is in it: the
+      // removal that emptied the folder took it away, and the placeholder
+      // brings it back. (A checkout keeps the empty folder until it is deleted.)
+      const inStore = await workspaceService.writesToStore(workspaceId);
+      const absolute = inStore ? null : await absoluteInRepo(workspaceId, dir);
       await workspaceService.withFolderTurn(workspaceId, dir, async () => {
-        if (!(await isEmptyFolder(absolute))) return;
+        const emptied = absolute === null ? (await workspaceService.kindAt(workspaceId, dir)) === null : await isEmptyFolder(absolute);
+        if (!emptied) return;
         // One tree refresh per request: the removal already announced it.
         await withLock(
           workspaceId,
           user,
           folderPlaceholderPath(dir),
-          () => workspaceService.writeFolderPlaceholder(workspaceId, dir),
+          () => workspaceService.writeFolderPlaceholder(workspaceId, dir, user),
           { skipFsTreeEvent: true },
         );
       });
@@ -769,7 +786,7 @@ export function createWorkspaceRoutes(
       }
       const next = plan.apply(current);
       if (next !== current) {
-        await workspaceService.writeFile(workspaceId, plan.wsRelPath, next);
+        await workspaceService.writeFile(workspaceId, plan.wsRelPath, next, { author: user });
       }
     });
     creatorAccess.noteAccessFileWritten(workspaceId);
@@ -1138,18 +1155,25 @@ export function createWorkspaceRoutes(
       // and call `pushBranch` once at the end. Per-file `fs-tree-changed`
       // emits are also coalesced into a single end-of-batch event so the
       // explorer doesn't refresh N times.
-      const workspaceDir = await workspaceService.getWorkspacePath(id);
+      // A draft whose writes are saves is looked at, and its files deleted,
+      // where they are: no checkout is made, and there is no disk to sweep.
+      const inStore = await workspaceService.writesToStore(id);
+      const workspaceDir = inStore ? null : await workspaceService.getWorkspacePath(id);
       // Boundary check before any `fs.*` call — against the REPOSITORY root,
       // which is where `absoluteInRepo` holds it. The single-file path bottoms
       // out in `workspaceService.deleteFile` (which resolves inside the
       // repository itself), but this fast-path needs the absolute for
       // `fs.stat` / `fs.rm` / `enumerateFilesUnder`.
-      const absolute = await absoluteInRepo(id, filePath);
+      const absolute = inStore ? null : await absoluteInRepo(id, filePath);
       let stat: { isDirectory: () => boolean } | null = null;
-      try {
-        stat = await fs.stat(absolute);
-      } catch {
-        // Not on disk — let workspaceService.deleteFile return its own 404.
+      if (absolute === null) {
+        if ((await workspaceService.kindAt(id, filePath)) === 'dir') stat = { isDirectory: () => true };
+      } else {
+        try {
+          stat = await fs.stat(absolute);
+        } catch {
+          // Not on disk — let workspaceService.deleteFile return its own 404.
+        }
       }
       if (stat?.isDirectory()) {
         // A platform folder — the repository root, whose sweep would take the
@@ -1169,14 +1193,17 @@ export function createWorkspaceRoutes(
         let filesInDir: string[];
         try {
           filesInDir = await workspaceService.withFolderTurn(id, filePath, async () => {
-            const files = await enumerateFilesUnder(disk, absolute, workspaceDir);
+            const files =
+              absolute === null || workspaceDir === null
+                ? await workspaceService.storeFilesUnder(id, filePath)
+                : await enumerateFilesUnder(disk, absolute, workspaceDir);
             for (const relFile of files) {
               await withLock(
                 id,
                 user,
                 relFile,
                 async () => {
-                  await workspaceService.deleteFile(id, relFile);
+                  await workspaceService.deleteFile(id, relFile, user);
                 },
                 { skipFsTreeEvent: true },
               );
@@ -1210,6 +1237,7 @@ export function createWorkspaceRoutes(
             // per-file deletes have landed either way, and the next delete
             // of the now-empty folder either sweeps it or says why not. The
             // cause is logged; the answer carries no path of the host's.
+            if (absolute === null) return files;
             try {
               await removeEmptyDirs(absolute);
             } catch (rmErr) {
@@ -1238,7 +1266,7 @@ export function createWorkspaceRoutes(
         res.status(409).json({ error: repositoryOwnFileDeleteRefusal(rel) });
         return;
       }
-      await withLock(id, user, filePath, () => workspaceService.deleteFile(id, filePath));
+      await withLock(id, user, filePath, () => workspaceService.deleteFile(id, filePath, user));
       // Deleting content is not deleting structure: an emptied folder stays.
       await keepFolderOf(id, user, filePath);
       res.json({ status: 'deleted' });
@@ -1348,21 +1376,22 @@ export function createWorkspaceRoutes(
       // move does before renaming is look again, inside the window it holds.
       const move = async () => {
         if (platformRestore) {
-          const absoluteNew = await absoluteInRepo(id, newPath);
-          const taken = await fs.stat(absoluteNew).then(
-            () => true,
-            // Genuine absence is the only "free": anything else is not an
-            // answer, and an unanswered question does not clear the way onto
-            // a platform file.
-            (err: unknown) => !isAbsence(err),
-          );
+          const taken = (await workspaceService.writesToStore(id))
+            ? (await workspaceService.kindAt(id, newPath)) !== null
+            : await fs.stat(await absoluteInRepo(id, newPath)).then(
+                () => true,
+                // Genuine absence is the only "free": anything else is not an
+                // answer, and an unanswered question does not clear the way onto
+                // a platform file.
+                (err: unknown) => !isAbsence(err),
+              );
           if (taken) {
             const err: Error & { status?: number } = new Error(platformFileRefusal(newPath));
             err.status = 409;
             throw err;
           }
         }
-        return workspaceService.moveEntry(id, oldPath, newPath);
+        return workspaceService.moveEntry(id, oldPath, newPath, user);
       };
       await withLock(
         id,
@@ -1476,6 +1505,7 @@ export function createWorkspaceRoutes(
           workspaceService.writeFile(id, filePath, toWrite, {
             failIfExists: ifAbsent === true,
             expectedContent: ifMatch,
+            author: user,
           }),
         );
       });
@@ -1530,7 +1560,7 @@ export function createWorkspaceRoutes(
         user,
         gitkeepPath,
         async () => {
-          await workspaceService.createDirectory(id, dirPath);
+          await workspaceService.createDirectory(id, dirPath, user);
         },
         defer === true ? { skipFsTreeEvent: true } : undefined,
       );
@@ -1654,7 +1684,7 @@ export function createWorkspaceRoutes(
         id,
         user,
         filePath,
-        () => workspaceService.writeFileBinary(id, filePath, data),
+        () => workspaceService.writeFileBinary(id, filePath, data, user),
         defer ? { skipFsTreeEvent: true } : undefined,
       );
       res.json({ status: 'uploaded' });

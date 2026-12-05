@@ -9,7 +9,7 @@ import { NodeGitRunner } from '../node-git-runner.js';
 import { newWorkspaceService } from '../../../../__tests__/workspace-service.js';
 import { realGitService, realVersionControlHooks } from '../../../../__tests__/real-version-control.js';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
-import { GitStoreObjects, type WorkspaceService } from '../../../workspace/index.js';
+import { FloatingReads, GitStoreObjects, type WorkspaceService } from '../../../workspace/index.js';
 
 /**
  * A draft page's branch status and branch list, for a draft with no checkout:
@@ -69,9 +69,11 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-function services() {
+function services(floating = false) {
   const ws: WorkspaceService = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')));
+  // As a deployment reads a draft: over the default branch as it stands now.
+  if (floating) ws.readDraftsOverDefaultBranch(new FloatingReads(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')));
   const gitService = realGitService(ws, realVersionControlHooks(), testKbContext({ kbDirName: KB_DIR }));
   gitService.readCheckoutlessFromStore();
   return { ws, gitService };
@@ -121,6 +123,41 @@ describe('a file\'s history on a draft with no checkout', () => {
     await ws.getOrCreateForBranch(DRAFT);
     expect(await exists(checkoutDir())).toBe(true);
     expect(fromStore).toEqual(await history());
+  }, 120_000);
+});
+
+describe('a draft read over the default branch as it stands now keeps its own history', () => {
+  it("reads its files with the default branch's news, and its history, versions and status from its own commit", async () => {
+    const seed = path.join(root, 'seed');
+    await git(seed, ['checkout', '-q', DRAFT]);
+    await fs.writeFile(path.join(seed, 'Page.md'), '# by the draft\n');
+    await git(seed, ['add', '-A']);
+    await git(seed, ['commit', '-qm', 'page']);
+    const draftTip = (await git(seed, ['rev-parse', 'HEAD'])).trim();
+    await git(seed, ['checkout', '-q', 'main']);
+    await fs.writeFile(path.join(seed, 'News.md'), '# news on main\n');
+    await fs.writeFile(path.join(seed, 'roles.yaml'), 'roles: {}\n# edited on main\n');
+    await git(seed, ['add', '-A']);
+    await git(seed, ['commit', '-qm', 'main news']);
+    const mainOnly = (await git(seed, ['rev-parse', 'HEAD'])).trim();
+    await git(seed, ['push', '-q', 'origin', 'main', DRAFT]);
+
+    const { ws, gitService } = services(true);
+    await ws.getOrCreateForBranch('main');
+    // The files are read with the default branch's news.
+    expect(await ws.readFile(WS, 'News.md')).toBe('# news on main\n');
+    expect(await ws.readFile(WS, 'Page.md')).toBe('# by the draft\n');
+    const place = await ws.readPlaceOf(WS);
+    expect(place.store!.commit).not.toBe(draftTip);
+    expect(place.store!.tip).toBe(draftTip);
+
+    // Its history is its own: the default branch's commit is not on it, nor is the commit it is read at.
+    expect(await gitService.logForFile(WS, `${KB_DIR}/roles.yaml`)).toHaveLength(1);
+    expect((await gitService.logForFile(WS, `${KB_DIR}/Page.md`)).map((c) => c.sha)).toEqual([draftTip]);
+    await expect(gitService.fileContentsAtCommit(WS, `${KB_DIR}/News.md`, mainOnly)).rejects.toMatchObject({ name: 'VersionNotOnBranchError' });
+    // Its status is the one its checkout would give: on its own branch, at its published tip.
+    expect(await gitService.status(WS)).toEqual({ branch: DRAFT, hasUpstream: true, unmergedFromUpstream: false });
+    expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 });
 

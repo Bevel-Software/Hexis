@@ -30,6 +30,8 @@ import { RoutineWritePolicyService } from '../modules/workspace/routine-write-po
 import { KbStartupRunner } from '../modules/workspace/startup/kb-startup-runner.js';
 import { StartupFs } from '../modules/workspace/startup/startup-fs.js';
 import { GitStoreObjects } from '../modules/workspace/startup/store-tree.js';
+import { GitDraftStore } from '../modules/workspace/draft-store.js';
+import { StoreLockingFilesystem } from '../modules/workspace/store-locking-filesystem.js';
 import { GroupsToPluginsStep } from '../modules/workspace/startup/steps/groups-to-plugins.step.js';
 import { PluginDisplayNamesStep } from '../modules/workspace/startup/steps/plugin-display-names.step.js';
 import { PluginManifestsStep } from '../modules/workspace/startup/steps/plugin-manifests.step.js';
@@ -42,10 +44,15 @@ import { DeploymentSettingsService, retireMergedBranchesOn } from '../modules/se
 import { ToolReadOnlyHints } from '../modules/tool-registry/read-only-hints.js';
 import type { IToolReadOnlyHints } from '../modules/tool-registry/read-only-hints.contract.js';
 import { KbSyncService } from '../modules/kb-sync/kb-sync.service.js';
+import { StoreBranchSync } from '../modules/version-control/store-branch-sync.js';
+import { fetchInstant } from '../modules/workspace/fetch-instant.js';
 import { NodeFs } from '../modules/kb-fs/node-fs.js';
+import type { LockingFilesystemContext } from '../modules/kb-fs/index.js';
+import type { LocalFilesystem } from '@mastra/core/workspace';
 import { assertKbDirNameFree } from '../modules/kb-fs/repo-path.js';
 import type { IFsProbe, ITreeWalker } from '../shared/fs.contract.js';
 import type { IGitRunner } from '../shared/git.contract.js';
+import { VersionControlDomainError } from '../shared/domain-errors.js';
 import { ManagedRepository, MANAGED_DEFAULT_BRANCH } from '../modules/settings/managed-repository.js';
 import { RepositorySource, type GitMode } from '../modules/settings/repository-source.js';
 import { AppliedEverywhere } from './applied-everywhere.js';
@@ -57,6 +64,7 @@ import {
   holdable,
   withStartupTask,
   type LeaseLoopHandle,
+  type LeasedWorker,
 } from './lifecycle.js';
 
 /** A stored secret changed: one person's (`userId`), or a shared one (null, which concerns everyone). */
@@ -85,6 +93,8 @@ import { createDownloadFetcherIdentifier } from '../modules/workspace/agent-down
 import type { Request } from 'express';
 import {
   assertRipgrep,
+  DraftSearchFolders,
+  FloatingReads,
   DocExtractService,
   RipgrepPatternMatcher,
   WorkerDocumentExtractor,
@@ -157,9 +167,13 @@ import { PullRequestService } from '../modules/version-control/git/pull-request.
 import { WorkspaceIdMutex, WorkspaceMutex } from '../modules/kb-fs/mutex.js';
 import { assertGitVersion } from '../modules/version-control/git/git-version.js';
 import { DiffService } from '../modules/diff/diff.service.js';
+import { DraftReviewLedger } from '../modules/diff/draft-review-ledger.js';
 import { ChangeRequestReviewService } from '../modules/version-control/change-request-review/change-request-review.service.js';
 import { FileLockService } from '../modules/version-control/file-lock.service.js';
 import { VersionControlEventBus } from '../modules/version-control/index.js';
+import { DraftBundleWorker, DraftBundler, bundleWindowMs } from '../modules/version-control/draft-bundler.js';
+import { DraftMirror, DraftMirrorWorker, mirrorIntervalMs } from '../modules/version-control/draft-mirror.js';
+import { DraftSavesService } from '../modules/version-control/draft-saves.service.js';
 import { FileChangeNotifier } from '../modules/kb-fs/file-change-notifier.js';
 import { StarterPackService } from '../modules/onboarding/starter-pack.service.js';
 import { VersionControlService } from '../modules/version-control/version-control.service.js';
@@ -233,6 +247,22 @@ import { LOCKS } from '../contracts/locks.js';
 export interface CoreServices {
   config: TenantConfig;
   db: Database;
+  /**
+   * The lock-aware filesystem of a draft with no checkout, whose changes are
+   * saves held in the database (`StoreLockingFilesystem`), or null when the
+   * draft's checkout decides. The agent tools write through it, and so does
+   * the app's archive landing.
+   */
+  /**
+   * The draft mirror, when `KB_DRAFT_MIRROR_INTERVAL_MS` turns it on: drafts
+   * with no checkout are moved in the shared repository and pushed to the
+   * remote after. Null when off: each operation pushes as before.
+   */
+  draftMirror: DraftMirror | null;
+  draftWrites: {
+    /** `by`: whose changes go through it, for the review ledger: an agent's unless said. */
+    writerFor(workspaceId: string, lock: LockingFilesystemContext, by?: 'agent' | 'person'): Promise<LocalFilesystem | null>;
+  };
   /**
    * This server-worker's implementation of every state contract (see
    * `contracts/state`): the signal, the keyed lock, the shared stores, the
@@ -946,7 +976,13 @@ async function buildCoreServices(
   // KB_REMOVE_DRAFT_CHECKOUTS) is read from the repository: reading it no
   // longer checks it out. Writing to it still does.
   // What it reads through: the one repository's objects, bounded in what they remember.
-  workspaceService.readCheckoutlessFromStore(disk, new GitStoreObjects(gitRunner, kbRepository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 }));
+  // A draft's saves not in a commit yet (`draft_saves`), read over its commit by every read of a branch with no checkout.
+  const draftSaves = new DraftSavesService(db);
+  const draftStore = new GitDraftStore(gitRunner, kbRepository.dir);
+  const storeObjects = new GitStoreObjects(gitRunner, kbRepository.dir, { trees: 20_000, blobBytes: 64 * 1024 * 1024 });
+  workspaceService.readCheckoutlessFromStore(disk, storeObjects, draftSaves);
+  // The review of a draft with no checkout: a row per file an agent changed, holding what it was before.
+  const draftReview = new DraftReviewLedger(db, { put: (bytes) => draftStore.putContent(bytes), get: (id) => storeObjects.blob(id) });
   // The KB startup phase: every seeding, scaffolding and migration concern,
   // run through one runner at the deployment's quiet moments (boot + setup
   // completion) instead of lazily on branch loads. Root folders this
@@ -1299,6 +1335,9 @@ async function buildCoreServices(
   );
   // The review panel a draft opens with reads a draft with no checkout from the repository too.
   diffService.readCheckoutlessFromStore();
+  diffService.reviewDraftsWith(draftReview);
+  // Neither a save not in a commit yet nor what a review row holds is named by a branch: the repository keeps them through its collections.
+  kbRepository.keepThroughCollection(async () => [...(await draftSaves.contentIds()), ...(await draftReview.contentIds())]);
   // Late-bind the diff service into WorkspaceService so file writes/moves
   // trigger backup updates. (GitService used to take a diffService too — for
   // the post-switch backup reseed — but switchBranch is gone with the
@@ -1958,6 +1997,26 @@ async function buildCoreServices(
     resolveUserEmail: async (userId) => (await authService.getUserById(userId))?.email,
     agentScope: agentScopeService,
   });
+  // A draft with no checkout: a writer's changes to it are saves held in the
+  // database (`draftSaves`), their content in the shared repository, until
+  // the bundler commits them. No checkout is made for them. The agent tools'
+  // filesystem, and the app's archive landing.
+  const draftWrites: NonNullable<CoreServices['draftWrites']> = {
+    writerFor: async (workspaceId, lock, by) => {
+      const place = await workspaceService.storeWritePlaceOf(workspaceId);
+      return place
+        ? new StoreLockingFilesystem(place.workspaceDir, lock, {
+            repoDir: place.repoDir,
+            store: draftStore,
+            saves: draftSaves,
+            read: place.read,
+            pluginsDir: kb.layout.pluginsDir,
+            review: draftReview,
+            by,
+          })
+        : null;
+    },
+  };
   const resolveToolContext = createToolContextResolver({
     authService,
     workspaceService,
@@ -1967,6 +2026,7 @@ async function buildCoreServices(
     creatorAccess,
     loadActiveGroups,
     agentScope: agentScopeService,
+    draftWrites,
   });
   const writeAccess = ports.writeAccess ?? alwaysWritable;
   // The branch every tool call runs on is resolved by the handler, before the
@@ -2057,7 +2117,109 @@ async function buildCoreServices(
   // Holdable: a move to another repository stops the worker for as long as
   // working copies are being set aside and cloned again, without giving up
   // the lease (see `holdable` in `core/lifecycle.ts`).
-  const leased = holdable(withStartupTask(pendingCommitsWorker, reconcileQueue));
+  // A draft with no checkout: its saves held in the database become one commit
+  // per person on the draft, published, once its oldest is older than the
+  // bundling window (`KB_SAVE_BUNDLE_WINDOW_MS`, three minutes by default).
+  // Each person's commit is announced by the git service, as a save's is, as that person.
+  // With `KB_DRAFT_MIRROR_INTERVAL_MS` set (a second or more), a draft with no
+  // checkout is moved in the shared repository and pushed to the remote
+  // after: one push for every draft that is ahead, on that interval. Unset,
+  // each bundle, merge and restore pushes inside its own operation, as before.
+  const mirrorEvery = mirrorIntervalMs(process.env.KB_DRAFT_MIRROR_INTERVAL_MS);
+  const draftMirror =
+    mirrorEvery === null
+      ? null
+      : new DraftMirror({
+          runner: gitRunner,
+          repoDir: kbRepository.dir,
+          bot: { name: recoveryBot.name, email: recoveryBot.email },
+          // A draft is marked ahead as the repository's fetch of every branch runs: one at a time, never beside it.
+          exclusive: (op) => kbRepository.besideFetch(op),
+          // A draft that cannot be pushed until a person acts is told to its people as a failed share is; its push landing clears it.
+          stuck: ({ branch, reason }) => versionControlService.noteBundleFailed(workspaceIdForBranch(branch), branch, new Error(reason)),
+          pushed: (branches) => {
+            for (const branch of branches) versionControlService.noteBundlePublished(workspaceIdForBranch(branch), branch);
+          },
+          // Commits pushed to the draft on the remote, merged in here: their files landed on it, as the server's.
+          merged: ({ branch, paths }) => gitService.reportBundleLanded(workspaceIdForBranch(branch), branch, recoveryBot, paths),
+        });
+  if (draftMirror) {
+    gitService.mirrorDraftsWith(draftMirror);
+    const beside = {
+      exclusions: () => draftMirror.exclusions(),
+      fetched: async () => void (await draftMirror.heal()),
+      around: <T>(fetch: () => Promise<T>) => kbRepository.besideFetch(fetch),
+    };
+    kbRepository.fetchBesideMirror(beside);
+    workspaceService.fetchBesideMirror(beside);
+  }
+  // The remote's webhook (`POST /api/sync`) brings the branches with no
+  // checkout up to it too: one fetch for them all, and a draft ahead here is
+  // brought together with what was pushed to it there.
+  kbSyncService.syncBranchesWithoutCheckoutWith(
+    new StoreBranchSync({
+      runner: gitRunner,
+      repoDir: kbRepository.dir,
+      // One that STARTS now: a fetch already under way may have asked the remote before the push the caller is telling of.
+      fetch: () => kbRepository.fetch({ maxAgeMs: 0, fetchedSince: fetchInstant() }),
+      mirror: draftMirror,
+      moved: (branch) => eventBus.emit({ kind: 'fs-tree-changed', workspaceId: workspaceIdForBranch(branch), branch }),
+    }),
+  );
+  const draftBundler = new DraftBundler({
+    saves: draftSaves,
+    runner: gitRunner,
+    repoDir: kbRepository.dir,
+    ...(draftMirror ? { mirror: draftMirror } : {}),
+    // What the draft's reads follow: a save is weighed against it (see `DraftBundler`).
+    defaultBranch: { name: () => kb.defaultBranch, head: () => workspaceService.defaultBranchHead() },
+    // A bundle that fails is told to the draft's people, as a checkout's failed push is; the next one that lands clears it.
+    failed: ({ workspaceId, branch, err }) => versionControlService.noteBundleFailed(workspaceId, branch, err),
+    // With a mirror a bundle that landed is not on the remote yet: the mirror says when it is.
+    published: ({ workspaceId, branch }) => {
+      if (!draftMirror) versionControlService.noteBundlePublished(workspaceId, branch);
+    },
+    landed: ({ workspaceId, branch, paths, authorEmail }) => {
+      void authService.getUserByEmail(authorEmail).then(
+        (byUser) => {
+          // An address with no account (erased since the save) has no one for a reaction to act as.
+          if (byUser) gitService.reportBundleLanded(workspaceId, branch, byUser, paths);
+        },
+        () => undefined,
+      );
+    },
+  });
+  versionControlService.bundleDraftsWith({
+    bundle: async (workspaceId, branch) => {
+      // Every save becomes a commit (`settle`): a request opened or applied, a merge, a draft forked from
+      // this one all act on the draft's commits, and a save left waiting would be left out of them.
+      const outcome = await draftBundler.bundle(workspaceId, branch, { settle: true });
+      // The draft's branch is not there to commit on, and its saves are still
+      // only saves: what was asked for would go ahead without them.
+      if (outcome.kind === 'no-branch') {
+        throw new VersionControlDomainError(`"${branch}" holds saved changes, but its branch could not be found to commit them on. Nothing was done; try again.`, 409, { kind: 'branch-busy', branch });
+      }
+    },
+    pending: async (workspaceId) => (await draftSaves.savesOf(workspaceId)).length > 0,
+    writesToStore: (workspaceId) => workspaceService.writesToStore(workspaceId),
+    savedPaths: async (workspaceId) => (await draftSaves.savesOf(workspaceId)).map((s) => s.path),
+  });
+  // With its saves in the store, a draft with no checkout is read over the default branch as it stands now.
+  const floatingReads = new FloatingReads(gitRunner, kbRepository.dir);
+  workspaceService.readDraftsOverDefaultBranch(floatingReads);
+  // And searched there: the default branch's folder, with the files the draft reads differently kept beside the repository, outside the workspaces root.
+  workspaceService.searchDraftsIn(new DraftSearchFolders(path.join(config.backupsRoot, '.draft-search')));
+  // A person's writes to a draft with no checkout (the app's routes) are saves too, as the agent's are.
+  workspaceService.writeDraftsToStoreWith({ store: draftStore, saves: draftSaves, pluginsDir: kb.layout.pluginsDir, review: draftReview });
+  workspaceService.bundleSavesBeforeCheckoutWith(async (workspaceId, branch) => {
+    // A checkout reads no save: every one becomes a commit now (`settle`).
+    await draftBundler.bundle(workspaceId, branch, { settle: true });
+  });
+  const draftBundleWorker = new DraftBundleWorker(draftBundler, bundleWindowMs(process.env.KB_SAVE_BUNDLE_WINDOW_MS));
+  const bundling = draftMirror ? alongside(draftBundleWorker, new DraftMirrorWorker(draftMirror, mirrorEvery!)) : draftBundleWorker;
+  const leased = holdable(
+    alongside(withStartupTask(pendingCommitsWorker, reconcileQueue), bundling),
+  );
   // Held on EVERY server-worker, not this one alone: the worker asked to
   // move the repository is usually not the one draining the queue, so it
   // takes the commit-worker lease over first (see `commitsHeldAcrossWorkers`).
@@ -2184,6 +2346,8 @@ async function buildCoreServices(
     db,
     state,
     gitRunner,
+    draftMirror,
+    draftWrites,
     commitWorker,
     whileCommitsHeld,
     startupRetry: null,
@@ -2283,5 +2447,18 @@ async function buildCoreServices(
     managedSignIns: ports.managedSignIns ?? null,
     usageMeter: ports.usageMeter ?? unmeteredLlmUsage,
     authProviders,
+  };
+}
+
+/** Two workers run as one, for the lease: started together, stopped together. */
+function alongside(a: LeasedWorker, b: LeasedWorker): LeasedWorker {
+  return {
+    start() {
+      a.start();
+      b.start();
+    },
+    async stop() {
+      await Promise.all([a.stop(), b.stop()]);
+    },
   };
 }
