@@ -172,6 +172,14 @@ path or a `__tmp__/…` ref, and the platform sends the file, read as the person
 on the default branch; one they cannot read refuses the call. A
 `remote: false` tool runs in the local server, which sends the path as written.
 
+For a file sent as one part of a form, set that `content_type` to
+`multipart/form-data` and declare that body input as an object: each property
+is a part. One with `format: file-path` is sent as the file, with the name in
+its path and the media type of its extension; text goes as written, other
+values as JSON. A part left out or `null` is not sent. A file part that is
+there but is not one path refuses the call, as does a file that cannot be
+read, before anything is sent.
+
 ### Adding a third-party tool
 
 When asked to add a product as a tool ("add Notion", "wire up Linear"), never
@@ -193,11 +201,15 @@ invent an endpoint or write a placeholder URL:
    live, `list_tool_setup` answers `setup.kind` and `setup.reason` for it.
 4. **For a key, use `variables`**, never a key in the file:
    `Authorization: Bearer ${NOTION_TOKEN}` and a `variables` entry with its
-   scope.
+   scope. A service that signs in with two values (Jira's REST API: email and
+   API token) takes two `scope: user` variables and, on each call's template,
+   `auth: { auth_type: basic, username: "${EMAIL}", password: "${TOKEN}" }`:
+   the platform encodes them, so the person enters plain values.
 5. **Mark tools that only work on the person's machine**: `local: true` on an
    MCP server's `plugin.json` entry, `remote: false` on a `.tool`.
 
-All of it lands on a draft first, and goes live once merged (see `tools`).
+Write it where the person may; propose it on a draft only where they may not
+(see `access-control`).
 
 **Walking an admin through `oauth-manual`:**
 

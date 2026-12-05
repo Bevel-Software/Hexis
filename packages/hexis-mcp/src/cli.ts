@@ -9,7 +9,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { ConfigError, SignInRefusedError, USAGE, resolveConfig, type HexisMcpConfig } from './config.js';
 import { DeploymentError, resolveMcpUrl } from './deployment.js';
-import { holdInitialize, identityLine } from './handshake.js';
+import { holdInitialize, identityLine, reportedClient } from './handshake.js';
 import { OAuthError, establishOAuthConfig } from './oauth.js';
 import { guessAgentFromAncestry } from './parent-process.js';
 import { preflight } from './preflight.js';
@@ -87,35 +87,39 @@ async function main(): Promise<void> {
   process.on('SIGINT', exitAfterShutdown);
   process.on('SIGTERM', exitAfterShutdown);
 
+  // The handshake is held ONCE, before the credential decides anything: the
+  // agent names itself in the `initialize` request — the client's first
+  // message — and both modes need that name before their first upstream
+  // request. So the transport starts now and that request is held; the server
+  // built afterwards gets the held messages replayed (see handshake.ts). A
+  // client that hangs up before saying anything is a let-go like any other.
+  const stdio = new StdioServerTransport();
+  // The transport learns of a hang-up only through its own close(); stdin's
+  // EOF is what actually says the client is gone, so the hold listens for it
+  // too, or a client that dies before its first message would leave the hold
+  // waiting forever (and only the force-exit would end the process).
+  const hangUp = new Promise<void>((resolve) => {
+    process.stdin.once('end', () => resolve());
+    process.stdin.once('close', () => resolve());
+  });
+  const handshake = await holdInitialize(stdio, { hangUp });
+  if (holder.exitRequested) {
+    await stdio.close().catch(() => {});
+    return;
+  }
+  const transport: Transport = handshake.transport;
+  // The harness's own report rides on every upstream request from here on.
+  // Only the handshake's name is taken: a guess from the process tree names
+  // the sign-in only, and is never sent as X-Bevel-Client.
+  const client = reportedClient(handshake.agent);
+
   let config: HexisMcpConfig;
-  let transport: Transport;
   if (resolved.connectionKey !== undefined) {
-    // Key mode: autonomous, exactly the pre-OAuth behavior.
+    // Key mode: autonomous, with no sign-in step and no process-tree guess.
     config = { baseUrl: resolved.baseUrl, connectionKey: resolved.connectionKey };
-    transport = new StdioServerTransport();
   } else {
-    // No key = browser sign-in, AS THE AGENT THAT IS RUNNING US. The agent
-    // names itself in the `initialize` request — the client's first message
-    // — so the transport starts now and that request is held while the
-    // sign-in runs with the name in hand; the server built afterwards gets
-    // the held messages replayed (see handshake.ts). A client that hangs up
-    // before saying anything is a let-go like any other: nothing to sign
-    // in for.
-    const stdio = new StdioServerTransport();
-    // The transport learns of a hang-up only through its own close(); stdin's
-    // EOF is what actually says the client is gone, so the hold listens for
-    // it too, or a client that dies before its first message would leave the
-    // hold waiting forever (and only the force-exit would end the process).
-    const hangUp = new Promise<void>((resolve) => {
-      process.stdin.once('end', () => resolve());
-      process.stdin.once('close', () => resolve());
-    });
-    const handshake = await holdInitialize(stdio, { hangUp });
-    if (holder.exitRequested) {
-      await stdio.close().catch(() => {});
-      return;
-    }
-    transport = handshake.transport;
+    // No key = browser sign-in, AS THE AGENT THAT IS RUNNING US: the sign-in
+    // runs with the held name in hand.
     // A client that named itself to nobody gets a guess from the process
     // tree, so the Audit log shows an agent rather than the local server.
     // The guess is a guess; the line below says so where the client logs it.
@@ -125,7 +129,7 @@ async function main(): Promise<void> {
       // Discovery starts from the deployment's OWN MCP endpoint; `/api/config`
       // is unauthenticated, so resolving it needs no credential — which is
       // the point: none exists yet.
-      const mcpUrl = await resolveMcpUrl({ baseUrl: resolved.baseUrl, connectionKey: '' });
+      const mcpUrl = await resolveMcpUrl({ baseUrl: resolved.baseUrl, connectionKey: '', ...(client ? { client } : {}) });
       config = await establishOAuthConfig(resolved.baseUrl, mcpUrl, {
         noOpen: resolved.noOpen,
         agent,
@@ -139,6 +143,9 @@ async function main(): Promise<void> {
       throw err;
     }
   }
+  // ONE place the report reaches the config, whichever mode made it. Set on
+  // the config itself, not a copy: a sign-in's renewal is keyed by this object.
+  if (client) config.client = client;
 
   try {
     const { server, shutdown } = await createHexisMcpServer(config, packageVersion());

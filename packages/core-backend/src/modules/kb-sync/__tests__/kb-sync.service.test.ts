@@ -328,3 +328,53 @@ describe('KbSyncService — a waiter keeps the branches it asked for', () => {
     expect(versionControl.syncWorkspaceFromRemote).not.toHaveBeenCalledWith('juan%2Fy');
   });
 });
+
+describe('KbSyncService — branches held with no checkout', () => {
+  const versionControl = (): SyncVersionControlPort => ({
+    syncWorkspaceFromRemote: vi.fn(async (id: string) => updated(decodeURIComponent(id))),
+    closeChangeRequestsWithDeletedBranches: vi.fn(async () => 0),
+    tidyAfterSweep: vi.fn(async () => ({ closedEmpty: 0, removedLeftovers: 0 })),
+    retireRemoteGoneClone: vi.fn(async () => true),
+  });
+
+  it('asks for the named branches that have no clone, and answers with what it is told of them', async () => {
+    const store = { sync: vi.fn(async (): Promise<BranchSyncOutcome[]> => [updated('ann/draft')]) };
+    const svc = new KbSyncService(versionControl(), workspaces(['main']));
+    svc.syncBranchesWithoutCheckoutWith(store);
+
+    const r = await svc.sync({ branches: ['main', 'ann/draft', 'nobody/here'] });
+    // A clone is pulled, never asked of the store; a branch the store does not hold stays "not cloned".
+    expect(store.sync).toHaveBeenCalledWith(['ann/draft', 'nobody/here']);
+    expect(r.results).toEqual([updated('main'), updated('ann/draft'), { branch: 'nobody/here', outcome: 'not-cloned' }]);
+    expect(r.status).toBe('synced');
+  });
+
+  it('is not asked when every named branch has a clone', async () => {
+    const store = { sync: vi.fn(async (): Promise<BranchSyncOutcome[]> => []) };
+    const svc = new KbSyncService(versionControl(), workspaces(['main']));
+    svc.syncBranchesWithoutCheckoutWith(store);
+    await svc.sync({ branches: ['main'] });
+    expect(store.sync).not.toHaveBeenCalled();
+  });
+
+  it('for "all", adds the drafts that need a person and keeps a clone\'s own answer', async () => {
+    const conflict: BranchSyncOutcome = { branch: 'ann/draft', outcome: 'conflict', conflictedPaths: ['a.md'], error: 'conflicts' };
+    const store = { sync: vi.fn(async (): Promise<BranchSyncOutcome[]> => [conflict, { branch: 'main', outcome: 'up-to-date', to: 'zzz' }]) };
+    const svc = new KbSyncService(versionControl(), workspaces(['main']));
+    svc.syncBranchesWithoutCheckoutWith(store);
+
+    const r = await svc.sync({ branches: 'all' });
+    expect(store.sync).toHaveBeenCalledWith('all');
+    expect(r.results).toEqual([updated('main'), conflict]);
+    expect(r.status).toBe('partial');
+  });
+
+  it('a store that throws is an error for the branches asked of it, never "not cloned"; the clones still sync', async () => {
+    const store = { sync: vi.fn(async (): Promise<BranchSyncOutcome[]> => Promise.reject(new Error('boom'))) };
+    const svc = new KbSyncService(versionControl(), workspaces(['main']));
+    svc.syncBranchesWithoutCheckoutWith(store);
+    const r = await svc.sync({ branches: ['main', 'ann/draft'] });
+    expect(r.results).toEqual([updated('main'), { branch: 'ann/draft', outcome: 'error', error: expect.stringContaining('boom') }]);
+    expect(r.status).toBe('partial');
+  });
+});

@@ -69,6 +69,12 @@ export interface IDiffService {
   ): Promise<{ workspaceDir: string; writes: { path: string; content: Buffer }[]; deletes: string[] }>;
 
   /**
+   * Forget what is kept of a draft's review with no checkout (its rows): the
+   * draft was deleted. The copies of a draft with a checkout go with its folders.
+   */
+  forgetDraft(workspaceId: string): Promise<void>;
+
+  /**
    * Accept every pending path in ONE batch (single mutex hold, single
    * pending-list walk). `paths` optionally restricts the batch to an
    * allow-list — the accept route passes the caller's readable paths so

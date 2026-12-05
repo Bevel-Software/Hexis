@@ -32,6 +32,8 @@ export class RequestAudit {
     private readonly principal: RecordedPrincipal,
     private readonly ctx: {
       kbManualName: string;
+      /** The bot the request acts as, when its connection was made as one: recorded beside the person. */
+      botUserId?: string | null;
       /** Read at classification time — the surface (and its catalog names) is built lazily. */
       catalogNames: () => ReadonlyMap<string, string>;
       /** The caller's skill catalog, for telling a skill read from a file read. */
@@ -44,6 +46,7 @@ export class RequestAudit {
     try {
       this.recorder.record({
         userId: this.userId,
+        ...(this.ctx.botUserId ? { botUserId: this.ctx.botUserId } : {}),
         principal: this.principal,
         kind: call.kind,
         manual: call.manual,
@@ -145,11 +148,13 @@ function elapsed(started: number): number {
 }
 
 /**
- * A chain-internal result that is the tool saying it failed. A downstream
- * MCP server answers a failed call with `{ isError: true, content }` as a
- * VALUE (the UTCP mcp protocol hands it through rather than throwing), and
- * the direct path records that as an error — so must the chain path, or the
- * same failure would read `ok` inside a chain and `error` outside one.
+ * A chain-internal result that is the tool saying it failed: a call that
+ * answers `{ isError: true, content }` as a VALUE rather than throwing. The
+ * direct path records that as an error, so must the chain path, or the same
+ * failure would read `ok` inside a chain and `error` outside one. (A
+ * connected MCP server's `isError` no longer arrives this way: the `mcp`
+ * protocol throws it, see `downstream-tool-errors.ts` in platform-mcp-core,
+ * and a thrown call is recorded as an error on both paths.)
  */
 function isErrorShaped(result: unknown): boolean {
   return typeof result === 'object' && result !== null && (result as { isError?: unknown }).isError === true;

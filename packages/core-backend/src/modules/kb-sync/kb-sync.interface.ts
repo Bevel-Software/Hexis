@@ -66,6 +66,16 @@ export interface SyncVersionControlPort {
 }
 
 /**
+ * The branches held with NO checkout (in the shared repository): what a sync
+ * does for those. Answers for each named branch it holds, and nothing for
+ * one it does not; for `'all'`, only for the branches that need a person.
+ * Never throws.
+ */
+export interface SyncStorePort {
+  sync(branches: readonly string[] | 'all'): Promise<BranchSyncOutcome[]>;
+}
+
+/**
  * The slice of the workspace module a sync reads: which clones exist ON
  * DISK. Not the in-memory "seen this process" cache — clones survive a
  * restart and a hook that fires before anyone has opened a branch must still

@@ -117,8 +117,8 @@ allowed: never rely on an Allow being kept. Don't allow runs nothing and rejects
 the call with `denied` (`error.message` and `error.code` are both
 `'denied'`). It is never remembered: the next writing call asks again. The
 card is the app's, outside the frame: the page cannot draw, dismiss or answer
-it. An Allow covers the page's code, but what that code does may depend on
-the files it reads.
+it. An Allow covers the page's code, not the files that code
+reads.
 Every call a page makes is recorded in the Audit log under the viewer, with
 the page's path as the agent; a denied call is recorded as refused.
 
@@ -136,7 +136,11 @@ with `apply_file_upload`'s answer, `{ destination, count, total, files }`,
 rejects with the refusal: a file over the deployment's upload limit (the
 message names it), a destination the viewer may not write, or, when nothing
 landed, the first path's refusal, with its code in `error.code` (`exists`
-under `create`, `missing` under `update`). A refused upload writes nothing,
+under `create`, `missing` under `update`). A zip that one of its entries
+refuses whole has no `error.code` and its message ends with
+`{"kind":"archive-refused","entry":…}`, the entry that decided it: an `access.md` or `.bevelignore` that cannot land,
+or a `roles.yaml`, `groups.yaml` or `synced-groups.yaml` at the repository
+root. A refused upload writes nothing,
 and the bytes it sent are deleted at once. An upload is a writing call: the
 first one shows the card above, and an Allow covers it and every later upload
 and writing call of the page view. The upload's token stays in

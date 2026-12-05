@@ -8,6 +8,7 @@ import { DEFAULT_DB_SCHEMA, assertSchemaName } from './modules/database/connecti
 import { logger } from './shared/logging.js';
 import { hasControlCharacter } from './modules/kb-fs/repo-path.js';
 import { sanitizedPath } from './shared/printable.js';
+import { workerSizingFromEnv, workersFromEnv, type StateBackend, type WorkerSizing } from './supervisor/workers-env.js';
 
 const log = logger('config');
 
@@ -87,7 +88,6 @@ export interface TenantConfig {
   readonly mcpOAuthTokenPrefix: string;
   readonly workspacesRoot: string;
   readonly backupsRoot: string;
-  readonly spillRoot: string;
   readonly agentUploadsRoot: string;
   readonly docExtractCacheRoot: string;
   readonly jwtSecret: string;
@@ -130,7 +130,30 @@ export interface TenantConfig {
    * every tenant and a record's values behave as environment-pinned ones.
    */
   readonly settingsEnv?: NodeJS.ProcessEnv;
+  /**
+   * Where this graph keeps what outlives a request (see `contracts/state`):
+   * `memory`, inside this process, for a deployment of one server-worker;
+   * `postgres`, shared by every server-worker of the deployment. Unset,
+   * `memory`. A process that is one of several workers must say `postgres`:
+   * its locks, signals and pending records would otherwise be invisible to
+   * the others.
+   */
+  readonly stateBackend?: StateBackend;
+  /** The supervisor's number for this server-worker, for its log lines and its id. Unset in a deployment of one. */
+  readonly workerSlot?: string;
+  /**
+   * Which start of the deployment this server-worker belongs to: the
+   * supervisor gives every worker of one start the same id, and a worker it
+   * starts again later that id too. What lets the workers run the startup
+   * phase once per start. Unset in a deployment of one worker.
+   */
+  readonly bootId?: string;
 }
+
+// How many server-workers there are and where they keep shared state is read
+// by the supervisor too, which loads nothing of the application: the reading
+// lives with it, and is the same function here.
+export { workerSizingFromEnv, workersFromEnv, type StateBackend, type WorkerSizing };
 
 /**
  * What the PROCESS is configured with, independent of how many knowledge
@@ -180,13 +203,6 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
    * the two move together when ops point them at a different volume.
    */
   readonly backupsRoot: string;
-  /**
-   * Sibling-to-`workspacesRoot` location for `call_tool_chain` spill files —
-   * oversized tool-chain results parked outside any workspace so any agent (in-
-   * process or external over MCP) can read them back via `read_file`. Ephemeral,
-   * never committed, best-effort GC'd on write.
-   */
-  readonly spillRoot: string;
   /**
    * Sibling-to-`workspacesRoot` location for the bytes an agent uploads with
    * `request_file_upload`, held until `apply_file_upload` lands them (or their
@@ -402,8 +418,21 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
    * outside the deployment can open.
    */
   readonly configuredPublicFrontendUrl: string | null;
+  /** See {@link TenantConfig.stateBackend} and {@link workersFromEnv}. */
+  readonly stateBackend: StateBackend;
+  /** How many server-workers the deployment runs: `SERVER_WORKERS`, default 1. */
+  readonly serverWorkers: number;
+  /** Set by the supervisor in each server-worker's environment (`SERVER_WORKER_SLOT`). */
+  readonly workerSlot: string | undefined;
+  /** Set by the supervisor in each server-worker's environment (`SERVER_BOOT_ID`). */
+  readonly bootId: string | undefined;
 
   constructor() {
+    const { workers, stateBackend } = workersFromEnv();
+    this.serverWorkers = workers;
+    this.stateBackend = stateBackend;
+    this.workerSlot = (process.env.SERVER_WORKER_SLOT || '').trim() || undefined;
+    this.bootId = (process.env.SERVER_BOOT_ID || '').trim() || undefined;
     this.port = parseInt(process.env.PORT || '3001', 10);
     this.databaseUrl = resolveDatabaseUrl();
     this.dbSchema = assertSchemaName((process.env.DB_SCHEMA || DEFAULT_DB_SCHEMA).trim());
@@ -416,7 +445,6 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
     }
     this.workspacesRoot = process.env.WORKSPACES_ROOT || path.resolve(process.cwd(), 'workspaces');
     this.backupsRoot = process.env.BACKUPS_ROOT || path.resolve(this.workspacesRoot, '..', 'backups');
-    this.spillRoot = process.env.SPILL_ROOT || path.resolve(this.workspacesRoot, '..', 'tool-chain-spills');
     this.agentUploadsRoot =
       process.env.AGENT_UPLOADS_ROOT || path.resolve(this.workspacesRoot, '..', 'agent-uploads');
     this.docExtractCacheRoot =

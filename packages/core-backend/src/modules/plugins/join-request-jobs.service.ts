@@ -147,7 +147,7 @@ export interface JoinRequestJobsDeps {
     | 'openChangeRequest'
     | 'listChangeRequestsAuthoredBy'
   >;
-  workspaceService: Pick<WorkspaceService, 'getOrCreateForBranch' | 'readFile' | 'writeFile'>;
+  workspaceService: Pick<WorkspaceService, 'openForReading' | 'readFile' | 'writeFile'>;
   /** The checkout folder, and which branch the request is cut from and aimed at. */
   kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'defaultWorkspaceId'>;
   /**
@@ -558,7 +558,8 @@ export class PluginJoinRequestJobs {
     // A leftover branch from a rejected/withdrawn request is reused — the
     // grant commit is already on it and the splice below no-ops.
     await this.ensureBranch(branch);
-    const ws = await workspaceService.getOrCreateForBranch(branch);
+    // A request's branch is a draft with no checkout: read from the repository, written as the person's save.
+    const ws = await workspaceService.openForReading(branch);
     const accessPath = `${kbDirName}/${target.folder}/access.md`;
     const current = await workspaceService.readFile(ws.id, accessPath).catch((err: unknown) => {
       // Absent is ordinary — a plugin whose access.md does not exist yet
@@ -595,7 +596,7 @@ export class PluginJoinRequestJobs {
       // outlives a crashed process is precisely the bug the heartbeat
       // replaced, and it left recorded requests owed forever.
       await stillOurs();
-      await workspaceService.writeFile(ws.id, accessPath, spliced.text);
+      await workspaceService.writeFile(ws.id, accessPath, spliced.text, { author: user });
       await versionControl.commitChanges(ws.id, user, `Request access to ${target.displayName}`);
     }
     // The last gate, and the one that matters most: everything above is
