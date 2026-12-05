@@ -19,7 +19,7 @@ import { CODEX_LOGIN_NOTE, GITHUB_LINK_KIND, marketplaceCommands } from '../../.
 import { CoworkSetupSteps } from './CoworkSetupSteps';
 import { useAdmin } from '../../admin';
 import { useMarketplaceRegistration } from '../../settings';
-import { connectedAsLabel, listAgentChoices, useConnectAsChoice } from '../../agents';
+import { connectedAsLabel, listBotChoices, useConnectAsChoice } from '../../agents';
 import { ConnectAsChoice } from '../../agents/components/ConnectAsChoice';
 import { useAgentConnection } from '../../onboarding';
 import { ConnectYourAgent } from '../../onboarding/components/ConnectYourAgent';
@@ -120,9 +120,9 @@ export function ExternalAgentAccessPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [label, setLabel] = useState('');
-  // "Connect as" for a new key, whichever button makes it: Everything unless
-  // an agent is picked. Until the agents answer, no key is made; when they
-  // could not be loaded, Everything waits to be confirmed.
+  // "Connect as" for a new key, whichever button makes it: Myself unless a
+  // bot is picked. Until the bots answer, no key is made; when they could not
+  // be loaded, a key as Myself waits to be confirmed.
   const connectAs = useConnectAsChoice();
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -156,17 +156,17 @@ export function ExternalAgentAccessPage() {
     void refresh();
   }, [refresh]);
 
-  // The agents a key may be minted as. A failure costs only the choice —
-  // Everything is always on offer — and is shown, not passed off as none.
+  // The bots a key may be minted as. A failure costs only the choice —
+  // Myself is always on offer — and is shown, not passed off as none.
   const settleConnectAs = connectAs.settle;
   useEffect(() => {
     let cancelled = false;
-    listAgentChoices().then(
-      (agents) => {
-        if (!cancelled) settleConnectAs({ agents });
+    listBotChoices().then(
+      (bots) => {
+        if (!cancelled) settleConnectAs({ bots });
       },
       () => {
-        if (!cancelled) settleConnectAs({ agents: [], failed: true });
+        if (!cancelled) settleConnectAs({ bots: [], failed: true });
       },
     );
     return () => {
@@ -193,7 +193,7 @@ export function ExternalAgentAccessPage() {
       setReveal(minted);
       setKeyUse(use);
       if (use === 'key') setLabel('');
-      // The next key starts from Everything again, whichever button made this one.
+      // The next key starts from Myself again, whichever button made this one.
       connectAs.setValue(null);
       // Optimistic-ish: refresh the list so the new row shows up underneath
       // the reveal modal.
@@ -291,7 +291,7 @@ export function ExternalAgentAccessPage() {
   const connectAsChoice = (
     <div className="mt-3 empty:hidden">
       <ConnectAsChoice
-        agents={connectAs.agents}
+        bots={connectAs.bots}
         value={connectAs.value}
         disabled={creating}
         onChange={connectAs.setValue}
@@ -330,7 +330,10 @@ export function ExternalAgentAccessPage() {
           }
         >
           <p className={HINT}>
-            For pipelines and scheduled jobs that cannot sign in through a browser. A key acts as you.
+            For pipelines and scheduled jobs that cannot sign in through a browser.{' '}
+            {connectAs.value === null
+              ? 'A key acts as you.'
+              : "A key made as a bot acts as the bot, not as you: it reaches only what the bot is granted, its saves appear under the bot's name with you recorded as the person who made the key, and it uses the bot's own tool sign-ins."}
           </p>
           {connectAsChoice}
           <div className="mt-3 flex items-center gap-2">
@@ -392,14 +395,9 @@ export function ExternalAgentAccessPage() {
                         {k.label}
                       </div>
                       <div className="text-meta text-ink-muted">
-                        {/* Only a key made as an agent says so; Everything is what a key
-                            is unless it says otherwise, and needs no tag. */}
-                        {k.agentPath && (
-                          <>
-                            <span title={k.agentPath}>As {connectedAsLabel(k.agentPath)}</span> ·{' '}
-                          </>
-                        )}
-                        Created {formatRelative(k.createdAt)} ·{' '}
+                        {/* Every key says as whom it connects: "you", a bot, or a
+                            bot it stopped acting as and why. */}
+                        {connectedAsLabel(k.connectedAs)} · Created {formatRelative(k.createdAt)} ·{' '}
                         {k.lastUsedAt === null ? 'Never used' : `Last used ${formatRelative(k.lastUsedAt)}`}
                         {/* A key an admin took is not one you can reconnect: say so,
                             or people try. Your own disconnect keeps its word. */}

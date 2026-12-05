@@ -12,6 +12,7 @@ import { catFileBatchBytes } from '../../shared/cat-file-batch.js';
 import { hashEmail } from '../../shared/email-identity.js';
 import { NodeGitRunner } from '../version-control/index.js';
 import { readRevSha } from '../kb-fs/index.js';
+import type { IBotAddresses } from '../bots/index.js';
 import type { StoreReadFiles, WorkspaceService } from '../workspace/index.js';
 import type {
   IAccessControl,
@@ -50,8 +51,10 @@ import {
   SYNCED_GROUPS_YAML,
   parseGroupsFile,
   ADMIN_CANONICAL,
+  BOTS_CANONICAL,
   EVERYONE_CANONICAL,
   EVERYONE_DISPLAY,
+  isBuiltInPrincipal,
   KNOWN_VERBS,
   ROLE_TOKEN_PREFIX,
   FIXED_NAME_SOURCES,
@@ -169,14 +172,22 @@ export interface AccessModel {
    * admits everywhere and the read gate admits nowhere.
    */
   deploymentOwners: ReadonlySet<string>;
+  /**
+   * Which addresses are bots'. A bot is part of `everyone` like any account
+   * and holds the built-in `Bots` principal on top; it holds no role and is
+   * no admin (see `modules/bots`).
+   */
+  bots: IBotAddresses;
 }
 
-function isBuiltInRole(canonicalRole: string): boolean {
-  return canonicalRole === EVERYONE_CANONICAL;
-}
+/** The address book of a deployment without bots: nobody is one. */
+const NO_BOTS: IBotAddresses = {
+  isBot: () => false,
+  domain: () => '',
+};
 
 function roleKnown(roles: RolesIndex, canonicalRole: string): boolean {
-  return roles.byCanonical.has(canonicalRole) || isBuiltInRole(canonicalRole);
+  return roles.byCanonical.has(canonicalRole) || isBuiltInPrincipal(canonicalRole);
 }
 
 
@@ -557,6 +568,7 @@ function resolveAtPath(
  * matching the plain `byEmail.get` the tier-2 check used to read.
  */
 function principalKeysOf(model: AccessModel, email: string): Set<string> | undefined {
+  if (model.bots.isBot(email)) return botKeysOf(model, email);
   const own = model.roles.byEmail.get(email);
   const pub = model.roles.publicKeys;
   const asOwner = model.deploymentOwners.has(email) && !own?.has(ADMIN_ROLE_KEY);
@@ -566,6 +578,23 @@ function principalKeysOf(model: AccessModel, email: string): Set<string> | undef
     ...(pub ?? []),
     ...(asOwner ? principalKeysOfToken(model, ADMIN_ROLE_KEY) : []),
   ]);
+}
+
+/**
+ * A bot's principal keys: the built-in `Bots` principal every bot holds, the
+ * groups its address is a member of, the plugin principals whose own rules
+ * name its address or one of those groups, and the public keys every caller
+ * holds. Never a role's key, a role that folds one of its groups in
+ * included, nor a plugin principal it would hold only through a role; never
+ * the owner's Admin keys.
+ */
+function botKeysOf(model: AccessModel, email: string): Set<string> {
+  const keys = new Set<string>([BOTS_CANONICAL]);
+  for (const key of model.roles.byEmail.get(email) ?? []) {
+    const record = model.roles.byCanonical.get(key);
+    if (record?.kind === 'group' || (record?.kind === 'plugin' && record.namedEmails?.has(email))) keys.add(key);
+  }
+  return addDerivedKeys(model, keys);
 }
 
 /** The explicit key of the Admin ROLE — never the bare token, which a same-named group may own. */
@@ -676,6 +705,8 @@ function isAdminFloorScope(scope: AccessScope, relativePath: string): boolean {
 }
 
 function isAdminEmail(model: AccessModel, email: string): boolean {
+  // A bot is never an admin, whatever roles.yaml or the environment says.
+  if (model.bots.isBot(email)) return false;
   if (model.deploymentOwners.has(email)) return true;
   const roles = model.roles.byEmail.get(email);
   // Check the explicit `role/admin` alias: it is the role's whatever the
@@ -805,7 +836,8 @@ function decidePermissionResolved(
     }
 
     // Tier 3 — the built-in `everyone` role (derived: a public plugin
-    // principal granted here counts, see `AccessScope.everyone`).
+    // principal granted here counts, see `AccessScope.everyone`). It binds a
+    // bot like any account: a nearer `deny everyone` excludes it too.
     if (scope.everyone) {
       return { allowed: scope.everyone === 'grant', scope, via: 'everyone', key: EVERYONE_CANONICAL };
     }
@@ -1769,6 +1801,14 @@ export class AccessControlService implements IAccessControl {
      * a single worker), a report stays in this object.
      */
     signal?: ISignal,
+    /**
+     * Which addresses are bots' (`modules/bots`), read on every decision.
+     * Defaulted for the same reason as `deploymentOwners`: the fixtures that
+     * construct this service directly run without bots. Without it every bot
+     * reads as a person, so the composition root must pass the real book;
+     * `core/__tests__/bot-check-wired.test.ts` checks that it does.
+     */
+    private readonly bots: IBotAddresses = NO_BOTS,
   ) {
     this.deploymentOwners = new Set(
       deploymentOwners.filter(Boolean).map((e) => canonicalEmail(e)),
@@ -2782,6 +2822,10 @@ export class AccessControlService implements IAccessControl {
     return eligibleHoldersResolved(loaded.model, 'write', relativePath, own);
   }
 
+  isBot(email: string): boolean {
+    return this.bots.isBot(canonicalEmail(email));
+  }
+
   async holdsAdminRootWrite(workspaceId: string, userEmail: string): Promise<boolean> {
     const model = await this.loadModel(workspaceId);
     return isAdminEmail(model, canonicalEmail(userEmail));
@@ -3018,6 +3062,7 @@ export class AccessControlService implements IAccessControl {
       accessFilesByDir: accessFiles,
       groupsHealth: activeGroups.health,
       deploymentOwners: this.deploymentOwners,
+      bots: this.bots,
     };
     // An invalidation landed mid-load: this model describes a tree that is
     // already gone, so it is returned to this caller but never stored.
@@ -3723,6 +3768,7 @@ export class AccessControlService implements IAccessControl {
         // a roles.yaml repair locally and then be refused when it tries to
         // land — the lockout moved one step later, not removed.
         deploymentOwners: this.deploymentOwners,
+        bots: this.bots,
       },
       resolvedRef: commit,
       // The listing already named every path; held so an own-entries read

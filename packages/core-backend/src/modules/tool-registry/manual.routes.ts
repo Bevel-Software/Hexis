@@ -3,7 +3,7 @@ import express, { type Request, type RequestHandler } from 'express';
 import { UtcpManualSerializer } from '@utcp/sdk';
 import { declaresWrite, type IToolRegistry, type ToolManualContext, type UtcpTool } from './tool.contract.js';
 import { createCallerScope, requireInternalSource, type ReadCaller } from '../tool-auth/index.js';
-import type { IAgentScopeResolver } from '../agent-scope/index.js';
+import { ConnectionScope } from '../agent-scope/index.js';
 import type { IToolReadOnlyHints } from './read-only-hints.contract.js';
 import { deepFreeze } from '../../shared/deep-freeze.js';
 
@@ -95,21 +95,22 @@ function validatedManuals(maxEntries = VALIDATED_MANUALS_KEPT): (tools: UtcpTool
  * manual needs no variant.)
  */
 /** Builds the per-caller context a `ToolProvider` words its def from. */
-function contextBuilder(resolveUserEmail?: ResolveUserEmail, agentScope?: Pick<IAgentScopeResolver, 'resolve'>) {
+function contextBuilder(resolveUserEmail?: ResolveUserEmail) {
   // Resolve the caller's email so a `ToolProvider` (e.g. the skill tools) can
   // tailor its def to who's asking. Best-effort — a failure just yields a
   // context without one.
-  const callerScope = createCallerScope({ resolveUserEmail: resolveUserEmail ?? (async () => undefined), agentScope });
+  const callerScope = createCallerScope({ resolveUserEmail: resolveUserEmail ?? (async () => undefined) });
   return async function context(caller: ReadCaller): Promise<ToolManualContext> {
     const userId = caller.userId;
     if (!userId) return {};
-    const { email: userEmail, scope } = await callerScope(caller);
-    // Everything adds nothing to the context, so its providers are asked
-    // exactly what they were asked before connections could be narrowed.
+    const { email: userEmail } = await callerScope(caller);
+    // Myself adds nothing to the context, so its providers are asked exactly
+    // what they were asked before connections could be made as bots.
+    const connectionScope = caller.connection;
     return {
       userId,
       ...(userEmail !== undefined ? { userEmail } : {}),
-      ...(caller.agentPath ? { connectionScope: scope } : {}),
+      ...(connectionScope ? { connectionScope } : {}),
     };
   };
 }
@@ -131,17 +132,18 @@ export function createExternalManualReader(
   registry: IToolRegistry,
   resolveUserEmail?: ResolveUserEmail,
   readOnlyHints?: Pick<IToolReadOnlyHints, 'apply'>,
-  agentScope?: Pick<IAgentScopeResolver, 'resolve'>,
 ): (caller: ReadCaller) => Promise<ReturnType<typeof toManual>> {
-  const context = contextBuilder(resolveUserEmail, agentScope);
+  const context = contextBuilder(resolveUserEmail);
   const manualOf = validatedManuals();
   return async (caller) => {
     const ctx = await context(caller);
     const tools = await registry.listExternal(ctx);
-    // A connection made as an agent configuration is offered only the platform
-    // tools that file loads; a call to another is refused at its route.
-    const scope = ctx.connectionScope;
-    const offered = scope ? tools.filter((t) => scope.allowsPlatformTool(t.name)) : tools;
+    // A connection made as a bot is offered only the platform tools the
+    // distribution offers the bot, and Myself none of the bot-only ones; a
+    // call to another is refused at its route. No scope on the context is
+    // Myself.
+    const scope = ctx.connectionScope ?? ConnectionScope.myself();
+    const offered = tools.filter((t) => scope.allowsPlatformTool(t.name));
     return manualOf(readOnlyHints ? readOnlyHints.apply(offered) : offered);
   };
 }
@@ -160,13 +162,6 @@ export function createManualRoutes(
    */
   readOnlyHints?: Pick<IToolReadOnlyHints, 'apply'>,
   /**
-   * Resolves the scope of a connection made as an agent configuration: the
-   * providers word their descriptions for it, and the reader the route makes
-   * when it is handed none lists only the platform tools it loads
-   * (`modules/agent-scope`). A reader handed in narrows by its own.
-   */
-  agentScope?: Pick<IAgentScopeResolver, 'resolve'>,
-  /**
    * The reader `GET /agent/utcp` answers with. The composition root passes the
    * one it also hands the MCP endpoint, so the route and the endpoint cannot
    * answer differently. Absent, the route reads through the services above.
@@ -175,22 +170,25 @@ export function createManualRoutes(
     registry,
     resolveUserEmail,
     readOnlyHints,
-    agentScope,
   ),
 ): express.Router {
   const router = express.Router();
 
   // The per-caller context, built once per request.
-  const contextOf = contextBuilder(resolveUserEmail, agentScope);
+  const contextOf = contextBuilder(resolveUserEmail);
   const context = (req: Request): Promise<ToolManualContext> =>
-    contextOf({ userId: req.toolAuth?.userId, agentPath: req.toolAuth?.agentPath });
+    contextOf({ userId: req.toolAuth?.userId, connection: req.toolAuth?.connection });
   const internalManualOf = validatedManuals();
 
   router.get('/agent/utcp', manualAuth, async (req, res) => {
-    res.json(await readExternalManual({ userId: req.toolAuth?.userId, agentPath: req.toolAuth?.agentPath }));
+    res.json(await readExternalManual({ userId: req.toolAuth?.userId, connection: req.toolAuth?.connection }));
   });
   router.get('/agent/internal/utcp', manualAuth, requireInternalSource, async (req, res) => {
-    const internal = await registry.listInternal(await context(req));
+    const ctx = await context(req);
+    // The same offer as the external manual: the in-app agent acts as a
+    // person (Myself), and a bot's internal token as that bot.
+    const scope = ctx.connectionScope ?? ConnectionScope.myself();
+    const internal = (await registry.listInternal(ctx)).filter((t) => scope.allowsPlatformTool(t.name));
     const tools = req.toolAuth?.scope === 'read' ? internal.filter((t) => !declaresWrite(t)) : internal;
     res.json(internalManualOf(tools));
   });

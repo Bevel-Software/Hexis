@@ -63,6 +63,17 @@ const KNOWN_VERBS_SET: ReadonlySet<string> = new Set<string>(KNOWN_VERBS);
 export const EVERYONE_CANONICAL = 'everyone';
 /** Display name for the built-in `everyone` role in the share UI. */
 export const EVERYONE_DISPLAY = 'Everyone';
+/**
+ * The built-in principal every bot holds and no person does, written `Bots`
+ * in an access entry. Like `everyone` it is no `roles.yaml` role and has no
+ * `role/` alias: `deny Bots` keeps every bot out of a folder that `everyone`
+ * may open, and `write: Bots` admits them where people are not.
+ */
+export const BOTS_CANONICAL = 'bots';
+/** Whether `canonicalRole` is a principal the platform defines itself. */
+export function isBuiltInPrincipal(canonicalRole: string): boolean {
+  return canonicalRole === EVERYONE_CANONICAL || canonicalRole === BOTS_CANONICAL;
+}
 
 /*
  * How the graph is applied on the server (the table itself is in shared):
@@ -79,7 +90,7 @@ export const EVERYONE_DISPLAY = 'Everyone';
  * combination: the raw-file route read-gates before it download-gates, so a
  * download-only grant let its holder neither open the file nor save it.
  */
-export const RESERVED_ROLE_NAMES = new Set(['deny', EVERYONE_CANONICAL]);
+export const RESERVED_ROLE_NAMES = new Set(['deny', EVERYONE_CANONICAL, BOTS_CANONICAL]);
 export const DENY_PREFIX = 'deny ';
 /**
  * Member-entry prefix in roles.yaml that references a GROUP instead of an
@@ -350,12 +361,20 @@ export interface RolesIndex {
       /**
        * For `kind: 'plugin'`: the role and group keys whose members the
        * principal was expanded FROM — the non-user entries of the plugin's
-       * own rules, as `byCanonical` keys. `emails` is the flattened roster;
+       * own rules, as `byCanonical` keys, and the built-in `bots` when the
+       * rules name it (it has no record). `emails` is the flattened roster;
        * this is its provenance, kept so a question asked of a PRINCIPAL
        * rather than a person ("what can this team read?") can follow the
        * team into the plugins that admit it, the way a member's key set does.
        */
       sourceKeys?: Set<string>;
+      /**
+       * For `kind: 'plugin'`: the addresses the plugin's own rules name
+       * directly, the other half of `emails`' provenance. A bot holds no
+       * role, so it is a member through a group in `sourceKeys` or by being
+       * named here, never through a role's flattened members.
+       */
+      namedEmails?: Set<string>;
     }
   >;
   byEmail: Map<string, Set<string>>;

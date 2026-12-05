@@ -677,6 +677,10 @@ export class ChangeRequestConflictsError extends VersionControlDomainError {
  * A direct branch merge was asked to do what an open change request is
  * there to do under its approvals: merge `sourceBranch` into `targetBranch`.
  * Carries the request's number so the caller can apply that instead.
+ * `byBot`: the caller is a bot, which may apply a request itself, through its
+ * gate (`apply_change_request`) — when its connection is offered that tool,
+ * which a distribution may withhold; the sentence says so rather than
+ * pointing at a tool the connection may refuse.
  */
 export class OpenChangeRequestBlocksMergeError extends VersionControlDomainError {
   readonly kind = 'open-change-request-blocks-merge' as const;
@@ -684,10 +688,13 @@ export class OpenChangeRequestBlocksMergeError extends VersionControlDomainError
     readonly sourceBranch: string,
     readonly targetBranch: string,
     readonly number: number,
+    byBot = false,
   ) {
     super(
       `Change request #${number} proposes merging "${sourceBranch}" into "${targetBranch}" and is still open. ` +
-        `Apply #${number} with \`merge_change_request\`, or ask the user to apply it in the app.`,
+        (byBot
+          ? `It is applied through its own gate, not by a direct merge: use \`apply_change_request\` with number ${number} if this connection is offered it; otherwise a person applies #${number} in the app.`
+          : `Apply #${number} with \`merge_change_request\`, or ask the user to apply it in the app.`),
       409,
       { kind: 'open-change-request-blocks-merge', sourceBranch, targetBranch, number },
     );

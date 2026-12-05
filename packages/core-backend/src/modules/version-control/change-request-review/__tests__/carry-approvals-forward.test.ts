@@ -387,6 +387,7 @@ describe('ChangeRequestReviewService.approveFile: written under the same lock', 
             ]),
           ),
         canWriteBatchAtRef: async () => null,
+        isBot: () => false,
       } as unknown as IAccessControl,
       { ensureRemotesFetched: vi.fn(async () => undefined) } as unknown as WorkspaceService,
       {} as unknown as GitService,
@@ -487,6 +488,7 @@ describe('a carried approval still counts at the new head', () => {
         ]),
       ),
     canWriteBatchAtRef: async () => null,
+    isBot: () => false,
   } as unknown as IAccessControl;
 
   it('and the file the merge changed goes stale, exactly as before', async () => {

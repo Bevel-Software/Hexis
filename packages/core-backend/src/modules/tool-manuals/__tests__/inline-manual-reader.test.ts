@@ -8,14 +8,15 @@ import {
 } from '../index.js';
 // The refusal is the module's own: only its routes and this suite name it.
 import { InlineManualRefusedError } from '../tool-manuals.routes.js';
-import { ConnectionScope, type IAgentScopeResolver } from '../../agent-scope/index.js';
+import { ConnectionScope } from '../../agent-scope/index.js';
 
 /**
  * `createInlineManualReader` answers what `GET /tools/:slug/manual` answers,
  * for the same caller. The hosted MCP endpoint calls the reader where it used
  * to send that request, so each case here asks both, over one manual catalog.
  */
-const AGENT = 'Agents/narrow.agent';
+/** A connection made as a bot that cannot be used: it loads nothing. */
+const GONE = ConnectionScope.unavailable({ path: 'u-gone', name: 'a bot' }, 'It loads nothing.', 'gone');
 const ACME = { utcp_version: '1.1.0', manual_version: '1.0.0', tools: [{ name: 'ping' }] };
 
 let server: HttpServer | undefined;
@@ -36,16 +37,7 @@ async function start() {
     },
   } as unknown as IToolManualService;
   const resolveUserEmail = async (userId: string) => (userId === 'carol' ? undefined : `${userId}@example.com`);
-  /** One agent that loads the Acme connector, one that loads another. */
-  const agentScope: Pick<IAgentScopeResolver, 'resolve'> = {
-    async resolve(_email, agentPath) {
-      if (!agentPath) return ConnectionScope.everything();
-      const connectors = agentPath === AGENT ? ['Plugins/Acme'] : ['Plugins/Other'];
-      return ConnectionScope.narrowed({ path: agentPath, name: 'narrow' }, { skills: [], connectors, platformTools: null }, 'fp');
-    },
-  };
-
-  let caller: { userId: string; agentPath?: string } = { userId: 'ada' };
+  let caller: { userId: string; connection?: ConnectionScope } = { userId: 'ada' };
   const app = express();
   app.use(
     createToolManualsAgentRoutes(
@@ -55,18 +47,16 @@ async function start() {
         next();
       },
       resolveUserEmail,
-      undefined,
-      agentScope,
     ),
   );
   server = await new Promise<HttpServer>((res) => {
     const s = app.listen(0, () => res(s));
   });
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const read = createInlineManualReader({ toolManuals, resolveUserEmail, agentScope });
+  const read = createInlineManualReader({ toolManuals, resolveUserEmail });
 
   /** The route's answer and the reader's, for one caller and slug, each as a status and a body. */
-  const both = async (as: { userId: string; agentPath?: string }, slug: string) => {
+  const both = async (as: { userId: string; connection?: ConnectionScope }, slug: string) => {
     caller = as;
     const res = await fetch(`${base}/tools/${slug}/manual`);
     const route = { status: res.status, body: (await res.json()) as unknown };
@@ -96,7 +86,6 @@ describe('GET /tools/:slug/manual', () => {
         async () => 'ada@example.com',
         undefined,
         undefined,
-        undefined,
         async (caller, slug) => {
           asked.push([caller, slug]);
           return ACME;
@@ -109,7 +98,7 @@ describe('GET /tools/:slug/manual', () => {
     const res = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/tools/acme/manual`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(ACME);
-    expect(asked).toEqual([[{ userId: 'ada', agentPath: undefined }, 'acme']]);
+    expect(asked).toEqual([[{ userId: 'ada', connection: undefined }, 'acme']]);
   });
 });
 
@@ -138,18 +127,13 @@ describe('createInlineManualReader', () => {
     expect(asked).toEqual([]);
   });
 
-  it('narrows to the connectors the connection loads: served to an agent that loads it, not found to one that does not', async () => {
+  it('serves nothing to a connection that loads nothing, never the person\'s manual: not found from both', async () => {
     const { asked, both } = await start();
-    const loads = await both({ userId: 'ada', agentPath: AGENT }, 'acme');
-    expect(loads.route.status).toBe(200);
-    expect(loads.inProcess).toEqual(loads.route);
-    const loadsAnother = await both({ userId: 'ada', agentPath: 'Agents/other.agent' }, 'acme');
-    expect(loadsAnother.route.status).toBe(404);
-    expect(loadsAnother.inProcess).toEqual(loadsAnother.route);
-    // The route and the reader asked the catalog the same four questions.
+    const gone = await both({ userId: 'ada', connection: GONE }, 'acme');
+    expect(gone.route).toEqual({ status: 404, body: { error: 'Not found' } });
+    expect(gone.inProcess).toEqual(gone.route);
+    // The route and the reader asked the catalog the same question, narrowed to nothing.
     expect(asked).toEqual([
-      { email: 'ada@example.com', slug: 'acme', narrowed: true },
-      { email: 'ada@example.com', slug: 'acme', narrowed: true },
       { email: 'ada@example.com', slug: 'acme', narrowed: true },
       { email: 'ada@example.com', slug: 'acme', narrowed: true },
     ]);
