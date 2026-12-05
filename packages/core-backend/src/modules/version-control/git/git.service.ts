@@ -885,6 +885,7 @@ export class GitService implements IGitService {
           : own.commit;
         if (this.mirror) {
           // Made here, and pushed by the mirror: a name already taken is refused as the remote refuses it.
+          await this.refuseNameTakenOnRemote(repoCwd, name);
           if (!(await this.mirror.advance(name, null, tip))) {
             throw new VersionControlValidationError(`A branch named "${name}" already exists.`, { kind: 'branch-exists', branch: name });
           }
@@ -905,6 +906,7 @@ export class GitService implements IGitService {
           : await this.revParseOrNull(cwd, 'HEAD^{commit}');
         if (from === null) throw new VersionControlValidationError(`unknown branch: ${fromBase ?? 'HEAD'}`);
         try {
+          await this.refuseNameTakenOnRemote(cwd, name);
           if (!(await this.mirror.advance(name, null, from))) {
             throw new VersionControlValidationError(`A branch named "${name}" already exists.`, { kind: 'branch-exists', branch: name });
           }
@@ -3062,6 +3064,23 @@ export class GitService implements IGitService {
     if (this.mirror && (await this.mirror.isAhead(branch))) return true;
     // Asked of the remote, from wherever the workspace's refs are: no checkout is made to ask.
     return this.originHasBranch(await this.refsCwd(workspaceId), branch);
+  }
+
+  /**
+   * Before a draft is made here to be pushed later: refuse a name the remote
+   * already has a branch of that this repository has not fetched yet. Without
+   * it the later push would find that branch and merge the new draft into
+   * it. The remote is asked for the one name. A remote that cannot be asked
+   * does not stop the draft being made (the mirror is what lets drafts go on
+   * while it is away): a clash found later is merged, as any commit pushed
+   * to a draft elsewhere is.
+   */
+  private async refuseNameTakenOnRemote(cwd: string, name: string): Promise<void> {
+    const taken = await this.originHasBranch(cwd, name).catch((err: unknown) => {
+      log.warn(`the remote could not be asked whether it has a branch "${name}"; the draft is made all the same:`, { detail: sanitizeError(err) });
+      return false;
+    });
+    if (taken) throw new VersionControlValidationError(`A branch named "${name}" already exists.`, { kind: 'branch-exists', branch: name });
   }
 
   /**

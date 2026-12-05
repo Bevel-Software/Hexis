@@ -305,7 +305,8 @@ describe('a pass of the mirror', () => {
   });
 
   it('tries a draft that conflicted again by itself after a while, so one with no webhook is not stuck for good', async () => {
-    const m = mirror();
+    const stuck = vi.fn();
+    const m = mirror({ stuck });
     const base = await tracking('ann/one');
     const ours = await commitHere(base, 'a.md', 'one\nTWO, here\nthree\n');
     await m.advance('ann/one', base, ours);
@@ -324,6 +325,9 @@ describe('a pass of the mirror', () => {
       clock.mockRestore();
     }
     expect(await git(upstream, ['show', 'ann/one:a.md'])).toBe('one\nTWO, here\nthree');
+    expect(await onRemote('ann/one')).toBe(await tracking('ann/one'));
+    // Told once: the recheck that found the same two commits said nothing new.
+    expect(stuck).toHaveBeenCalledTimes(1);
   });
 
   it('follows the remote when it already holds everything the draft has here', async () => {
@@ -445,10 +449,14 @@ describe('the fetch of every branch, beside drafts that are ahead', () => {
 
   it('refuses to hold a commit the shared repository does not have', async () => {
     const m = mirror();
-    const tip = await tracking('ann/one');
+    const current = await tracking('ann/one');
     // An id of the repository's own length (SHA-1 or SHA-256) that names nothing in it.
-    await expect(m.advance('ann/one', tip, 'f'.repeat(tip.length))).rejects.toThrow(/does not hold/);
+    await expect(m.advance('ann/one', current, 'f'.repeat(current.length))).rejects.toThrow(/does not hold/);
     expect(await m.isAhead('ann/one')).toBe(false);
+    // An object it does hold that is not a commit (a tree) is refused too: a draft's tip is a commit.
+    const tree = await git(repo, ['rev-parse', `${current}^{tree}`]);
+    await expect(m.advance('ann/one', current, tree)).rejects.toThrow(/is a tree/);
+    expect(await tracking('ann/one')).toBe(current);
   });
 
   it('forgets a draft that is being deleted, and says what the remote holds of it', async () => {
@@ -470,7 +478,7 @@ describe('the mirror on a schedule', () => {
     expect([mirrorIntervalMs('1000'), mirrorIntervalMs(' 5000 ')]).toEqual([1000, 5000]);
   });
 
-  it('makes a pass on each tick while started, one at a time, and one more on the way out', async () => {
+  it('makes a pass on each tick while started, one at a time, and none on the way out', async () => {
     vi.useFakeTimers();
     try {
       let release!: () => void;
@@ -487,17 +495,13 @@ describe('the mirror on a schedule', () => {
       await vi.advanceTimersByTimeAsync(1000);
       expect(pushDue).toHaveBeenCalledTimes(2);
       release();
+      // Stopped (the lease is given up): the pass in flight is waited for, and no other is made, then or after.
       const stopping = worker.stop();
-      await vi.advanceTimersByTimeAsync(0);
       release();
       await stopping;
-      expect(pushDue).toHaveBeenCalledTimes(3);
+      expect(pushDue).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(5000);
-      expect(pushDue).toHaveBeenCalledTimes(3);
-      // A server-worker that never held the lease is stopped too: it was not pushing, and pushes nothing on the way out.
-      const idle = vi.fn(async () => ({ pushed: [], waiting: [], stuck: [] }));
-      await new DraftMirrorWorker({ pushDue: idle }, 1000).stop();
-      expect(idle).not.toHaveBeenCalled();
+      expect(pushDue).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }

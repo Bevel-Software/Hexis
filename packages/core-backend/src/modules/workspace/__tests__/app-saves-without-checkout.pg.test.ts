@@ -37,6 +37,16 @@ afterEach(async () => {
 afterAll(dropScratchDatabases, PG_TEST_TIMEOUT);
 
 const run = promisify(execFile);
+
+/** The commit `ref` names in the remote, or null when the remote has no such ref. Only git's own "no such ref" (exit 1) is null: any other failure fails the test. */
+async function remoteRef(repository: string, ref: string): Promise<string | null> {
+  try {
+    return (await run('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: repository })).stdout.trim();
+  } catch (err) {
+    if ((err as { code?: unknown }).code === 1) return null;
+    throw err;
+  }
+}
 const KB = 'knowledge-base';
 
 async function startPlatform(opts: { mirror?: boolean } = {}) {
@@ -747,7 +757,7 @@ describe.skipIf(!PG_ADMIN_URL)('a draft with no checkout, mirrored to the remote
       const draft = 'admin/mirrored';
       const ws = encodeURIComponent(draft);
       const file = (path: string) => `/workspace/${ws}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
-      const onRemote = (ref: string) => run('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: p.repository }).then((r) => r.stdout.trim(), () => null);
+      const onRemote = (ref: string) => remoteRef(p.repository, ref);
       /** The draft's tip as the server reads it. */
       const here = async () => (await run('git', ['rev-parse', `refs/remotes/origin/${draft}`], { cwd: p.shared })).stdout.trim();
 
@@ -812,7 +822,7 @@ describe.skipIf(!PG_ADMIN_URL)('a draft with no checkout, mirrored to the remote
     async () => {
       const p = await startPlatform({ mirror: true });
       const mirror = p.core.draftMirror!;
-      const onRemote = (ref: string) => run('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: p.repository }).then((r) => r.stdout.trim(), () => null);
+      const onRemote = (ref: string) => remoteRef(p.repository, ref);
       const file = (draft: string, path: string) => `/workspace/${encodeURIComponent(draft)}/file?path=${encodeURIComponent(`${KB}/${path}`)}`;
 
       await p.tool('create_branch', { branch: 'main', name: 'admin/never-pushed' });

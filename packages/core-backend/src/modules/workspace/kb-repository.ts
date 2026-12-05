@@ -738,7 +738,8 @@ export class KbRepository implements IKbRepository {
           await this.git(['update-ref', '-d', `refs/remotes/origin/${branch}`]).catch(() => undefined);
         }
       };
-      if (!fresh) await (this.besideMirror ? this.besideFetch(ask) : ask());
+      // After it, the mirror's own check that no draft was moved back (`fetched`), as after the fetch of every branch.
+      if (!fresh) await (this.besideMirror ? this.besideFetch(ask).finally(() => this.besideMirror?.fetched().catch(() => undefined)) : ask());
       // As the administrator, from reading the local ref to the config
       // writes: the worktree list is the one thing git does not lock (a prune
       // beside another branch's `worktree add` can take the entry being

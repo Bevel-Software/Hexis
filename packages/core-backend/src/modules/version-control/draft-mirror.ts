@@ -179,6 +179,9 @@ export class DraftMirror {
       if (absent(err)) throw new MirrorDoesNotHoldError(to);
       throw err;
     }
+    // And a commit: a draft's tip is read as one everywhere, and any other object held as its tip would fail every read of it.
+    const kind = (await this.git(['cat-file', '-t', to])).trim();
+    if (kind !== 'commit') throw new Error(`the mirror moves a branch to a commit, and ${to} is a ${kind}`);
     return this.aroundFetch(() => this.advanceHeld(branch, from, to));
   }
 
@@ -567,13 +570,12 @@ export class DraftMirrorWorker {
   }
 
   async stop(): Promise<void> {
-    // Only the worker that was pushing makes the pass on the way out: a
-    // server-worker that never held the lease is stopped too, and has no pass to finish.
-    const started = this.timer !== null;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    // No last pass on the way out: a worker is stopped when it gives the
+    // lease up, and a push made after that would be made beside the next
+    // holder's. What is still ahead stays marked, and the next holder's first
+    // pass pushes it.
     await this.pass;
-    // What is still ahead is pushed once more on the way out, so a restart leaves as little waiting as it can.
-    if (started) await this.mirror.pushDue().catch(() => undefined);
   }
 }
