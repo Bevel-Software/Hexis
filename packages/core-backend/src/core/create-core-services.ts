@@ -2199,7 +2199,9 @@ async function buildCoreServices(
           // An address with no account (erased since the save) has no one for a reaction to act as.
           if (byUser) gitService.reportBundleLanded(workspaceId, branch, byUser, paths);
         },
-        () => undefined,
+        (err: unknown) => {
+          logger('draft-bundler').warn(`${branch}: the author of a landed bundle could not be looked up, so nothing reacts to it:`, { err });
+        },
       );
     },
   });

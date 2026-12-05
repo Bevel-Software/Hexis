@@ -246,7 +246,8 @@ export class DraftBundler {
       // to the placeholder: published as they are, the commits would carry
       // the erased name for good. Asked again just before they are
       // published, and made again from the rows as they are now.
-      if (attempt < PUSH_ATTEMPTS && (await this.authorsChanged(workspaceId, landing))) {
+      if (await this.authorsChanged(workspaceId, landing)) {
+        if (attempt >= PUSH_ATTEMPTS) throw new Error(`${branch}: its saves' authors kept changing while they were bundled; they stay, and the next pass tries again`);
         log.info(`${branch}: a save's author changed while its bundle was made; made again`);
         continue;
       }
