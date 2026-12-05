@@ -42,7 +42,7 @@ import {
   isMissingRemoteBranchFailure,
 } from '../../shared/domain-errors.js';
 import { redactSecret, urlQuerySecrets } from '../../shared/redact-secret.js';
-import { hasSetAsideCopy, setAsideClone, setAsideRepository, setAsideRootFor, setAsideStamp } from './set-aside-clone.js';
+import { setAsideClone, setAsideRepository, setAsideRootFor, setAsideStamp } from './set-aside-clone.js';
 import { workingCopyShape } from './kb-repository.js';
 import { readTmpRef, stageTmpRef, statTmpRef, sweepTmpFolder, TMP_MAX_AGE_MS, type TmpFileStat } from './workspace-tmp.js';
 import type { IKbRepository } from './kb-repository.contract.js';
@@ -2515,10 +2515,9 @@ export class WorkspaceService implements IWorkspaceService {
 
   /**
    * See `IWorkspaceService.workingCopyOf`. Absent means ENOENT; EACCES, EIO
-   * and the like throw. The folder is read before the set-aside root, so a
-   * set-aside that moves it in between is found there.
+   * and the like throw.
    */
-  async workingCopyOf(workspaceId: string): Promise<'live' | 'live-and-set-aside' | 'set-aside' | 'gone'> {
+  async workingCopyOf(workspaceId: string): Promise<'live' | 'gone'> {
     if (!workspaceId) throw new Error('Invalid workspace ID');
     const workspaceDir = this.workspaceDirWithinRoot(workspaceId);
     let live = this.branchDirs.has(branchForWorkspaceId(workspaceId));
@@ -2534,8 +2533,6 @@ export class WorkspaceService implements IWorkspaceService {
         throw new Error(`Workspace "${workspaceId}" has a folder but no working copy.`);
       }
     }
-    const setAside = await hasSetAsideCopy(setAsideRootFor(this.workspacesRoot, this.setAsideRoot), workspaceId);
-    if (setAside) return live ? 'live-and-set-aside' : 'set-aside';
     return live ? 'live' : 'gone';
   }
 

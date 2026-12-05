@@ -4491,19 +4491,19 @@ export class VersionControlService implements IVersionControlService {
    * branch) whose save has nothing left to push: the file is the same in the
    * working copy as at HEAD, and the shared repository holds HEAD's version of
    * it (`GitService.unpublishedPaths`, one fetch and one reservation per
-   * working copy). A row whose workspace folder is shown absent, with no
-   * set-aside copy of it, is removed too (`IWorkspaceService.workingCopyOf`):
-   * nothing is left that could hold its bytes; a folder that cannot be read
-   * is not absent. A row of a workspace that was ever set aside (a replaced
-   * or moved repository) is held to more: the set-aside copy may hold its
-   * bytes, so it is removed only when, besides the above, the live working
-   * copy's HEAD holds a commit made after the row was queued (after the
-   * latest row of that file, when it has several) that changed the file —
-   * a later save of it, landed by whichever tool saved it. With no live
-   * working copy beside the set-aside one, it is kept. Every other row is
-   * kept — its change is missing, or the check could not be made. A person
-   * lands any kept row by saving the file again, and this check then finds
-   * it settled.
+   * working copy). A row whose workspace folder is shown absent is removed
+   * too (`IWorkspaceService.workingCopyOf`): no working copy is left that
+   * could hold its bytes; a folder that cannot be read is not absent. Every
+   * other row is kept — its change is missing, or the check could not be
+   * made. A person lands any kept row by saving the file again, and this
+   * check then finds it settled.
+   *
+   * What marked the row makes no difference, the knowledge-base repository
+   * being replaced or moved included: such a row is checked against the
+   * working copy that took the old one's place, and cleared by the same rule.
+   * The copy that was set aside is kept on disk and is not read here, so what
+   * only it holds stays there with no row pointing at it (an accepted
+   * consequence: Specification, Decision 5).
    *
    * Asked before a merge out of a branch is refused over such rows, and once
    * at startup. Never throws: a working copy that cannot be checked keeps its
@@ -4513,11 +4513,6 @@ export class VersionControlService implements IVersionControlService {
    * and no notice; the notice went out when the row was marked. `pending`
    * and `running` rows are never read or touched here.
    *
-   * Where the working copy is (`workingCopyOf`) is asked again after the git
-   * check, and a row is removed only when both answers agree: a replacement
-   * that set the copy aside while it was checked, and put a fresh clone in
-   * its place, is seen there, and its rows are kept. One that sets it aside
-   * after the second answer moved the copy the check had already read whole.
    * The check and the delete are not one reservation, and need not be: a
    * `needs_attention` row is driven by nobody, so nothing can change what it
    * stands for in between, and a save of the same file made meanwhile is a
@@ -4543,29 +4538,9 @@ export class VersionControlService implements IVersionControlService {
       const { workspaceId, branch: rowBranch } = group[0]!;
       try {
         const copy = await workingCopies.workingCopyOf(workspaceId);
-        if (copy === 'set-aside') {
-          log.info(
-            `kept ${group.length} stuck save(s) on ${printable(rowBranch)}: a set-aside copy of workspace ` +
-              `${printable(workspaceId)} may hold them; saving a file again clears its row`,
-          );
-          continue;
-        }
-        // Beside a set-aside copy, the live one settles a row only with a save of its file made after the row.
-        const savedAfter = new Map<string, Date>();
-        if (copy === 'live-and-set-aside') {
-          for (const r of group) {
-            const latest = savedAfter.get(r.path);
-            if (!latest || r.queuedAt > latest) savedAfter.set(r.path, r.queuedAt);
-          }
-        }
         const unpublished = copy === 'gone'
           ? new Set<string>()
-          : await beforeDeadline(
-            this.git.unpublishedPaths(workspaceId, rowBranch, group.map((r) => r.path), savedAfter),
-            deadline,
-          );
-        const after = await workingCopies.workingCopyOf(workspaceId);
-        if (after !== copy) throw new Error(`its working copy went from "${copy}" to "${after}" while it was checked`);
+          : await beforeDeadline(this.git.unpublishedPaths(workspaceId, rowBranch, group.map((r) => r.path)), deadline);
         done.push(...group.filter((r) => !unpublished.has(r.path)).map((r) => r.id));
       } catch (err) {
         log.warn(

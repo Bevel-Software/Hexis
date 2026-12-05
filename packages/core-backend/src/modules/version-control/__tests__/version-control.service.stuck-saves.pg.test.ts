@@ -74,13 +74,7 @@ async function makeWorld(): Promise<World> {
     await fs.writeFile(path.join(seed, `Data/QA/${name}.md`), `# ${name}\n`);
   }
   await runGit(seed, ['add', '.']);
-  // The files existed before the incident's rows were queued: a set-aside row clears only on a change made after it.
-  process.env.GIT_COMMITTER_DATE = '2026-11-01T00:00:00Z';
-  try {
-    await runGit(seed, ['commit', '-m', 'seed', '--date=2026-11-01T00:00:00Z']);
-  } finally {
-    delete process.env.GIT_COMMITTER_DATE;
-  }
+  await runGit(seed, ['commit', '-m', 'seed']);
   await runGit(seed, ['push', 'origin', MAIN]);
   await runGit(seed, ['push', 'origin', `${MAIN}:${DRAFT}`]);
   await runGit(upstream, ['symbolic-ref', 'HEAD', `refs/heads/${MAIN}`]);
@@ -95,8 +89,7 @@ async function makeWorld(): Promise<World> {
     await runGit(dir, ['config', 'user.name', 'Workspace']);
   }
 
-  // Where a workspace's files are is the real service's answer over the same folders: absence only, never a failed read,
-  // and a set-aside copy (under `<root>/replaced-working-copies`, the default beside the workspaces root) counts.
+  // Where a workspace's files are is the real service's answer over the same folders: absence only, never a failed read.
   const realWorkspaces = newWorkspaceService(workspaceRoot, upstream, testKbContext(), realDisk());
   const workspaces = {
     workingCopyOf: (id: string) => realWorkspaces.workingCopyOf(id),
@@ -360,7 +353,7 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
   );
 
   it(
-    'removes a row whose working copy no longer exists, in place or set aside',
+    'removes a row whose working copy no longer exists',
     async () => {
       const w = world;
       await stuckRow(w, { path: `${KB}/Data/QA/a.md`, workspaceId: 'a-deleted-branch' });
@@ -371,107 +364,33 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
   );
 
   it(
-    'keeps a row whose working copy was set aside when the repository was replaced, and refuses as before',
+    'a copy set aside when the repository was replaced changes nothing: its rows clear by the same rule, and the copy stays',
     async () => {
       const w = world;
-      // Where a set-aside puts a working copy: <set-aside root>/<stamp>/<workspace id>. Its folder under the workspaces root is gone.
-      await fs.mkdir(path.join(w.root, 'replaced-working-copies', '2026-11-03T10-00-00-000Z', 'replaced', '.git'), { recursive: true });
+      // Where a set-aside puts a working copy: <set-aside root>/<stamp>/<workspace id>.
+      const setAside = (workspaceId: string) => path.join(w.root, 'replaced-working-copies', '2026-11-03T10-00-00-000Z', workspaceId);
+      await fs.mkdir(path.join(setAside('replaced'), '.git'), { recursive: true });
+      await fs.mkdir(path.join(setAside(workspaceIdForBranch(MAIN)), '.git'), { recursive: true });
+      await fs.writeFile(path.join(setAside(workspaceIdForBranch(MAIN)), 'a.md'), '# a, never pushed
+');
+
+      // Only the set-aside copy is left of this workspace: no working copy, so its row goes.
       await stuckRow(w, { path: `${KB}/Data/QA/a.md`, workspaceId: 'replaced' });
-      expect(await w.svc.mergeBranch(alice, MAIN, DRAFT)).toMatchObject({ kind: 'pending-commits', pending: 1 });
-      await w.svc.clearEscalatedCommits();
-      expect(await rowsLeft(w)).toEqual([{ path: `${KB}/Data/QA/a.md`, status: 'needs_attention' }]);
-      expect(w.logs.filter((l) => l.startsWith('kept 1 stuck save(s)'))).toHaveLength(2);
-    },
-    PG_TEST_TIMEOUT,
-  );
+      // Beside a set-aside copy, the working copy in place decides: clean.md has nothing left to push, dirty.md has.
+      await stuckRow(w, { path: `${KB}/Data/QA/clean.md` });
+      await stuckRow(w, { path: `${KB}/Data/QA/dirty.md` });
+      await fs.writeFile(path.join(w.repo(MAIN), 'Data/QA/dirty.md'), '# dirty, saved and never committed
+');
 
-  it(
-    'keeps a settled row of a workspace that was set aside when no save of its file has landed since it was queued',
-    async () => {
-      const w = world;
-      // Settled in the live working copy: without the set-aside copy this row would clear (the first test).
-      await laterSave(w, 'a.md', '# a, saved again\n');
-      // Queued after that save, so the save does not stand for it.
-      await stuckRow(w, { path: `${KB}/Data/QA/a.md`, queuedAt: new Date(Date.now() + 5_000) });
-      // The copy that was set aside may still hold the bytes the row was escalated for.
-      await fs.mkdir(path.join(w.root, 'replaced-working-copies', '2026-11-03T10-00-00-000Z', workspaceIdForBranch(MAIN), '.git'), { recursive: true });
-      expect(await w.svc.mergeBranch(alice, MAIN, DRAFT)).toMatchObject({ kind: 'pending-commits', pending: 1 });
-      expect(await rowsLeft(w)).toEqual([{ path: `${KB}/Data/QA/a.md`, status: 'needs_attention' }]);
-    },
-    PG_TEST_TIMEOUT,
-  );
-
-  it(
-    'a row of a workspace that was set aside clears once a later save of its file has landed, by a direct commit or the queue',
-    async () => {
-      const w = world;
-      await fs.mkdir(path.join(w.root, 'replaced-working-copies', '2026-11-03T10-00-00-000Z', workspaceIdForBranch(MAIN), '.git'), { recursive: true });
-      for (const name of ['a', 'b', 'clean']) await stuckRow(w, { path: `${KB}/Data/QA/${name}.md` });
       expect(await w.svc.mergeBranch(alice, MAIN, DRAFT)).toMatchObject({
         kind: 'pending-commits',
-        stuck: { files: [`${KB}/Data/QA/a.md`, `${KB}/Data/QA/b.md`, `${KB}/Data/QA/clean.md`], more: 0 },
+        stuck: { files: [`${KB}/Data/QA/dirty.md`], more: 0 },
       });
-
-      // a.md committed and pushed directly, as a batch write (`write_files`) lands it; b.md through the queue.
-      await laterSave(w, 'a.md', '# a, saved again after the replacement\n');
-      const notify = await saveAgain(w, 'b.md', '# b, saved again after the replacement\n');
-
-      // clean.md was never saved again: its row stays and still refuses the merge.
-      expect(await w.svc.mergeBranch(alice, MAIN, DRAFT)).toMatchObject({
-        kind: 'pending-commits',
-        stuck: { files: [`${KB}/Data/QA/clean.md`], more: 0 },
-      });
-      expect(await rowsLeft(w)).toEqual([{ path: `${KB}/Data/QA/clean.md`, status: 'needs_attention' }]);
-      for (const name of ['a', 'b']) {
-        expect(w.logs).toContain(
-          `cleared a stuck save with nothing left to push: branch="${MAIN}" path="${KB}/Data/QA/${name}.md" queued=${NOV_2.toISOString()}`,
-        );
-      }
-      expect(notify).not.toHaveBeenCalled();
-
-      // Deleting the file is a later save of it too; then nothing blocks the merge.
-      await laterSave(w, 'clean.md', null);
-      expect(await w.svc.mergeBranch(alice, MAIN, DRAFT)).toMatchObject({ kind: 'merged' });
-      expect(await rowsLeft(w)).toEqual([]);
-    },
-    PG_TEST_TIMEOUT,
-  );
-
-  it(
-    'of several stuck rows of one file of a set-aside workspace, none clears before a save made after the latest of them',
-    async () => {
-      const w = world;
-      await fs.mkdir(path.join(w.root, 'replaced-working-copies', '2026-11-03T10-00-00-000Z', workspaceIdForBranch(MAIN), '.git'), { recursive: true });
-      await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
-      await laterSave(w, 'a.md', '# a, saved between the two failed saves\n');
-      await stuckRow(w, { path: `${KB}/Data/QA/a.md`, queuedAt: new Date(Date.now() + 5_000) });
-      // Beside them, a path that is not a valid one stays without failing the check of the others.
-      await stuckRow(w, { path: `${KB}/../escape.md` });
-      await stuckRow(w, { path: `${KB}/Data/QA/b.md` });
-      await laterSave(w, 'b.md', '# b, saved again\n');
-
-      expect(await w.svc.mergeBranch(alice, MAIN, DRAFT)).toMatchObject({ kind: 'pending-commits', pending: 3 });
-      expect((await rowsLeft(w)).map((r) => r.path)).toEqual([`${KB}/../escape.md`, `${KB}/Data/QA/a.md`, `${KB}/Data/QA/a.md`]);
-    },
-    PG_TEST_TIMEOUT,
-  );
-
-  it(
-    'keeps a settled row when its working copy is set aside while it is checked',
-    async () => {
-      const w = world;
-      await laterSave(w, 'a.md', '# a, saved again\n');
-      await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
-      // A replacement lands during the git check: the copy is set aside (a fresh clone takes its place).
-      const check = w.git.unpublishedPaths.bind(w.git);
-      vi.spyOn(w.git, 'unpublishedPaths').mockImplementation(async (...args) => {
-        const answer = await check(...args);
-        await fs.mkdir(path.join(w.root, 'replaced-working-copies', '2026-11-24T10-00-00-000Z', workspaceIdForBranch(MAIN), '.git'), { recursive: true });
-        return answer;
-      });
-      expect(await w.svc.mergeBranch(alice, MAIN, DRAFT)).toMatchObject({ kind: 'pending-commits', pending: 1 });
-      expect(await rowsLeft(w)).toEqual([{ path: `${KB}/Data/QA/a.md`, status: 'needs_attention' }]);
-      expect(w.logs.some((l) => l.startsWith('could not check 1 stuck save(s)'))).toBe(true);
+      expect(await rowsLeft(w)).toEqual([{ path: `${KB}/Data/QA/dirty.md`, status: 'needs_attention' }]);
+      // Nothing of the set-aside copy was read or removed.
+      expect(await fs.readFile(path.join(setAside(workspaceIdForBranch(MAIN)), 'a.md'), 'utf8')).toBe('# a, never pushed
+');
+      expect(w.gitCalls.some((c) => c.cwd.includes('replaced-working-copies'))).toBe(false);
     },
     PG_TEST_TIMEOUT,
   );

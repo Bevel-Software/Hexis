@@ -386,9 +386,11 @@ export class PendingCommitsService {
    * file, overwritten by a change nobody made to it.
    *
    * `needs_attention`, not deleted — the same rule as everything else about a
-   * replacement: the reason is on the row, and while the copy that was set
-   * aside is kept, the row is removed only once a later save of the file has
-   * landed on its branch (`VersionControlService.clearEscalatedCommits`).
+   * replacement: the reason is on the row, and the working copy that was set
+   * aside keeps the bytes. The row itself is cleared by the ordinary rule
+   * (`VersionControlService.clearEscalatedCommits`), which reads the new
+   * working copy: once that one has nothing of the file left to push, the row
+   * goes, and the set-aside copy stays on disk for a person to look in.
    * `running` rows go too: the worker checks the row back in when it finishes,
    * and a row it is mid-flight with is exactly one whose destination just
    * changed under it.
