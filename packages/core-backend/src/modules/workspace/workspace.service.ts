@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import { logger } from '../../shared/logging.js';
+import { draftAuthorOf } from '../../shared/draft-author.js';
 
 const log = logger('workspace');
 import path from 'node:path';
@@ -3355,10 +3356,7 @@ export class WorkspaceService implements IWorkspaceService {
    * the lock `author` holds), so the person need not be passed down by hand.
    */
   writingAs<T>(author: DraftAuthor, op: () => Promise<T>): Promise<T> {
-    return this.writer.run(
-      { email: author.email, name: author.name, ...(author.madeBy ? { madeBy: author.madeBy } : {}) },
-      op,
-    );
+    return this.writer.run(draftAuthorOf(author), op);
   }
 
   private authorOf(given: DraftAuthor | undefined): DraftAuthor | undefined {

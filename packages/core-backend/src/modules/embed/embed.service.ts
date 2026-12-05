@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import type { AuthUser, IGitService, IVersionControlService } from '@bevel-software/platform-shared';
 import { suggestionsBranchPrefixFor } from '@bevel-software/platform-shared';
 import { logger } from '../../shared/logging.js';
+import { draftAuthorOf } from '../../shared/draft-author.js';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { IAccessControl } from '../access/index.js';
@@ -468,7 +469,7 @@ export class EmbedService implements IEmbedService {
     // app's file routes take around a write whose decision spans more than
     // one call — and the write inside takes the same turn, re-entrantly.
     await this.workspaceService.withPathTurn(workspace.id, wsPath, async () => {
-      await this.workspaceService.writeFile(workspace.id, wsPath, content, { author: user });
+      await this.workspaceService.writeFile(workspace.id, wsPath, content, { author: draftAuthorOf(user) });
       // Scoped to the one path this proposal is about: the suggestions branch
       // is shared by everything this person has proposed, and a bare commit
       // would sweep in another in-flight write of theirs under this message.

@@ -101,7 +101,10 @@ function makeService(
     git,
     prs,
     { mergePr } as unknown as IChangeRequestReviewService,
-    { getOrCreateForBranch: vi.fn(async () => ({ id: 'ws-draft' })) } as unknown as WorkspaceService,
+    {
+      getOrCreateForBranch: vi.fn(async () => ({ id: 'ws-draft' })),
+      openForReading: vi.fn(async () => ({ id: 'ws-draft' })),
+    } as unknown as WorkspaceService,
     { canWriteBatchAtRef } as unknown as IAccessControl,
     { acquire, get: vi.fn(async () => null) } as unknown as FileLockService,
     { queuedOnBranch: vi.fn(async () => ({ queued: 0, stuck: 0, needsAttention: null })) } as unknown as PendingCommitsService,
