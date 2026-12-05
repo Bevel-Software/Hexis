@@ -93,7 +93,9 @@ const exists = (p: string) => fs.access(p).then(() => true, () => false);
 function tables() {
   type Save = DraftSaveRecord & { workspaceId: string; branch: string; saveId: string };
   const saves = new Map<string, Save>();
-  const rows = new Map<string, { blobId: string | null; notedAt: Date }>();
+  const rows = new Map<string, { blobId: string | null; notedAt: Date; stamp: number }>();
+  /** The table's clock, as a count: each change of a row is later than every `clock()` read before it. */
+  let tick = 0;
   let n = 0;
   const store = () => new GitDraftStore(new NodeGitRunner(), repositoryDir());
   const objects = () => new GitStoreObjects(new NodeGitRunner(), repositoryDir());
@@ -106,13 +108,24 @@ function tables() {
       own(ws);
       const made: string[] = [];
       for (const e of entries) {
-        if (!isDiffable(e.path) || rows.has(e.path)) continue;
-        rows.set(e.path, { blobId: e.before === null ? null : await store().putContent(e.before), notedAt: new Date() });
+        if (!isDiffable(e.path)) continue;
+        const held = rows.get(e.path);
+        // A row that stands is stamped as changed again, as the table's is.
+        if (held) {
+          held.stamp = ++tick;
+          continue;
+        }
+        rows.set(e.path, { blobId: e.before === null ? null : await store().putContent(e.before), notedAt: new Date(), stamp: ++tick });
         made.push(e.path);
       }
       return made;
     },
-    confirm: async (ws, paths) => (own(ws), paths.forEach((p) => rows.delete(p))),
+    // Only the rows no agent changed again since `asOf`, as the table's `confirm` removes them.
+    confirm: async (ws, paths, asOf) => {
+      own(ws);
+      for (const p of paths) if (asOf === undefined || (rows.get(p)?.stamp ?? 0) <= Number(asOf.at)) rows.delete(p);
+    },
+    clock: async () => ({ at: String(tick) }),
     rows: async (ws) => (own(ws), new Map(rows)),
     before: async (ws, p) => {
       own(ws);

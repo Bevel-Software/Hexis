@@ -64,6 +64,28 @@ describe.skipIf(!PG_ADMIN_URL)('DraftReviewLedger', () => {
     expect([...store.held.keys()].sort()).toEqual(["id-of:as it was", "id-of:bob's", 'id-of:notes']);
   });
 
+  it('keeps the row of a file an agent changed again after the review read it, and removes the ones it did not', async () => {
+    const ledger = new DraftReviewLedger(db, content());
+    const ws = 'eve%2Fdraft';
+    await ledger.noteBefore(ws, [
+      { path: 'Seen.md', before: Buffer.from('before') },
+      { path: 'Again.md', before: Buffer.from('before') },
+    ]);
+    // The review reads both files now...
+    const asOf = await ledger.clock();
+    await new Promise((r) => setTimeout(r, 20));
+    // ...and an agent saves one of them again before the review confirms.
+    await ledger.noteBefore(ws, [{ path: 'Again.md', before: Buffer.from('what the person saw') }]);
+
+    await ledger.confirm(ws, ['Seen.md', 'Again.md'], asOf);
+    expect([...(await ledger.rows(ws)).keys()]).toEqual(['Again.md']);
+    // Its row still holds what the file was before the first change: the whole change is shown again.
+    expect((await ledger.before(ws, 'Again.md'))!.before!.toString()).toBe('before');
+    // A person's own save confirms the file whatever came before.
+    await ledger.confirm(ws, ['Again.md']);
+    expect((await ledger.rows(ws)).size).toBe(0);
+  });
+
   it('removes the rows a person confirms: by path, below a folder, and all of a draft, and no other', async () => {
     const ledger = new DraftReviewLedger(db, content());
     const ws = 'cat%2Fdraft';

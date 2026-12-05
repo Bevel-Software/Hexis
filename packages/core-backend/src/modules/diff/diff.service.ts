@@ -126,9 +126,11 @@ export class DiffService implements IDiffService {
       const rows = this.draftRows(side);
       if (rows) {
         // A draft with no checkout: the file is confirmed as it is, and its row goes. Nothing is made on disk.
+        // Only as it stood when this was asked: a save an agent makes while this runs keeps its row (`asOf`).
+        const asOf = await rows.clock();
         await this.resolvePair(workspaceId, relativePath, side.workspaceDir);
         const key = this.repoPathOf(relativePath);
-        if (key !== null) await rows.confirm(workspaceId, [key]);
+        if (key !== null) await rows.confirm(workspaceId, [key], asOf);
         return this.sessionUnlocked(workspaceId);
       }
       await this.ensureSeededUnlocked(workspaceId);
@@ -149,7 +151,10 @@ export class DiffService implements IDiffService {
   }
 
   async forgetDraft(workspaceId: string): Promise<void> {
-    await this.draftLedger?.clear(workspaceId);
+    // In the workspace's turn, as every read and settlement of the ledger is: never beside one of them.
+    await this.mutex.run(workspaceId, async () => {
+      await this.draftLedger?.clear(workspaceId);
+    });
   }
 
   async acceptAll(workspaceId: string, paths?: string[]): Promise<void> {
@@ -158,9 +163,12 @@ export class DiffService implements IDiffService {
       const rows = this.draftRows(side);
       if (rows) {
         // A draft with no checkout: every pending file the caller may accept is confirmed as it is.
+        // What is confirmed is what was read: a file an agent saves again
+        // between the read and the confirmation keeps its row, and is shown again.
+        const asOf = await rows.clock();
         const allowed = paths ? new Set(paths) : null;
         const pending = (await this.pendingOfDraft(workspaceId, side, rows)).filter((c) => !allowed || allowed.has(c.path));
-        await rows.confirm(workspaceId, pending.map((c) => this.repoPathOf(c.path)!));
+        await rows.confirm(workspaceId, pending.map((c) => this.repoPathOf(c.path)!), asOf);
         return;
       }
       // Accepting changes the ledger: read from the checkout, made if missing, as before.
@@ -189,6 +197,10 @@ export class DiffService implements IDiffService {
       if (rows) {
         // A draft with no checkout: each file's row says what to put back.
         // Nothing is made on disk; the caller writes the plan as saves.
+        // A row goes here only as it stood when the plan was read (`asOf`):
+        // the caller has no lock on these files yet, and an agent's save
+        // that lands meanwhile is a change this plan knows nothing of.
+        const asOf = await rows.clock();
         const writes: { path: string; content: Buffer }[] = [];
         const deletes: string[] = [];
         const settled: string[] = [];
@@ -203,7 +215,7 @@ export class DiffService implements IDiffService {
           else if ((await side.read(fileAbs)) !== null) deletes.push(rel);
           else settled.push(key);
         }
-        await rows.confirm(workspaceId, settled);
+        await rows.confirm(workspaceId, settled, asOf);
         return { workspaceDir: side.workspaceDir, writes, deletes };
       }
       await this.ensureSeededUnlocked(workspaceId);
@@ -307,6 +319,7 @@ export class DiffService implements IDiffService {
     const pending: PendingChange[] = [];
     const settled: string[] = [];
     const now = Date.now();
+    const asOf = await rows.clock();
     for (const [key, row] of await rows.rows(workspaceId)) {
       const rel = `${this.kbDirName}/${key}`;
       if (!isDiffable(rel)) continue;
@@ -318,7 +331,8 @@ export class DiffService implements IDiffService {
       if (change) pending.push(change);
       else if (now - row.notedAt.getTime() > SETTLED_AFTER_MS) settled.push(key);
     }
-    await rows.confirm(workspaceId, settled);
+    // Only the rows as they were read: one an agent changed again meanwhile is no longer settled.
+    await rows.confirm(workspaceId, settled, asOf);
     pending.sort((a, b) => a.path.localeCompare(b.path));
     return pending;
   }
@@ -606,7 +620,10 @@ export interface DraftReviewRows {
   rows(workspaceId: string): Promise<Map<string, DraftReviewRow>>;
   before(workspaceId: string, path: string): Promise<{ before: Buffer | null } | undefined>;
   bytesOf(blobId: string): Promise<Buffer>;
-  confirm(workspaceId: string, paths: readonly string[]): Promise<void>;
+  /** `asOf` (from `clock`, taken before the files were read): only the rows no agent changed again since. */
+  confirm(workspaceId: string, paths: readonly string[], asOf?: { readonly at: string }): Promise<void>;
+  /** The moment now, on the clock the rows are stamped with. */
+  clock(): Promise<{ readonly at: string }>;
   clear(workspaceId: string): Promise<void>;
 }
 

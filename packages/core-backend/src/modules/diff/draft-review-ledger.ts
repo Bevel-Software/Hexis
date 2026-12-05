@@ -1,4 +1,4 @@
-import { and, eq, inArray, like, or } from 'drizzle-orm';
+import { and, eq, inArray, like, or, sql } from 'drizzle-orm';
 import type { Database } from '../database/index.js';
 import { draftReviewBaselines } from '../database/index.js';
 import { canonicalWorkspaceId } from '../../shared/workspace-id.js';
@@ -10,6 +10,11 @@ export interface ReviewContent {
   put(bytes: Buffer): Promise<string>;
   /** The bytes of a content id. */
   get(id: string): Promise<Buffer>;
+}
+
+/** A moment on the database's clock (`DraftReviewLedger.clock`), kept as the database wrote it. */
+export interface ReviewInstant {
+  readonly at: string;
 }
 
 /**
@@ -46,6 +51,15 @@ export class DraftReviewLedger {
       .select({ path: draftReviewBaselines.path })
       .from(draftReviewBaselines)
       .where(and(eq(draftReviewBaselines.workspaceId, ws), inArray(draftReviewBaselines.path, [...shown.keys()])));
+    // A row that stands is marked as changed again now: a review that read
+    // the file a moment ago and is about to confirm it must not take the row
+    // with it (`confirm`'s `asOf`), or this change would never be shown.
+    if (held.length > 0) {
+      await this.db
+        .update(draftReviewBaselines)
+        .set({ notedAt: sql`now()` })
+        .where(and(eq(draftReviewBaselines.workspaceId, ws), inArray(draftReviewBaselines.path, held.map((r) => r.path))));
+    }
     for (const row of held) shown.delete(row.path);
     if (shown.size === 0) return [];
     const rows: Array<{ workspaceId: string; path: string; blobId: string | null }> = [];
@@ -55,12 +69,36 @@ export class DraftReviewLedger {
     return made.map((r) => r.path);
   }
 
-  /** The person confirmed these files as they are now (their own save, or an accept): their rows go. */
-  async confirm(workspaceId: string, paths: readonly string[]): Promise<void> {
+  /**
+   * The person confirmed these files as they are now (their own save, or an
+   * accept): their rows go. `asOf` (from {@link clock}, taken before the
+   * files were read): only the rows no agent has changed again since. A
+   * review confirms what it READ, and an agent's save that landed between
+   * the read and this call is a change the person has not seen: its row
+   * stays, and the file is shown again.
+   */
+  async confirm(workspaceId: string, paths: readonly string[], asOf?: ReviewInstant): Promise<void> {
     if (paths.length === 0) return;
     await this.db
       .delete(draftReviewBaselines)
-      .where(and(eq(draftReviewBaselines.workspaceId, canonicalWorkspaceId(workspaceId)), inArray(draftReviewBaselines.path, [...paths])));
+      .where(
+        and(
+          eq(draftReviewBaselines.workspaceId, canonicalWorkspaceId(workspaceId)),
+          inArray(draftReviewBaselines.path, [...paths]),
+          // Compared in the database, as the column's own type: no trip through this process's clock or time zone.
+          ...(asOf ? [sql`${draftReviewBaselines.notedAt} <= ${asOf.at}::timestamp`] : []),
+        ),
+      );
+  }
+
+  /**
+   * The database's clock now, as `noted_at` is written with it: the two
+   * compare whatever the server-workers' own clocks and time zones say.
+   */
+  async clock(): Promise<ReviewInstant> {
+    const result = (await this.db.execute(sql`select now()::timestamp::text as at`)) as unknown;
+    const rows = (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as Array<{ at: string }>;
+    return { at: rows[0]!.at };
   }
 
   /** {@link confirm} for a path and, when it is a folder, every file below it. */
