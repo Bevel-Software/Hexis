@@ -116,8 +116,7 @@ allowed: never rely on an Allow being kept. Don't allow runs nothing and rejects
 the call with `denied` (`error.message` and `error.code` are both
 `'denied'`). It is never remembered: the next writing call asks again. The
 card is the app's, outside the frame: the page cannot draw, dismiss or answer
-it. An Allow covers the page's code, not the files that code
-reads.
+it. An Allow covers the page's code, and what it does may depend on the files it reads.
 Every call a page makes is recorded in the Audit log under the viewer, with
 the page's path as the agent; a denied call is recorded as refused.
 
