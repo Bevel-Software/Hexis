@@ -18,7 +18,7 @@ const execFileAsync = promisify(execFile);
 /**
  * A branch's reads are answered from the map of the commit its checkout
  * stands on (`HeadMaps`), not only from the checkout. The bot rules must hold
- * there too: a bot is not part of `everyone`, holds no role (a role that
+ * there too: a bot is part of `everyone`, holds no role (a role that
  * folds one of its groups in included) and is never admin, not even when it
  * is listed as the deployment's admin. A map is keyed by commit and holds the
  * rules of that commit, never a person's verdict, so the bot is told apart
@@ -167,7 +167,8 @@ describe('a bot on the head map’s path', () => {
   });
 
   it('answers the single gates as the batch gates do', async () => {
-    expect(await access.canRead('ws', BOT, 'Public/page.md')).toBe(false);
+    expect(await access.canRead('ws', BOT, 'Public/page.md')).toBe(true);
+    expect(await access.canWrite('ws', BOT, 'Public/page.md')).toBe(false);
     expect(await access.canRead('ws', BOT, 'Granted/notes.md')).toBe(true);
     expect(await access.canWrite('ws', BOT, 'Group/page.md')).toBe(true);
     expect(await access.canWrite('ws', BOT, 'Engineering/page.md')).toBe(false);
