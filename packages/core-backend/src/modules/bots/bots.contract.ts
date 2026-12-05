@@ -182,8 +182,8 @@ export type ResolvedConnection =
        *    users row id, or a legacy agent path) and `name` a fixed label
        *    that names no bot;
        *  - one connection of a list could not be judged
-       *    (`resolveConnections`): `id` is what the connection names, or
-       *    `unknown`, and `name` the legacy path, or "a bot".
+       *    (`resolveConnections`): `id` is what the connection names, and
+       *    `name` the legacy path, or "a bot".
        */
       bot: { id: string; name: string };
       /** The one sentence the connection answers with. */

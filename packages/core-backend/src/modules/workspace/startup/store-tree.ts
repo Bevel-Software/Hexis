@@ -341,9 +341,18 @@ export class StoreTree implements IFsProbe, ITreeWalker {
    * folder whose files the saves removed is gone. (A folder a person did not
    * ask to remove is kept by its placeholder, saved with the removal:
    * `keepFolderOf`.)
+   *
+   * A save no tree can hold beside the rest (a file where a folder of files
+   * is, or the other way round) is refused by throwing, unless `clashed` is
+   * given: it is then told of that save, which is left out, and the tree is
+   * the commit's with every other save. A save is checked for this when it
+   * is made, so it clashes only once the draft's commit has changed under it
+   * (a merge that turned a file into a folder); a read of the draft must not
+   * fail for that.
    */
   async withSaves(
     saves: ReadonlyArray<{ path: string; blobId: string | null; mode: string | null }>,
+    clashed?: (savePath: string, other: string) => void,
   ): Promise<StoreTree> {
     const tree = new StoreTree(this.root, this.commit, this.rootTree, this.objects);
     if (saves.length === 0) return tree;
@@ -355,13 +364,20 @@ export class StoreTree implements IFsProbe, ITreeWalker {
     for (const save of saves) if (save.blobId === null || save.mode === null) own.delete(save.path);
     for (const save of saves) {
       if (save.blobId !== null && save.mode !== null) {
-        own.set(save.path, { mode: save.mode, id: save.blobId, content: null });
         // A file where a folder of the commit was, or a folder where a file was, is not a tree git can hold.
-        for (const other of own.keys()) {
-          if (other.startsWith(`${save.path}/`) || save.path.startsWith(`${other}/`)) {
-            throw new Error(`a save of ${save.path} conflicts with ${other}: one is a file, the other a folder holding it`);
+        let other: string | undefined;
+        for (const held of own.keys()) {
+          if (held.startsWith(`${save.path}/`) || save.path.startsWith(`${held}/`)) {
+            other = held;
+            break;
           }
         }
+        if (other !== undefined) {
+          if (!clashed) throw new Error(`a save of ${save.path} conflicts with ${other}: one is a file, the other a folder holding it`);
+          clashed(save.path, other);
+          continue;
+        }
+        own.set(save.path, { mode: save.mode, id: save.blobId, content: null });
       }
     }
     tree.indexFolders();

@@ -990,7 +990,10 @@ export class WorkspaceService implements IWorkspaceService {
     const saves = rows.map((r) => r.saveId).join(',');
     const kept = this.savedTrees.get(branch);
     if (kept && kept.base === commitTree && kept.saves === saves) return { tree: kept.tree, accessSaved, savesKey: saves };
-    const tree = await commitTree.withSaves(rows);
+    // A save that no longer fits the draft's commit is left out of what is read, never a reason the draft cannot be read.
+    const tree = await commitTree.withSaves(rows, (savePath, other) => {
+      log.warn(`${branch}: a save of ${savePath} does not fit the draft's commit any more (${other} is there); the draft is read without it`);
+    });
     this.savedTrees.set(branch, { base: commitTree, saves, tree });
     return { tree, accessSaved, savesKey: saves };
   }

@@ -29,7 +29,7 @@ import { SourceHeadMovedError } from '../source-head-moved-error.js';
 import { frontmatterHead, frontmatterHeadOfBytes, type IAccessControl } from '../../access/index.js';
 import { AccessDeniedError, PushAccessRefusedError, fencedHead } from '../../access-model/index.js';
 import { canonicalEmail } from '../../../shared/email-identity.js';
-import { madeByTrailer } from '../made-by.js';
+import { madeByTrailer, withMadeBy } from '../made-by.js';
 import { MirrorDoesNotHoldError, type DraftMirror } from '../draft-mirror.js';
 import { ORIGIN_FETCH_REFSPEC, WorkspaceIdMutex, type WorkspaceMutex, assertInsideRepo, cloneTrackingConfigArgs, fetchEveryBranchArgs, readRefSha } from '../../kb-fs/index.js';
 import { isAbsence } from '../../../shared/fs.contract.js';
@@ -294,13 +294,6 @@ async function existsForCommitCheck(absolutePath: string): Promise<boolean> {
 function madeByArgs(madeBy: { name: string; email: string } | undefined): string[] {
   const trailer = madeByTrailer(madeBy);
   return trailer ? ['-m', trailer] : [];
-}
-
-/** `message` with that trailer as its last paragraph: for a commit made in the repository, with no `git commit` to hand `-m`. */
-function withMadeBy(message: string, madeBy: { name: string; email: string } | undefined): string {
-  const trailer = madeByTrailer(madeBy);
-  const text = message.endsWith('\n') ? message : `${message}\n`;
-  return trailer ? `${text}\n${trailer}\n` : text;
 }
 
 /**
