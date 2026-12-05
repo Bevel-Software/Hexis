@@ -908,14 +908,12 @@ export function createVersionControlRoutes(
       return;
     }
     try {
-      // Resolve the source-branch workspace — `git.mergeFromOrigin`
-      // requires the clone to be checked out to `sourceBranch`, and with
-      // workspace-per-branch the right clone is `workspaces/<encoded
-      // sourceBranch>/...`. Falling back to `getOrCreateForUser` returned
-      // the default workspace (target-company-state), which broke CRs
-      // whose source wasn't the default. `getOrCreateForBranch` lazily
-      // bootstraps the clone if this is the first request for it.
-      const workspace = await workspaceService.getOrCreateForBranch(body.sourceBranch);
+      // The SOURCE branch's workspace, never the default one: the merge with
+      // the target is the source's. Opened to be read: a draft with no
+      // checkout gets none for being proposed (its merge with the target is
+      // only asked of the repository); a draft that has one is merged there,
+      // and its clone is made if this replica has not opened it yet.
+      const workspace = await workspaceService.openForReading(body.sourceBranch);
       res.json(
         await versionControl.openChangeRequest(workspace.id, user, {
           sourceBranch: body.sourceBranch,
@@ -939,18 +937,17 @@ export function createVersionControlRoutes(
     const user = await requireUser(req, res);
     if (!user) return;
     try {
-      // `updateFromTarget` re-runs the `target → source` merge, which
-      // needs the source branch's workspace (the on-disk clone checked
-      // out to that branch). Discover the source branch from the CR
-      // first, then resolve the matching workspace — same reasoning as
-      // `openChangeRequest` above. `getOrCreateForBranch` lazily clones
-      // if the source branch hasn't been touched on this replica yet.
+      // `updateFromTarget` re-runs the `target → source` merge in the
+      // source branch's workspace. Discover the source branch from the CR
+      // first, then open the matching workspace — same reasoning as
+      // `openChangeRequest` above.
       const cr = await versionControl.getChangeRequest(num);
       if (!cr) {
         res.status(404).json({ error: 'change request not found' });
         return;
       }
-      const workspace = await workspaceService.getOrCreateForBranch(cr.branch);
+      // Opened to be read: a draft with no checkout is updated in the repository, with none made.
+      const workspace = await workspaceService.openForReading(cr.branch);
       res.json(await versionControl.updateFromTarget(workspace.id, user, num));
     } catch (err) {
       const { status, body } = toHttpError(err);
@@ -1210,11 +1207,18 @@ export function createVersionControlRoutes(
     void (async () => {
       try {
         const workspace = await workspaceService.getOrCreateForUser(user);
-        const detail = await versionControl.getChangeRequestDetail(num, {
-          fresh: true,
-          workspaceId: workspace.id,
-          viewerEmail: user.email,
-        });
+        const readDetail = () =>
+          versionControl.getChangeRequestDetail(num, { fresh: true, workspaceId: workspace.id, viewerEmail: user.email });
+        // The caller's own view of the request FIRST: one they are not shown
+        // has nothing done to its draft on their word.
+        let detail = await readDetail();
+        if (detail) {
+          // What is applied is what was saved: the source draft's saves held
+          // in the database become its commits, and the request is read
+          // again at them.
+          await versionControl.bundleChangeRequestSource?.(num);
+          detail = await readDetail();
+        }
         if (!detail) {
           events.emit({
             kind: 'change-request-merge-failed',

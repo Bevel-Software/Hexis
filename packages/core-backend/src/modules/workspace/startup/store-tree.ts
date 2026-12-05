@@ -332,6 +332,77 @@ export class StoreTree implements IFsProbe, ITreeWalker {
     private readonly objects: StoreObjects,
   ) {}
 
+  /**
+   * A tree of the same commit with `saves` on it: each a file now holding
+   * the object `blobId` with `mode`, or removed (`blobId` null). What a draft
+   * with no checkout reads, its saves not in a commit yet over its commit.
+   * This tree is left as it is (it is the commit's, and shared). A folder is
+   * there while a file is in it, as in the commit the saves will make: a
+   * folder whose files the saves removed is gone. (A folder a person did not
+   * ask to remove is kept by its placeholder, saved with the removal:
+   * `keepFolderOf`.)
+   */
+  async withSaves(
+    saves: ReadonlyArray<{ path: string; blobId: string | null; mode: string | null }>,
+  ): Promise<StoreTree> {
+    const tree = new StoreTree(this.root, this.commit, this.rootTree, this.objects);
+    if (saves.length === 0) return tree;
+    await tree.makeOwn();
+    const own = tree.own!;
+    // Every removal first: a file saved where a folder was (its files removed
+    // by the same saves) must find the folder gone, whatever order the saves
+    // are handed in. The check below is then of the saves' result.
+    for (const save of saves) if (save.blobId === null || save.mode === null) own.delete(save.path);
+    for (const save of saves) {
+      if (save.blobId !== null && save.mode !== null) {
+        own.set(save.path, { mode: save.mode, id: save.blobId, content: null });
+        // A file where a folder of the commit was, or a folder where a file was, is not a tree git can hold.
+        for (const other of own.keys()) {
+          if (other.startsWith(`${save.path}/`) || save.path.startsWith(`${other}/`)) {
+            throw new Error(`a save of ${save.path} conflicts with ${other}: one is a file, the other a folder holding it`);
+          }
+        }
+      }
+    }
+    tree.indexFolders();
+    return tree;
+  }
+
+  /**
+   * Every regular file of the tree (no link, no submodule) with its content
+   * id, by repo-relative path: one listing of the commit, with what the tree
+   * holds over it. Not remembered: it names every file, and a caller that
+   * needs it (a search) asks once.
+   */
+  async regularFiles(): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const regular = (mode: string) => mode === FILE_MODE || mode === EXECUTABLE_MODE;
+    if (this.own) {
+      for (const [p, file] of this.own) if (regular(file.mode) && file.id !== null) out.set(p, file.id);
+    } else if (this.commit !== null) {
+      for (const [p, entry] of await this.objects.files(this.commit)) if (entry.type === 'blob' && regular(entry.mode)) out.set(p, entry.id);
+    }
+    return out;
+  }
+
+  /** The bytes of many objects, in order, read together where the objects can (`StoreObjects.blobsMany`). */
+  contentOfMany(ids: readonly string[]): Promise<Buffer[]> {
+    return this.objects.blobsMany ? this.objects.blobsMany(ids) : Promise.all(ids.map((id) => this.objects.blob(id)));
+  }
+
+  /** The git mode of the entry at `p` itself (`100644`, `100755`, `120000`), links not followed; null when no file is there. */
+  async modeOf(p: string): Promise<string | null> {
+    const rel = this.rel(p);
+    if (rel === null || rel === '') return null;
+    if (this.own) {
+      // A file or a link: a submodule is a folder here, on a tree with saves as on one without.
+      const mode = this.own.get(rel)?.mode ?? null;
+      return mode === FILE_MODE || mode === EXECUTABLE_MODE || mode === LINK_MODE ? mode : null;
+    }
+    const entry = await this.baseEntry(rel);
+    return entry !== null && entry !== 'root' && entry.type === 'blob' ? entry.mode : null;
+  }
+
   /** Whether `abs` is the root or under it: the paths this tree answers. */
   holds(abs: string): boolean {
     return this.rel(abs) !== null;
@@ -381,7 +452,7 @@ export class StoreTree implements IFsProbe, ITreeWalker {
           return;
         }
         const id = own ? own.id! : ((await this.baseEntry(target)) as TreeEntry).id;
-        const size = this.own ? null : await this.baseSize(target);
+        const size = await this.listedSize(target);
         if (size !== null && size <= Math.max(n, WHOLE_HEAD_BYTES) && this.objects.blobsMany) small.push({ at, id });
         else out[at] = await this.headOf(id, n);
       }),
@@ -391,6 +462,22 @@ export class StoreTree implements IFsProbe, ITreeWalker {
       small.forEach((s, i) => (out[s.at] = bytes[i]!.subarray(0, n)));
     }
     return out as Buffer[];
+  }
+
+  /**
+   * The size of the file at `target`, from its folder's listing in the commit
+   * (`StoreObjects.sizes`), when the file is still the commit's: null when it
+   * is not, or the objects cannot list sizes. A tree with saves on it
+   * (`withSaves`) still answers most of its files from the listings.
+   */
+  private async listedSize(target: string): Promise<number | null> {
+    if (this.own) {
+      const now = this.own.get(target);
+      if (!now || now.content !== null) return null;
+      const before = await this.baseEntry(target);
+      if (before === null || before === 'root' || before.type !== 'blob' || before.id !== now.id) return null;
+    }
+    return this.baseSize(target);
   }
 
   /** The size of a file of the commit, from its folder's listing (`StoreObjects.sizes`); null when the objects cannot list sizes. */
@@ -411,13 +498,8 @@ export class StoreTree implements IFsProbe, ITreeWalker {
     const rel = this.rel(p);
     const target = rel === null ? null : await this.followLinks(rel);
     if (target === null || (await this.kind(target)) !== 'file') return null;
-    if (!this.own && this.objects.sizes) {
-      const cut = target.lastIndexOf('/');
-      const parent = cut < 0 ? 'root' : await this.baseEntry(target.slice(0, cut));
-      const treeId = parent === 'root' ? this.rootTree : parent?.type === 'tree' ? parent.id : null;
-      const size = treeId === null ? undefined : (await this.objects.sizes(treeId)).get(target.slice(cut + 1));
-      if (size !== undefined) return size;
-    }
+    const listed = await this.listedSize(target);
+    if (listed !== null) return listed;
     return (await this.bytes(target)).length;
   }
 
