@@ -5,17 +5,18 @@ import { join } from 'node:path';
 import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LocalFilesystem } from '@mastra/core/workspace';
-import { ToolRegistry } from '../../tool-registry/tool-registry.js';
-import { createToolHandlerFactory } from '../../tool-helpers/tool-handler.js';
-import type { ToolContext } from '../../tool-helpers/tool.contract.js';
-import type { ToolAuth } from '../../tool-auth/tool-auth.middleware.js';
-import { registerWorkspaceTools } from '../../workspace/workspace.tools.js';
-import { RoutineWritePolicyService } from '../../workspace/routine-write-policy.js';
-import { VersionControlHooks } from '../../version-control/version-control-hooks.js';
-import { ToolDescriptionNotes } from '../../workspace/agent-access.gate.js';
-import { DocExtractService, WorkerDocumentExtractor } from '../../workspace/index.js';
-import type { IAccessControl } from '../../access/access-control.interface.js';
-import type { ToolManualDetail, ToolManualSummary } from '../../tool-manuals/tool-manuals.contract.js';
+import { ToolRegistry } from '../../tool-registry/index.js';
+import type { ToolContext } from '../../tool-helpers/index.js';
+import type { ToolAuth } from '../../tool-auth/index.js';
+import { DocExtractService, ToolDescriptionNotes, WorkerDocumentExtractor } from '../../workspace/index.js';
+import type { IAccessControl } from '../../access/index.js';
+import type { ToolManualDetail, ToolManualSummary } from '../../tool-manuals/index.js';
+import {
+  createToolHandlerFactory,
+  registerWorkspaceTools,
+  RoutineWritePolicyService,
+  VersionControlHooks,
+} from '../../../__tests__/tool-wiring.js';
 import { registerSkillsTools } from '../skills.tools.js';
 import type { ISkillService } from '../skills.contract.js';
 import { AllowedToolsChecker } from '../allowed-tools-check.js';
