@@ -69,7 +69,10 @@ export interface RepositorySourceOptions {
  *  - The mode IN EFFECT is the one this process is running on. Its working
  *    copies are clones of that mode's repository, and every address and
  *    credential this class hands out is that mode's. It is taken when the
- *    source is built and changes only in {@link takeEffect}.
+ *    source is built and changes in two places only: {@link takeEffect} (a
+ *    save on this worker puts the chosen mode in effect) and
+ *    {@link putInEffect} (a save on another worker did; see
+ *    `shared-repository-mode.ts`).
  *  - The mode CHOSEN is what the settings say. A save changes it at once.
  *
  * They differ between the save that moves a serving deployment and the
@@ -92,6 +95,8 @@ export class RepositorySource {
   /** What git authenticates with, read on every call. */
   readonly credentials: GitCredentials;
   private inEffect: GitMode | null;
+  // eslint-disable-next-line bevel/no-worker-local-state -- callbacks of this worker's own graph
+  private readonly tookEffect = new Set<(mode: GitMode | null) => void | Promise<void>>();
 
   constructor(private readonly opts: RepositorySourceOptions) {
     this.inEffect = this.chosen();
@@ -124,8 +129,32 @@ export class RepositorySource {
    * startup phase follows. A process that is serving is never moved; it is
    * restarted, and built on the mode chosen.
    */
-  takeEffect(): void {
+  async takeEffect(): Promise<void> {
     this.inEffect = this.chosen();
+    // Each listener is waited for, in turn, so that what the caller does
+    // next comes after what they did (the graph's listener records the mode
+    // where the other server-workers read it). A listener that rejects
+    // rejects this call; what a listener does about its own failure is its
+    // own to decide (the graph's logs it and makes the record later).
+    for (const listener of [...this.tookEffect]) await listener(this.inEffect);
+  }
+
+  /**
+   * The mode ANOTHER server-worker put in effect, put in effect here. Each
+   * worker has a source of its own, built on what was chosen when it started;
+   * the save that moves a deployment from one way to another is served by
+   * one of them. Given the mode rather than reading what the settings say:
+   * this worker may not have read the saved settings again yet. Tells nobody
+   * ({@link onTookEffect}): it is what was told.
+   */
+  putInEffect(mode: GitMode | null): void {
+    this.inEffect = mode;
+  }
+
+  /** Hear of {@link takeEffect}, with the mode now in effect; a listener's promise is waited for. Returns the unsubscribe. */
+  onTookEffect(listener: (mode: GitMode | null) => void | Promise<void>): () => void {
+    this.tookEffect.add(listener);
+    return () => this.tookEffect.delete(listener);
   }
 
   /** The address git clones from and pushes to. Empty while there is none. Asked as {@link mode} is. */

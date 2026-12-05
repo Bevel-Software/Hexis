@@ -7,12 +7,8 @@ export { registerToolManualsTools } from './tool-manuals.tools.js';
 export {
   createInlineManualReader,
   createManualListReader,
-  InlineManualRefusedError,
   createToolManualsAgentRoutes,
   createToolManualsBrowserRoutes,
-  type InlineManualReader,
-  type ManualListAnswer,
-  type ManualListCaller,
   type ManualListReader,
 } from './tool-manuals.routes.js';
 export {

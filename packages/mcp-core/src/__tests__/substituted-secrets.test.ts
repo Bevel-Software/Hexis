@@ -7,6 +7,7 @@ import { dispatchToolCall, registerManual } from '../dispatch.js';
 import { installCallGuards } from '../call-guards.js';
 import { runToolChain } from '../chain-runtime.js';
 import type { ProxiedTool } from '../proxied-tool.js';
+import { DownstreamToolError } from '../downstream-tool-errors.js';
 import {
   inSubstitutionScope,
   openSubstitutionScope,
@@ -200,6 +201,22 @@ describe('redactSubstitutedFailure', () => {
     const err = Object.assign(new Error('HTTP 401'), { data });
     redactSubstitutedFailure(err, scope);
     expectNoSecret(JSON.stringify(err.data));
+  });
+
+  // A downstream MCP server that says its call failed is served from the
+  // answer the error keeps, not from its message.
+  it('redacts the answer that the failure of a downstream server keeps, which a direct call is served', async () => {
+    const scope = await scopeWithSecret();
+    const err = new DownstreamToolError({ error: `bad key ${SECRET}`, hint: 'renew it' });
+    const out = redactSubstitutedFailure(err, scope);
+    expect(out).toBe(err);
+    expect(err).toBeInstanceOf(DownstreamToolError);
+    const served = err.toCallToolResult();
+    expect(served.isError).toBe(true);
+    expectNoSecret(JSON.stringify(served));
+    expect(JSON.stringify(served)).toContain('${KEY}');
+    expect(JSON.stringify(served)).toContain('renew it');
+    expectNoSecret(err.message);
   });
 
   it('leaves a failure alone when nothing was substituted', () => {

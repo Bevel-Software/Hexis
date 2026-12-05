@@ -150,7 +150,7 @@ export interface GitRunOptions {
    * batch never has to ride the argv (Windows caps a command line at ~32K
    * characters), and by `cat-file --batch` to name the objects it wants.
    */
-  input?: string;
+  input?: string | Buffer;
   /**
    * Override the runner's default deadline for this one call. For an operation
    * whose legitimate duration is unlike the rest — a first clone of a large
@@ -175,6 +175,16 @@ export interface GitRunOptions {
    * ASCII. Default `'utf8'`.
    */
   encoding?: 'utf8' | 'buffer';
+  /**
+   * Read at most this many bytes of stdout: once they are in, git is stopped
+   * and the run answers with them, whatever the exit. Fewer bytes means the
+   * output ended there. For the start of a file that may be large (a
+   * transcript beside the knowledge graph's pages), where only its first
+   * kilobytes decide anything and the rest must never be held in memory. A
+   * runner that ignores it answers with all of stdout, so a caller cuts what
+   * it was given to the length it asked for.
+   */
+  stdoutLimit?: number;
 }
 
 /**
@@ -198,6 +208,14 @@ export class GitRunError extends Error {
   readonly exitCode?: number;
   /** Captured stderr, with any configured git token redacted. */
   readonly stderr?: string;
+  /**
+   * What the command wrote to stdout before it exited non-zero, redacted as
+   * stderr is. For the commands whose non-zero exit IS an answer with a body:
+   * `merge-tree --write-tree` exits 1 for "merged, with conflicts" and
+   * prints the merged tree and the conflicted paths. Absent for a deadline,
+   * and when nothing was written.
+   */
+  readonly stdout?: string;
   /** True when the deadline expired and the child was killed. */
   readonly timedOut: boolean;
 
@@ -207,11 +225,12 @@ export class GitRunError extends Error {
    * walks the cause chain. Everything a caller can act on is on the fields
    * above, redacted.
    */
-  constructor(message: string, opts: { exitCode?: number; stderr?: string; timedOut?: boolean } = {}) {
+  constructor(message: string, opts: { exitCode?: number; stderr?: string; stdout?: string; timedOut?: boolean } = {}) {
     super(message);
     this.name = 'GitRunError';
     this.exitCode = opts.exitCode;
     this.stderr = opts.stderr;
+    this.stdout = opts.stdout;
     this.timedOut = opts.timedOut ?? false;
   }
 }

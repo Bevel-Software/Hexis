@@ -207,11 +207,19 @@ describe('lint: module boundaries', () => {
     expect(
       await lintAs(`${BE}/modules/mcp/__lint_fixture__.ts`, "import { a } from '../../shared/logging.js';\nexport { a };\n"),
     ).toEqual([]);
+    // The MODULE-BOUNDARY rule says nothing of them. (What `shared/` may import
+    // at all is the layers' rule, and `layers.lint.test.ts`'s to pin: a
+    // utility does not import a domain module, by its index or otherwise.)
     for (const dir of ['shared', 'core']) {
       expect(
-        await lintAs(`${BE}/${dir}/__lint_fixture__.ts`, "import { a } from '../modules/audit/request-audit.js';\nexport { a };\n"),
+        boundaryHits(
+          await lintAs(`${BE}/${dir}/__lint_fixture__.ts`, "import { a } from '../modules/audit/request-audit.js';\nexport { a };\n"),
+        ),
       ).toEqual([]);
     }
+    expect(
+      await lintAs(`${BE}/core/__lint_fixture__.ts`, "import { a } from '../modules/audit/request-audit.js';\nexport { a };\n"),
+    ).toEqual([]);
   });
 
   it("lets tests reach into another module's internals for a fixture", async () => {

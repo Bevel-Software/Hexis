@@ -28,6 +28,14 @@ const scopes = new AsyncLocalStorage<SubstitutionScope>();
 
 const RECORDING = Symbol.for('bevel.mcp-core.recordsSubstitutions');
 
+/**
+ * The method a failure has when it keeps text of its own where `rewrite`
+ * cannot reach it (a `#` field): called with the redaction of an upstream
+ * answer, it redacts what it keeps. `DownstreamToolError` keeps a downstream
+ * server's whole answer that way.
+ */
+export const REDACTS_OWN_ANSWER: unique symbol = Symbol.for('bevel.mcp-core.redactsOwnAnswer');
+
 /** Data that could not be serialised cannot be checked, so it is not served. */
 const UNCHECKABLE_DATA = '[withheld: the tool failure carried data that could not be checked for secrets]';
 
@@ -227,6 +235,14 @@ function rewrite(target: object, redact: (text: string) => string, seen: Set<obj
   for (const field of TEXT_FIELDS) {
     const value = read(record, field);
     if (typeof value === 'string') took = assign(record, field, redact(value), value) && took;
+  }
+  try {
+    const own = (target as Record<symbol, unknown>)[REDACTS_OWN_ANSWER];
+    if (typeof own === 'function') {
+      (own as (this: object, redactAnswer: (answer: unknown) => unknown) => void).call(target, (answer) => redactData(answer, redact));
+    }
+  } catch {
+    took = false;
   }
   const data = read(record, 'data');
   if (data !== undefined) took = assign(record, 'data', redactData(data, redact), data) && took;
