@@ -1,4 +1,4 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, type ReadStream } from 'node:fs';
 import express from 'express';
 import { logger } from '../../shared/logging.js';
 import { DownloadTokenError, type IAgentDownloadStore } from './agent-download.store.js';
@@ -101,7 +101,7 @@ export function createAgentDownloadRoutes(deps: AgentDownloadRouteDeps): express
     let claimed;
     try {
       const fetchers = identify ? await identify(req).catch(() => []) : [];
-      claimed = downloads.claim(token, fetchers);
+      claimed = await downloads.claim(token, fetchers);
     } catch (err) {
       if (err instanceof DownloadTokenError) {
         res.setHeader('Cache-Control', 'no-store');
@@ -114,19 +114,42 @@ export function createAgentDownloadRoutes(deps: AgentDownloadRouteDeps): express
     }
     // The bytes go when the response ENDS, however it ends: `close` fires
     // after a complete send, after a failed one, and when the client leaves.
+    // And with them everything that was opened for this response: the file
+    // being sent is closed first (a pipe does not close its source when the
+    // response goes away mid-send, and the handle would stay open on a file
+    // that is about to be removed), then the bytes are removed.
     let finished = false;
+    const sending: { stream?: ReadStream } = {};
     const done = (): void => {
       if (finished) return;
       finished = true;
-      void downloads.finish(token);
+      const remove = (): void =>
+        void downloads.finish(token).catch((err: unknown) => log.warn('could not remove a fetched download:', { err }));
+      // The removal waits for the file to be CLOSED, not for the close to
+      // have been asked for: where an open file cannot be removed, removing
+      // it a moment early would leave the bytes behind with no record of them.
+      const stream = sending.stream;
+      if (!stream || stream.closed) return remove();
+      stream.once('close', remove);
+      stream.destroy();
     };
     res.on('close', done);
+    // A client that left while the link was being claimed (the claim is
+    // awaited, across the workers' shared store) has had its `close`
+    // already, and that event does not come again: the socket is asked
+    // directly. The link is spent and its bytes go now; no file is opened
+    // for a response nobody will read.
+    if (req.socket.destroyed || res.destroyed) {
+      done();
+      return;
+    }
     res.setHeader('Content-Type', claimed.contentType);
     res.setHeader('Content-Length', String(claimed.bytes));
     res.setHeader('Content-Disposition', attachmentDisposition(claimed.filename));
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const stream = createReadStream(claimed.absolutePath);
+    sending.stream = stream;
     stream.on('error', (err) => {
       // The detail stays in the log: it quotes the store's absolute path.
       log.error('could not read a stored download:', { err });

@@ -186,7 +186,8 @@ export class AccessRequestsService {
       { allowScalar: target.kind === 'file', target: target.kind === 'folder' ? 'folder' : 'node' },
     );
 
-    const ws = await workspaceService.getOrCreateForBranch(branch);
+    // A request's branch is a draft with no checkout: read from the repository, written as the person's save.
+    const ws = await workspaceService.openForReading(branch);
     const onBranch = await workspaceService
       .readFile(ws.id, wsRulesPath)
       .catch((err: unknown) => {
@@ -194,7 +195,7 @@ export class AccessRequestsService {
         return null;
       });
     if (onBranch !== spliced.text) {
-      await workspaceService.writeFile(ws.id, wsRulesPath, spliced.text);
+      await workspaceService.writeFile(ws.id, wsRulesPath, spliced.text, { author: user });
       await versionControl.commitChanges(
         ws.id,
         user,

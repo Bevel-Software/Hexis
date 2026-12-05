@@ -132,6 +132,7 @@ type EligibilityByPath = Record<
 
 function makeAccessControl(byPath: EligibilityByPath): IAccessControl {
   return {
+    isBot: () => false,
     canWrite: async () => false,
     canWriteBatch: async () => new Map(),
     canRead: async () => true,
@@ -188,13 +189,13 @@ function makeAccessControl(byPath: EligibilityByPath): IAccessControl {
   };
 }
 
-function makeService(rows: ApprovalRow[], byPath: EligibilityByPath) {
+function makeService(rows: ApprovalRow[], byPath: EligibilityByPath, access: IAccessControl = makeAccessControl(byPath)) {
   const workspace = {
     ensureRemotesFetched: vi.fn(async () => undefined),
     getOrCreateForBranch: vi.fn(async () => ({ id: 'ws-base' })),
   } as unknown as WorkspaceService;
   const git = { mergeChangeRequest: mergeChangeRequestMock } as unknown as GitService;
-  return new ChangeRequestReviewService(makeDb(rows), makeAccessControl(byPath), workspace, git);
+  return new ChangeRequestReviewService(makeDb(rows), access, workspace, git);
 }
 
 describe('ChangeRequestReviewService.getApprovalStates', () => {
@@ -257,11 +258,13 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
   });
 
   it('a failed eligibility lookup is marked unresolved, not "outside the gate"', async () => {
-    const svc = makeService([], {});
-    const access = (svc as unknown as { accessControl: IAccessControl }).accessControl;
-    access.eligibleWritersForPathsAtRef = async () => {
-      throw new Error('git show timed out');
+    const failing: IAccessControl = {
+      ...makeAccessControl({}),
+      eligibleWritersForPathsAtRef: async () => {
+        throw new Error('git show timed out');
+      },
     };
+    const svc = makeService([], {}, failing);
     const states = await svc.getApprovalStates(1, [file({ path: 'Knowledge/Foo.md' })], HEAD, BASE, null, 'ws-1');
     expect(states[0].eligibleApprovers.roles).toEqual([]);
     expect(states[0].eligibilityResolved).toBe(false);
@@ -349,6 +352,37 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
     expect(states[0].approvedBy[0].email).toBe(CAROL_EMAIL);
   });
 
+  it.each([
+    // The verdict is the resolver's, stood in for here: which rules give a
+    // bot write (everyone, Agents, a denial) is `access-control.bots.test.ts`.
+    ['counts when the resolver says the bot may write the file, though the eligible lists name nobody', true],
+    ['does not count when the resolver says it may not, though the lists say everyone may write', false],
+  ])("a bot's approval %s", async (_what, botMayWrite) => {
+    const BOT_EMAIL = 'release-helper@agent.hexis';
+    const access: IAccessControl = {
+      ...makeAccessControl({ 'Knowledge/Foo.md': EVERYONE_ELIGIBLE }),
+      isBot: (email) => email === BOT_EMAIL,
+      canWriteBatchAtRef: async (_ws, _ref, email, paths) =>
+        new Map(paths.map((p) => [p, email === BOT_EMAIL && botMayWrite])),
+    };
+    const svc = makeService(
+      [
+        {
+          prNumber: 1,
+          path: 'Knowledge/Foo.md',
+          approverEmail: BOT_EMAIL,
+          approverName: 'Release helper',
+          headSha: HEAD,
+          approvedAt: new Date('2026-04-20T12:00:00Z'),
+        },
+      ],
+      {},
+      access,
+    );
+    const states = await svc.getApprovalStates(1, [file({ path: 'Knowledge/Foo.md' })], HEAD, BASE, null, 'ws-1');
+    expect(states[0].isApproved).toBe(botMayWrite);
+  });
+
   it('treats approvals on a different sha as stale (force-push scenario)', async () => {
     const svc = makeService(
       [
@@ -374,6 +408,60 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
     expect(states[0].approvedBy).toHaveLength(1);
     expect(states[0].approvedBy[0].isStale).toBe(true);
     expect(states[0].isApproved).toBe(false);
+  });
+
+  it('lists approvals at earlier heads first, then the current ones, whatever order the rows come in', async () => {
+    const row = (headSha: string, approvedAt: string, approverEmail = ALICE_EMAIL) => ({
+      prNumber: 1,
+      path: 'Knowledge/Foo.md',
+      approverEmail,
+      approverName: 'Alice',
+      headSha,
+      approvedAt: new Date(approvedAt),
+    });
+    // As the unique index returns them: by head sha. The carried copy at the
+    // current head keeps the time of the approval it copies, to the millisecond.
+    const svc = makeService(
+      [
+        row(HEAD, '2026-04-20T12:00:00.000Z'),
+        row(HEAD, '2026-04-19T12:00:00.000Z', 'carol@bevel.software'),
+        row('old-sha', '2026-04-20T12:00:00.000Z'),
+      ],
+      { 'Knowledge/Foo.md': ALICE_ELIGIBLE },
+    );
+    const states = await svc.getApprovalStates(1, [file({ path: 'Knowledge/Foo.md' })], HEAD, BASE, null, 'ws-1');
+    expect(states[0].approvedBy.map((e) => [e.isStale, e.approvedAt])).toEqual([
+      [true, '2026-04-20T12:00:00.000Z'],
+      [false, '2026-04-19T12:00:00.000Z'],
+      [false, '2026-04-20T12:00:00.000Z'],
+    ]);
+  });
+
+  it('lists approvals given in the same millisecond in one order, whatever order the rows come in', async () => {
+    const at = new Date('2026-04-20T12:00:00.000Z');
+    const row = (headSha: string, approverEmail: string) => ({
+      prNumber: 1,
+      path: 'Knowledge/Foo.md',
+      approverEmail,
+      approverName: approverEmail,
+      headSha,
+      approvedAt: at,
+    });
+    // Two approvals at the current head tied on time, and the earlier one a
+    // carried approval copied (it keeps its time).
+    const rows = [row(HEAD, 'carol@bevel.software'), row(HEAD, ALICE_EMAIL), row('old-sha', ALICE_EMAIL)];
+    const listed = async (given: typeof rows) => {
+      const svc = makeService(given, { 'Knowledge/Foo.md': ALICE_ELIGIBLE });
+      const states = await svc.getApprovalStates(1, [file({ path: 'Knowledge/Foo.md' })], HEAD, BASE, null, 'ws-1');
+      return states[0].approvedBy.map((e) => [e.email, e.isStale]);
+    };
+    const expected = [
+      [ALICE_EMAIL, true],
+      [ALICE_EMAIL, false],
+      ['carol@bevel.software', false],
+    ];
+    expect(await listed(rows)).toEqual(expected);
+    expect(await listed([...rows].reverse())).toEqual(expected);
   });
 
   it('treats files with no eligible approvers as unapproved (and out of the gate)', async () => {
@@ -899,6 +987,32 @@ describe('a move out of a folder the person may not write', () => {
     svc.getApprovalStates(1, files, HEAD, BASE, AUTHOR_HASH, 'ws-1', viewer);
   const approve = (svc: ChangeRequestReviewService, who: typeof USER, files = moveOut) =>
     svc.approveFile(1, files[0].path, who, files, HEAD, BASE, AUTHOR_HASH, 'ws-1');
+
+  // A bot's approval is the resolver's answer for each end of the move, as
+  // for a file that is not moved: the lists of people say nothing about it.
+  it.each([
+    ['settles the move when the bot may write the folder it leaves and the one it lands in', [LOCKED, MOVED], true],
+    ['leaves the move waiting on the source when the bot may write only where it lands', [MOVED], false],
+    ['leaves the move waiting on the destination when the bot may write only the folder it leaves', [LOCKED], false],
+  ])("a bot's approval %s", async (_what, botWrites, approved) => {
+    const BOT_EMAIL = 'release-helper@agent.hexis';
+    const base = makeAccessControl(byPath);
+    const access: IAccessControl = {
+      ...base,
+      isBot: (email) => email === BOT_EMAIL,
+      canWriteBatchAtRef: async (_ws, _ref, email, paths) =>
+        new Map(paths.map((p) => [p, email === BOT_EMAIL && botWrites.includes(p)])),
+      canReadBatchAtRef: async (_ws, _ref, _email, paths) => new Map(paths.map((p) => [p, true])),
+    };
+    const rows: ApprovalRow[] = [
+      { prNumber: 1, path: MOVED, approverEmail: BOT_EMAIL, approverName: 'Release helper', headSha: HEAD, approvedAt: new Date('2026-04-20T12:00:00Z') },
+    ];
+    const workspace = { ensureRemotesFetched: vi.fn(async () => undefined) } as unknown as WorkspaceService;
+    const svc = new ChangeRequestReviewService(makeDb(rows), access, workspace, {} as GitService);
+    const [state] = await states(svc, USER.email);
+    expect(state.inMergeGate).toBe(true);
+    expect(state.isApproved).toBe(approved);
+  });
 
   it('names the source folder’s owners among the moved file’s approvers', async () => {
     const [state] = await states(makeMoveService([]), USER.email);

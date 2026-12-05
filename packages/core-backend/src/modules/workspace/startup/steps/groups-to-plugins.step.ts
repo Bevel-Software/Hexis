@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { logger } from '../../../../shared/logging.js';
 import {
@@ -61,13 +60,13 @@ function splitHeaders(headers: Record<string, string> | undefined): {
  * deliberately-retained integration from one that silently failed — the
  * same courtesy the manifest-missing refusal already extends.
  *
- * A free function, not a method: it reads ONE file it is handed the path of
- * and decides from the bytes. Nothing about it varies with the step's
- * collaborators.
+ * A free function, not a method: it reads ONE file it is handed the path of,
+ * through the disk it is handed, and decides from the bytes. Nothing else
+ * about it varies with the step's collaborators.
  */
-async function asMcpManual(abs: string, repoRel: string): Promise<ToolManualDescriptor | string | null> {
+async function asMcpManual(disk: IFsProbe, abs: string, repoRel: string): Promise<ToolManualDescriptor | string | null> {
   try {
-    const content = await fs.readFile(abs, 'utf-8');
+    const content = await disk.readTextFile(abs);
     const d = normalizeToolManual(path.basename(abs).replace(/\.tool$/i, ''), repoRel, content);
     // The mcp.json loader accepts only names it can serve as a namespace and
     // route slug — converting a manual whose id fails that shape would DELETE
@@ -320,7 +319,7 @@ export class GroupsToPluginsStep implements OnServerStart {
   private async retireIgnoreRootRules(repoDir: string, branch: KbBranch, details: string[]): Promise<boolean> {
     let current: string;
     try {
-      current = await fs.readFile(path.join(repoDir, IGNORE_FILENAME), 'utf-8');
+      current = await this.disk.readTextFile(path.join(repoDir, IGNORE_FILENAME));
     } catch (err) {
       // No ignore file — nothing went stale. Anything else (a directory in
       // its place, a permission hole) is NOT "no file": a rule that may still
@@ -386,7 +385,7 @@ export class GroupsToPluginsStep implements OnServerStart {
     const converted: ConvertedManual[] = [];
 
     const convertOrMove = async (abs: string, rel: string, note: string): Promise<void> => {
-      const manual = await asMcpManual(abs, rel);
+      const manual = await asMcpManual(this.disk, abs, rel);
       if (manual !== null && typeof manual !== 'string') {
         // QUEUED for conversion — the `.tool`'s removal is declared only AFTER
         // its entry's writes (see foldIntoPluginFiles). Buffering makes the
@@ -458,7 +457,7 @@ export class GroupsToPluginsStep implements OnServerStart {
         if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.tool')) continue;
         const abs = path.join(extToolsDir, entry.name);
         const rel = `${relPlugin}/${HEXIS_TOOLS_DIR}/${entry.name}`;
-        const manual = await asMcpManual(abs, rel);
+        const manual = await asMcpManual(this.disk, abs, rel);
         // A refusal reason here is a SETTLED resident of the tools dir — it
         // was named the run it moved in, and this sweep repeats every boot,
         // so re-raising it would be log spam. Only a convertible manual queues.

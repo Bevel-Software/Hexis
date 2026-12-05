@@ -513,7 +513,10 @@ const SCAN_TTL_MS = 30_000;
  */
 export interface ReferenceScanInvalidationBus {
   /** Optional so record-only test doubles (emit-only stubs) stay valid. */
-  onEmit?(listener: (event: { kind: string; workspaceId?: string; path?: string }) => void): () => void;
+  onEmit?(
+    listener: (event: { kind: string; workspaceId?: string; path?: string }) => void,
+    audience: 'every-worker' | 'origin-worker',
+  ): () => void;
 }
 
 /**
@@ -565,7 +568,8 @@ export class KbReferenceScanner {
       if (!event.path.startsWith(`${this.kbDirName}/`)) return;
       if (!hasAccessFrontmatterExtension(event.path)) return;
       this.invalidate(event.workspaceId);
-    });
+      // The scan is this server-worker's own memory: each worker drops its own.
+    }, 'every-worker');
   }
 
   invalidate(workspaceId: string): void {

@@ -86,7 +86,7 @@ export function createAgentUploadRoutes(deps: AgentUploadRouteDeps): express.Rou
       // somebody entitled to send a file should get. One refusal, nothing else.
       // `receive` below asks again, under the same record, because that is
       // where the token is actually spent.
-      uploads.assertOpen(token);
+      await uploads.assertOpen(token);
       const filename = fileNameOf(req);
       if (filename === null) {
         res.status(400).json({
