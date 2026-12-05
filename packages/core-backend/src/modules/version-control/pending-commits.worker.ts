@@ -49,7 +49,16 @@ import {
   canonicalWorkspaceId,
 } from './pending-commits.service.js';
 import { sanitizeError } from './sanitize-error.js';
-import { VersionControlDomainError } from '../../shared/domain-errors.js';
+import { sanitizedPath } from '../../shared/printable.js';
+import { PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
+
+/** How much of a platform access refusal the queue keeps: the file and the roles that may write it, whole. */
+const ACCESS_REFUSAL_MAX_LEN = 2000;
+
+/** The platform's own push access check refused: retried like any failure, but never handed to an agent, which cannot change who may write a file. */
+function isAccessRefusal(err: unknown): err is PushNeedsAgentResolutionError {
+  return err instanceof PushNeedsAgentResolutionError && err.cause === 'access';
+}
 
 /**
  * Where the worker escalates terminal failures — the narrow, version-control-owned
@@ -150,7 +159,8 @@ export interface VersionControlCommitDriver {
     branch: string,
     path: string,
     user: AuthUser,
-    opts?: { skipValidation?: boolean },
+    /** `push: false`: commit only; a later row of the same burst pushes for this one too. */
+    opts?: { skipValidation?: boolean; push?: boolean },
   ): Promise<void>;
 }
 
@@ -163,6 +173,15 @@ export interface VersionControlCommitDriver {
  */
 export interface WorkspaceProvider {
   knownWorkspaces(): Iterable<WorkspaceDescriptor>;
+  /**
+   * The ids of the workspaces that have a row waiting in the queue, read
+   * from the queue itself. With several server-workers a save is queued by
+   * whichever worker took the request, for a workspace the worker that
+   * drains may never have opened: its own list of opened workspaces would
+   * leave that row waiting until somebody happened to open the branch
+   * there. Optional: a harness that drains only what it opened omits it.
+   */
+  queuedWorkspaces?(): Promise<Iterable<string>>;
 }
 
 export interface PendingCommitsWorkerDeps {
@@ -251,7 +270,20 @@ export class PendingCommitsWorker {
     // workspace here would be two concurrent drains of one working tree, which
     // is exactly the interleaving the mutex exists to prevent and the reason
     // the id is canonicalized BEFORE anything runs side by side.
-    const ids = [...new Set([...this.deps.workspaces.knownWorkspaces()].map((w) => canonicalWorkspaceId(w.id)))];
+    //
+    // The workspaces this process opened, and every workspace the queue
+    // itself names: a row queued by another server-worker is found here even
+    // though this one never opened its branch. A queue that cannot be read
+    // this pass costs those rows one poll interval, not the pass.
+    let queued: string[] = [];
+    try {
+      queued = [...((await this.deps.workspaces.queuedWorkspaces?.()) ?? [])];
+    } catch (err) {
+      log.warn('could not read which workspaces have queued commits; draining the ones this process opened:', { err });
+    }
+    const ids = [
+      ...new Set([...[...this.deps.workspaces.knownWorkspaces()].map((w) => w.id), ...queued].map(canonicalWorkspaceId)),
+    ];
     const queue = ids;
     const slots = Math.min(MAX_CONCURRENT_WORKSPACES, queue.length);
     await Promise.all(
@@ -276,8 +308,43 @@ export class PendingCommitsWorker {
     );
   }
 
-  /** Drain one workspace's ready rows, in order, up to the burst ceiling. */
+  /**
+   * Drain one workspace's ready rows, in order, up to the burst ceiling.
+   *
+   * ONE PUSH PER BURST. Every row but the last commits and leaves the push
+   * to the last, whose push carries every commit before it: the round trip
+   * to the remote is paid once for the burst, not once per file. A row that
+   * committed without pushing (`carried`) stays claimed until that push has
+   * been tried, so a process that stops in between finds it again at the
+   * next start (`startupReconcile` puts a claimed row back) and pushes then.
+   * When the push fails, the last row keeps it in the retry ladder, and the
+   * rows before it are done: their commits ride that row's next attempt.
+   */
   private async drainWorkspace(workspaceId: string): Promise<void> {
+    const carried: PendingCommit[] = [];
+    const settle = async (): Promise<void> => {
+      for (const row of carried.splice(0)) {
+        // Best effort: a row left claimed is put back at the next start, and its commit is then found made.
+        await this.deps.service.markSucceeded(row.id).catch((err: unknown) => {
+          log.warn(`could not clear a committed row for ws=${workspaceId}; the next start clears it: ${sanitizeError(err)}`);
+        });
+      }
+    };
+    try {
+      await this.drainBurst(workspaceId, carried, settle);
+    } finally {
+      // The burst ended on a row that left its push to a later one, and none
+      // came (the worker is stopping, or the row peeked at was gone): the
+      // last one carried pushes for all of them.
+      const last = carried.pop();
+      if (last) {
+        await this.processRow(last, { skipValidation: true });
+        await settle();
+      }
+    }
+  }
+
+  private async drainBurst(workspaceId: string, carried: PendingCommit[], settle: () => Promise<void>): Promise<void> {
     for (let drained = 0; drained < MAX_BURST_PER_WORKSPACE; drained += 1) {
       if (!this.running) return;
       const row = await this.deps.service.claimNext(workspaceId, this.deps.now());
@@ -309,7 +376,12 @@ export class PendingCommitsWorker {
           lastOfBurst = true;
         }
       }
-      await this.processRow(row, { skipValidation: !lastOfBurst });
+      if (!lastOfBurst) {
+        if (await this.processRow(row, { skipValidation: true, push: false })) carried.push(row);
+        continue;
+      }
+      await this.processRow(row, { skipValidation: false });
+      await settle();
     }
   }
 
@@ -347,7 +419,7 @@ export class PendingCommitsWorker {
    *   - throws, transient exhausted, recovery budget remains → spawn agent.
    *   - throws, recovery exhausted → markNeedsAttention + feedback notice.
    */
-  private async processRow(row: PendingCommit, opts?: { skipValidation?: boolean }): Promise<void> {
+  private async processRow(row: PendingCommit, opts?: { skipValidation?: boolean; push?: boolean }): Promise<boolean> {
     const user: AuthUser = {
       // The worker doesn't have a real `users.id` for the commit author —
       // commit attribution flows through `git commit --author="Name <email>"`,
@@ -359,20 +431,44 @@ export class PendingCommitsWorker {
       id: `pending-commit-author:${authorIdOf(row.authorEmail)}`,
       email: row.authorEmail,
       name: row.authorName,
+      // A bot's change keeps the person behind the bot: the commit names both.
+      ...(row.madeByEmail ? { madeBy: { email: row.madeByEmail, name: row.madeByName ?? row.madeByEmail } } : {}),
     };
     try {
       await this.deps.versionControl.runPendingCommit(row.workspaceId, row.branch, row.path, user, {
         skipValidation: opts?.skipValidation,
+        ...(opts?.push === false ? { push: false } : {}),
       });
-      await this.deps.service.markSucceeded(row.id);
-      return;
+      // A row that left its push to a later one stays claimed until that push was tried (`drainWorkspace`).
+      if (opts?.push !== false) await this.deps.service.markSucceeded(row.id);
+      return true;
     } catch (err) {
+      await this.failed(row, err);
+      return false;
+    }
+  }
+
+  /** What becomes of a row whose commit or push threw: a retry, a recovery agent, or a person. */
+  private async failed(row: PendingCommit, err: unknown): Promise<void> {
+    {
       // Sanitize once at the source: this string flows into the DB
       // (`pending_commits.last_error`), stdout logs, the recovery-agent
       // LLM prompt, AND the user-facing feedback notice. Git stderr can
       // contain credentialed URLs ("https://x-access-token:ghp_…@…"); we
       // can't undo a persisted leak, so mask before any of them sees it.
-      const message = sanitizeError(err);
+      //
+      // A refusal by the platform's own access check goes two ways, because
+      // its readers differ. `message` is what the queue KEEPS: `last_error`
+      // is handed, as `needsAttention`, to whoever next merges or updates
+      // the branch, who may not be allowed to read the blocking file, so it
+      // names no file and no writer. `logged` is the operator's record (the
+      // log line and the notice): the file and the roles that may write it,
+      // with the people who may counted and never named, since log lines
+      // carry no names or email addresses. The default cap would cut the
+      // file or the roles off, and the sentence is ours (paths and roles, no
+      // git output).
+      const message = isAccessRefusal(err) ? sanitizeError(err.sharedMessage, { maxLen: ACCESS_REFUSAL_MAX_LEN }) : sanitizeError(err);
+      const logged = isAccessRefusal(err) ? sanitizeError(err.recordMessage, { maxLen: ACCESS_REFUSAL_MAX_LEN }) : message;
 
       const corrected = pathOutsideRepoCorrection(err);
       if (corrected !== null) {
@@ -393,8 +489,18 @@ export class PendingCommitsWorker {
         // the backoff elapsed.
         await this.deps.service.markTransientFailure(row.id, message);
         log.warn(
-          `transient failure ws=${row.workspaceId} branch=${row.branch} path=${row.path} attempt=${nextAttempts}/${N_TRANSIENT}: ${message}`,
+          `transient failure ws=${row.workspaceId} branch=${row.branch} path=${row.path} attempt=${nextAttempts}/${N_TRANSIENT}: ${logged}`,
         );
+        return;
+      }
+
+      if (isAccessRefusal(err)) {
+        // The retries above are worth their backoff: the branch's next push
+        // by someone who may write the blocking file carries this commit
+        // too, and the retry then finds it shared. A recovery agent is not:
+        // it cannot change who may write a file, so its runs would only
+        // delay this notice. Escalate with what an operator can act on.
+        await this.escalate(row, message, accessRefusalNotice(row, logged), 'refused by the access check', logged);
         return;
       }
 
@@ -435,11 +541,12 @@ export class PendingCommitsWorker {
   /**
    * The last step of every terminal path: flag the row `needs_attention`
    * and tell the dashboard. `why` is the log line's reason; `notice` is the
-   * body the admin reads.
+   * body the admin reads. `message` is what the row keeps; `logged` is what
+   * the log line says, when the two differ.
    */
-  private async escalate(row: PendingCommit, message: string, notice: string, why: string): Promise<void> {
+  private async escalate(row: PendingCommit, message: string, notice: string, why: string, logged = message): Promise<void> {
     await this.deps.service.markNeedsAttention(row.id, message);
-    log.error(`TERMINAL ws=${row.workspaceId} branch=${row.branch} path=${row.path} ${why}: ${message}`);
+    log.error(`TERMINAL ws=${row.workspaceId} branch=${row.branch} path=${row.path} ${why}: ${logged}`);
     try {
       await this.deps.feedback.send({
         source: 'system',
@@ -472,13 +579,26 @@ function pathOutsideRepoCorrection(err: unknown): string | null {
   return typeof corrected === 'string' && corrected.length > 0 ? corrected : '(see error)';
 }
 
-function strayPathNotice(row: PendingCommit, error: string, corrected: string): string {
+/**
+ * The lines every notice opens with: where the row is. A file name and a
+ * branch name are the caller's text and may carry a line break or a control
+ * character; each is escaped to stay on its own line, so a name cannot forge
+ * a line of the notice.
+ */
+function rowLines(row: PendingCommit): string[] {
+  return [
+    `Workspace: ${sanitizedPath(row.workspaceId)}`,
+    `Branch:    ${sanitizedPath(row.branch)}`,
+    `Path:      ${sanitizedPath(row.path)}`,
+  ];
+}
+
+function strayPathNotice(row: PendingCommit, error: string, correctedPath: string): string {
+  const corrected = sanitizedPath(correctedPath);
   return [
     '[pending_commits] Commit refused: the file is outside the repository.',
     '',
-    `Workspace: ${row.workspaceId}`,
-    `Branch:    ${row.branch}`,
-    `Path:      ${row.path}`,
+    ...rowLines(row),
     `Use instead: ${corrected}`,
     `Queue row: ${row.id} (names the author; log lines carry no email addresses)`,
     `Queued at: ${row.queuedAt.toISOString()}`,
@@ -495,15 +615,37 @@ function strayPathNotice(row: PendingCommit, error: string, corrected: string): 
   ].join('\n');
 }
 
+function accessRefusalNotice(row: PendingCommit, error: string): string {
+  return [
+    "[pending_commits] Push refused by the platform's access check.",
+    '',
+    ...rowLines(row),
+    `Queue row: ${row.id} (names the author; log lines carry no email addresses)`,
+    `Queued at: ${row.queuedAt.toISOString()}`,
+    `Error: ${error}`,
+    '',
+    'The file is saved in the workspace, and the repository host was never',
+    'asked: an unshared commit on the branch changes a file that neither its',
+    'author nor the person sharing may write. No recovery agent was run for',
+    'this refusal; an agent cannot change who may write a file.',
+    '',
+    'Resolve:',
+    '  - someone who may write the file the error names saves on the branch:',
+    '    their push carries it, and every other unshared commit whose files',
+    '    its author or they may write. Or change the access rule so the',
+    '    author may write the file. If the next push is refused again, it',
+    '    names the next file.',
+    '  - then delete the row from pending_commits.',
+  ].join('\n');
+}
+
 function terminalFailureNotice(row: PendingCommit, error: string): string {
   const elapsedMs = Date.now() - row.queuedAt.getTime();
   const elapsed = formatElapsed(elapsedMs);
   return [
     `[pending_commits] Terminal commit failure after ${N_RECOVERY} recovery attempts.`,
     '',
-    `Workspace: ${row.workspaceId}`,
-    `Branch:    ${row.branch}`,
-    `Path:      ${row.path}`,
+    ...rowLines(row),
     `Queue row: ${row.id} (names the author; log lines carry no email addresses)`,
     `Queued at: ${row.queuedAt.toISOString()} (${elapsed} ago)`,
     `Last error: ${error}`,

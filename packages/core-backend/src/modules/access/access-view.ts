@@ -10,7 +10,7 @@ import type {
 } from './access-control.interface.js';
 import {
   canonicalRoleName,
-  EVERYONE_CANONICAL,
+  isBuiltInPrincipal,
   KNOWN_VERBS,
   ROLE_TOKEN_PREFIX,
   GROUP_TOKEN_PREFIX,
@@ -98,7 +98,7 @@ export async function resolveAccessView(
       const token =
         p.kind === 'group'
           ? `${GROUP_TOKEN_PREFIX}${p.name}`
-          : p.kind === 'role' && canonicalRoleName(p.name) !== EVERYONE_CANONICAL
+          : p.kind === 'role' && !isBuiltInPrincipal(canonicalRoleName(p.name))
             ? `${ROLE_TOKEN_PREFIX}${p.name}`
             : p.name;
       const principal = { kind: 'role' as const, role: token };

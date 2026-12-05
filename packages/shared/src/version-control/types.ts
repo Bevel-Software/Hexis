@@ -14,6 +14,7 @@
  * inputs, conflict-resolution payloads) live here directly.
  */
 
+import type { AuthUser } from '../auth/types.js';
 import type {
   BranchInfo,
   CommitAttribution,
@@ -64,6 +65,40 @@ export type Change = CommitAttribution;
  * forced single-path scope).
  */
 export type ChangeInput = ShareChangesRequest;
+
+/**
+ * A set of files committed as one change — pushed, or landed locally with its
+ * push still owed to the pending-commits worker — as the git service reports
+ * it (`VersionControlHooks.onCommitLanded`) and the file-change notifier hands
+ * it to the in-process reactors (catalog invalidation, id-repair, a
+ * deployment's own listeners) when it lands. A reactor reads the working
+ * tree, which carries the commit either way; the later push makes no new
+ * commit and is not announced again. One announcement per commit: a
+ * single-file save names its one path, a batch every path it committed, a
+ * merge every path it brought in — so a reactor that does expensive work per
+ * announcement does it once per batch.
+ */
+export interface FilesChange {
+  workspaceId: string;
+  branch: string;
+  /**
+   * Workspace-relative paths the commit touched (≥1; sorted, no path twice —
+   * the notifier shapes them so). A reactor that writes one acquires its lock
+   * like any writer: a batch's committer releases its locks once the commit's
+   * push has gone through or been handed off to the recovery worker (the
+   * lock-aware filesystem's acquire retries cover the usual push; a slower one
+   * leaves the writer to skip); an autosave
+   * checkpoint is announced under the editor's lock, held while the person
+   * edits. Either way a writer that could not lock treats it as "not now" and
+   * catches up on the path's next announcement — the release commit when it
+   * carries new bytes, the file's next change. A reactor re-reads what it is
+   * told of, so a path named without a change costs it one read, never a
+   * wrong answer.
+   */
+  paths: string[];
+  /** Who the change was committed as — a reacting write (id-repair) acts as the same user. */
+  byUser: AuthUser;
+}
 
 // ── File locks (new — no git counterpart) ────────────────────────────────────
 
@@ -138,7 +173,16 @@ export type ChangeRequestDetail = PullRequestDetail;
  * Empty when the merge changed nothing on the branch — including the case
  * where there was nothing to merge.
  */
-export type ChangeRequestUpdateResult = ChangeRequestDetail & { updatedPaths: string[] };
+export type ChangeRequestUpdateResult = ChangeRequestDetail & {
+  updatedPaths: string[];
+  /**
+   * Set only when the update landed but the approvals on the files it left
+   * alone could not be carried onto the new head. A sentence for the reader:
+   * the approvals show as out of date until the carry succeeds, and the next
+   * read of the request tries it again.
+   */
+  approvalCarryNotice?: string;
+};
 export type ChangeRequestState = PullRequestState;
 export type ChangedFile = PullRequestFile;
 
@@ -259,7 +303,10 @@ export type UpdateBranchOutcome =
  * - `unmergedCommits`    — commits on the branch that are not on the default branch.
  * - `openChangeRequests` — open change requests from (`source`) or into (`target`) it,
  *                          with their link; one that `proposesNothing` would be
- *                          closed by the deletion and blocks nothing.
+ *                          closed by the deletion and blocks nothing, and one
+ *                          from the branch that still proposes something would
+ *                          be `withdrawn` by it. Only one into the branch that
+ *                          still proposes something blocks.
  * - `lastCommit`         — the branch's tip; null when it does not exist.
  */
 export interface DeleteBranchPreview {
@@ -269,16 +316,27 @@ export interface DeleteBranchPreview {
   canDelete: boolean;
   refusals: string[];
   unmergedCommits: number;
-  openChangeRequests: { number: number; end: 'source' | 'target'; url: string; proposesNothing: boolean }[];
+  openChangeRequests: {
+    number: number;
+    end: 'source' | 'target';
+    url: string;
+    proposesNothing: boolean;
+    withdrawn: boolean;
+  }[];
   lastCommit: string | null;
 }
 
-/** A completed deletion: the tip it had, so it can be restored, and how many commits `discardUnmerged` threw away. */
+/**
+ * A completed deletion: the tip it had, so it can be restored, how many
+ * commits `discardUnmerged` threw away, and the change requests it closed
+ * (one from the branch is withdrawn by its deletion).
+ */
 export interface DeleteBranchResult {
   kind: 'deleted';
   branch: string;
   lastCommit: string;
   discardedCommits: number;
+  closedChangeRequests: number[];
 }
 
 /**

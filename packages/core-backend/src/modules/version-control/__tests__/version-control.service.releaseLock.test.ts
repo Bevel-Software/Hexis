@@ -1,17 +1,17 @@
-import { describe, it, expect, vi, beforeEach, type MockInstance } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type Mock, type MockInstance } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import type { AuthUser, Change } from '@bevel-software/platform-shared';
 import type { GitService } from '../git/git.service.js';
 import type { PullRequestService } from '../git/pull-request.service.js';
 import type { IChangeRequestReviewService } from '../change-request-review/change-request-review.interface.js';
-import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import type { IAccessControl } from '../../access/access-control.interface.js';
+import type { WorkspaceService } from '../../workspace/index.js';
+import type { IAccessControl } from '../../access/index.js';
 import { FileLockService } from '../file-lock.service.js';
 import { PendingCommitsService } from '../pending-commits.service.js';
 import { VersionControlEventBus } from '../event-bus.js';
 import { VersionControlService, syncConflictMessage } from '../version-control.service.js';
 import { openChangeGate } from '../../../__tests__/open-change-gate.js';
-import type { Database } from '../../database/connection.js';
+import type { Database } from '../../database/index.js';
 import {
   PullRebaseConflictError,
   PullRebaseConflictError,
@@ -40,6 +40,14 @@ const USER: AuthUser = {
   id: 'user-1',
   email: 'alice@example.com',
   name: 'Alice',
+};
+
+/** A bot acting through a connection Dana made. */
+const BOT_USER: AuthUser = {
+  id: USER.id,
+  email: 'coder@agent.hexis',
+  name: 'Coder',
+  madeBy: { name: 'Dana', email: 'dana@example.com' },
 };
 
 const CHANGE: Change = {
@@ -87,24 +95,39 @@ function makePending(): PendingCommitsService {
   } as unknown as PendingCommitsService;
 }
 
-function makeGit(overrides: Partial<{
+interface GitBehavior {
   commitFile: Change | null;
   pushBehavior: 'ok' | 'nff' | 'auth-fail';
   pullBehavior: 'ok' | 'fail' | 'conflict';
   pushAfterPullBehavior: 'ok' | 'fail';
   hasUnpushedCommits: boolean;
-}> = {}): GitService {
-  const commitFileResult = overrides.commitFile === undefined ? CHANGE : overrides.commitFile;
-  const pushBehavior = overrides.pushBehavior ?? 'ok';
-  const pullBehavior = overrides.pullBehavior ?? 'ok';
-  const pushAfterPullBehavior = overrides.pushAfterPullBehavior ?? 'ok';
+}
+
+/** The git stub, whose behaviour a test changes in place (`behave`) — the service keeps the one instance it was given. */
+type GitStub = GitService & { behave(next: Partial<GitBehavior>): void };
+
+function makeGit(overrides: Partial<GitBehavior> = {}): GitStub {
+  const b: GitBehavior = {
+    commitFile: CHANGE,
+    pushBehavior: 'ok',
+    pullBehavior: 'ok',
+    pushAfterPullBehavior: 'ok',
+    hasUnpushedCommits: false,
+    ...overrides,
+  };
   let pushCalls = 0;
+  const behave = (next: Partial<GitBehavior>): void => {
+    Object.assign(b, next);
+    pushCalls = 0;
+  };
   return {
-    commitFile: vi.fn().mockResolvedValue(commitFileResult),
+    behave,
+    commitFile: vi.fn().mockImplementation(async () => b.commitFile),
     discardPath: vi.fn().mockResolvedValue(undefined),
-    hasUnpushedCommits: vi.fn().mockResolvedValue(overrides.hasUnpushedCommits ?? false),
+    hasUnpushedCommits: vi.fn().mockImplementation(async () => b.hasUnpushedCommits),
     push: vi.fn().mockImplementation(async () => {
       pushCalls++;
+      const { pushBehavior, pushAfterPullBehavior } = b;
       const phase = pushCalls === 1 ? pushBehavior : pushAfterPullBehavior;
       if (phase === 'nff') {
         throw new Error(
@@ -122,11 +145,11 @@ function makeGit(overrides: Partial<{
       }
     }),
     pull: vi.fn().mockImplementation(async () => {
-      if (pullBehavior === 'fail') throw new Error('git pull failed: merge conflict');
-      if (pullBehavior === 'conflict') throw new PullRebaseConflictError('feat/x', ['foo.md'], 'CONFLICT (content)');
+      if (b.pullBehavior === 'fail') throw new Error('git pull failed: merge conflict');
+      if (b.pullBehavior === 'conflict') throw new PullRebaseConflictError('feat/x', ['foo.md'], 'CONFLICT (content)');
       return { treeChanged: true };
     }),
-  } as unknown as GitService;
+  } as unknown as GitStub;
 }
 
 function makeFacade(
@@ -181,6 +204,26 @@ describe('VersionControlService.releaseLock — new (enqueue, no synchronous com
     expect(git.push).not.toHaveBeenCalled();
     // Only lock-released fires synchronously now; file-changed lands when
     // the worker's commit succeeds (covered in the runPendingCommit suite).
+    expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['lock-released']);
+  });
+
+  it('on a draft with no checkout queues no commit, and tells of the file only when the release left a save of it', async () => {
+    const pending = makePending();
+    const svc = makeFacade(makeGit(), makeFileLocks(USER.id), pending, events);
+    let saved = ['foo.md'];
+    svc.bundleDraftsWith({ bundle: async () => {}, pending: async () => saved.length > 0, writesToStore: async () => true, savedPaths: async () => saved });
+
+    await svc.releaseLock('ws-1', 'feat/x', 'foo.md', USER);
+    expect(pending.enqueue).not.toHaveBeenCalled();
+    expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['lock-released', 'file-changed']);
+    expect(emitSpy.mock.calls[1]![0]).toMatchObject({ kind: 'file-changed', path: 'foo.md', newSha: null, byUserId: USER.id });
+
+    // An editor opened and closed with nothing written (a lock of its own, taken afresh): the lock goes, and no file changed.
+    saved = [];
+    emitSpy.mockClear();
+    const again = makeFacade(makeGit(), makeFileLocks(USER.id), makePending(), events);
+    again.bundleDraftsWith({ bundle: async () => {}, pending: async () => false, writesToStore: async () => true, savedPaths: async () => saved });
+    await again.releaseLock('ws-1', 'feat/x', 'foo.md', USER);
     expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['lock-released']);
   });
 
@@ -284,6 +327,42 @@ describe('VersionControlService.releaseLock — new (enqueue, no synchronous com
     expect(err).toBeInstanceOf(VersionControlValidationError);
     expect((err as VersionControlValidationError).payload?.kind).toBe('coordination-hold');
     expect(pending.enqueue).not.toHaveBeenCalled();
+    expect(locks.release).not.toHaveBeenCalled();
+    expect(emitSpy).not.toHaveBeenCalled();
+  });
+
+  // A bot's save is queued like anyone's, beside the person behind it, and
+  // released the crash-safe way: nothing here puts its bytes back, since
+  // they may sit on top of another save of the path still queued.
+  it("a bot's save is queued beside the person behind it, then the lock is dropped", async () => {
+    const git = makeGit();
+    const locks = makeFileLocks(USER.id);
+    const pending = makePending();
+    const svc = makeFacade(git, locks, pending, events);
+
+    await svc.releaseLock('ws-1', 'feat/x', 'foo.md', BOT_USER);
+    // The bot is the queued author; the person behind it rides only in `madeBy`.
+    expect(pending.enqueue).toHaveBeenCalledWith({
+      workspaceId: 'ws-1',
+      branch: 'feat/x',
+      path: 'foo.md',
+      authorEmail: BOT_USER.email,
+      authorName: BOT_USER.name,
+      madeBy: BOT_USER.madeBy,
+    });
+    expect(git.discardPath).not.toHaveBeenCalled();
+    expect(locks.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("a queue that fails leaves the bytes and the lock for recovery, a bot's save as anyone's", async () => {
+    const git = makeGit();
+    const locks = makeFileLocks(USER.id);
+    const pending = makePending();
+    (pending.enqueue as Mock).mockRejectedValue(new Error('db connection lost'));
+    const svc = makeFacade(git, locks, pending, events);
+
+    await expect(svc.releaseLock('ws-1', 'feat/x', 'foo.md', BOT_USER)).rejects.toThrow(/db connection lost/);
+    expect(git.discardPath).not.toHaveBeenCalled();
     expect(locks.release).not.toHaveBeenCalled();
     expect(emitSpy).not.toHaveBeenCalled();
   });
@@ -425,6 +504,46 @@ describe('VersionControlService.runPendingCommit — worker entry point', () => 
     });
   });
 
+  // What the event says about the tree: an open file explorer asks for the
+  // whole tree after an event unless the event rules a change of it out.
+  const announced = async (
+    file: string,
+    commit: Partial<typeof CHANGE> & { contentEdit?: { frontmatterChanged: boolean } },
+    git: Partial<GitBehavior> = {},
+  ) => {
+    const svc = makeFacade(makeGit({ commitFile: { ...CHANGE, ...commit }, ...git }), makeFileLocks(USER.id), makePending(), events);
+    await svc.runPendingCommit('ws-1', 'feat/x', file, USER);
+    const changed = emitSpy.mock.calls.map((c) => c[0] as { kind: string; listingUnchanged?: true }).filter((e) => e.kind === 'file-changed');
+    expect(changed).toHaveLength(1);
+    return changed[0]!;
+  };
+
+  it('does not mark an edit whose push had to pull first: other people\'s commits came in with it', async () => {
+    const event = await announced('knowledge-base/Data/Customer.md', { contentEdit: { frontmatterChanged: false } }, { pushBehavior: 'nff' });
+    expect(event.listingUnchanged).toBeUndefined();
+  });
+
+  it('marks the event of an edit of an existing page as leaving the listing alone', async () => {
+    const event = await announced('knowledge-base/Data/Customer.md', { contentEdit: { frontmatterChanged: false } });
+    expect(event).toMatchObject({ kind: 'file-changed', listingUnchanged: true });
+  });
+
+  it('does not mark a commit that added or removed the file', async () => {
+    expect((await announced('knowledge-base/Data/Customer.md', {})).listingUnchanged).toBeUndefined();
+  });
+
+  it('does not mark an edit that changed the page\'s own access entries', async () => {
+    const event = await announced('knowledge-base/Data/Customer.md', { contentEdit: { frontmatterChanged: true } });
+    expect(event.listingUnchanged).toBeUndefined();
+  });
+
+  it.each(['knowledge-base/Data/access.md', 'knowledge-base/roles.yaml', 'knowledge-base/groups.yaml', 'knowledge-base/Data/.bevelignore', 'knowledge-base/Plugins/sales/plugin.json'])(
+    'does not mark an edit of %s, which decides what others see',
+    async (file) => {
+      expect((await announced(file, { contentEdit: { frontmatterChanged: false } })).listingUnchanged).toBeUndefined();
+    },
+  );
+
   it('skips push + file-changed on a no-op commit with nothing unpushed (double-enqueue, identical bytes)', async () => {
     // The worker treats a no-op commit as success and drops the row.
     // No push, no SSE event — there's no new sha for clients to see.
@@ -452,6 +571,78 @@ describe('VersionControlService.runPendingCommit — worker entry point', () => 
     expect(git.push).toHaveBeenCalledTimes(1);
     // No new commit → still no file-changed (there's no new sha).
     expect(emitSpy).not.toHaveBeenCalled();
+  });
+
+  it('push: false commits and announces the file, and leaves the push to a later row of the burst', async () => {
+    const git = makeGit();
+    const svc = makeFacade(git, makeFileLocks(USER.id), makePending(), events);
+
+    await svc.runPendingCommit('ws-1', 'feat/x', 'foo.md', USER, { push: false });
+
+    expect(git.commitFile).toHaveBeenCalledTimes(1);
+    expect(git.push).not.toHaveBeenCalled();
+    expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['file-changed']);
+  });
+
+  it('push: false does not push for a no-op commit either, even with commits waiting', async () => {
+    const git = makeGit({ commitFile: null, hasUnpushedCommits: true });
+    const svc = makeFacade(git, makeFileLocks(USER.id), makePending(), events);
+
+    await svc.runPendingCommit('ws-1', 'feat/x', 'foo.md', USER, { push: false });
+
+    expect(git.push).not.toHaveBeenCalled();
+  });
+
+  describe('commitChanges, a batch whose push is queued', () => {
+  const batchGit = (overrides: Partial<GitBehavior> = {}, change: Change | null = CHANGE) =>
+    Object.assign(makeGit(overrides), { commitChanges: vi.fn().mockResolvedValue(change) }) as GitStub & { commitChanges: MockInstance };
+
+  it('commits now, queues ONE row to carry the push, and does not push itself', async () => {
+    const git = batchGit();
+    const pending = makePending();
+    const svc = makeFacade(git, makeFileLocks(USER.id), pending, new VersionControlEventBus());
+
+    const change = await svc.commitChanges('feat%2Fx', USER, 'batch', ['kb/b.md', 'kb/a.md'], { push: 'queued' });
+
+    expect(change).toBe(CHANGE);
+    expect(git.commitChanges).toHaveBeenCalledWith('feat%2Fx', USER, 'batch', ['kb/b.md', 'kb/a.md']);
+    expect(git.push).not.toHaveBeenCalled();
+    // The same path whatever order the caller named them in, so a repeat refreshes the one row.
+    expect(pending.enqueue).toHaveBeenCalledTimes(1);
+    expect(pending.enqueue).toHaveBeenCalledWith({ workspaceId: 'feat%2Fx', branch: 'feat/x', path: 'kb/a.md', authorEmail: USER.email, authorName: USER.name });
+  });
+
+  it('queues nothing when the batch changed nothing', async () => {
+    const git = batchGit({}, null);
+    const pending = makePending();
+    const svc = makeFacade(git, makeFileLocks(USER.id), pending, new VersionControlEventBus());
+
+    expect(await svc.commitChanges('feat%2Fx', USER, 'batch', ['kb/a.md'], { push: 'queued' })).toBeNull();
+    expect(pending.enqueue).not.toHaveBeenCalled();
+    expect(git.push).not.toHaveBeenCalled();
+  });
+
+  it('pushes itself when the queue cannot take the row, so the commit is never left with nothing to share it', async () => {
+    const git = batchGit();
+    const pending = makePending();
+    (pending.enqueue as unknown as MockInstance).mockRejectedValueOnce(new Error('database away'));
+    const svc = makeFacade(git, makeFileLocks(USER.id), pending, new VersionControlEventBus());
+
+    await svc.commitChanges('feat%2Fx', USER, 'batch', ['kb/a.md'], { push: 'queued' });
+
+    expect(git.push).toHaveBeenCalledTimes(1);
+  });
+
+  it('pushes before it answers when the push is not queued, as before', async () => {
+    const git = batchGit();
+    const pending = makePending();
+    const svc = makeFacade(git, makeFileLocks(USER.id), pending, new VersionControlEventBus());
+
+    await svc.commitChanges('feat%2Fx', USER, 'batch', ['kb/a.md']);
+
+    expect(git.push).toHaveBeenCalledTimes(1);
+    expect(pending.enqueue).not.toHaveBeenCalled();
+  });
   });
 
   it('no-op commit + unpushed + conflicting divergence throws so the worker ladder takes over', async () => {
@@ -642,18 +833,15 @@ describe('VersionControlService — git-sync visibility events', () => {
   });
 
   it('emits git-sync-recovered once when a push finally lands, then goes quiet again', async () => {
-    const failing = makeGit({ pushBehavior: 'auth-fail' });
-    const svc = makeFacade(failing, makeFileLocks(USER.id), makePending(), events);
+    const git = makeGit({ pushBehavior: 'auth-fail' });
+    const svc = makeFacade(git, makeFileLocks(USER.id), makePending(), events);
     await svc.runPendingCommit('ws-1', 'feat/x', 'foo.md', USER).catch(() => undefined);
     expect(kinds()).toEqual(['git-sync-failed']);
 
     // Same service instance — the failing/healthy state is per-workspace and
-    // lives on it, so recovery has to be observed through the same object.
-    const healthy = makeGit();
-    const recovered = makeFacade(healthy, makeFileLocks(USER.id), makePending(), events);
-    Object.assign(svc as unknown as Record<string, unknown>, {
-      git: (recovered as unknown as { git: GitService }).git,
-    });
+    // lives on it, so recovery has to be observed through the same object;
+    // the remote comes back by the stub's behaviour changing.
+    git.behave({ pushBehavior: 'ok' });
 
     await svc.runPendingCommit('ws-1', 'feat/x', 'foo.md', USER);
     await svc.runPendingCommit('ws-1', 'feat/x', 'foo.md', USER);
@@ -672,15 +860,11 @@ describe('VersionControlService — git-sync visibility events', () => {
     // callers hand the encoded form (user%2Ffeat). The tracker must treat
     // them as one workspace, or a failure recorded by one caller can never
     // be cleared by the other's success and the banner sticks forever.
-    const svc = makeFacade(
-      makeGit({ pushBehavior: 'auth-fail', pushAfterPullBehavior: 'fail' }),
-      makeFileLocks(USER.id),
-      makePending(),
-      events,
-    );
+    const git = makeGit({ pushBehavior: 'auth-fail', pushAfterPullBehavior: 'fail' });
+    const svc = makeFacade(git, makeFileLocks(USER.id), makePending(), events);
     await svc.runPendingCommit('user%2Ffeat', 'user/feat', 'foo.md', USER).catch(() => undefined);
 
-    Object.assign(svc as unknown as Record<string, unknown>, { git: makeGit() });
+    git.behave({ pushBehavior: 'ok', pushAfterPullBehavior: 'ok' });
     await svc.runPendingCommit('user/feat', 'user/feat', 'foo.md', USER);
 
     const sync = emitSpy.mock.calls
@@ -694,18 +878,20 @@ describe('VersionControlService — git-sync visibility events', () => {
   });
 
   it('tracks workspaces independently — one recovering neither clears nor suppresses another', async () => {
-    const failingGit = () => makeGit({ pushBehavior: 'auth-fail', pushAfterPullBehavior: 'fail' });
-    const svc = makeFacade(failingGit(), makeFileLocks(USER.id), makePending(), events);
+    const failing = { pushBehavior: 'auth-fail', pushAfterPullBehavior: 'fail' } as const;
+    const git = makeGit(failing);
+    const svc = makeFacade(git, makeFileLocks(USER.id), makePending(), events);
 
     // Both workspaces broken.
     await svc.runPendingCommit('ws-1', 'feat/x', 'foo.md', USER).catch(() => undefined);
+    git.behave(failing);
     await svc.runPendingCommit('ws-2', 'feat/y', 'bar.md', USER).catch(() => undefined);
 
     // ws-1 recovers; ws-2 is still broken and must (a) not be cleared by
     // ws-1's recovery and (b) still announce its own next failure.
-    Object.assign(svc as unknown as Record<string, unknown>, { git: makeGit() });
+    git.behave({ pushBehavior: 'ok', pushAfterPullBehavior: 'ok' });
     await svc.runPendingCommit('ws-1', 'feat/x', 'foo.md', USER);
-    Object.assign(svc as unknown as Record<string, unknown>, { git: failingGit() });
+    git.behave(failing);
     await svc.runPendingCommit('ws-2', 'feat/y', 'bar.md', USER).catch(() => undefined);
 
     expect(

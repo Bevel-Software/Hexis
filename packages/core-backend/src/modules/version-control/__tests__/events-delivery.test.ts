@@ -16,6 +16,10 @@ import { hashEmail } from '../../../shared/email-identity.js';
 
 /** What a `git-sync-failed` says in place of git's words. */
 const REDACTED_REASON = 'The last push did not land.';
+/** What a push-gate refusal says to a person who may not read its file. */
+const UNNAMED_PLATFORM_REFUSAL =
+  `The platform's access check refused the push of "main": an unshared commit on it changes a file you may not read, ` +
+  `which neither its author nor the person sharing may write there; someone who may write that file can share the branch.`;
 
 /**
  * The events route writes an event to a session only when the session's
@@ -104,11 +108,12 @@ interface Stream {
   until: (pred: (e: VersionControlEvent) => boolean) => Promise<void>;
 }
 
-async function open(base: string, user: string, sessionId: string, lastEventId?: number): Promise<Stream> {
+/** `lastEventId` is what a browser sends back on reconnect: the id of a frame, `<bus mark>:<n>`. */
+async function open(base: string, user: string, sessionId: string, lastEventId?: string): Promise<Stream> {
   const abort = new AbortController();
   streams.push(abort);
   const res = await fetch(`${base}/api/events?session=${sessionId}`, {
-    headers: { 'x-test-user': user, ...(lastEventId ? { 'last-event-id': String(lastEventId) } : {}) },
+    headers: { 'x-test-user': user, ...(lastEventId ? { 'last-event-id': lastEventId } : {}) },
     signal: abort.signal,
   });
   expect(res.status).toBe(200);
@@ -297,8 +302,8 @@ describe('events route — delivery rule', () => {
     bus.emit(opened(PUBLIC_REQUEST));
     const last = bus.emit(approval(PUBLIC_REQUEST, PUBLIC_REPO));
 
-    const alice = await open(base, 'alice', 's-alice', before.id);
-    const bob = await open(base, 'bob', 's-bob', before.id);
+    const alice = await open(base, 'alice', 's-alice', `${bus.mark}:${before.id}`);
+    const bob = await open(base, 'bob', 's-bob', `${bus.mark}:${before.id}`);
     await Promise.all([alice, bob].map((s) => s.until((e) => e.id === last.id)));
 
     expect(kinds(alice)).toEqual([
@@ -358,7 +363,7 @@ describe('events route — delivery rule', () => {
     ]);
 
     access.revokeBob();
-    const again = await open(base, 'bob', 's-bob', before.id);
+    const again = await open(base, 'bob', 's-bob', `${bus.mark}:${before.id}`);
     await focus(base, 'bob', 's-bob');
     const last = bus.emit(SENTINEL);
     await again.until((e) => e.id === last.id);
@@ -393,7 +398,7 @@ describe('events route — delivery rule', () => {
     expect(kinds(alice)).toEqual(expected);
 
     // The replay queues the same verdicts, and the slow one still goes first.
-    const again = await open(base, 'alice', 's-alice-again', before.id);
+    const again = await open(base, 'alice', 's-alice-again', `${bus.mark}:${before.id}`);
     await focus(base, 'alice', 's-alice-again');
     const last = bus.emit(SENTINEL);
     await again.until((e) => e.id === last.id);
@@ -546,6 +551,48 @@ describe('events route — delivery rule', () => {
     expect(forBob).toMatchObject({ reason: REDACTED_REASON });
     expect(forBob).not.toHaveProperty('conflictedPaths');
   });
+
+  it("a refusal by the platform's access check tells every viewer the platform refused, naming the file only to a reader of it", async () => {
+    const bus = new VersionControlEventBus();
+    const base = listen(bus, fakeAccess());
+    const people = ['alice', 'bob', 'carol'] as const;
+    const [alice, bob, carol] = await Promise.all(people.map((u) => open(base, u, `s-${u}`)));
+    for (const u of people) await focus(base, u, `s-${u}`);
+
+    const named = `The platform's access check refused the push of "main": "Public/Notes.md" may be written by Admin; qa-b@example.com.`;
+    const financeNamed = `The platform's access check refused the push of "main": "Finance/Budget.md" may be written by Admin; alice@example.com.`;
+    await emitAndSettle(
+      bus,
+      [
+        { kind: 'git-sync-failed', workspaceId: WS, branch: WS, reason: named, accessRefusal: { path: PUBLIC_REPO } },
+        { kind: 'git-sync-failed', workspaceId: WS, branch: WS, reason: financeNamed, accessRefusal: { path: FINANCE_REPO } },
+      ],
+      alice!,
+      bob!,
+      carol!,
+    );
+
+    const failures = (s: Stream) => s.events.filter((e) => e.kind === 'git-sync-failed');
+    // Bob may not read the root, the case of every user without a role (the
+    // incident's users): the platform's sentence is no git output, so he is
+    // told it whole for the file he may read, never "The last push did not land."
+    const [bobPublic, bobFinance] = failures(bob!);
+    expect(bobPublic).toMatchObject({ reason: named, accessRefusal: { path: PUBLIC_REPO } });
+    // A file he may not read: still the platform's refusal, never the file or its writers.
+    expect(bobFinance).toMatchObject({ reason: UNNAMED_PLATFORM_REFUSAL, accessRefusal: {} });
+    expect(bobFinance).not.toHaveProperty('accessRefusal.path');
+    expect(JSON.stringify(bobFinance)).not.toMatch(/Finance|alice@/);
+    // Carol reads the root but not `Finance/`: the same.
+    const [carolPublic, carolFinance] = failures(carol!);
+    expect(carolPublic).toMatchObject({ reason: named });
+    expect(carolFinance).toMatchObject({ reason: UNNAMED_PLATFORM_REFUSAL, accessRefusal: {} });
+    expect(JSON.stringify(carolFinance)).not.toMatch(/Finance|alice@/);
+    // Alice reads both.
+    expect(failures(alice!).map((e) => (e as { reason: string }).reason)).toEqual([named, financeNamed]);
+    for (const e of [...failures(alice!), ...failures(bob!), ...failures(carol!)]) {
+      expect((e as { reason: string }).reason).not.toMatch(/repository host|did not land/i);
+    }
+  });
 });
 
 describe('EventDelivery', () => {
@@ -571,6 +618,53 @@ describe('EventDelivery', () => {
     expect(
       await judge(stamp({ kind: 'git-sync-failed', workspaceId: WS, branch: WS, reason: 'git said' }), viewer, failing),
     ).toMatchObject({ reason: REDACTED_REASON });
+  });
+
+  it("a platform access refusal whose verdict cannot be reached is still the platform's, without its file", async () => {
+    const failing: EventAccess = {
+      ...fakeAccess(),
+      readableAtBase: () => Promise.reject(new Error('access tree unreadable')),
+    };
+    const refusal = stamp({
+      kind: 'git-sync-failed',
+      workspaceId: WS,
+      branch: WS,
+      reason: `The platform's access check refused the push of "main": "Public/Notes.md" may be written by Admin.`,
+      accessRefusal: { path: PUBLIC_REPO },
+    });
+    for (const viewer of [
+      { userId: 'alice', email: USERS.alice!.email },
+      // No email: nothing named, still the platform's sentence.
+      { userId: 'x', email: undefined },
+    ]) {
+      const got = await judge(refusal, viewer, viewer.email ? failing : fakeAccess());
+      expect(got).toMatchObject({ reason: UNNAMED_PLATFORM_REFUSAL, accessRefusal: {} });
+      expect(got).not.toHaveProperty('accessRefusal.path');
+    }
+  });
+
+  it('judges a platform access refusal at the published state of its branch', async () => {
+    const asked: Array<{ base: string; paths: string[] }> = [];
+    const access: EventAccess = {
+      ...fakeAccess(),
+      readableAtBase: async (base, _email, paths) => {
+        asked.push({ base, paths });
+        return new Set(paths);
+      },
+      // The workspace's checkout is never what decides it.
+      mayReadRepoPath: () => Promise.reject(new Error('must not be asked')),
+    };
+    const refusal = stamp({
+      kind: 'git-sync-failed',
+      // Not the branch's name: a lookup made against the workspace instead
+      // of the branch would show in `asked`.
+      workspaceId: 'checkout-of-ali-x',
+      branch: 'ali/x',
+      reason: 'named',
+      accessRefusal: { path: 'Docs/Prüfung.md' },
+    });
+    expect(await judge(refusal, { userId: 'bob', email: USERS.bob!.email }, access)).toBe(refusal);
+    expect(asked).toEqual([{ base: 'ali/x', paths: ['Docs/Prüfung.md'] }]);
   });
 
   it('withholds a named thing from a session with no email', async () => {

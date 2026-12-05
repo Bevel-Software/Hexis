@@ -2,6 +2,9 @@ import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import * as schema from './schema.js';
+import { logger } from '../../shared/logging.js';
+
+const log = logger('database');
 import { PII_CIPHERTEXT_PREFIX, PiiParam, derivePiiKeys, type PiiKeys } from '../../shared/column-crypto.js';
 
 /**
@@ -75,6 +78,20 @@ export interface DbOptions {
   max?: number;
   /** How long an idle connection is kept before the pool closes it. Default: `pg`'s. */
   idleTimeoutMillis?: number;
+  /**
+   * A time limit on every statement of this handle, in milliseconds. Set, a
+   * statement that runs longer is cancelled by the server
+   * (`statement_timeout`), and one the server does not answer at all is given
+   * up on by the client a second later (`query_timeout`). A query made
+   * through the pool itself (`pool.query`) that fails has its connection
+   * discarded by the pool; a caller that checked a connection out
+   * (`pool.connect`) releases it as broken when it could not be rolled back.
+   * Together with `max` this is what bounds a handle against a database that
+   * hangs: no more than `max` connections, and no statement waited for
+   * longer than this. Unset or zero: no limit, for a handle whose statements
+   * may be long (a migration, a backfill).
+   */
+  statementTimeoutMs?: number;
   /**
    * The key this handle seals personal data with: the `SECRETS_ENC_KEY` of
    * the knowledge base whose rows it holds (its own derived one, for a
@@ -160,9 +177,11 @@ function keyedClient(keys: PiiKeys | null): typeof pg.Client {
  * handshake would hold a boot (the migration lock is the first thing that
  * asks) with nothing to say and nothing for the restart policy to see. Half
  * a minute is generous for a handshake and short enough for a failed boot to
- * be visible. It bounds only that: a checkout queued behind a saturated pool,
- * or a query on a connection that stopped answering, is the caller's to
- * bound — the advisory lock does.
+ * be visible. The pool applies the same limit to a checkout that waits behind
+ * a saturated pool. It does not bound a query on a connection that stopped
+ * answering: that is bounded by the handle's `statementTimeoutMs` where one
+ * is set (the state services' handle sets one; see `core/worker-state.ts`),
+ * and is the caller's to bound otherwise, as the advisory lock does.
  */
 const CONNECT_TIMEOUT_MS = 30_000;
 
@@ -183,11 +202,28 @@ export function createDb(databaseUrl: string, opts: DbOptions = {}) {
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
     max: opts.max,
     idleTimeoutMillis: opts.idleTimeoutMillis,
+    // The server's limit first, so that it is the server that ends a slow
+    // statement and says so; the client's a second later, for a server that
+    // says nothing.
+    // (Zero is "no limit" to the server; it is no limit here as well, and
+    // not a client limit of one second.)
+    ...(opts.statementTimeoutMs
+      ? { statement_timeout: opts.statementTimeoutMs, query_timeout: opts.statementTimeoutMs + 1_000 }
+      : {}),
     // A startup parameter, applied by the server to every connection this
     // pool opens — not a `SET` run after connecting, which a pooled
     // connection could outlive. The default schema sets nothing, so an
     // operator's own `search_path` stays in force there.
     ...(dbSchema === DEFAULT_DB_SCHEMA ? {} : { options: `-c search_path=${dbSchema}` }),
+  });
+  // An IDLE client's failure — its backend terminated by the server (a
+  // restart, a `drop database … with (force)`, an administrator's
+  // `pg_terminate_backend`), a dropped network — is emitted on the pool, and
+  // an 'error' event nobody listens to ends the process. Logged and let go:
+  // the pool has already discarded that client, and the next query opens a
+  // fresh one. A query in flight is not this path; it fails to its caller.
+  pool.on('error', (err) => {
+    log.warn('an idle database connection was closed by the server; the next query opens a new one:', { err });
   });
   const db = drizzle(pool, { schema });
   schemas.set(db, dbSchema);

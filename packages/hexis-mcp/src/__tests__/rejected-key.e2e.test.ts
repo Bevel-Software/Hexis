@@ -71,6 +71,18 @@ describe('a rejected connection key', () => {
     let stderr = '';
     cli.stdout!.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
     cli.stderr!.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
+    // The CLI holds its first message before it touches the deployment (it
+    // reads the harness's own name from it), so the harness side speaks now —
+    // a client sends nothing else this early. The CLI dies at the first
+    // key-authenticated read, before it would ever answer this.
+    cli.stdin!.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'rejected-key-e2e', version: '0.0.0' } },
+      })}\n`,
+    );
     let code: number | null;
     try {
       code = await new Promise<number | null>((resolve) => cli.once('exit', (c) => resolve(c)));
@@ -82,7 +94,7 @@ describe('a rejected connection key', () => {
 
     const sentence =
       `The connection key was rejected by ${base}. Mint a new one in External agent access. ` +
-      '(Claude Code hides this message; run `claude mcp get <name>` or start the command in a terminal to see it.)';
+      '(Claude Code hides this message; run `claude mcp get <name>`, or start the command in a terminal and send it one initialize message, as the README shows.)';
     expect(code, stderr).not.toBe(0);
     // The fatal line is the process's last word.
     expect(stderr.trimEnd().split('\n').at(-1)).toBe(sentence);
