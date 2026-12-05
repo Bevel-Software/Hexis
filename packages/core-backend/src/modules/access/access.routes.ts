@@ -37,6 +37,7 @@ import {
 import {
   canonicalRoleName,
   EVERYONE_CANONICAL,
+  isBuiltInPrincipal,
   PLUGIN_TOKEN_PREFIX,
   PLUGIN_TOKEN_VERBS,
   ROLE_TOKEN_PREFIX,
@@ -201,12 +202,12 @@ export function createAccessRoutes(
       const bare = canonical.startsWith(ROLE_TOKEN_PREFIX)
         ? canonical.slice(ROLE_TOKEN_PREFIX.length)
         : canonical;
-      // The built-in `everyone` has NO `role/` alias in the principal index
-      // (it is not a roles.yaml role), so `role/everyone` would be a DEAD
-      // token — granted but resolving to nothing. Normalize either spelling
-      // to the bare built-in (keeping the caller's casing, e.g. `Everyone`),
-      // on grant and revoke symmetrically.
-      if (bare === EVERYONE_CANONICAL) {
+      // A built-in (`everyone`, `Agents`) has NO `role/` alias in the principal
+      // index (it is not a roles.yaml role), so `role/everyone` would be a
+      // DEAD token — granted but resolving to nothing. Normalize either
+      // spelling to the bare built-in (keeping the caller's casing, e.g.
+      // `Everyone`), on grant and revoke symmetrically.
+      if (isBuiltInPrincipal(bare)) {
         const raw = p.role.trim();
         return {
           kind: 'role',
@@ -616,6 +617,9 @@ export function createAccessRoutes(
         // dialog labels the chip it makes of them.
         const accountEmails = new Set(userRows.map((u) => u.email.trim().toLowerCase()));
         people = [...byEmail.values()]
+          // A bot is not a person: it is left out of the people suggested, and
+          // is granted by typing its address, with the control that exists.
+          .filter((p) => !(accessControl.isBot?.(p.email) ?? false))
           .filter((p) => p.email.toLowerCase().includes(q) || p.name.toLowerCase().includes(q))
           // The address actually TYPED is never hidden by the cap. A chip made
           // from a free-typed email labels itself by ABSENCE from this list, so
@@ -647,7 +651,12 @@ export function createAccessRoutes(
         // older server (no such field) and a failed lookup (no response) are
         // the other two ways to say nothing — all three leave the address
         // unjudged rather than labelled on a guess.
-        accountsKnown: !peopleWithheld,
+        //
+        // And false for a bot's address typed in full: a bot has a row but is
+        // left out of `people`, so its absence there is no evidence of a
+        // missing account, and the chip made of it must not be labelled
+        // "hasn't signed in yet" with invite advice the server would refuse.
+        accountsKnown: !peopleWithheld && !(accessControl.isBot?.(q) ?? false),
         // DEPRECATED alias of `roles` — the shipped share dialog still reads
         // `plugins`. Kept populated for ONE release; remove in 0.2.0 together
         // with the dialog's rename to `roles`.

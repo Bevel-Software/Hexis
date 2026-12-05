@@ -13,6 +13,8 @@ export interface DraftSaveRecord {
   readonly mode: '100644' | '100755' | '120000' | null;
   readonly authorEmail: string;
   readonly authorName: string;
+  /** The person behind the author, when the author is a bot. */
+  readonly madeBy?: { name: string; email: string };
   readonly touchesAccess: boolean;
   /** What the file held when it was saved, as a content id; null when no file was there (`draft_saves.base_blob_id`). */
   readonly baseBlobId: string | null;
@@ -86,6 +88,17 @@ export interface DraftChange {
 export interface DraftAuthor {
   readonly email: string;
   readonly name: string;
+  /** The person behind the author, when the author is a bot acting through their connection. */
+  readonly madeBy?: { name: string; email: string };
+}
+
+/**
+ * Whom a write to a draft is made as, from the account making it: its address
+ * and name, and, when the account is a bot, the person behind it. ONE
+ * spelling, so no writer names a bot and drops the person.
+ */
+export function draftAuthorOf(user: DraftAuthor): DraftAuthor {
+  return { email: user.email, name: user.name, ...(user.madeBy ? { madeBy: user.madeBy } : {}) };
 }
 
 export const FILE_MODE = '100644';
@@ -215,6 +228,7 @@ export class DraftWriter {
         mode: blobId === null ? null : (change.mode as DraftSaveRecord['mode']),
         authorEmail: author.email,
         authorName: author.name,
+        ...(author.madeBy ? { madeBy: author.madeBy } : {}),
         touchesAccess: this.touchesAccess(key, change.before, change.bytes),
         baseBlobId,
       });

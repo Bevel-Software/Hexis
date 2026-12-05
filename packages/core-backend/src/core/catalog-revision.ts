@@ -4,7 +4,7 @@ import { logger } from '../shared/logging.js';
 import type { ISkillService, SkillSummary } from '../modules/skills/index.js';
 import type { IToolManualService } from '../modules/tool-manuals/index.js';
 import '../modules/tool-auth/index.js'; // Express Request augmentation (req.toolAuth)
-import { type ConnectionScopeWire, type IAgentScopeResolver } from '../modules/agent-scope/index.js';
+import { type ConnectionScopeWire } from '../modules/agent-scope/index.js';
 import { createCallerScope, type ReadCaller } from '../modules/tool-auth/index.js';
 
 const log = logger('catalog-revision');
@@ -68,11 +68,10 @@ export function catalogRevision(
    */
   views: readonly { uri: string; text: string }[] = [],
   /**
-   * The connection's agent configuration — its path and the digest of its bytes, or
-   * why it cannot be used (`ConnectionScope.fingerprint`) — so an edit of
-   * the file is a new revision even when it changes nothing listed (a new
-   * skill entry that names nothing yet still moves it). Absent for
-   * Everything, whose revision is exactly what it was before agents existed.
+   * Whom the connection acts as — the bot and the tools it is offered, or why
+   * it cannot be used (`ConnectionScope.fingerprint`) — so a change of
+   * either is a new revision. Absent for Myself, whose revision is exactly
+   * what it was before bots existed.
    */
   agent: string | null = null,
 ): string {
@@ -91,15 +90,13 @@ export function catalogRevision(
 export interface CatalogRevisionSources {
   toolManuals: Pick<IToolManualService, 'catalogFingerprints'>;
   skills: Pick<ISkillService, 'listSkills'>;
-  /** Resolves the scope of a connection made as an agent configuration (`modules/agent-scope`). */
-  agentScope?: Pick<IAgentScopeResolver, 'resolve'>;
   /** Connection-key/internal-token user id → email, for the per-caller ACL. */
   resolveUserEmail: (userId: string) => Promise<string | undefined>;
   /** The MCP App views served; absent on a deployment that serves none. */
   mcpApps?: { manifest(): Promise<{ resources: readonly { uri: string; text: string }[] }> };
 }
 
-/** A caller's revision, the two counts behind it, and the agent their connection is narrowed to. */
+/** A caller's revision, the two counts behind it, and the bot their connection acts as. */
 export interface CatalogRevisionAnswer {
   revision: string;
   tools: number;
@@ -130,8 +127,9 @@ export function createCatalogRevisionReader(deps: CatalogRevisionSources): Catal
     // No resolvable caller is an EMPTY catalog, not a failure: that is what
     // both list surfaces answer such a caller, so the fingerprint agrees
     // with them rather than inventing a third verdict.
-    // A connection made as an agent configuration is fingerprinted over what IT
-    // loads, plus the file itself; Everything asks exactly what it always did.
+    // The caller is whom the connection acts as (a bot's row for a connection
+    // made as one), so the digest is over what IT may read, plus whom it acts
+    // as; Myself asks exactly what it always did.
     const { email, scope } = await callerScope(caller);
     const connectors = scope.connectorFilter();
     const within = scope.skillFilter();
@@ -180,7 +178,7 @@ export function createCatalogRevisionRoutes(
 
   router.get('/agent/catalog-revision', deps.manualAuth, async (req: Request, res) => {
     try {
-      res.json(await read({ userId: req.toolAuth?.userId, agentPath: req.toolAuth?.agentPath }));
+      res.json(await read({ userId: req.toolAuth?.userId, connection: req.toolAuth?.connection }));
     } catch (err) {
       log.error('catalog-revision failed:', { err });
       res.status(500).json({ error: 'Failed to read the catalog' });

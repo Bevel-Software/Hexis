@@ -56,4 +56,28 @@ describe.skipIf(!PG_ADMIN_URL)('account erasure and a draft\'s saves held in the
     expect(save).toMatchObject({ path: 'Late.md', blobId: blob, authorName: 'Deleted user' });
     expect(save!.authorEmail).not.toContain('cat');
   });
+
+  it("takes the erased person off a bot's saves they were behind, recorded before or while the erasure ran, and keeps the bot", async () => {
+    const [dan] = await db.insert(users).values({ email: 'dan@x.io', emailBidx: 'dan@x.io', name: 'Dan' }).returning({ id: users.id });
+    const saves = new DraftSavesService(db);
+    const blob = 'c'.repeat(40);
+    const byBot = { workspaceId: 'bot%2Fdraft', branch: 'bot/draft', blobId: blob, mode: '100644' as const, authorEmail: 'scribe@agent.hexis', authorName: 'Scribe' };
+    await saves.record({ ...byBot, path: 'Before.md', madeBy: { name: 'Dan', email: 'Dan@X.io' } });
+    await saves.record({ ...byBot, path: 'Others.md', madeBy: { name: 'Bob', email: 'bob@x.io' } });
+    const late = {
+      inTransaction: async () => {
+        await saves.record({ ...byBot, path: 'Late.md', madeBy: { name: 'Dan', email: 'dan@x.io' } });
+      },
+    };
+
+    const erasure = new AccountErasureService(db, { eraseApprover: async () => undefined } as never, [late]);
+    expect(await erasure.eraseUser(dan!.id)).toBe(true);
+
+    const byPath = Object.fromEntries((await saves.savesOf('bot%2Fdraft')).map((s) => [s.path, s]));
+    for (const path of ['Before.md', 'Late.md']) {
+      expect(byPath[path]).toMatchObject({ blobId: blob, authorEmail: 'scribe@agent.hexis', authorName: 'Scribe', madeBy: { name: 'Deleted user' } });
+      expect(byPath[path]!.madeBy!.email).not.toContain('dan');
+    }
+    expect(byPath['Others.md']).toMatchObject({ authorEmail: 'scribe@agent.hexis', madeBy: { name: 'Bob', email: 'bob@x.io' } });
+  });
 });
