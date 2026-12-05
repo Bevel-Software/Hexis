@@ -5,7 +5,6 @@ import { inputSchemaDefect } from '@bevel-software/platform-mcp-core';
 import { ToolRegistry } from '../tool-registry.js';
 import { registerVersionControlTools } from '../../../__tests__/tool-wiring.js';
 import { registerChangeRequestReadTools } from '../../../__tests__/tool-wiring.js';
-import { registerChangeRequestApplyTools } from '../../../__tests__/tool-wiring.js';
 import { registerWorkspaceTools } from '../../../__tests__/tool-wiring.js';
 import { registerSkillsTools } from '../../skills/index.js';
 import { registerPluginsTools } from '../../plugins/index.js';
@@ -66,11 +65,6 @@ const MODULES: ReadonlyArray<{ name: string; register: (registry: ToolRegistry) 
     name: 'registerChangeRequestReadTools',
     register: (registry) =>
       registerChangeRequestReadTools(registry, express.Router(), pass, handler, nothing, testKbContext()),
-  },
-  {
-    name: 'registerChangeRequestApplyTools',
-    register: (registry) =>
-      registerChangeRequestApplyTools(registry, express.Router(), pass, handler, nothing, testKbContext()),
   },
   {
     name: 'registerWorkspaceTools',

@@ -177,10 +177,6 @@ describe('a narrowed connection', () => {
       expect.arrayContaining(['read_file', 'edit_file']),
     );
     expect(textOf(await client.callTool({ name: 'nope', arguments: {} }))).toBe('Unknown tool "nope".');
-    // A tool offered only to a bot is refused by why, never "unknown".
-    expect(textOf(await client.callTool({ name: 'apply_change_request', arguments: { number: 1 } }))).toMatch(
-      /offered only to a connection made as a bot/,
-    );
   });
 
   it('tells the agent at the handshake what it is connected as; Myself is told what it always was', async () => {

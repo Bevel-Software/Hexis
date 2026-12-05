@@ -32,7 +32,6 @@ export { readAuthCookie } from '../modules/auth/auth.middleware.js';
 export type { ToolBranchPort } from '../modules/tool-helpers/tool-handler.js';
 export { createMcpRoutes } from '../modules/mcp/mcp.routes.js';
 export { McpService } from '../modules/mcp/mcp.service.js';
-export { registerChangeRequestApplyTools } from '../modules/version-control/agent-tools/change-request-apply.tools.js';
 export { createOAuthConsentRoutes } from '../modules/mcp/oauth/oauth-consent.routes.js';
 export type { BevelOAuthProvider } from '../modules/mcp/oauth/bevel-oauth-provider.js';
 export { keyOrSessionAuth } from '../modules/tool-auth/key-or-session.middleware.js';

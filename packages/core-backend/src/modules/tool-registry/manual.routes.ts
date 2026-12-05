@@ -139,9 +139,8 @@ export function createExternalManualReader(
     const ctx = await context(caller);
     const tools = await registry.listExternal(ctx);
     // A connection made as a bot is offered only the platform tools the
-    // distribution offers the bot, and Myself none of the bot-only ones; a
-    // call to another is refused at its route. No scope on the context is
-    // Myself.
+    // distribution offers the bot; a call to another is refused at its
+    // route. No scope on the context is Myself.
     const scope = ctx.connectionScope ?? ConnectionScope.myself();
     const offered = tools.filter((t) => scope.allowsPlatformTool(t.name));
     return manualOf(readOnlyHints ? readOnlyHints.apply(offered) : offered);
