@@ -9,11 +9,12 @@ import { botAddressBook, type BotAddressBook } from '../../../__tests__/bot-addr
 
 /**
  * A bot's access, through the public resolver over a real on-disk tree: it is
- * granted by its address and through the groups it is in, and by nothing
- * else — not `everyone`, not a role (a role that folds its group in
- * included), not Admin. It writes an access file where it is granted to, as
- * a person does, and roles.yaml never, as no one but an admin. A bare name is
- * a role or a group, never a bot.
+ * granted by its address, through the groups it is in, through `everyone`
+ * like any account, and through the built-in `Bots` principal only bots
+ * hold. Never through a role (a role that folds its group in included) or
+ * Admin. It writes an access file where it is granted to, as a person does,
+ * and roles.yaml never, as no one but an admin. A bare name is a role or a
+ * group, never a bot.
  */
 
 const KB_DIR = 'knowledge-base';
@@ -38,6 +39,8 @@ const GROUPS_YAML = `groups:
     - ${BOT}
   release-helper:
     - eve@x.io
+  Bots:
+    - eve@x.io
 `;
 
 const TREE: Record<string, string> = {
@@ -61,6 +64,24 @@ const TREE: Record<string, string> = {
   'Own.md': rules(`read:\n  - ${REF}\n`) + '# own\n',
   'Denied/access.md': rules(`read:\n  - Releasers\n  - deny ${REF}\n`),
   'Denied/page.md': '# denied\n',
+  'Group/Private/access.md': rules('read:\n  - deny everyone\n'),
+  'Group/Private/page.md': '# private\n',
+  'NoBots/access.md': rules('read:\n  - everyone\n  - deny Bots\n'),
+  'NoBots/page.md': '# people only\n',
+  'OneBot/access.md': rules(`read:\n  - everyone\n  - deny Bots\n  - ${REF}\n`),
+  'OneBot/page.md': '# one bot\n',
+  'BotsOnly/access.md': rules('write:\n  - Bots\n'),
+  'BotsOnly/page.md': '# bots only\n',
+  // Two plugins (a folder with a manifest; the body of its access.md is its
+  // roster): one names the bot's address, the other a role that lists it.
+  'Plugins/Tools/plugin.json': '{"name":"tools"}',
+  'Plugins/Tools/access.md': `---\nread:\n  - everyone\n---\nread:\n  - ${REF}\n`,
+  'Plugins/Eng/plugin.json': '{"name":"eng"}',
+  'Plugins/Eng/access.md': '---\nread:\n  - everyone\n---\nread:\n  - Engineer\n',
+  'ForTools/access.md': rules('read:\n  - plugin/tools/read\n'),
+  'ForTools/page.md': '# for the tools plugin\n',
+  'ForEng/access.md': rules('read:\n  - plugin/eng/read\n'),
+  'ForEng/page.md': '# for the eng plugin\n',
 };
 
 describe('a bot in the access model', () => {
@@ -95,20 +116,39 @@ describe('a bot in the access model', () => {
     expect(await access.canRead(workspaceId, BOT, 'Own.md')).toBe(true);
   });
 
-  it('is not part of everyone: a folder readable by everyone that names it nowhere is not readable to it', async () => {
+  it('is part of everyone: a folder readable by everyone is readable to it, as to a person', async () => {
     expect(await access.canRead(workspaceId, 'nobody@x.io', 'Public/page.md')).toBe(true);
-    expect(await access.canRead(workspaceId, BOT, 'Public/page.md')).toBe(false);
+    expect(await access.canRead(workspaceId, BOT, 'Public/page.md')).toBe(true);
     expect(await access.canReadBatch(workspaceId, BOT, ['Public/page.md', 'Granted/notes.md'])).toEqual(
       new Map([
-        ['Public/page.md', false],
+        ['Public/page.md', true],
         ['Granted/notes.md', true],
       ]),
     );
   });
 
+  it('is shut out by a nearer deny everyone, though a folder above grants its group', async () => {
+    expect(await access.canWrite(workspaceId, BOT, 'Group/page.md')).toBe(true);
+    expect(await access.canRead(workspaceId, BOT, 'Group/Private/page.md')).toBe(false);
+    expect(await access.canWrite(workspaceId, BOT, 'Group/Private/page.md')).toBe(false);
+    expect(await access.canRead(workspaceId, 'nobody@x.io', 'Group/Private/page.md')).toBe(false);
+  });
+
+  it('is kept out by deny Bots where everyone else may read, unless the same file grants its address', async () => {
+    expect(await access.canRead(workspaceId, 'nobody@x.io', 'NoBots/page.md')).toBe(true);
+    expect(await access.canRead(workspaceId, BOT, 'NoBots/page.md')).toBe(false);
+    expect(await access.canRead(workspaceId, BOT, 'OneBot/page.md')).toBe(true);
+  });
+
+  it('is granted through Bots, which no person holds, a member of a group of that name included', async () => {
+    expect(await access.canWrite(workspaceId, BOT, 'BotsOnly/page.md')).toBe(true);
+    expect(await access.canWrite(workspaceId, 'nobody@x.io', 'BotsOnly/page.md')).toBe(false);
+    expect(await access.canWrite(workspaceId, 'eve@x.io', 'BotsOnly/page.md')).toBe(false);
+    expect((await access.eligibleWriters(workspaceId, 'BotsOnly/page.md')).roles).toContain('bots');
+  });
+
   it('is granted through a group it is a member of', async () => {
     expect(await access.canWrite(workspaceId, BOT, 'Group/page.md')).toBe(true);
-    // The group grants write, which implies read; `everyone` adds nothing for it.
     expect(await access.canRead(workspaceId, BOT, 'Group/page.md')).toBe(true);
   });
 
@@ -116,6 +156,13 @@ describe('a bot in the access model', () => {
     expect(await access.canRead(workspaceId, 'eng@x.io', 'Engineering/page.md')).toBe(true);
     expect(await access.canRead(workspaceId, BOT, 'Engineering/page.md')).toBe(false);
     expect(await access.canRead(workspaceId, BOT, 'ByLeads/page.md')).toBe(false);
+  });
+
+  it('is a member of a plugin whose rules name its address, and not of one it would join only through a role', async () => {
+    expect(await access.canRead(workspaceId, BOT, 'ForTools/page.md')).toBe(true);
+    expect(await access.canRead(workspaceId, 'eng@x.io', 'ForTools/page.md')).toBe(false);
+    expect(await access.canRead(workspaceId, 'eng@x.io', 'ForEng/page.md')).toBe(true);
+    expect(await access.canRead(workspaceId, BOT, 'ForEng/page.md')).toBe(false);
   });
 
   it('is never an admin, though roles.yaml and the deployment owners list name it', async () => {

@@ -63,7 +63,7 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
   }
 
   it('core alone supplies no bot: no row, no choice, and every connection is the person\'s', async () => {
-    const service = new BotService(db, { definitions: async () => [], mayActAs: async () => false });
+    const service = new BotService(db, { definitions: async () => [], mayActAs: async () => false }, new BotAddressBook());
     await service.load();
     expect(await service.choicesFor(PERSON.email)).toEqual([]);
     expect(await service.resolveConnection(PERSON, { botUserId: null, agentPath: null })).toEqual({ kind: 'myself' });
@@ -88,7 +88,7 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
     state.defs = [def('coder'), def('mechanic'), def('reader-only')];
     state.writers.set('Agents/coder.agent', new Set([PERSON.email]));
     state.writers.set('Agents/mechanic.agent', new Set([PERSON.email]));
-    const service = new BotService(db, dir);
+    const service = new BotService(db, dir, new BotAddressBook());
     await service.load();
     const choices = await service.choicesFor(PERSON.email);
     expect(choices.map((c) => c.id)).toEqual(['coder', 'mechanic']);
@@ -98,26 +98,103 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
     expect(await service.actAs(PERSON.email, 'coder')).toMatchObject({ botId: 'coder', email: 'coder@agent.hexis' });
   });
 
-  it('two definitions with one id make neither usable, and each says so', async () => {
+  it('of two definitions with one id the first listed is the bot, and the later one is skipped: its writer acts as nothing', async () => {
     const { state, dir } = directory();
-    state.defs = [def('twin', { source: 'Agents/a/twin.agent' }), def('twin', { source: 'Agents/b/twin.agent' })];
+    const LATER = 'later@acme.com';
+    state.defs = [
+      def('twin', { name: 'First', source: 'Agents/a/twin.agent' }),
+      def('twin', { name: 'Second', source: 'Agents/b/twin.agent', platformTools: ['read_file'] }),
+    ];
     state.writers.set('Agents/a/twin.agent', new Set([PERSON.email]));
-    const service = new BotService(db, dir);
+    state.writers.set('Agents/b/twin.agent', new Set([LATER]));
+    const service = new BotService(db, dir, new BotAddressBook());
     await service.load();
     expect(await service.choicesFor(PERSON.email)).toEqual([
-      expect.objectContaining({ id: 'twin', unavailable: 'two files share the id twin' }),
+      expect.objectContaining({ id: 'twin', name: 'First', unavailable: null }),
     ]);
-    expect(await service.actAs(PERSON.email, 'twin')).toBeNull();
-    const row = await rowOf('twin');
-    const resolved = await service.resolveConnection(PERSON, { botUserId: row!.id, agentPath: null });
-    expect(resolved).toMatchObject({ kind: 'unavailable', reason: 'cannot be used: two files share the id twin' });
+    const bot = (await service.actAs(PERSON.email, 'twin'))!;
+    expect(bot).toMatchObject({ botId: 'twin', name: 'First' });
+    expect(await service.resolveConnection(PERSON, { botUserId: bot.id, agentPath: null })).toMatchObject({
+      kind: 'bot',
+      bot: { id: 'twin', name: 'First' },
+      platformTools: null,
+    });
+    // Who may write only the skipped definition is offered nothing and acts as nothing.
+    expect(await service.choicesFor(LATER)).toEqual([]);
+    expect(await service.actAs(LATER, 'twin')).toBeNull();
+  });
+
+  it('keeps what it read under the directory\'s revision: no listing and no row read until the revision changes', async () => {
+    const { state, dir } = directory();
+    state.defs = [def('kept')];
+    state.writers.set('Agents/kept.agent', new Set([PERSON.email]));
+    let revision = 'commit-1';
+    const definitions = vi.spyOn(dir, 'definitions');
+    const reads = { count: 0 };
+    const counted = new Proxy(db, {
+      get(target, key) {
+        if (key === 'select') reads.count += 1;
+        const value = Reflect.get(target, key, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const service = new BotService(db, { ...dir, definitions: dir.definitions, revision: async () => revision }, new BotAddressBook(), undefined, counted);
+    await service.load();
+    const bot = (await service.actAs(PERSON.email, 'kept'))!;
+    const choice = { botUserId: bot.id, agentPath: null };
+    definitions.mockClear();
+    reads.count = 0;
+
+    // Same revision: answered from what was read, and who may act is still asked every call.
+    state.defs = [def('kept', { problem: 'its frontmatter does not parse' })];
+    expect(await service.resolveConnection(PERSON, choice)).toMatchObject({ kind: 'bot' });
+    expect(await service.choicesFor(PERSON.email)).toHaveLength(1);
+    state.writers.set('Agents/kept.agent', new Set());
+    expect(await service.resolveConnection(PERSON, choice)).toMatchObject({ kind: 'unavailable', sentence: GONE_SENTENCE });
+    expect(definitions).not.toHaveBeenCalled();
+    expect(reads.count).toBe(0);
+
+    // Another revision: read again, once.
+    state.writers.set('Agents/kept.agent', new Set([PERSON.email]));
+    revision = 'commit-2';
+    expect(await service.resolveConnection(PERSON, choice)).toMatchObject({
+      kind: 'unavailable',
+      reason: 'cannot be used: its frontmatter does not parse',
+    });
+    expect(await service.resolveConnection(PERSON, choice)).toMatchObject({ kind: 'unavailable' });
+    expect(definitions).toHaveBeenCalledTimes(1);
+  });
+
+  it('a worker answering from kept definitions still sees a row another worker changed', async () => {
+    const { state, dir } = directory();
+    const revision = { value: 'commit-1' };
+    const withRevision: IBotDirectory = { ...dir, revision: async () => revision.value };
+    state.defs = [def('shared-a')];
+    state.writers.set('Agents/shared-a.agent', new Set([PERSON.email]));
+    state.writers.set('Agents/shared-b.agent', new Set([PERSON.email]));
+    const hub = new MemorySignalHub();
+    const workerA = new BotService(db, withRevision, new BotAddressBook(), hub.join('a'));
+    const workerB = new BotService(db, withRevision, new BotAddressBook(), hub.join('b'));
+    await workerA.load();
+    await workerB.load();
+    expect(await workerB.actAs(PERSON.email, 'shared-a')).toMatchObject({ botId: 'shared-a' });
+
+    // A commit adds a bot; worker A is asked first and makes its row.
+    state.defs = [def('shared-a'), def('shared-b')];
+    revision.value = 'commit-2';
+    const made = (await workerA.actAs(PERSON.email, 'shared-b'))!;
+    await hub.settled();
+    expect(await workerB.resolveConnection(PERSON, { botUserId: made.id, agentPath: null })).toMatchObject({
+      kind: 'bot',
+      bot: { id: 'shared-b' },
+    });
   });
 
   it('a connection made as a bot acts as the bot, re-checked on every call: losing write, deletion and invalidity stop it, never falling back', async () => {
     const { state, dir } = directory();
     state.defs = [def('ops', { platformTools: ['read_file'] })];
     state.writers.set('Agents/ops.agent', new Set([PERSON.email]));
-    const service = new BotService(db, dir);
+    const service = new BotService(db, dir, new BotAddressBook());
     await service.load();
     const bot = (await service.actAs(PERSON.email, 'ops'))!;
     const choice = { botUserId: bot.id, agentPath: null };
@@ -156,7 +233,7 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
     const { state, dir } = directory();
     state.defs = [def('quiet', { name: 'Quiet' })];
     state.writers.set('Agents/quiet.agent', new Set([PERSON.email]));
-    const service = new BotService(db, dir);
+    const service = new BotService(db, dir, new BotAddressBook());
     await service.load();
     const bot = (await service.actAs(PERSON.email, 'quiet'))!;
     // Renamed, and the maker loses write on what defines it.
@@ -180,7 +257,7 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
         return dir.mayActAs(email, d);
       },
     };
-    const service = new BotService(db, failing);
+    const service = new BotService(db, failing, new BotAddressBook());
     await service.load();
     const bot = (await service.actAs(PERSON.email, 'ops'))!;
     definitions.mockClear();
@@ -211,7 +288,7 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
     const retired = await rowOf('phoenix');
     expect(retired!.id).toBe(first!.id);
     expect(retired!.botRetiredAt).not.toBeNull();
-    // Still a bot's address: never a person, never "everyone".
+    // Still a bot's address: never a person's.
     expect(book.isBot('phoenix@agent.hexis')).toBe(true);
     expect(await service.actAs(PERSON.email, 'phoenix')).toBeNull();
     expect(await service.resolveConnection(PERSON, { botUserId: first!.id, agentPath: null })).toMatchObject({ kind: 'unavailable' });
@@ -225,11 +302,11 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
   it('a failed listing retires nothing', async () => {
     const { state, dir } = directory();
     state.defs = [def('steady')];
-    const service = new BotService(db, dir);
+    const service = new BotService(db, dir, new BotAddressBook());
     await service.load();
     await service.sync();
     state.defs = undefined as never; // the distribution cannot list: definitions() rejects below
-    const failing = new BotService(db, { ...dir, definitions: async () => Promise.reject(new Error('repo down')) });
+    const failing = new BotService(db, { ...dir, definitions: async () => Promise.reject(new Error('repo down')) }, new BotAddressBook());
     await failing.load();
     await expect(failing.sync()).rejects.toThrow('repo down');
     expect((await rowOf('steady'))!.botRetiredAt).toBeNull();
@@ -240,7 +317,7 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
     state.defs = [def('legacy-bot')];
     state.writers.set('Agents/legacy-bot.agent', new Set([PERSON.email]));
     state.legacy.set('Agents/legacy-bot.agent', 'legacy-bot');
-    const service = new BotService(db, dir);
+    const service = new BotService(db, dir, new BotAddressBook());
     await service.load();
     expect(await service.resolveConnection(PERSON, { botUserId: null, agentPath: 'Agents/legacy-bot.agent' })).toMatchObject({
       kind: 'bot',
@@ -263,7 +340,7 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
     const book = new BotAddressBook();
     const here = new BotService(db, dir, book);
     await here.load();
-    await new BotService(db, dir).sync();
+    await new BotService(db, dir, new BotAddressBook()).sync();
     expect(book.isBot('elsewhere@agent.hexis')).toBe(false);
     await here.sync();
     expect(book.isBot('elsewhere@agent.hexis')).toBe(true);
@@ -275,7 +352,7 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
     const { state, dir } = directory();
     state.defs = [def('lead'), def('helper'), def('locked')];
     state.writers.set('Agents/helper.agent', new Set(['lead@agent.hexis']));
-    const service = new BotService(db, dir);
+    const service = new BotService(db, dir, new BotAddressBook());
     await service.load();
     expect(await service.actAs('lead@agent.hexis', 'helper')).toMatchObject({ botId: 'helper' });
     expect(await service.actAs('lead@agent.hexis', 'locked')).toBeNull();
@@ -286,7 +363,7 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
     const { state, dir } = directory();
     state.defs = [def('clash')];
     state.writers.set('Agents/clash.agent', new Set([PERSON.email]));
-    const service = new BotService(db, dir);
+    const service = new BotService(db, dir, new BotAddressBook());
     await service.load();
     expect(await service.choicesFor(PERSON.email)).toEqual([
       expect.objectContaining({ id: 'clash', unavailable: 'its address belongs to a person' }),
@@ -317,7 +394,7 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
   it('a sync that throws part-way still tells the other workers what it made', async () => {
     const { state, dir } = directory();
     state.defs = [def('pub-gone')];
-    await new BotService(db, dir).sync();
+    await new BotService(db, dir, new BotAddressBook()).sync();
     // Every write after the first insert fails: the retirement below throws.
     const updatesFail = new Proxy(db, {
       get(target, key) {
@@ -337,6 +414,43 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
     await expect(workerA.sync()).rejects.toThrow('connection lost');
     await hub.settled();
     expect(bookB.isBot('pub-new@agent.hexis')).toBe(true);
+  });
+
+  // A read another worker's change asked for can begin before this worker's
+  // own sync makes a row and answer after it. It must not put its older
+  // answer over the sync's: the new bot would be judged as a person here.
+  it('a read that began before a sync made a row does not take the row out of the address book', async () => {
+    const { state, dir } = directory();
+    const book = new BotAddressBook();
+    // The first read of the rows waits until the test lets it go.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let reads = 0;
+    const slowFirstRead = new Proxy(db, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target);
+        if (key !== 'select') return typeof value === 'function' ? value.bind(target) : value;
+        return (...args: unknown[]) => {
+          const query = (value as (...a: unknown[]) => unknown).apply(target, args);
+          reads += 1;
+          if (reads !== 1) return query;
+          return { from: (table: unknown) => ({ where: async (cond: unknown) => {
+            const rows = await (query as { from: (t: unknown) => { where: (c: unknown) => Promise<unknown[]> } }).from(table).where(cond);
+            await held;
+            return rows;
+          } }) };
+        };
+      },
+    });
+    const service = new BotService(db, dir, book, undefined, slowFirstRead);
+    const olderRead = service.load();
+    state.defs = [def('raced')];
+    const sync = service.sync();
+    // Time for a sync that does not wait its turn to make the row first.
+    await Promise.race([sync, new Promise((resolve) => setTimeout(resolve, 1_000))]);
+    release();
+    await Promise.all([olderRead, sync]);
+    expect(book.isBot('raced@agent.hexis')).toBe(true);
   });
 
   it('reads the rows through the handle it is given for reading, so a stalled read fails within its limit', async () => {

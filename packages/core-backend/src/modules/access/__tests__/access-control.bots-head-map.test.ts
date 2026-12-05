@@ -125,16 +125,17 @@ describe('a bot on the head map’s path', () => {
 
   const PATHS = ['Public', 'Public/page.md', 'Granted/notes.md', 'Group/page.md', 'Own.md', 'Engineering/page.md', 'ByLeads/page.md', 'Top.md'];
 
-  it('refuses a folder granted only to everyone, and allows what its address and its group grant', async () => {
+  it('allows a folder granted to everyone, and what its address and its group grant', async () => {
     const read = await access.canReadBatch('ws', BOT, PATHS);
     const write = await access.canWriteBatch('ws', BOT, PATHS);
 
-    // Everyone reads Public; the bot is not part of everyone.
+    // Everyone reads Public, and the bot is part of everyone.
     expect(await access.canReadAsEveryoneBatch('ws', ['Public', 'Public/page.md'])).toEqual(
       new Map([['Public', true], ['Public/page.md', true]]),
     );
-    expect(read.get('Public')).toBe(false);
-    expect(read.get('Public/page.md')).toBe(false);
+    expect(read.get('Public')).toBe(true);
+    expect(read.get('Public/page.md')).toBe(true);
+    expect(write.get('Public/page.md')).toBe(false);
     // By its address (a folder's rules and a file's own) and through its group.
     expect(read.get('Granted/notes.md')).toBe(true);
     expect(read.get('Own.md')).toBe(true);

@@ -74,7 +74,7 @@ export function synthesizePluginPrincipals(
     const file = accessFiles.get(dir);
     if (!file) continue; // a plugin without rules has no roster
     for (const verb of PLUGIN_TOKEN_VERBS) {
-      const { emails, everyone, sourceKeys } = holdersOf(index, file, verb);
+      const { emails, everyone, sourceKeys, namedEmails } = holdersOf(index, file, verb);
       const key = pluginPrincipalKey(slug, verb);
       index.byCanonical.set(key, {
         displayName: key,
@@ -83,6 +83,7 @@ export function synthesizePluginPrincipals(
         pluginName: slug,
         pluginDir: dir,
         sourceKeys,
+        namedEmails,
       });
       for (const email of emails) {
         let set = index.byEmail.get(email);
@@ -104,15 +105,17 @@ function holdersOf(
   index: RolesIndex,
   file: AccessFile,
   verb: PluginTokenVerb,
-): { emails: Set<string>; everyone: boolean; sourceKeys: Set<string> } {
+): { emails: Set<string>; everyone: boolean; sourceKeys: Set<string>; namedEmails: Set<string> } {
   const emails = new Set<string>();
   const sourceKeys = new Set<string>();
+  const namedEmails = new Set<string>();
   let everyone = false;
   for (const source of sourceVerbsFor(verb)) {
     for (const entry of file.entries[source]) {
       if (entry.deny) continue;
       if (entry.kind === 'user') {
         emails.add(entry.email);
+        namedEmails.add(entry.email);
         continue;
       }
       if (entry.role === EVERYONE_CANONICAL) {
@@ -126,5 +129,5 @@ function holdersOf(
       for (const email of record.emails) emails.add(email);
     }
   }
-  return { emails, everyone, sourceKeys };
+  return { emails, everyone, sourceKeys, namedEmails };
 }

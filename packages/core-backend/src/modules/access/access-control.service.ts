@@ -51,8 +51,10 @@ import {
   SYNCED_GROUPS_YAML,
   parseGroupsFile,
   ADMIN_CANONICAL,
+  BOTS_CANONICAL,
   EVERYONE_CANONICAL,
   EVERYONE_DISPLAY,
+  isBuiltInPrincipal,
   KNOWN_VERBS,
   ROLE_TOKEN_PREFIX,
   FIXED_NAME_SOURCES,
@@ -171,9 +173,9 @@ export interface AccessModel {
    */
   deploymentOwners: ReadonlySet<string>;
   /**
-   * Which addresses are bots'. A bot is judged by its own grants and its
-   * groups' only: it is not part of `everyone`, holds no role and is no
-   * admin (see `modules/bots`).
+   * Which addresses are bots'. A bot is part of `everyone` like any account
+   * and holds the built-in `Bots` principal on top; it holds no role and is
+   * no admin (see `modules/bots`).
    */
   bots: IBotAddresses;
 }
@@ -184,12 +186,8 @@ const NO_BOTS: IBotAddresses = {
   domain: () => '',
 };
 
-function isBuiltInRole(canonicalRole: string): boolean {
-  return canonicalRole === EVERYONE_CANONICAL;
-}
-
 function roleKnown(roles: RolesIndex, canonicalRole: string): boolean {
-  return roles.byCanonical.has(canonicalRole) || isBuiltInRole(canonicalRole);
+  return roles.byCanonical.has(canonicalRole) || isBuiltInPrincipal(canonicalRole);
 }
 
 
@@ -583,29 +581,20 @@ function principalKeysOf(model: AccessModel, email: string): Set<string> | undef
 }
 
 /**
- * A bot's principal keys: the groups its address is a member of, and
- * the plugin principals expanded from those groups. Never a role's key, a
- * role that folds one of its groups in included; never a public key, which
- * is what `everyone` holds; never the owner's Admin keys. Undefined when it
- * is in no group.
+ * A bot's principal keys: the built-in `Bots` principal every bot holds, the
+ * groups its address is a member of, the plugin principals whose own rules
+ * name its address or one of those groups, and the public keys every caller
+ * holds. Never a role's key, a role that folds one of its groups in
+ * included, nor a plugin principal it would hold only through a role; never
+ * the owner's Admin keys.
  */
-function botKeysOf(model: AccessModel, email: string): Set<string> | undefined {
-  const groups = new Set<string>();
+function botKeysOf(model: AccessModel, email: string): Set<string> {
+  const keys = new Set<string>([BOTS_CANONICAL]);
   for (const key of model.roles.byEmail.get(email) ?? []) {
-    if (model.roles.byCanonical.get(key)?.kind === 'group') groups.add(key);
+    const record = model.roles.byCanonical.get(key);
+    if (record?.kind === 'group' || (record?.kind === 'plugin' && record.namedEmails?.has(email))) keys.add(key);
   }
-  if (groups.size === 0) return undefined;
-  const keys = new Set(groups);
-  for (const [key, principal] of model.roles.byCanonical) {
-    if (principal.kind !== 'plugin' || !principal.sourceKeys) continue;
-    for (const source of principal.sourceKeys) {
-      if (groups.has(source)) {
-        keys.add(key);
-        break;
-      }
-    }
-  }
-  return keys;
+  return addDerivedKeys(model, keys);
 }
 
 /** The explicit key of the Admin ROLE — never the bare token, which a same-named group may own. */
@@ -806,7 +795,6 @@ function decidePermissionResolved(
   fileOwn?: OwnEntries | null,
 ): PermissionDecision {
   const email = canonicalEmail(userEmail);
-  const bot = model.bots.isBot(email);
 
   if (verb === 'write') {
     if (relativePath === 'roles.yaml') {
@@ -848,9 +836,9 @@ function decidePermissionResolved(
     }
 
     // Tier 3 — the built-in `everyone` role (derived: a public plugin
-    // principal granted here counts, see `AccessScope.everyone`). A bot is
-    // not part of everyone: it holds exactly its own grants and its groups'.
-    if (scope.everyone && !bot) {
+    // principal granted here counts, see `AccessScope.everyone`). It binds a
+    // bot like any account: a nearer `deny everyone` excludes it too.
+    if (scope.everyone) {
       return { allowed: scope.everyone === 'grant', scope, via: 'everyone', key: EVERYONE_CANONICAL };
     }
 

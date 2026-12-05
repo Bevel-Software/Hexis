@@ -39,6 +39,7 @@ describe.skipIf(!PG_ADMIN_URL)("a bot's approval and the person behind it", () =
         // checks: no access tree to resolve them against, so none is read.
         eligibleWritersForPathsAtRef: async () => null,
         canWriteBatchAtRef: async () => null,
+        isBot: () => false,
       } as unknown as IAccessControl,
       { ensureRemotesFetched: async () => undefined } as unknown as WorkspaceService,
       {} as GitService,

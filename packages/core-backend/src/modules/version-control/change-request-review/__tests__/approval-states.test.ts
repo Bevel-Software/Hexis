@@ -339,6 +339,35 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
     expect(states[0].approvedBy[0].email).toBe(CAROL_EMAIL);
   });
 
+  it.each([
+    ['counts where the access tree lets the bot write (through everyone or Bots, which name nobody)', true],
+    ['does not count where a rule keeps the bot out, though everyone may write', false],
+  ])("a bot's approval %s", async (_what, botMayWrite) => {
+    const BOT_EMAIL = 'release-helper@agent.hexis';
+    const access: IAccessControl = {
+      ...makeAccessControl({ 'Knowledge/Foo.md': EVERYONE_ELIGIBLE }),
+      isBot: (email) => email === BOT_EMAIL,
+      canWriteBatchAtRef: async (_ws, _ref, email, paths) =>
+        new Map(paths.map((p) => [p, email === BOT_EMAIL && botMayWrite])),
+    };
+    const svc = makeService(
+      [
+        {
+          prNumber: 1,
+          path: 'Knowledge/Foo.md',
+          approverEmail: BOT_EMAIL,
+          approverName: 'Release helper',
+          headSha: HEAD,
+          approvedAt: new Date('2026-04-20T12:00:00Z'),
+        },
+      ],
+      {},
+      access,
+    );
+    const states = await svc.getApprovalStates(1, [file({ path: 'Knowledge/Foo.md' })], HEAD, BASE, null, 'ws-1');
+    expect(states[0].isApproved).toBe(botMayWrite);
+  });
+
   it('treats approvals on a different sha as stale (force-push scenario)', async () => {
     const svc = makeService(
       [

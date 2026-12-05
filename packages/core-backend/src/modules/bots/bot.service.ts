@@ -1,14 +1,16 @@
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import { logger } from '../../shared/logging.js';
 import { canonicalEmail } from '../../shared/email-identity.js';
+import { dedupeById } from '../../shared/frontmatter-id.js';
 import type { Database } from '../database/index.js';
 import type { ISignal, SignalTopic } from '../../contracts/state/index.js';
 import { users } from '../database/index.js';
-import { BotAddressBook, botAddress } from './bot-address-book.js';
+import { botAddress } from './bot-address-book.js';
 import {
   type BotChoice,
   type BotDefinition,
   type ConnectionChoice,
+  type IBotAddressBook,
   type IBotDirectory,
   type IBots,
   type Principal,
@@ -26,11 +28,6 @@ export const BOTS_CHANGED: SignalTopic<null> = { name: 'bots-changed' };
 
 /** A bot id that can be the local part of an address: lowercase letters, digits, dots, hyphens and underscores. */
 const BOT_ID = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
-
-/** What every refusal to act as a bot says about a duplicated id. */
-export function duplicateIdProblem(id: string): string {
-  return `two files share the id ${id}`;
-}
 
 /**
  * THE sentence a connection made as a bot answers with when the bot does not
@@ -72,8 +69,14 @@ interface BotRow {
  * definitions come from the distribution's {@link IBotDirectory}.
  */
 export class BotService implements IBots {
-  // eslint-disable-next-line bevel/no-worker-local-state -- a copy of the bots' rows, read from the users table before every use and read again on every worker when one changes them (BOTS_CHANGED)
+  // eslint-disable-next-line bevel/no-worker-local-state -- a copy of the bots' rows, read from the users table whenever the definitions are read and read again on every worker when one changes them (BOTS_CHANGED)
   private rows = new Map<string, BotRow>();
+  // The definitions this worker read, kept under the directory's own revision
+  // and never by time: a call under another revision reads them again, so no
+  // worker answers from definitions older than the revision it was just given.
+  private kept: { revision: string; byId: Map<string, BotDefinition> } | null = null;
+  /** The read or change of the rows this worker started last; see {@link oneAtATime}. */
+  private last: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly db: Database,
@@ -81,11 +84,11 @@ export class BotService implements IBots {
     /**
      * The address book this service keeps current. Injected so the access
      * module, built before the distribution's directory can be, decides with
-     * the very book this service fills. Defaulted for the suites of this
-     * service alone; the composition root must pass the book it gives access
-     * and auth, and `core/__tests__/bot-check-wired.test.ts` checks that it does.
+     * the very book this service fills: the composition root passes the book
+     * it gives access and auth, and `core/__tests__/bot-check-wired.test.ts`
+     * checks that it does.
      */
-    readonly addresses: BotAddressBook = new BotAddressBook(),
+    readonly addresses: IBotAddressBook,
     /**
      * The deployment's signal (`contracts/state`): a change to the rows made
      * here is published, and one made on another worker is read here. Absent
@@ -107,12 +110,43 @@ export class BotService implements IBots {
   }
 
   /**
+   * The definitions by id, as every call judges against them. When the
+   * directory answers a revision, what this worker read under it is answered
+   * again without a listing or a database read, and a call under another
+   * revision syncs; the rows in between stay current through BOTS_CHANGED.
+   * Without a revision every call syncs.
+   */
+  private async current(): Promise<Map<string, BotDefinition>> {
+    const revision = (await this.directory.revision?.()) ?? null;
+    if (revision !== null && this.kept?.revision === revision) return this.kept.byId;
+    const byId = await this.sync();
+    this.kept = revision === null ? null : { revision, byId };
+    return byId;
+  }
+
+  /**
    * Read the bots' rows into the address book. Call once at boot, before
    * anything is decided; {@link sync} keeps it current afterwards.
    */
   async load(): Promise<void> {
-    this.rows = await this.readRows();
-    this.refreshAddresses();
+    await this.oneAtATime(async () => {
+      this.rows = await this.readRows();
+      this.refreshAddresses();
+    });
+  }
+
+  /**
+   * Run `work` after every read and change of the rows this worker already
+   * started, never beside one. A read asked for by another worker's change
+   * and a sync of this worker's own then land in the order they ran in, so a
+   * read that began before a row was made cannot put its older answer over
+   * the sync that made it (the row would be missing from the address book,
+   * and its bot judged as a person).
+   */
+  private oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.last.then(work, work);
+    this.last = run.catch(() => undefined);
+    return run;
   }
 
   /** The bots' rows as the database has them now. */
@@ -129,19 +163,26 @@ export class BotService implements IBots {
    * every id it names (made the first time, brought back if it was retired,
    * renamed when its name changed), and every row it no longer names
    * retired, never deleted. Rejects when the definitions cannot be listed;
-   * a failed listing retires nothing.
+   * a failed listing retires nothing. Answers the definitions by id, a
+   * duplicated id held by the first definition listed.
    */
-  async sync(definitions?: readonly BotDefinition[]): Promise<Map<string, BotDefinition[]>> {
-    const grouped = groupById(definitions ?? (await this.directory.definitions()));
+  async sync(): Promise<Map<string, BotDefinition>> {
+    const byId = firstById(await this.directory.definitions());
+    await this.oneAtATime(() => this.reconcile(byId));
+    return byId;
+  }
+
+  /** Bring the rows in line with the definitions `grouped`; see {@link sync}. */
+  private async reconcile(grouped: Map<string, BotDefinition>): Promise<void> {
     // The rows as the database has them now: another process may have made,
     // retired or renamed a bot since this one last looked.
     this.rows = await this.readRows();
     const now = new Date();
     let changed = false;
     try {
-      for (const [id, defs] of grouped) {
+      for (const [id, def] of grouped) {
         if (!BOT_ID.test(id)) continue;
-        const name = defs[0].name.trim() || id;
+        const name = def.name.trim() || id;
         const row = this.rows.get(id);
         if (!row) {
           const address = botAddress(id);
@@ -192,21 +233,19 @@ export class BotService implements IBots {
       this.refreshAddresses();
       if (changed) this.signal?.publish(BOTS_CHANGED, null);
     }
-    return grouped;
   }
 
   async choicesFor(actorEmail: string): Promise<BotChoice[]> {
-    const grouped = await this.sync();
+    const byId = await this.current();
     const choices: BotChoice[] = [];
-    for (const [id, defs] of grouped) {
-      if (!(await this.mayActAsAny(actorEmail, defs))) continue;
-      const first = defs[0];
+    for (const [id, def] of byId) {
+      if (!(await this.mayActAs(actorEmail, def))) continue;
       choices.push({
         id,
-        name: first.name.trim() || id,
-        description: first.description.trim(),
+        name: def.name.trim() || id,
+        description: def.description.trim(),
         address: botAddress(id),
-        unavailable: this.problemOf(id, defs),
+        unavailable: this.problemOf(id, def),
       });
     }
     return choices.sort((a, b) => a.name.localeCompare(b.name));
@@ -214,10 +253,9 @@ export class BotService implements IBots {
 
   async actAs(actorEmail: string, botId: string): Promise<(Principal & { botId: string; name: string }) | null> {
     if (typeof botId !== 'string' || !botId) return null;
-    const grouped = await this.sync();
-    const defs = grouped.get(botId);
-    if (!defs || this.problemOf(botId, defs) !== null) return null;
-    if (!(await this.mayActAsAny(actorEmail, defs))) return null;
+    const def = (await this.current()).get(botId);
+    if (!def || this.problemOf(botId, def) !== null) return null;
+    if (!(await this.mayActAs(actorEmail, def))) return null;
     const row = this.rows.get(botId);
     if (!row || row.retiredAt) return null;
     return { id: row.id, email: row.email, botId, name: row.name };
@@ -225,12 +263,12 @@ export class BotService implements IBots {
 
   async resolveConnection(maker: Principal, choice: ConnectionChoice): Promise<ResolvedConnection> {
     if (!choice.botUserId && !choice.agentPath) return { kind: 'myself' };
-    return this.resolveAgainst(await this.sync(), maker, choice);
+    return this.resolveAgainst(await this.current(), maker, choice);
   }
 
   async resolveConnections(requests: readonly { maker: Principal; choice: ConnectionChoice }[]): Promise<ResolvedConnection[]> {
     const asBot = requests.some((r) => r.choice.botUserId || r.choice.agentPath);
-    const grouped = asBot ? await this.sync() : new Map<string, BotDefinition[]>();
+    const grouped = asBot ? await this.current() : new Map<string, BotDefinition>();
     return Promise.all(
       requests.map(async ({ maker, choice }): Promise<ResolvedConnection> => {
         if (!choice.botUserId && !choice.agentPath) return { kind: 'myself' };
@@ -249,9 +287,9 @@ export class BotService implements IBots {
     );
   }
 
-  /** What `choice`, made by `maker`, acts as, judged against the definitions `grouped` (one sync). */
+  /** What `choice`, made by `maker`, acts as, judged against the definitions `grouped` (one look at them). */
   private async resolveAgainst(
-    grouped: Map<string, BotDefinition[]>,
+    grouped: Map<string, BotDefinition>,
     maker: Principal,
     choice: ConnectionChoice,
   ): Promise<ResolvedConnection> {
@@ -271,9 +309,9 @@ export class BotService implements IBots {
       reason: GONE_REASON,
     });
     if (!row || row.retiredAt) return gone();
-    const defs = grouped.get(row.botId);
-    if (!defs || !(await this.mayActAsAny(maker.email, defs))) return gone();
-    const problem = this.problemOf(row.botId, defs);
+    const def = grouped.get(row.botId);
+    if (!def || !(await this.mayActAs(maker.email, def))) return gone();
+    const problem = this.problemOf(row.botId, def);
     if (problem !== null) {
       return {
         kind: 'unavailable',
@@ -287,27 +325,22 @@ export class BotService implements IBots {
       actor: { id: row.id, email: row.email },
       madeBy: maker,
       bot: { id: row.botId, name: row.name },
-      platformTools: defs[0].platformTools,
+      platformTools: def.platformTools,
     };
   }
 
-  /** Why the bot `id`, defined by `defs`, cannot be used; null when it can. */
-  private problemOf(id: string, defs: readonly BotDefinition[]): string | null {
-    if (defs.length > 1) return duplicateIdProblem(id);
+  /** Why the bot `id`, defined by `def`, cannot be used; null when it can. */
+  private problemOf(id: string, def: BotDefinition): string | null {
     if (!BOT_ID.test(id)) return 'its id cannot be an address';
-    if (defs[0].problem) return defs[0].problem;
+    if (def.problem) return def.problem;
     const row = this.rows.get(id);
     // The address is a person's: the bot never got a row of its own.
     if (!row) return 'its address belongs to a person';
     return null;
   }
 
-  private async mayActAsAny(actorEmail: string, defs: readonly BotDefinition[]): Promise<boolean> {
-    const actor = canonicalEmail(actorEmail);
-    for (const def of defs) {
-      if (await this.directory.mayActAs(actor, def)) return true;
-    }
-    return false;
+  private mayActAs(actorEmail: string, def: BotDefinition): Promise<boolean> {
+    return this.directory.mayActAs(canonicalEmail(actorEmail), def);
   }
 
   /** Rebuild the address book from the rows. */
@@ -316,14 +349,17 @@ export class BotService implements IBots {
   }
 }
 
-function groupById(definitions: readonly BotDefinition[]): Map<string, BotDefinition[]> {
-  const grouped = new Map<string, BotDefinition[]>();
-  for (const def of definitions) {
-    const id = typeof def.id === 'string' ? def.id.trim().toLowerCase() : '';
-    if (!id) continue;
-    const list = grouped.get(id) ?? [];
-    list.push({ ...def, id });
-    grouped.set(id, list);
-  }
-  return grouped;
+/**
+ * The definitions by id, under the one rule for a duplicated id
+ * (`dedupeById`): the first definition in the directory's order is the bot,
+ * and a later one is skipped with a warning.
+ */
+function firstById(definitions: readonly BotDefinition[]): Map<string, BotDefinition> {
+  const named = definitions
+    .map((def) => ({ ...def, id: typeof def.id === 'string' ? def.id.trim().toLowerCase() : '' }))
+    .filter((def) => def.id);
+  const first = dedupeById(named, (def) => def.id, (def, id) => {
+    log.warn(`the bot id "${id}" is already taken by an earlier definition; the one at ${def.source} is skipped`);
+  });
+  return new Map(first.map((def) => [def.id, def]));
 }

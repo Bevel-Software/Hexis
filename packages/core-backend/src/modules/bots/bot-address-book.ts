@@ -1,5 +1,5 @@
 import { canonicalEmail } from '../../shared/email-identity.js';
-import { DEFAULT_BOTS_DOMAIN, type IBotAddresses } from './bots.contract.js';
+import { DEFAULT_BOTS_DOMAIN, type IBotAddressBook } from './bots.contract.js';
 
 /**
  * Which addresses are bots', held in memory so the access module can ask on
@@ -10,7 +10,7 @@ import { DEFAULT_BOTS_DOMAIN, type IBotAddresses } from './bots.contract.js';
  * Retired bots stay in it: a retired bot's address is still a bot's, so a
  * grant naming it never makes it a person, and nothing can act as it anyway.
  */
-export class BotAddressBook implements IBotAddresses {
+export class BotAddressBook implements IBotAddressBook {
   // eslint-disable-next-line bevel/no-worker-local-state -- a copy of the bots' addresses for the synchronous access checks, replaced whole from the users table by `BotService`, on every worker when the rows change (BOTS_CHANGED)
   private addresses: ReadonlySet<string> = new Set();
 

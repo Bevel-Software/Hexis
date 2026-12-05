@@ -37,6 +37,7 @@ import {
 import {
   canonicalRoleName,
   EVERYONE_CANONICAL,
+  isBuiltInPrincipal,
   PLUGIN_TOKEN_PREFIX,
   PLUGIN_TOKEN_VERBS,
   ROLE_TOKEN_PREFIX,
@@ -201,12 +202,12 @@ export function createAccessRoutes(
       const bare = canonical.startsWith(ROLE_TOKEN_PREFIX)
         ? canonical.slice(ROLE_TOKEN_PREFIX.length)
         : canonical;
-      // The built-in `everyone` has NO `role/` alias in the principal index
-      // (it is not a roles.yaml role), so `role/everyone` would be a DEAD
-      // token — granted but resolving to nothing. Normalize either spelling
-      // to the bare built-in (keeping the caller's casing, e.g. `Everyone`),
-      // on grant and revoke symmetrically.
-      if (bare === EVERYONE_CANONICAL) {
+      // A built-in (`everyone`, `Bots`) has NO `role/` alias in the principal
+      // index (it is not a roles.yaml role), so `role/everyone` would be a
+      // DEAD token — granted but resolving to nothing. Normalize either
+      // spelling to the bare built-in (keeping the caller's casing, e.g.
+      // `Everyone`), on grant and revoke symmetrically.
+      if (isBuiltInPrincipal(bare)) {
         const raw = p.role.trim();
         return {
           kind: 'role',

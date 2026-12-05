@@ -8,8 +8,10 @@
  * secrets and tool sign-ins, records authors and writes the audit log serves
  * it as it serves a person. What keeps a bot from being a person is a short
  * list of refusals at the places that decide each thing: it cannot sign in,
- * is not part of "everyone", holds no role and is no admin. It changes
- * access as any account does, judged by its own grants.
+ * holds no role and is no admin. It is part of "everyone" like any account,
+ * and holds the built-in `Bots` principal on top, so one line (`deny Bots`)
+ * keeps every bot out. It changes access as any account does, judged by its
+ * own grants.
  *
  * Core owns the mechanism and none of the bots: which bots exist, what
  * defines one and who may act as it are the distribution's
@@ -26,7 +28,11 @@
  */
 export const DEFAULT_BOTS_DOMAIN = 'agent.hexis';
 
-/** One definition of a bot, as the distribution reads it. Two definitions may share an id; then neither is usable. */
+/**
+ * One definition of a bot, as the distribution reads it. Two definitions may
+ * share an id: the first one the directory lists is the bot and the later
+ * ones are skipped with a warning, the rule skills and tools follow.
+ */
 export interface BotDefinition {
   /** The bot's id: the local part of its address, and what its users row is keyed by. */
   id: string;
@@ -36,8 +42,8 @@ export interface BotDefinition {
   description: string;
   /**
    * What defines it, in the distribution's own terms (for the Bevel platform,
-   * the path of its `.agent` file). Core never interprets it: it tells two
-   * definitions of one id apart, and is handed back to
+   * the path of its `.agent` file). Core never interprets it: it names a
+   * skipped duplicate in the warning, and is handed back to
    * {@link IBotDirectory.mayActAs}.
    */
   source: string;
@@ -48,17 +54,29 @@ export interface BotDefinition {
 }
 
 /**
- * The distribution's bots: the port core reads them through. Every answer is
- * read when it is asked, never kept by core, so a changed definition reaches
- * the next call.
+ * The distribution's bots: the port core reads them through. Who may act as
+ * a bot is asked on every call. The definitions are read on every call too,
+ * unless the directory answers {@link IBotDirectory.revision}: then core keeps
+ * what it read for as long as that answer stays the same.
  */
 export interface IBotDirectory {
   /**
-   * Every definition the distribution reads, duplicates included: core tells
-   * a duplicated id apart, not the distribution. Rejects when they cannot be
-   * listed at all; that is a failed listing, never an empty one.
+   * Every definition the distribution reads, duplicates included, in a fixed
+   * order of precedence the distribution chooses (for files: the folder bots
+   * belong in first, then by path): the first definition of an id is the bot,
+   * so the order must not depend on how a listing happened to come back.
+   * Rejects when they cannot be listed at all; that is a failed listing,
+   * never an empty one.
    */
   definitions(): Promise<readonly BotDefinition[]>;
+  /**
+   * A value that differs whenever the definitions may differ (for files in a
+   * repository: the commit they are read from). Each server-worker keeps the
+   * definitions it read under the value it was given, and reads them again
+   * only when asked under another, so a call costs one cheap question instead
+   * of a listing. Null, or absent: nothing is kept, and every call lists.
+   */
+  revision?(): Promise<string | null>;
   /**
    * Whether the holder of `actorEmail` may act as the bot `definition`
    * defines: only when they may WRITE what defines it. `actorEmail` is a
@@ -92,6 +110,17 @@ export interface IBotAddresses {
   isBot(email: string): boolean;
   /** The bots' domain. */
   domain(): string;
+}
+
+/**
+ * The address book as the bot service keeps it: the one object the access
+ * and auth modules ask ({@link IBotAddresses}), which the service fills from
+ * the bots' rows. The composition root makes it and hands the same one to
+ * all three.
+ */
+export interface IBotAddressBook extends IBotAddresses {
+  /** Replace what the book holds with the addresses of the bots `botIds`. */
+  replace(botIds: readonly string[]): void;
 }
 
 /** A bot as the "Connect as" choice offers it. */

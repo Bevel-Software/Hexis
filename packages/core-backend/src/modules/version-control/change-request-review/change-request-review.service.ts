@@ -354,6 +354,28 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       .from(prFileApprovals)
       .where(eq(prFileApprovals.prNumber, prNumber));
 
+    // A bot's approval is judged by the resolver itself, on the same base ref:
+    // the eligible lists name people, and a bot is usually granted through
+    // `everyone` or `Bots`, which name nobody. Unresolved means not counted.
+    const botCanWriteByPath = new Map<string, Map<string, boolean>>();
+    if (workspaceId) {
+      const botApprovers = new Set(
+        rows
+          .filter((r) => r.headSha === headSha)
+          .map((r) => r.approverEmail.toLowerCase())
+          .filter((email) => this.accessControl.isBot(email)),
+      );
+      for (const email of botApprovers) {
+        try {
+          const batch = await this.accessControl.canWriteBatchAtRef(workspaceId, baseRef, email, paths);
+          if (batch) botCanWriteByPath.set(email, batch);
+        } catch (err) {
+          if (err instanceof AccessUnreadableError) throw err;
+          log.warn(`canWriteBatchAtRef failed for PR #${prNumber} (for a bot's approval):`, { err });
+        }
+      }
+    }
+
     return files.map((file): FileApprovalState => {
       const eligible = eligibilityByPath.get(file.path) ?? {
         roles: [],
@@ -394,18 +416,15 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       // explicitly-eligible writers in `emails` can approve.
       const everyoneCanApprove = eligible.roles.includes(EVERYONE_CANONICAL);
       const excludedEmails = eligible.excludedEmails ?? new Set<string>();
-      const hasEligibleApproval =
-        (everyoneCanApprove || eligible.emails.size > 0) &&
-        pathRows.some(
-          (r) => {
-            const approverEmail = r.approverEmail.toLowerCase();
-            if (r.headSha !== headSha) return false;
-            if (eligible.emails.has(approverEmail)) return true;
-            // A bot is not part of everyone: only its own grants and its
-            // groups' (which put it in `emails`) make its approval count.
-            return everyoneCanApprove && !excludedEmails.has(approverEmail) && !this.accessControl.isBot(approverEmail);
-          },
-        );
+      const hasEligibleApproval = pathRows.some((r) => {
+        const approverEmail = r.approverEmail.toLowerCase();
+        if (r.headSha !== headSha) return false;
+        if (this.accessControl.isBot(approverEmail)) {
+          return botCanWriteByPath.get(approverEmail)?.get(file.path) === true;
+        }
+        if (eligible.emails.has(approverEmail)) return true;
+        return everyoneCanApprove && !excludedEmails.has(approverEmail);
+      });
 
       const state = {
         path: file.path,
