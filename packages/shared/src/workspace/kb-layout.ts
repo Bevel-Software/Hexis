@@ -693,10 +693,11 @@ export function isReservedPersonalPluginName(name: string): boolean {
  * reads in the person's branch names). An email with nothing usable before
  * the `@` gives `user-<id>`: `branchSegment` answers `user` for it.
  *
- * The WHOLE id, never a slice: the folder is FOUND by the id
+ * The WHOLE id, never a slice: a folder is looked for by the id
  * ({@link personalLeafHoldsId}). The email part is a label, taken when the
- * folder is made and never updated, so a person whose email changes keeps
- * the folder made under the old one.
+ * folder is made and never updated. The name narrows the search and proves
+ * nothing, since anyone who may write there can make a folder so named:
+ * whose folder it is, its rules say.
  */
 export function personalFolderLeaf(user: { id: string; email: string }): string {
   return `${branchSegment(user.email.split('@')[0] ?? '')}-${branchSegment(user.id)}`;

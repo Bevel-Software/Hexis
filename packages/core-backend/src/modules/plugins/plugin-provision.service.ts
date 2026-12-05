@@ -60,7 +60,7 @@ import {
 import type { KbContext } from '../../shared/kb-context.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { IAccessControl } from '../access/index.js';
-import { creatorPrincipal, keepsFolderPrivate, parseAccessFile, spliceGrant } from '../access-model/index.js';
+import { creatorPrincipal, keepsFolderTo, parseAccessFile, spliceGrant } from '../access-model/index.js';
 import { WorkspaceMutex } from '../kb-fs/index.js';
 import type { IKeyedLock } from '../../contracts/state/index.js';
 import { LOCKS } from '../../contracts/locks.js';
@@ -374,15 +374,22 @@ export class PluginProvisionService {
    * `<knowledge root>/personal/<email part>-<id>/`, holding nothing but its
    * private `access.md` when made. The same door as the personal plugin —
    * one lock per person, one exclusive write, one synchronous commit — minus
-   * the manifest, which only a plugin has. Found by the id, so a person whose
-   * email changed gets the folder made under the old one. A `personal`
-   * folder the knowledge base already had is the parent; its own files are
-   * not touched.
+   * the manifest, which only a plugin has. A `personal` folder the knowledge
+   * base already had is the parent; its own files are not touched.
+   *
+   * The folder a person is handed is one whose rules name THEM its owner and
+   * nobody else ({@link findOwnKnowledgeFolder}). The id in a folder's name
+   * narrows the search and proves nothing: anyone who may write under
+   * `personal/` can make a folder carrying somebody's id, with rules that
+   * read as private and name themselves a reader. So a folder holding the
+   * id that is not the caller's by its rules is left alone, and theirs is
+   * made beside it. Grants spell an email: a person whose address changed is
+   * no longer the owner the old folder names, and gets a new one.
    */
   async ensurePersonalKnowledgeFolder(user: AuthUser): Promise<PersonalKnowledgeFolder> {
     const root = this.kb.layout.knowledgeBaseDir;
     return this.creations.run(`personal-knowledge:${user.id}`, async () => {
-      const found = await this.findPersonalFolder(root, user, true);
+      const found = await this.findOwnKnowledgeFolder(root, user);
       if (found !== null) return { path: found, created: false };
       // A folder at the target with no rules of its own gets the private ones
       // here, before anything of the owner's goes in.
@@ -393,7 +400,7 @@ export class PluginProvisionService {
         if (!(err instanceof PluginProvisionError && err.status === 409)) throw err;
         // Made by a racing call, or rules somebody else wrote there: only the
         // first is the person's folder.
-        const raced = await this.findPersonalFolder(root, user, true);
+        const raced = await this.findOwnKnowledgeFolder(root, user);
         if (raced !== null) return { path: raced, created: false };
         throw new PluginProvisionError(
           `${target}/ is already there with rules that do not keep it private, so it was not used as your personal folder. Ask an admin to move it.`,
@@ -405,26 +412,57 @@ export class PluginProvisionService {
   }
 
   /**
-   * The repo-relative folder below `<root>/personal/` that belongs to `user`,
-   * or null. Found by the id ({@link personalLeafHoldsId}), never by the
-   * email part. Two leaves can hold the same id only when ids are not
-   * UUIDs and one is the other's tail (`a-b-7`, `b-7`); then the one whose
-   * rules grant the user `owner` decides ({@link namesOwner}), and a tie is
-   * refused, naming none of them, rather than guessed — a guess here would
-   * hand someone another person's private folder.
-   *
-   * `privateOnly` (the knowledge root, where `personal/` may hold folders
-   * nobody provisioned): the leaf found that way is the person's only when
-   * its `access.md` keeps the folder private ({@link keepsFolderPrivate}:
-   * the file says so, and so do the rules that govern the folder), so a
-   * folder somebody made by hand under a person's name, or one whose rules
-   * open it, is never handed to them as private. (The start-up step knows a
-   * space by the file alone and closes its folder rules, so a space it
-   * closed is found here.) Judged after the
-   * candidates are told apart, never before: dropping an open candidate
-   * first would leave another person's private folder as the only one.
+   * The caller's personal knowledge folder below `<root>/personal/`, or null
+   * when they have none. Theirs is a folder that holds their id
+   * ({@link personalLeafHoldsId}) AND whose rules grant them `owner`
+   * ({@link namesOwner}); a folder holding the id under somebody else's
+   * rules, or under none, is not a candidate, so its existence is never
+   * told. The one found is handed over only when its rules keep it to the
+   * caller alone ({@link keepsFolderTo}): private, and naming no second
+   * person. One that does not is theirs to put right (they own it), and is
+   * refused by name with what is wrong, never used as private.
    */
-  private async findPersonalFolder(root: string, user: AuthUser, privateOnly = false): Promise<string | null> {
+  private async findOwnKnowledgeFolder(root: string, user: AuthUser): Promise<string | null> {
+    const wsDir = await this.workspaceService.getWorkspacePath(await this.readyWorkspaceId());
+    const parentRel = `${root}/${PERSONAL_DIR}`;
+    const parentDir = path.join(wsDir, this.kbDirName, root, PERSONAL_DIR);
+    const entries = await listDirOrIncomplete(this.disk, parentDir, parentRel);
+    const owned: { leaf: string; rules: string }[] = [];
+    for (const e of entries ?? []) {
+      if (!e.isDirectory() || !personalLeafHoldsId(e.name, user.id)) continue;
+      const rules = await this.disk.readTextFile(path.join(parentDir, e.name, 'access.md')).catch((err: unknown) => {
+        if (isAbsence(err)) return '';
+        throw err;
+      });
+      if (namesOwner(rules, `${parentRel}/${e.name}/access.md`, user.email)) owned.push({ leaf: e.name, rules });
+    }
+    if (owned.length === 0) return null;
+    if (owned.length > 1) {
+      throw new PluginProvisionError(
+        `More than one folder under ${parentRel}/ names you its owner (${owned.map((o) => o.leaf).join(', ')}). Keep one and remove the others, then ask again.`,
+        409,
+      );
+    }
+    const { leaf, rules } = owned[0]!;
+    if (!keepsFolderTo(rules, `${parentRel}/${leaf}/access.md`, user.email)) {
+      throw new PluginProvisionError(
+        `${parentRel}/${leaf}/ names you its owner, but its rules do not keep it private to you alone, so it was not used as your personal folder. ` +
+          'Change its access file so that read denies everyone and nobody but you is named, then ask again.',
+        409,
+      );
+    }
+    return `${parentRel}/${leaf}`;
+  }
+
+  /**
+   * The repo-relative personal PLUGIN folder below `<root>/personal/` that
+   * belongs to `user`, or null. Found by the id ({@link personalLeafHoldsId}),
+   * never by the email part. Two leaves can hold the same id only when ids
+   * are not UUIDs and one is the other's tail (`a-b-7`, `b-7`); then the one
+   * whose rules grant the user `owner` decides ({@link namesOwner}), and a
+   * tie is refused, naming none of them, rather than guessed.
+   */
+  private async findPersonalFolder(root: string, user: AuthUser): Promise<string | null> {
     const wsDir = await this.workspaceService.getWorkspacePath(await this.readyWorkspaceId());
     const parentRel = `${root}/${PERSONAL_DIR}`;
     const parentDir = path.join(wsDir, this.kbDirName, root, PERSONAL_DIR);
@@ -453,9 +491,7 @@ export class PluginProvisionService {
       }
       leaf = named[0];
     }
-    if (leaf === undefined) return null;
-    if (privateOnly && !keepsFolderPrivate(await rulesOf(leaf), `${parentRel}/${leaf}/access.md`)) return null;
-    return `${parentRel}/${leaf}`;
+    return leaf === undefined ? null : `${parentRel}/${leaf}`;
   }
 
   /** `relFolder` (repo-relative) when it is a folder spelled exactly so on disk, else null. */

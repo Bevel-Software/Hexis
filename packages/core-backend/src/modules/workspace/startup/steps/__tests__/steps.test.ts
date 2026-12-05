@@ -1421,6 +1421,24 @@ describe('PersonalPluginsLayoutStep', () => {
     expect(partialReason(warn)).toMatch(/Plugins\/personal-u5 \(its owner could not be looked up: database unavailable\)/);
   });
 
+  it('leaves a folder that is only named personal-… where it is: its manifest does not carry the name', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await seedUpstream({
+      ...(await fullScaffold()),
+      ...PLUGIN('u1', 'My kit'),
+      'Plugins/personal-finance/plugin.json': JSON.stringify({ name: 'finance-tools' }),
+      'Plugins/personal-finance/skills/budget/SKILL.md': '# Budget\n',
+      'Plugins/personal-notes/readme.md': 'no manifest\n',
+    });
+    await makeRunner([new PersonalPluginsLayoutStep(realDisk(), kbContext, lookup)]).runAll();
+    const dir = await checkout(DEFAULT_BRANCH);
+    expect(await exists(dir, 'Plugins/personal/ali.vega-u1/plugin.json')).toBe(true);
+    expect(await exists(dir, 'Plugins/personal-finance/skills/budget/SKILL.md')).toBe(true);
+    expect(await exists(dir, 'Plugins/personal-notes/readme.md')).toBe(true);
+    expect(await exists(dir, 'Plugins/personal/finance')).toBe(false);
+    expect(partialReason(warn)).toMatch(/Plugins\/personal-finance \(its plugin\.json does not name it personal-finance/);
+  });
+
   it('then the step that closes personal folders keeps them closed under both roots', async () => {
     const LEGACY = '---\nread:\n  - Ali <ali@x.io>\nowner:\n  - Ali <ali@x.io>\n---\nread: []\n';
     await seedUpstream({

@@ -57,6 +57,7 @@ import {
   isRepositoryOwnFile,
   repositoryOwnFileDeleteRefusal,
   entryExistsMessage,
+  PERSONAL_DIR,
   type ExistingEntryKind,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
@@ -2786,8 +2787,14 @@ export function registerWorkspaceTools(
       // answers what a path that is not there answers, so another person's
       // personal folder names nothing of what is inside.
       const readable = await readableAt(gate, dir);
+      // `<root>/personal/` holds one folder per person, each named by their
+      // email part and id. The caller may read the parent, so without this it
+      // would name every person's folder: who has one, and every id.
+      const rel = toKbRelative(dir, kbDirName);
+      const { knowledgeBaseDir, pluginsDir } = kb.layout;
+      const holdsPersonalFolders = rel === `${knowledgeBaseDir}/${PERSONAL_DIR}` || rel === `${pluginsDir}/${PERSONAL_DIR}`;
       let listed = filtered;
-      if (!readable) {
+      if (!readable || holdsPersonalFolders) {
         // The explorer tree's walk of this folder, with the same read filter:
         // what it keeps directly inside is the way through.
         const tree = await ctx.workspaceService.listFilesUnder(gate.workspaceId, dir, {

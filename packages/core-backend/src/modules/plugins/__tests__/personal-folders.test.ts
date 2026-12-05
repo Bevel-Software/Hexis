@@ -107,12 +107,39 @@ describe('the personal knowledge folder', () => {
     expect(h.commits.runPendingCommit).toHaveBeenCalledTimes(1);
   });
 
-  it('is found by the id after the email changes: the old folder, and no second one', async () => {
+  it('after an email change, makes a new folder: the old one names an owner the person no longer is, and is left as it is', async () => {
     const h = await harness();
     await h.svc.ensurePersonalKnowledgeFolder(ALI);
+    const before = await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md');
     const renamed = { ...ALI, email: 'ali.vega@newco.io' };
-    expect(await h.svc.ensurePersonalKnowledgeFolder(renamed)).toEqual({ path: 'KnowledgeBase/personal/ali-u1-abcd', created: false });
-    expect(await h.children('KnowledgeBase/personal')).toEqual(['ali-u1-abcd']);
+    expect(await h.svc.ensurePersonalKnowledgeFolder(renamed)).toEqual({ path: 'KnowledgeBase/personal/ali.vega-u1-abcd', created: true });
+    expect(await h.read('KnowledgeBase/personal/ali.vega-u1-abcd/access.md')).toBe(personalAccessMd(renamed));
+    expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(before);
+  });
+
+  it('never hands over a folder carrying the id that somebody else made private and named themselves a reader of', async () => {
+    // Read as private (denies everyone, names only people) and names Ali its owner: what a person who may
+    // write under personal/ would plant before Ali's first use, to read what Ali then keeps there.
+    const planted = personalAccessMd(ALI).replaceAll('read:\n', 'read:\n  - Mal Lory <mal@example.com>\n');
+    expect(planted).toContain('mal@example.com');
+    const h = await harness({ 'KnowledgeBase/personal/ali-u1-abcd/access.md': planted });
+    await expect(h.svc.ensurePersonalKnowledgeFolder(ALI)).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('do not keep it private to you alone'),
+    });
+    expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(planted);
+  });
+
+  it('never hands over a private folder carrying the id whose rules name somebody else its owner', async () => {
+    // At the path Ali's own folder would be made at: refused, and the planted rules stay.
+    const theirs = personalAccessMd({ name: 'Mal Lory', email: 'mal@example.com' });
+    const atTarget = await harness({ 'KnowledgeBase/personal/ali-u1-abcd/access.md': theirs });
+    await expect(atTarget.svc.ensurePersonalKnowledgeFolder(ALI)).rejects.toMatchObject({ status: 409 });
+    expect(await atTarget.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(theirs);
+    // Under another email part: left alone, and Ali's own is made beside it.
+    const beside = await harness({ 'KnowledgeBase/personal/old-u1-abcd/access.md': theirs });
+    expect(await beside.svc.ensurePersonalKnowledgeFolder(ALI)).toEqual({ path: 'KnowledgeBase/personal/ali-u1-abcd', created: true });
+    expect(await beside.read('KnowledgeBase/personal/old-u1-abcd/access.md')).toBe(theirs);
   });
 
   it('gives two people with the same email part two folders', async () => {
@@ -176,17 +203,17 @@ describe('the personal knowledge folder', () => {
     },
   );
 
-  it("does not hand over another person's private folder when the caller's own candidate is not private", async () => {
-    // `ann-7`, made by hand, has no rules; `x-b-7` is b-7's, private, and also ends in `-7`.
+  it("never hands over another person's private folder whose id ends like the caller's, alone or beside a folder of the caller's with no rules", async () => {
+    // `x-b-7` is b-7's, private, and also ends in `-7`. Ann (id 7) has no folder, or one made by hand with no rules.
     const seven = { id: '7', email: 'ann@x.io', name: 'Ann' } as AuthUser;
-    const h = await harness({
-      'KnowledgeBase/personal/ann-7/planted.md': 'x\n',
-      'KnowledgeBase/personal/x-b-7/access.md': personalAccessMd({ name: 'Xi', email: 'x@x.io' }),
-    });
-    const refusal = await h.svc.ensurePersonalKnowledgeFolder(seven).catch((err: unknown) => err as Error & { status: number });
-    expect(refusal).toMatchObject({ status: 409, message: expect.stringContaining('More than one folder') });
-    // Names neither candidate: one is somebody else's, and the caller may not learn it exists.
-    expect(refusal.message).not.toMatch(/x-b-7|ann-7/);
+    const xi = personalAccessMd({ name: 'Xi', email: 'x@x.io' });
+    for (const hers of [{}, { 'KnowledgeBase/personal/ann-7/planted.md': 'x\n' }]) {
+      const h = await harness({ ...hers, 'KnowledgeBase/personal/x-b-7/access.md': xi });
+      // Her own is made; Xi's is neither handed over nor named.
+      expect(await h.svc.ensurePersonalKnowledgeFolder(seven)).toEqual({ path: 'KnowledgeBase/personal/ann-7', created: true });
+      expect(await h.read('KnowledgeBase/personal/ann-7/access.md')).toBe(personalAccessMd(seven));
+      expect(await h.read('KnowledgeBase/personal/x-b-7/access.md')).toBe(xi);
+    }
   });
 
   it("tells candidates apart by the parsed owner grant: the caller's address in a comment or a denial names no owner", async () => {

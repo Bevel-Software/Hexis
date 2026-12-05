@@ -2,6 +2,7 @@ import path from 'node:path';
 import {
   PERSONAL_DIR,
   PERSONAL_PLUGIN_PREFIX,
+  PLUGIN_MANIFEST_FILE,
   personalFolderLeaf,
   personalLeafHoldsId,
 } from '@bevel-software/platform-shared';
@@ -91,6 +92,13 @@ export class PersonalPluginsLayoutStep implements OnServerStart {
         stayed.push(`${at(folder)} (${pluginsDir}/${PERSONAL_DIR}/${twin} is already there for the same person)`);
         continue;
       }
+      // The name alone does not make it one: a folder somebody called
+      // `personal-…` by hand is theirs and stays. A personal plugin's
+      // manifest carries its folder's name as its identifier.
+      if (!(await this.isPersonalPlugin(repoDir, folder))) {
+        stayed.push(`${at(folder)} (its plugin.json does not name it ${folder}, so it is not a personal plugin)`);
+        continue;
+      }
       let email: string | null;
       try {
         email = await ownerEmail(id);
@@ -108,6 +116,17 @@ export class PersonalPluginsLayoutStep implements OnServerStart {
       for (const line of moved) branch.note(line);
     }
     return stayed;
+  }
+
+  /** Whether the legacy `folder` is a personal plugin: its manifest's identifier is the folder's own name. */
+  private async isPersonalPlugin(repoDir: string, folder: string): Promise<boolean> {
+    try {
+      const text = await this.disk.readTextFile(path.join(repoDir, this.kb.layout.pluginsDir, folder, PLUGIN_MANIFEST_FILE));
+      return (JSON.parse(text) as { name?: unknown }).name === folder;
+    } catch {
+      // No manifest, or one that does not parse: not known to be one.
+      return false;
+    }
   }
 
   /**

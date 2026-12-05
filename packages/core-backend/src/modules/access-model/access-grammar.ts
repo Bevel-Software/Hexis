@@ -1060,6 +1060,26 @@ export function keepsFolderPrivate(text: string, relativePath: string): boolean 
 }
 
 /**
+ * Whether an access.md keeps its folder to ONE person: private
+ * ({@link keepsFolderPrivate}), with that person its owner, and with nobody
+ * else granted anything that confers read, in the file's own block or in
+ * the rules that govern the folder. What a personal folder is handed to its
+ * person by: a private folder that also names a second person is not theirs
+ * alone, whoever wrote it.
+ */
+export function keepsFolderTo(text: string, relativePath: string, email: string): boolean {
+  if (!keepsFolderPrivate(text, relativePath)) return false;
+  const own = parseOwnAccessEntries(text);
+  const parsed = parseAccessFile(text, relativePath);
+  if (own === null || !parsed.ok) return false;
+  const wanted = canonicalEmail(email);
+  const onlyTheirs =(entries: Record<Verb, ParsedEntry[]>) =>
+    sourceVerbsFor('read').every((verb) => entries[verb].every((e) => e.deny || (e.kind === 'user' && e.email === wanted)));
+  const owns = parsed.file.entries.owner.some((e) => e.kind === 'user' && !e.deny && e.email === wanted);
+  return owns && onlyTheirs(own) && onlyTheirs(parsed.file.entries);
+}
+
+/**
  * Rules whose `read` denies `everyone` and whose every grant that confers
  * read (`sourceVerbsFor('read')`: read, write, download, owner) names a
  * person. A role, a group or `everyone` granted any of those verbs could
