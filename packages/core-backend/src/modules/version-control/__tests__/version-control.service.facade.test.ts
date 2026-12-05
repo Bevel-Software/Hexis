@@ -102,6 +102,8 @@ function makeWorkspaceService(): WorkspaceService {
     getWorkspacePath: vi.fn().mockResolvedValue('/tmp/ws'),
     sweepOrphanedWorkspaces: vi.fn().mockResolvedValue({ removed: [] }),
     getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
+    // Opened to be read: the same workspace, with no checkout asked for.
+    openForReading: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
     ensureRemotesFetched: vi.fn().mockResolvedValue(undefined),
     hasBootstrappedWorkspace: vi.fn().mockResolvedValue(false),
     deleteWorkspace: vi.fn().mockResolvedValue(undefined),
@@ -168,6 +170,7 @@ function makeAccessControl(): IAccessControl {
     canWriteBatchAtRef: vi.fn().mockResolvedValue(null),
     eligibleWritersAtRef: vi.fn().mockResolvedValue(null),
     eligibleWritersForPathsAtRef: vi.fn().mockResolvedValue(null),
+    eligibleOwnersForPathsAtRef: vi.fn().mockResolvedValue(null),
   };
 }
 
@@ -509,6 +512,36 @@ describe('VersionControlService.updateBranch', () => {
     svc.mergeWaitForPendingCommits = { timeoutMs: 30, pollMs: 5 };
     const outcome = await svc.updateBranch('ada%2Fdraft', user, { from: 'target-company-state' });
     expect(outcome).toMatchObject({ kind: 'pending-commits', branch: 'target-company-state', pending: 2 });
+    expect((git as unknown as { mergeIntoBranch: ReturnType<typeof vi.fn> }).mergeIntoBranch).not.toHaveBeenCalled();
+  });
+
+  it("makes the draft's saves held in the database its commits before merging, and never bundles the protected source", async () => {
+    const order: string[] = [];
+    const git = gitThatMerges({ kind: 'merged', sha: 'm', from: 'x', resolvedPaths: [] });
+    const merge = (git as unknown as { mergeIntoBranch: ReturnType<typeof vi.fn> }).mergeIntoBranch;
+    merge.mockImplementation(async () => {
+      order.push('merge');
+      return { kind: 'merged', sha: 'm', from: 'x', resolvedPaths: [] };
+    });
+    const svc = build(git);
+    svc.bundleDraftsWith({
+      bundle: async (workspaceId, branch) => void order.push(`bundle ${branch} in ${workspaceId}`),
+      pending: async () => false,
+    });
+    await svc.updateBranch('ada%2Fdraft', user, { from: 'target-company-state' });
+    expect(order).toEqual(['bundle ada/draft in ada%2Fdraft', 'merge']);
+  });
+
+  it('merges nothing when the draft\'s saves held in the database cannot be made commits', async () => {
+    const git = gitThatMerges({ kind: 'merged', sha: 'm', from: 'x', resolvedPaths: [] });
+    const svc = build(git);
+    svc.bundleDraftsWith({
+      bundle: async () => {
+        throw new Error('the shared repository refused the push');
+      },
+      pending: async () => true,
+    });
+    await expect(svc.updateBranch('ada%2Fdraft', user, { from: 'target-company-state' })).rejects.toThrow('refused the push');
     expect((git as unknown as { mergeIntoBranch: ReturnType<typeof vi.fn> }).mergeIntoBranch).not.toHaveBeenCalled();
   });
 
@@ -1604,7 +1637,7 @@ describe('VersionControlService.mergeBranch — an agent merges branches, never 
     const err = await svc.mergeBranch(makeUser(), 'alice/feat', PROTECTED).catch((e: unknown) => e);
     expect(err).toMatchObject({ status: 409, payload: { kind: 'open-change-request-blocks-merge', number: 12 } });
     expect((err as Error).message).toContain('#12');
-    expect((err as Error).message).toMatch(/ask the user to review #12 in the app/);
+    expect((err as Error).message).toMatch(/Apply #12 with `merge_change_request`, or ask the user to apply it in the app/);
     expect(merge).not.toHaveBeenCalled();
   });
 
@@ -1742,6 +1775,50 @@ describe('VersionControlService.openChangeRequest — when the repository host r
     return { svc, git, prs, values, emit };
   }
 
+  it("makes the source draft's saves held in the database its commits before anything is pushed or stored", async () => {
+    const order: string[] = [];
+    const push = vi.fn(async () => void order.push('push'));
+    const h = makeOpenHarness(push);
+    h.values.mockImplementation(() => {
+      order.push('insert');
+      return { returning: vi.fn(async () => [{ number: 12 }]) };
+    });
+    h.svc.bundleDraftsWith({
+      bundle: async (workspaceId, branch) => void order.push(`bundle ${branch} in ${workspaceId}`),
+      pending: async () => false,
+    });
+    await h.svc.openChangeRequest('ali%2Fx', makeUser(), INPUT);
+    expect(order[0]).toBe('bundle ali/x in ali%2Fx');
+    expect(order).toContain('insert');
+  });
+
+  it('opens nothing when the source draft\'s saves held in the database cannot be made commits', async () => {
+    const push = vi.fn().mockResolvedValue(undefined);
+    const h = makeOpenHarness(push);
+    h.svc.bundleDraftsWith({
+      bundle: async () => {
+        throw new Error('the shared repository refused the push');
+      },
+      pending: async () => true,
+    });
+    await expect(h.svc.openChangeRequest('ali%2Fx', makeUser(), INPUT)).rejects.toThrow('refused the push');
+    expect(push).not.toHaveBeenCalled();
+    expect(h.values).not.toHaveBeenCalled();
+  });
+
+  it("bundleChangeRequestSource bundles the request's source draft; an unknown number bundles nothing", async () => {
+    const svc = new VersionControlService(
+      makeDb([{ number: 7, sourceBranch: 'ali/x' }]), makeGit(), makePrs(), makeChangeRequestReview(), makeWorkspaceService(),
+      makeAccessControl(), makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate(),
+    );
+    const bundle = vi.fn(async () => {});
+    svc.bundleDraftsWith({ bundle, pending: async () => false });
+    await svc.bundleChangeRequestSource(7);
+    expect(bundle).toHaveBeenCalledWith('ali%2Fx', 'ali/x');
+    await svc.bundleChangeRequestSource(8);
+    expect(bundle).toHaveBeenCalledTimes(1);
+  });
+
   it('stores the description as the whole body, and an access request\'s level and note on their own columns', async () => {
     const h = makeOpenHarness(vi.fn().mockResolvedValue(undefined));
     await h.svc.openChangeRequest('ali%2Fx', makeUser(), { ...INPUT, description: '  Why this.  ' });
@@ -1844,10 +1921,18 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
   // base and the ref `origin/main` the diff is taken against; `ali/x` adds
   // PATHS. The checkout sits under the knowledge-base folder name the test
   // context gives, where the service looks for it.
+  // A second repository whose change touches 65 files in one folder, for the
+  // cut of the unowned paths the answer names.
+  const MANY = Array.from({ length: 65 }, (_, i) => `KnowledgeBase/Pilot/Page-${String(i).padStart(2, '0')}.md`);
+  // A third whose one file has a non-ASCII, spaced name, which a plain
+  // `git diff --name-only` quotes.
+  const ODD = 'KnowledgeBase/Notas/Reunión de equipo.md';
   let workspace: string;
-  beforeAll(() => {
-    workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hexis-open-tells-'));
-    const repo = path.join(workspace, testKbContext().kbDirName);
+  let manyWorkspace: string;
+  let oddWorkspace: string;
+  function makeRepo(paths: readonly string[]): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hexis-open-tells-'));
+    const repo = path.join(dir, testKbContext().kbDirName);
     fs.mkdirSync(repo);
     const git = (...args: string[]) =>
       execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.test', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'pipe' });
@@ -1855,24 +1940,34 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
     git('commit', '-q', '--allow-empty', '-m', 'base');
     git('update-ref', 'refs/remotes/origin/main', 'HEAD');
     git('checkout', '-q', '-b', 'ali/x');
-    for (const p of PATHS) {
+    for (const p of paths) {
       fs.mkdirSync(path.dirname(path.join(repo, p)), { recursive: true });
       fs.writeFileSync(path.join(repo, p), `# ${p}\n`);
     }
     git('add', '-A');
     git('commit', '-q', '-m', 'the change');
+    return dir;
+  }
+  beforeAll(() => {
+    workspace = makeRepo(PATHS);
+    manyWorkspace = makeRepo(MANY);
+    oddWorkspace = makeRepo([ODD]);
   });
   afterAll(() => {
     fs.rmSync(workspace, { recursive: true, force: true });
+    fs.rmSync(manyWorkspace, { recursive: true, force: true });
+    fs.rmSync(oddWorkspace, { recursive: true, force: true });
   });
 
   function makeNotifyHarness(opts: {
     eligible?: ReturnType<typeof eligibility> | null;
+    owners?: ReturnType<typeof eligibility> | null;
     push?: ReturnType<typeof vi.fn>;
     merge?: ReturnType<typeof vi.fn>;
     detail?: ReturnType<typeof vi.fn>;
     accounts?: { findActiveAccountsByEmail: ReturnType<typeof vi.fn> } | undefined;
     link?: { url: string; urlNote?: string };
+    workspace?: string;
   } = {}) {
     const git = Object.assign(makeGit(), {
       mergeFromOrigin: opts.merge ?? vi.fn().mockResolvedValue({ kind: 'clean', alreadyUpToDate: false }),
@@ -1885,9 +1980,10 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
     else (prs.getPrDetail as ReturnType<typeof vi.fn>).mockResolvedValue({ number: 12, branch: 'ali/x', base: 'main' });
     if (opts.link) (prs.linkFor as ReturnType<typeof vi.fn>).mockReturnValue(opts.link);
     const workspaces = makeWorkspaceService();
-    (workspaces.getWorkspacePath as ReturnType<typeof vi.fn>).mockResolvedValue(workspace);
+    (workspaces.getWorkspacePath as ReturnType<typeof vi.fn>).mockResolvedValue(opts.workspace ?? workspace);
     const access = makeAccessControl();
     (access.eligibleWritersForPathsAtRef as ReturnType<typeof vi.fn>).mockResolvedValue(opts.eligible ?? null);
+    (access.eligibleOwnersForPathsAtRef as ReturnType<typeof vi.fn>).mockResolvedValue(opts.owners ?? null);
     const values = vi.fn(() => ({ returning: vi.fn(async () => [{ number: 12 }]) }));
     const db = { insert: vi.fn(() => ({ values })) } as unknown as Database;
     const run = vi.fn<(event: ChangeRequestOpenedEvent) => Promise<string[]>>(async () => ['email']);
@@ -1937,6 +2033,8 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
         { id: 'u-lena', email: 'Lena@acme.test', name: 'Lena' },
       ],
       unresolvedApprovers: 0,
+      owners: [],
+      unresolvedOwners: 0,
       pushPending: false,
     });
     // No public address: no `url` at all, not a relative one.
@@ -2055,6 +2153,188 @@ describe('VersionControlService.openChangeRequest — tells the change-request l
     await expect(conflicting.svc.openChangeRequest('ali%2Fx', makeUser(), INPUT)).rejects.toBeInstanceOf(ChangeRequestConflictsError);
     expect(conflicting.run).not.toHaveBeenCalled();
     expect(conflicting.values).not.toHaveBeenCalled();
+  });
+
+  describe('the owners of the changed files', () => {
+    // `git diff --name-only` orders the request's paths: Legal before Sales.
+    const [LEGAL, SALES] = [...PATHS].sort();
+    const user = makeUser({ id: 'u-ali', email: 'ali@acme.test', name: 'Ali' });
+    const writers = eligibility({ [LEGAL]: { roles: ['Admin'], emails: ['lena@acme.test'] }, [SALES]: { roles: ['Admin'], emails: ['lena@acme.test'] } });
+
+    it('an owned folder: its owner is on the event, and the answer names no unowned path', async () => {
+      const h = makeNotifyHarness({
+        eligible: writers,
+        owners: eligibility({ [LEGAL]: { emails: ['dana@acme.test'] }, [SALES]: { emails: ['DANA@acme.test'] } }),
+      });
+      const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
+      const [event] = h.run.mock.calls[0]!;
+      expect(event.owners).toEqual([{ id: 'u-dana', email: 'dana@acme.test', name: 'Dana' }]);
+      expect(event.unresolvedOwners).toBe(0);
+      // Who may approve is untouched by who owns.
+      expect(event.approvers).toEqual([{ id: 'u-lena', email: 'Lena@acme.test', name: 'Lena' }]);
+      expect(answer).not.toHaveProperty('unownedPaths');
+      expect(answer).not.toHaveProperty('unownedPathsTotal');
+      expect(answer).not.toHaveProperty('ownersNote');
+      // The owners were resolved at the target's published ref, for the changed paths.
+      const ownersFor = h.access.eligibleOwnersForPathsAtRef as ReturnType<typeof vi.fn>;
+      expect(ownersFor.mock.calls[0]!.slice(1)).toEqual(['origin/main', [LEGAL, SALES]]);
+      // Approvers and owners are read as accounts in one read.
+      expect(h.accounts!.findActiveAccountsByEmail).toHaveBeenCalledTimes(1);
+    });
+
+    it('a folder with no owner: nobody on the event, and the answer lists its files with the sentence', async () => {
+      const h = makeNotifyHarness({
+        eligible: writers,
+        owners: eligibility({ [LEGAL]: { emails: [] }, [SALES]: { roles: ['Empty Group'], emails: [] } }),
+      });
+      h.run.mockResolvedValue([]);
+      const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
+      const [event] = h.run.mock.calls[0]!;
+      expect(event.owners).toEqual([]);
+      expect(event.unresolvedOwners).toBe(0);
+      expect(answer).toMatchObject({ notified: [], unownedPaths: [LEGAL, SALES], unownedPathsTotal: 2 });
+      expect(answer.ownersNote).toContain('No owner was notified about 2 changed files because they have no owner');
+      expect(answer.ownersNote).toContain("Name an owner in their folder's access.md, or share the request's link with a reviewer.");
+    });
+
+    it('a mixed request: the owned folder\'s owner is told, and only the unowned folder\'s files are listed', async () => {
+      const h = makeNotifyHarness({
+        eligible: writers,
+        owners: eligibility({ [LEGAL]: { emails: [] }, [SALES]: { roles: ['Sales Leads'], emails: ['dana@acme.test', 'lena@acme.test'] } }),
+      });
+      const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
+      const [event] = h.run.mock.calls[0]!;
+      expect(event.owners.map((o) => o.email)).toEqual(['dana@acme.test', 'Lena@acme.test']);
+      expect(answer).toMatchObject({ unownedPaths: [LEGAL], unownedPathsTotal: 1 });
+      expect(answer.ownersNote).toContain('No owner was notified about 1 changed file because it has no owner');
+    });
+
+    it('the author as the only owner: on the event (the listener leaves them out), and the file counts as owned', async () => {
+      const dana = makeUser({ id: 'u-dana', email: 'dana@acme.test', name: 'Dana' });
+      const h = makeNotifyHarness({
+        eligible: writers,
+        owners: eligibility({ [LEGAL]: { emails: ['dana@acme.test'] }, [SALES]: { emails: ['dana@acme.test'] } }),
+      });
+      const answer = await h.svc.openChangeRequest('ali%2Fx', dana, INPUT);
+      const [event] = h.run.mock.calls[0]!;
+      expect(event.openedBy.email).toBe('dana@acme.test');
+      expect(event.owners).toEqual([{ id: 'u-dana', email: 'dana@acme.test', name: 'Dana' }]);
+      expect(answer).not.toHaveProperty('unownedPaths');
+      expect(answer).not.toHaveProperty('ownersNote');
+    });
+
+    it('`owner: everyone` lists nobody for its path and is counted once; the file counts as owned', async () => {
+      const h = makeNotifyHarness({
+        eligible: writers,
+        owners: eligibility({
+          // The access model expands `everyone` to every person it names, so
+          // a person named beside it cannot be told apart: the path lists
+          // nobody, them included.
+          [LEGAL]: { roles: ['everyone'], emails: ['dana@acme.test', 'lena@acme.test'] },
+          [SALES]: { roles: ['everyone'], emails: ['dana@acme.test'] },
+        }),
+      });
+      const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
+      const [event] = h.run.mock.calls[0]!;
+      expect(event.owners).toEqual([]);
+      expect(event.unresolvedOwners).toBe(1);
+      expect(answer).not.toHaveProperty('unownedPaths');
+    });
+
+    it('`owner: everyone` on one path leaves the owners named on another', async () => {
+      const h = makeNotifyHarness({
+        eligible: writers,
+        owners: eligibility({
+          [LEGAL]: { roles: ['everyone'], emails: ['dana@acme.test', 'lena@acme.test'] },
+          [SALES]: { emails: ['lena@acme.test'] },
+        }),
+      });
+      await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
+      const [event] = h.run.mock.calls[0]!;
+      expect(event.owners).toEqual([{ id: 'u-lena', email: 'Lena@acme.test', name: 'Lena' }]);
+      expect(event.unresolvedOwners).toBe(1);
+    });
+
+    it('an owner without an account is counted, not handed over, and their file still has an owner', async () => {
+      const h = makeNotifyHarness({
+        eligible: writers,
+        owners: eligibility({ [LEGAL]: { emails: ['nobody@acme.test'] }, [SALES]: { emails: ['dana@acme.test'] } }),
+      });
+      const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
+      const [event] = h.run.mock.calls[0]!;
+      expect(event.owners).toEqual([{ id: 'u-dana', email: 'dana@acme.test', name: 'Dana' }]);
+      expect(event.unresolvedOwners).toBe(1);
+      expect(answer).not.toHaveProperty('unownedPaths');
+    });
+
+    it('an access tree that cannot be resolved: no owners, no unowned paths, and the answer says the owners could not be resolved', async () => {
+      const h = makeNotifyHarness({ eligible: writers, owners: null });
+      const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
+      const [event] = h.run.mock.calls[0]!;
+      expect(event.owners).toEqual([]);
+      expect(event.unresolvedOwners).toBe(0);
+      expect(event.approvers).toEqual([{ id: 'u-lena', email: 'Lena@acme.test', name: 'Lena' }]);
+      expect(answer).not.toHaveProperty('unownedPaths');
+      expect(answer).not.toHaveProperty('unownedPathsTotal');
+      expect(answer.ownersNote).toContain('could not be resolved');
+      expect(answer.ownersNote).not.toContain('no owner');
+    });
+
+    it('a resolution that throws is answered as unresolved, never as unowned, and the open goes on', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const h = makeNotifyHarness({ eligible: writers });
+        (h.access.eligibleOwnersForPathsAtRef as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('cat-file died'));
+        const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
+        expect(h.run.mock.calls[0]![0].owners).toEqual([]);
+        expect(answer).not.toHaveProperty('unownedPaths');
+        expect(answer.ownersNote).toContain('could not be resolved');
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('changed paths git cannot list are answered as unresolved owners, never as a request that changes nothing', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const h = makeNotifyHarness({
+          eligible: writers,
+          owners: eligibility({ [LEGAL]: { emails: [] } }),
+          workspace: path.join(os.tmpdir(), `hexis-no-checkout-${process.pid}-${Date.now()}`),
+        });
+        const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
+        const [event] = h.run.mock.calls[0]!;
+        expect(event.owners).toEqual([]);
+        expect(event.unresolvedOwners).toBe(0);
+        expect(h.access.eligibleOwnersForPathsAtRef).not.toHaveBeenCalled();
+        expect(answer).not.toHaveProperty('unownedPaths');
+        expect(answer.ownersNote).toContain('could not be resolved');
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('a non-ASCII, spaced file name reaches the owners verbatim, not quoted by git', async () => {
+      const h = makeNotifyHarness({
+        eligible: null,
+        owners: eligibility({ [ODD]: { emails: ['dana@acme.test'] } }),
+        workspace: oddWorkspace,
+      });
+      const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
+      const ownersFor = h.access.eligibleOwnersForPathsAtRef as ReturnType<typeof vi.fn>;
+      expect(ownersFor.mock.calls[0]![2]).toEqual([ODD]);
+      expect(h.run.mock.calls[0]![0].owners).toEqual([{ id: 'u-dana', email: 'dana@acme.test', name: 'Dana' }]);
+      expect(answer).not.toHaveProperty('unownedPaths');
+    });
+
+    it('names the first 25 unowned paths in diff order, with the total', async () => {
+      const owners = eligibility(Object.fromEntries(MANY.map((p) => [p, { emails: [] as string[] }])));
+      const h = makeNotifyHarness({ eligible: null, owners, workspace: manyWorkspace });
+      const answer = await h.svc.openChangeRequest('ali%2Fx', user, INPUT);
+      expect(answer.unownedPaths).toEqual(MANY.slice(0, 25));
+      expect(answer.unownedPathsTotal).toBe(65);
+      expect(answer.ownersNote).toContain('No owner was notified about 65 changed files because they have no owner');
+    });
   });
 
   it('a refused open (a duplicate, say) tells nobody', async () => {

@@ -3,6 +3,7 @@ import { logger } from '../../shared/logging.js';
 
 const log = logger('mcp');
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import type { ConnectionChoice } from '../bots/index.js';
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -20,6 +21,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import '@utcp/http'; // side effect: registers the 'http' UTCP communication protocol
 import '@utcp/mcp'; // side effect: registers the 'mcp' protocol (native MCP-server `.tool` sources)
+import '@utcp/direct-call'; // side effect: registers the 'direct-call' protocol (a manual read in process; see ManualInHand)
 import {
   UtcpClientConfigSerializer,
   CallTemplateSerializer,
@@ -39,7 +41,8 @@ import {
   toListedTool,
   withReadOnlyOverride,
   toolError,
-  retiredToolMessage,
+  installDownstreamToolErrors,
+  utcpManualName as utcpManualNameOf,
   needsAuthorizationResult,
   skillPromptText,
   ONBOARD_PROMPT,
@@ -55,7 +58,7 @@ import type { KbLayout } from '@bevel-software/platform-shared';
 import { bevelSecretsLoaderConfig, type ForcedRefreshOutcome, type ISecretsVaultService, scopesCovered, userSecretGap } from '../secrets-vault/index.js';
 import { EXTERNAL_KB_MANUAL_NAME } from '../tool-manuals/index.js';
 import type { IToolManualService } from '../tool-manuals/index.js';
-import type { SpillStore } from '../workspace/index.js';
+import type { ParkedResults } from '../workspace/index.js';
 import { installFileBodies } from '../code-mode/index.js';
 import type { HiddenToolSource } from '../../shared/hidden-tools.js';
 import { seedBevelHostedManualVars } from '../../shared/utcp-namespace.js';
@@ -68,8 +71,10 @@ import { ToolSchemaGuard, type ScreenedHiddenTool } from './tool-schema-guard.js
 import { DownstreamRefreshGuard, isDownstreamTokenRejection } from './downstream-token-refresh.js';
 import { SurfaceCache, type SurfaceCacheOptions } from './surface-cache.js';
 import { SharedDefinitions } from './shared-definitions.js';
+import type { ManualInHand } from './manual-in-hand.js';
 import { currentRequest, runInRequest, type McpRequestContext } from './request-context.js';
 import { printable } from '../../shared/printable.js';
+import { withinLoopTime } from '../../shared/loop-time-limit.js';
 import {
   composeAgentInstructions,
   prefixToolDescription,
@@ -80,11 +85,17 @@ import {
 import { guideFirstDescription } from '../tool-registry/index.js';
 import {
   CONNECTION_META_KEY,
-  connectionRefusal,
+  unlistedToolAnswer,
   connectionWireOf,
   describeConnection,
   type ConnectionScopeWire,
 } from '@bevel-software/platform-mcp-core';
+
+// A downstream MCP server's `isError` must reach our caller as a failed call,
+// not as a success whose text is the error: `@utcp/mcp` drops the flag when it
+// unwraps a result. Here, because it wraps the `mcp` protocol the import of
+// `@utcp/mcp` above registers, and before any client is built.
+installDownstreamToolErrors();
 
 // Still offered from here, as this module's tests and callers learnt it.
 export { CONNECTION_META_KEY };
@@ -98,8 +109,8 @@ export { CONNECTION_META_KEY };
 export interface McpProxyOptions {
   loopbackBaseUrl: string;
   manualName: string;
-  /** Shared spill store for oversized `call_tool_chain` results (parity with the in-process agent). */
-  spillStore: SpillStore;
+  /** Where a caller's oversized results are saved: that caller's own tmp folder (parity with the in-process agent). */
+  parkedResults: ParkedResults;
   /** Public web address of the frontend, for the needs-authorization setup link. */
   publicFrontendUrl: string;
   /**
@@ -158,11 +169,97 @@ export interface McpProxyOptions {
    * the agent wrote it.
    */
   readFileBody?: (userId: string, ref: string) => Promise<Uint8Array>;
+  /**
+   * Reads a caller's catalog revision in process: the same computation
+   * `GET /api/agent/catalog-revision` answers with (`core/catalog-revision.ts`),
+   * called as a function. The revision is asked for on EVERY request, to pick
+   * the caller's cached surface, so over loopback it was a request the server
+   * sent itself on every request: it waited on the event loop it was already
+   * running on, behind `LOOPBACK_TIMEOUT_MS`, and a busy server failed its own
+   * callers.
+   *
+   * It is handed the bearer the loopback request carried, and resolves it as
+   * the route's auth did, when it reads: a bearer refused by then (a key
+   * revoked, an account switched off) is refused here too, by throwing, and
+   * the request then builds a surface of its own and keeps it to itself, as
+   * when the route answered it 401.
+   *
+   * Absent (a test, or a composition that serves the route elsewhere), the
+   * revision is read over loopback as before.
+   */
+  readCatalogRevision?: (bearer: string) => Promise<{ revision: string; connection?: ConnectionScopeWire }>;
+  /**
+   * Reads a caller's manual list in process: the same computation
+   * `GET /api/agent/all-tools` answers with (`createManualListReader` in
+   * `modules/tool-manuals`), called as a function, for the same reason as
+   * {@link McpProxyOptions.readCatalogRevision}. The list is read once for
+   * every surface build.
+   *
+   * It is handed the bearer the loopback request carried, and resolves it as
+   * the route's auth did: the list is read for whoever the bearer names when
+   * it is read, and a bearer refused by then (a key revoked, an account
+   * switched off) is refused here too, by throwing.
+   *
+   * Absent (a test, or a composition that serves the route elsewhere), the
+   * list is read over loopback as before.
+   */
+  readManualList?: (
+    bearer: string,
+    opts: { remoteOnly: boolean },
+  ) => Promise<{ manuals: readonly unknown[]; connection?: ConnectionScopeWire }>;
+  /**
+   * Reads a caller's platform manual in process: the platform's own tools as
+   * `GET /api/agent/utcp` serves them (`createExternalManualReader` in
+   * `modules/tool-registry`), called as a function. Over loopback this was the
+   * discovery request behind `Bevel tool discovery failed: timeout of 10000ms
+   * exceeded`: a request the server sent itself, which a busy server failed.
+   *
+   * Handed the bearer the discovery request carried, and resolves it as the
+   * route's auth did; a bearer refused by then is refused here, by throwing.
+   *
+   * Absent, the platform manual is discovered over loopback as before.
+   */
+  readPlatformManual?: (bearer: string) => Promise<unknown>;
+  /**
+   * Reads the tools an inline `.tool` embeds, in process: what
+   * `GET /api/tools/:slug/manual` serves (`createInlineManualReader` in
+   * `modules/tool-manuals`), for the same reason and with the same bearer as
+   * {@link McpProxyOptions.readPlatformManual}. Throws where the route refuses.
+   *
+   * Absent, an inline manual is discovered over loopback as before.
+   */
+  readInlineManual?: (bearer: string, slug: string) => Promise<unknown>;
+  /**
+   * How a manual read in process (by {@link McpProxyOptions.readPlatformManual}
+   * or {@link McpProxyOptions.readInlineManual}) reaches the tool client: the
+   * `direct-call` protocol's function, registered by the composition root for
+   * its graph. Absent, those two readers are not called, and the hosted
+   * manuals are discovered over loopback as before.
+   */
+  manualInHand?: ManualInHand;
+  /**
+   * How long a read this service makes in process may take: a limit a held
+   * event loop cannot use up (`shared/loop-time-limit.ts`); default
+   * {@link IN_PROCESS_READ_LIMIT_MS}. A read that passes it is given up on, as
+   * a loopback request that passed its limit was. Set by tests.
+   */
+  inProcessReadLimitMs?: number;
 }
 
 /** Who a request is from — everything the proxy needs, resolved from that request's own bearer. */
 export interface McpCaller {
+  /**
+   * Whom the request acts as: the person, or the bot its connection was made
+   * as — every downstream connector is dialled with THIS identity's secrets
+   * and sign-ins.
+   */
   userId: string;
+  /**
+   * The person the credential belongs to, when `userId` is a bot's: the
+   * loopback credential is minted for them, with the choice, so the loopback
+   * verifier checks again that they may act as the bot. Absent: `userId`.
+   */
+  credentialUserId?: string;
   /** The connection-key id (per-key metering rides on it), or null for an OAuth/JWT bearer. */
   tokenId: string | null;
   /**
@@ -172,13 +269,13 @@ export interface McpCaller {
    */
   connectionId?: string | null;
   /**
-   * The agent configuration the caller's credential connects as (a connection
-   * key's, or an agent connection's), or null for Everything. It rides the
-   * request's loopback identity, so every agent surface behind the loopback
-   * narrows to that agent's scope (`modules/agent-scope`); here it only keys
-   * the surface and words the handshake.
+   * Whom the caller's credential connects as (a connection key's choice, or
+   * an agent connection's): a bot's row or a legacy agent path; absent for
+   * Myself. It rides the request's loopback identity, so every agent surface
+   * behind the loopback acts as the same bot (`modules/bots`); here it only
+   * keys the surface and words the handshake.
    */
-  agentPath?: string | null;
+  connectionChoice?: ConnectionChoice | null;
   /** The raw bearer the request carried. */
   bearer: string;
   /**
@@ -197,11 +294,43 @@ export interface McpCaller {
 }
 
 /**
+ * A caller's skills, read in process: the two reads the endpoint serves
+ * prompts from, called as functions with what their routes
+ * (`POST /api/agent/tools/list_skills` and `get_skill`) run. Each answers what
+ * its route answers a successful call, and throws where its route refuses or
+ * fails.
+ *
+ * Each is handed the bearer the loopback request carried, and resolves it as
+ * the route's auth did. So a read is made for whoever the bearer names when
+ * the read is made: a key revoked or an account switched off since the request
+ * was admitted is refused the skills, as it was at the route.
+ */
+export interface McpSkillReads {
+  /** The caller's released skills: what `list_skills` answers a call with no arguments. */
+  list(bearer: string): Promise<unknown>;
+  /** One released skill by name: what `get_skill` answers `{ name }`. */
+  get(bearer: string, name: string): Promise<unknown>;
+}
+
+/**
  * Upper bound on one `loopbackJson` round-trip (manual list, skill fetch) so a
  * hung loopback can't stall a request. Generous: these endpoints answer in
  * milliseconds; only a wedged process ever comes near it.
  */
 const LOOPBACK_TIMEOUT_MS = 15_000;
+
+/**
+ * Upper bound on a read made in process (the catalog revision, the manual
+ * list, a skill read), as long as the loopback request it replaces was given.
+ * The loopback's limit ran on the
+ * clock, so a server whose loop was held passed it on a read that needed
+ * milliseconds. This one is spent only while the event loop turns: a stretch
+ * the loop is held for spends one tick of it, however long the stretch. Under
+ * steady load that lets the loop turn it runs on the clock, and the read gets
+ * every turn the limit gets. A read that waits on something that never answers
+ * still ends, so the request falls back as it did before and does not hang.
+ */
+const IN_PROCESS_READ_LIMIT_MS = 15_000;
 
 /**
  * Lifetime of the internal token minted as an OAuth/JWT request's loopback
@@ -217,6 +346,11 @@ const LOOPBACK_TIMEOUT_MS = 15_000;
 export const MCP_LOOPBACK_TOKEN_TTL_MS = 5 * 60 * 60 * 1000;
 
 const callTemplateSerializer = new CallTemplateSerializer();
+
+/** `${API_URL}/api/agent/utcp`: where the platform manual is discovered over HTTP. */
+const PLATFORM_MANUAL_URL = '${API_URL}/api/agent/utcp';
+/** `${API_URL}/api/tools/<slug>/manual`: where an inline `.tool`'s manual is discovered over HTTP. */
+const INLINE_MANUAL_URL = /^\$\{API_URL\}\/api\/tools\/([^/?#]+)\/manual$/;
 
 /** What one request's tool calls run against: its UTCP client and the flattened catalog. */
 interface RequestSurface {
@@ -261,11 +395,20 @@ interface RequestSurface {
    */
   degraded: boolean;
   /**
-   * The agent the catalog was narrowed to, as `all-tools` reported it —
-   * absent for Everything. A call to a tool not on a narrowed surface is
-   * refused by name and agent rather than as unknown, and a connection whose
-   * agent configuration cannot be used is served nothing, with the sentence that says
-   * why.
+   * The caller's manual list could not be read (the read failed, or answered
+   * nothing usable), so this surface carries the platform
+   * manual alone. It answers the request that built it and is never kept:
+   * served from the cache it would hide every `.tool` of the caller until
+   * their catalog revision moved, a secret of theirs changed, or the process
+   * restarted. A failed read says nothing about the catalog, so the next
+   * request reads it again.
+   */
+  catalogUnread: boolean;
+  /**
+   * The bot the connection acts as, as `all-tools` reported it — absent
+   * for Myself. A call to a platform tool the bot is not offered is refused
+   * by name and bot rather than as unknown, and a connection whose bot cannot
+   * be used is served nothing, with the sentence that says why.
    */
   connection?: ConnectionScopeWire;
 }
@@ -273,11 +416,21 @@ interface RequestSurface {
 /**
  * The `connection` a loopback answer (`all-tools`, `catalog-revision`)
  * carries, as a field to spread: validated at the boundary by the MCP
- * core's reader (HTTP loses the type), and absent for Everything.
+ * core's reader (HTTP loses the type), and absent for Myself.
  */
 function connectionOf(body: unknown): { connection?: ConnectionScopeWire } {
   const connection = connectionWireOf(body);
   return connection ? { connection } : {};
+}
+
+/**
+ * A `catalog-revision` answer, read at the boundary as the loopback and the
+ * in-process read both hand it over: its revision, null when it carries
+ * none, and its connection.
+ */
+function revisionOf(body: unknown): { revision: string | null; connection?: ConnectionScopeWire } {
+  const revision = (body as { revision?: unknown } | null)?.revision;
+  return { revision: typeof revision === 'string' && revision ? revision : null, ...connectionOf(body) };
 }
 
 /**
@@ -344,9 +497,9 @@ interface PooledDownstream {
  * The MCP server is a GENERIC, STATELESS proxy over the UTCP tool surface. It
  * owns no tool logic and no session: every HTTP request gets its own MCP
  * `Server`, built from that request's bearer. When the request needs tools it
- * uses the caller's `UtcpClient` — pointed at the backend's own
- * `GET /api/agent/all-tools` catalog (over loopback, authenticated as the
- * caller, so ACL filtering lives ONCE behind the REST surface), every tool
+ * uses the caller's `UtcpClient` — built from the caller's manual list (what
+ * `GET /api/agent/all-tools` answers them, read by that route's own reader, so
+ * ACL filtering lives ONCE, there), every tool
  * discovered — and re-exposes each one to the MCP client. A tool call is dispatched straight back through the same
  * REST endpoint the tool's UTCP `tool_call_template` names — so the agent logic,
  * thread continuity, and per-key token metering all live ONCE behind that REST
@@ -433,6 +586,9 @@ export class McpService {
   // Tool definitions shared by every surface that discovered the same ones.
   private readonly definitions = new SharedDefinitions();
 
+  // The skill reads behind the prompts, in process — see `readSkillsWith`.
+  private skillReads: McpSkillReads | undefined;
+
   constructor(
     private readonly opts: McpProxyOptions,
     // The vault + manual catalog, used to check a caller's per-user credentials
@@ -476,6 +632,22 @@ export class McpService {
     // Paced on the pool's clock, so a test that moves one moves both.
     this.tokenRefreshes = new DownstreamRefreshGuard(undefined, opts.downstreamPool?.now);
     this.surfaces = new SurfaceCache<RequestSurface>(opts.surfaceCache);
+  }
+
+  /**
+   * Read skills in process from now on, and not over loopback. Prompts are
+   * skills: `prompts/list` and `prompts/get` read them, and so does the Audit
+   * log to tell a skill read from a file read. Over loopback each was a request
+   * the server sent itself, behind `LOOPBACK_TIMEOUT_MS`, which a busy server
+   * failed.
+   *
+   * A setter and not an option, because the reads are the skill tools' own
+   * handlers, and those are registered with the routes, after this service is
+   * made. Until it is called (a test, or a composition that hosts the skill
+   * routes elsewhere) skills are read over loopback as before.
+   */
+  readSkillsWith(reads: McpSkillReads): void {
+    this.skillReads = reads;
   }
 
   /**
@@ -549,23 +721,29 @@ export class McpService {
     // The agent the connection was made as rides that token too, so the
     // surfaces behind the loopback narrow to its scope; a connection key
     // carries its own.
-    const agentPath = caller.agentPath || null;
+    const choice = caller.connectionChoice ?? null;
+    const madeAsBot = choice !== null && (choice.botUserId !== null || choice.agentPath !== null);
     const loopbackBearer =
       tokenId == null && this.internalTokens
         ? this.internalTokens.mint(
-            { userId, externalProxy: true, ...(agentPath ? { agentPath } : {}) },
+            {
+              userId: caller.credentialUserId ?? userId,
+              externalProxy: true,
+              ...(choice?.botUserId ? { botUserId: choice.botUserId } : {}),
+              ...(choice?.agentPath ? { agentPath: choice.agentPath } : {}),
+            },
             MCP_LOOPBACK_TOKEN_TTL_MS,
           )
         : bearer;
 
     let instructions: Promise<ComposedAgentInstructions> | undefined;
     const agentInstructions = () => (instructions ??= this.composeAgentInstructions());
-    // What a narrowed connection is told about itself at the handshake: the
-    // agent it is connected as, or why it loads nothing. Read off the catalog
-    // revision (cheap), not the surface (a full discovery). Everything is
-    // told nothing new, so its handshake is exactly what it was.
+    // What a connection made as a bot is told about itself at the handshake:
+    // the bot it acts as, or why it loads nothing. Read off the catalog
+    // revision (cheap), not the surface (a full discovery). Myself is told
+    // nothing new, so its handshake is exactly what it was.
     const connectionLine = async (): Promise<string | null> =>
-      agentPath ? describeConnection((await this.fetchCatalogRevision(loopbackBearer)).connection) : null;
+      madeAsBot ? describeConnection((await this.catalogRevisionOf(loopbackBearer)).connection) : null;
     // The Audit log's view of this request — only when the request can be
     // attributed to a key, an agent connection or a page. The catalog names
     // it classifies pooled tools by are the surface's, which is looked up
@@ -581,11 +759,18 @@ export class McpService {
             : null;
     const audit =
       this.auditRecorder && principal
-        ? new RequestAudit(this.auditRecorder, userId, principal, {
+        ? new RequestAudit(this.auditRecorder, caller.credentialUserId ?? userId, principal, {
             kbManualName: EXTERNAL_KB_MANUAL_NAME,
+            // A bot's request names both: the person (above) and the bot —
+            // the bot it was made as, too, when it could not act as it.
+            ...(caller.credentialUserId
+              ? { botUserId: userId }
+              : choice?.botUserId
+                ? { botUserId: choice.botUserId }
+                : {}),
             catalogNames: () => catalogNamesHolder.current,
             loadSkills: () =>
-              this.fetchSkillList(loopbackBearer).then((skills) =>
+              this.skillListOf(loopbackBearer).then((skills) =>
                 skills.flatMap((s) => (s.path ? [{ name: s.name, path: s.path }] : [])),
               ),
           })
@@ -641,9 +826,9 @@ export class McpService {
           return undefined;
         }),
       ]);
-      // A connection whose agent configuration cannot be used is served NOTHING — not
-      // Everything — and the one sentence saying why rides the listing's
-      // `_meta` (the handshake carries it too).
+      // A connection whose bot cannot be used is served NOTHING — never the
+      // person's surface — and the one sentence saying why rides the
+      // listing's `_meta` (the handshake carries it too).
       if (connection?.unavailable) {
         return { tools: [], _meta: { [CONNECTION_META_KEY]: connection.unavailable } };
       }
@@ -786,7 +971,7 @@ export class McpService {
       if (META_TOOL_NAMES.has(toolName)) {
         // A meta-tool is the platform's own; its inner tool calls (a chain's)
         // are recorded one by one through the instrumented client.
-        const run = () => this.dispatchMetaTool(client, toolName, args);
+        const run = () => this.dispatchMetaTool(client, toolName, args, userId);
         return audit ? audit.call(toolName, args, run, isErrorResult) : run();
       }
       /**
@@ -856,10 +1041,7 @@ export class McpService {
         // may well exist, for this person, on another connection.
         return (
           answer ??
-          toolError(
-            retiredToolMessage(toolName) ??
-              (connection ? connectionRefusal(toolName, connection) : `Unknown tool "${toolName}".`),
-          )
+          toolError(unlistedToolAnswer(toolName, connection))
         );
       }
       const needsAuth = await needsAuthorization(proxied.manualName);
@@ -870,21 +1052,22 @@ export class McpService {
       // A tool with an MCP App view answers structured content too — the
       // view reads its fields from there.
       const structured = apps !== null && Object.hasOwn(apps.tools, proxied.mcpName);
-      const run = () => this.dispatch(client, proxied, request, extra, structured);
+      const run = () =>
+        this.dispatch(client, proxied, request, extra, catalogNames.get(proxied.manualName) ?? proxied.manualName, userId, structured);
       return audit ? audit.call(proxied.utcpName, args, run, isErrorResult) : run();
     }));
 
     // Prompts = skills. Each skill becomes a user-callable prompt (slash command
-    // in MCP clients). Backed by the same skill endpoints the tools use, over
-    // loopback with the caller's key — so the default-branch catalog, access
-    // filtering, and progressive disclosure all live ONCE behind that REST
-    // surface, never duplicated here. Neither handler needs the tool catalog.
+    // in MCP clients). Backed by the same two skill reads the tools use, run as
+    // the caller — so the default-branch catalog, access filtering, and
+    // progressive disclosure all live ONCE, in those reads, never duplicated
+    // here. Neither handler needs the tool catalog.
     // The one prompt that is not a skill is the platform's `onboard`, offered
-    // only on a connection not narrowed to an agent, and only while no skill
-    // takes its name (see `promptsForSkills`).
-    const offerOnboard = agentPath === null;
+    // only on a connection made as the person themselves, and only while no
+    // skill takes its name (see `promptsForSkills`).
+    const offerOnboard = !madeAsBot;
     server.setRequestHandler(ListPromptsRequestSchema, async () => {
-      const skills = await this.fetchSkillList(loopbackBearer);
+      const skills = await this.skillListOf(loopbackBearer);
       const prompts: Prompt[] = promptsForSkills(skills, offerOnboard);
       return { prompts };
     });
@@ -897,7 +1080,7 @@ export class McpService {
       // `onboard` skill is then read like any other prompt, and a read that
       // fails is a failed read, not a reason to serve the platform's text.
       if (offerOnboard && request.params.name === ONBOARD_PROMPT.name) {
-        const released = await this.fetchSkillList(loopbackBearer);
+        const released = await this.skillListOf(loopbackBearer);
         if (!released.some((s) => s.name === ONBOARD_PROMPT.name)) {
           return {
             description: ONBOARD_PROMPT.description,
@@ -906,7 +1089,7 @@ export class McpService {
         }
       }
       const started = performance.now();
-      const skill = await this.fetchSkill(loopbackBearer, request.params.name);
+      const skill = await this.skillOf(loopbackBearer, request.params.name);
       // A prompt IS a skill read — the same event `get_skill` produces.
       audit?.emit(
         { kind: 'skill', manual: skill?.path ?? null, name: request.params.name },
@@ -951,7 +1134,7 @@ export class McpService {
       kbManualName: EXTERNAL_KB_MANUAL_NAME,
       catalogNames: () => catalogNames,
       loadSkills: () =>
-        this.fetchSkillList(loopbackBearer).then((skills) =>
+        this.skillListOf(loopbackBearer).then((skills) =>
           skills.flatMap((s) => (s.path ? [{ name: s.name, path: s.path }] : [])),
         ),
     });
@@ -976,7 +1159,7 @@ export class McpService {
    * through OAuth or their session — the latter two reach the same loopback
    * identity; an HTML page the person is viewing is the person), the
    * credential's scope, and the catalog revision. The revision
-   * is asked for on every request, with the request's own bearer, so it is
+   * is asked for on every request, for the request's own caller, so it is
    * the caller's CURRENT catalog that picks the surface: a manual released,
    * edited or put out of their reach moves it, and the request builds anew.
    *
@@ -986,32 +1169,88 @@ export class McpService {
    */
   private async surfaceFor(caller: McpCaller, loopbackBearer: string): Promise<RequestSurface> {
     const { userId, tokenId } = caller;
-    const { revision } = await this.fetchCatalogRevision(loopbackBearer);
-    if (revision === null) return this.buildSurface(userId, tokenId, loopbackBearer, 'uncached');
-    // The agent the connection was made as is part of the key: two
-    // connections of one person made as different agents are two surfaces.
-    // (The revision already moves when the agent's FILE changes — it carries
-    // the file's digest — so an edit is a new build at the next request.)
-    // Everything adds nothing, and keeps the key it always had.
+    const { revision } = await this.catalogRevisionOf(loopbackBearer);
+    if (revision === null) return this.buildSurface(caller, loopbackBearer, 'uncached');
+    // Whom the connection was made as is part of the key: `userId` is
+    // already the bot's for a bot's connection, and the person who made it
+    // keys it too, so two people acting as one bot never share a surface
+    // built under the other's check. Myself adds nothing, and keeps the key
+    // it always had.
+    const choice = caller.connectionChoice;
     const key = [
       userId,
       tokenId != null ? 'key' : 'person',
       caller.scope ?? 'write',
       revision,
-      ...(caller.agentPath ? [caller.agentPath] : []),
+      ...(choice && (choice.botUserId || choice.agentPath)
+        ? [caller.credentialUserId ?? userId, choice.botUserId ?? '', choice.agentPath ?? '']
+        : []),
     ].join(POOL_KEY_SEPARATOR);
     const { value } = await this.surfaces.get(
       key,
-      () => this.buildSurface(userId, tokenId, loopbackBearer, 'miss'),
-      (built) => (built.degraded ? DEGRADED_SURFACE_MAX_AGE_MS : undefined),
+      () => this.buildSurface(caller, loopbackBearer, 'miss'),
+      // A surface whose catalog could not be read is not kept at all (its
+      // entry ends as it is made); one missing a manual that failed is kept
+      // for the refresh window; any other for as long as it is used.
+      (built) => (built.catalogUnread ? 0 : built.degraded ? DEGRADED_SURFACE_MAX_AGE_MS : undefined),
     );
     return value;
   }
 
   /**
+   * The caller's catalog revision, and the agent their connection is narrowed
+   * to: read in process when the composition offers a reader
+   * (`McpProxyOptions.readCatalogRevision`), over loopback otherwise. Null
+   * when it cannot be read, either way — the request then builds a surface of
+   * its own and keeps it to itself.
+   */
+  private async catalogRevisionOf(
+    loopbackBearer: string,
+  ): Promise<{ revision: string | null; connection?: ConnectionScopeWire }> {
+    const read = this.opts.readCatalogRevision;
+    if (!read) return this.fetchCatalogRevision(loopbackBearer);
+    const answer = await this.readInProcess('catalog-revision', () => read(loopbackBearer));
+    return answer.ok ? revisionOf(answer.value) : { revision: null };
+  }
+
+  /**
+   * A read made in process, made as the loopback request it replaces was:
+   * held to its limit (`inProcessReadLimitMs`, by default
+   * {@link IN_PROCESS_READ_LIMIT_MS}: a limit a held event loop cannot use
+   * up), and its answer passed through JSON, as the route's answer was on its
+   * way here, so the code that reads it is handed what it was always handed,
+   * and a copy of its own: nothing it changes is the reader's.
+   *
+   * The ONE policy for the four reads that replaced a loopback request (the
+   * catalog revision, the manual list, a skill read, a hosted manual). A read
+   * that fails, is refused or passes the limit is answered as a failure, not
+   * thrown, and is logged under `label`: one line when it was refused with
+   * the status its route answers (a key revoked since the request was
+   * admitted, a connection that loads nothing), as the loopback's refusal
+   * was; the error with its stack otherwise.
+   */
+  private async readInProcess(
+    label: string,
+    read: () => Promise<unknown>,
+  ): Promise<{ ok: true; value: unknown } | { ok: false; status?: number; message: string }> {
+    try {
+      const value = await withinLoopTime(read(), this.opts.inProcessReadLimitMs ?? IN_PROCESS_READ_LIMIT_MS);
+      return { ok: true, value: JSON.parse(JSON.stringify(value ?? null)) as unknown };
+    } catch (err) {
+      const status = (err as { status?: unknown } | null)?.status;
+      if (typeof status === 'number' && err instanceof Error) {
+        log.error(`${label} refused: HTTP ${status} ${err.message}`);
+        return { ok: false, status, message: err.message };
+      }
+      log.error(`${label} could not be read:`, { err });
+      return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
    * The caller's catalog revision (`GET /api/agent/catalog-revision`, the one
    * `hexis-mcp` polls), read with their bearer; null when it cannot be read.
-   * With it, the agent the caller's connection is narrowed to, when it is.
+   * With it, the bot the caller's connection acts as, when it is one.
    * A deployment or a test that does not serve the route answers 404, which
    * is not worth a line in the log; anything else is.
    */
@@ -1027,11 +1266,7 @@ export class McpService {
         if (res.status !== 404) log.warn(`catalog-revision loopback failed: HTTP ${res.status}; building this request's surface uncached`);
         return { revision: null };
       }
-      const body = (await res.json()) as { revision?: unknown; connection?: unknown };
-      return {
-        revision: typeof body.revision === 'string' && body.revision ? body.revision : null,
-        ...connectionOf(body),
-      };
+      return revisionOf(await res.json());
     } catch (err) {
       log.warn("catalog-revision loopback threw; building this request's surface uncached:", { err });
       return { revision: null };
@@ -1039,7 +1274,7 @@ export class McpService {
   }
 
   /**
-   * Build a tool surface: catalog over loopback, a UTCP client, every manual
+   * Build a tool surface: the caller's manual list, a UTCP client, every manual
    * registered (pooled for `mcp` ones), tools flattened, definitions shared.
    *
    * Runs inside the request that asked for it, whose bearer the knowledge
@@ -1050,16 +1285,16 @@ export class McpService {
    * one line for two requests shows the second was served warm.
    */
   private async buildSurface(
-    userId: string,
-    tokenId: string | null,
+    caller: Pick<McpCaller, 'userId' | 'tokenId'>,
     loopbackBearer: string,
     cache: 'miss' | 'uncached',
   ): Promise<RequestSurface> {
+    const { userId, tokenId } = caller;
     const started = performance.now();
     // The list of manuals this caller gets: the KB manual + each `.tool` they
-    // can read. Fetched over loopback with the caller's key, so ACL filtering
-    // lives ONCE behind the REST surface.
-    const { manuals, connection } = await this.fetchManualTemplates(loopbackBearer);
+    // can read. Read as the caller by the code the `all-tools` route answers
+    // with, so ACL filtering lives ONCE, there.
+    const { manuals, connection, unread } = await this.manualTemplatesOf(loopbackBearer);
     const catalogMs = performance.now() - started;
     const client = await this.buildClient(userId, manuals);
     const discovered = await this.discoverTools(client, manuals, userId);
@@ -1084,7 +1319,7 @@ export class McpService {
           (decision.suppressed > 0 ? ` [+${decision.suppressed} identical rebuild(s) since last line]` : ''),
       );
     }
-    return { ...discovered, client, tools, ...(connection ? { connection } : {}) };
+    return { ...discovered, client, tools, catalogUnread: unread, ...(connection ? { connection } : {}) };
   }
 
   /**
@@ -1106,20 +1341,40 @@ export class McpService {
     }
   }
 
-  /** Loopback GET of the default-branch skill catalog (via the `list_skills` tool). */
-  private async fetchSkillList(bearer: string): Promise<SkillSummary[]> {
-    const res = await this.loopbackTool(bearer, 'list_skills', {});
+  /** The caller's default-branch skill catalog (the `list_skills` tool's answer); empty when it cannot be read. */
+  private async skillListOf(bearer: string): Promise<SkillSummary[]> {
+    const res = await this.skillRead(bearer, 'list_skills', {}, (reads) => reads.list(bearer));
     const skills = (res as { skills?: SkillSummary[] } | null)?.skills;
     return Array.isArray(skills) ? skills : [];
   }
 
-  /** Loopback GET of one skill's body (via the `get_skill` tool); null if unavailable. */
-  private async fetchSkill(bearer: string, name: string): Promise<LoadedSkill | null> {
-    const res = (await this.loopbackTool(bearer, 'get_skill', { name })) as
+  /** One skill's body (the `get_skill` tool's answer); null if unavailable. */
+  private async skillOf(bearer: string, name: string): Promise<LoadedSkill | null> {
+    const res = (await this.skillRead(bearer, 'get_skill', { name }, (reads) => reads.get(bearer, name))) as
       | { ok?: boolean; kind?: string; skill?: LoadedSkill }
       | null;
     if (res?.ok && res.kind === 'skill' && res.skill) return res.skill;
     return null;
+  }
+
+  /**
+   * One skill tool's answer, or null when it refused or failed: in process
+   * when the composition handed over the reads (`readSkillsWith`), over
+   * loopback otherwise. A failure is logged under the tool's name and degrades
+   * to null either way — a skill read must not throw into the MCP request. A
+   * read in process is made as each read that replaced a loopback request is
+   * ({@link readInProcess}).
+   */
+  private async skillRead(
+    bearer: string,
+    tool: 'list_skills' | 'get_skill',
+    body: Record<string, unknown>,
+    read: (reads: McpSkillReads) => Promise<unknown>,
+  ): Promise<unknown> {
+    const reads = this.skillReads;
+    if (!reads) return this.loopbackTool(bearer, tool, body);
+    const answer = await this.readInProcess(`skill ${tool}`, () => read(reads));
+    return answer.ok ? answer.value : null;
   }
 
   /**
@@ -1157,21 +1412,47 @@ export class McpService {
   }
 
   /**
-   * Loopback GET of the caller's manual list (KB + accessible `.tool` manuals),
-   * validated into `CallTemplate`s at the boundary. The KB manual is guaranteed
-   * present (a fallback covers an unavailable endpoint); a user manual that
-   * fails validation is dropped + logged so one bad `.tool` can't break the
-   * request. HTTP transport loses the `CallTemplate` type, so we re-validate the
-   * received JSON even though the producing endpoint already validated it.
+   * The caller's manual list as the `all-tools` route answers it, or null when
+   * it could not be read: in process when the composition offers a reader
+   * (`McpProxyOptions.readManualList`), over loopback otherwise. Either way
+   * the read ends at a limit, and a list not read by then is one that could
+   * not be read.
+   *
+   * The in-process answer comes through JSON ({@link readInProcess}), so the
+   * validation that follows is handed exactly what it was always handed, and
+   * the list is this build's own: discovery renames each template in place,
+   * and nothing the reader handed out may change under the catalog every
+   * caller is served from.
    */
-  private async fetchManualTemplates(
-    bearer: string,
-  ): Promise<{ manuals: CallTemplate[]; connection?: ConnectionScopeWire }> {
+  private async manualListOf(bearer: string): Promise<{ manuals?: unknown; connection?: unknown } | null> {
     // This is the REMOTE proxy, so ask for remote-capable manuals only — local-only
     // `.tool`s are surfaced instead via the `list_local_tools` tool in the KB manual.
-    const body = (await this.loopbackJson(bearer, '/api/agent/all-tools?remote=true', 'all-tools')) as
-      | { manuals?: unknown; connection?: unknown }
-      | null;
+    const read = this.opts.readManualList;
+    if (!read) {
+      return (await this.loopbackJson(bearer, '/api/agent/all-tools?remote=true', 'all-tools')) as
+        | { manuals?: unknown; connection?: unknown }
+        | null;
+    }
+    const answer = await this.readInProcess('all-tools', () => read(bearer, { remoteOnly: true }));
+    return answer.ok ? (answer.value as { manuals?: unknown; connection?: unknown } | null) : null;
+  }
+
+  /**
+   * The caller's manual list (KB + accessible `.tool` manuals), validated into
+   * `CallTemplate`s at the boundary. The KB manual is guaranteed present (a
+   * fallback covers a list that could not be read); a user manual that fails
+   * validation is dropped + logged so one bad `.tool` can't break the request.
+   * The list arrives as JSON, which loses the `CallTemplate` type, so it is
+   * validated again here even though the code that produced it already did.
+   */
+  private async manualTemplatesOf(
+    bearer: string,
+  ): Promise<{ manuals: CallTemplate[]; connection?: ConnectionScopeWire; unread: boolean }> {
+    const body = await this.manualListOf(bearer);
+    // No answer, or one without a list: the catalog was not read. The request
+    // is still served the platform manual below, and the surface built from it
+    // is marked so that it is never cached (`RequestSurface.catalogUnread`).
+    const unread = !Array.isArray(body?.manuals);
     const rawManuals: unknown[] = Array.isArray(body?.manuals) ? body.manuals : [];
 
     const out: CallTemplate[] = [];
@@ -1189,7 +1470,7 @@ export class McpService {
     }
     // Always include the KB manual, even if `all-tools` was unavailable/regressed.
     if (!hasKb) out.unshift(this.kbManualTemplate());
-    return { manuals: out, ...connectionOf(body) };
+    return { manuals: out, unread, ...connectionOf(body) };
   }
 
   /** The KB manual's discovery template — the fallback if `all-tools` is unavailable. */
@@ -1351,7 +1632,7 @@ export class McpService {
                 }
               : m.call_template_type === 'mcp'
                 ? await this.attachDownstream(client, m, userId, routes)
-                : await registerManual(client, m);
+                : await this.registerHostedOrRemote(client, m);
           if (!result.ok) {
             if (isKb) return { isKb, ok: false as const, error: result.error };
             // A failure the manual may recover from on its own schedule (a
@@ -1378,6 +1659,71 @@ export class McpService {
     const flattened = utcpTools.map((tool: UtcpTool) => flattenManualTool(tool, EXTERNAL_KB_MANUAL_NAME));
     const { tools, hidden } = await this.hideInvalidSchemas(client, flattened, manualCatalogNames, userId, loadId);
     return { tools, unavailable, catalogNames, hidden, degraded };
+  }
+
+  /**
+   * Register one `http` manual: read in process when it is one this server
+   * hosts and the composition offers its reader and the way to hand it over
+   * (`manualInHand`), discovered over HTTP otherwise (a third-party `.tool`,
+   * or a composition without them).
+   */
+  private registerHostedOrRemote(
+    client: CodeModeUtcpClient,
+    m: CallTemplate,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const url = (m as { url?: unknown }).url;
+    const hosted = m.call_template_type === 'http' && typeof url === 'string';
+    const bearer = currentRequest()?.loopbackBearer;
+    const inHand = this.opts.manualInHand;
+    if (hosted && bearer !== undefined && inHand) {
+      const readPlatform = this.opts.readPlatformManual;
+      if (readPlatform && m.name === EXTERNAL_KB_MANUAL_NAME && url === PLATFORM_MANUAL_URL) {
+        return this.registerInHand(client, m, inHand, () => readPlatform(bearer));
+      }
+      const readInline = this.opts.readInlineManual;
+      const slug = INLINE_MANUAL_URL.exec(url)?.[1];
+      if (readInline && slug !== undefined) {
+        return this.registerInHand(client, m, inHand, () => readInline(bearer, decodeURIComponent(slug)));
+      }
+    }
+    return registerManual(client, m);
+  }
+
+  /**
+   * Register a manual this server hosts from what `read` answers, with no
+   * request to the server: read it first, then hand it to the client through
+   * the `direct-call` protocol (`inHand`, see {@link ManualInHand}).
+   *
+   * The client keeps the tools the manual's own protocol allows, exactly as it
+   * did when it discovered the manual over that protocol. `m` itself is not
+   * registered and not changed: the template the client stores is put back to
+   * `m` once the surface is built (`SharedDefinitions.share`), so calls are
+   * judged against the manual as the catalog declares it.
+   *
+   * The read is made as each read that replaced a loopback request is
+   * ({@link readInProcess}). One
+   * that fails or is refused is a registration that failed, worded as the HTTP
+   * discovery worded it.
+   */
+  private async registerInHand(
+    client: CodeModeUtcpClient,
+    m: CallTemplate,
+    inHand: ManualInHand,
+    read: () => Promise<unknown>,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const name = String(m.name);
+    const answer = await this.readInProcess(`manual '${name}'`, read);
+    if (!answer.ok) {
+      const status = answer.status !== undefined ? `HTTP ${answer.status} ` : '';
+      return { ok: false, error: `${status}discovering tools from '${name}': ${answer.message}` };
+    }
+    const template = callTemplateSerializer.validateDict({
+      name,
+      call_template_type: 'direct-call',
+      callable_name: inHand.callableName,
+      allowed_communication_protocols: [m.call_template_type],
+    });
+    return inHand.carry(answer.value, () => registerManual(client, template));
   }
 
   /**
@@ -1795,6 +2141,10 @@ export class McpService {
     // payload without a `progressToken` is accepted — same approach the prior
     // handler used; the strict ServerNotification type requires the token.
     extra: { sendNotification: (n: any) => Promise<void> },
+    /** The tool's manual by its CATALOG name, which is what the credential catalog keys by. */
+    catalogName: string,
+    /** The caller, whose own tmp folder a result too large to answer is saved in. */
+    userId: string,
     structured = false,
   ): Promise<CallToolResult> {
     const progressToken = request.params._meta?.progressToken;
@@ -1811,7 +2161,34 @@ export class McpService {
             message,
           },
         }),
-      { structured },
+      {
+        structured,
+        accessFailureNote: () => this.accessFailureNote(catalogName),
+        // A connected service's tool only: the platform's own tools bound what they answer themselves,
+        // and `read_file` is how a parked result is read back. Nor a tool with an app view: the view
+        // reads the result's fields, and a reference has none.
+        ...(tool.manualName !== EXTERNAL_KB_MANUAL_NAME && !structured ? { park: this.opts.parkedResults(userId) } : {}),
+      },
+    );
+  }
+
+  /**
+   * What follows a service's own answer when a call fails with 401, 403 or
+   * 404, for a tool that calls its service with the caller's OWN credential.
+   * An agent reads a bare "Not Found" as "the item does not exist" and tells
+   * the person so (a private GitHub repository their token was not given,
+   * 2026-11-30); the service says the same words for "this credential may not
+   * see it". Undefined for a tool with no personal credential, the platform's
+   * own tools among them, so their refusals stay as they are.
+   */
+  private async accessFailureNote(catalogName: string): Promise<string | undefined> {
+    if (!this.toolManuals || !catalogName) return undefined;
+    const userVars = await this.toolManuals.userScopedKeysForManual(catalogName);
+    if (userVars.length === 0) return undefined;
+    return (
+      'This tool calls the service with your own credential, and a service answers 401, 403 or 404 when that ' +
+      'credential is expired or may not reach the item, not only when the item is missing. Before telling the ' +
+      `person it does not exist, check what the credential may reach; it is set on ${this.opts.publicFrontendUrl}/connect.`
     );
   }
 
@@ -1819,16 +2196,17 @@ export class McpService {
    * Handle a code-mode meta-tool. The shared implementation reflects on this
    * request's client, so `list_tools`/`tools_info` describe exactly the catalog
    * this request discovered and `call_tool_chain` runs in that client's
-   * isolated-vm — resolving over loopback with the caller's key. The workspace
-   * spill store is passed in so an oversized chain result comes back as a
+   * isolated-vm — resolving over loopback with the caller's key. An oversized
+   * chain result is saved in the caller's own tmp folder and comes back as a
    * `read_file`-able ref rather than a wall of JSON.
    */
   private async dispatchMetaTool(
     client: CodeModeUtcpClient,
     name: string,
     args: Record<string, unknown>,
+    userId: string,
   ): Promise<CallToolResult> {
-    return dispatchMetaTool(client, name, args, this.opts.spillStore);
+    return dispatchMetaTool(client, name, args, this.opts.parkedResults(userId));
   }
 }
 
@@ -1850,13 +2228,9 @@ function utcpClientConfig(userId: string, variables: Record<string, string>, sec
   });
 }
 
-/**
- * The name a manual is registered under. `UtcpClient.registerManual` rewrites
- * every non-word character to `_`, and tool names are prefixed with the result,
- * so routing has to key on the same rewrite.
- */
+/** The name a manual is registered under, by `utcpManualName`'s rewrite; routing keys on it. */
 function utcpManualName(template: CallTemplate): string {
-  return String(template.name ?? '').replace(/[^\w]/g, '_');
+  return utcpManualNameOf(String(template.name ?? ''));
 }
 
 /**
@@ -1887,8 +2261,9 @@ function templateFingerprint(template: CallTemplate): string {
  *
  * No guard is re-installed over this wrapper, and none is needed: a routed call
  * is made on the POOLED client, which had the guards installed on it when its
- * own manual was registered (`registerManual`). Nothing in this module checks a
- * call or shapes its failure — it forwards the call and returns the answer.
+ * own manual was registered (`registerManual`). This wrapper decides one thing,
+ * whether a call is routed (see `routeOf`), and shapes no failure: it forwards
+ * the call and returns the answer.
  *
  * A call the downstream refuses for its token (401 / `invalid_token`) goes to
  * the route's `afterFailure`, which may refresh the token and ask for ONE retry
@@ -1899,10 +2274,21 @@ function templateFingerprint(template: CallTemplate): string {
 function routeToDownstream(client: CodeModeUtcpClient, routes: ReadonlyMap<string, DownstreamRoute>): void {
   const callTool = client.callTool.bind(client);
   const callToolStreaming = client.callToolStreaming.bind(client);
-  const routeOf = (toolName: string) => routes.get(toolName.split('.')[0] ?? '');
+  // A call is routed only for a tool this request's client still holds. The
+  // pooled client holds every tool its server registered; this client holds
+  // the surface, which can hold fewer: a tool hidden for an invalid schema is
+  // taken off this client only, and so is one the pooled connection found
+  // after this surface was built. Routed regardless, a chain's tool bridge
+  // could call such a tool by name. Not routed, the call goes to this client's
+  // own call, which refuses it as it refuses any tool it does not have: the
+  // refusal is UTCP's own, the same for a hidden tool and one that never existed.
+  const routeOf = async (toolName: string) => {
+    const route = routes.get(toolName.split('.')[0] ?? '');
+    return route && (await client.config.tool_repository.getTool(toolName)) ? route : undefined;
+  };
 
   client.callTool = async function routedCallTool(toolName: string, toolArgs: Record<string, unknown>) {
-    const route = routeOf(toolName);
+    const route = await routeOf(toolName);
     if (!route) return callTool(toolName, toolArgs);
     const once = async () => {
       const lease = await route.acquire();
@@ -1925,7 +2311,10 @@ function routeToDownstream(client: CodeModeUtcpClient, routes: ReadonlyMap<strin
     toolName: string,
     toolArgs: Record<string, unknown>,
   ): AsyncGenerator<unknown, void, unknown> {
-    const route = routeOf(toolName);
+    // The same rule on the streaming entry. A direct call of a tool off the
+    // surface is refused by the handler's own lookup before it gets here, so
+    // on this entry the rule is a second line, not the first.
+    const route = await routeOf(toolName);
     if (!route) {
       yield* callToolStreaming(toolName, toolArgs);
       return;

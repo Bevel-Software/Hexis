@@ -14,7 +14,6 @@ import { registerWorkspaceTools } from '../workspace.tools.js';
 import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { VersionControlHooks } from '../../version-control/version-control-hooks.js';
 import { ToolDescriptionNotes } from '../../workspace/agent-access.gate.js';
-import { SpillStore } from '../spill-store.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import { AccessControlService } from '../../access/access-control.service.js';
@@ -59,7 +58,7 @@ beforeAll(async () => {
     await mkdir(dirname(abs), { recursive: true });
     await writeFile(abs, text);
   }
-  const workspaceService = { getWorkspacePath: async () => root, ensureRemotesFetched: async () => undefined } as unknown as WorkspaceService;
+  const workspaceService = { getWorkspacePath: async () => root, readPlaceOf: async () => ({ repoDir: `${root}/knowledge-base`, gitDir: `${root}/knowledge-base`, store: null }), ensureRemotesFetched: async () => undefined } as unknown as WorkspaceService;
   service = new AccessControlService(workspaceService, KB, new NodeFs());
   const fs = new LocalFilesystem({ basePath: root, contained: true });
 
@@ -86,7 +85,6 @@ beforeAll(async () => {
       next();
     },
     createToolHandlerFactory(resolve),
-    new SpillStore(join(tmpdir(), 'bevel-test-spills')),
     new DocExtractService(docCache, new WorkerDocumentExtractor()),
     service,
     testKbContext({ kbDirName: KB }),

@@ -80,6 +80,8 @@ async function makeHarness(): Promise<Harness> {
   // recursive-cleanup logic under test reacts to.
   const workspaceServiceMock: Partial<WorkspaceService> = {
     getWorkspacePath: vi.fn(async () => workspaceDir),
+    // A draft with a checkout: its writes go to it.
+    writesToStore: vi.fn(async () => false),
     withFolderTurn: async <T>(_id: string, _dir: string, op: () => Promise<T>) => op(),
     deleteFile: vi.fn(async (_id: string, relPath: string) => {
       await fs.rm(path.resolve(workspaceDir, relPath));
@@ -231,7 +233,8 @@ describe('DELETE /workspace/:id/file — one file identity', () => {
       // One identity, and it is the REPOSITORY path: the spelling is collapsed
       // and the checkout folder added, so the lock row a delete takes is the one
       // a save on the same file takes.
-      expect(h.deleteFileMock).toHaveBeenCalledWith(WORKSPACE_ID, `${KB}/note.md`);
+      // As the signed-in person: on a draft with no checkout the delete is their save.
+      expect(h.deleteFileMock).toHaveBeenCalledWith(WORKSPACE_ID, `${KB}/note.md`, expect.objectContaining({ email: USER.email }));
     } finally {
       await closeServer(h.server);
       await fs.rm(h.workspaceDir, { recursive: true, force: true });
@@ -282,7 +285,7 @@ describe('DELETE /workspace/:id/file — the repository\'s own files', () => {
     for (const p of ['Team/access.md', 'Team/roles.yaml']) {
       const res = await del(h.baseUrl, p);
       expect(res.status).toBe(200);
-      expect(h.deleteFileMock).toHaveBeenCalledWith(WORKSPACE_ID, `${KB}/${p}`);
+      expect(h.deleteFileMock).toHaveBeenCalledWith(WORKSPACE_ID, `${KB}/${p}`, expect.objectContaining({ email: USER.email }));
       expect(await exists(path.join(h.repoDir, p))).toBe(false);
     }
   });

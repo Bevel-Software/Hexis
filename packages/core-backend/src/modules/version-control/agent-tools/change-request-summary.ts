@@ -5,6 +5,7 @@ import type {
   FileApproval,
   PrFileStatus,
 } from '@bevel-software/platform-shared';
+import { CHANGE_REQUEST_PATH_LIMIT, type ChangeRequestOwnership } from '../change-request-ownership.js';
 
 /**
  * What `open_change_request` answers, and why it is not the detail the app's
@@ -29,9 +30,6 @@ export type ChangeRequestInclude = 'patches' | 'all-paths';
 
 /** The two `include` values, for the tool's input schema and its validation. */
 export const CHANGE_REQUEST_INCLUDES: readonly ChangeRequestInclude[] = ['patches', 'all-paths'];
-
-/** How many paths the answer lists before it cuts; `all-paths` lifts the cut. */
-export const CHANGE_REQUEST_PATH_LIMIT = 25;
 
 /**
  * The kind of change to one path, in the four words the answer speaks. Git's
@@ -101,12 +99,16 @@ export interface ChangeRequestSummary {
   /** How many files the request changes in total, cut or not. */
   totalFiles: number;
   /**
-   * The channels that reached the approvers as the request was opened
+   * The channels that reached the reviewers as the request was opened
    * (`['email']`, say), as the deployment's listeners said; empty when nobody
    * was told. Only on the answer to an open — a request read later has no
    * such moment to report.
    */
   notified?: string[];
+  /** On the answer to an open only: see {@link ChangeRequestOwnership}. */
+  unownedPaths?: string[];
+  unownedPathsTotal?: number;
+  ownersNote?: string;
 }
 
 /**
@@ -178,7 +180,7 @@ function summaryFileOf(file: ChangedFile, withPatch: boolean): ChangeRequestSumm
  * by that: `mergeBlockedReasons` names every missing approval, cut or not.
  */
 export function summarizeChangeRequest(
-  detail: ChangeRequestDetail & { notified?: string[] },
+  detail: ChangeRequestDetail & { notified?: string[] } & ChangeRequestOwnership,
   include: readonly ChangeRequestInclude[] = [],
 ): ChangeRequestSummary {
   const all = detail.files ?? [];
@@ -199,6 +201,8 @@ export function summarizeChangeRequest(
     totalFiles: all.length,
     // Only an open carries it; a read of a request later has none to report.
     ...(detail.notified ? { notified: detail.notified } : {}),
+    ...(detail.unownedPaths ? { unownedPaths: detail.unownedPaths, unownedPathsTotal: detail.unownedPathsTotal } : {}),
+    ...(detail.ownersNote ? { ownersNote: detail.ownersNote } : {}),
   };
 }
 
