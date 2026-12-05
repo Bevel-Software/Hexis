@@ -221,6 +221,19 @@ export function createToolManualsAgentRoutes(
       if (!folder || folder === '.' || folder === '..' || /[/\\]/.test(folder)) {
         return void res.status(422).json({ error: 'Not a plugin folder name' });
       }
+      // A connection that loads nothing materializes no plugin — the archive
+      // is how the local MCP server runs one, and nothing else asks for it.
+      // Refused before anything is looked up, with the same answer for every
+      // name: the refusal says nothing about which folders exist, or which
+      // of them anyone may read.
+      const scope = connectionOf(req.toolAuth);
+      if (!scope.loadsAnything()) {
+        const why = scope.describe();
+        return void res.status(403).json({
+          error: `The plugin "${folder}" is not available to this connection.${why ? ` ${why}` : ''}`,
+          code: NOT_AVAILABLE_TO_CONNECTION,
+        });
+      }
       const { workspaceService, accessControl, kb, disk, pluginIndex } = archiveDeps;
       const { kbDirName } = kb;
       const pluginsDir = kb.layout.pluginsDir;
@@ -282,22 +295,9 @@ export function createToolManualsAgentRoutes(
         email,
         rels.map((r) => `${pluginRel}/${r}`),
       );
-      // A folder with nothing the person may read is absent to them, whatever
-      // the connection — so that 404 comes first, and the connection's own
-      // refusal below never confirms a folder the person could not see.
+      // A folder with nothing the caller may read is absent to them.
       if (![...verdicts.values()].some((v) => v === true)) {
         return void res.status(404).json({ error: 'Not found' });
-      }
-      // A connection that loads nothing materializes no plugin — the archive
-      // is how the local MCP server runs one, and nothing else asks for it.
-      // Checked before any file is opened.
-      const scope = connectionOf(req.toolAuth);
-      if (!scope.loadsAnything()) {
-        const why = scope.describe();
-        return void res.status(403).json({
-          error: `The plugin "${folder}" is not available to this connection.${why ? ` ${why}` : ''}`,
-          code: NOT_AVAILABLE_TO_CONNECTION,
-        });
       }
       const zip = new AdmZip();
       let included = 0;

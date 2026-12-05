@@ -105,11 +105,30 @@ describe('GET /agent/plugins/:folder/archive', () => {
     expect(((await refused.json()) as { code: string }).code).toBe('not_available_to_connection');
   });
 
-  it('an out-of-scope plugin folder the person cannot read answers the 404 an absent one does', async () => {
+  it('a connection that loads nothing is refused the same way for a readable folder, an unreadable one and an absent one', async () => {
     const pluginDir = path.join(wsDir, KB, 'Plugins', 'Private');
     await fs.mkdir(pluginDir, { recursive: true });
     await fs.writeFile(path.join(pluginDir, 'mcp.json'), '{"mcpServers":{}}', 'utf-8');
-    const base = await baseUrl(undefined, { scope: UNAVAILABLE, readable: false });
+    const answers: Array<{ status: number; body: string }> = [];
+    for (const readable of [true, false]) {
+      const base = await baseUrl(undefined, { scope: UNAVAILABLE, readable });
+      for (const name of ['Private', 'Nowhere']) {
+        const res = await fetch(`${base}/api/agent/plugins/${name}/archive`);
+        // The refusal names the folder the caller asked for, and nothing else differs.
+        answers.push({ status: res.status, body: (await res.text()).replace(name, '<name>') });
+      }
+      await new Promise<void>((r) => httpServer!.close(() => r()));
+      httpServer = undefined;
+    }
+    expect(answers[0]!.status).toBe(403);
+    expect(new Set(answers.map((a) => JSON.stringify(a))).size).toBe(1);
+  });
+
+  it('an unreadable plugin folder answers the 404 an absent one does', async () => {
+    const pluginDir = path.join(wsDir, KB, 'Plugins', 'Private');
+    await fs.mkdir(pluginDir, { recursive: true });
+    await fs.writeFile(path.join(pluginDir, 'mcp.json'), '{"mcpServers":{}}', 'utf-8');
+    const base = await baseUrl(undefined, { scope: ConnectionScope.asBot(OPS, null, 'fp'), readable: false });
     const existing = await fetch(`${base}/api/agent/plugins/Private/archive`);
     const absent = await fetch(`${base}/api/agent/plugins/Nowhere/archive`);
     expect(existing.status).toBe(404);
