@@ -1232,8 +1232,12 @@ function canEveryoneReadResolved(
   }
   // Bots are part of everyone and no list names them: a rule that keeps the
   // built-in `Agents` principal out (`deny Agents`) carves every bot out, so
-  // the path is restricted, as it is when a role is denied.
-  return hasPermissionForKeys(model, 'read', principalKeysOfToken(model, AGENTS_CANONICAL), relativePath, fileOwn);
+  // the path is restricted, as it is when a role is denied. Asked with the
+  // keys of a bot no rule names, as `botKeysOf` builds them: `Agents` and
+  // every plugin principal a roster naming `Agents` gives it, so a deny of
+  // such a plugin carves every bot out too.
+  const unnamedBot = addDerivedKeys(model, new Set([AGENTS_CANONICAL]));
+  return hasPermissionForKeys(model, 'read', unnamedBot, relativePath, fileOwn);
 }
 
 /**

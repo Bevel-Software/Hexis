@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import { logger } from '../../shared/logging.js';
-import { draftAuthorOf } from '../../shared/draft-author.js';
 
 const log = logger('workspace');
 import path from 'node:path';
@@ -49,7 +48,7 @@ import { StoreWorkspaceView } from './store-workspace-view.js';
 import type { FloatingReads } from './floating-reads.js';
 import type { DraftSearchFolders, DraftSearchPlace } from './draft-search.js';
 import { StoreReadFilesystem } from './store-read-filesystem.js';
-import { DraftWriter, EXECUTABLE_MODE, FILE_MODE, type DraftAuthor, type DraftChange, type DraftWriteDeps } from './draft-writer.js';
+import { DraftWriter, EXECUTABLE_MODE, FILE_MODE, draftAuthorOf, type DraftAuthor, type DraftChange, type DraftWriteDeps } from './draft-writer.js';
 import type { LocalFilesystem } from '@mastra/core/workspace';
 import {
   BranchNotFoundError,
@@ -3359,8 +3358,9 @@ export class WorkspaceService implements IWorkspaceService {
     return this.writer.run(draftAuthorOf(author), op);
   }
 
+  /** A caller may hand its whole account: only the author's own fields are kept. */
   private authorOf(given: DraftAuthor | undefined): DraftAuthor | undefined {
-    return given ?? this.writer.getStore();
+    return given ? draftAuthorOf(given) : this.writer.getStore();
   }
 
   private besideMirror: FetchBesideMirror | null = null;

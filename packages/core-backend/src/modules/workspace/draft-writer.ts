@@ -92,6 +92,15 @@ export interface DraftAuthor {
   readonly madeBy?: { name: string; email: string };
 }
 
+/**
+ * Whom a write to a draft is made as, from the account making it: its address
+ * and name, and, when the account is a bot, the person behind it. ONE
+ * spelling, so no writer names a bot and drops the person.
+ */
+export function draftAuthorOf(user: DraftAuthor): DraftAuthor {
+  return { email: user.email, name: user.name, ...(user.madeBy ? { madeBy: user.madeBy } : {}) };
+}
+
 export const FILE_MODE = '100644';
 export const EXECUTABLE_MODE = '100755';
 

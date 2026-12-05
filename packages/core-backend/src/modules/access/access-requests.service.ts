@@ -9,7 +9,6 @@ import {
   DuplicateChangeRequestError,
 } from '../../shared/domain-errors.js';
 import { isAbsence } from '../../shared/fs.contract.js';
-import { draftAuthorOf } from '../../shared/draft-author.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import { spliceGrant } from '../access-model/index.js';
 import type { WorkspaceService } from '../workspace/index.js';
@@ -196,7 +195,7 @@ export class AccessRequestsService {
         return null;
       });
     if (onBranch !== spliced.text) {
-      await workspaceService.writeFile(ws.id, wsRulesPath, spliced.text, { author: draftAuthorOf(user) });
+      await workspaceService.writeFile(ws.id, wsRulesPath, spliced.text, { author: user });
       await versionControl.commitChanges(
         ws.id,
         user,

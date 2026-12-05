@@ -8,7 +8,6 @@ import { DrizzleQueryError } from 'drizzle-orm';
 import { spliceGrant } from '../access-model/index.js';
 import { sanitizeError } from '../version-control/index.js';
 import { logger } from '../../shared/logging.js';
-import { draftAuthorOf } from '../../shared/draft-author.js';
 import { printable } from '../../shared/printable.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { WorkspaceService } from '../workspace/index.js';
@@ -597,7 +596,7 @@ export class PluginJoinRequestJobs {
       // outlives a crashed process is precisely the bug the heartbeat
       // replaced, and it left recorded requests owed forever.
       await stillOurs();
-      await workspaceService.writeFile(ws.id, accessPath, spliced.text, { author: draftAuthorOf(user) });
+      await workspaceService.writeFile(ws.id, accessPath, spliced.text, { author: user });
       await versionControl.commitChanges(ws.id, user, `Request access to ${target.displayName}`);
     }
     // The last gate, and the one that matters most: everything above is

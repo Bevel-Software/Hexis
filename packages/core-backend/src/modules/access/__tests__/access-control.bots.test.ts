@@ -83,6 +83,8 @@ const TREE: Record<string, string> = {
   'Plugins/Robots/access.md': '---\nread:\n  - everyone\n---\nread:\n  - Agents\n',
   'ForRobots/access.md': rules('read:\n  - plugin/robots/read\n'),
   'ForRobots/page.md': '# for the robots plugin\n',
+  'NoRobots/access.md': rules('read:\n  - everyone\n  - deny plugin/robots/read\n'),
+  'NoRobots/page.md': '# not for the robots plugin\n',
   'ForTools/access.md': rules('read:\n  - plugin/tools/read\n'),
   'ForTools/page.md': '# for the tools plugin\n',
   'ForEng/access.md': rules('read:\n  - plugin/eng/read\n'),
@@ -177,6 +179,11 @@ describe('a bot in the access model', () => {
     expect(await access.canRead(workspaceId, BOT, 'ForRobots/page.md')).toBe(true);
     expect(await access.canRead(workspaceId, 'eng@x.io', 'ForRobots/page.md')).toBe(false);
     expect(await access.canRead(workspaceId, 'eve@x.io', 'ForRobots/page.md')).toBe(false);
+    // Denying that plugin keeps every bot out where people may read, so the
+    // folder is not one everyone may read.
+    expect(await access.canRead(workspaceId, 'nobody@x.io', 'NoRobots/page.md')).toBe(true);
+    expect(await access.canRead(workspaceId, BOT, 'NoRobots/page.md')).toBe(false);
+    expect((await access.eligibleReaders(workspaceId, 'NoRobots/page.md')).restricted).toBe(true);
   });
 
   it('is never an admin, though roles.yaml and the deployment owners list name it', async () => {
