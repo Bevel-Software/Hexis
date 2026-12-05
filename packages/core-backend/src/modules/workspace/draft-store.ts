@@ -1,11 +1,10 @@
 import type { IGitRunner } from '../../shared/git.contract.js';
 
 /**
- * The store a draft with no checkout saves into: content is put in, and
- * answered by its id. Every save goes through it, so the storage behind it
- * can change without the save path changing. A draft's branch is moved by
- * what makes its commits (the bundler, a merge made in the repository), each
- * only from the commit it was made on.
+ * The store a draft with no checkout saves its content into: every save puts
+ * its bytes in through this one operation, so the storage behind it can
+ * change without the save path changing. (Moving the draft's branch to a
+ * commit made of those saves is the bundler's, in the shared repository.)
  */
 export interface DraftStore {
   /** Put `bytes` into the store; answers their content id (the git blob id), the same for the same bytes. */

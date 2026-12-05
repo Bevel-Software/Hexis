@@ -7,7 +7,7 @@ import path from 'node:path';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { GitDraftStore } from '../index.js';
 
-/** The store a draft with no checkout saves into, on a real repository. */
+/** The store a draft with no checkout saves its content into, on a real repository. */
 
 const execFileAsync = promisify(execFile);
 const git = async (cwd: string, args: string[]) => (await execFileAsync('git', args, { cwd, encoding: 'buffer' })).stdout;
