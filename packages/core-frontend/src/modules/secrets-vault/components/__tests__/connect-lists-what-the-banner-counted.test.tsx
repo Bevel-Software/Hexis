@@ -5,7 +5,8 @@ import type { ConnectPending, ConnectTool, ConnectToolOAuth } from '../../servic
 import type { ToolSecrets, ToolVarStatus } from '../../services/tool-secrets.api';
 import { outstandingCount, standaloneOutstanding } from '../../utils/connect-status';
 import { ConnectToolsPage } from '../ConnectToolsPage';
-import { attentionOf, toolStatus, type LibraryItem } from '../../../library';
+import { attentionOf, type LibraryItem } from '../../../library/state/library-data';
+import { toolStatus } from '../../../library/utils/status';
 
 /**
  * The plugin banner and this page, counting the same thing.

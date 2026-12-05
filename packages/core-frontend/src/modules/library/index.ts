@@ -22,11 +22,7 @@ export { listSkills } from './services/library.api';
 export type { LibrarySkillSummary } from './services/library.api';
 export { listPlugins } from './services/plugins.api';
 export type { PluginSummary } from './services/plugins.api';
-export { useLibrary } from './state/library-data';
-/** What a plugin's banner counts as needing setup, and a tool's status in it: the count another surface must agree with. */
-export { attentionOf, type LibraryItem } from './state/library-data';
-export { toolStatus } from './utils/status';
-export { usePluginsRevision } from './state/plugins-revision';
+export { useLibrary } from './state/library-data';export { usePluginsRevision } from './state/plugins-revision';
 export { useLibraryToast } from './state/toast.context';
 export { COPY_FAILED_TOAST, copyToClipboard } from './utils/clipboard';
 export { PERSONAL_PLUGIN_NAME, displayFirstName } from './utils/personal-plugin';

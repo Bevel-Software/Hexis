@@ -224,8 +224,9 @@ export function createToolManualsAgentRoutes(
       // A connection that loads nothing materializes no plugin — the archive
       // is how the local MCP server runs one, and nothing else asks for it.
       // Refused before anything is looked up, with the same answer for every
-      // name: the refusal says nothing about which folders exist, or which
-      // of them anyone may read.
+      // name that could be a folder's (one that could not is the 422 above,
+      // which reads nothing either): the refusal says nothing about which
+      // folders exist, or which of them anyone may read.
       const scope = connectionOf(req.toolAuth);
       if (!scope.loadsAnything()) {
         const why = scope.describe();
