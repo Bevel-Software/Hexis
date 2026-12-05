@@ -14,16 +14,23 @@ approval.
   you do not know it. A draft is shared at once, and the file tools then take
   it as `branch`. In the app, the person sees it through its change request
   once you open one; until then the app shows them `{{defaultBranch}}`.
-- **Saving shares.** Every write is committed as the person and shared,
-  moments after the call returns; there is no separate push. `branch_status`
-  lists writes still landing. `share_current_branch` is only for sharing
+- **Saving shares.** Every write is saved as the person and read on the draft
+  at once; its commit follows within minutes, and before anything that needs
+  it (a request, a sync, a draft forked from it). There is no separate push.
+  `branch_status` lists writes still landing: one that undoes a change of
+  `{{defaultBranch}}` waits there while the draft conflicts with it.
+- **A new draft follows `{{defaultBranch}}`.** Until a request is opened from
+  it or it is synced, a file the draft has not changed reads, and is searched,
+  as `{{defaultBranch}}` has it now; a file it changed stays its own. `share_current_branch` is only for sharing
   again after a refused push, and `save_file` only for a file a tool could
   not commit.
 - **Propose** with `open_change_request`
   (`sourceBranch` = the draft, `targetBranch` = the protected branch, a
-  `title`), then give the person the request's `url`. It first brings the
-  latest target into the draft. The answer lists `approvals` (who must approve
-  each file) and `mergeBlockedReasons`.
+  `title`), then give the person the request's `url`. A draft that conflicts
+  with the target is refused (`change-request-conflicts`): sync first. An
+  older draft may have the latest target merged into it by this. The
+  answer lists `approvals` (who must approve each file) and
+  `mergeBlockedReasons`.
 - **Apply** with `merge_change_request`. It records the person's approval on
   each file they may approve, then merges, as Apply does in the app; someone
   who may approve every file may so merge their own request. It is live for
@@ -73,10 +80,10 @@ again with the same `from` and `resolutions`, one per conflicted path: `content`
 the resolved text, or `choose` (`ours`, `theirs`, `delete`). A resolution is a
 write on your draft: you must be able to read the path (or the folder it lands
 in). It merges, commits as you and shares. If sharing is refused, or the shared
-draft moved meanwhile, the answer is the saved-locally error: the merge is on
+draft moved meanwhile, the answer is one of two. `branch-busy`: nothing
+merged, call again. Or the saved-locally error: the merge is on
 your draft but not shared, and `branch_status` shows it ahead. Do not report it as shared; the next save
-or `share_current_branch` carries it. You never have a half-done merge to
-finish.
+or `share_current_branch` carries it. You never have a half-done merge to finish.
 
 ### When a draft goes away
 

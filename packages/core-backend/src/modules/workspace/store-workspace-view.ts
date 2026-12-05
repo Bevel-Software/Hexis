@@ -29,6 +29,19 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
   constructor(
     private readonly tree: StoreTree,
     private readonly disk: IFsProbe & ITreeWalker,
+    /**
+     * Whether the draft holds a save not in a commit yet that changed its
+     * access rules: its access is then read from these files, not its commit.
+     */
+    readonly accessSaved = false,
+    /** Which saves the tree holds (their ids), '' for none: what a reader caching what it read keys it by, beside the commit. */
+    readonly savesKey = '',
+    /**
+     * The branch's own commit, when the tree is read at another: a draft read
+     * over the default branch as it stands now is read at a commit made for
+     * reading (`FloatingReads`). Null when the tree's commit is the branch's.
+     */
+    readonly tip: string | null = null,
   ) {
     this.workspaceDir = path.dirname(tree.root);
     this.repoName = path.basename(tree.root);
@@ -77,6 +90,16 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
     return this.tree.readHeads(paths, n);
   }
 
+  /** Every regular file of the repository folder with its content id, by repo-relative path (`StoreTree.regularFiles`). */
+  regularFiles(): Promise<Map<string, string>> {
+    return this.tree.regularFiles();
+  }
+
+  /** The bytes of many objects of the repository, in order (`StoreTree.contentOfMany`). */
+  contentOfMany(ids: readonly string[]): Promise<Buffer[]> {
+    return this.tree.contentOfMany(ids);
+  }
+
   /** What the link at `p` holds; null when `p` is no link (`StoreTree.linkTarget`). */
   linkTarget(p: string): Promise<string | null> {
     return this.tree.linkTarget(p);
@@ -90,6 +113,11 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
    */
   realPath(p: string): Promise<string | null | undefined> {
     return this.tree.holds(p) ? this.tree.landing(p) : Promise.resolve(undefined);
+  }
+
+  /** The git mode of the file at `p` below the repository folder, links not followed; null when no file is there (`StoreTree.modeOf`). */
+  modeOf(p: string): Promise<string | null> {
+    return this.tree.modeOf(p);
   }
 
   /** Whether a link the repository holds lies along `p` (the path itself included). */

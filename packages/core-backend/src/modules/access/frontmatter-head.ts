@@ -107,6 +107,22 @@ export async function frontmatterHeadOfWholeFile(file: string, eachChunk: (chunk
 }
 
 /**
+ * The frontmatter head of a file from its START alone (see
+ * {@link HeadScanner}), or null when the start does not decide it: an
+ * opening fence whose block is still open where `start` ends. `whole` says
+ * that `start` is all of the file, which always decides. For a reader that
+ * holds only the first bytes of a file that may be large: it reads the rest
+ * only when this answers null, and so by the one fence rule every other
+ * reader of a head goes by.
+ */
+export function frontmatterHeadOfStart(start: Buffer, whole: boolean): string | null {
+  const scanner = new HeadScanner();
+  const head = scanner.feed(start);
+  if (head !== null) return head;
+  return whole ? scanner.end() : null;
+}
+
+/**
  * The frontmatter head of a file whose bytes are `bytes` (a git object):
  * what {@link frontmatterHead} answers for a file holding them, decoding no
  * more of them than it reads.

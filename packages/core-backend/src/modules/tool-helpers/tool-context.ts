@@ -10,14 +10,15 @@ import {
 } from '../access-model/index.js';
 import type { ICreatorAccess, GroupsIndex } from '../access-model/index.js';
 import type { WorkspaceService } from '../workspace/index.js';
+import type { LockingFilesystemContext } from '../kb-fs/index.js';
 import { isAbsence } from '../../shared/fs.contract.js';
 import { assertBranchProvided } from '../../shared/domain-errors.js';
 import { branchForWorkspaceId, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
 import type { AuthService } from '../auth/index.js';
 import { ToolError, type ToolContext } from './tool.contract.js';
-import type { ToolAuth } from '../tool-auth/index.js';
-import { resolveConnectionScope, type IAgentScopeResolver } from '../agent-scope/index.js';
+import { actingUser, type ToolAuth } from '../tool-auth/index.js';
+import { NOT_AVAILABLE_TO_CONNECTION, connectionOf } from '../agent-scope/index.js';
 
 export interface ToolContextDeps {
   authService: AuthService;
@@ -42,11 +43,18 @@ export interface ToolContextDeps {
     read: (filename: string) => Promise<string | null>,
   ) => Promise<{ groups: GroupsIndex; sourceFile: string; health: { ok: boolean } }>;
   /**
-   * Resolves the scope of a connection made as an agent configuration. Every
-   * deployment passes it. Absent, a credential that names an agent loads
-   * nothing — a narrowing that cannot be read is never read as Everything.
+   * Saves of a draft with no checkout, held in the database until a bundle
+   * commits them: where its writes land (`StoreLockingFilesystem`). Absent,
+   * a write to such a draft makes its checkout first, as before.
    */
-  agentScope?: Pick<IAgentScopeResolver, 'resolve'>;
+  draftWrites?: {
+    /**
+     * The lock-aware filesystem of the draft `workspaceId` when it has no
+     * checkout (`StoreLockingFilesystem`, built by the composition root), or
+     * null when its checkout decides.
+     */
+    writerFor(workspaceId: string, lock: LockingFilesystemContext): Promise<LocalFilesystem | null>;
+  };
 }
 
 /** A file's text, or null when it does not exist. Any other failure throws. */
@@ -78,8 +86,21 @@ export type ResolveToolContext = (
  */
 export function createToolContextResolver(deps: ToolContextDeps): ResolveToolContext {
   return async function resolveToolContext(auth, abortSignal, sessionId) {
-    const user = await deps.authService.getUserById(auth.userId);
-    if (!user) throw new ToolError('Your account is no longer available.', 401);
+    // A connection that loads nothing (made as a bot that cannot be used, or
+    // that its maker may no longer act as) is refused HERE, before anything is
+    // loaded for it. Every caller of a tool builds its context through this
+    // one resolver: the hosted routes and a plugin's own endpoint through
+    // `validateToken` alike. Such a connection keeps the person as its
+    // identity only so its refusal can be told; nothing runs as them.
+    const connectionScope = connectionOf(auth);
+    if (!connectionScope.loadsAnything()) {
+      throw new ToolError(connectionScope.describe() ?? 'This connection loads nothing.', 403, { code: NOT_AVAILABLE_TO_CONNECTION });
+    }
+    // A connection made as a bot acts as the bot's row; what it writes, opens
+    // and merges also names the person who made the connection.
+    const acting = await actingUser((id) => deps.authService.getUserById(id), auth);
+    if ('refused' in acting) throw new ToolError(acting.refused, 401);
+    const { user } = acting;
 
     const { loadActiveGroups } = deps;
     const validatorCache = new Map<string, WriteValidator>();
@@ -96,16 +117,32 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
       assertBranchProvided(branch);
       const cached = validatorCache.get(branch);
       if (cached) return cached;
-      const ws = await deps.workspaceService.getOrCreateForUser(user, branch);
-      const basePath = await deps.workspaceService.getWorkspacePath(ws.id);
+      // A draft with no checkout is read now from the repository with its
+      // saves; any other from its checkout, made if it is missing.
+      const fromStore = deps.draftWrites ? await deps.workspaceService.storeWritePlaceOf(workspaceIdForBranch(branch)) : null;
+      let readAt: (file: string) => Promise<string | null>;
+      if (fromStore) {
+        readAt = async (file) => {
+          try {
+            return await (await fromStore.read.files()).readTextFile(path.join(fromStore.repoDir, file));
+          } catch (err) {
+            if (isAbsence(err)) return null;
+            throw err;
+          }
+        };
+      } else {
+        const ws = await deps.workspaceService.getOrCreateForUser(user, branch);
+        const basePath = await deps.workspaceService.getWorkspacePath(ws.id);
+        readAt = (file) => readTextIfExists(path.join(basePath, deps.kbDirName, file));
+      }
       const validator = makeAgentRolesYamlWriteValidator(
         deps.kbDirName,
-        () => readTextIfExists(path.join(basePath, deps.kbDirName, ROLES_YAML_BASENAME)),
+        () => readAt(ROLES_YAML_BASENAME),
         loadActiveGroups &&
           (async () => {
             // A source that exists but cannot be read leaves group entries
             // unchecked rather than refusing every one.
-            const active = await loadActiveGroups((file) => readTextIfExists(path.join(basePath, deps.kbDirName, file)));
+            const active = await loadActiveGroups((file) => readAt(file));
             return active.health.ok ? active : null;
           }),
       );
@@ -131,6 +168,29 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
       const cached = fsCache.get(branch);
       if (cached) return cached;
       // (The write validator below is built through `getWriteValidator`.)
+      // A draft with no checkout: its writes are saves held in the database
+      // and its reads are of the repository with its saves; no checkout is made.
+      if (deps.draftWrites) {
+        const workspaceId = workspaceIdForBranch(branch);
+        const fromStore = await deps.workspaceService.storeWritePlaceOf(workspaceId);
+        const storeFs: LocalFilesystem | null = !fromStore
+          ? null
+          : auth.scope === 'write'
+            ? await deps.draftWrites.writerFor(workspaceId, {
+                versionControl: deps.versionControlService,
+                workspaceId,
+                branch: branchForWorkspaceId(workspaceId),
+                user,
+                kbDirName: deps.kbDirName,
+                validateWrite: await getWriteValidator(branch),
+                creatorAccess: deps.creatorAccess,
+              })
+            : await fromStore.read.reader();
+        if (storeFs) {
+          fsCache.set(branch, storeFs);
+          return storeFs;
+        }
+      }
       const ws = await deps.workspaceService.getOrCreateForUser(user, branch);
       const workspaceId = ws.id;
       const basePath = await deps.workspaceService.getWorkspacePath(workspaceId);
@@ -149,6 +209,8 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
                 // same one.
                 validateWrite: await getWriteValidator(branch),
                 creatorAccess: deps.creatorAccess,
+                // A batch answers once committed here, as a single file's write does; the commit queue pushes it.
+                queueBatchPush: true,
               },
             )
           : new ReadOnlyFilesystem({ basePath, contained: true });
@@ -169,8 +231,6 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
       readCache.set(branch, fromStore);
       return fromStore;
     };
-
-    const connectionScope = await resolveConnectionScope(deps.agentScope, user.email, auth.agentPath);
 
     return {
       user,
