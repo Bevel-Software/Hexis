@@ -64,15 +64,15 @@ export const EVERYONE_CANONICAL = 'everyone';
 /** Display name for the built-in `everyone` role in the share UI. */
 export const EVERYONE_DISPLAY = 'Everyone';
 /**
- * The built-in principal every bot holds and no person does, written `Bots`
- * in an access entry. Like `everyone` it is no `roles.yaml` role and has no
- * `role/` alias: `deny Bots` keeps every bot out of a folder that `everyone`
- * may open, and `write: Bots` admits them where people are not.
+ * The built-in principal every bot holds and no person does, written
+ * `Agents` in an access entry. Like `everyone` it is no `roles.yaml` role and
+ * has no `role/` alias: `deny Agents` keeps every bot out of a folder that
+ * `everyone` may open, and `write: Agents` admits them where people are not.
  */
-export const BOTS_CANONICAL = 'bots';
+export const AGENTS_CANONICAL = 'agents';
 /** Whether `canonicalRole` is a principal the platform defines itself. */
 export function isBuiltInPrincipal(canonicalRole: string): boolean {
-  return canonicalRole === EVERYONE_CANONICAL || canonicalRole === BOTS_CANONICAL;
+  return canonicalRole === EVERYONE_CANONICAL || canonicalRole === AGENTS_CANONICAL;
 }
 
 /*
@@ -90,7 +90,7 @@ export function isBuiltInPrincipal(canonicalRole: string): boolean {
  * combination: the raw-file route read-gates before it download-gates, so a
  * download-only grant let its holder neither open the file nor save it.
  */
-export const RESERVED_ROLE_NAMES = new Set(['deny', EVERYONE_CANONICAL, BOTS_CANONICAL]);
+export const RESERVED_ROLE_NAMES = new Set(['deny', EVERYONE_CANONICAL, AGENTS_CANONICAL]);
 export const DENY_PREFIX = 'deny ';
 /**
  * Member-entry prefix in roles.yaml that references a GROUP instead of an
@@ -361,7 +361,7 @@ export interface RolesIndex {
       /**
        * For `kind: 'plugin'`: the role and group keys whose members the
        * principal was expanded FROM — the non-user entries of the plugin's
-       * own rules, as `byCanonical` keys, and the built-in `bots` when the
+       * own rules, as `byCanonical` keys, and the built-in `agents` when the
        * rules name it (it has no record). `emails` is the flattened roster;
        * this is its provenance, kept so a question asked of a PRINCIPAL
        * rather than a person ("what can this team read?") can follow the

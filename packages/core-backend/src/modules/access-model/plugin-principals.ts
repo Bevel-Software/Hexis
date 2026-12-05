@@ -1,6 +1,6 @@
 import { comparePathComponents } from '../../shared/path-order.js';
 import {
-  BOTS_CANONICAL,
+  AGENTS_CANONICAL,
   EVERYONE_CANONICAL,
   PLUGIN_TOKEN_PREFIX,
   PLUGIN_TOKEN_VERBS,
@@ -123,10 +123,10 @@ function holdersOf(
         everyone = true;
         continue;
       }
-      if (entry.role === BOTS_CANONICAL) {
+      if (entry.role === AGENTS_CANONICAL) {
         // The built-in every bot holds has no record and no member list: it
         // is kept as a source, so whoever holds it holds the principal.
-        sourceKeys.add(BOTS_CANONICAL);
+        sourceKeys.add(AGENTS_CANONICAL);
         continue;
       }
       if (entry.role.startsWith(PLUGIN_TOKEN_PREFIX)) continue; // no recursion

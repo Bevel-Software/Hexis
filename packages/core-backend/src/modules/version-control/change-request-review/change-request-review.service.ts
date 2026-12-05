@@ -356,7 +356,7 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
 
     // A bot's approval is judged by the resolver itself, on the same base ref:
     // the eligible lists name people, and a bot is usually granted through
-    // `everyone` or `Bots`, which name nobody. Unresolved means not counted.
+    // `everyone` or `Agents`, which name nobody. Unresolved means not counted.
     const botCanWriteByPath = new Map<string, Map<string, boolean>>();
     if (workspaceId) {
       const botApprovers = new Set(

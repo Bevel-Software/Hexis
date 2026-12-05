@@ -341,7 +341,7 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
 
   it.each([
     // The verdict is the resolver's, stood in for here: which rules give a
-    // bot write (everyone, Bots, a denial) is `access-control.bots.test.ts`.
+    // bot write (everyone, Agents, a denial) is `access-control.bots.test.ts`.
     ['counts when the resolver says the bot may write the file, though the eligible lists name nobody', true],
     ['does not count when the resolver says it may not, though the lists say everyone may write', false],
   ])("a bot's approval %s", async (_what, botMayWrite) => {

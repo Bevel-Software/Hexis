@@ -202,7 +202,7 @@ export function createAccessRoutes(
       const bare = canonical.startsWith(ROLE_TOKEN_PREFIX)
         ? canonical.slice(ROLE_TOKEN_PREFIX.length)
         : canonical;
-      // A built-in (`everyone`, `Bots`) has NO `role/` alias in the principal
+      // A built-in (`everyone`, `Agents`) has NO `role/` alias in the principal
       // index (it is not a roles.yaml role), so `role/everyone` would be a
       // DEAD token — granted but resolving to nothing. Normalize either
       // spelling to the bare built-in (keeping the caller's casing, e.g.

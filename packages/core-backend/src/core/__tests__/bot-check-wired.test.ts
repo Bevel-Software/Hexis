@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * Three services decide something for a bot by asking which addresses are
- * bots': access (a bot holds the built-in `Bots` principal, no role and no
+ * bots': access (a bot holds the built-in `Agents` principal, no role and no
  * admin standing), version control (a bot merges a change request only where it may
  * write every file it changes) and auth (nobody signs in, is invited or is
  * made at a bot's address). A service that is not handed the check treats

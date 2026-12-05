@@ -9,8 +9,8 @@
  * it as it serves a person. What keeps a bot from being a person is a short
  * list of refusals at the places that decide each thing: it cannot sign in,
  * holds no role and is no admin. It is part of "everyone" like any account,
- * and holds the built-in `Bots` principal on top, so one line (`deny Bots`)
- * keeps every bot out. It changes access as any account does, judged by its
+ * and holds the built-in `Agents` principal on top, so one line
+ * (`deny Agents`) keeps every bot out. It changes access as any account does, judged by its
  * own grants.
  *
  * Core owns the mechanism and none of the bots: which bots exist, what

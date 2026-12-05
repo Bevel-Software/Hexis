@@ -51,7 +51,7 @@ import {
   SYNCED_GROUPS_YAML,
   parseGroupsFile,
   ADMIN_CANONICAL,
-  BOTS_CANONICAL,
+  AGENTS_CANONICAL,
   EVERYONE_CANONICAL,
   EVERYONE_DISPLAY,
   isBuiltInPrincipal,
@@ -174,7 +174,7 @@ export interface AccessModel {
   deploymentOwners: ReadonlySet<string>;
   /**
    * Which addresses are bots'. A bot is part of `everyone` like any account
-   * and holds the built-in `Bots` principal on top; it holds no role and is
+   * and holds the built-in `Agents` principal on top; it holds no role and is
    * no admin (see `modules/bots`).
    */
   bots: IBotAddresses;
@@ -581,7 +581,7 @@ function principalKeysOf(model: AccessModel, email: string): Set<string> | undef
 }
 
 /**
- * A bot's principal keys: the built-in `Bots` principal every bot holds, the
+ * A bot's principal keys: the built-in `Agents` principal every bot holds, the
  * groups its address is a member of, the plugin principals whose own rules
  * name its address or one of those groups, and the public keys every caller
  * holds. Never a role's key, a role that folds one of its groups in
@@ -589,7 +589,7 @@ function principalKeysOf(model: AccessModel, email: string): Set<string> | undef
  * the owner's Admin keys.
  */
 function botKeysOf(model: AccessModel, email: string): Set<string> {
-  const keys = new Set<string>([BOTS_CANONICAL]);
+  const keys = new Set<string>([AGENTS_CANONICAL]);
   for (const key of model.roles.byEmail.get(email) ?? []) {
     const record = model.roles.byCanonical.get(key);
     if (record?.kind === 'group' || (record?.kind === 'plugin' && record.namedEmails?.has(email))) keys.add(key);
