@@ -17,24 +17,12 @@ import { McpServerEditError, type McpServerEditService, type McpServerWrite } fr
 import { ToolDeleteError, type ToolDeleteService } from './tool-delete.service.js';
 import type { AuthUser } from '@bevel-software/platform-shared';
 import '../auth/index.js'; // Express Request augmentation (req.userId / req.userEmail)
-import '../tool-auth/index.js'; // Express Request augmentation (req.toolAuth)
+import { createCallerScope, type ReadCaller } from '../tool-auth/index.js'; // and the Express Request augmentation (req.toolAuth)
 import { hasGitInternalsSegment } from '../../shared/git-internals.js';
-import {
-  NOT_AVAILABLE_TO_CONNECTION,
-  resolveConnectionScope,
-  type ConnectionScopeWire,
-  type IAgentScopeResolver,
-} from '../agent-scope/index.js';
+import { NOT_AVAILABLE_TO_CONNECTION, connectionOf, type ConnectionScopeWire } from '../agent-scope/index.js';
 
 /** Resolve a connection-key/internal-token user id to its email (per-caller ACL). */
 export type ResolveUserEmail = (userId: string) => Promise<string | undefined>;
-
-/** Who a manual list is read for: what a request's credential resolved to. */
-export interface ManualListCaller {
-  userId?: string | null;
-  /** The agent configuration the credential connects as; absent or null for Everything. */
-  agentPath?: string | null;
-}
 
 /** A caller's manuals, and the agent their connection is narrowed to. */
 export interface ManualListAnswer {
@@ -47,17 +35,12 @@ export interface ManualListAnswer {
  * Reads one caller's manual list. `remoteOnly` leaves out the manuals that only
  * a locally installed MCP server can run.
  */
-export type ManualListReader = (caller: ManualListCaller, opts: { remoteOnly: boolean }) => Promise<ManualListAnswer>;
+export type ManualListReader = (caller: ReadCaller, opts: { remoteOnly: boolean }) => Promise<ManualListAnswer>;
 
 /** What a manual list is read from. */
 export interface ManualListSources {
   toolManuals: Pick<IToolManualService, 'toManualCallTemplates'>;
   resolveUserEmail: ResolveUserEmail;
-  /**
-   * Resolves the scope of a connection made as an agent configuration, so the
-   * list holds only the connectors it loads (`modules/agent-scope`).
-   */
-  agentScope?: Pick<IAgentScopeResolver, 'resolve'>;
 }
 
 const callTemplateSerializer = new CallTemplateSerializer();
@@ -88,14 +71,14 @@ function kbManualTemplate(): CallTemplate {
  * same bearer to.
  */
 export function createManualListReader(deps: ManualListSources): ManualListReader {
+  const callerScope = createCallerScope(deps);
   return async (caller, { remoteOnly }) => {
-    const userId = caller.userId;
-    const email = userId ? await deps.resolveUserEmail(userId).catch(() => undefined) : undefined;
-    // A connection made as an agent configuration lists only the connectors that
-    // file loads, and says which agent it is — the MCP proxy words its
-    // refusals and its handshake from that. Everything lists as it always
-    // did, with no `connection` at all.
-    const scope = await resolveConnectionScope(deps.agentScope, email, caller.agentPath);
+    // The caller is whom the connection acts as (a bot's row for a bot's
+    // connection), so the list is already theirs; the answer says which bot
+    // it is — the MCP proxy words its refusals and its handshake from that —
+    // and a connection that loads nothing lists nothing. Myself lists as it
+    // always did, with no `connection` at all.
+    const { email, scope } = await callerScope(caller);
     const within = scope.connectorFilter();
     const userManuals = email
       ? await deps.toolManuals.toManualCallTemplates(email, within ? { remoteOnly, within } : { remoteOnly })
@@ -118,14 +101,15 @@ export class InlineManualRefusedError extends Error {
 }
 
 /** Reads one inline `.tool`'s embedded manual for a caller, or throws an {@link InlineManualRefusedError}. */
-export type InlineManualReader = (caller: ManualListCaller, slug: string) => Promise<Record<string, unknown>>;
+export type InlineManualReader = (caller: ReadCaller, slug: string) => Promise<Record<string, unknown>>;
 
 /**
  * Reads the tools an inline `.tool` embeds, as `GET /tools/:slug/manual`
- * serves them. The ONE place it is decided: the route below answers with it,
- * and the hosted MCP endpoint calls it directly
+ * serves them. The composition root builds one and hands it to the route
+ * below and to the hosted MCP endpoint, which calls it directly
  * (`McpProxyOptions.readInlineManual`) when it discovers such a manual's tools,
- * for the reason the manual list is read that way ({@link createManualListReader}).
+ * for the reason the manual list is read that way ({@link createManualListReader}):
+ * one reader, so the two cannot answer differently.
  *
  * A caller with no account is refused (403). A manual that does not exist,
  * that the caller cannot read or that their connection does not load is not
@@ -134,15 +118,13 @@ export type InlineManualReader = (caller: ManualListCaller, slug: string) => Pro
 export function createInlineManualReader(deps: {
   toolManuals: Pick<IToolManualService, 'resolveInlineManual'>;
   resolveUserEmail: ResolveUserEmail;
-  agentScope?: Pick<IAgentScopeResolver, 'resolve'>;
 }): InlineManualReader {
+  const callerScope = createCallerScope(deps);
   return async (caller, slug) => {
-    const userId = caller.userId;
-    const email = userId ? await deps.resolveUserEmail(userId).catch(() => undefined) : undefined;
+    // A connection that loads nothing reads no manual; another is as absent
+    // as one the caller cannot read.
+    const { email, scope } = await callerScope(caller);
     if (!email) throw new InlineManualRefusedError('Forbidden', 403);
-    // A connection made as an agent configuration reads only the manuals of the
-    // connectors it loads; another is as absent as one the person cannot read.
-    const scope = await resolveConnectionScope(deps.agentScope, email, caller.agentPath);
     const within = scope.connectorFilter();
     const manual = await deps.toolManuals.resolveInlineManual(email, slug, within ? { within } : undefined);
     if (!manual) throw new InlineManualRefusedError('Not found', 404);
@@ -158,6 +140,9 @@ export function createInlineManualReader(deps: {
  *                                registers each on its per-session UTCP client.
  *   GET /tools/:slug/manual    — an inline `.tool`'s embedded tools as a UTCP
  *                                manual (so inline needs no extra client plugin).
+ *
+ * `toolManualService` feeds only the readers the routes make when they are
+ * handed none; a reader handed in is used as it is.
  */
 export function createToolManualsAgentRoutes(
   toolManualService: IToolManualService,
@@ -178,16 +163,19 @@ export function createToolManualsAgentRoutes(
     pluginIndex?: Pick<IPluginIndexService, 'catalog'>;
   },
   /**
-   * Resolves the scope of a connection made as an agent configuration, so
-   * `all-tools` lists only the connectors it loads (`modules/agent-scope`).
-   */
-  agentScope?: Pick<IAgentScopeResolver, 'resolve'>,
-  /**
    * The reader `all-tools` answers with. The composition root passes the one
    * it also hands the MCP endpoint, so the route and the endpoint cannot answer
    * differently. Absent, the route reads through the services above.
    */
-  readManualList: ManualListReader = createManualListReader({ toolManuals: toolManualService, resolveUserEmail, agentScope }),
+  readManualList: ManualListReader = createManualListReader({ toolManuals: toolManualService, resolveUserEmail }),
+  /**
+   * The reader `GET /tools/:slug/manual` answers with, passed by the
+   * composition root as `readManualList` is, for the same reason.
+   */
+  readInlineManual: ReturnType<typeof createInlineManualReader> = createInlineManualReader({
+    toolManuals: toolManualService,
+    resolveUserEmail,
+  }),
 ): express.Router {
   const router = express.Router();
 
@@ -207,7 +195,7 @@ export function createToolManualsAgentRoutes(
       // installed MCP server) explicitly opts in with `?remote=false`.
       const remoteOnly = req.query.remote !== 'false';
       res.json(
-        await readManualList({ userId: req.toolAuth?.userId, agentPath: req.toolAuth?.agentPath }, { remoteOnly }),
+        await readManualList({ userId: req.toolAuth?.userId, connection: req.toolAuth?.connection }, { remoteOnly }),
       );
     } catch (err) {
       log.error('all-tools failed:', { err });
@@ -232,6 +220,20 @@ export function createToolManualsAgentRoutes(
       const folder = String(Array.isArray(req.params.folder) ? req.params.folder[0] : req.params.folder);
       if (!folder || folder === '.' || folder === '..' || /[/\\]/.test(folder)) {
         return void res.status(422).json({ error: 'Not a plugin folder name' });
+      }
+      // A connection that loads nothing materializes no plugin — the archive
+      // is how the local MCP server runs one, and nothing else asks for it.
+      // Refused before anything is looked up, with the same answer for every
+      // name that could be a folder's (one that could not is the 422 above,
+      // which reads nothing either): the refusal says nothing about which
+      // folders exist, or which of them anyone may read.
+      const scope = connectionOf(req.toolAuth);
+      if (!scope.loadsAnything()) {
+        const why = scope.describe();
+        return void res.status(403).json({
+          error: `The plugin "${folder}" is not available to this connection.${why ? ` ${why}` : ''}`,
+          code: NOT_AVAILABLE_TO_CONNECTION,
+        });
       }
       const { workspaceService, accessControl, kb, disk, pluginIndex } = archiveDeps;
       const { kbDirName } = kb;
@@ -294,23 +296,9 @@ export function createToolManualsAgentRoutes(
         email,
         rels.map((r) => `${pluginRel}/${r}`),
       );
-      // A folder with nothing the person may read is absent to them, whatever
-      // the connection — so that 404 comes first, and the connection's own
-      // refusal below never confirms a folder the person could not see.
+      // A folder with nothing the caller may read is absent to them.
       if (![...verdicts.values()].some((v) => v === true)) {
         return void res.status(404).json({ error: 'Not found' });
-      }
-      // A connection made as an agent configuration materializes only a plugin
-      // that defines a connector the file loads — the archive is how the
-      // local MCP server runs one, and nothing else asks for it. Checked
-      // before any file is opened.
-      const scope = await resolveConnectionScope(agentScope, email, req.toolAuth?.agentPath);
-      if (!scope.loadsConnectorIn(pluginRel)) {
-        const why = scope.describe();
-        return void res.status(403).json({
-          error: `The plugin "${folder}" is not available to this connection.${why ? ` ${why}` : ''}`,
-          code: NOT_AVAILABLE_TO_CONNECTION,
-        });
       }
       const zip = new AdmZip();
       let included = 0;
@@ -405,11 +393,10 @@ export function createToolManualsAgentRoutes(
     }
   });
 
-  const readInlineManual = createInlineManualReader({ toolManuals: toolManualService, resolveUserEmail, agentScope });
   router.get('/tools/:slug/manual', manualAuth, async (req, res) => {
     try {
       const slug = Array.isArray(req.params.slug) ? req.params.slug[0] : req.params.slug;
-      res.json(await readInlineManual({ userId: req.toolAuth?.userId, agentPath: req.toolAuth?.agentPath }, String(slug)));
+      res.json(await readInlineManual({ userId: req.toolAuth?.userId, connection: req.toolAuth?.connection }, String(slug)));
     } catch (err) {
       if (err instanceof InlineManualRefusedError) return void res.status(err.status).json({ error: err.message });
       log.error('manual resolve failed:', { err });

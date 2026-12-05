@@ -471,7 +471,68 @@ describe('PendingCommitsWorker, one drain pass', () => {
       worker.start();
       await vi.waitFor(() => expect(stopped).toBeDefined());
       await stopped;
-      expect(versionControl.runPendingCommit).toHaveBeenCalledTimes(1);
+      // No further row is claimed. The one that committed had left its push
+      // to a later row; none came, so it is run once more to push.
+      expect(service.claimNext).toHaveBeenCalledTimes(1);
+      expect(versionControl.runPendingCommit.mock.calls.map((c) => [c[2], c[4]?.push])).toEqual([
+        ['File0.md', false],
+        ['File0.md', undefined],
+      ]);
+      expect(service.markSucceeded).toHaveBeenCalledWith('row-0');
+    });
+
+    it('pushes ONCE for the burst: every row but the last commits only', async () => {
+      queue(5);
+      await drainPass();
+      const pushes = versionControl.runPendingCommit.mock.calls.map((c) => c[4]?.push);
+      expect(pushes).toEqual([false, false, false, false, undefined]);
+    });
+
+    it('clears a row that committed without pushing only once the push was tried', async () => {
+      queue(3);
+      const cleared: string[] = [];
+      (service.markSucceeded as ReturnType<typeof vi.fn>).mockImplementation(async (id: string) => void cleared.push(id));
+      versionControl.runPendingCommit.mockImplementation(async (_ws: string, _b: string, _p: string, _u: unknown, opts?: { push?: boolean }) => {
+        // While the pushing row runs, no earlier row has been cleared: a
+        // process that stopped here would find them again at the next start.
+        if (opts?.push !== false) expect(cleared).toEqual([]);
+      });
+      await drainPass();
+      // The pushing row first (its own success), then the rows it carried.
+      expect(cleared).toEqual(['row-2', 'row-0', 'row-1']);
+    });
+
+    it('a push that fails keeps the last row in the retry ladder and clears the rows it carried', async () => {
+      queue(3);
+      versionControl.runPendingCommit.mockImplementation(async (_ws: string, _b: string, _p: string, _u: unknown, opts?: { push?: boolean }) => {
+        if (opts?.push !== false) throw new Error('remote unreachable');
+      });
+      await drainPass();
+      expect(service.markTransientFailure).toHaveBeenCalledTimes(1);
+      expect(service.markTransientFailure).toHaveBeenCalledWith('row-2', expect.stringContaining('remote unreachable'));
+      // Their commits are made; the last row's next attempt pushes them.
+      expect((service.markSucceeded as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['row-0', 'row-1']);
+    });
+
+    it('a row whose commit fails is not carried, and the burst goes on', async () => {
+      queue(3);
+      versionControl.runPendingCommit.mockImplementation(async (_ws: string, _b: string, p: string) => {
+        if (p === 'File0.md') throw new Error('index is locked');
+      });
+      await drainPass();
+      expect(service.markTransientFailure).toHaveBeenCalledWith('row-0', expect.stringContaining('index is locked'));
+      expect((service.markSucceeded as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['row-2', 'row-1']);
+    });
+
+    it('pushes for the rows it committed when the row meant to push never comes', async () => {
+      // The peek said another row was ready; by the claim it was gone.
+      const claim = service.claimNext as ReturnType<typeof vi.fn>;
+      const ready = service.hasReadyRow as ReturnType<typeof vi.fn>;
+      claim.mockResolvedValueOnce(makeRow({ id: 'row-0', path: 'File0.md' })).mockResolvedValue(null);
+      ready.mockResolvedValueOnce(true).mockResolvedValue(false);
+      await drainPass();
+      expect(versionControl.runPendingCommit.mock.calls.map((c) => c[4]?.push)).toEqual([false, undefined]);
+      expect(service.markSucceeded).toHaveBeenCalledWith('row-0');
     });
 
     it('carries on after a transient failure and ends the pass when nothing is ready', async () => {

@@ -386,17 +386,17 @@ describe('normalizePathArgs', () => {
     });
   });
 
-  it('leaves a spill ref alone — it belongs to no workspace', () => {
+  it('leaves a value its caller skips alone — it is no workspace path', () => {
     expect(
-      normalizePathArgs({ path: '__tool_chain_spill__/abc.json' }, KB, { tool: 'read_file', skip: (v) => v.startsWith('__tool_chain_spill__/') }),
-    ).toEqual({ path: '__tool_chain_spill__/abc.json' });
+      normalizePathArgs({ path: '__elsewhere__/abc.json' }, KB, { tool: 'read_file', skip: (v) => v.startsWith('__elsewhere__/') }),
+    ).toEqual({ path: '__elsewhere__/abc.json' });
   });
 
   it('still takes the earlier call form, a skip predicate or nothing, and refuses a tmp ref in every input there', () => {
-    const spill = (v: string) => v.startsWith('__tool_chain_spill__/');
-    expect(normalizePathArgs({ path: '__tool_chain_spill__/abc.json' }, KB, spill)).toEqual({ path: '__tool_chain_spill__/abc.json' });
+    const skipped = (v: string) => v.startsWith('__elsewhere__/');
+    expect(normalizePathArgs({ path: '__elsewhere__/abc.json' }, KB, skipped)).toEqual({ path: '__elsewhere__/abc.json' });
     expect(normalizePathArgs({ path: 'a.md' }, KB)).toEqual({ path: 'knowledge-base/a.md' });
-    for (const legacy of [undefined, spill]) {
+    for (const legacy of [undefined, skipped]) {
       expect(() => normalizePathArgs({ path: '__tmp__/x.md' }, KB, legacy)).toThrow(/this tool does not take one there/);
     }
   });

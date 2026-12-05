@@ -12,6 +12,7 @@ import type { WorkspaceService } from '../../workspace/index.js';
 import { AccessControlService, type AccessModel } from '../access-control.service.js';
 import { HEAD_MAP_LIMITS, HeadMaps, type HeadMapLimits, type HeadSeed, type IHeadSeedStore } from '../head-access-map.js';
 import { TreeIndexer } from '../tree-index.js';
+import { resolveAccessView } from '../access-view.js';
 
 const execFileAsync = promisify(execFile);
 const KB = 'knowledge-base';
@@ -36,6 +37,8 @@ describe('AccessControlService: reads answered from the map of the head commit',
   let plain: string;
   let gitLog: string[];
   let opened: string[];
+  /** What each `git cat-file --batch` was asked for, one line per object. */
+  let catFiled: string[];
 
   const USERS = ['admin@x.io', 'mem@x.io', 'sal@x.io', 'zoe@x.io', 'pat@x.io', 'nobody@x.io'];
   const DENY_ALL = '---\nread:\n  - deny everyone\n---\n# restricted\n';
@@ -82,6 +85,16 @@ describe('AccessControlService: reads answered from the map of the head commit',
     await git('commit', '-qm', message);
   }
 
+  /**
+   * Make git's stat cache vouch for `rel` as it is on disk now, with the attributes that hold now: dated in the
+   * past, so git never reads it again to check.
+   */
+  async function vouchedFor(rel: string): Promise<void> {
+    const past = new Date(Date.now() - 60_000);
+    await fs.utimes(path.join(repo, rel), past, past);
+    await git('update-index', '-q', '--refresh');
+  }
+
   /** The same files as the repository's checkout, in a folder that is no repository. */
   async function copyToPlain(): Promise<void> {
     await fs.rm(plain, { recursive: true, force: true });
@@ -105,6 +118,9 @@ describe('AccessControlService: reads answered from the map of the head commit',
       credentials: real.credentials,
       run: (async (cwd: string, args: string[], runOpts?: unknown) => {
         gitLog.push(args[0]!);
+        if (args[0] === 'cat-file') {
+          catFiled.push(...String((runOpts as { input?: unknown } | undefined)?.input ?? '').split('\n').filter(Boolean));
+        }
         await opts.beforeGit?.(args);
         if (opts.failGit?.(args)) throw new Error('git timed out (simulated)');
         return (real.run as (...a: unknown[]) => unknown)(cwd, args, runOpts);
@@ -139,6 +155,7 @@ describe('AccessControlService: reads answered from the map of the head commit',
   const reset = () => {
     gitLog.length = 0;
     opened.length = 0;
+    catFiled.length = 0;
   };
 
   beforeEach(async () => {
@@ -147,6 +164,7 @@ describe('AccessControlService: reads answered from the map of the head commit',
     plain = path.join(root, 'plain', KB);
     gitLog = [];
     opened = [];
+    catFiled = [];
     await fs.mkdir(repo, { recursive: true });
     await execFileAsync('git', ['init', '-q', '-b', 'main', repo]);
     await git('config', 'user.email', 'test@example.com');
@@ -208,8 +226,8 @@ describe('AccessControlService: reads answered from the map of the head commit',
     const paths = [...Object.keys(FILES), 'Team/New.md'];
     expect((await svc.canReadBatch('ws', 'mem@x.io', paths)).get('Team/New.md')).toBe(true);
     // The access files are the ones already held: only the new file is read, from the checkout, which git's stat
-    // cache says holds the commit's version (asked before and after the read).
-    expect(gitLog).toEqual(['ls-tree', 'diff-index', 'diff-index']);
+    // cache does not say differs and whose bytes hash to the commit's version.
+    expect(gitLog).toEqual(['ls-tree', 'diff-index']);
     expect(opened).toEqual([path.join('Team', 'New.md')]);
 
     // A commit that changes what a file declares is answered from the new version.
@@ -217,7 +235,7 @@ describe('AccessControlService: reads answered from the map of the head commit',
     await commit('own page opened', { 'Team/Own.md': '# own, now plain\n' });
     reset();
     expect((await svc.canReadBatch('ws', 'nobody@x.io', paths)).get('Team/Own.md')).toBe(true);
-    expect(gitLog).toEqual(['ls-tree', 'diff-index', 'diff-index']);
+    expect(gitLog).toEqual(['ls-tree', 'diff-index']);
     expect(opened).toEqual([path.join('Team', 'Own.md')]);
 
     // A commit that changes an access file is read, and its rules decide. An `access.md` is read through git, never
@@ -226,6 +244,22 @@ describe('AccessControlService: reads answered from the map of the head commit',
     reset();
     expect((await svc.canReadBatch('ws', 'mem@x.io', paths)).get('Team/Doc.md')).toBe(false);
     expect(opened).toEqual([]);
+  }, 120_000);
+
+  // A plugin is a folder below the plugins root that holds a manifest. One
+  // test of what the model is read from serves the checkout and the commit,
+  // so a manifest in the plugins root itself makes no plugin in either.
+  it('makes no plugin of a manifest at the plugins root, at the commit as on the checkout', async () => {
+    await commit('a manifest at the root of the plugins', {
+      'Plugins/plugin.json': '{ "name": "everything" }\n',
+      'Plugins/access.md': '---\nread:\n  - Sales\n---\n',
+      'ForPlugin.md': '---\nread:\n  - deny everyone\n  - plugin/everything/read\n---\n# for a plugin\n',
+    });
+    await copyToPlain();
+    const paths = [...Object.keys(FILES), 'ForPlugin.md'];
+    const svc = service();
+    expect(await svc.canRead('ws', 'sal@x.io', 'ForPlugin.md')).toBe(false);
+    expect(await answers(svc, 'ws', paths)).toEqual(await answers(service(), 'plain', paths));
   }, 120_000);
 
   it('reads a file the commit does not hold from the checkout', async () => {
@@ -370,6 +404,388 @@ describe('AccessControlService: reads answered from the map of the head commit',
         ['Team/Own.md', false],
       ]),
     );
+  }, 120_000);
+
+  // Git calls a file the same on disk as in the commit after its filters, end-of-line conversion and encoding have
+  // run, under the attributes and configuration of the day it was written out, so the bytes on disk can be other
+  // than the version's; what they declare is then no fact about the version. Only the bytes' hash proves them.
+  it('keeps a page restricted whose bytes on disk a filter wrote, though its filter attribute is gone', async () => {
+    // A filter that hides the page's frontmatter on disk, and puts it back for git: git calls the file unchanged.
+    await git('config', 'filter.fence.smudge', "sed -e 's/^---$/+++/'");
+    await git('config', 'filter.fence.clean', "sed -e 's/^+++$/---/'");
+    await commit('own page filtered', { '.gitattributes': 'Team/Own.md filter=fence\n' });
+    await fs.rm(path.join(repo, 'Team', 'Own.md'));
+    await git('checkout', '--', 'Team/Own.md');
+    await vouchedFor('Team/Own.md');
+    // The attribute goes, then the driver; the page keeps the bytes the filter wrote, of the version's size.
+    await write(repo, { '.gitattributes': '# no attributes\n' });
+    await git('add', '--', '.gitattributes');
+    await git('commit', '-qm', 'filter attribute removed');
+    await git('config', '--unset', 'filter.fence.smudge');
+    await git('config', '--unset', 'filter.fence.clean');
+    expect(await git('check-attr', 'filter', '--', 'Team/Own.md')).toBe('Team/Own.md: filter: unspecified');
+    expect(await fs.readFile(path.join(repo, 'Team', 'Own.md'), 'utf-8')).toMatch(/^\+\+\+\n/);
+    expect(await git('diff-index', '--name-only', 'HEAD', '--')).toBe('');
+    reset();
+
+    // The commit's page denies everyone but Sales, though the page on disk declares nothing.
+    expect(await service().canReadBatch('ws', 'mem@x.io', ['Team/Own.md', 'Top.md'])).toEqual(
+      new Map([
+        ['Team/Own.md', false],
+        ['Top.md', true],
+      ]),
+    );
+    // The page was read through git; a file whose bytes are its version's was read from the checkout.
+    expect(gitLog).toContain('cat-file');
+    expect(opened).toContain('Top.md');
+  }, 120_000);
+
+  it('keeps a page restricted whose bytes on disk an encoding wrote, though its working-tree-encoding is gone', async () => {
+    // EBCDIC: one byte for each, so the page on disk is its version's size, and no `---` opens it.
+    // Only the attributes are committed: `add -A` would read the page on disk as EBCDIC and commit that.
+    await write(repo, { '.gitattributes': 'Team/Own.md working-tree-encoding=IBM037\n' });
+    await git('add', '--', '.gitattributes');
+    await git('commit', '-qm', 'own page encoded');
+    await fs.rm(path.join(repo, 'Team', 'Own.md'));
+    await git('checkout', '--', 'Team/Own.md');
+    await vouchedFor('Team/Own.md');
+    await write(repo, { '.gitattributes': '# no attributes\n' });
+    await git('add', '--', '.gitattributes');
+    await git('commit', '-qm', 'encoding removed');
+    const onDisk = await fs.readFile(path.join(repo, 'Team', 'Own.md'));
+    expect(onDisk.length).toBe(Buffer.byteLength(FILES['Team/Own.md']!));
+    expect(onDisk.toString('latin1').startsWith('---')).toBe(false);
+    expect(await git('diff-index', '--name-only', 'HEAD', '--')).toBe('');
+    reset();
+
+    expect(await service().canReadBatch('ws', 'mem@x.io', ['Team/Own.md', 'Top.md'])).toEqual(
+      new Map([
+        ['Team/Own.md', false],
+        ['Top.md', true],
+      ]),
+    );
+    expect(gitLog).toContain('cat-file');
+  }, 120_000);
+
+  it('reads through git a file an end-of-line conversion wrote out, without opening it', async () => {
+    await commit('notes converted', { '.gitattributes': 'Notes.txt text eol=crlf\n' });
+    await fs.rm(path.join(repo, 'Notes.txt'));
+    await git('checkout', '--', 'Notes.txt');
+    expect(await fs.readFile(path.join(repo, 'Notes.txt'), 'utf-8')).toBe('plain text\r\n');
+    expect(await git('diff-index', '--name-only', 'HEAD', '--')).toBe('');
+    reset();
+
+    expect(await service().canReadBatch('ws', 'mem@x.io', ['Notes.txt', 'Top.md'])).toEqual(
+      new Map([
+        ['Notes.txt', true],
+        ['Top.md', true],
+      ]),
+    );
+    // Not its version's size: not worth reading from the checkout.
+    expect(opened).not.toContain('Notes.txt');
+    expect(opened).toContain('Top.md');
+  }, 120_000);
+
+  it('hashes a SHA-256 repository with SHA-256: a copy that is its version is taken, another is read through git', async () => {
+    await fs.rm(repo, { recursive: true, force: true });
+    await fs.mkdir(repo, { recursive: true });
+    await execFileAsync('git', ['init', '-q', '-b', 'main', '--object-format=sha256', repo]);
+    await git('config', 'user.email', 'test@example.com');
+    await git('config', 'user.name', 'Test');
+    await commit('seed', FILES);
+    expect(await git('rev-parse', 'HEAD')).toHaveLength(64);
+    // The page on disk opened, at its version's size, and git told to take the file as it is without reading it.
+    await fs.writeFile(path.join(repo, 'Team', 'Own.md'), FILES['Team/Own.md']!.replace(/^---$/gm, '+++'));
+    await git('update-index', '--assume-unchanged', '--', 'Team/Own.md');
+    expect(await git('diff-index', '--name-only', 'HEAD', '--')).toBe('');
+    const [top, own] = [await git('rev-parse', 'HEAD:Top.md'), await git('rev-parse', 'HEAD:Team/Own.md')];
+    reset();
+
+    expect(await service().canReadBatch('ws', 'mem@x.io', ['Team/Own.md', 'Top.md'])).toEqual(
+      new Map([
+        ['Team/Own.md', false],
+        ['Top.md', true],
+      ]),
+    );
+    // The page went through git; the file whose bytes hash to its version was taken from the checkout.
+    expect(catFiled).toContain(own);
+    expect(catFiled).not.toContain(top);
+    expect(opened).toContain('Top.md');
+  }, 120_000);
+
+  it('reads through git a file written while it is read, and remembers what the version declares, not what was read', async () => {
+    // Same size, its frontmatter opened: written after git's stat cache was asked and the file opened, before
+    // a byte of it is read.
+    const openPage = FILES['Team/Own.md']!.replace(/^---$/gm, '+++');
+    const page = path.join(repo, 'Team', 'Own.md');
+    // The files of the second checkout opened, by either call the service reads with (git's own files aside, as
+    // for the first checkout).
+    const second = path.join(root, 'ws2', KB);
+    const secondOpened: string[] = [];
+    const noteSecond = (file: unknown) => {
+      const f = String(file);
+      if (f.startsWith(second + path.sep) && !f.includes(`${path.sep}.git${path.sep}`)) secondOpened.push(path.relative(second, f));
+    };
+    const reading = vi.mocked(fs.readFile).getMockImplementation()!;
+    vi.mocked(fs.readFile).mockImplementation(((file: unknown, ...rest: unknown[]) => {
+      noteSecond(file);
+      return (reading as (...a: unknown[]) => unknown)(file, ...rest);
+    }) as typeof fs.readFile);
+    const opening = vi.mocked(fs.open).getMockImplementation()!;
+    let written = false;
+    vi.mocked(fs.open).mockImplementation((async (file: unknown, ...rest: unknown[]) => {
+      noteSecond(file);
+      const handle = await (opening as (...a: unknown[]) => Promise<unknown>)(file, ...rest);
+      if (!written && String(file) === page) {
+        written = true;
+        await fs.writeFile(page, openPage);
+      }
+      return handle;
+    }) as typeof fs.open);
+    const svc = service();
+    expect((await svc.canReadBatch('ws', 'mem@x.io', ['Team/Own.md'])).get('Team/Own.md')).toBe(false);
+    expect(written).toBe(true);
+
+    // Another checkout of the same commit, whose page is the version, finds the version remembered: it opens no
+    // file of its own.
+    await execFileAsync('git', ['clone', '-q', repo, second]);
+    expect((await svc.canReadBatch('ws2', 'mem@x.io', ['Team/Own.md'])).get('Team/Own.md')).toBe(false);
+    expect(secondOpened).toEqual([]);
+    // A service that remembers nothing reads that checkout's page: the count above would have seen it.
+    expect((await service().canReadBatch('ws2', 'mem@x.io', ['Team/Own.md'])).get('Team/Own.md')).toBe(false);
+    expect(secondOpened).toContain(path.join('Team', 'Own.md'));
+  }, 120_000);
+
+  it('counts each version at its whole size against the wait budget: a map of more is read in the background', async () => {
+    const paths = Object.keys(FILES);
+    // The versions a first map reads (every file but the roles file), whole, and as the old estimate counted them:
+    // a file's start, at most 64 KB, and an `access.md` whole.
+    const sizes = Object.entries(FILES)
+      .filter(([p]) => p !== 'roles.yaml')
+      .map(([p, text]) => [p, Buffer.byteLength(text)] as const);
+    const whole = sizes.reduce((n, [, s]) => n + s, 0);
+    const starts = sizes.reduce((n, [p, s]) => n + (p.endsWith('access.md') ? s : Math.min(s, 64 * 1024)), 0);
+    const waitBytes = Math.floor((starts + whole) / 2);
+    expect(starts).toBeLessThan(waitBytes);
+    expect(whole).toBeGreaterThan(waitBytes);
+    // Reading the versions waits on this gate: a map the first caller waited for would hold its answer back.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const svc = service({ waitBytes }, undefined, { beforeGit: (args) => (args[0] === 'diff-index' ? gate : Promise.resolve()) });
+    const first = await Promise.race([
+      svc.canReadBatch('ws', 'nobody@x.io', paths),
+      new Promise<'held back'>((resolve) => setTimeout(() => resolve('held back'), 5_000)),
+    ]);
+    expect(first).not.toBe('held back');
+    expect((first as Map<string, boolean>).get('Team/Own.md')).toBe(false);
+
+    release();
+    await vi.waitFor(
+      async () => {
+        reset();
+        await svc.canReadBatch('ws', 'nobody@x.io', paths);
+        expect(opened).toEqual([]);
+      },
+      { timeout: 30_000, interval: 100 },
+    );
+  }, 120_000);
+
+  // A page's restriction moved, on disk only, to its folder: the commit restricts the page, the checkout its folder.
+  // Rules from one and the page's own entries from the other would restrict it nowhere.
+  const MOVED_TO_FOLDER = {
+    'Team/Own.md': '# own, now plain\n',
+    'Team/access.md': '---\nread:\n  - deny everyone\n  - Sales\n---\n',
+  };
+
+  it('answers a single-file gate from the reading a batch answers from, so a restriction moved on disk still holds', async () => {
+    const svc = service();
+    await svc.canReadBatch('ws', 'mem@x.io', ['Team/Own.md']);
+    await write(repo, MOVED_TO_FOLDER);
+    // Nothing reported: the map's reading, the commit's, where the page denies members, whichever gate asks.
+    expect((await svc.canReadBatch('ws', 'mem@x.io', ['Team/Own.md'])).get('Team/Own.md')).toBe(false);
+    expect(await svc.canRead('ws', 'mem@x.io', 'Team/Own.md')).toBe(false);
+    expect((await svc.explainAccess('ws', 'mem@x.io', 'file', 'Team/Own.md')).read.allowed).toBe(false);
+    // Reported: the checkout's reading, where the folder denies members.
+    svc.invalidate('ws');
+    expect(await svc.canRead('ws', 'mem@x.io', 'Team/Own.md')).toBe(false);
+    expect((await svc.canReadBatch('ws', 'mem@x.io', ['Team/Own.md'])).get('Team/Own.md')).toBe(false);
+  }, 120_000);
+
+  it('reads a single file\'s own entries fresh where the checkout answers, past the memo a batch keeps', async () => {
+    const svc = service();
+    // Reported changed: the checkout answers. A batch remembers that the page declares nothing.
+    svc.invalidate('ws');
+    expect((await svc.canReadBatch('ws', 'mem@x.io', ['Top.md'])).get('Top.md')).toBe(true);
+    // The page restricts itself on disk, and nothing reports it: the write gate's reading sees it at once.
+    await write(repo, { 'Top.md': DENY_ALL });
+    expect(await svc.canRead('ws', 'mem@x.io', 'Top.md')).toBe(false);
+    expect(await svc.canWrite('ws', 'mem@x.io', 'Top.md')).toBe(false);
+  }, 120_000);
+
+  it('keeps a denial written into a committed file and not yet committed, at every single-file gate', async () => {
+    const svc = service();
+    await svc.canReadBatch('ws', 'mem@x.io', ['Team/Doc.md']);
+    // On disk only, and nothing reported: the page denies members what the commit's copy lets them do.
+    await write(repo, { 'Team/Doc.md': '---\nread:\n  - deny Member\nwrite:\n  - deny Member\n---\n# doc\n' });
+    expect(await svc.canRead('ws', 'mem@x.io', 'Team/Doc.md')).toBe(false);
+    expect(await svc.canWrite('ws', 'mem@x.io', 'Team/Doc.md')).toBe(false);
+    const explained = await svc.explainAccess('ws', 'mem@x.io', 'file', 'Team/Doc.md');
+    expect([explained.read.allowed, explained.write.allowed]).toEqual([false, false]);
+    // What the commit's copy allows still answers where the checkout's adds no denial.
+    expect(await svc.canRead('ws', 'mem@x.io', 'Team/Write.md')).toBe(true);
+  }, 120_000);
+
+  it('lists as holders of a file only whom its gates let hold it, with a denial written into it and not yet committed', async () => {
+    const page = 'Team/Shared.md';
+    await commit('a page members own and download', { [page]: '---\nowner:\n  - Member\n  - Pat <pat@x.io>\ndownload:\n  - Member\n---\n# shared\n' });
+    const svc = service();
+    const lists = async () => ({
+      read: await svc.eligibleReaders('ws', page),
+      write: await svc.eligibleWriters('ws', page),
+      owner: await svc.eligibleOwners('ws', page),
+      download: await svc.eligibleDownloaders('ws', page),
+    });
+    const gates = async (who: string) => ({
+      read: await svc.canRead('ws', who, page),
+      write: await svc.canWrite('ws', who, page),
+      owner: await svc.canOwner('ws', who, page),
+      download: await svc.canDownload('ws', who, page),
+    });
+    const emails = async () => ({
+      write: [...(await svc.eligibleWriterEmails('ws', page)).keys()],
+      owner: [...(await svc.eligibleOwnerEmails('ws', page)).keys()],
+    });
+    // The commit's copy: members hold every verb, and every list names them; so is Pat named, an owner by name.
+    expect(await gates('mem@x.io')).toEqual({ read: true, write: true, owner: true, download: true });
+    for (const list of Object.values(await lists())) expect(list.roles).toContain('Member');
+    expect((await gates('pat@x.io')).owner).toBe(true);
+    expect((await lists()).owner.users.map((u) => u.email)).toEqual(['pat@x.io']);
+    expect(await emails()).toEqual({ write: expect.arrayContaining(['mem@x.io']), owner: expect.arrayContaining(['mem@x.io']) });
+
+    // On disk only, and nothing reported: the page denies members every verb the commit's copy grants them.
+    await write(repo, {
+      [page]: '---\nread:\n  - deny Member\nwrite:\n  - deny Member\nowner:\n  - deny Member\n  - deny Pat <pat@x.io>\ndownload:\n  - deny Member\n---\n# shared\n',
+    });
+    expect(await gates('mem@x.io')).toEqual({ read: false, write: false, owner: false, download: false });
+    expect((await gates('pat@x.io')).owner).toBe(false);
+    const after = await lists();
+    for (const list of Object.values(after)) expect(list.roles).not.toContain('Member');
+    expect(after.owner.users).toEqual([]);
+    const afterEmails = await emails();
+    expect([afterEmails.write, afterEmails.owner]).toEqual([expect.not.arrayContaining(['mem@x.io']), expect.not.arrayContaining(['mem@x.io'])]);
+    // Whom the copy on disk does not deny, both still name.
+    expect((await gates('admin@x.io')).write).toBe(true);
+    expect(after.write.roles).toContain('Admin');
+    expect(afterEmails.write).toContain('admin@x.io');
+    // One screen: Manage access refuses members every verb, and none of its four holder lists names them.
+    const view = await resolveAccessView(svc, 'ws', page, 'mem@x.io', 'file');
+    expect([view.canRead, view.canWrite, view.canOwner, view.canDownload]).toEqual([false, false, false, false]);
+    for (const list of [view.readers, view.eligible, view.owners, view.downloaders]) expect(list.roles).not.toContain('Member');
+  }, 120_000);
+
+  it('lists a holder every copy of a file lets hold it, however each copy writes them, with its own entries changed on disk and not yet committed', async () => {
+    const page = 'Team/Spelled.md';
+    await commit('a page members own and Nobody writes', {
+      [page]: '---\nowner:\n  - Member\nwrite:\n  - Nobody <nobody@x.io>\n---\n# spelled\n',
+    });
+    const svc = service();
+    expect(await svc.canOwner('ws', 'mem@x.io', page)).toBe(true);
+
+    // On disk only, and nothing reported: the page names the one member as its owner, and lets everyone write.
+    await write(repo, { [page]: '---\nowner:\n  - Mem <mem@x.io>\nwrite:\n  - everyone\n---\n# spelled\n' });
+    // She owns the page under both copies: the commit's through the role, the disk's by name. So she is its owner on
+    // the list, and the role, which owns nothing under the disk's copy, is not.
+    expect(await svc.canOwner('ws', 'mem@x.io', page)).toBe(true);
+    const owners = await svc.eligibleOwners('ws', page);
+    expect(owners.users.map((u) => u.email)).toEqual(['mem@x.io']);
+    expect(owners.roles).toEqual([]);
+    // Nobody writes under both copies: the commit's names him, the disk's lets everyone. Only the commit's copy names
+    // him, so only its map of emails holds him, and he stays on the writer emails.
+    expect(await svc.canWrite('ws', 'nobody@x.io', page)).toBe(true);
+    expect([...(await svc.eligibleWriterEmails('ws', page)).keys()]).toContain('nobody@x.io');
+    // Who writes under the disk's copy only is kept off: the Sales member its `everyone` lets in, off the writer
+    // emails, and `everyone` itself, off the writers.
+    expect(await svc.canWrite('ws', 'sal@x.io', page)).toBe(false);
+    expect([...(await svc.eligibleWriterEmails('ws', page)).keys()]).not.toContain('sal@x.io');
+    expect((await svc.eligibleWriters('ws', page)).roles).not.toContain('everyone');
+  }, 120_000);
+
+  it('says where a file\'s access comes from and where it is denied as its gates judge it, with its own entries changed on disk and not yet committed', async () => {
+    const page = 'Team/Named.md';
+    await commit('a page Pat owns by name', { [page]: '---\nowner:\n  - Pat <pat@x.io>\n---\n# named\n' });
+    const svc = service();
+    const pat = { kind: 'user' as const, email: 'pat@x.io' };
+    const member = { kind: 'role' as const, role: 'Member' };
+    // The commit's copy: Pat owns the page here; nobody is denied anything here.
+    expect((await svc.grantSources('ws', 'file', page, pat)).owner).toEqual([{ kind: 'direct' }]);
+    expect((await svc.denialSources('ws', 'file', page, member)).read).toBeUndefined();
+    expect((await svc.locallyDeniedPrincipals('ws', 'file', page)).principals).toEqual([]);
+
+    // On disk only, and nothing reported: Pat's grant is gone and members are denied reading.
+    await write(repo, { [page]: '---\nread:\n  - deny Member\n---\n# named\n' });
+    expect(await svc.canOwner('ws', 'pat@x.io', page)).toBe(false);
+    expect((await svc.grantSources('ws', 'file', page, pat)).owner).toBeUndefined();
+    expect(await svc.canRead('ws', 'mem@x.io', page)).toBe(false);
+    expect((await svc.denialSources('ws', 'file', page, member)).read).toEqual([{ kind: 'direct' }]);
+    expect((await svc.locallyDeniedPrincipals('ws', 'file', page)).principals.map((p) => p.name)).toEqual(['Member']);
+    // A grant the copy on disk takes away is not reported: members may no longer read, so neither their read nor
+    // their write, which needs it, comes from anywhere. The folder's read grant to the Platform group holds under
+    // both copies, so it still is.
+    expect(await svc.canWrite('ws', 'mem@x.io', page)).toBe(false);
+    expect(await svc.grantSources('ws', 'file', page, member)).toEqual({});
+    expect(await svc.canRead('ws', 'zoe@x.io', page)).toBe(true);
+    expect((await svc.grantSources('ws', 'file', page, { kind: 'role', role: 'Platform' })).read).toEqual([
+      { kind: 'ancestor', path: 'Team/access.md' },
+    ]);
+  }, 120_000);
+
+  it('lists a file\'s denials from both copies of its own entries closest first, each place once', async () => {
+    const page = 'Team/Doc.md';
+    const sales = { kind: 'role' as const, role: 'Sales' };
+    const svc = service();
+    // The commit's copy: the page says nothing; its folder denies Sales reading.
+    expect((await svc.denialSources('ws', 'file', page, sales)).read).toEqual([{ kind: 'ancestor', path: 'Team/access.md' }]);
+    // On disk only, and nothing reported: the page denies Sales reading too. The commit's copy lists the folder, the
+    // disk's the page and then the folder.
+    await write(repo, { [page]: '---\nread:\n  - deny Sales\n---\n# doc\n' });
+    expect((await svc.denialSources('ws', 'file', page, sales)).read).toEqual([
+      { kind: 'direct' },
+      { kind: 'ancestor', path: 'Team/access.md' },
+    ]);
+  }, 120_000);
+
+  it('says whether a file is public, and through what, as its gates do, with a denial written into it and not yet committed', async () => {
+    const page = 'Team/Pub.md';
+    await commit('a page public through a plugin', {
+      'Plugins/Open/plugin.json': '{ "name": "open" }\n',
+      'Plugins/Open/access.md': '---\nread:\n  - everyone\n---\nread:\n  - everyone\n',
+      [page]: '---\nread:\n  - plugin/Open/read\n---\n# pub\n',
+    });
+    const svc = service();
+    expect(await svc.canRead('ws', 'nobody@x.io', page)).toBe(true);
+    expect(await svc.eligibleReaders('ws', page)).toMatchObject({ restricted: false, publicVia: ['plugin/open/read'] });
+    // On disk only, and nothing reported: the page takes back what the plugin made public.
+    await write(repo, { [page]: '---\nread:\n  - deny plugin/Open/read\n---\n# pub\n' });
+    expect(await svc.canRead('ws', 'nobody@x.io', page)).toBe(false);
+    expect(await svc.eligibleReaders('ws', page)).toMatchObject({ restricted: true, publicVia: [] });
+  }, 120_000);
+
+  it('previews a move as the checkout alone would: both the rules and the moved file read there', async () => {
+    const svc = service();
+    await svc.canReadBatch('ws', 'mem@x.io', ['Team/Own.md']);
+    await write(repo, MOVED_TO_FOLDER);
+    await copyToPlain();
+    // Out of its folder, so what changes depends on the folder's rules: the checkout's restrict, the commit's do not.
+    const [from, to] = ['Team/Own.md', 'Moved.md'];
+    const reference = service();
+    expect(await svc.previewAccessAfterRelocation('ws', 'mem@x.io', from, to)).toEqual(
+      await reference.previewAccessAfterRelocation('plain', 'mem@x.io', from, to),
+    );
+    expect(await svc.prospectiveHolders('ws', from, to)).toEqual(await reference.prospectiveHolders('plain', from, to));
+    expect(await svc.prospectiveHolderChanges('ws', from, to)).toEqual(await reference.prospectiveHolderChanges('plain', from, to));
+    expect((await svc.prospectiveHolders('ws', from, to)).before.read.roles).not.toContain('Member');
   }, 120_000);
 
   it('takes no member from a roles or groups file changed on disk and not committed, where the checkout alone would', async () => {
@@ -528,7 +944,7 @@ describe('AccessControlService: reads answered from the map of the head commit',
     const second = service({}, store);
     const all = [...paths, 'Team/Since.md'];
     expect((await second.canReadBatch('ws', 'nobody@x.io', all)).get('Team/Since.md')).toBe(false);
-    expect(gitLog).toEqual(['ls-tree', 'cat-file', 'ls-tree', 'cat-file', 'diff-index', 'diff-index']);
+    expect(gitLog).toEqual(['ls-tree', 'cat-file', 'ls-tree', 'cat-file', 'diff-index']);
     expect(opened).toEqual([path.join('Team', 'Since.md')]);
     expect(await answers(second, 'ws', all)).toEqual(await answers(service(), 'plain', all));
   }, 120_000);
