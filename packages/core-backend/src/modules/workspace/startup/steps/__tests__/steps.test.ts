@@ -1437,6 +1437,24 @@ describe('PersonalPluginsLayoutStep', () => {
     expect(await exists(dir, 'Plugins/personal-notes/readme.md')).toBe(true);
     expect(await exists(dir, 'Plugins/personal/finance')).toBe(false);
     expect(partialReason(warn)).toMatch(/Plugins\/personal-finance \(its plugin\.json does not name it personal-finance/);
+    expect(partialReason(warn)).toMatch(/Plugins\/personal-notes \(its plugin\.json does not name it personal-notes/);
+  });
+
+  it('says a manifest that could not be read as that, not as a folder that is no personal plugin', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await seedUpstream({ ...(await fullScaffold()), ...PLUGIN('u1', 'My kit'), ...PLUGIN('u5', 'Kit five') });
+    const disk = realDisk();
+    const read = disk.readTextFile.bind(disk);
+    disk.readTextFile = async (p: string) => {
+      if (p.endsWith(path.join('personal-u5', 'plugin.json'))) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      return read(p);
+    };
+    await makeRunner([new PersonalPluginsLayoutStep(disk, kbContext, lookup)]).runAll();
+    const dir = await checkout(DEFAULT_BRANCH);
+    expect(await exists(dir, 'Plugins/personal/ali.vega-u1/plugin.json')).toBe(true);
+    expect(await exists(dir, 'Plugins/personal-u5/plugin.json')).toBe(true);
+    expect(partialReason(warn)).toMatch(/Plugins\/personal-u5 \(its plugin\.json could not be read: permission denied\)/);
+    expect(partialReason(warn)).not.toMatch(/personal-u5 \(its plugin\.json does not name it/);
   });
 
   it('then the step that closes personal folders keeps them closed under both roots', async () => {

@@ -1073,10 +1073,24 @@ export function keepsFolderTo(text: string, relativePath: string, email: string)
   const parsed = parseAccessFile(text, relativePath);
   if (own === null || !parsed.ok) return false;
   const wanted = canonicalEmail(email);
-  const onlyTheirs =(entries: Record<Verb, ParsedEntry[]>) =>
+  const onlyTheirs = (entries: Record<Verb, ParsedEntry[]>) =>
     sourceVerbsFor('read').every((verb) => entries[verb].every((e) => e.deny || (e.kind === 'user' && e.email === wanted)));
-  const owns = parsed.file.entries.owner.some((e) => e.kind === 'user' && !e.deny && e.email === wanted);
-  return owns && onlyTheirs(own) && onlyTheirs(parsed.file.entries);
+  return grantsOwner(parsed.file.entries, wanted) && onlyTheirs(own) && onlyTheirs(parsed.file.entries);
+}
+
+/**
+ * Whether the rules that govern a folder (`text`, its `access.md`, read by
+ * {@link parseAccessFile}) grant `owner` to the person with `email`. Parsed,
+ * never matched as text: an address in a comment, a denial or another verb
+ * names no owner. {@link keepsFolderTo} asks the same question.
+ */
+export function namesOwner(text: string, relativePath: string, email: string): boolean {
+  const parsed = parseAccessFile(text, relativePath);
+  return parsed.ok && grantsOwner(parsed.file.entries, canonicalEmail(email));
+}
+
+function grantsOwner(entries: Record<Verb, ParsedEntry[]>, canonical: string): boolean {
+  return entries.owner.some((e) => e.kind === 'user' && !e.deny && e.email === canonical);
 }
 
 /**

@@ -60,7 +60,7 @@ import {
 import type { KbContext } from '../../shared/kb-context.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { IAccessControl } from '../access/index.js';
-import { creatorPrincipal, keepsFolderTo, parseAccessFile, spliceGrant } from '../access-model/index.js';
+import { creatorPrincipal, keepsFolderTo, namesOwner, spliceGrant } from '../access-model/index.js';
 import { WorkspaceMutex } from '../kb-fs/index.js';
 import type { IKeyedLock } from '../../contracts/state/index.js';
 import { LOCKS } from '../../contracts/locks.js';
@@ -382,8 +382,9 @@ export class PluginProvisionService {
    * narrows the search and proves nothing: anyone who may write under
    * `personal/` can make a folder carrying somebody's id, with rules that
    * read as private and name themselves a reader. So a folder holding the
-   * id that is not the caller's by its rules is left alone, and theirs is
-   * made beside it. Grants spell an email: a person whose address changed is
+   * id that is not the caller's by its rules is left alone: theirs is made
+   * beside it, or, when it sits at the name theirs would have, the request
+   * is refused (409). Grants spell an email: a person whose address changed is
    * no longer the owner the old folder names, and gets a new one.
    */
   async ensurePersonalKnowledgeFolder(user: AuthUser): Promise<PersonalKnowledgeFolder> {
@@ -876,18 +877,6 @@ export function personalAccessMd(creator: { name: string; email: string }): stri
     creator,
   );
   return spliceGrant(seeded, 'read', creatorPrincipal(creator), { allowScalar: false, target: 'node' }).text;
-}
-
-/**
- * Whether the rules that govern a folder (`text`, its `access.md`, read by
- * {@link parseAccessFile}) grant `owner` to the person with `email`. Parsed,
- * never matched as text: an address in a comment, a denial or another verb
- * names no owner.
- */
-function namesOwner(text: string, relativePath: string, email: string): boolean {
-  const parsed = parseAccessFile(text, relativePath);
-  const wanted = email.trim().toLowerCase();
-  return parsed.ok && parsed.file.entries.owner.some((e) => e.kind === 'user' && !e.deny && e.email === wanted);
 }
 
 /**

@@ -7,7 +7,7 @@ import {
   personalLeafHoldsId,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../../../shared/kb-context.js';
-import { isSkippedEntry, type IFsProbe } from '../../../../shared/fs.contract.js';
+import { isAbsence, isSkippedEntry, type IFsProbe } from '../../../../shared/fs.contract.js';
 import type { KbBranch, OnServerStart, ServerStartContext, StepResult } from '../on-server-start.js';
 
 /**
@@ -95,8 +95,9 @@ export class PersonalPluginsLayoutStep implements OnServerStart {
       // The name alone does not make it one: a folder somebody called
       // `personal-…` by hand is theirs and stays. A personal plugin's
       // manifest carries its folder's name as its identifier.
-      if (!(await this.isPersonalPlugin(repoDir, folder))) {
-        stayed.push(`${at(folder)} (its plugin.json does not name it ${folder}, so it is not a personal plugin)`);
+      const notOne = await this.notPersonalPlugin(repoDir, folder);
+      if (notOne) {
+        stayed.push(`${at(folder)} (${notOne})`);
         continue;
       }
       let email: string | null;
@@ -118,14 +119,25 @@ export class PersonalPluginsLayoutStep implements OnServerStart {
     return stayed;
   }
 
-  /** Whether the legacy `folder` is a personal plugin: its manifest's identifier is the folder's own name. */
-  private async isPersonalPlugin(repoDir: string, folder: string): Promise<boolean> {
+  /**
+   * Why the legacy `folder` is not known to be a personal plugin, or null
+   * when it is one: its manifest's identifier is the folder's own name. No
+   * manifest, or one that does not parse, is not one; a manifest that could
+   * not be read is said as that, not as a folder that is not a plugin.
+   */
+  private async notPersonalPlugin(repoDir: string, folder: string): Promise<string | null> {
+    const notOne = `its plugin.json does not name it ${folder}, so it is not a personal plugin`;
+    let text: string;
     try {
-      const text = await this.disk.readTextFile(path.join(repoDir, this.kb.layout.pluginsDir, folder, PLUGIN_MANIFEST_FILE));
-      return (JSON.parse(text) as { name?: unknown }).name === folder;
+      text = await this.disk.readTextFile(path.join(repoDir, this.kb.layout.pluginsDir, folder, PLUGIN_MANIFEST_FILE));
+    } catch (err) {
+      if (isAbsence(err)) return notOne;
+      return `its plugin.json could not be read: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    try {
+      return (JSON.parse(text) as { name?: unknown } | null)?.name === folder ? null : notOne;
     } catch {
-      // No manifest, or one that does not parse: not known to be one.
-      return false;
+      return notOne;
     }
   }
 
