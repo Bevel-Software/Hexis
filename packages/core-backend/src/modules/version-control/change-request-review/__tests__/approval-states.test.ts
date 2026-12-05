@@ -340,8 +340,10 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
   });
 
   it.each([
-    ['counts where the access tree lets the bot write (through everyone or Bots, which name nobody)', true],
-    ['does not count where a rule keeps the bot out, though everyone may write', false],
+    // The verdict is the resolver's, stood in for here: which rules give a
+    // bot write (everyone, Bots, a denial) is `access-control.bots.test.ts`.
+    ['counts when the resolver says the bot may write the file, though the eligible lists name nobody', true],
+    ['does not count when the resolver says it may not, though the lists say everyone may write', false],
   ])("a bot's approval %s", async (_what, botMayWrite) => {
     const BOT_EMAIL = 'release-helper@agent.hexis';
     const access: IAccessControl = {

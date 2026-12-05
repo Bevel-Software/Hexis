@@ -167,27 +167,30 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
 
   it('a worker answering from kept definitions still sees a row another worker changed', async () => {
     const { state, dir } = directory();
-    const revision = { value: 'commit-1' };
-    const withRevision: IBotDirectory = { ...dir, revision: async () => revision.value };
-    state.defs = [def('shared-a')];
-    state.writers.set('Agents/shared-a.agent', new Set([PERSON.email]));
-    state.writers.set('Agents/shared-b.agent', new Set([PERSON.email]));
+    // Each worker is told its own revision: B stays at the first one
+    // throughout, so it never lists again and only the signal can tell it.
+    const revisionA = { value: 'commit-1' };
+    state.defs = [def('shared')];
+    state.writers.set('Agents/shared.agent', new Set([PERSON.email]));
     const hub = new MemorySignalHub();
-    const workerA = new BotService(db, withRevision, new BotAddressBook(), hub.join('a'));
-    const workerB = new BotService(db, withRevision, new BotAddressBook(), hub.join('b'));
+    const workerA = new BotService(db, { ...dir, revision: async () => revisionA.value }, new BotAddressBook(), hub.join('a'));
+    const dirB: IBotDirectory = { ...dir, definitions: dir.definitions, revision: async () => 'commit-1' };
+    const listedByB = vi.spyOn(dirB, 'definitions');
+    const workerB = new BotService(db, dirB, new BotAddressBook(), hub.join('b'));
     await workerA.load();
     await workerB.load();
-    expect(await workerB.actAs(PERSON.email, 'shared-a')).toMatchObject({ botId: 'shared-a' });
+    const bot = (await workerB.actAs(PERSON.email, 'shared'))!;
+    const choice = { botUserId: bot.id, agentPath: null };
+    expect(await workerB.resolveConnection(PERSON, choice)).toMatchObject({ kind: 'bot' });
+    listedByB.mockClear();
 
-    // A commit adds a bot; worker A is asked first and makes its row.
-    state.defs = [def('shared-a'), def('shared-b')];
-    revision.value = 'commit-2';
-    const made = (await workerA.actAs(PERSON.email, 'shared-b'))!;
+    // A commit removes the bot; worker A sees it and retires the row.
+    state.defs = [];
+    revisionA.value = 'commit-2';
+    expect(await workerA.actAs(PERSON.email, 'shared')).toBeNull();
     await hub.settled();
-    expect(await workerB.resolveConnection(PERSON, { botUserId: made.id, agentPath: null })).toMatchObject({
-      kind: 'bot',
-      bot: { id: 'shared-b' },
-    });
+    expect(await workerB.resolveConnection(PERSON, choice)).toMatchObject({ kind: 'unavailable', sentence: GONE_SENTENCE });
+    expect(listedByB).not.toHaveBeenCalled();
   });
 
   it('a connection made as a bot acts as the bot, re-checked on every call: losing write, deletion and invalidity stop it, never falling back', async () => {

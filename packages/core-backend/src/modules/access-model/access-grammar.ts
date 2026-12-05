@@ -361,7 +361,8 @@ export interface RolesIndex {
       /**
        * For `kind: 'plugin'`: the role and group keys whose members the
        * principal was expanded FROM — the non-user entries of the plugin's
-       * own rules, as `byCanonical` keys. `emails` is the flattened roster;
+       * own rules, as `byCanonical` keys, and the built-in `bots` when the
+       * rules name it (it has no record). `emails` is the flattened roster;
        * this is its provenance, kept so a question asked of a PRINCIPAL
        * rather than a person ("what can this team read?") can follow the
        * team into the plugins that admit it, the way a member's key set does.

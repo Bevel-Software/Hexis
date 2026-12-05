@@ -78,6 +78,10 @@ const TREE: Record<string, string> = {
   'Plugins/Tools/access.md': `---\nread:\n  - everyone\n---\nread:\n  - ${REF}\n`,
   'Plugins/Eng/plugin.json': '{"name":"eng"}',
   'Plugins/Eng/access.md': '---\nread:\n  - everyone\n---\nread:\n  - Engineer\n',
+  'Plugins/Robots/plugin.json': '{"name":"robots"}',
+  'Plugins/Robots/access.md': '---\nread:\n  - everyone\n---\nread:\n  - Bots\n',
+  'ForRobots/access.md': rules('read:\n  - plugin/robots/read\n'),
+  'ForRobots/page.md': '# for the robots plugin\n',
   'ForTools/access.md': rules('read:\n  - plugin/tools/read\n'),
   'ForTools/page.md': '# for the tools plugin\n',
   'ForEng/access.md': rules('read:\n  - plugin/eng/read\n'),
@@ -163,6 +167,12 @@ describe('a bot in the access model', () => {
     expect(await access.canRead(workspaceId, 'eng@x.io', 'ForTools/page.md')).toBe(false);
     expect(await access.canRead(workspaceId, 'eng@x.io', 'ForEng/page.md')).toBe(true);
     expect(await access.canRead(workspaceId, BOT, 'ForEng/page.md')).toBe(false);
+  });
+
+  it('is a member of a plugin whose rules name Bots, and a person is not', async () => {
+    expect(await access.canRead(workspaceId, BOT, 'ForRobots/page.md')).toBe(true);
+    expect(await access.canRead(workspaceId, 'eng@x.io', 'ForRobots/page.md')).toBe(false);
+    expect(await access.canRead(workspaceId, 'eve@x.io', 'ForRobots/page.md')).toBe(false);
   });
 
   it('is never an admin, though roles.yaml and the deployment owners list name it', async () => {
