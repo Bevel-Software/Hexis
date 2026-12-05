@@ -13,10 +13,9 @@ read.
 
 ### The frame
 
-- **No network.** The page cannot fetch, load or send anything: no `fetch`,
-  XHR, WebSocket or external file. Put the data the page shows into the page
-  itself, or read it through `window.bevel.tools` where the app offers it
-  (below).
+- **No fetching.** No `fetch`, XHR, WebSocket or external file. Put the
+  data in the page, or read it through `window.bevel.tools` (below). A script
+  can still navigate its own frame to any address, with data in the URL.
 - **Inline scripts and styles only.** `<script src>`, `<link>`, `<iframe>`,
   `<object>`, `<embed>`, `<base>` and `<meta>` are removed. An image is a
   `data:` URL. A script, `on…` attribute or `javascript:` URL added at runtime,

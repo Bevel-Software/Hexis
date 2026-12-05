@@ -446,7 +446,8 @@ describe('the HTML views section', () => {
 
   it('describes the frame, the members core puts on window.bevel, and a fragment that scrolls the page', async () => {
     const text = section(await composeAgentGuide(DEFAULT_KB_LAYOUT), '## HTML views').replace(/\s+/g, ' ');
-    expect(text).toContain('**No network.**');
+    expect(text).toContain('**No fetching.**');
+    expect(text).toContain('can still navigate its own frame to any address');
     expect(text).toContain('**Inline scripts and styles only.**');
     expect(text).toContain('**Scripts run as ES modules**');
     expect(text).toContain('**No browser storage.**');

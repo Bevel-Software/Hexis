@@ -5,8 +5,13 @@
  * untrusted. It runs in an iframe with `sandbox="allow-scripts"` (no
  * `allow-same-origin`, no `allow-popups`, no `allow-top-navigation`,
  * no `allow-forms`) and a strict Content-Security-Policy that forbids
- * outbound network of any kind. The only data channel between the iframe
- * and the parent is `postMessage`, which the parent validates.
+ * every request the document itself would make (fetch, XHR, sockets,
+ * external scripts, styles, images, fonts, frames, form posts). The one
+ * request neither refuses is the frame navigating ITSELF: a script can set
+ * `location.href` to any address, with data in the URL, and the browser
+ * sends it (CSP has no directive for a frame's own navigation, and the app
+ * sets no `frame-src` on its pages). The data channel with the parent is
+ * `postMessage`, which the parent validates.
  *
  * This module provides two pieces:
  *
@@ -527,7 +532,7 @@ export const TOOL_CALL_TIMEOUT_MS = 15 * 60 * 1000;
  * Runtime appended after the nav bridge: `window.bevel.tools`, the viewer's own
  * tools, and `window.bevel.requireTools()`.
  *
- * The frame has no network (`connect-src 'none'`), so a page reaches tools the
+ * The frame cannot fetch (`connect-src 'none'`), so a page reaches tools the
  * way it reaches navigation: it posts `bevel.tool.call` `{ requestId, fn, args }`
  * to the parent and awaits `bevel.tool.response` `{ requestId, ok, result |
  * error, code? }`. The parent (an HTML renderer, through `useHtmlToolBridge`)
@@ -662,9 +667,10 @@ interface BuildSandboxedHtmlOptions {
 
 /**
  * Bundle the inlined library + sanitized agent body into a complete HTML
- * document suitable for `<iframe srcDoc>`. The output makes zero network
- * requests: the library is inlined, the CSP forbids outbound fetches, and
- * the sanitizer has already stripped any external URLs from the body.
+ * document suitable for `<iframe srcDoc>`. The document loads nothing: the
+ * library is inlined, the CSP forbids outbound fetches, and the sanitizer
+ * has already stripped any external URLs from the body. A script can still
+ * navigate the frame itself (see the module header).
  */
 export function buildSandboxedHtml(opts: BuildSandboxedHtmlOptions): string {
   const lib = opts.libModuleSources.map(stripRelativeImports).join('\n\n');
