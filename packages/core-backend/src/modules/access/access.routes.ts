@@ -892,9 +892,11 @@ export function createAccessRoutes(
     op: () => Promise<void>,
   ): Promise<void> {
     const existing = await versionControlService.getLock(workspaceId, branch, wsEditPath);
+    // The edit is the person's: on a draft with no checkout, their save.
+    const asUser = () => workspaceService.writingAs(user, op);
     if (existing && existing.holderUserId === user.id) {
       // Caller already holds the lock (mid-edit) — write without touching it.
-      await op();
+      await asUser();
       eventBus.emit({
         kind: 'file-changed',
         workspaceId,
@@ -917,7 +919,7 @@ export function createAccessRoutes(
       throw err;
     }
     try {
-      await op();
+      await asUser();
     } catch (err) {
       try {
         // A refusal wrote NOTHING, so the release must leave the disk alone:
@@ -1029,8 +1031,9 @@ export function createAccessRoutes(
       const splicePrincipal = asSplicePrincipal(principal);
 
       const { gatePath } = gateAndEditPaths(kind, repoRelTarget);
-      // Ensure the branch workspace exists before locking.
-      await workspaceService.getOrCreateForBranch(branch);
+      // Ensure the branch workspace exists before locking (a draft with no
+      // checkout is read, and its edits saved, where its files are: none is made).
+      await workspaceService.openForReading(branch);
       // Fail-closed gate (BEFORE acquiring the lock).
       await assertCanMutate(workspaceId, branch, user.email, gatePath);
       // Binary content refuses BEFORE the lock (see assertTargetHoldsText).
@@ -1112,7 +1115,7 @@ export function createAccessRoutes(
         }
         verb = rawVerb as Verb;
       }
-      await workspaceService.getOrCreateForBranch(branch);
+      await workspaceService.openForReading(branch);
 
       // ---- mode: remove-from-parent (cascade up the ancestor) --------------
       if (mode === 'remove-from-parent') {

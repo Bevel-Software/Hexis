@@ -71,6 +71,7 @@ function makeSvc(deleteBranch: GitService['deleteBranch']) {
   } as unknown as IChangeRequestReviewService;
   const workspaceService = {
     getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: `ws:${branch}` })),
+    openForReading: vi.fn(async (branch: string) => ({ id: `ws:${branch}` })),
     getWorkspacePath: vi.fn(async (id: string) => `/tmp/${id}`),
     ensureRemotesFetched: vi.fn().mockResolvedValue(undefined),
     hasBootstrappedWorkspace: vi.fn().mockResolvedValue(false),

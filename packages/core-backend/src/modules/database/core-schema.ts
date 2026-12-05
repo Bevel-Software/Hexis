@@ -480,6 +480,97 @@ export const pendingCommits = pgTable('pending_commits', {
 }));
 
 /**
+ * The review ledger of a draft with no checkout: one row per file an agent
+ * changed that its person has not confirmed yet, holding what the file was
+ * BEFORE the first such change. The review panel shows a file with a row
+ * whose content now differs from it. A person's own save of the file, or an
+ * accept, removes the row; a reject writes the content back and removes it.
+ *
+ * A draft WITH a checkout keeps a copy of every file beside it instead
+ * (`DiffService`'s backups); this table is for a draft without one, which
+ * has no folder to copy and reads most of its files from the default branch.
+ */
+export const draftReviewBaselines = pgTable('draft_review_baselines', {
+  workspaceId: text('workspace_id').notNull(),
+  /** The file's path from the repository root. */
+  path: text('path').notNull(),
+  /** What the file held before, as an object id in the shared repository; null when the file was not there. */
+  blobId: text('blob_id'),
+  notedAt: timestamp('noted_at').defaultNow().notNull(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.workspaceId, t.path] }),
+}));
+
+/**
+ * The saves of a draft with no checkout that are not in a commit yet: one row
+ * per file, holding what the file now is. The content itself is in the
+ * shared repository (`DraftStore.putContent`); the row names it. A later save
+ * of the same file replaces the row. Reads of the draft see these rows first.
+ * A bundle makes each person's rows of a draft into one commit of theirs and
+ * then removes exactly the rows it committed (`save_id`), so a save that
+ * lands while the bundle is made stays for the next one.
+ *
+ * `pending_commits` is the queue of a draft WITH a checkout, whose saves are
+ * on its disk; this table is for a draft without one.
+ */
+export const draftSaves = pgTable('draft_saves', {
+  workspaceId: text('workspace_id').notNull(),
+  branch: text('branch').notNull(),
+  /** The file's path from the repository root. */
+  path: text('path').notNull(),
+  /** The content's object id in the shared repository; null when the save removed the file. */
+  blobId: text('blob_id'),
+  /** The file's git mode (`100644`, `100755`, `120000` for a link); null when the save removed it. */
+  mode: text('mode'),
+  /**
+   * What the file held when it was saved, as a content id: the version the
+   * person, or the agent, was looking at. Null when no file was there. Kept
+   * from the FIRST save of the row through later ones (each of those was
+   * made over the save before it), so it is what the draft read before any
+   * of them. The bundler reads it to tell an edit made over the default
+   * branch's newer version of the file from one made before the default
+   * branch changed it: the first is committed after the default branch is
+   * merged in, the second on the draft as it is, where the two then meet as
+   * a conflict rather than one silently replacing the other.
+   */
+  baseBlobId: text('base_blob_id'),
+  /** Who saved it, for the commit's author. Encrypted, as `pending_commits`' author. */
+  authorEmail: encryptedText('author_email').notNull(),
+  /** Blind index of `author_email` — GDPR-erasure lookup. */
+  authorEmailBidx: blindIndexText('author_email_bidx').notNull(),
+  authorName: encryptedText('author_name').notNull(),
+  /**
+   * The person who made the connection, when the author above is a BOT acting
+   * through it (`modules/bots`), for the commit's `Made-by:` trailer. Null for
+   * a person's own save. Erased with the person's account, like the author.
+   */
+  madeByEmail: encryptedText('made_by_email'),
+  /** Blind index of `made_by_email` — GDPR-erasure lookup. */
+  madeByEmailBidx: blindIndexText('made_by_email_bidx'),
+  madeByName: encryptedText('made_by_name'),
+  savedAt: timestamp('saved_at').defaultNow().notNull(),
+  /** New with every save of the row, so a bundle removes only the saves it made a commit of. */
+  saveId: uuid('save_id').defaultRandom().notNull(),
+  /**
+   * Whether the save changed the access rules: a rules file (`access.md`,
+   * `roles.yaml`, a groups file, a plugin manifest), or a file whose own
+   * frontmatter carries rules before or after the save. While a draft holds
+   * one, its access is read from its files with the saves, never from its
+   * commit alone.
+   */
+  touchesAccess: boolean('touches_access').notNull().default(false),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.workspaceId, t.path] }),
+  // The bundler's question: which drafts have saves older than the window.
+  bySavedAt: index('draft_saves_by_saved_at').on(t.savedAt),
+  // A removal has no content and no mode; a file has both, and a mode git knows.
+  contentCheck: check(
+    'draft_saves_content',
+    sql`(${t.blobId} IS NULL AND ${t.mode} IS NULL) OR (${t.blobId} IS NOT NULL AND ${t.mode} IS NOT NULL AND ${t.mode} IN ('100644', '100755', '120000'))`,
+  ),
+}));
+
+/**
  * Secrets Vault — the per-user store of credentials that back UTCP tool
  * variables (`${FOO_API_KEY}`). Distinct from `vault_sources` (which holds
  * connector+URL POINTERS and no credentials): this table holds the actual

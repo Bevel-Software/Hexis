@@ -15,7 +15,8 @@ import {
   cloneCredentialConfigArgs,
   cloneTrackingConfigArgs,
   ORIGIN_FETCH_REFSPEC,
-  SAFE_IMPLICIT_FETCH_ARGS,
+  fetchEveryBranchArgs,
+  type FetchBesideMirror,
 } from '../kb-fs/index.js';
 
 const log = logger('kb-repository');
@@ -109,6 +110,9 @@ export function repositoryDirFor(workspacesRoot: string, kbDirName: string, over
  * Errors other than absence propagate: a `.git` that could not be read has
  * not been shown to be anything.
  */
+/** The ref that names content no branch names yet, so a collection spares it (`KbRepository.keepThroughCollection`). */
+export const KEPT_CONTENT_REF = 'refs/kb-kept/content';
+
 export type WorkingCopyShape = 'worktree' | 'clone' | 'broken' | 'none';
 
 export async function workingCopyShape(checkoutDir: string): Promise<WorkingCopyShape> {
@@ -444,10 +448,38 @@ export class KbRepository implements IKbRepository {
     });
   }
 
+  private keptContent: (() => Promise<readonly string[]>) | null = null;
+
+  keepThroughCollection(ids: () => Promise<readonly string[]>): void {
+    this.keptContent = ids;
+  }
+
+  /**
+   * Name the content that must be kept (`keepThroughCollection`) from a
+   * ref of the repository's own, so the collection that follows spares it:
+   * one tree listing every object, under `refs/kb-kept/content`. Never
+   * pushed, and not among the refs a fetch prunes. An id whose object is
+   * already gone is listed all the same: the tree only has to name them.
+   */
+  private async keepContent(): Promise<void> {
+    if (!this.keptContent) return;
+    const ids = [...new Set(await this.keptContent())].filter((id) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id));
+    if (ids.length === 0) {
+      await this.git(['update-ref', '-d', KEPT_CONTENT_REF]).catch(() => undefined);
+      return;
+    }
+    // A tree's entry for a file: its mode, its kind and its id, then a tab and its name.
+    const listing = ids.map((id, i) => `${['100644', 'blob', id].join(' ')}\t${i}`).join('\0');
+    const { stdout } = await this.gitRunner.run(this.dir, ['mktree', '-z', '--missing'], { input: `${listing}\0` });
+    await this.git(['update-ref', KEPT_CONTENT_REF, stdout.trim()]);
+  }
+
   /** See the contract. `gc --auto` decides for itself whether there is enough loose to pack. */
   async maintain(): Promise<void> {
     try {
       if (!(await this.exists())) return;
+      // First, and inside the try: content that could not be named to be kept is not collected past.
+      await this.keepContent();
       await this.git(['-c', 'gc.auto=6700', 'gc', '--auto', '--quiet'], Math.max(this.gitRunner.defaultTimeoutMs, FIRST_FETCH_TIMEOUT_MS));
     } catch (err) {
       log.warn('garbage collection of the knowledge-base repository failed; it is tried again at the next start:', {
@@ -479,6 +511,17 @@ export class KbRepository implements IKbRepository {
   }
 
   private lastFailure: string | null = null;
+
+  private besideMirror: Pick<FetchBesideMirror, 'exclusions' | 'fetched'> | null = null;
+
+  /** Drafts that are ahead of the remote here are left alone by this repository's fetch (see `DraftMirror`). */
+  fetchBesideMirror(mirror: Pick<FetchBesideMirror, 'exclusions' | 'fetched'>): void {
+    this.besideMirror = mirror;
+  }
+
+  besideFetch<T>(op: () => Promise<T>): Promise<T> {
+    return this.fetching.run(this.dir, op);
+  }
 
   /**
    * `git fetch --prune origin` in the repository — ONCE for every workspace.
@@ -547,8 +590,8 @@ export class KbRepository implements IKbRepository {
             // so a hung host cannot park every workspace behind it.
             '-c', 'http.lowSpeedLimit=1000',
             '-c', 'http.lowSpeedTime=10',
-            ...SAFE_IMPLICIT_FETCH_ARGS,
-          ]);
+            ...fetchEveryBranchArgs((await this.besideMirror?.exclusions()) ?? []),
+          ]).finally(() => this.besideMirror?.fetched().catch(() => undefined));
         }
         // Recorded inside the lock, so the worker waiting behind this one
         // reads it. A stamp that cannot be written costs that worker a fetch.
@@ -676,7 +719,14 @@ export class KbRepository implements IKbRepository {
         this.lastSuccessAt > 0 &&
         this.lastSuccessAt > opts.fetchedSince &&
         (await this.revParse(`refs/remotes/origin/${branch}`)) !== null;
-      if (!fresh) {
+      const ask = async (): Promise<void> => {
+        // A draft ahead of the remote here is at its newest in this repository:
+        // the remote's tip is older, and fetching it would write it over.
+        // Asked as the fetch is about to run, and with a mirror never beside
+        // what marks a draft ahead (`besideFetch`): a draft marked ahead after
+        // an earlier look would be written over by this fetch, with nothing
+        // to put it back.
+        if (((await this.besideMirror?.exclusions()) ?? []).includes(`^refs/heads/${branch}`)) return;
         try {
           await this.git(['fetch', '--no-write-fetch-head', '--quiet', 'origin',
             `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
@@ -687,7 +737,9 @@ export class KbRepository implements IKbRepository {
           // What the repository still says about it is stale.
           await this.git(['update-ref', '-d', `refs/remotes/origin/${branch}`]).catch(() => undefined);
         }
-      }
+      };
+      // After it, the mirror's own check that no draft was moved back (`fetched`), as after the fetch of every branch.
+      if (!fresh) await (this.besideMirror ? this.besideFetch(ask).finally(() => this.besideMirror?.fetched().catch(() => undefined)) : ask());
       // As the administrator, from reading the local ref to the config
       // writes: the worktree list is the one thing git does not lock (a prune
       // beside another branch's `worktree add` can take the entry being

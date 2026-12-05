@@ -49,7 +49,7 @@ export async function isNewTopLevelFolderPath(
 
 export class ChangeReadGate implements IChangeReadGate {
   constructor(
-    private readonly workspaceService: Pick<WorkspaceService, 'getWorkspacePath'>,
+    private readonly workspaceService: Pick<WorkspaceService, 'getWorkspacePath'> & Partial<Pick<WorkspaceService, 'readPlaceOf'>>,
     private readonly accessControl: Pick<IAccessControl, 'canRead' | 'holdsAdminRootWrite'>,
     private readonly kb: KbContext,
     private readonly disk: IFsProbe,
@@ -136,11 +136,18 @@ export class ChangeReadGate implements IChangeReadGate {
   }
 
   /**
-   * Whether something is at the repo-relative `rel` on this workspace's disk.
+   * Whether something is at the repo-relative `rel` of this workspace: on its
+   * checkout's disk, or, for a draft with no checkout, in its files (its
+   * commit with its saves), with no checkout made to ask.
    * Links are NOT followed: a link, dangling or not, is something there — a
    * folder it stands in for is not "new", and no exception is read through it.
    */
   private async exists(workspaceId: string, rel: string): Promise<boolean> {
+    if (this.workspaceService.readPlaceOf) {
+      const place = await this.workspaceService.readPlaceOf(workspaceId);
+      const files = place.store?.files ?? this.disk;
+      return (await files.lstatOrNull(path.join(place.repoDir, rel))) !== null;
+    }
     const wsDir = await this.workspaceService.getWorkspacePath(workspaceId);
     return (await this.disk.lstatOrNull(path.join(wsDir, this.kbDirName, rel))) !== null;
   }

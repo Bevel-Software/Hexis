@@ -1,5 +1,5 @@
 {
-  "id": "c2e73c03-6f85-446e-809d-196cbc274b95",
+  "id": "2827ae36-23ef-44d2-91b9-76c689e57203",
   "prevId": "19b1c338-5932-40b6-8660-d62b4a83dec1",
   "version": "7",
   "dialect": "postgresql",
@@ -113,12 +113,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "bot_user_id": {
-          "name": "bot_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -127,21 +121,6 @@
           "columns": [
             {
               "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "agent_connections_by_bot": {
-          "name": "agent_connections_by_bot",
-          "columns": [
-            {
-              "expression": "bot_user_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -200,19 +179,6 @@
             "client_id"
           ],
           "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "agent_connections_bot_user_id_users_id_fk": {
-          "name": "agent_connections_bot_user_id_users_id_fk",
-          "tableFrom": "agent_connections",
-          "tableTo": "users",
-          "columnsFrom": [
-            "bot_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },
@@ -284,12 +250,6 @@
         "duration_ms": {
           "name": "duration_ms",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "bot_user_id": {
-          "name": "bot_user_id",
-          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
@@ -400,21 +360,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "agent_events_by_bot": {
-          "name": "agent_events_by_bot",
-          "columns": [
-            {
-              "expression": "bot_user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -455,19 +400,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "agent_events_bot_user_id_users_id_fk": {
-          "name": "agent_events_bot_user_id_users_id_fk",
-          "tableFrom": "agent_events",
-          "tableTo": "users",
-          "columnsFrom": [
-            "bot_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },
@@ -641,24 +573,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "made_by_email": {
-          "name": "made_by_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_email_bidx": {
-          "name": "made_by_email_bidx",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_name": {
-          "name": "made_by_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "state": {
           "name": "state",
@@ -896,6 +810,169 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.draft_review_baselines": {
+      "name": "draft_review_baselines",
+      "schema": "",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "path": {
+          "name": "path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "blob_id": {
+          "name": "blob_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "noted_at": {
+          "name": "noted_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "draft_review_baselines_workspace_id_path_pk": {
+          "name": "draft_review_baselines_workspace_id_path_pk",
+          "columns": [
+            "workspace_id",
+            "path"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.draft_saves": {
+      "name": "draft_saves",
+      "schema": "",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "branch": {
+          "name": "branch",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "path": {
+          "name": "path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "blob_id": {
+          "name": "blob_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mode": {
+          "name": "mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "base_blob_id": {
+          "name": "base_blob_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "author_email": {
+          "name": "author_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "author_email_bidx": {
+          "name": "author_email_bidx",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "author_name": {
+          "name": "author_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "saved_at": {
+          "name": "saved_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "save_id": {
+          "name": "save_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "touches_access": {
+          "name": "touches_access",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        }
+      },
+      "indexes": {
+        "draft_saves_by_saved_at": {
+          "name": "draft_saves_by_saved_at",
+          "columns": [
+            {
+              "expression": "saved_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "draft_saves_workspace_id_path_pk": {
+          "name": "draft_saves_workspace_id_path_pk",
+          "columns": [
+            "workspace_id",
+            "path"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "draft_saves_content": {
+          "name": "draft_saves_content",
+          "value": "(\"draft_saves\".\"blob_id\" IS NULL AND \"draft_saves\".\"mode\" IS NULL) OR (\"draft_saves\".\"blob_id\" IS NOT NULL AND \"draft_saves\".\"mode\" IS NOT NULL AND \"draft_saves\".\"mode\" IN ('100644', '100755', '120000'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.api_tokens": {
       "name": "api_tokens",
       "schema": "",
@@ -968,12 +1045,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "bot_user_id": {
-          "name": "bot_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -982,21 +1053,6 @@
           "columns": [
             {
               "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "api_tokens_by_bot": {
-          "name": "api_tokens_by_bot",
-          "columns": [
-            {
-              "expression": "bot_user_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1020,19 +1076,6 @@
             "id"
           ],
           "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "api_tokens_bot_user_id_users_id_fk": {
-          "name": "api_tokens_bot_user_id_users_id_fk",
-          "tableFrom": "api_tokens",
-          "tableTo": "users",
-          "columnsFrom": [
-            "bot_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },
@@ -1408,12 +1451,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "bot_user_id": {
-          "name": "bot_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -1422,21 +1459,6 @@
           "columns": [
             {
               "expression": "expires_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "oauth_auth_codes_by_bot": {
-          "name": "oauth_auth_codes_by_bot",
-          "columns": [
-            {
-              "expression": "bot_user_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1473,19 +1495,6 @@
             "id"
           ],
           "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "oauth_auth_codes_bot_user_id_users_id_fk": {
-          "name": "oauth_auth_codes_bot_user_id_users_id_fk",
-          "tableFrom": "oauth_auth_codes",
-          "tableTo": "users",
-          "columnsFrom": [
-            "bot_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },
@@ -1815,24 +1824,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "made_by_email": {
-          "name": "made_by_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_email_bidx": {
-          "name": "made_by_email_bidx",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_name": {
-          "name": "made_by_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "queued_at": {
           "name": "queued_at",
           "type": "timestamp",
@@ -2117,24 +2108,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "made_by_email": {
-          "name": "made_by_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_email_bidx": {
-          "name": "made_by_email_bidx",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_name": {
-          "name": "made_by_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "head_sha": {
           "name": "head_sha",
           "type": "text",
@@ -2240,24 +2213,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "made_by_email": {
-          "name": "made_by_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_email_bidx": {
-          "name": "made_by_email_bidx",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "made_by_name": {
-          "name": "made_by_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "head_sha_at_merge": {
           "name": "head_sha_at_merge",
@@ -2644,18 +2599,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "bot_id": {
-          "name": "bot_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "bot_retired_at": {
-          "name": "bot_retired_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -2686,33 +2629,13 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "users_bot_id_unq": {
-          "name": "users_bot_id_unq",
-          "columns": [
-            {
-              "expression": "bot_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "users_bot_retired_only_bots": {
-          "name": "users_bot_retired_only_bots",
-          "value": "\"users\".\"bot_retired_at\" IS NULL OR \"users\".\"bot_id\" IS NOT NULL"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     }
   },

@@ -740,18 +740,22 @@ export async function createCoreServer(
     core.changeGate,
     // Where the app's unzip lands an archive: the person's own lock-aware
     // filesystem on that workspace, so the extraction is one commit of theirs.
-    async (workspaceId, branch, user) =>
-      new LockingFilesystem(
-        { basePath: await core.workspaceService.getWorkspacePath(workspaceId), contained: true },
-        {
-          versionControl: core.versionControlService,
-          workspaceId,
-          branch,
-          user,
-          kbDirName: core.kb.kbDirName,
-          creatorAccess: core.creatorAccess,
-        },
-      ),
+    // A draft with no checkout lands it as the person's saves, with no checkout made.
+    async (workspaceId, branch, user) => {
+      const lock = {
+        versionControl: core.versionControlService,
+        workspaceId,
+        branch,
+        user,
+        kbDirName: core.kb.kbDirName,
+        creatorAccess: core.creatorAccess,
+      };
+      return (
+        // The person's own writes: nothing of them is left for that person to review.
+        ((await core.draftWrites.writerFor(workspaceId, lock, 'person')) as LockingFilesystem | null) ??
+        new LockingFilesystem({ basePath: await core.workspaceService.getWorkspacePath(workspaceId), contained: true }, lock)
+      );
+    },
   ));
   // Version control is the only branches / changes / change-request surface. The
   // former /git/*, /pr/*, /pr/:n/* routes are gone — every consumer goes
@@ -789,6 +793,8 @@ export async function createCoreServer(
     core.versionControlService,
     core.accessControl,
     core.kbDirName,
+    // A revert on a draft with no checkout is the person's saves, with no checkout made.
+    async (workspaceId, lock) => (await core.draftWrites.writerFor(workspaceId, lock, 'person')) as LockingFilesystem | null,
   ));
   app.use('/api', core.authMiddleware, createAccessRoutes(
     core.accessControl,

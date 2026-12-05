@@ -289,6 +289,16 @@ function folderPrefix(folder: string): string {
   return `${folder.replace(/\/+$/, '')}/`;
 }
 
+/** A draft's saves held in the database (`bundleDraftsWith`). */
+export interface DraftSavesHook {
+  bundle(workspaceId: string, branch: string): Promise<void>;
+  pending(workspaceId: string): Promise<boolean>;
+  /** Whether a write to the workspace is a save held in the database (the draft has no checkout). */
+  writesToStore?(workspaceId: string): Promise<boolean>;
+  /** The files of the draft saved and not in a commit yet, from the repository root. */
+  savedPaths?(workspaceId: string): Promise<string[]>;
+}
+
 export class VersionControlService implements IVersionControlService {
   /**
    * Concrete `PullRequestService` (not the interface) so the facade can call
@@ -438,9 +448,12 @@ export class VersionControlService implements IVersionControlService {
     // operation that can bring a "gone" branch back, and the retirement's
     // "still gone on origin?" check is only a guarantee if nothing can
     // recreate the branch between that check and the delete.
-    return this.branchLifecycle.run(`branch:${name}`, () =>
-      this.git.createBranch(workspaceId, name, fromBase),
-    );
+    return this.branchLifecycle.run(`branch:${name}`, async () => {
+      // A draft branched from starts from its saves too: held in the
+      // database, they become its commits first.
+      await this.bundleDraft(fromBase ?? branchForWorkspaceId(workspaceId));
+      return this.git.createBranch(workspaceId, name, fromBase);
+    });
   }
 
   /**
@@ -661,7 +674,8 @@ export class VersionControlService implements IVersionControlService {
     opts: { workspaceId?: string; fresh?: boolean } = {},
   ): Promise<boolean> {
     try {
-      const wsId = opts.workspaceId ?? (await this.workspaceService.getOrCreateForBranch(summary.branch)).id;
+      // Opened to be read: the question is of published tips, and makes no checkout of a draft that has none.
+      const wsId = opts.workspaceId ?? (await this.workspaceService.openForReading(summary.branch)).id;
       const paths = await this.git.changedPathsForPr(
         wsId,
         summary.base,
@@ -860,6 +874,10 @@ export class VersionControlService implements IVersionControlService {
     opts: { dryRun?: boolean; discardUnmerged?: boolean; maySee?: (number: number) => Promise<boolean> } = {},
   ): Promise<DeleteBranchPreview | DeleteBranchResult> {
     assertValidBranchName(name);
+    // Saves held in the database become commits first, so what is deleted is
+    // all of it. A preview changes nothing, so it commits nothing: it judges
+    // the draft's commits as they stand.
+    if (!opts.dryRun) await this.bundleDraft(name);
     // The caller's view of a request, as `get_change_request` gives it: one
     // they may not see is never named, linked or judged in an answer. Absent,
     // every request is visible. A verdict that fails is a no.
@@ -1441,8 +1459,17 @@ export class VersionControlService implements IVersionControlService {
     return this.git.countCommitsAhead(workspaceId, branch, baseBranch);
   }
 
-  listPendingChangePaths(workspaceId: string): Promise<string[]> {
-    return this.git.pendingChanges(workspaceId);
+  /**
+   * The files written and not in a commit yet: a checkout's, waiting in its
+   * working tree, and, for a draft with no checkout, its saves held in the
+   * database until their bundle.
+   */
+  async listPendingChangePaths(workspaceId: string): Promise<string[]> {
+    const [waiting, saved] = await Promise.all([
+      this.git.pendingChanges(workspaceId),
+      this.draftSaves?.savedPaths?.(workspaceId) ?? [],
+    ]);
+    return saved.length === 0 ? waiting : [...new Set([...waiting, ...saved])];
   }
 
   // `listWorkingChanges` + `diffFileInWorking` removed: working-tree dirty
@@ -1468,7 +1495,24 @@ export class VersionControlService implements IVersionControlService {
     user: AuthUser,
     summary: string,
     onlyPaths?: string[],
+    /**
+     * `push: 'queued'`: the commit is made now and its push is left to the
+     * commit queue's worker, as a single file's save is. The caller is
+     * answered once the commit exists here; a push the host refuses raises
+     * the sync banner from the worker. Needs `onlyPaths` (the queue's row
+     * names one of them).
+     */
+    opts?: { push?: 'queued' },
   ): Promise<Change | null> {
+    // A draft with no checkout holds the caller's writes as saves, each its
+    // author's: they are made its commits now, by the bundler, and published
+    // by it. There is no working tree to commit from, and none is made for
+    // it. (The bundle names its own commit, `Update <path>`: `summary` is a
+    // checkout's.)
+    if (await this.writesToStore(workspaceId)) {
+      await this.bundleDraft(branchForWorkspaceId(workspaceId));
+      return null;
+    }
     const change = await this.git.commitChanges(workspaceId, user, summary, onlyPaths);
     // Same recovery as the per-file queue: a bare push here could strand the
     // just-made local commit (committed but never shared — breaking save=share)
@@ -1476,9 +1520,27 @@ export class VersionControlService implements IVersionControlService {
     // case; a genuine failure still throws the typed agent-handoff error, with
     // the commit intact for the recovery flow — exactly like `runPendingCommit`.
     // Workspace id IS the encoded branch name (see workspace.service.ts).
-    if (change) {
-      await this.pushWithRecovery(workspaceId, decodeURIComponent(workspaceId), '(batch)', user);
+    if (!change) return change;
+    const carrier = opts?.push === 'queued' ? [...(onlyPaths ?? [])].sort()[0] : undefined;
+    if (carrier !== undefined) {
+      // One row carries the push: its own commit finds the path clean, sees
+      // the branch ahead of the remote, and pushes (`runPendingCommit`), with
+      // the queue's retries behind it. A queue that cannot take the row leaves
+      // the commit unshared with nothing to retry it, so the push is made here.
+      try {
+        await this.pendingCommits.enqueue({
+          workspaceId,
+          branch: decodeURIComponent(workspaceId),
+          path: carrier,
+          authorEmail: user.email,
+          authorName: user.name,
+        });
+        return change;
+      } catch (err) {
+        log.warn(`could not queue the push of a batch on workspace=${workspaceId}; pushing now:`, { err });
+      }
     }
+    await this.pushWithRecovery(workspaceId, decodeURIComponent(workspaceId), '(batch)', user);
     return change;
   }
 
@@ -1776,6 +1838,10 @@ export class VersionControlService implements IVersionControlService {
         { kind: 'coordination-hold', branch, path: targetPath },
       );
     }
+    // A draft with no checkout: each save is already held as the holder's, and
+    // the bundler makes the commits. A checkpoint has nothing to commit, as
+    // for a file with no edits; committing here would make a checkout.
+    if (await this.writesToStore(workspaceId)) return null;
     const change = await this.git.commitFile(workspaceId, user, targetPath, summary);
     // Set when the push below had to pull first: see `pushWithRecovery`.
     let pulled = false;
@@ -1938,17 +2004,24 @@ export class VersionControlService implements IVersionControlService {
     // the person behind the bot (see `PendingCommitsService.enqueue`), so
     // no refusal here leaves its bytes nobody's to commit, and nothing is
     // put back that another queued save of the path still needs.
-    await this.pendingCommits.enqueue({
-      workspaceId,
-      branch,
-      path: targetPath,
-      authorEmail: user.email,
-      authorName: user.name,
-      ...(user.madeBy ? { madeBy: user.madeBy } : {}),
-    });
+    //
+    // A draft with no checkout: the write was a save held in the database, as
+    // its author, and the bundler commits it. Nothing is queued: the queue's
+    // commit would make a checkout to commit in.
+    const saved = await this.writesToStore(workspaceId);
+    if (!saved) {
+      await this.pendingCommits.enqueue({
+        workspaceId,
+        branch,
+        path: targetPath,
+        authorEmail: user.email,
+        authorName: user.name,
+        ...(user.madeBy ? { madeBy: user.madeBy } : {}),
+      });
+    }
     await this.fileLocks.release(workspaceId, branch, targetPath, user);
     lockLog.info(
-      `RELEASE done ws=${workspaceId} branch=${branch} path=${targetPath} user=${user.id} (commit queued for background worker)`,
+      `RELEASE done ws=${workspaceId} branch=${branch} path=${targetPath} user=${user.id} (${saved ? 'saved for the bundler' : 'commit queued for background worker'})`,
     );
     // The `file-changed` SSE event used to fire here after the synchronous
     // commit landed, carrying the new sha. Under the queue model the
@@ -1962,6 +2035,44 @@ export class VersionControlService implements IVersionControlService {
       branch,
       path: targetPath,
     });
+    // The worker announces a queued commit's file once it lands; a save has
+    // no worker run, so its file is announced here, with no commit yet. Only
+    // when the file HAS a save: a lock let go with nothing written under it
+    // (an editor opened and closed) changed no file, as the worker finds
+    // nothing to commit for one on a checkout.
+    if (saved && (await this.hasSaveAt(workspaceId, targetPath))) {
+      this.events?.emit({
+        kind: 'file-changed',
+        workspaceId,
+        branch,
+        path: targetPath,
+        newSha: null,
+        byUserId: user.id,
+        byUserName: user.name,
+      });
+    }
+  }
+
+  /** Whether the draft holds a save of `targetPath` (workspace-relative) not in a commit yet; yes when that cannot be told. */
+  private async hasSaveAt(workspaceId: string, targetPath: string): Promise<boolean> {
+    if (!this.draftSaves?.savedPaths) return true;
+    const rel = targetPath.startsWith(`${this.kbDirName}/`) ? targetPath.slice(this.kbDirName.length + 1) : targetPath;
+    try {
+      return (await this.draftSaves.savedPaths(workspaceId)).includes(rel);
+    } catch {
+      return true;
+    }
+  }
+
+  /** Whether a write to `workspaceId` is a save held in the database; no when that cannot be told (the checkout's way). */
+  private async writesToStore(workspaceId: string): Promise<boolean> {
+    if (!this.draftSaves?.writesToStore) return false;
+    try {
+      return await this.draftSaves.writesToStore(workspaceId);
+    } catch (err) {
+      log.warn(`could not tell whether workspace=${workspaceId} has a checkout; releasing as a checkout's write:`, { err });
+      return false;
+    }
   }
 
   /**
@@ -1979,9 +2090,14 @@ export class VersionControlService implements IVersionControlService {
     branch: string,
     targetPath: string,
     user: AuthUser,
-    /** `summary` overrides the path-derived commit subject; see `commitFile`. */
-    opts?: { systemAuthorized?: boolean; skipValidation?: boolean; summary?: string },
+    /**
+     * `summary` overrides the path-derived commit subject; see `commitFile`.
+     * `push: false` commits and leaves the push to a later row of the same
+     * burst (the queue's worker pushes once for all of them).
+     */
+    opts?: { systemAuthorized?: boolean; skipValidation?: boolean; summary?: string; push?: boolean },
   ): Promise<void> {
+    const push = opts?.push !== false;
     // `skipValidation` is the worker telling us this commit is not the last of
     // a burst. The validator is advisory — it parses the whole KB to produce a
     // report nothing reads but the log — so running it once on the burst's
@@ -2007,7 +2123,7 @@ export class VersionControlService implements IVersionControlService {
       // the same cooperative recovery, so a conflicting divergence throws
       // and the worker's ladder takes over). No `file-changed` either way —
       // there's no new sha.
-      if (await this.git.hasUnpushedCommits(workspaceId)) {
+      if (push && (await this.git.hasUnpushedCommits(workspaceId))) {
         await this.pushWithRecovery(workspaceId, branch, targetPath, user, opts);
       }
       // Nothing landed here, so nothing is announced: the git layer reports
@@ -2015,7 +2131,7 @@ export class VersionControlService implements IVersionControlService {
       // retry this row is), and this row made none.
       return;
     }
-    const { pulled } = await this.pushWithRecovery(workspaceId, branch, targetPath, user, opts);
+    const { pulled } = push ? await this.pushWithRecovery(workspaceId, branch, targetPath, user, opts) : { pulled: false };
     this.events?.emit({
       kind: 'file-changed',
       workspaceId,
@@ -2051,6 +2167,20 @@ export class VersionControlService implements IVersionControlService {
    * was already fine, which clients treat as a no-op.
    */
   private readonly gitSyncFailing = new Set<string>();
+
+  /**
+   * A draft with no checkout: its bundle of saves failed to reach the remote
+   * (`DraftBundler`), or one went through. Announced as a checkout's failed
+   * and recovered push are, so its people learn the saves are not landing
+   * instead of only the log knowing.
+   */
+  noteBundleFailed(workspaceId: string, branch: string, err: unknown): void {
+    this.noteGitSyncFailed(workspaceId, branch, err);
+  }
+
+  noteBundlePublished(workspaceId: string, branch: string): void {
+    this.noteGitSyncOk(workspaceId, branch);
+  }
 
   /**
    * Announce that a push landed. Emits only when this workspace was previously
@@ -2339,8 +2469,10 @@ export class VersionControlService implements IVersionControlService {
     // pending-commit row exists for the path, the dirty bytes are that
     // queued save's and the discard would silently destroy a landed edit,
     // so we skip it and let the worker publish them.
-    let skipDiscard = false;
-    if (lock.mode === 'coordination') {
+    // A draft with no checkout has no working tree: a write to it is one save,
+    // recorded whole or not at all, so a failed one left nothing to discard.
+    let skipDiscard = await this.writesToStore(workspaceId);
+    if (!skipDiscard && lock.mode === 'coordination') {
       try {
         skipDiscard = await this.pendingCommits.hasLiveRowFor(workspaceId, branch, targetPath);
       } catch (err) {
@@ -2642,6 +2774,8 @@ export class VersionControlService implements IVersionControlService {
         { kind: 'source-is-protected', sourceBranch: input.sourceBranch },
       );
     }
+    // What the request proposes is what was saved: a draft's saves held in the database become its commits first.
+    await this.bundleDraft(input.sourceBranch);
 
     // The whole open sequence — uniqueness check through row insert — runs
     // under the lifecycle lock of BOTH branches. `retireMergedSourceBranch`
@@ -2682,16 +2816,24 @@ export class VersionControlService implements IVersionControlService {
       );
     }
 
+    // A draft with no checkout is ASKED whether the target would merge into
+    // it, and nothing is merged: its saves became its commits above, the
+    // merge is tried in the repository, and a conflict refuses the open as
+    // it always has. The draft does not move for being proposed, so no
+    // "refresh" commit lands on it, no approval is carried across one, and
+    // there is nothing to push. The request is of the draft as its author
+    // left it; the target is merged for real when the request is applied, or
+    // when the author updates the draft from it.
+    const inStore = await this.writesToStore(workspaceId);
     // Auto-merge target → source. `mergeFromOrigin` enforces "current
     // branch == source" and "clean working tree" before attempting; both
     // failures surface as structured version-control errors that pass straight
     // through to the caller.
-    const mergeOutcome = await this.git.mergeFromOrigin(
-      workspaceId,
-      input.sourceBranch,
-      input.targetBranch,
-      user,
-    );
+    const mergeOutcome = inStore
+      ? await this.git
+          .conflictsOfMergeInStore(workspaceId, input.targetBranch)
+          .then((paths) => (paths.length > 0 ? { kind: 'conflicts' as const, paths } : { kind: 'clean' as const, alreadyUpToDate: true }))
+      : await this.git.mergeFromOrigin(workspaceId, input.sourceBranch, input.targetBranch, user);
     if (mergeOutcome.kind === 'conflicts') {
       throw new ChangeRequestConflictsError(
         input.sourceBranch,
@@ -2707,20 +2849,20 @@ export class VersionControlService implements IVersionControlService {
     // the refusal (409, the saved-locally sentence, the sync banner) is
     // answered once it exists.
     let pushRefused: PushNeedsAgentResolutionError | null = null;
-    try {
-      await this.pushWithRecovery(
-        workspaceId,
-        branchForWorkspaceId(workspaceId),
-        '(opening a change request)',
-        user,
-      );
-    } catch (err) {
-      if (!(err instanceof PushNeedsAgentResolutionError)) throw err;
-      pushRefused = err;
+    // A draft with no checkout has nothing local to push: what it holds is published.
+    if (!inStore) {
+      try {
+        await this.pushWithRecovery(
+          workspaceId,
+          branchForWorkspaceId(workspaceId),
+          '(opening a change request)',
+          user,
+        );
+      } catch (err) {
+        if (!(err instanceof PushNeedsAgentResolutionError)) throw err;
+        pushRefused = err;
+      }
     }
-
-    const workspacePath = await this.workspaceService.getWorkspacePath(workspaceId);
-    const cwd = path.join(workspacePath, this.kbDirName);
 
     // Touched paths between target and source — the diff the request will
     // surface — and the eligible approvers and the owners per path at the
@@ -2730,11 +2872,19 @@ export class VersionControlService implements IVersionControlService {
     // nothing else, and whose access-request level and note are columns of
     // their own. Who must approve each file is resolved live, per file,
     // whenever the request is read.
-    const touchedPaths = await this.listChangedPathsBetweenBranches(
-      cwd,
-      input.targetBranch,
-      input.sourceBranch,
-    );
+    const touchedPaths = inStore
+      ? // Between the two published tips, read in the repository: the draft's is all of it.
+        await this.git.changedPathsForPr(workspaceId, input.targetBranch, input.sourceBranch).catch((err: unknown) => {
+          log.warn('the paths a change request touches could not be listed:', {
+            detail: redactTokens(err instanceof Error ? err.message : String(err), this.git.credentials?.token()),
+          });
+          return null;
+        })
+      : await this.listChangedPathsBetweenBranches(
+          path.join(await this.workspaceService.getWorkspacePath(workspaceId), this.kbDirName),
+          input.targetBranch,
+          input.sourceBranch,
+        );
     const eligible = await this.holdersAtTarget('write', workspaceId, input.targetBranch, touchedPaths);
     const owners = await this.holdersAtTarget('owner', workspaceId, input.targetBranch, touchedPaths);
     const ownership = ownershipOf(touchedPaths, owners, input.targetBranch);
@@ -3034,13 +3184,23 @@ export class VersionControlService implements IVersionControlService {
     // the target as a parent, so the branch never contains the target's head
     // however many times the update runs. Replayed with `--rebase-merges` it
     // stays a merge and the next push ends the loop.
-    try {
-      await this.pullWorkspace(workspaceId, { preserveMerges: true });
-    } catch (err) {
-      if (err instanceof PullRebaseConflictError) {
-        await this.queuePullConflictRecovery(workspaceId, err, user);
+    //
+    // A draft with no checkout holds nothing the remote does not: there is
+    // no checkout to freshen and no local commit to strand. Its saves held
+    // in the database become its commits first, and the merge below is made
+    // in the repository, on its published tip, and published by itself.
+    const inStore = await this.writesToStore(workspaceId);
+    if (inStore) {
+      await this.bundleDraft(detail.branch);
+    } else {
+      try {
+        await this.pullWorkspace(workspaceId, { preserveMerges: true });
+      } catch (err) {
+        if (err instanceof PullRebaseConflictError) {
+          await this.queuePullConflictRecovery(workspaceId, err, user);
+        }
+        throw err;
       }
-      throw err;
     }
     // The head an approval is pinned to is whatever is PUBLISHED on the
     // request's branch — and the pull above may just have moved it: an agent,
@@ -3085,15 +3245,16 @@ export class VersionControlService implements IVersionControlService {
     // A failed probe falls back to the old gate rather than to "push
     // anyway": a push on a clone with nothing to push is a wasted
     // round trip on every single update.
-    const hasUnpushed = await this.git
-      .hasUnpushedCommits(workspaceId)
-      .catch((err: unknown) => {
-        log.warn(
-          `could not tell whether change request #${number} has unpushed commits; falling back to whether this merge authored one`,
-          { err },
-        );
-        return !outcome.alreadyUpToDate;
-      });
+    // (A draft with no checkout has no unpushed commit to carry: its merge was published as it was made.)
+    const hasUnpushed = inStore
+      ? false
+      : await this.git.hasUnpushedCommits(workspaceId).catch((err: unknown) => {
+          log.warn(
+            `could not tell whether change request #${number} has unpushed commits; falling back to whether this merge authored one`,
+            { err },
+          );
+          return !outcome.alreadyUpToDate;
+        });
     if (hasUnpushed) {
       // A refusal answers 409 with the saved-locally sentence and leaves the
       // merge applied in the clone; the probe above makes the next update
@@ -3317,14 +3478,19 @@ export class VersionControlService implements IVersionControlService {
     // Taken BEFORE the head moves (see `clearApplyFailure`).
     const headMovedAfter = new Date();
 
-    const ws = await this.workspaceService.getOrCreateForBranch(headBranch);
+    // A draft with no checkout: its saves become its commits first, there is
+    // no checkout to freshen, and the file is put back by a commit made in
+    // the repository on the draft's published tip.
+    await this.bundleDraft(headBranch);
+    const ws = await this.workspaceService.openForReading(headBranch);
+    const inStore = await this.writesToStore(ws.id);
     // Best-effort freshen of the source checkout: the diff below reads origin
     // refs, but the restore commits from the working tree — a stale tree
     // would push non-fast-forward and fail loudly anyway; this just makes
     // that rare. `preserveMerges`: the branch may carry a merge a refused open
     // or update stranded locally, and a plain rebase would flatten it before
     // the revert's push publishes the branch.
-    await this.pullWorkspace(ws.id, { preserveMerges: true }).catch(() => undefined);
+    if (!inStore) await this.pullWorkspace(ws.id, { preserveMerges: true }).catch(() => undefined);
 
     // The verb acts on the request as it is NOW — never a cached file list.
     const paths = await this.git.changedPathsForPr(ws.id, baseBranch, headBranch);
@@ -3375,21 +3541,28 @@ export class VersionControlService implements IVersionControlService {
         }
         held.push(lockPath);
       }
-      for (const p of reverted) {
-        await this.git.restorePathFromRef(ws.id, mergeBase, p);
-        await this.git.commitFile(
-          ws.id,
-          user,
-          p,
-          `Revert ${p} (declined in change request #${number})`,
-          true, // skipValidator — this restores an already-validated base version
-        );
-      }
-      try {
-        await this.pushWithRecovery(ws.id, headBranch, repoRelPath, user);
-      } catch (err) {
-        if (!(err instanceof PushNeedsAgentResolutionError)) throw err;
-        pushRefused = err;
+      if (inStore) {
+        // One commit for the file and what goes back with it (its folder's
+        // placeholder), published whole or not at all: a draft that moved
+        // meanwhile is answered with nothing changed.
+        await this.git.restorePathsInStore(ws.id, mergeBase, reverted, user, `Revert ${repoRelPath} (declined in change request #${number})`);
+      } else {
+        for (const p of reverted) {
+          await this.git.restorePathFromRef(ws.id, mergeBase, p);
+          await this.git.commitFile(
+            ws.id,
+            user,
+            p,
+            `Revert ${p} (declined in change request #${number})`,
+            true, // skipValidator — this restores an already-validated base version
+          );
+        }
+        try {
+          await this.pushWithRecovery(ws.id, headBranch, repoRelPath, user);
+        } catch (err) {
+          if (!(err instanceof PushNeedsAgentResolutionError)) throw err;
+          pushRefused = err;
+        }
       }
     } catch (err) {
       revertError = { reason: err };
@@ -3448,7 +3621,8 @@ export class VersionControlService implements IVersionControlService {
       open.map(async (cr) => {
         if (cr.touchedNodePaths.length > 0) return { cr, touched: cr.touchedNodePaths };
         try {
-          const ws = await this.workspaceService.getOrCreateForBranch(cr.branch);
+          // Opened to be read: a question of published tips, which makes no checkout of a draft that has none.
+          const ws = await this.workspaceService.openForReading(cr.branch);
           return { cr, touched: await this.git.changedPathsForPr(ws.id, cr.base, cr.branch) };
         } catch (err) {
           log.warn(
@@ -3471,7 +3645,7 @@ export class VersionControlService implements IVersionControlService {
     const baseWorkspace = (base: string): Promise<string> => {
       let ws = baseWorkspaces.get(base);
       if (!ws) {
-        ws = this.workspaceService.getOrCreateForBranch(base).then((w) => w.id);
+        ws = this.workspaceService.openForReading(base).then((w) => w.id);
         baseWorkspaces.set(base, ws);
       }
       return ws;
@@ -3547,15 +3721,21 @@ export class VersionControlService implements IVersionControlService {
     // or conflicted tree could commit the wrong content), its paths read as
     // they are NOW rather than as the list saw them, its merge base found,
     // and every file's lock held.
-    const plans: { number: number; branch: string; wsId: string; paths: string[]; mergeBase: string | null }[] = [];
+    const plans: { number: number; branch: string; wsId: string; inStore: boolean; paths: string[]; mergeBase: string | null }[] = [];
     for (const request of requests) {
       const summary = await this.prs.getPr(request.number);
       if (!summary || summary.state !== 'open') continue;
-      const ws = await this.workspaceService.getOrCreateForBranch(summary.branch);
+      // A draft with no checkout: its saves become its commits first, so what
+      // it proposes is all in its published tip; there is no checkout to bring
+      // up to date, and its files are put back by a commit made in the
+      // repository on that tip.
+      await this.bundleDraft(summary.branch);
+      const ws = await this.workspaceService.openForReading(summary.branch);
+      const inStore = await this.writesToStore(ws.id);
       try {
         // `preserveMerges`: a merge a refused open or update stranded on the
         // request's branch must survive until the branch's next push.
-        await this.pullWorkspace(ws.id, { preserveMerges: true });
+        if (!inStore) await this.pullWorkspace(ws.id, { preserveMerges: true });
       } catch (err) {
         log.warn(
           `pull failed for #${summary.number} before removing folder ${printable(folder)}: ${printable(sanitizeError(err))}`,
@@ -3585,7 +3765,7 @@ export class VersionControlService implements IVersionControlService {
           throw new VersionControlDomainError(`#${summary.number} shares no history with its target to revert to.`, 422);
         }
       }
-      plans.push({ number: summary.number, branch: summary.branch, wsId: ws.id, paths, mergeBase });
+      plans.push({ number: summary.number, branch: summary.branch, wsId: ws.id, inStore, paths, mergeBase });
     }
 
     // Requests can share a source branch, and so a workspace and even a file.
@@ -3597,12 +3777,12 @@ export class VersionControlService implements IVersionControlService {
     // combination is refused here, before anything is locked or changed.
     const byWorkspace = new Map<
       string,
-      { wsId: string; branch: string; plans: typeof plans; paths: { path: string; mergeBase: string }[] }
+      { wsId: string; branch: string; inStore: boolean; plans: typeof plans; paths: { path: string; mergeBase: string }[] }
     >();
     for (const plan of plans) {
       let group = byWorkspace.get(plan.wsId);
       if (!group) {
-        group = { wsId: plan.wsId, branch: plan.branch, plans: [], paths: [] };
+        group = { wsId: plan.wsId, branch: plan.branch, inStore: plan.inStore, plans: [], paths: [] };
         byWorkspace.set(plan.wsId, group);
       }
       group.plans.push(plan);
@@ -3657,10 +3837,11 @@ export class VersionControlService implements IVersionControlService {
       // with every request left as it was. Pushes can't be made atomic, so a
       // failed push leaves the requests split into "done" and "untouched", and
       // running the action again finishes the rest.
-      if (toChange.length > 0) {
+      const onDisk = toChange.filter((group) => !group.inStore);
+      if (onDisk.length > 0) {
         const outcome = await this.git.revertPathsAndPush(
           user,
-          toChange.map((group) => {
+          onDisk.map((group) => {
             const numbers = group.plans.map((plan) => `#${plan.number}`).join(', ');
             return {
               workspaceId: group.wsId,
@@ -3679,7 +3860,7 @@ export class VersionControlService implements IVersionControlService {
             };
           }),
         );
-        for (const group of toChange) {
+        for (const group of onDisk) {
           if (outcome.pushed.includes(group.wsId)) {
             this.noteGitSyncOk(group.wsId, group.branch);
             pushed.push(group);
@@ -3688,6 +3869,31 @@ export class VersionControlService implements IVersionControlService {
             this.noteGitSyncFailed(group.wsId, group.branch, outcome.failed.error);
             pushFailure = { group, err: outcome.failed.error };
           }
+        }
+      }
+      // The drafts with no checkout, after the checkouts and only if those all
+      // published: each draft's files are put back by ONE commit on its
+      // published tip, whatever commits they go back to (its requests may aim
+      // at different targets), published whole or not at all. A draft that
+      // moved meanwhile is left as it was and stops the rest, as a failed push
+      // does: running the action again finishes them.
+      for (const group of toChange) {
+        if (!group.inStore || pushFailure) continue;
+        const numbers = group.plans.map((plan) => `#${plan.number}`).join(', ');
+        const from = `folder deleted; removed from ${group.plans.length === 1 ? `change request ${numbers}` : `${group.plans.length} change requests`}`;
+        const baseOf = new Map(group.paths.map(({ path: repoRelPath, mergeBase }) => [repoRelPath, mergeBase]));
+        const paths = [...baseOf.keys()];
+        const subject =
+          paths.length === 1
+            ? commitSubject(`Revert ${paths[0]} (${from})`, `Revert ${basenameOf(paths[0]!)} (${from})`)
+            : `Revert ${paths.length} files (${from})`;
+        const body = paths.length === 1 ? '' : `\n\n${paths.map((p) => `- ${p}`).join('\n')}`;
+        try {
+          await this.git.restorePathsInStore(group.wsId, (p) => baseOf.get(p)!, paths, user, `${subject}${body}`);
+          pushed.push(group);
+          for (const plan of group.plans) this.prs.invalidateDetailCache(plan.number);
+        } catch (err) {
+          pushFailure = { group, err };
         }
       }
     } finally {
@@ -4077,9 +4283,45 @@ export class VersionControlService implements IVersionControlService {
     );
   }
 
+  /**
+   * A draft with no checkout holds its saves in the database until a bundle
+   * commits them (`DraftBundler`): set by the composition root. `bundle`
+   * makes them the draft's commits now; `pending` says whether any are held;
+   * `writesToStore` whether a write to the workspace is such a save.
+   */
+  private draftSaves: DraftSavesHook | null = null;
+
+  bundleDraftsWith(draftSaves: DraftSavesHook): void {
+    this.draftSaves = draftSaves;
+  }
+
+  /**
+   * Make `branch`'s saves held in the database its commits now: before what
+   * acts on its commits (a request opened, applied or merged, an update from
+   * its target, its deletion), as a checkout's queued saves are waited for.
+   * A failure to commit them is said, never acted past.
+   */
+  async bundleDraft(branch: string): Promise<void> {
+    if (!this.draftSaves || this.kb.isProtectedBranch(branch)) return;
+    await this.draftSaves.bundle(workspaceIdForBranch(branch), branch);
+  }
+
+  async bundleChangeRequestSource(number: number): Promise<void> {
+    const [row] = await this.db
+      .select({ sourceBranch: changeRequests.sourceBranch })
+      .from(changeRequests)
+      .where(eq(changeRequests.number, number))
+      .limit(1);
+    if (row) await this.bundleDraft(row.sourceBranch);
+  }
+
   private async savesInFlight(wsId: string): Promise<boolean> {
     try {
-      return (await this.fileLocks.hasAnyActive(wsId)) || (await this.pendingCommits.hasAnyForWorkspace(wsId));
+      return (
+        (await this.fileLocks.hasAnyActive(wsId)) ||
+        (await this.pendingCommits.hasAnyForWorkspace(wsId)) ||
+        ((await this.draftSaves?.pending(wsId)) ?? false)
+      );
     } catch (err) {
       crLog.warn(`could not tell whether saves are landing on ${printable(wsId)} — keeping its request open:`, { err });
       return true;
@@ -4885,6 +5127,8 @@ export class VersionControlService implements IVersionControlService {
   private async awaitPendingCommits(
     branch: string,
   ): Promise<{ ok: true } | { ok: false; pending: number; needsAttention?: string }> {
+    // A draft's saves held in the database are made its commits now; a checkout's queue is waited for below.
+    await this.bundleDraft(branch);
     const { timeoutMs, pollMs } = this.mergeWaitForPendingCommits;
     const deadline = Date.now() + timeoutMs;
     for (;;) {
@@ -4961,6 +5205,27 @@ export class VersionControlService implements IVersionControlService {
       // stays current, and that must keep working while the request is open.
       const open = await this.openRequestBlockingMerge(sourceBranch, targetBranch);
       if (open !== null) throw new OpenChangeRequestBlocksMergeError(sourceBranch, targetBranch, open);
+
+      // Into a draft with no checkout the merge is made in the repository, on
+      // the draft's published tip, and published by itself: the draft's saves
+      // are made its commits first (a checkout refuses a merge over edits not
+      // shared yet; here they are shared now), and no checkout is made.
+      if (!this.kb.isProtectedBranch(targetBranch)) {
+        const read = await this.workspaceService.openForReading(targetBranch);
+        if (await this.writesToStore(read.id)) {
+          await this.bundleDraft(targetBranch);
+          if (!(await this.git.remoteBranchExists(read.id, sourceBranch))) {
+            throw new VersionControlValidationError(`No branch named "${sourceBranch}" on the shared remote.`);
+          }
+          const outcome = await this.git.mergeIntoBranch(read.id, targetBranch, sourceBranch, user, {
+            subject: `Merge ${sourceBranch} into ${targetBranch}`,
+            body: `Merged via Bevel by ${user.name} <${user.email}>`,
+          });
+          if (outcome.kind === 'conflicts') return { kind: 'conflicts-need-resolution', conflictedPaths: outcome.unresolved };
+          if (outcome.kind === 'nothing-to-merge') return { kind: 'nothing-to-merge', sha: outcome.sha };
+          return { kind: 'merged', sha: outcome.sha };
+        }
+      }
 
       // The merge runs in the target's own workspace, like a change request's.
       const targetWorkspaceId = (await this.workspaceService.getOrCreateForBranch(targetBranch)).id;
@@ -5328,7 +5593,9 @@ export class VersionControlService implements IVersionControlService {
       // `resetToRemote` here: that workspace is shared per-branch and can carry
       // disk-first edits whose commits are still queued (see PendingCommitsService),
       // and a hard reset would silently discard them.
-      const ws = await this.workspaceService.getOrCreateForBranch(headBranch);
+      // Opened to be read: a draft with no checkout gets none for this check,
+      // which finds nothing to restore on almost every apply.
+      const ws = await this.workspaceService.openForReading(headBranch);
       await this.git.fetch(ws.id);
 
       const baseRoles = await this.git.readFileAtRef(ws.id, `origin/${summary.base}`, ROLES_YAML);
@@ -5376,6 +5643,18 @@ export class VersionControlService implements IVersionControlService {
         // Restore the base version on the source branch so the change disappears
         // from the merge diff. (If base has no roles.yaml at all — baseRoles ===
         // null — restore by deleting the file.)
+        if (await this.writesToStore(ws.id)) {
+          // Put back by a commit made in the repository, on the draft's published tip, and published as it is made.
+          await this.git.restorePathsInStore(
+            ws.id,
+            `refs/remotes/origin/${summary.base}`,
+            [ROLES_YAML],
+            user,
+            'Preserve official roles.yaml (not editable via change request)',
+          );
+          this.accessControl.invalidate(ws.id);
+          return { replacedHead };
+        }
         const repoDir = path.join(await this.workspaceService.getWorkspacePath(ws.id), this.kbDirName);
         const abs = path.join(repoDir, ROLES_YAML);
         if (baseRoles === null) {

@@ -6,7 +6,7 @@ import type { IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath, toKbRelative, resolveReadableMap } from '../access-model/index.js';
 import { VersionControlDomainError, VersionControlValidationError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
-import { LockingFilesystem, PathHeldError } from '../kb-fs/index.js';
+import { LockingFilesystem, PathHeldError, type LockingFilesystemContext } from '../kb-fs/index.js';
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 import '../auth/index.js';
 
@@ -45,16 +45,20 @@ export async function rejectPathsLocked(
   user: AuthUser,
   kbDirName: string,
   paths: string[],
+  /**
+   * The lock-aware filesystem of a draft with no checkout, as the person
+   * (`CoreServices.draftWrites`): the revert is then that person's saves,
+   * and no checkout is made. Null, or absent, the checkout is written.
+   */
+  draftWriter?: (workspaceId: string, lock: LockingFilesystemContext) => Promise<LockingFilesystem | null>,
 ): Promise<void> {
   if (paths.length === 0) return;
   const branch = branchForWorkspaceId(workspaceId);
   const plan = await diffService.revertPlan(workspaceId, paths);
   const total = plan.writes.length + plan.deletes.length;
   if (total === 0) return;
-  const lockingFs = new LockingFilesystem(
-    { basePath: plan.workspaceDir, contained: true },
-    { versionControl: versionControlService, workspaceId, branch, user, kbDirName },
-  );
+  const lock: LockingFilesystemContext = { versionControl: versionControlService, workspaceId, branch, user, kbDirName };
+  const lockingFs = (await draftWriter?.(workspaceId, lock)) ?? new LockingFilesystem({ basePath: plan.workspaceDir, contained: true }, lock);
   try {
     await lockingFs.writeFiles(
       plan.writes,
@@ -89,6 +93,8 @@ export function createDiffRoutes(
   versionControlService: IVersionControlService,
   accessControl: IAccessControl,
   kbDirName: string,
+  /** See {@link rejectPathsLocked}. */
+  draftWriter?: (workspaceId: string, lock: LockingFilesystemContext) => Promise<LockingFilesystem | null>,
 ): express.Router {
   const router = express.Router({ mergeParams: true });
 
@@ -266,7 +272,7 @@ export function createDiffRoutes(
           current?.changes.map((c) => c.path) ?? [],
         );
       }
-      await rejectPathsLocked(versionControlService, diffService, req.params.id, user, kbDirName, paths);
+      await rejectPathsLocked(versionControlService, diffService, req.params.id, user, kbDirName, paths, draftWriter);
       res.json({ session: await diffService.currentSession(req.params.id) });
     } catch (err) {
       const { status, body } = toHttpError(err);
