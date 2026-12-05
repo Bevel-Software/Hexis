@@ -1534,6 +1534,7 @@ export class VersionControlService implements IVersionControlService {
           path: carrier,
           authorEmail: user.email,
           authorName: user.name,
+          ...(user.madeBy ? { madeBy: user.madeBy } : {}),
         });
         return change;
       } catch (err) {

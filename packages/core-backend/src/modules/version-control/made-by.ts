@@ -104,8 +104,11 @@ export class RecordWriterBusyError extends VersionControlDomainError {
  * writers' lock past its bound is answered as `RecordWriterBusyError`, never
  * as the raw database error. Every such record goes through here or, for an
  * approval, through the approval lock, which answers its own busy refusal;
- * the one exception is a queued save, which is never refused, because its
- * bytes are already on disk (`PendingCommitsService.enqueue`).
+ * the one exception is a save, which is never refused, because its bytes
+ * are already written: one queued for a checkout
+ * (`PendingCommitsService.enqueue`) and one held for a draft with no
+ * checkout (`DraftSavesService`). The erasure's own passes rewrite the rows
+ * of both that exist when they run.
  */
 export async function inMakerTransaction<T>(
   db: Database,

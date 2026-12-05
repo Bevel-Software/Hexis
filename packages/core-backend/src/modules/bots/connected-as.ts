@@ -1,4 +1,5 @@
 import { logger } from '../../shared/logging.js';
+import { COULD_NOT_CHECK_REASON } from './bot.service.js';
 import type { ConnectionChoice, IBots, Principal } from './bots.contract.js';
 
 const log = logger('bots');
@@ -13,8 +14,8 @@ export type ConnectedAs =
   | { kind: 'myself' }
   | { kind: 'bot'; name: string; stopped: string | null };
 
-/** What a list shows for a connection made as a bot when the bots could not be listed at all. */
-const NOT_CHECKED = 'could not be checked';
+/** What a list shows for a connection made as a bot when the bots could not be listed at all: the reason a bot's own entry gives. */
+const NOT_CHECKED = COULD_NOT_CHECK_REASON;
 
 /**
  * Describe each connection of a list — `choice`, made by `maker` — against

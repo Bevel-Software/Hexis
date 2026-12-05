@@ -296,6 +296,13 @@ function madeByArgs(madeBy: { name: string; email: string } | undefined): string
   return trailer ? ['-m', trailer] : [];
 }
 
+/** `message` with that trailer as its last paragraph: for a commit made in the repository, with no `git commit` to hand `-m`. */
+function withMadeBy(message: string, madeBy: { name: string; email: string } | undefined): string {
+  const trailer = madeByTrailer(madeBy);
+  const text = message.endsWith('\n') ? message : `${message}\n`;
+  return trailer ? `${text}\n${trailer}\n` : text;
+}
+
 /**
  * The deployment's live accounts, as the protected-branch push gate asks for
  * them. The gate asks first whether the user who authored an unpushed commit
@@ -2108,7 +2115,7 @@ export class GitService implements IGitService {
       tree,
       [ours, theirs],
       { author: { name: user.name, email: user.email }, committer: { name: BOT_NAME, email: BOT_EMAIL } },
-      `${opts.subject}\n\n${opts.body}\n`,
+      withMadeBy(`${opts.subject}\n\n${opts.body}\n`, user.madeBy),
     );
     // Published only onto the tip the merge was made on: the remote refuses
     // it when the draft moved meanwhile, and nothing is merged.
@@ -2260,7 +2267,7 @@ export class GitService implements IGitService {
         tree,
         [ours],
         { author: { name: user.name, email: user.email }, committer: { name: BOT_NAME, email: BOT_EMAIL } },
-        message.endsWith('\n') ? message : `${message}\n`,
+        withMadeBy(message, user.madeBy),
       );
       const busy = (): VersionControlDomainError =>
         new VersionControlDomainError(`"${own.branch}" changed while this was being saved. Nothing was changed; try again.`, 409, { kind: 'branch-busy', branch: own.branch });
