@@ -211,6 +211,29 @@ describe('DraftBundler', () => {
     expect([...rows.values()].map((r) => r.blobId)).toEqual([second]);
   });
 
+  it('publishes no commit in the name of an account erased while the bundle was made', async () => {
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record, rows } = savesTable();
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# by Ann\n')), ANN);
+    // The erasure rewrites the row (same save, the placeholder for its author) once the commit has been made, before it is published.
+    const real = new NodeGitRunner();
+    let erased = false;
+    const erasing = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
+      run: (async (cwd: string, args: string[], opts?: unknown) => {
+        const out = await (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
+        if (args[0] === 'commit-tree' && !erased) {
+          erased = true;
+          for (const [key, row] of rows) rows.set(key, { ...row, authorName: 'Deleted user', authorEmail: 'deleted-1@erased.invalid' });
+        }
+        return out;
+      }) as NodeGitRunner['run'],
+    });
+    expect((await new DraftBundler({ saves, runner: erasing, repoDir: repo }).bundle(WS, DRAFT)).kind).toBe('committed');
+    expect(await git(upstream, ['log', '--format=%an <%ae>', '-1', DRAFT])).toBe('Deleted user <deleted-1@erased.invalid>');
+    expect(await git(upstream, ['log', '--format=%an', DRAFT])).not.toContain('Ann');
+    expect(rows.size).toBe(0);
+  });
+
   it('commits nothing for saves the draft already holds, and keeps the saves of a draft the remote does not have', async () => {
     const store = new GitDraftStore(new NodeGitRunner(), repo);
     const { saves, record, rows } = savesTable();

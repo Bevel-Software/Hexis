@@ -1387,14 +1387,21 @@ export class WorkspaceService implements IWorkspaceService {
     // making this very checkout, and one being made looks like a working
     // copy well before it is one. Inside the lock nobody is making it, so
     // what is seen is finished.
-    const onDisk = await this.checkoutSetup.run(branch, () => this.hasWorkingCopy(repoDir).catch(() => false));
+    //
     // A draft with no checkout may hold saves in the database not in a commit
     // yet: they become its commits before a checkout is made of it, or the
     // checkout would stand on a commit without them and every read of it
-    // would miss them. A bundle that fails refuses the checkout.
-    if (!onDisk && this.bundleBeforeCheckout && this.draftSaveRows && (await this.draftSaveRows.savesOf(id)).length > 0) {
-      await this.bundleBeforeCheckout(id, branch);
-    }
+    // would miss them. A bundle that fails refuses the checkout. Under the
+    // same lock as the look: another server-worker opening this branch waits
+    // here, and makes its checkout of the draft with the saves in it, not of
+    // the commit from before them.
+    const onDisk = await this.checkoutSetup.run(branch, async () => {
+      const there = await this.hasWorkingCopy(repoDir).catch(() => false);
+      if (!there && this.bundleBeforeCheckout && this.draftSaveRows && (await this.draftSaveRows.savesOf(id)).length > 0) {
+        await this.bundleBeforeCheckout(id, branch);
+      }
+      return there;
+    });
     // A draft about to have a checkout is searched there from now on: what was kept to search it without one goes.
     if (!onDisk) await this.searchFolders?.remove(id).catch(() => undefined);
     // A clone fetches and pushes through the address stored in its OWN

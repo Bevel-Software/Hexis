@@ -143,6 +143,15 @@ export class DraftBundler {
     }
   }
 
+  /** Whether any of `saves` is still the same save in the table and now names another author (its account was erased). */
+  private async authorsChanged(workspaceId: string, saves: readonly DraftSave[]): Promise<boolean> {
+    const now = new Map((await this.opts.saves.savesOf(workspaceId)).map((s) => [s.saveId, s]));
+    return saves.some((s) => {
+      const row = now.get(s.saveId);
+      return row !== undefined && (row.authorEmail !== s.authorEmail || row.authorName !== s.authorName);
+    });
+  }
+
   /** A listener that throws changes nothing about the bundle it was told of. */
   private tell(listener: () => void): void {
     try {
@@ -221,6 +230,15 @@ export class DraftBundler {
       if (head === tip) {
         await this.opts.saves.removeBundled(workspaceId, landing);
         return held.length > 0 ? { kind: 'held', paths: heldPaths } : { kind: 'unchanged' };
+      }
+      // The commits are made, and name each save's author as the row did
+      // when it was read. An account erased since has had its rows rewritten
+      // to the placeholder: published as they are, the commits would carry
+      // the erased name for good. Asked again just before they are
+      // published, and made again from the rows as they are now.
+      if (attempt < PUSH_ATTEMPTS && (await this.authorsChanged(workspaceId, landing))) {
+        log.info(`${branch}: a save's author changed while its bundle was made; made again`);
+        continue;
       }
       if (this.opts.mirror) {
         // Moved here, only from the tip the bundle was made on; the mirror pushes it.
