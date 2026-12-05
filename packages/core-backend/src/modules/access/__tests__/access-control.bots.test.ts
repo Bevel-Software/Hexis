@@ -143,6 +143,9 @@ describe('a bot in the access model', () => {
     expect(await access.canRead(workspaceId, 'nobody@x.io', 'NoBots/page.md')).toBe(true);
     expect(await access.canRead(workspaceId, BOT, 'NoBots/page.md')).toBe(false);
     expect(await access.canRead(workspaceId, BOT, 'OneBot/page.md')).toBe(true);
+    // A folder that keeps the bots out is not one everyone may read.
+    expect((await access.eligibleReaders(workspaceId, 'NoBots/page.md')).restricted).toBe(true);
+    expect((await access.eligibleReaders(workspaceId, 'Public/page.md')).restricted).toBe(false);
   });
 
   it('is granted through Agents, which no person holds, a member of a group of that name included', async () => {

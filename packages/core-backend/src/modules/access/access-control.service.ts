@@ -1222,7 +1222,10 @@ function canEveryoneReadResolved(
   for (const email of namedCandidateEmails(model, byEmail)) {
     if (!hasPermissionResolved(model, 'read', email, relativePath, fileOwn)) return false;
   }
-  return true;
+  // Bots are part of everyone and no list names them: a rule that keeps the
+  // built-in `Agents` principal out (`deny Agents`) carves every bot out, so
+  // the path is restricted, as it is when a role is denied.
+  return hasPermissionForKeys(model, 'read', principalKeysOfToken(model, AGENTS_CANONICAL), relativePath, fileOwn);
 }
 
 /**

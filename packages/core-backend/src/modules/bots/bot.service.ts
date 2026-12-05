@@ -117,9 +117,30 @@ export class BotService implements IBots {
    * Without a revision every call syncs.
    */
   private async current(): Promise<Map<string, BotDefinition>> {
+    const kept = await this.keptNow();
+    if (kept) return kept;
+    // In turn with every other read and change: the revision is asked again
+    // there (a call ahead in the line may have read this very revision), and
+    // what is listed is kept under the revision asked just before listing.
+    return this.oneAtATime(async () => (await this.keptNow()) ?? this.listAndReconcile());
+  }
+
+  /** What this worker keeps, when it was read under the revision the directory answers now; null otherwise. */
+  private async keptNow(): Promise<Map<string, BotDefinition> | null> {
     const revision = (await this.directory.revision?.()) ?? null;
-    if (revision !== null && this.kept?.revision === revision) return this.kept.byId;
-    const byId = await this.sync();
+    return revision !== null && this.kept?.revision === revision ? this.kept.byId : null;
+  }
+
+  /**
+   * List the definitions and bring the rows in line with them, as one step
+   * of the line ({@link oneAtATime}): a listing is never reconciled after a
+   * later one's, so an older listing cannot bring back a bot a newer one
+   * retired.
+   */
+  private async listAndReconcile(): Promise<Map<string, BotDefinition>> {
+    const revision = (await this.directory.revision?.()) ?? null;
+    const byId = firstById(await this.directory.definitions());
+    await this.reconcile(byId);
     this.kept = revision === null ? null : { revision, byId };
     return byId;
   }
@@ -167,9 +188,7 @@ export class BotService implements IBots {
    * duplicated id held by the first definition listed.
    */
   async sync(): Promise<Map<string, BotDefinition>> {
-    const byId = firstById(await this.directory.definitions());
-    await this.oneAtATime(() => this.reconcile(byId));
-    return byId;
+    return this.oneAtATime(() => this.listAndReconcile());
   }
 
   /** Bring the rows in line with the definitions `grouped`; see {@link sync}. */

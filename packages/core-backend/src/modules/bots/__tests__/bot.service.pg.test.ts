@@ -456,6 +456,37 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
     expect(book.isBot('raced@agent.hexis')).toBe(true);
   });
 
+  // Two syncs at once: the first listed while the bot was still defined and
+  // answers late; the second lists after its removal. The older listing must
+  // not be reconciled last, or the retired bot comes back.
+  it('an older, slower listing does not bring back a bot a newer listing retired', async () => {
+    const { state, dir } = directory();
+    state.defs = [def('revived')];
+    await new BotService(db, dir, new BotAddressBook()).sync();
+
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let listings = 0;
+    const slowFirstListing: IBotDirectory = {
+      ...dir,
+      definitions: async () => {
+        listings += 1;
+        if (listings !== 1) return [];
+        await held;
+        return [def('revived')];
+      },
+    };
+    const service = new BotService(db, slowFirstListing, new BotAddressBook());
+    await service.load();
+    const older = service.sync();
+    const newer = service.sync();
+    // Time for a newer sync that does not wait its turn to retire the row first.
+    await Promise.race([newer, new Promise((resolve) => setTimeout(resolve, 1_000))]);
+    release();
+    await Promise.all([older, newer]);
+    expect((await rowOf('revived'))!.botRetiredAt).not.toBeNull();
+  });
+
   it('reads the rows through the handle it is given for reading, so a stalled read fails within its limit', async () => {
     const stalled = {
       select: () => { throw new Error('canceling statement due to statement timeout'); },
