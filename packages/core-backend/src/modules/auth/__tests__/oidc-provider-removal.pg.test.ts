@@ -1,3 +1,5 @@
+import { noBotAddresses } from '../../../__tests__/real-auth.js';
+import { MemorySharedState } from '../../../state-memory/index.js';
 import { afterAll, describe, expect, it } from 'vitest';
 import express from 'express';
 import type { Server } from 'node:http';
@@ -49,7 +51,7 @@ describe.skipIf(!PG_ADMIN_URL)('removing the single sign-on provider, on a real 
         adminEmail: '',
         adminPassword: '',
         allowedEmailDomains: [],
-      });
+      }, undefined, noBotAddresses);
       const settings = realDeploymentSettingsOn(db);
       const oidc = new OidcAuthProvider({
         settings: () => oidcSettingsFrom(settings),
@@ -60,7 +62,7 @@ describe.skipIf(!PG_ADMIN_URL)('removing the single sign-on provider, on a real 
       });
       const app = express();
       app.use(express.json());
-      app.use('/api', createAuthRoutes(auth, (_req, _res, next) => next(), [oidc], true, { cookieSecure: false }));
+      app.use('/api', createAuthRoutes(auth, (_req, _res, next) => next(), [oidc], true, { cookieSecure: false, shared: new MemorySharedState(), attemptKeySecret: 'a-secret' }));
       const server = app.listen(0);
       servers.push(server);
       await new Promise<void>((resolve) => server.once('listening', () => resolve()));
