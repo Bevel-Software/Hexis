@@ -183,6 +183,12 @@ services:
       # nothing else about the embed depends on it — an agent's `open_page`
       # mints through the authenticated MCP session instead.
       - EMBED_SHARED_SECRET
+      # How many server processes answer requests behind this one port
+      # (default 1). Several share their state through the database; see
+      # docs/configuration.md, "Several server-workers". DB_POOL_MAX is the
+      # most database connections each of them opens.
+      - SERVER_WORKERS
+      - DB_POOL_MAX
       # The database. Set DATABASE_URL to point at a Postgres you already have;
       # left unset, the app builds one from the POSTGRES_* values below, which
       # are the same ones the bundled `db` service is created with.
@@ -231,8 +237,6 @@ services:
       - workspaces:/app/apps/server/workspaces
       # Diff-review backup ledger (sibling of `workspaces` by config default).
       - backups:/app/apps/server/backups
-      # `call_tool_chain` spill files (sibling of `workspaces` by default).
-      - spills:/app/apps/server/tool-chain-spills
     logging: *bounded-logging
 
   # Public HTTPS in one step, for a server with NO reverse proxy of its own —
@@ -303,7 +307,6 @@ volumes:
   pgdata:
   workspaces:
   backups:
-  spills:
   # Only used by the `https` profile (the caddy service above).
   caddy_data:
   caddy_config:

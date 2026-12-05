@@ -391,8 +391,9 @@ describe('what the guide tells an agent', () => {
     expect(prose).toContain('Only its author');
     expect(prose).toContain('`dryRun: true`');
     expect(prose).toContain('`discardUnmerged: true`');
-    expect(prose).toContain('that proposes nothing is closed by the delete');
-    expect(prose).toContain('its author can withdraw it, or an Admin can decline it, in the app');
+    expect(prose).toContain('**Deleting a draft withdraws its change request**');
+    expect(prose).toContain('One into it is closed only if it proposes nothing');
+    expect(prose).toContain('otherwise it refuses the delete, with a link');
     expect(prose).toContain('`lastCommit`');
   });
 

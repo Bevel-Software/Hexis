@@ -62,6 +62,7 @@ const NOT_THE_REGISTRYS: Readonly<Record<string, string>> = {
   tool_call_template: 'a `.tool` field',
   call_template_type: 'a `.tool` field',
   body_field: 'a `.tool` http call template field',
+  auth_type: "a `.tool` http call template field, in the two-value sign-in's `auth` block",
   content_type: 'a `.tool` http call template field',
   mcpServers: 'a `plugin.json` / `mcp.json` key',
   clientId: 'an `oauth` block field',

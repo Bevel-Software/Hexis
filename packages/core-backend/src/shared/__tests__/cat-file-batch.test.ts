@@ -41,7 +41,7 @@ describe('catFileBatchBytes', () => {
   it('answers each spec in order: a blob with its bytes and object id, a missing spec, a tree', async () => {
     const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD:dir/a b.md'], { cwd: repo });
     const [blob, missing, tree] = await catFileBatchBytes(runner, repo, ['HEAD:dir/a b.md', 'HEAD:nope.md', 'HEAD:dir']);
-    expect(blob).toMatchObject({ kind: 'blob', oid: stdout.trim() });
+    expect(blob).toMatchObject({ kind: 'blob', objectId: stdout.trim() });
     expect(blob?.kind === 'blob' && blob.bytes.toString('utf-8')).toBe('héllo\n');
     expect(missing).toEqual({ kind: 'missing' });
     expect(tree).toEqual({ kind: 'non-blob', type: 'tree' });
