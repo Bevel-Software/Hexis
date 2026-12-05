@@ -1031,7 +1031,8 @@ function verbValuesNeedFullYaml(root: unknown): boolean {
 
 /**
  * Whether an access.md's FRONTMATTER says the file is private: its `read`
- * denies `everyone` and names nobody but people — the shape the personal
+ * denies `everyone`, and every verb that confers read names nobody but
+ * people ({@link readsPrivately}) — the shape the personal
  * template seeds (`deny everyone` and the owner), and what a person writes
  * to keep a plugin to a few named colleagues. A role or group beside the
  * denial is a roster, not a private list; no frontmatter, or a `read` that
@@ -1042,10 +1043,68 @@ function verbValuesNeedFullYaml(root: unknown): boolean {
  */
 export function isPrivateAccessMd(text: string): boolean {
   const own = parseOwnAccessEntries(text);
-  if (!own) return false;
+  return own !== null && readsPrivately(own);
+}
+
+/**
+ * Whether an access.md keeps its FOLDER private: the file says so
+ * ({@link isPrivateAccessMd}) and so do the rules that govern the folder
+ * ({@link parseAccessFile}: the body when it declares rules, else that same
+ * frontmatter). A private frontmatter over a body that opens the folder is
+ * not a private folder. A file that does not parse is not one either.
+ */
+export function keepsFolderPrivate(text: string, relativePath: string): boolean {
+  if (!isPrivateAccessMd(text)) return false;
+  const parsed = parseAccessFile(text, relativePath);
+  return parsed.ok && readsPrivately(parsed.file.entries);
+}
+
+/**
+ * Whether an access.md keeps its folder to ONE person: private
+ * ({@link keepsFolderPrivate}), with that person its owner, and with nobody
+ * else granted anything that confers read, in the file's own block or in
+ * the rules that govern the folder. What a personal folder is handed to its
+ * person by: a private folder that also names a second person is not theirs
+ * alone, whoever wrote it.
+ */
+export function keepsFolderTo(text: string, relativePath: string, email: string): boolean {
+  if (!keepsFolderPrivate(text, relativePath)) return false;
+  const own = parseOwnAccessEntries(text);
+  const parsed = parseAccessFile(text, relativePath);
+  if (own === null || !parsed.ok) return false;
+  const wanted = canonicalEmail(email);
+  const onlyTheirs = (entries: Record<Verb, ParsedEntry[]>) =>
+    sourceVerbsFor('read').every((verb) => entries[verb].every((e) => e.deny || (e.kind === 'user' && e.email === wanted)));
+  return grantsOwner(parsed.file.entries, wanted) && onlyTheirs(own) && onlyTheirs(parsed.file.entries);
+}
+
+/**
+ * Whether the rules that govern a folder (`text`, its `access.md`, read by
+ * {@link parseAccessFile}) grant `owner` to the person with `email`. Parsed,
+ * never matched as text: an address in a comment, a denial or another verb
+ * names no owner. {@link keepsFolderTo} asks the same question.
+ */
+export function namesOwner(text: string, relativePath: string, email: string): boolean {
+  const parsed = parseAccessFile(text, relativePath);
+  return parsed.ok && grantsOwner(parsed.file.entries, canonicalEmail(email));
+}
+
+function grantsOwner(entries: Record<Verb, ParsedEntry[]>, canonical: string): boolean {
+  return entries.owner.some((e) => e.kind === 'user' && !e.deny && e.email === canonical);
+}
+
+/**
+ * Rules whose `read` denies `everyone` and whose every grant that confers
+ * read (`sourceVerbsFor('read')`: read, write, download, owner) names a
+ * person. A role, a group or `everyone` granted any of those verbs could
+ * open what the denial closes: a grant wins over a denial at the same scope.
+ */
+function readsPrivately(entries: Record<Verb, ParsedEntry[]>): boolean {
   const deniesEveryone = (e: ParsedEntry) => e.kind === 'role' && e.deny && e.role === EVERYONE_CANONICAL;
-  if (!own.read.some(deniesEveryone)) return false;
-  return own.read.every((e) => deniesEveryone(e) || (e.kind === 'user' && !e.deny));
+  return (
+    entries.read.some(deniesEveryone) &&
+    sourceVerbsFor('read').every((verb) => entries[verb].every((e) => e.deny || e.kind === 'user'))
+  );
 }
 
 /**

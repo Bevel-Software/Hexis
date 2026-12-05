@@ -9,6 +9,7 @@ import { toolDef } from '../tool-helpers/index.js';
  *
  *  - `my_plugin`     → `POST /api/plugins/personal`
  *  - `create_plugin` → `POST /api/plugins`
+ *  - `my_knowledge_folder` → `POST /api/knowledge/personal` (the same door, under the knowledge root)
  *
  * The endpoints are the same ones the New plugin button and the first-visit
  * personal-folder ensure call; they sit behind a gate that admits an agent's
@@ -38,8 +39,12 @@ export function registerPluginsTools(registry: IToolRegistry, kb: KbContext): vo
    * folder this deployment no longer has. Rewritten in place, exactly as the
    * workspace tools' descriptions are (see `workspace.tools.ts`).
    */
+  const myKnowledge = myKnowledgeFolderDef(kb.layout);
+  registry.registerExternalTool(myKnowledge);
+  registry.registerInternalTool(myKnowledge);
   kb.onLayoutApplied(() => {
     myPlugin.description = myPluginDescription(kb.layout);
+    myKnowledge.description = myKnowledgeFolderDescription(kb.layout);
   });
   registry.registerExternalTool(CREATE_PLUGIN);
   registry.registerInternalTool(CREATE_PLUGIN);
@@ -49,7 +54,7 @@ export function registerPluginsTools(registry: IToolRegistry, kb: KbContext): vo
 const PROVISIONED_OUTPUT = {
   type: 'object',
   properties: {
-    path: { type: 'string', description: 'The plugin folder, repo-relative (e.g. `Plugins/personal-abc`, `Plugins/Teams/GTM`) — the path the file tools address.' },
+    path: { type: 'string', description: 'The plugin folder, repo-relative (e.g. `Plugins/personal/ada-abc`, `Plugins/Teams/GTM`) — the path the file tools address.' },
     skillsDir: { type: 'string', description: 'Where its skills go: `<path>/skills`. Each skill is a subfolder holding a `SKILL.md`.' },
     folder: { type: 'string', description: 'The same folder as its path below the plugins root.' },
     name: { type: 'string', description: 'The plugin identity (its manifest name), as grants and the marketplace spell it.' },
@@ -88,15 +93,51 @@ export function myPluginDescription(layout: KbLayout): string {
   const knowledge = `\`${resolveKbLayout(layout).knowledgeBaseDir}/\``;
   return (
     "The caller's personal plugin: their own skills and tools, created on first use. " +
-    'Notes, knowledge and other documents do NOT go here; they go under the knowledge root. ' +
-    'For something the user wants kept private, ask where under the knowledge root it should go and say a ' +
-    'folder there can be restricted so only they can read it; never write it here, even if asked. ' +
+    'It holds only skills and tools. Notes, knowledge and other documents do NOT go here: what the person ' +
+    'calls private goes in their personal knowledge folder (`my_knowledge_folder`), without asking where; ' +
+    'anything else goes where it belongs under the knowledge root. ' +
     `The knowledge root here is ${knowledge}. ` +
     'Returns its folder and where skills go inside it (`skillsDir`); write a skill there as ' +
     '`<skillsDir>/<skill-name>/SKILL.md` with the file tools, opening with the Agent Skills frontmatter ' +
     '(`name`, `description`, and `metadata.version` such as `"1.0.0"`). Readable only by its owner — not even admins — and ' +
     'never listed as a shared plugin. Idempotent: calling it again returns the same folder.'
   );
+}
+
+/**
+ * What an agent reads about the personal knowledge folder. The rule first,
+ * for the reason {@link myPluginDescription} gives: what the person calls
+ * private goes here, and the agent does not ask where. The path is named in
+ * the deployment's own root name, since the layout is configurable.
+ */
+export function myKnowledgeFolderDescription(layout: KbLayout): string {
+  const knowledge = resolveKbLayout(layout).knowledgeBaseDir;
+  return (
+    "The caller's personal knowledge folder, created on first use: where anything the person calls private goes " +
+    '(a note to keep private, their own drafts), without asking them where. Write pages and subfolders in it with ' +
+    'the file tools, on the default branch (it holds the private rules); tell the person it is in their personal notes. Readable only by its owner — not even admins. ' +
+    `Returns \`path\` (\`${knowledge}/personal/<email part>-<id>\`) and \`created\`. ` +
+    'Skills and tools go in the personal plugin (`my_plugin`), not here. Idempotent: calling it again returns the same folder.'
+  );
+}
+
+/** The `my_knowledge_folder` definition: `POST /api/knowledge/personal`, no inputs. */
+export function myKnowledgeFolderDef(layout: KbLayout): UtcpTool {
+  return toolDef({
+    name: 'my_knowledge_folder',
+    description: myKnowledgeFolderDescription(layout),
+    path: '/api/knowledge/personal',
+    inputs: { type: 'object', properties: {}, additionalProperties: false },
+    outputs: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'The folder, repo-relative — the path the file tools address.' },
+        created: { type: 'boolean', description: 'False when the folder already existed.' },
+      },
+    },
+    // `write`: it makes a folder and commits — a read-scoped caller is not offered it.
+    tags: ['knowledge', 'write'],
+  });
 }
 
 /**

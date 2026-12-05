@@ -33,6 +33,22 @@ earlier release added for it — the Skills & Tools sidebar shows that root as
 a file tree now); write a `plugin.json` into every plugin folder that predates
 the manifest. Each is idempotent, so a second start writes nothing.
 
+### Personal plugins move to `Plugins/personal/` (0.45+)
+
+The first start of 0.45 moves every personal plugin from
+`<plugins root>/personal-<id>/` to `<plugins root>/personal/<email part>-<id>/`,
+in one commit per branch, drafts included. The move changes nothing but the
+path: identifier, display name, skills, tools and access file go with the
+folder as they are. (A separate start-up step, the one that keeps personal
+spaces closed, then adds `deny everyone` to the read rules of any personal
+folder seeded before that denial existed, as it already did at the old path.)
+Links people saved to the old paths stop working.
+
+A folder that cannot move stays where it is and keeps working there; the boot
+log's `personal-plugins-layout: partial` line names each one and why. The usual
+reason is a plugin or other content already at `<plugins root>/personal/`:
+rename it, and the next start moves the rest.
+
 ### The `spills` volume is no longer used (0.44+)
 
 Until 0.43 a tool result too large to return was saved in a folder of its own

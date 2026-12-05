@@ -652,45 +652,106 @@ export function renderPluginManifest(folderName: string): string {
 }
 
 /**
- * The reserved name prefix marking a personal folder under `Plugins/` —
- * `Plugins/personal-<user-id>/` is where a person's own skills live: created
- * implicitly on their first personal skill, private by default (its seeded
- * `access.md` names only its owner), and never listed as a group.
+ * The folder every person's own folder sits in, directly under a root:
+ * `<knowledge root>/personal/<email part>-<id>/` holds their private
+ * knowledge, `<plugins root>/personal/<email part>-<id>/` their personal
+ * plugin. ONE layout for every personal folder, so a deployment built on this
+ * one names its own the same way ({@link personalFolderPath}).
  *
- * The marker is STRUCTURAL on purpose: every surface that enumerates groups
- * (catalog scan, sidebar, counts) filters on the name alone, with no access
- * lookup needed, and the plugin-creation endpoint refuses names carrying the
- * prefix — so a regular plugin can never squat on someone's personal folder.
+ * Under the plugins root the name is RESERVED: no plugin may be created,
+ * renamed or moved to it, because discovery would then claim every person's
+ * personal plugin as part of that plugin. Under the knowledge root it is not:
+ * a `personal` folder a knowledge base already had becomes the parent, and its
+ * own files stay as they are.
+ */
+export const PERSONAL_DIR = 'personal';
+
+/**
+ * The prefix of the layout personal plugins had before {@link PERSONAL_DIR}:
+ * `Plugins/personal-<user-id>/`. Still recognised, because a folder the
+ * start-up move could not move keeps working where it is. Still reserved as a
+ * plugin identifier too: a personal plugin's manifest keeps the identifier
+ * `personal-<id>` wherever its folder lives, and a plugin squatting that
+ * namespace would collide with it.
  */
 export const PERSONAL_PLUGIN_PREFIX = 'personal-';
 
 /**
- * The one personal folder name for a user — keyed to the STABLE user id, not
- * the email: emails change, and a folder keyed to one would be orphaned the
- * day it does. Ids are opaque, so the name carries no PII into git history
- * (which this platform never rewrites). `branchSegment` is THE segment
- * sanitizer — the id lands in the folder name exactly as it lands in the
- * user's suggestion-branch names, so the two spellings can never disagree.
+ * Whether a plugin name falls in the personal namespace — `personal` itself
+ * (the folder holding everyone's personal plugins) or `personal-…` (a
+ * personal plugin's identifier) — judged on the SLUG the name publishes, so
+ * "Personal" and "Personal Abc" are caught as surely as their slugs.
+ */
+export function isReservedPersonalPluginName(name: string): boolean {
+  const slug = pluginManifestName(name);
+  return slug === PERSONAL_DIR || slug.startsWith(PERSONAL_PLUGIN_PREFIX);
+}
+
+/**
+ * The leaf of a person's folder: `<email part>-<id>`, each through
+ * `branchSegment` (THE segment sanitizer, so the email part reads here as it
+ * reads in the person's branch names). An email with nothing usable before
+ * the `@` gives `user-<id>`: `branchSegment` answers `user` for it.
+ *
+ * The WHOLE id, never a slice: a folder is looked for by the id
+ * ({@link personalLeafHoldsId}). The email part is a label, taken when the
+ * folder is made and never updated. The name narrows the search and proves
+ * nothing, since anyone who may write there can make a folder so named:
+ * whose folder it is, its rules say.
+ */
+export function personalFolderLeaf(user: { id: string; email: string }): string {
+  return `${branchSegment(user.email.split('@')[0] ?? '')}-${branchSegment(user.id)}`;
+}
+
+/** `<root>/personal/<leaf>`: the repo-relative folder a NEW personal folder of `user` is made at. */
+export function personalFolderPath(root: string, user: { id: string; email: string }): string {
+  return `${root}/${PERSONAL_DIR}/${personalFolderLeaf(user)}`;
+}
+
+/**
+ * Whether `leaf`, a child of `<root>/personal/`, may be the folder of the
+ * person with `userId`: `<email part>-<id>`, or the bare id (a personal
+ * plugin whose owner's account was gone when it moved). Exact on the
+ * sanitized id. It cannot say where the email part ends — `a-b-7` holds id
+ * `7` as much as id `b-7` — so a caller that finds more than one candidate
+ * tells them apart by the folder's owner.
+ */
+export function personalLeafHoldsId(leaf: string, userId: string): boolean {
+  const id = branchSegment(userId);
+  return leaf === id || leaf.endsWith(`-${id}`);
+}
+
+/**
+ * `personal-<id>`: the folder name personal plugins had before
+ * {@link PERSONAL_DIR}, and still the IDENTIFIER a personal plugin's manifest
+ * carries wherever its folder is. A move changes the path, never the identity
+ * that grants and URLs spell.
  */
 export function personalPluginFolderName(userId: string): string {
   return `${PERSONAL_PLUGIN_PREFIX}${branchSegment(userId)}`;
 }
 
-/** Whether a `Plugins/` child is somebody's personal folder. */
+/**
+ * Whether a DIRECT child of the plugins root is personal territory: the
+ * {@link PERSONAL_DIR} folder that holds everyone's personal plugins, or a
+ * legacy `personal-<id>` folder. Everything below either one is somebody's.
+ */
 export function isPersonalPluginFolder(folderName: string): boolean {
-  return folderName.startsWith(PERSONAL_PLUGIN_PREFIX);
+  return folderName === PERSONAL_DIR || folderName.startsWith(PERSONAL_PLUGIN_PREFIX);
 }
 
 /**
- * THE structural rule for a personal shelf: a repo-relative folder that is a
- * DIRECT child of the plugins root and carries the personal prefix. A deeper
- * folder so named is just a name, and a plugin whose manifest name happens
- * to start with the prefix is a plugin — discovery, the principal picker and
- * the item pages all ask this one question of the FOLDER.
+ * THE structural rule for a personal plugin folder: `<plugins root>/personal/<leaf>`,
+ * or a legacy `<plugins root>/personal-<id>`. A deeper folder so named is just
+ * a name, and a plugin whose manifest name happens to start with the prefix
+ * is a plugin: discovery, the principal picker and the item pages all ask
+ * this one question of the FOLDER.
  */
 export function isPersonalPluginDir(repoRelDir: string, layout: KbLayout): boolean {
   const segments = repoRelDir.split('/').filter(Boolean);
-  return segments.length === 2 && segments[0] === layout.pluginsDir && isPersonalPluginFolder(segments[1]!);
+  if (segments[0] !== layout.pluginsDir) return false;
+  if (segments.length === 2) return segments[1]!.startsWith(PERSONAL_PLUGIN_PREFIX);
+  return segments.length === 3 && segments[1] === PERSONAL_DIR;
 }
 
 /**

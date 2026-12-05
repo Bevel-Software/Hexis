@@ -22,18 +22,22 @@ to. Write access is not evidence that a file belongs somewhere.
   in its `mcp.json`, `plugin.json` at its root.
 - **A plugin folder never holds a document.** A ticket or a report written
   there is filed where nobody looks for it, under rules written for tools.
+- **What the person calls private goes in their personal knowledge folder,
+  without a question.** `my_knowledge_folder` returns it
+  (`{{knowledgeBaseDir}}/personal/<email part>-<id>/`) and makes it on first
+  use; only they can read it. Write there and tell them it is in their
+  personal notes.
 - **A personal plugin holds only its owner's skills and tools**
-  (`{{pluginsDir}}/personal-<id>/`), with each skill's own files (references,
-  scripts, assets) in that skill's folder, and never a note or any other
-  document. When the user wants knowledge kept private, ask where under
-  `{{knowledgeBaseDir}}/` it should go, and say that a folder there can be
-  restricted so only they can read it. If they insist on
-  the personal plugin, decline and say why: only they would ever find it, and
-  never where the organisation looks for knowledge. Then offer a place under
-  `{{knowledgeBaseDir}}/` again.
-- **When the place does not exist, or nothing fits, ask.** If the user names a
-  folder that is not there, or the file is of a kind this knowledge base has no
-  home for, say so and ask. A wrong guess is found much later than a question.
+  (`{{pluginsDir}}/personal/<email part>-<id>/`, from `my_plugin`), with each
+  skill's own files (references, scripts, assets) in that skill's folder, and
+  never a note or any other document.
+- **Anything else: you choose the place.** Read the layout and put the file
+  where it belongs. When you cannot tell, ask
+  the person about the business, not the folders: who else should see this,
+  which team, customer or project it belongs to. Derive the place from the
+  answer. Do not ask for a folder, a path or a branch unless the person spoke
+  in those terms first. If they name a folder that is not there, say so and
+  ask.
 
 ### A team's first project
 

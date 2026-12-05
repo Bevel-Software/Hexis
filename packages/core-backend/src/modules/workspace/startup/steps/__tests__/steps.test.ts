@@ -12,6 +12,7 @@ import { GroupsToPluginsStep } from '../groups-to-plugins.step.js';
 import { PluginDisplayNamesStep } from '../plugin-display-names.step.js';
 import { PluginManifestsStep } from '../plugin-manifests.step.js';
 import { PersonalSpacesStep } from '../personal-spaces.step.js';
+import { PersonalPluginsLayoutStep, claimedBy } from '../personal-plugins-layout.step.js';
 import { RolesYamlStep } from '../roles-yaml.step.js';
 import { TemplateFilesStep } from '../template-files.step.js';
 import { buildSeedTree } from '../seed-tree.js';
@@ -1315,6 +1316,175 @@ describe('PersonalSpacesStep', () => {
     await makeRunner([new PersonalSpacesStep(realDisk(), kbContext)]).runAll();
     const again = await checkout(DEFAULT_BRANCH);
     expect((await git(again, ['rev-list', '--count', 'HEAD'])).trim()).toBe('2');
+  });
+});
+
+describe('PersonalPluginsLayoutStep', () => {
+  // A personal plugin as the old layout made it: its manifest (identifier and
+  // the name its owner gave it), its rules, a skill.
+  const PLUGIN = (id: string, shown: string) => ({
+    [`Plugins/personal-${id}/plugin.json`]: JSON.stringify({ name: `personal-${id}`, displayName: shown }),
+    [`Plugins/personal-${id}/access.md`]: '---\nread:\n  - deny everyone\n  - Ali <ali@x.io>\n---\nread:\n  - deny everyone\n  - Ali <ali@x.io>\n',
+    [`Plugins/personal-${id}/skills/weekly/SKILL.md`]: '# Weekly\n',
+  });
+  const OWNERS: Record<string, string> = { u1: 'ali.vega@x.io' };
+  const lookup = async (id: string) => OWNERS[id] ?? null;
+
+  /** What the runner's `partial` warning carried. */
+  const partialReason = (warn: { mock: { calls: unknown[][] } }) =>
+    warn.mock.calls.flat().map(String).filter((l) => l.includes('personal-plugins-layout: partial')).join(' ');
+
+  it('moves every personal plugin to Plugins/personal/<email part>-<id>, or <id> when the owner is gone, on every branch, once', async () => {
+    const seed = await seedUpstream({ ...(await fullScaffold()), ...PLUGIN('u1', 'My kit'), ...PLUGIN('u9', 'Old kit') });
+    await git(seed, ['checkout', '-b', 'ali/draft']);
+    await fs.writeFile(path.join(seed, 'Plugins/personal-u1/skills/weekly/SKILL.md'), '# Weekly, edited on a draft\n');
+    await git(seed, ['commit', '-am', 'edit on a draft']);
+    await git(seed, ['push', 'origin', 'ali/draft']);
+
+    await makeRunner([new PersonalPluginsLayoutStep(realDisk(), kbContext, lookup)]).runAll();
+
+    for (const branch of [...PROTECTED, 'ali/draft']) {
+      const dir = await checkout(branch);
+      expect(await exists(dir, 'Plugins/personal-u1'), branch).toBe(false);
+      expect(await exists(dir, 'Plugins/personal-u9'), branch).toBe(false);
+      // Nothing but the path changed: the identifier, the name its owner gave it, its rules, its skills.
+      expect(await readJson(dir, 'Plugins/personal/ali.vega-u1/plugin.json')).toEqual({ name: 'personal-u1', displayName: 'My kit' });
+      expect(await fs.readFile(path.join(dir, 'Plugins/personal/ali.vega-u1/access.md'), 'utf8')).toBe(PLUGIN('u1', '')['Plugins/personal-u1/access.md']);
+      expect(await readJson(dir, 'Plugins/personal/u9/plugin.json')).toEqual({ name: 'personal-u9', displayName: 'Old kit' });
+      // Its skills too, each branch with its own: the draft keeps its edit, at the new path.
+      expect(await fs.readFile(path.join(dir, 'Plugins/personal/ali.vega-u1/skills/weekly/SKILL.md'), 'utf8'), branch).toBe(
+        branch === 'ali/draft' ? '# Weekly, edited on a draft\n' : '# Weekly\n',
+      );
+      expect(await fs.readFile(path.join(dir, 'Plugins/personal/u9/skills/weekly/SKILL.md'), 'utf8'), branch).toBe('# Weekly\n');
+    }
+    const main = await checkout(DEFAULT_BRANCH);
+    const log = (await git(main, ['log', '-1', '--format=%B'])).trim();
+    expect(log).toContain('Move 2 personal plugins to Plugins/personal/');
+    expect(log).toContain('Plugins/personal-u1 → Plugins/personal/ali.vega-u1');
+    expect(log).toContain('Plugins/personal-u9 → Plugins/personal/u9');
+
+    // Already moved: the next start moves nothing and commits nothing.
+    await makeRunner([new PersonalPluginsLayoutStep(realDisk(), kbContext, lookup)]).runAll();
+    expect((await git(await checkout(DEFAULT_BRANCH), ['rev-list', '--count', 'HEAD'])).trim()).toBe('2');
+  });
+
+  it('moves nothing when Plugins/personal is already a plugin, says which folders stayed and why, and the start goes on', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await seedUpstream({
+      ...(await fullScaffold()),
+      ...PLUGIN('u1', 'My kit'),
+      'Plugins/personal/plugin.json': '{"name":"personal-tools"}',
+      'Plugins/personal/access.md': '---\nread:\n  - everyone\n---\n',
+    });
+    await expect(makeRunner([new PersonalPluginsLayoutStep(realDisk(), kbContext, lookup)]).runAll()).resolves.toBeUndefined();
+    const dir = await checkout(DEFAULT_BRANCH);
+    expect(await exists(dir, 'Plugins/personal-u1/plugin.json')).toBe(true);
+    expect(await exists(dir, 'Plugins/personal/ali.vega-u1')).toBe(false);
+    expect(partialReason(warn)).toMatch(/Plugins\/personal-u1 \(Plugins\/personal is already a plugin or a folder of other content \(it holds access\.md\)\)/);
+  });
+
+  it('then the step that closes personal folders leaves the subfolders of a plugin named personal as they are', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const OPEN = '---\nread:\n  - everyone\n---\nread:\n  - everyone\n';
+    await seedUpstream({
+      ...(await fullScaffold()),
+      'Plugins/personal/plugin.json': '{"name":"personal-tools"}',
+      'Plugins/personal/access.md': '---\nread:\n  - everyone\n---\n',
+      'Plugins/personal/skills/access.md': OPEN,
+    });
+    await makeRunner([
+      new PersonalPluginsLayoutStep(realDisk(), kbContext, lookup),
+      new PersonalSpacesStep(realDisk(), kbContext),
+    ]).runAll();
+    const dir = await checkout(DEFAULT_BRANCH);
+    expect(await fs.readFile(path.join(dir, 'Plugins/personal/skills/access.md'), 'utf8')).toBe(OPEN);
+  });
+
+  it('reads Plugins/personal as claimed only by a file the walk does not skip', () => {
+    const file = (name: string) => ({ name, isDirectory: () => false });
+    const folder = (name: string) => ({ name, isDirectory: () => true });
+    expect(claimedBy([folder('ali-u1'), file('.DS_Store'), file('node_modules')])).toBeNull();
+    expect(claimedBy([folder('ali-u1'), file('node_modules'), file('plugin.json')])).toBe('plugin.json');
+  });
+
+  it('leaves a folder whose owner cannot be looked up where it is, and moves the rest', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await seedUpstream({ ...(await fullScaffold()), ...PLUGIN('u1', 'My kit'), ...PLUGIN('u5', 'Kit five') });
+    const failing = async (id: string) => {
+      if (id === 'u5') throw new Error('database unavailable');
+      return lookup(id);
+    };
+    await makeRunner([new PersonalPluginsLayoutStep(realDisk(), kbContext, failing)]).runAll();
+    const dir = await checkout(DEFAULT_BRANCH);
+    expect(await exists(dir, 'Plugins/personal/ali.vega-u1/plugin.json')).toBe(true);
+    expect(await exists(dir, 'Plugins/personal-u5/plugin.json')).toBe(true);
+    expect(partialReason(warn)).toMatch(/Plugins\/personal-u5 \(its owner could not be looked up: database unavailable\)/);
+  });
+
+  it('leaves a folder that is only named personal-… where it is: its manifest does not carry the name', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await seedUpstream({
+      ...(await fullScaffold()),
+      ...PLUGIN('u1', 'My kit'),
+      'Plugins/personal-finance/plugin.json': JSON.stringify({ name: 'finance-tools' }),
+      'Plugins/personal-finance/skills/budget/SKILL.md': '# Budget\n',
+      'Plugins/personal-notes/readme.md': 'no manifest\n',
+    });
+    await makeRunner([new PersonalPluginsLayoutStep(realDisk(), kbContext, lookup)]).runAll();
+    const dir = await checkout(DEFAULT_BRANCH);
+    expect(await exists(dir, 'Plugins/personal/ali.vega-u1/plugin.json')).toBe(true);
+    expect(await exists(dir, 'Plugins/personal-finance/skills/budget/SKILL.md')).toBe(true);
+    expect(await exists(dir, 'Plugins/personal-notes/readme.md')).toBe(true);
+    expect(await exists(dir, 'Plugins/personal/finance')).toBe(false);
+    expect(partialReason(warn)).toMatch(/Plugins\/personal-finance \(its plugin\.json does not name it personal-finance/);
+    expect(partialReason(warn)).toMatch(/Plugins\/personal-notes \(its plugin\.json does not name it personal-notes/);
+  });
+
+  it('says a manifest that could not be read as that, not as a folder that is no personal plugin', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await seedUpstream({ ...(await fullScaffold()), ...PLUGIN('u1', 'My kit'), ...PLUGIN('u5', 'Kit five') });
+    const disk = realDisk();
+    const read = disk.readTextFile.bind(disk);
+    disk.readTextFile = async (p: string) => {
+      if (p.endsWith(path.join('personal-u5', 'plugin.json'))) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      return read(p);
+    };
+    await makeRunner([new PersonalPluginsLayoutStep(disk, kbContext, lookup)]).runAll();
+    const dir = await checkout(DEFAULT_BRANCH);
+    expect(await exists(dir, 'Plugins/personal/ali.vega-u1/plugin.json')).toBe(true);
+    expect(await exists(dir, 'Plugins/personal-u5/plugin.json')).toBe(true);
+    expect(partialReason(warn)).toMatch(/Plugins\/personal-u5 \(its plugin\.json could not be read: permission denied\)/);
+    expect(partialReason(warn)).not.toMatch(/personal-u5 \(its plugin\.json does not name it/);
+  });
+
+  it('then the step that closes personal folders keeps them closed under both roots', async () => {
+    const LEGACY = '---\nread:\n  - Ali <ali@x.io>\nowner:\n  - Ali <ali@x.io>\n---\nread: []\n';
+    await seedUpstream({
+      ...(await fullScaffold()),
+      'Plugins/personal-u1/plugin.json': '{"name":"personal-u1"}',
+      'Plugins/personal-u1/access.md': LEGACY,
+      // The seeded shape, its folder's denial since removed by hand.
+      'KnowledgeBase/personal/ali-u1/access.md': '---\nread:\n  - deny everyone\n  - Ali <ali@x.io>\n---\nread:\n  - Ali <ali@x.io>\n',
+      // Folders the knowledge base already kept there, one under rules of its
+      // own: not personal spaces, and left exactly as they are.
+      'KnowledgeBase/personal/team/notes.md': 'notes\n',
+      'KnowledgeBase/personal/shared/access.md': '---\nread:\n  - everyone\n---\nwrite:\n  - Admin\n',
+    });
+    await makeRunner([
+      new PersonalPluginsLayoutStep(realDisk(), kbContext, lookup),
+      new PersonalSpacesStep(realDisk(), kbContext),
+    ]).runAll();
+    const dir = await checkout(DEFAULT_BRANCH);
+    expect(norm(await fs.readFile(path.join(dir, 'Plugins/personal/ali.vega-u1/access.md'), 'utf8'))).toMatch(
+      /---\nread:\n {2}- Ali <ali@x.io>\n {2}- deny everyone\n/,
+    );
+    const knowledge = norm(await fs.readFile(path.join(dir, 'KnowledgeBase/personal/ali-u1/access.md'), 'utf8'));
+    expect(knowledge.slice(knowledge.indexOf('\n---\n', 4) + 5)).toMatch(/read:\n {2}- Ali <ali@x.io>\n {2}- deny everyone/);
+    expect(await fs.readFile(path.join(dir, 'KnowledgeBase/personal/shared/access.md'), 'utf8')).toBe(
+      '---\nread:\n  - everyone\n---\nwrite:\n  - Admin\n',
+    );
+    expect(await fs.readFile(path.join(dir, 'KnowledgeBase/personal/team/notes.md'), 'utf8')).toBe('notes\n');
+    expect(await exists(dir, 'KnowledgeBase/personal/team/access.md')).toBe(false);
   });
 });
 

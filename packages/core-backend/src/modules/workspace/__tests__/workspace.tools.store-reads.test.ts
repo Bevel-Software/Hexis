@@ -20,6 +20,7 @@ import { ToolDescriptionNotes } from '../agent-access.gate.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import type { WorkspaceService } from '../workspace.service.js';
+import { personalAccessMd } from '../../plugins/index.js';
 
 /**
  * The agent tools that only read (read_file, list_files, file_stat), on a
@@ -36,6 +37,8 @@ const KB_DIR = 'knowledge-base';
 const DRAFT = 'ann/draft';
 const WS = encodeURIComponent(DRAFT);
 const ME = { id: 'u1', email: 'mem@x.io', name: 'Mem' };
+/** Who the tools are called as: `ME` unless a test says otherwise. */
+let caller = ME;
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
@@ -103,6 +106,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  caller = ME;
   if (httpServer) await new Promise<void>((r) => httpServer!.close(() => r()));
   httpServer = undefined;
   await extractor?.close();
@@ -120,7 +124,7 @@ async function start(
   accessControl.readCheckoutlessFromStore();
   extractor = new WorkerDocumentExtractor();
   const resolve = createToolContextResolver({
-    authService: { getUserById: async () => ME } as never,
+    authService: { getUserById: async () => caller } as never,
     workspaceService: service,
     versionControlService: (write?.versionControl ?? {}) as never,
     events: {} as never,
@@ -254,7 +258,9 @@ describe('the read tools on a draft with no checkout', () => {
     expect(answer(3).status).toBe(200);
     expect(JSON.stringify(answer(3).body)).toContain('Notes.md');
     expect(JSON.stringify(answer(3).body)).toContain('{"name":"data.csv","type":"file","size":8'); // a,b 1,2
-    expect(answer(4).status).toBe(200);
+    // Closed/ is the admins': its listing answers as a path that is not there.
+    expect(answer(4).status).toBe(404);
+    expect(answer(5).status).toBe(404);
     expect(JSON.stringify(answer(4).body)).not.toContain('Secret.md');
     expect(answer(10).body).toMatchObject({ content: DRAFT_FILES['KnowledgeBase/Team/Notes.md'] });
     expect(answer(13).status).toBe(403); // Closed/ is the admins'
@@ -368,4 +374,71 @@ describe('the read tools on a draft with no checkout', () => {
     expect(JSON.stringify(listed.body)).toContain('Fresh');
     expect(await exists(workspaceDir())).toBe(false);
   }, 120_000);
+});
+
+describe('list_files in a folder closed to the caller', () => {
+  // Board/ is the admins'; Board/Projects/Shared/ is opened to the members.
+  // personal/ali-u1/ is Ali's personal folder, closed to everyone else.
+  const PERSONAL = 'KnowledgeBase/personal/ali-u1';
+  const CLOSED: Record<string, string> = {
+    'KnowledgeBase/Board/access.md': '---\nread:\n  - deny everyone\n  - Admin\n---\n',
+    'KnowledgeBase/Board/minutes.md': 'closed\n',
+    'KnowledgeBase/Board/Closed/Deeper/plan.md': 'closed\n',
+    'KnowledgeBase/Board/Projects/Other/x.md': 'closed\n',
+    'KnowledgeBase/Board/Projects/Shared/access.md': '---\nread:\n  - Member\n---\n',
+    'KnowledgeBase/Board/Projects/Shared/agenda.md': 'shared\n',
+    [`${PERSONAL}/access.md`]: personalAccessMd({ name: 'Ali Vega', email: 'ali@x.io' }),
+    [`${PERSONAL}/diary.md`]: 'private\n',
+    [`${PERSONAL}/Project Notes/Deep/plan.md`]: 'a private plan\n',
+    [`${PERSONAL}/Empty/.gitkeep`]: '',
+  };
+
+  async function seeded(): Promise<string> {
+    const seed = path.join(root, 'seed');
+    await writeAll(seed, CLOSED);
+    await git(seed, ['add', '-A']);
+    await git(seed, ['commit', '-qm', 'closed folders']);
+    await git(seed, ['push', '-q', 'origin', DRAFT]);
+    return start(workspaces());
+  }
+  const list = async (base: string, at: string) => {
+    const { status, body } = (await call(base, 'list_files', { path: at })) as { status: number; body: { entries?: { name: string }[] } };
+    return { status, names: body.entries?.map((e) => e.name).sort() ?? null };
+  };
+  /** The answer, with the path it names taken out, so two paths' answers compare. */
+  const listing = async (base: string, at: string) => {
+    const { status, body } = (await call(base, 'list_files', { path: at })) as { status: number; body: unknown };
+    return { status, body: JSON.stringify(body).split(at).join('<path>') };
+  };
+
+  it('names the way to what the caller may read below it and nothing else', async () => {
+    const base = await seeded();
+    expect(await list(base, 'KnowledgeBase/Board')).toEqual({ status: 200, names: ['Projects'] });
+    expect(await list(base, 'KnowledgeBase/Board/Projects')).toEqual({ status: 200, names: ['Shared'] });
+    expect(await list(base, 'KnowledgeBase/Board/Projects/Shared')).toEqual({ status: 200, names: ['access.md', 'agenda.md'] });
+    for (const at of ['KnowledgeBase/Board/Closed', 'KnowledgeBase/Board/Closed/Deeper', 'KnowledgeBase/Board/Projects/Other']) {
+      expect(await list(base, at), at).toEqual({ status: 404, names: null });
+    }
+    // A folder the caller may read is listed as before, closed subfolders included.
+    expect((await list(base, 'KnowledgeBase')).names).toEqual(expect.arrayContaining(['Board']));
+  }, 120_000);
+
+  for (const who of [
+    { id: 'u2', email: 'admin@x.io', name: 'Admin' },
+    { id: 'u1', email: 'mem@x.io', name: 'Mem' },
+  ]) {
+    it(`names nothing inside another person's personal folder to ${who.email}, at any depth`, async () => {
+      caller = who;
+      const base = await seeded();
+      const missing = await listing(base, 'KnowledgeBase/personal/nobody-u9');
+      expect(missing.status).toBe(404);
+      // Nor is the folder itself named by the listing of the one that holds everybody's.
+      expect(await list(base, 'KnowledgeBase/personal')).toEqual({ status: 200, names: [] });
+      for (const at of [PERSONAL, `${PERSONAL}/`, `${PERSONAL}/Project Notes`, `${PERSONAL}/Project Notes/Deep`, `${PERSONAL}/Empty`]) {
+        const answer = await listing(base, at);
+        expect(answer, at).toEqual(missing);
+        expect(answer.body, at).not.toContain('Project Notes');
+      }
+    }, 120_000);
+  }
 });

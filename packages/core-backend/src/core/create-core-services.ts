@@ -36,6 +36,7 @@ import { GroupsToPluginsStep } from '../modules/workspace/startup/steps/groups-t
 import { PluginDisplayNamesStep } from '../modules/workspace/startup/steps/plugin-display-names.step.js';
 import { PluginManifestsStep } from '../modules/workspace/startup/steps/plugin-manifests.step.js';
 import { PersonalSpacesStep } from '../modules/workspace/startup/steps/personal-spaces.step.js';
+import { PersonalPluginsLayoutStep } from '../modules/workspace/startup/steps/personal-plugins-layout.step.js';
 import { TemplateFilesStep } from '../modules/workspace/startup/steps/template-files.step.js';
 import { RolesYamlStep } from '../modules/workspace/startup/steps/roles-yaml.step.js';
 import { buildSeedTree } from '../modules/workspace/startup/steps/seed-tree.js';
@@ -208,6 +209,7 @@ import { McpService } from '../modules/mcp/mcp.service.js';
 import { ManualInHand } from '../modules/mcp/manual-in-hand.js';
 import { registerCallable } from '@utcp/direct-call';
 import { AgentAuditService, retentionDaysFrom } from '../modules/audit/agent-audit.service.js';
+import { isUuid } from '../modules/audit/audit.contract.js';
 import { readAgentPreamble, type AgentPreambleReader } from '../modules/agent-instructions/index.js';
 import {
   agentGuideSections,
@@ -1008,6 +1010,14 @@ async function buildCoreServices(
     // backfill then has nothing to do for it. Ordered the other way, the
     // backfill would walk a tree still missing those manifests.
     new PluginDisplayNamesStep(startupFs, kb),
+    // Before the step that keeps personal folders closed, so it visits each
+    // at the path it is left at. The owner's email names the new folder;
+    // looked up FORWARD (the accounts are wired below, and the phase runs
+    // after this function returns). An id no account can have — ids are
+    // UUIDs — names an owner who is gone.
+    new PersonalPluginsLayoutStep(startupFs, kb, async (userId) =>
+      isUuid(userId) ? ((await authService.getUserById(userId))?.email ?? null) : null,
+    ),
     new PersonalSpacesStep(startupFs, kb),
     new TemplateFilesStep(disk, kb, extraDirs),
     new RolesYamlStep(disk, [config.adminEmail]),

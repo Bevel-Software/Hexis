@@ -57,6 +57,7 @@ import {
   isRepositoryOwnFile,
   repositoryOwnFileDeleteRefusal,
   entryExistsMessage,
+  PERSONAL_DIR,
   type ExistingEntryKind,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
@@ -165,10 +166,9 @@ async function assertCanRead(gate: ReadGate, wsPath: string): Promise<void> {
 
 /**
  * Drop the file entries the caller may not read from a directory listing.
- * Directory entries and non-KB files are always kept (a directory itself has
- * no `read:` verdict; its restricted children are filtered when read/listed) —
- * this is the AGENT's inclusion policy and differs from the explorer tree,
- * which hides restricted directories outright. Uses the FULL `canReadBatch`
+ * Directory entries and non-KB files are kept here; `list_files` then narrows
+ * a listing of a folder the caller may not read to the way to what they may
+ * read below it, by the explorer tree's own walk. Uses the FULL `canReadBatch`
  * (per-node frontmatter honoured), via the shared `resolveReadableMap`. One
  * batched ACL load per directory.
  */
@@ -185,6 +185,14 @@ async function filterReadableEntries(
   if (fileWsPaths.length === 0) return entries;
   const readable = await readableFiles(gate, fileWsPaths);
   return entries.filter((e) => e.type === 'directory' || readable.has(dir ? `${dir}/${e.name}` : e.name));
+}
+
+/**
+ * May the caller read the folder (or file) `wsPath` itself? A path outside the
+ * repository, the repository folder and the workspace root carry no rules.
+ */
+async function readableAt(gate: ReadGate, wsPath: string): Promise<boolean> {
+  return (await readableFiles(gate, [wsPath])).has(wsPath);
 }
 
 /**
@@ -1302,7 +1310,7 @@ export function archiveEntryJudge(
       // corrected-path reason, like any other refused entry.
       assertInsideRepo(wsPath, kb.kbDirName);
       assertNoGitInternalsSegment(wsPath);
-      assertRepoRootNameFree(wsPath, kb.kbDirName);
+      assertRepoRootNameFree(wsPath, kb.kbDirName, kb.layout.pluginsDir);
       if (ruleFileOf(wsPath, wsPath) === 'never') throw neverRefusal(wsPath);
       await also?.(wsPath);
       if (kind === 'file') return;
@@ -2239,7 +2247,7 @@ export function registerWorkspaceTools(
           // CREATES at, never on a source, so an existing reserved folder can
           // still be moved out of or deleted.
           const creates = RESERVED_ROOT_NAME_TARGETS[spec.name];
-          if (creates) assertRepoRootNameFreeArgs(normalized, kbDirName, creates);
+          if (creates) assertRepoRootNameFreeArgs(normalized, kbDirName, creates, kb.layout.pluginsDir);
           // The git folder is refused before the handler — and so before the
           // write-denial wrapper below, which would otherwise offer to propose
           // a change to it.
@@ -2766,19 +2774,45 @@ export function registerWorkspaceTools(
       const fs = await readFilesystem(ctx, a.branch as string);
       // A missing folder (ENOENT) and a file named as one (ENOTDIR) are both
       // the caller's path to correct: the one not_found answer, not a 500.
-      // No read gate stands in front: folders are never gated (a listing
-      // shows every subfolder), so the 404 tells nothing the parent's
-      // listing does not; only files are filtered, below.
+      // The folder itself is judged after the read, below: one the caller
+      // may not read answers this same 404 when nothing readable lies
+      // beneath it.
       const entries = withoutPlaceholder(
         (await orNotFound(dir, () => fs.readdir(dir || '.'), 'Nothing to list')) as DirEntry[],
       );
-      const filtered = await filterReadableEntries(readGateFor(a.branch as string, ctx), dir, entries);
+      const gate = readGateFor(a.branch as string, ctx);
+      const filtered = await filterReadableEntries(gate, dir, entries);
+      // A folder the caller may not read shows only the way to what they may
+      // read below it, as the explorer tree does; with nothing on that way it
+      // answers what a path that is not there answers, so another person's
+      // personal folder names nothing of what is inside.
+      const readable = await readableAt(gate, dir);
+      // `<root>/personal/` holds one folder per person, each named by their
+      // email part and id. The caller may read the parent, so without this it
+      // would name every person's folder: who has one, and every id.
+      const rel = toKbRelative(dir, kbDirName);
+      const { knowledgeBaseDir, pluginsDir } = kb.layout;
+      const holdsPersonalFolders = rel === `${knowledgeBaseDir}/${PERSONAL_DIR}` || rel === `${pluginsDir}/${PERSONAL_DIR}`;
+      let listed = filtered;
+      if (!readable || holdsPersonalFolders) {
+        // The explorer tree's walk of this folder, with the same read filter:
+        // what it keeps directly inside is the way through.
+        const tree = await ctx.workspaceService.listFilesUnder(gate.workspaceId, dir, {
+          readFilter: async (paths) => {
+            const ok = await readableFiles(gate, paths);
+            return new Map(paths.map((p) => [p, ok.has(p)]));
+          },
+        });
+        const through = new Set((tree?.children ?? []).map((c) => c.name));
+        listed = filtered.filter((e) => through.has(e.name));
+      }
+      if (!readable && listed.length === 0) throw notFound(dir, 'Nothing to list');
       // One batch for the listing. A folder is judged at its own path, whose
       // rules (its `access.md` and those above it) are what a file added
       // directly inside it would get.
       const wsPathOf = (e: DirEntry): string => (dir ? `${dir}/${e.name}` : e.name);
-      const verdicts = await canWriteAt(ctx, filtered.map(wsPathOf));
-      return { path: a.path ?? '', entries: filtered.map((e) => ({ ...e, canWrite: verdicts.get(wsPathOf(e)) === true })) };
+      const verdicts = await canWriteAt(ctx, listed.map(wsPathOf));
+      return { path: a.path ?? '', entries: listed.map((e) => ({ ...e, canWrite: verdicts.get(wsPathOf(e)) === true })) };
     },
   });
 

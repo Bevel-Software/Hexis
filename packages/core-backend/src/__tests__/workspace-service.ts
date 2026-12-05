@@ -3,6 +3,7 @@ import { NodeGitRunner } from '../modules/version-control/git/node-git-runner.js
 import type { IGitRunner } from '../shared/git.contract.js';
 import type { ITreeWalker } from '../shared/fs.contract.js';
 import type { KbContext } from '../shared/kb-context.js';
+import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { KbRepository, repositoryDirFor } from '../modules/workspace/kb-repository.js';
 import type { IKbRepository } from '../modules/workspace/kb-repository.contract.js';
 import { WorkspaceService } from '../modules/workspace/workspace.service.js';
@@ -49,7 +50,19 @@ export function newWorkspaceService(
   return new WorkspaceService(
     workspacesRoot,
     kbRepoUrl,
-    kb,
+    // A suite that names no layout gets the default one, as a fresh deployment
+    // does. Read THROUGH `kb`, never copied: a context's names are getters.
+    'layout' in kb
+      ? (kb as Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout'>)
+      : {
+          get kbDirName() {
+            return kb.kbDirName;
+          },
+          get defaultBranch() {
+            return kb.defaultBranch;
+          },
+          layout: DEFAULT_KB_LAYOUT,
+        },
     disk,
     gitRunner,
     setAsideRoot,

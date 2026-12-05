@@ -326,52 +326,69 @@ describe('what the guide tells an agent', () => {
    * Nothing under the plugins root is in the knowledge graph, and a personal
    * plugin is readable only by its owner — so a note filed there is never found
    * as knowledge again, by anyone. Agents asked to "save this for me" were
-   * taking "a personal space" as the place to put it.
+   * taking "a personal space" as the place to put it. What the person calls
+   * private now has a home of its own, the personal knowledge folder, and the
+   * agent puts it there without a question.
    */
-  it('says a personal plugin holds only skills and tools, and what to do when a user wants a note private', async () => {
+  it('says what is private goes in the personal knowledge folder without a question, and a personal plugin holds only skills and tools', async () => {
     const guide = await composeAgentGuide({ knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' });
     const placement = section(guide, '## Where a new file goes').replace(/\s+/g, ' ');
+    expect(placement).toContain('What the person calls private goes in their personal knowledge folder, without a question.');
+    expect(placement).toContain('`my_knowledge_folder`');
+    expect(placement).toContain('Docs/personal/<email part>-<id>/');
     expect(placement).toContain("A personal plugin holds only its owner's skills and tools");
-    expect(placement).toContain('Extensions/personal-<id>/');
+    expect(placement).toContain('Extensions/personal/<email part>-<id>/');
     // A skill's own bundled files are part of the skill and stay welcome, so the
     // rule does not deter an agent from writing a COMPLETE skill.
     expect(placement).toContain("each skill's own files");
     expect(placement).toContain("in that skill's folder");
     expect(placement).toContain('never a note or any other document');
-    // A private request gets a question and the restrictable folder, in the
-    // deployment's own root name.
-    expect(placement).toContain('ask where under `Docs/` it should go');
-    expect(placement).toContain('restricted so only they can read it');
-    // And when the user insists, the agent declines, says why, and offers again.
-    expect(placement).toContain('If they insist on the personal plugin, decline');
-    expect(placement).toContain('only they would ever find it, and never where the organisation looks for knowledge');
-    expect(placement).toContain('offer a place under `Docs/` again');
+    // The September rule (ask where under the knowledge root) is gone.
+    expect(placement).not.toContain('ask where under');
+    expect(placement).not.toContain('If they insist on the personal plugin');
     // Nothing tells the agent to move or flag documents already filed there.
     expect(placement).not.toMatch(/\bmove (them|it|any)\b/);
+  });
+
+  /**
+   * Most people do not know there are folders behind the chat. For anything
+   * that is not private the agent chooses the place, and a question it must
+   * ask is about the business, never about folders.
+   */
+  it('says the agent chooses the place, asks about the business when it cannot tell, and never asks for a folder, path or branch unprompted', async () => {
+    const placement = section(await composeAgentGuide(DEFAULT_KB_LAYOUT), '## Where a new file goes').replace(/\s+/g, ' ');
+    expect(placement).toContain('Anything else: you choose the place.');
+    expect(placement).toContain('Read the layout');
+    expect(placement).toContain('ask the person about the business, not the folders: who else should see this, which team, customer or project it belongs to');
+    expect(placement).toContain('Derive the place from the answer.');
+    expect(placement).toContain('Do not ask for a folder, a path or a branch unless the person spoke in those terms first.');
   });
 
   /**
    * Every agent-facing mention of the folder calls it the "personal plugin" —
    * the name the app itself shows. The three phrases the guide used instead are
    * what an agent matched "keep this private" against, so they are pinned out
-   * of the WHOLE guide rather than out of one section.
+   * of the WHOLE guide rather than out of one section. And every rendered
+   * section names the shared layout, never the retired `personal-<id>`.
    */
-  it('calls the folder the "personal plugin" everywhere, and no longer a "space"', async () => {
+  it('calls the folder the "personal plugin" everywhere, names the new paths, and no longer a "space"', async () => {
     for (const layout of [DEFAULT_KB_LAYOUT, { knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' }]) {
       const guide = await composeAgentGuide(layout);
-      for (const retired of ['personal space', 'private space', 'own space']) {
+      for (const retired of ['personal space', 'private space', 'own space', 'personal-<id>']) {
         expect(guide, retired).not.toContain(retired);
       }
       const plugins = 'pluginsDir' in layout ? layout.pluginsDir : DEFAULT_KB_LAYOUT.pluginsDir;
-      // The four places that introduce it: the `my_plugin` bullet, the sentence
+      const knowledge = 'knowledgeBaseDir' in layout ? layout.knowledgeBaseDir : DEFAULT_KB_LAYOUT.knowledgeBaseDir;
+      // The places that introduce it: the `my_plugin` bullet, the sentence
       // on moving a skill, the placement rule, and the `everyone` note.
       const prose = guide.replace(/\s+/g, ' ');
-      expect(prose).toContain(`\`my_plugin\`: the user's personal plugin, \`${plugins}/personal-<id>/\`, created on first use.`);
+      expect(prose).toContain(`\`my_plugin\`: the user's personal plugin, \`${plugins}/personal/<email part>-<id>/\`, created on first use.`);
       expect(prose).toContain('A skill moves from a personal plugin to a shared one by moving its folder.');
       expect(prose).toContain("A person's private skill goes in their personal plugin");
       expect(prose).toContain(
-        `A person's personal plugin (\`${plugins}/personal-<id>/\`) grants its owner access and denies \`everyone\` outright`,
+        `A person's personal folders (\`${knowledge}/personal/<email part>-<id>/\` and \`${plugins}/personal/<email part>-<id>/\`) grant their owner access and deny \`everyone\` outright`,
       );
+      expect(prose).toContain(`${knowledge}/personal/<email part>-<id>/`);
     }
   });
 
