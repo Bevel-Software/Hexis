@@ -10,6 +10,14 @@
  * the same contract without any change to the loader or the tools.
  */
 
+import type { Database } from '../database/index.js';
+
+/**
+ * A drizzle client a caller lends the vault for one operation — its own
+ * transaction, usually — so a removal runs under that caller's lock scope.
+ */
+export type ManagedRowsWriter = Pick<Database, 'select' | 'delete'>;
+
 export type SecretKind = 'static' | 'oauth';
 
 /** A secret as shown in listings — NEVER carries the value or token material. */
@@ -138,6 +146,8 @@ export interface DeliveredTokenSet {
  * managed app's client secret (this deployment never does). Throws
  * {@link SecretOAuthError} with the broker's `providerStatus` on a refusal,
  * so the vault tells a dead grant (400/401 → wipe) from an outage (keep).
+ * The vault bounds the call (15 s): a broker that does not answer by then
+ * is an outage, the stale token is served, and the next call asks again.
  */
 export interface ManagedTokenRefresher {
   refresh(ref: ManagedSignInRef, refreshToken: string): Promise<DeliveredTokenSet>;
@@ -383,8 +393,15 @@ export interface ISecretsVaultService {
     tokens: DeliveredTokenSet;
     account?: string;
   }): Promise<void>;
-  /** Revoke (where the provider allows) and delete every managed sign-in of one user — deprovisioning. */
-  removeManagedRowsOfUser(userId: string): Promise<number>;
+  /**
+   * Revoke (where the provider allows) and delete every managed sign-in of
+   * one user — deprovisioning. With `within`, the same inside the caller's
+   * transaction: the rows are locked until it commits, so a sign-in landing
+   * meanwhile finds no row (an account erasure runs this beside the user
+   * row's deletion). Throws when a row could not be settled, so the caller
+   * never believes the person holds nothing.
+   */
+  removeManagedRowsOfUser(userId: string, within?: ManagedRowsWriter): Promise<number>;
 
   /**
    * Resolve the injectable value for a UTCP variable `key` — the only reader of
@@ -446,16 +463,6 @@ export class SecretOAuthError extends Error {
   }
 }
 
-/**
- * Whether an OAuth token's granted scopes cover a tool's currently-required scopes:
- * every required scope must be among the granted ones. No required scopes → trivially
- * covered. Granted scopes unknown (a token minted before we recorded them, `undefined`)
- * → NOT covered when anything is required, so the caller is safely routed to re-auth
- * rather than hitting an opaque provider error. `granted` is the space-delimited string
- * the provider echoed (`SecretConfigStatus.grantedScopes`); `required` is the manual's
- * declared list. Lives here (a leaf, dependency-free) so both the MCP pre-check and the
- * connect route can share one definition without crossing module boundaries.
- */
 // Google canonicalizes the OIDC convenience aliases `email`/`profile` to its
 // userinfo.* URLs in the `scope` string it echoes at token grant, so a token asked
 // for `email` comes back carrying `https://www.googleapis.com/auth/userinfo.email`.
@@ -480,19 +487,45 @@ function canonicalizeScope(s: string): string {
   return SCOPE_ALIASES[s] ?? s;
 }
 
+// Scopes that ask the provider for something other than access, and that a
+// provider need not echo in the token response's `scope`. `offline_access`
+// (OpenID Connect Core §11) asks for a refresh token: Microsoft's identity
+// platform grants it (the response carries a `refresh_token`) but never lists it
+// in `scope`, so requiring it in the echo flagged every Microsoft sign-in "needs
+// signing in again", however often the person signed in. It grants access to
+// nothing, so leaving it out of the coverage check cannot let an under-scoped
+// token through: a withheld refresh token shows where it matters, when the
+// access token expires and the refresh fails. Request-only scopes still go out
+// in the authorize request; they are only never REQUIRED back.
+const REQUEST_ONLY_SCOPES: ReadonlySet<string> = new Set(['offline_access']);
+
 /**
  * The tool's currently-required scopes NOT covered by the token's granted scopes,
  * returned in their ORIGINAL declared form (so a UI shows what the tool author
  * wrote, not the canonical spelling). Matching is by canonical form, so `email`
- * declared against a granted `.../userinfo.email` is covered. Unknown/empty granted
- * → everything required is missing (fail-closed). No required scopes → none missing.
+ * declared against a granted `.../userinfo.email` is covered. Request-only scopes
+ * (`offline_access`) are never missing. Unknown/empty granted → every other required
+ * scope is missing (fail-closed). No required scopes → none missing.
  */
 export function missingScopes(required: string[] | undefined, granted: string | undefined): string[] {
   if (!required || required.length === 0) return [];
   const grantedSet = new Set((granted ?? '').split(/\s+/).filter(Boolean).map(canonicalizeScope));
-  return required.filter((s) => !grantedSet.has(canonicalizeScope(s)));
+  return required.filter((s) => !REQUEST_ONLY_SCOPES.has(s) && !grantedSet.has(canonicalizeScope(s)));
 }
 
+/**
+ * Whether an OAuth token's granted scopes cover a tool's currently-required scopes:
+ * every required scope must be among the granted ones, except the request-only
+ * scopes (`offline_access`, see `REQUEST_ONLY_SCOPES` above), which are never
+ * required back. No required scopes, or only request-only ones → trivially covered.
+ * Granted scopes unknown (a token minted before we recorded them, `undefined`)
+ * → NOT covered when any scope other than a request-only one is required, so the
+ * caller is safely routed to re-auth rather than hitting an opaque provider error.
+ * `granted` is the space-delimited string
+ * the provider echoed (`SecretConfigStatus.grantedScopes`); `required` is the manual's
+ * declared list. Lives here (a leaf, dependency-free) so both the MCP pre-check and the
+ * connect route can share one definition without crossing module boundaries.
+ */
 export function scopesCovered(required: string[] | undefined, granted: string | undefined): boolean {
   return missingScopes(required, granted).length === 0;
 }

@@ -5,16 +5,16 @@ import path from 'node:path';
 import os from 'node:os';
 import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { NodeFs } from '../../kb-fs/node-fs.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
 import { KbPluginSource } from '../discovery/kb-plugin-source.js';
 
 import { DEFAULT_BRANCH, joinBranchFor } from '@bevel-software/platform-shared';
 import type { ChangeRequest, IVersionControlService } from '@bevel-software/platform-shared';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
-import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import type { IAccessControl } from '../../access/access-control.interface.js';
-import type { ISkillService, SkillSummary } from '../../skills/skills.contract.js';
-import type { IToolManualService, ToolManualSummary } from '../../tool-manuals/tool-manuals.contract.js';
+import type { WorkspaceService } from '../../workspace/index.js';
+import type { IAccessControl } from '../../access/index.js';
+import type { ISkillService, SkillSummary } from '../../skills/index.js';
+import type { IToolManualService, ToolManualSummary } from '../../tool-manuals/index.js';
 import { PluginIndexService } from '../plugins.service.js';
 import { createPluginCreationRoutes, createPluginsRoutes } from '../plugins.routes.js';
 import type { JoinRequestsService } from '../join-requests.service.js';
@@ -110,7 +110,9 @@ async function makeHarness(opts: HarnessOpts = {}) {
   }
 
   const workspaceService = {
-    getOrCreateForBranch: async (branch: string) => ({ id: workspaceIdForBranch(branch) }),
+    getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: workspaceIdForBranch(branch) })),
+    // A request branch is opened to be read and saved to: no checkout is asked for.
+    openForReading: vi.fn(async (branch: string) => ({ id: workspaceIdForBranch(branch) })),
     getWorkspacePath: async () => workspaceDir,
     readFile: vi.fn(async () => '---\nread:\n  - everyone\n---\nread: []\n'),
     writeFile: vi.fn(async () => undefined),
@@ -162,7 +164,7 @@ async function makeHarness(opts: HarnessOpts = {}) {
       skillService,
       toolService,
       testKbContext({ kbDirName: KB }),
-      new KbPluginSource(new NodeFs(), testKbContext({ kbDirName: KB })),
+      new KbPluginSource(realDisk(), testKbContext({ kbDirName: KB })),
     );
 
   const email = opts.email === undefined ? ALI : opts.email;
@@ -558,6 +560,9 @@ describe('/api/plugins routes', () => {
     // manifest became the identity was — so none of them is orphaned.
     const branch = joinBranchFor(ALI, 'Finance');
     expect(h.versionControl.createBranch).toHaveBeenCalledWith(wsId, branch, DEFAULT_BRANCH);
+    // Opened to be read and saved to: a checkout of the join branch is never asked for.
+    expect(h.workspaceService.openForReading).toHaveBeenCalledWith(branch);
+    expect(h.workspaceService.getOrCreateForBranch).not.toHaveBeenCalledWith(branch);
     // The write went to the plugin's access.md and added the caller to the
     // BODY's read list (folder rules), leaving the discovery frontmatter alone.
     const write = (h.workspaceService.writeFile as ReturnType<typeof vi.fn>).mock.calls[0];

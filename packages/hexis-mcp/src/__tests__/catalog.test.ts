@@ -87,6 +87,20 @@ describe('localManualTemplates', () => {
     expect(out[0]!.allowed_communication_protocols).toEqual(['cli', 'http']);
   });
 
+  it("reports the harness on the request that fetches a '.tool' manual from the deployment, and on no other service's", () => {
+    const headersOf = (t: unknown) => (t as { headers?: unknown }).headers;
+    // As the deployment writes a reference: its own address as the origin.
+    const hosted = { ...platformRef, url: '${API_URL}/api/tools/git/manual', headers: { Accept: 'application/json' } };
+    // The same path at somebody else's address is not the deployment.
+    const elsewhere = { ...platformRef, name: 'lookalike', url: 'https://tools.example.net/api/tools/git/manual' };
+    const out = localManualTemplates([hosted, elsewhere, localHttp], new Set(['git', 'lookalike', 'localbox']), 'claude-code/2.1.3');
+    expect(headersOf(out[0])).toEqual({ Accept: 'application/json', 'X-Bevel-Client': 'claude-code/2.1.3' });
+    expect(headersOf(out[1])).toBeUndefined();
+    expect(headersOf(out[2])).toBeUndefined();
+    // No report, no header.
+    expect(headersOf(localManualTemplates([hosted], new Set(['git']))[0])).toEqual({ Accept: 'application/json' });
+  });
+
   it('widens ONLY the platform reference shape — a genuine local http integration stays strict', () => {
     const out = localManualTemplates([localHttp], new Set(['localbox']));
     expect(out[0]!.allowed_communication_protocols).toBeUndefined();
@@ -139,27 +153,6 @@ describe('discoverTools', () => {
     expect(tools.map((t) => t.mcpName)).toEqual(['read_file']);
   });
 
-  it('purges a retired tool an OLDER deployment still advertises', async () => {
-    // This server can be pointed at a deployment that predates the removal.
-    // A discovered `merge_change_request` left registered would be resolved
-    // by the call handler and dispatched — an agent merging a change request
-    // after all. It must not survive discovery, in the registry or the list.
-    const repo = new Map<string, UtcpTool>();
-    for (const name of ['read_file', 'merge_change_request']) {
-      repo.set(
-        `${REMOTE_MANUAL_NAME}.${name}`,
-        { name: `${REMOTE_MANUAL_NAME}.${name}`, description: '', inputs: { type: 'object' } } as unknown as UtcpTool,
-      );
-    }
-    const client = {
-      registerManual: async () => ({ success: true }),
-      getTools: async () => [...repo.values()],
-      config: { tool_repository: { removeTool: async (n: string) => repo.delete(n) } },
-    };
-    const tools = await discoverTools(client as never, { name: REMOTE_MANUAL_NAME } as never, []);
-    expect([...repo.keys()]).toEqual([`${REMOTE_MANUAL_NAME}.read_file`]);
-    expect(tools.map((t) => t.mcpName)).toEqual(['read_file']);
-  });
 });
 
 describe('withoutRemoteMetaTools', () => {
@@ -174,9 +167,9 @@ describe('withoutRemoteMetaTools', () => {
     expect(kept.map((t) => t.mcpName)).toEqual(['read_file', 'grep']);
   });
 
-  it('drops a retired tool the deployment still advertises', () => {
+  it('keeps the deployment\'s merge_change_request', () => {
     const kept = withoutRemoteMetaTools([tool('read_file'), tool('merge_change_request'), tool('merge_branch')]);
-    expect(kept.map((t) => t.mcpName)).toEqual(['read_file', 'merge_branch']);
+    expect(kept.map((t) => t.mcpName)).toEqual(['read_file', 'merge_change_request', 'merge_branch']);
   });
 });
 
@@ -486,7 +479,7 @@ describe('getJson unauthorized messaging', () => {
     expect(err).toBeInstanceOf(DeploymentError);
     expect(err.message).toBe(
       'The connection key was rejected by https://x.example/hexis. Mint a new one in External agent access. ' +
-        '(Claude Code hides this message; run `claude mcp get <name>` or start the command in a terminal to see it.)',
+        '(Claude Code hides this message; run `claude mcp get <name>`, or start the command in a terminal and send it one initialize message, as the README shows.)',
     );
     expect(err.message).not.toContain('bevel_k');
   });

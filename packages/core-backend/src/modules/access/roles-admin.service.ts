@@ -60,6 +60,7 @@ import {
   deleteRole as editDeleteRole,
   addMember as editAddMember,
   removeMember as editRemoveMember,
+  withRole,
   addRoleGroupRef as editAddGroupRef,
   removeRoleGroupRef as editRemoveGroupRef,
   isGroupRefMember,
@@ -72,7 +73,7 @@ import {
   emitGroupsModel,
   parseGroupsModel,
 } from './groups-edit.js';
-import { capabilityRoleFor, isLegacyPeopleSetRole } from './capability-registry.js';
+import { assertAppRoles, capabilityRoleFor, capabilityRoles, isLegacyPeopleSetRole, type AppRole } from './capability-registry.js';
 import { AdminLockedCommits } from './admin-locked-commit.js';
 import { KbReferenceScanner, readableReferences } from './reference-scan.js';
 
@@ -90,6 +91,11 @@ export interface RoleRosterEntry {
   displayName: string;
   /** Individual member EMAILS (group assignments are split into `groups`). */
   members: string[];
+  /**
+   * The {@link members} that are bots (`modules/bots`). A bot holds no role,
+   * so such a line grants it nothing; the page marks it "Bot", never a person.
+   */
+  bots: string[];
   /**
    * Emails that hold this role NO MATTER WHAT `roles.yaml` says — today the
    * deployment admins (`ADMIN_EMAIL`) on the Admin role, empty on every other
@@ -215,7 +221,15 @@ export class RolesAdminService {
      * role reports as {@link RoleRosterEntry.fixedMembers}.
      */
     private readonly deploymentAdmins: readonly string[] = [],
+    /**
+     * The roles the app built on core defines (`ServerExtensions.appRoles`):
+     * listed on the roster whether or not roles.yaml names them yet, and
+     * never counted as legacy.
+     */
+    private readonly appRoles: readonly AppRole[] = [],
   ) {
+    // The app's roles enter core here: a name roles.yaml cannot hold stops the start.
+    assertAppRoles(appRoles);
     this.locked = new AdminLockedCommits({
       workspaceService,
       versionControlService,
@@ -330,21 +344,23 @@ export class RolesAdminService {
     // both the role's — bare names resolve role-first, so a same-named group
     // is only ever `group/<name>` (the groups roster's mirror image).
     const referencesByToken = await this.references.scan(workspaceId);
-    const out: RoleRosterEntry[] = [];
-    for (const role of model) {
-      const canonical = canonicalRoleName(role.displayName);
-      const registryEntry = capabilityRoleFor(role.displayName);
+    // One entry per role, however it is known: a role roles.yaml names, or a
+    // role the deployment defines that the file does not name yet (no members).
+    const entryFor = (displayName: string, entries: readonly string[]): RoleRosterEntry => {
+      const canonical = canonicalRoleName(displayName);
+      const registryEntry = capabilityRoleFor(displayName, this.appRoles);
       const isAdmin = canonical === ADMIN_CANONICAL;
-      out.push({
+      return {
         canonical,
-        displayName: role.displayName,
-        members: role.members.filter((m) => !isGroupRefMember(m)),
+        displayName,
+        members: entries.filter((m) => !isGroupRefMember(m)),
+        bots: entries.filter((m) => !isGroupRefMember(m) && (this.accessControl.isBot?.(m) ?? false)),
         // Only Admin has fixed members: `deploymentOwners` is an Admin rescue
         // in the resolver, never a general grant, so no other role gains one.
         fixedMembers: isAdmin ? [...this.fixedAdminEmails] : [],
         fixedMembersNote:
           isAdmin && this.fixedAdminEmails.length > 0 ? RolesAdminService.FIXED_ADMIN_NOTE : null,
-        groups: role.members
+        groups: entries
           .filter(isGroupRefMember)
           .map((m) => canonicalRoleName(m.slice(GROUP_REF_PREFIX.length))),
         isAdmin,
@@ -355,7 +371,13 @@ export class RolesAdminService {
           ...(referencesByToken.get(canonical) ?? []),
           ...(referencesByToken.get(`${ROLE_TOKEN_PREFIX}${canonical}`) ?? []),
         ],
-      });
+      };
+    };
+    const out = model.map((role) => entryFor(role.displayName, role.members));
+    // Every role the deployment defines is listed, held by anyone or not: the
+    // ones roles.yaml does not name yet come after its own.
+    for (const role of capabilityRoles(this.appRoles)) {
+      if (!out.some((r) => r.canonical === role.canonical)) out.push(entryFor(role.displayName, []));
     }
     const paths = [...new Set(out.flatMap((r) => r.referencedBy.map((ref) => ref.path)))];
     if (paths.length > 0) {
@@ -500,8 +522,25 @@ export class RolesAdminService {
     opts?: { aroundWrite?: (write: () => Promise<void>) => Promise<void> },
   ): Promise<RoleRosterEntry[]> {
     this.assertNotFixedAdmin(canonical, email);
-    await this.runEdit(actor, (text) => editAddMember(text, canonical, email), opts?.aroundWrite);
+    // A bot holds no role, Admin least of all: it is granted by its address
+    // and through the groups it is in (`modules/bots`).
+    if (this.accessControl.isBot?.(email) ?? false) {
+      throw new RolesAdminError('A bot cannot hold a role. Grant it access by its address, or add it to a group.', 422, {
+        kind: 'bot-cannot-hold-role',
+      });
+    }
+    await this.runEdit(actor, (text) => editAddMember(this.withDeclaredRole(text, canonical), canonical, email), opts?.aroundWrite);
     return this.getRoster(actor.email);
+  }
+
+  /**
+   * `text` with the role in it when the deployment defines that role (core's
+   * or the app's), so the first member or group a role gets writes its entry.
+   * An undefined name passes through, and the edit refuses it as unknown.
+   */
+  private withDeclaredRole(text: string, canonical: string): string {
+    const role = capabilityRoleFor(canonical, this.appRoles);
+    return role ? withRole(text, role.displayName) : text;
   }
 
   /**
@@ -587,7 +626,7 @@ export class RolesAdminService {
           group: groupName.trim(),
         });
       }
-      await this.runEdit(actor, (text) => editAddGroupRef(text, canonical, groupName));
+      await this.runEdit(actor, (text) => editAddGroupRef(this.withDeclaredRole(text, canonical), canonical, groupName));
     });
     return this.getRoster(actor.email);
   }
@@ -611,7 +650,7 @@ export class RolesAdminService {
    */
   async convertRoleToGroup(actor: AuthUser, canonical: string): Promise<RoleRosterEntry[]> {
     const workspaceId = await this.ensureWorkspace();
-    if (!isLegacyPeopleSetRole(canonical)) {
+    if (!isLegacyPeopleSetRole(canonical, this.appRoles)) {
       throw new RolesAdminError(`'${canonical}' is a capability role — it cannot become a group`, 422);
     }
     if ((await this.locked.readKbFile(workspaceId, SYNCED_GROUPS_YAML)) !== null) {

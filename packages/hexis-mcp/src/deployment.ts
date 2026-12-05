@@ -1,4 +1,4 @@
-import type { HexisMcpConfig } from './config.js';
+import { SignInRefusedError, type HexisMcpConfig } from './config.js';
 import { renewConnectionKeyNow } from './renewal.js';
 import {
   NOT_AVAILABLE_TO_CONNECTION,
@@ -59,22 +59,27 @@ export class ConnectionKeyRejectedError extends DeploymentError {
   constructor(deployment: string) {
     super(
       `The connection key was rejected by ${deployment}. Mint a new one in External agent access. ` +
-        '(Claude Code hides this message; run `claude mcp get <name>` or start the command in a terminal to see it.)',
+        '(Claude Code hides this message; run `claude mcp get <name>`, or start the command in a terminal and send it one initialize message, as the README shows.)',
     );
   }
 }
 
 async function getJson(
   url: string,
-  init: RequestInit & { label: string; renew?: () => Promise<string> },
+  init: RequestInit & { label: string; renew?: () => Promise<string>; client?: string },
 ): Promise<unknown> {
-  const { renew, label, ...request } = init;
+  const { renew, label, client, ...request } = init;
+  // Every REST read reports the harness behind this process (`HexisMcpConfig.client`), so the workspace can name the
+  // harness and not the proxy. Absent when the harness named no usable client.
+  const rest: typeof request = client
+    ? { ...request, headers: { 'X-Bevel-Client': client, ...(request.headers as Record<string, string>) } }
+    : request;
   const attempt = async (freshBearer?: string): Promise<Response> => {
     const headers = freshBearer
-      ? { ...(request.headers as Record<string, string>), Authorization: `Bearer ${freshBearer}` }
-      : request.headers;
+      ? { ...(rest.headers as Record<string, string>), Authorization: `Bearer ${freshBearer}` }
+      : rest.headers;
     try {
-      return await fetch(url, { ...request, headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+      return await fetch(url, { ...rest, headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     } catch (err) {
       throw new DeploymentError(
         `Could not reach ${label} at ${url}: ${err instanceof Error ? err.message : String(err)}`,
@@ -82,7 +87,7 @@ async function getJson(
     }
   };
   let res = await attempt();
-  const authed = 'Authorization' in ((request.headers ?? {}) as Record<string, unknown>);
+  const authed = 'Authorization' in ((rest.headers ?? {}) as Record<string, unknown>);
   // OAuth mode's mid-run 401: the internal token expired, and one refresh →
   // re-exchange (that is all `renew` does) earns exactly ONE retry. A second
   // 401 means the authorization itself is gone — revoked, or the account lost
@@ -217,6 +222,7 @@ export interface ResolvedDeployment {
 export async function resolveDeployment(config: HexisMcpConfig): Promise<ResolvedDeployment> {
   const body = (await getJson(`${config.baseUrl}/api/config`, {
     label: 'the deployment config',
+    client: config.client,
   })) as { mcpUrl?: unknown; agentInstructions?: unknown; catalogRevision?: unknown; toolHints?: unknown };
   return {
     mcpUrl: mcpUrlFromConfig(config, body),
@@ -308,6 +314,7 @@ export async function fetchAgentInstructions(config: HexisMcpConfig): Promise<st
   try {
     const body = (await getJson(`${config.baseUrl}/api/agent/instructions`, {
       label: 'the agent instructions',
+      client: config.client,
       headers: { Authorization: `Bearer ${config.connectionKey}` },
       renew: renewer(config),
     })) as { instructions?: unknown };
@@ -321,6 +328,8 @@ export async function fetchAgentInstructions(config: HexisMcpConfig): Promise<st
     return body.instructions;
   } catch (err) {
     if (err instanceof ConnectionKeyRejectedError) throw err;
+    // A sign-in refused for good was said once by renewal.ts; not again here.
+    if (err instanceof SignInRefusedError) return undefined;
     console.error(
       `[hexis-mcp] could not fetch the agent instructions: ${err instanceof Error ? err.message : String(err)}; ` +
         'sessions start without them.',
@@ -347,6 +356,7 @@ export async function fetchAllManuals(
 ): Promise<{ manuals: RawManual[]; connection?: ConnectionScopeWire }> {
   const body = (await getJson(`${config.baseUrl}/api/agent/all-tools?remote=false`, {
     label: 'the tool manual list',
+    client: config.client,
     headers: { Authorization: `Bearer ${config.connectionKey}` },
     renew: renewer(config),
   })) as { manuals?: unknown };
@@ -385,6 +395,7 @@ export async function fetchLocalOnlyManuals(config: HexisMcpConfig): Promise<Map
   try {
     body = (await getJson(`${config.baseUrl}/api/agent/tools/list_local_tools`, {
       label: 'the local-only tool list',
+      client: config.client,
       method: 'POST',
       headers: {
         Authorization: `Bearer ${config.connectionKey}`,
@@ -460,6 +471,7 @@ export async function fetchCatalogState(config: HexisMcpConfig): Promise<Catalog
   try {
     body = await getJson(`${config.baseUrl}/api/agent/catalog-revision`, {
       label: 'the catalog revision',
+      client: config.client,
       headers: { Authorization: `Bearer ${config.connectionKey}` },
       renew: renewer(config),
     });
@@ -527,6 +539,7 @@ export async function fetchLocalToolVariables(
       `${config.baseUrl}/api/agent/local-tools/${encodeURIComponent(slug)}/variables`,
       {
         label: `the variables for local tool "${slug}"`,
+        client: config.client,
         method: 'POST',
         headers: {
           Authorization: `Bearer ${config.connectionKey}`,
@@ -562,9 +575,10 @@ export async function fetchLocalToolVariables(
     }
     return { ok: true, values: out };
   } catch (err) {
-    // A dead key is not a missing secret: the call fails with the plain
-    // sentence instead of running without its credentials.
-    if (err instanceof ConnectionKeyRejectedError) throw err;
+    // A dead key, or a sign-in refused for good, is not a missing secret: the
+    // call fails with the plain sentence instead of running without its
+    // credentials.
+    if (err instanceof ConnectionKeyRejectedError || err instanceof SignInRefusedError) throw err;
     console.error(
       `[hexis-mcp] could not resolve variables for local tool "${slug}": ` +
         `${err instanceof Error ? err.message : String(err)}`,
@@ -581,6 +595,7 @@ export async function callKbTool(
 ): Promise<unknown> {
   return getJson(`${config.baseUrl}/api/agent/tools/${tool}`, {
     label: `the ${tool} tool`,
+    client: config.client,
     method: 'POST',
     headers: {
       Authorization: `Bearer ${config.connectionKey}`,
@@ -639,6 +654,7 @@ export async function fetchMcpApps(
   try {
     const body = await getJson(`${config.baseUrl}/api/agent/mcp-app`, {
       label: 'the MCP App manifest',
+      client: config.client,
       headers: { Authorization: `Bearer ${config.connectionKey}` },
       renew: renewer(config),
     });
@@ -675,6 +691,8 @@ export async function fetchMcpApps(
     const reason = err instanceof Error ? err.message : String(err);
     const definite = err instanceof DeploymentError && MANIFEST_GONE.has(err.status ?? 0);
     const kept = definite ? NO_APPS : previous;
+    // A sign-in refused for good was said once by renewal.ts; not again here.
+    if (err instanceof SignInRefusedError) return kept;
     console.error(
       `[hexis-mcp] could not read the deployment's MCP App manifest (${reason}); ` +
         (kept.resources.length
@@ -710,6 +728,7 @@ export async function fetchToolHints(
   try {
     const body = await getJson(`${config.baseUrl}/api/agent/tool-hints`, {
       label: 'the tool hints',
+      client: config.client,
       headers: { Authorization: `Bearer ${config.connectionKey}` },
       renew: renewer(config),
     });
@@ -729,7 +748,8 @@ export async function fetchToolHints(
     const kept = gone ? {} : { ...previous };
     const reason = err instanceof Error ? err.message : String(err);
     const key = gone ? 'gone' : reason;
-    if (lastToolHintsFailure.get(config.baseUrl) !== key) {
+    // A sign-in refused for good was said once by renewal.ts; not again here.
+    if (!(err instanceof SignInRefusedError) && lastToolHintsFailure.get(config.baseUrl) !== key) {
       lastToolHintsFailure.set(config.baseUrl, key);
       console.error(
         `[hexis-mcp] could not read the deployment's tool hints (${reason}); ` +

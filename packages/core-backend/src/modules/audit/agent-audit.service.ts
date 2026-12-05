@@ -3,6 +3,7 @@ import { logger } from '../../shared/logging.js';
 import type { Database } from '../database/index.js';
 import { agentConnections, agentEvents, externalApiKeys, oauthTokens, users } from '../database/index.js';
 import type { IExternalApiKeyService } from '../tool-auth/index.js';
+import { describeConnectionChoices, type ConnectedAs, type IBots } from '../bots/index.js';
 import {
   AuditPrincipalNotFoundError,
   InvalidCursorError,
@@ -55,6 +56,12 @@ export class AgentAuditService
     /** Read per sweep, so a changed setting applies without a restart; null = keep forever. */
     private readonly retentionDays: () => number | null,
     private readonly now: () => number = Date.now,
+    /**
+     * Whom each key and agent connection is connected as, judged now (the
+     * same resolution their calls run). Absent: a choice of a bot reads as
+     * stopped, since nothing could resolve it.
+     */
+    private readonly bots?: Pick<IBots, 'resolveConnections'>,
   ) {}
 
   record(event: AgentEventInput): void {
@@ -70,6 +77,7 @@ export class AgentAuditService
         name: event.name,
         outcome: event.outcome,
         durationMs: event.durationMs,
+        botUserId: event.botUserId ?? null,
         at: new Date(this.now()),
       })
       .then(
@@ -133,6 +141,16 @@ export class AgentAuditService
 
     const totals = totalsById(countRows);
 
+    // Whom each key and agent connection is connected as, judged now, by the
+    // resolution its calls run — against one look at the bots for the whole
+    // list, and a row that cannot be judged is shown as not checked rather
+    // than failing the page (and the revoke controls on it).
+    const judged = [
+      ...keyRows.map((k) => ({ id: k.id, maker: k.user, choice: { botUserId: k.botUserId ?? null, agentPath: k.agentPath ?? null } })),
+      ...connectionRows.map(({ connection: c, user }) => ({ id: c.id, maker: user, choice: { botUserId: c.botUserId ?? null, agentPath: c.agentPath ?? null } })),
+    ];
+    const described = await describeConnectionChoices(this.bots, judged);
+    const connectedAs = new Map<string, ConnectedAs>(judged.map((j, i) => [j.id, described[i]!]));
     const principals: AuditPrincipal[] = [
       ...keyRows.map((k) => ({
         kind: 'key' as const,
@@ -146,7 +164,7 @@ export class AgentAuditService
         deletedAt: k.deletedAt,
         eventCount: totals.get(k.id)?.n ?? 0,
         user: k.user,
-        agentPath: k.agentPath ?? null,
+        connectedAs: connectedAs.get(k.id),
       })),
       ...connectionRows.map(({ connection: c, user }) => ({
         kind: 'agent' as const,
@@ -158,7 +176,7 @@ export class AgentAuditService
         revokedBy: (c.revokedBy as 'owner' | 'admin' | null) ?? null,
         eventCount: totals.get(c.id)?.n ?? 0,
         user,
-        agentPath: c.agentPath ?? null,
+        connectedAs: connectedAs.get(c.id),
       })),
       ...pageRows.flatMap((r) =>
         r.pagePath
