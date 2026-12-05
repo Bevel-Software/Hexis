@@ -164,6 +164,7 @@ import { GitService } from '../modules/version-control/git/git.service.js';
 import { NodeGitRunner } from '../modules/version-control/git/node-git-runner.js';
 import { PullRequestService } from '../modules/version-control/git/pull-request.service.js';
 import { WorkspaceIdMutex, WorkspaceMutex } from '../modules/kb-fs/mutex.js';
+import { checkoutUnderRoot, leftoverIndexLockRemover } from '../modules/kb-fs/git-dir.js';
 import { assertGitVersion } from '../modules/version-control/git/git-version.js';
 import { DiffService } from '../modules/diff/diff.service.js';
 import { DraftReviewLedger } from '../modules/diff/draft-review-ledger.js';
@@ -876,7 +877,19 @@ async function buildCoreServices(
   // against each other — a backup-reseed races a concurrent commit otherwise.
   // Keyed by the CANONICAL workspace id: a route's Express-decoded `:id` and
   // a tool's encoded one reserve the same clone (see `WorkspaceIdMutex`).
-  const workspaceMutex = new WorkspaceIdMutex(state.locks);
+  //
+  // Whoever is granted a checkout's lock first removes the `index.lock` a git
+  // process that died mid-write left there (a stop, a crash, a deadline's
+  // SIGKILL), or every later write to that branch would fail until a person
+  // deleted it. Every git command that writes a checkout's index runs under
+  // this lock, which is what makes such a file a leftover.
+  const workspaceMutex = new WorkspaceIdMutex(
+    state.locks,
+    leftoverIndexLockRemover({
+      checkoutOf: checkoutUnderRoot(config.workspacesRoot, kbDirName),
+      log: logger('checkout-lock'),
+    }),
+  );
   /**
    * The knowledge base's ONE repository: every branch workspace is a worktree
    * of it (see `kb-repository.ts`). One instance, handed to the workspace
@@ -1022,6 +1035,9 @@ async function buildCoreServices(
     // setup screen after this object exists, and the setup-completion run is
     // the first thing that needs them.
     kbRepoUrl: () => repositorySource.url(),
+    // The phase's own index writes take the lock the git layer takes for its
+    // (see `workspaceMutex` above): one writer of a checkout's index at a time.
+    checkouts: workspaceMutex,
     workspacesRoot: config.workspacesRoot,
     // The same folder the workspace service sets aside into — see
     // `replacedWorkingCopiesRoot` above for why the two must agree.
