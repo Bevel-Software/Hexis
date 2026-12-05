@@ -142,6 +142,26 @@ describe('DraftBundler', () => {
     expect(await bundler.bundle(WS, DRAFT)).toEqual({ kind: 'nothing' });
   });
 
+  it("names the person behind a bot's saves in its commit, one commit per person behind it", async () => {
+    const store = new GitDraftStore(new NodeGitRunner(), repo);
+    const { saves, record } = savesTable();
+    const BOT = { authorName: 'Scribe', authorEmail: 'scribe@agent.hexis' };
+    record('KnowledgeBase/Guide.md', await store.putContent(Buffer.from('# Guide, by the bot for Ann\n')), { ...BOT, madeBy: { name: 'Ann', email: 'ann@x.io' } });
+    record('KnowledgeBase/New.md', await store.putContent(Buffer.from('# New, by the bot for Bob\n')), { ...BOT, madeBy: { name: 'Bob', email: 'bob@x.io' } });
+    record('KnowledgeBase/Old.md', null, ANN);
+    const bundler = new DraftBundler({ saves, runner: new NodeGitRunner(), repoDir: repo });
+
+    expect((await bundler.bundle(WS, DRAFT)).kind).toBe('committed');
+
+    const log = (await git(upstream, ['log', '--format=%an <%ae>|%(trailers:key=Made-by,valueonly,separator=;)', '-3', DRAFT])).split('\n');
+    expect(log).toEqual([
+      // A person's own commit carries no trailer.
+      'Ann <ann@x.io>|',
+      'Scribe <scribe@agent.hexis>|Bob <bob@x.io>',
+      'Scribe <scribe@agent.hexis>|Ann <ann@x.io>',
+    ]);
+  });
+
   it('makes the bundle again on a commit someone else published first', async () => {
     const store = new GitDraftStore(new NodeGitRunner(), repo);
     const { saves, record } = savesTable();

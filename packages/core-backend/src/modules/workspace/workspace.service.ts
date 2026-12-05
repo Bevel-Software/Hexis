@@ -48,7 +48,7 @@ import { StoreWorkspaceView } from './store-workspace-view.js';
 import type { FloatingReads } from './floating-reads.js';
 import type { DraftSearchFolders, DraftSearchPlace } from './draft-search.js';
 import { StoreReadFilesystem } from './store-read-filesystem.js';
-import { DraftWriter, EXECUTABLE_MODE, FILE_MODE, type DraftAuthor, type DraftChange, type DraftWriteDeps } from './draft-writer.js';
+import { DraftWriter, EXECUTABLE_MODE, FILE_MODE, draftAuthorOf, type DraftAuthor, type DraftChange, type DraftWriteDeps } from './draft-writer.js';
 import type { LocalFilesystem } from '@mastra/core/workspace';
 import {
   BranchNotFoundError,
@@ -3355,11 +3355,12 @@ export class WorkspaceService implements IWorkspaceService {
    * the lock `author` holds), so the person need not be passed down by hand.
    */
   writingAs<T>(author: DraftAuthor, op: () => Promise<T>): Promise<T> {
-    return this.writer.run({ email: author.email, name: author.name }, op);
+    return this.writer.run(draftAuthorOf(author), op);
   }
 
+  /** A caller may hand its whole account: only the author's own fields are kept. */
   private authorOf(given: DraftAuthor | undefined): DraftAuthor | undefined {
-    return given ?? this.writer.getStore();
+    return given ? draftAuthorOf(given) : this.writer.getStore();
   }
 
   private besideMirror: FetchBesideMirror | null = null;

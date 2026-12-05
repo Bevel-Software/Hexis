@@ -596,7 +596,7 @@ export class PluginJoinRequestJobs {
       // outlives a crashed process is precisely the bug the heartbeat
       // replaced, and it left recorded requests owed forever.
       await stillOurs();
-      await workspaceService.writeFile(ws.id, accessPath, spliced.text, { author: { email: user.email, name: user.name } });
+      await workspaceService.writeFile(ws.id, accessPath, spliced.text, { author: user });
       await versionControl.commitChanges(ws.id, user, `Request access to ${target.displayName}`);
     }
     // The last gate, and the one that matters most: everything above is
