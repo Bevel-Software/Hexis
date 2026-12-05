@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { PullRequestFile } from '@bevel-software/platform-shared';
 import { ChangeRequestReviewService } from '../change-request-review.service.js';
-import type { Database } from '../../../database/connection.js';
-import type { WorkspaceService } from '../../../workspace/workspace.service.js';
+import type { Database } from '../../../database/index.js';
+import type { WorkspaceService } from '../../../workspace/index.js';
 import type { GitService } from '../../git/git.service.js';
-import type { IAccessControl } from '../../../access/access-control.interface.js';
+import type { IAccessControl } from '../../../access/index.js';
 
 /**
  * A change request brings itself up to date when someone who may update it
