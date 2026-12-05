@@ -9,6 +9,7 @@ import { SessionEndedError } from '../account-admission.js';
 import { createAuthRoutes } from '../auth.routes.js';
 import { AUTH_COOKIE_NAME, createAuthMiddleware } from '../auth.middleware.js';
 import { verifyPassword } from '../password-hash.js';
+import { MemorySharedState } from '../../../state-memory/index.js';
 
 /**
  * Something to run once, the next time a password is hashed: a change hashes
@@ -50,7 +51,7 @@ describe.skipIf(!PG_ADMIN_URL)('a password change and the sessions opened before
     auth = new AuthService(db, { jwtSecret: JWT_SECRET, adminEmail: '', adminPassword: '', allowedEmailDomains: [] });
     const app = express();
     app.use(express.json());
-    app.use('/api', createAuthRoutes(auth, createAuthMiddleware(auth)));
+    app.use('/api', createAuthRoutes(auth, createAuthMiddleware(auth), [], true, { shared: new MemorySharedState(), attemptKeySecret: 'a-secret' }));
     await new Promise<void>((resolve) => {
       server = app.listen(0, resolve);
     });

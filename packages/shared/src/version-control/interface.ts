@@ -57,6 +57,16 @@ export interface IVersionControlService {
    */
   createBranch(workspaceId: string, name: string, fromBase?: string): Promise<Branch>;
   /**
+   * The name a draft `user` asks for as `name` is created under. A bare name
+   * (no `/`) that is not protected and that `user` could not delete once it
+   * exists comes back with their own draft prefix (`ownDraftPrefixFor`:
+   * `<email-localpart>/`, else their `suggestions/` prefix), so the person who
+   * made a draft can remove it; every other name comes back unchanged, and a
+   * protected one is then refused by `createBranch`. An agent rarely knows
+   * the person's email, so it cannot be relied on to add the prefix itself.
+   */
+  draftNameFor(workspaceId: string, name: string, user: AuthUser): Promise<string>;
+  /**
    * Delete a branch. Removes both local and origin refs in one call. The
    * branch's author (per `<email-localpart>/...` naming) OR an admin (per the
    * workspace's `roles.yaml`) can delete it. Admins can additionally remove
@@ -213,12 +223,20 @@ export interface IVersionControlService {
    * concurrent save whose commit is still queued, and an unscoped commit
    * would sweep them in under this caller's author/summary. Omitted → the
    * whole dirty set (legacy behavior for flows that own the workspace).
+   *
+   * `push: 'queued'` (with `onlyPaths`): the commit is made before this
+   * answers, and its push is left to the commit queue, as a single file's
+   * save is. A push the host refuses is then told by the sync banner, not by
+   * this call. One exception: when the queue cannot take the push (its
+   * database is away), the push is made before this answers after all, and a
+   * refusal is this call's, as without the option.
    */
   commitChanges(
     workspaceId: string,
     user: AuthUser,
     summary: string,
     onlyPaths?: string[],
+    opts?: { push?: 'queued' },
   ): Promise<Change | null>;
   /** Per-file history. Newest first; clamps to ≤ 100 entries. */
   listChangesForFile(workspaceId: string, path: string, limit?: number): Promise<Change[]>;
@@ -656,6 +674,14 @@ export interface IVersionControlService {
   ): Promise<CancelChangeRequestResult>;
 
   /**
+   * Make the saves of a change request's source draft that are held in the
+   * database (a draft with no checkout) its commits now, before the request
+   * is read to be applied: what is applied is what was saved. Absent where
+   * no draft holds such saves.
+   */
+  bundleChangeRequestSource?(number: number): Promise<void>;
+
+  /**
    * Merge a change request. The version-control service tries a direct merge first; on
    * conflicts it returns a `conflicts-need-resolution` outcome and the
    * caller (typically the agent) is responsible for resolving them as new
@@ -705,7 +731,7 @@ export interface IVersionControlService {
    *
    *   - refused (`OpenChangeRequestBlocksMergeError`, naming the request) when
    *     a change request from `sourceBranch` into `targetBranch` is open; a
-   *     person merges that one in the app. The reverse direction — the target
+   *     request lands through its own merge gate. The reverse direction — the target
    *     into the source, the sync that keeps a draft current — is allowed.
    *   - refused (`VersionControlDomainError`, `kind: 'protected-merge-target'`,
    *     status 403, listing the denied paths) when `targetBranch` is protected

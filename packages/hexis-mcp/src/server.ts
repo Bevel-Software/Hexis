@@ -25,7 +25,6 @@ import { CodeModeUtcpClient } from '@utcp/code-mode';
 import {
   codeModeMetaTools,
   META_TOOL_NAMES,
-  RETIRED_TOOL_NAMES,
   dispatchMetaTool,
   dispatchToolCall,
   registerManual,
@@ -34,7 +33,8 @@ import {
   flattenManualTool,
   toListedTool,
   toolError,
-  retiredToolMessage,
+  installDownstreamToolErrors,
+  EXCLUDE_TOOLS_KEY,
   seedBevelHostedManualVars,
   printable,
   skillPromptText,
@@ -73,6 +73,12 @@ import {
   resetLocalVariableResolver,
 } from './local-variables.js';
 import { closeRenewal } from './renewal.js';
+
+// A downstream MCP server's `isError` must reach our caller as a failed call,
+// not as a success whose text is the error: `@utcp/mcp` drops the flag when it
+// unwraps a result. Here, because it wraps the `mcp` protocol the import of
+// `@utcp/mcp` above registers, and before any client is built.
+installDownstreamToolErrors();
 
 /** Reported on `initialize`; the version is stamped at build time by the package. */
 const SERVER_NAME = 'hexis-mcp';
@@ -197,16 +203,9 @@ export async function discoverTools(
 
 /**
  * The names this server never serves from the deployment it proxies: the
- * meta-tools (it serves its own trio, over the merged registry) and the
- * retired tools (no agent surface serves those at all).
- *
- * A retired name is in here because this server can be pointed at an OLDER
- * deployment that still advertises it. Discovery would then register a working
- * copy, and `tools.find` would resolve and dispatch it — an agent merging a
- * change request through a stale deployment, which is exactly what removing
- * the tool was for. Purged from the registry so no chain can reach it either.
+ * meta-tools (it serves its own trio, over the merged registry).
  */
-const UNSERVED_REMOTE_TOOLS: ReadonlySet<string> = new Set([...META_TOOL_NAMES, ...RETIRED_TOOL_NAMES]);
+const UNSERVED_REMOTE_TOOLS: ReadonlySet<string> = META_TOOL_NAMES;
 
 /**
  * Purge the deployment's copies of those names from the registry. Runs at
@@ -233,8 +232,7 @@ async function removeUnservedRemoteTools(client: CodeModeUtcpClient): Promise<vo
 /**
  * Belt to `discoverTools`'s registry removal: whatever a repository
  * implementation declined to remove must still never reach the MCP listing,
- * where a remote `list_tools` would shadow — or duplicate — the local trio,
- * and where a stale deployment's retired tool would be listed as callable.
+ * where a remote `list_tools` would shadow — or duplicate — the local trio.
  */
 export function withoutRemoteMetaTools(tools: ProxiedTool[]): ProxiedTool[] {
   return tools.filter((t) => !UNSERVED_REMOTE_TOOLS.has(t.mcpName));
@@ -365,8 +363,16 @@ async function prepareLocalManuals(
         console.error(`[hexis-mcp] materialized plugin "${folder}" at ${plugin.pluginRoot}`);
       }
       for (const name of stdioNames) {
-        const prepared = await prepareStdioSpec(servers[name]!, plugin);
-        servers[name] = { ...prepared, transport: 'stdio' };
+        const entry = servers[name]!;
+        const prepared = await prepareStdioSpec(entry, plugin);
+        // The prepared spec is all that reaches the protocol, plus the one
+        // key registration reads: the tools the server leaves out.
+        const leftOut = (entry as unknown as Record<string, unknown>)[EXCLUDE_TOOLS_KEY];
+        servers[name] = {
+          ...prepared,
+          transport: 'stdio',
+          ...(leftOut !== undefined ? { [EXCLUDE_TOOLS_KEY]: leftOut } : {}),
+        };
       }
       out.push(template);
     } catch (err) {
@@ -748,7 +754,7 @@ export async function createHexisMcpServer(
       // running one more request on the old credential, which the next renewal
       // (or a recovery) will try again.
       if (await deregisterRemoteManual(live, 'for the credential swap')) return;
-      const result = await registerManual(live, remoteManualTemplate(mcpUrl, token));
+      const result = await registerManual(live, remoteManualTemplate(mcpUrl, token, config.client));
       if (!result.ok) {
         console.error(
           `[hexis-mcp] re-registering the remote manual with the renewed credential failed: ${result.error}. ` +
@@ -844,7 +850,7 @@ export async function createHexisMcpServer(
       connection = connectionNow;
       const local = await prepareLocalManuals(
         config,
-        localManualTemplates(allManuals, new Set(localOnlyNow.keys())),
+        localManualTemplates(allManuals, new Set(localOnlyNow.keys()), config.client),
         localOnlyNow,
       );
       // In place: the variable-resolver binding holds this map by reference.
@@ -869,7 +875,7 @@ export async function createHexisMcpServer(
       }
       // The credential is read NOW, not captured: a renewal may have landed
       // between the check and the gate, exactly as it may around a recovery.
-      const result = await registerManual(live, remoteManualTemplate(mcpUrl, config.connectionKey));
+      const result = await registerManual(live, remoteManualTemplate(mcpUrl, config.connectionKey, config.client));
       // THROWN, not logged and swallowed: the checker treats a rejection as
       // "this change is still owed" and tries again on the next call. A
       // registration fails for the reasons everything else here fails — a
@@ -972,7 +978,7 @@ export async function createHexisMcpServer(
     for (const [name, info] of localOnlyFound) localOnly.set(name, info);
     const local = await prepareLocalManuals(
       config,
-      localManualTemplates(allManuals, new Set(localOnly.keys())),
+      localManualTemplates(allManuals, new Set(localOnly.keys()), config.client),
       localOnly,
     );
     for (const manual of local) localByName.set(String(manual.name), manual);
@@ -980,7 +986,7 @@ export async function createHexisMcpServer(
     // Read at registration time, not at entry: a renewal during the fetches
     // above must be the credential the remote manual registers with.
     const registeredKey = config.connectionKey;
-    const remote = remoteManualTemplate(mcpUrl, registeredKey);
+    const remote = remoteManualTemplate(mcpUrl, registeredKey, config.client);
 
     const built = await buildClient(config, [remote, ...local], localOnly);
     // Published IMMEDIATELY, before the next await: from here on the client
@@ -1010,7 +1016,7 @@ export async function createHexisMcpServer(
       manualTemplate: (name) => {
         if (closed) return undefined;
         return name === REMOTE_MANUAL_NAME
-          ? remoteManualTemplate(mcpUrl, config.connectionKey)
+          ? remoteManualTemplate(mcpUrl, config.connectionKey, config.client)
           : localByName.get(name);
       },
       // Re-registering rediscovers the deployment's own copies of the code-mode
@@ -1298,16 +1304,11 @@ export async function createHexisMcpServer(
       try {
         const name = request.params.name;
         if (META_TOOL_NAMES.has(name)) {
-          // No spill store: this process has nowhere to park an oversized chain
+          // Nothing handed in: this process has nowhere to save an oversized chain
           // result that `read_file` could read back, so the shared dispatcher
           // returns a truncation notice instead of a ref that resolves nowhere.
           return await dispatchMetaTool(live, name, request.params.arguments ?? {});
         }
-        // Before the lookup, never after it: pointed at an older deployment
-        // that still advertises a retired tool, a discovered copy would
-        // otherwise be found and dispatched — the removed behaviour, performed.
-        const retired = retiredToolMessage(name);
-        if (retired) return toolError(retired);
         const tool = tools.find((t) => t.mcpName === name);
         // On a narrowed connection, a tool off the surface is one its agent
         // does not load: refused by name and agent, never "unknown" — the tool

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { resolveDatabaseUrl, type TenantConfig } from '../core-config.js';
+import { resolveDatabaseUrl, workersFromEnv, type StateBackend, type TenantConfig } from '../core-config.js';
 import { DEFAULT_DB_SCHEMA, assertSchemaName } from '../modules/database/connection.js';
 import { DEFAULT_GIT_TIMEOUT_MS } from '../modules/version-control/git/node-git-runner.js';
 import { defaultKbTemplateDir, defaultStarterPacksDir } from '../assets.js';
@@ -19,7 +19,7 @@ export interface TenantHostSettings {
   readonly port: number;
   readonly nodeEnv: string;
   readonly trustProxy: string;
-  /** Each tenant's workspaces live under `<workspacesRoot>/<slug>`; its backups, spills and caches beside them. */
+  /** Each tenant's workspaces live under `<workspacesRoot>/<slug>`; its backups, uploads and caches beside them. */
   readonly workspacesRoot: string;
   readonly kbTemplateDir: string;
   readonly starterPacksDir: string;
@@ -27,6 +27,15 @@ export interface TenantHostSettings {
   readonly updateCheckEnabled: boolean;
   /** See `tenant-secrets.ts`. */
   readonly masterKey: string;
+  /**
+   * Where every tenant's graph keeps what outlives a request, and which
+   * server-worker and which start of the deployment this process is: the
+   * process's own answers, the same for each tenant it serves (see
+   * `TenantConfig`). Absent, one worker keeping its state in memory.
+   */
+  readonly stateBackend?: StateBackend;
+  readonly workerSlot?: string;
+  readonly bootId?: string;
 }
 
 /** One entry of the tenants file. Everything optional has the single-tenant default. */
@@ -164,7 +173,6 @@ export function tenantConfigFrom(record: TenantRecord, settings: TenantHostSetti
     mcpOAuthTokenPrefix: `${tenantId}-mcp_`,
     workspacesRoot: path.resolve(settings.workspacesRoot, slug),
     backupsRoot: besideWorkspaces('backups'),
-    spillRoot: besideWorkspaces('tool-chain-spills'),
     agentUploadsRoot: besideWorkspaces('agent-uploads'),
     docExtractCacheRoot: besideWorkspaces('doc-extract-cache'),
     jwtSecret: secrets.jwtSecret,
@@ -198,6 +206,9 @@ export function tenantConfigFrom(record: TenantRecord, settings: TenantHostSetti
     configuredPublicFrontendUrl: publicFrontendUrl,
     loopbackBaseUrl: loopbackTenantBaseUrl(settings.port, slug),
     settingsEnv,
+    stateBackend: settings.stateBackend,
+    workerSlot: settings.workerSlot,
+    bootId: settings.bootId,
   };
 }
 
@@ -298,5 +309,8 @@ export function tenantHostEnv(env: NodeJS.ProcessEnv = process.env): TenantHostE
       Number.isFinite(gitTimeout) && gitTimeout > 0 && gitTimeout <= MAX_TIMER_MS ? gitTimeout : DEFAULT_GIT_TIMEOUT_MS,
     updateCheckEnabled: (env.UPDATE_CHECK ?? 'true').trim().toLowerCase() !== 'false',
     idleMinutes: Number.isFinite(idle) && idle > 0 ? idle : 30,
+    stateBackend: workersFromEnv(env).stateBackend,
+    workerSlot: (env.SERVER_WORKER_SLOT || '').trim() || undefined,
+    bootId: (env.SERVER_BOOT_ID || '').trim() || undefined,
   };
 }

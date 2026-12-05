@@ -8,6 +8,7 @@ import type { Database } from '../database/index.js';
 import type { IChangeRequestReviewService } from '../version-control/index.js';
 import {
   changeRequests,
+  draftSaves,
   externalApiKeys,
   fileLocks,
   oauthAuthCodes,
@@ -264,6 +265,12 @@ export class AccountErasureService implements IAccountErasureService {
         .update(pendingCommits)
         .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
         .where(eq(pendingCommits.authorEmailBidx, emailBidx));
+      // The same for a draft's saves held in the database (a draft with no
+      // checkout): its bundle's commit is authored with the placeholder.
+      await tx
+        .update(draftSaves)
+        .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
+        .where(eq(draftSaves.authorEmailBidx, emailBidx));
 
       // Module-owned rows, before the users delete so FKs onto users are
       // still satisfiable — and so a participant that MISSES rows makes the
@@ -340,6 +347,20 @@ export class AccountErasureService implements IAccountErasureService {
       .where(
         and(
           eq(changeRequests.applyFailedByEmailBidx, emailBidx),
+          notExists(this.db.select({ id: users.id }).from(users).where(eq(users.emailBidx, emailBidx))),
+        ),
+      );
+
+    // And a draft's saves held in the database: a write this person (or an
+    // agent acting as them) was inside when the commit landed records its
+    // save after the rewrite above, in the real name, and the bundle would
+    // author a commit with it. Same statement, same guard, same reason.
+    await this.db
+      .update(draftSaves)
+      .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
+      .where(
+        and(
+          eq(draftSaves.authorEmailBidx, emailBidx),
           notExists(this.db.select({ id: users.id }).from(users).where(eq(users.emailBidx, emailBidx))),
         ),
       );

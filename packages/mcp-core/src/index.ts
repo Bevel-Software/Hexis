@@ -71,6 +71,9 @@ export {
   omitImagePayloads,
   NOT_JSON_KIND,
   pageInsteadOfJson,
+  type ParkPort,
+  type ParkedResult,
+  howToReadParked,
 } from './results.js';
 
 export {
@@ -83,7 +86,6 @@ export {
   CHAIN_FAILURES_RULE,
   CHAIN_LARGE_RESULTS_RULE,
   type CodeModeMetaToolsOptions,
-  type SpillPort,
   dispatchMetaTool,
 } from './meta-tools.js';
 
@@ -132,12 +134,9 @@ export { installCallGuards, argumentRefusal, ArgumentsDoNotMatchError } from './
 
 export { installGetHasNoBody, withoutBodyOnGet, NO_BODY_FIELD } from './get-has-no-body.js';
 
-export {
-  RETIRED_TOOL_MESSAGES,
-  RETIRED_TOOL_NAMES,
-  retiredToolMessage,
-  retiredToolInFailure,
-} from './retired-tools.js';
+export { EXCLUDE_TOOLS_KEY, excludeListOf } from './excluded-tools.js';
+
+export { DownstreamToolError, installDownstreamToolErrors } from './downstream-tool-errors.js';
 
 export {
   isSessionLoss,
@@ -157,6 +156,7 @@ export {
 } from './skills.js';
 
 export {
+  utcpManualName,
   utcpNamespacePrefix,
   utcpNamespacedKey,
   seedBevelHostedManualVars,

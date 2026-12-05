@@ -84,7 +84,8 @@ async function makeWorld(): Promise<World> {
   for (const branch of [MAIN, DRAFT]) {
     const dir = repo(workspaceIdForBranch(branch));
     await fs.mkdir(path.dirname(dir), { recursive: true });
-    await runGit(root, ['clone', '-b', branch, upstream, dir]);
+    // Line endings as committed: the bytes asserted below are the bytes saved, whatever this machine's git converts.
+    await runGit(root, ['clone', '-c', 'core.autocrlf=false', '-b', branch, upstream, dir]);
     await runGit(dir, ['config', 'user.email', 'workspace@bevel.test']);
     await runGit(dir, ['config', 'user.name', 'Workspace']);
   }
@@ -97,6 +98,7 @@ async function makeWorld(): Promise<World> {
     hasBootstrappedWorkspace: async (id: string) =>
       fs.stat(path.join(repo(id), '.git')).then(() => true, () => false),
     getOrCreateForBranch: async (branch: string) => ({ id: workspaceIdForBranch(branch) }),
+    openForReading: async (branch: string) => ({ id: workspaceIdForBranch(branch) }),
     knownWorkspaces: () => [MAIN, DRAFT].map((branch) => ({ id: workspaceIdForBranch(branch), branch })),
   } as unknown as WorkspaceService;
   // Reads of anything under `Private/` are refused; everything else is open.
@@ -132,7 +134,9 @@ async function makeWorld(): Promise<World> {
     kb,
     openChangeGate(),
   );
-  svc.mergeWaitForPendingCommits = { timeoutMs: 300, pollMs: 20 };
+  // The wait bounds the git check of the stuck rows too (a fetch and five reads of a working copy), and a slow disk
+  // must not turn that into "ran out of time". A test of the bound itself sets its own.
+  svc.mergeWaitForPendingCommits = { timeoutMs: 15_000, pollMs: 20 };
 
   const logs: string[] = [];
   const capture = (): ILogger => ({
@@ -371,16 +375,14 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
       const setAside = (workspaceId: string) => path.join(w.root, 'replaced-working-copies', '2026-11-03T10-00-00-000Z', workspaceId);
       await fs.mkdir(path.join(setAside('replaced'), '.git'), { recursive: true });
       await fs.mkdir(path.join(setAside(workspaceIdForBranch(MAIN)), '.git'), { recursive: true });
-      await fs.writeFile(path.join(setAside(workspaceIdForBranch(MAIN)), 'a.md'), '# a, never pushed
-');
+      await fs.writeFile(path.join(setAside(workspaceIdForBranch(MAIN)), 'a.md'), '# a, never pushed\n');
 
       // Only the set-aside copy is left of this workspace: no working copy, so its row goes.
       await stuckRow(w, { path: `${KB}/Data/QA/a.md`, workspaceId: 'replaced' });
       // Beside a set-aside copy, the working copy in place decides: clean.md has nothing left to push, dirty.md has.
       await stuckRow(w, { path: `${KB}/Data/QA/clean.md` });
       await stuckRow(w, { path: `${KB}/Data/QA/dirty.md` });
-      await fs.writeFile(path.join(w.repo(MAIN), 'Data/QA/dirty.md'), '# dirty, saved and never committed
-');
+      await fs.writeFile(path.join(w.repo(MAIN), 'Data/QA/dirty.md'), '# dirty, saved and never committed\n');
 
       expect(await w.svc.mergeBranch(alice, MAIN, DRAFT)).toMatchObject({
         kind: 'pending-commits',
@@ -388,8 +390,7 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
       });
       expect(await rowsLeft(w)).toEqual([{ path: `${KB}/Data/QA/dirty.md`, status: 'needs_attention' }]);
       // Nothing of the set-aside copy was read or removed.
-      expect(await fs.readFile(path.join(setAside(workspaceIdForBranch(MAIN)), 'a.md'), 'utf8')).toBe('# a, never pushed
-');
+      expect(await fs.readFile(path.join(setAside(workspaceIdForBranch(MAIN)), 'a.md'), 'utf8')).toBe('# a, never pushed\n');
       expect(w.gitCalls.some((c) => c.cwd.includes('replaced-working-copies'))).toBe(false);
     },
     PG_TEST_TIMEOUT,
@@ -414,11 +415,24 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
   );
 
   it(
-    'keeps a row whose workspace folder is there but holds no working copy, and refuses as before',
+    'removes a row of a draft with no checkout: its workspace folder holds staged files and no working copy',
     async () => {
       const w = world;
-      // Half-built: the folder exists, its checkout does not. Not shown absent, so not removed.
-      await fs.mkdir(path.join(w.root, 'workspaces', 'half-built'));
+      await fs.mkdir(path.join(w.root, 'workspaces', 'no-checkout', 'tmp'), { recursive: true });
+      await fs.writeFile(path.join(w.root, 'workspaces', 'no-checkout', 'tmp', 'staged.pdf'), 'staged');
+      await stuckRow(w, { path: `${KB}/Data/QA/a.md`, workspaceId: 'no-checkout' });
+      expect(await w.svc.mergeBranch(alice, MAIN, DRAFT)).toMatchObject({ kind: 'nothing-to-merge' });
+      expect(await rowsLeft(w)).toEqual([]);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'keeps a row whose checkout folder is there but is no working copy, and refuses as before',
+    async () => {
+      const w = world;
+      // Half-built: the checkout's folder exists and git does not know it. Not shown absent, so not removed.
+      await fs.mkdir(path.join(w.root, 'workspaces', 'half-built', KB), { recursive: true });
       await stuckRow(w, { path: `${KB}/Data/QA/a.md`, workspaceId: 'half-built' });
       expect(await w.svc.mergeBranch(alice, MAIN, DRAFT)).toMatchObject({ kind: 'pending-commits', pending: 1 });
       expect(await rowsLeft(w)).toEqual([{ path: `${KB}/Data/QA/a.md`, status: 'needs_attention' }]);

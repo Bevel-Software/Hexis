@@ -14,8 +14,11 @@ import {
   entryExistsMessage,
   type ExistingEntryKind,
 } from '@bevel-software/platform-shared';
-import { isAbsence, type IgnoreRules, type ITreeWalker, type TreeWalkOptions } from '../../shared/fs.contract.js';
-import { BevelIgnoreStack, assertRepoRootNameFree, normalizeWorkspacePath, assertValidBranchName, normalizeRepositoryAddress, sameRepository } from '../kb-fs/index.js';
+import { isAbsence, type IFsProbe, type IgnoreRules, type ITreeWalker, type TreeWalkOptions } from '../../shared/fs.contract.js';
+import { BevelIgnoreStack, PathHeldError, WorkspaceMutex, assertRepoRootNameFree, normalizeWorkspacePath, assertValidBranchName, normalizeRepositoryAddress, readRefSha, sameRepository } from '../kb-fs/index.js';
+import type { IKeyedLock, ISignal, JobDeclaration } from '../../contracts/state/index.js';
+import { InvalidationRelay } from '../../shared/invalidation-relay.js';
+import { LOCKS } from '../../contracts/locks.js';
 import {
   DestinationTakenError,
   inspectDestination,
@@ -25,8 +28,13 @@ import { GitRunError, type IGitRunner } from '../../shared/git.contract.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import { NodeGitRunner } from '../version-control/index.js';
 import { assertWithinDirectory } from '../../shared/path-containment.js';
-import { assertNoGitInternalsSegment, assertNotGitInternals, hasGitInternalsSegment } from '../../shared/git-internals.js';
-import { isZipNoiseEntry, readZipEntry, zipEntryName, zipEntryNameRefusal, zipEntrySegments } from './zip-entry-rules.js';
+import {
+  assertNoGitInternalsSegment,
+  assertNotGitInternals,
+  hasGitInternalsSegment,
+} from '../../shared/git-internals.js';
+import { planZipEntries, type ZipPlanLimits, type ZipPlanSkip } from './zip-entry-rules.js';
+import { landingObstacle, type LandingObstacle } from './landing-obstacle.js';
 import {
   GitInternalsError,
   PathNotFoundError,
@@ -34,9 +42,17 @@ import {
   UnreadableArchiveError,
   VersionControlValidationError,
 } from '../../shared/domain-errors.js';
-import { workspaceIdForBranch, branchForWorkspaceId } from '../../shared/workspace-id.js';
+import { workspaceIdForBranch, branchForWorkspaceId, canonicalWorkspaceId } from '../../shared/workspace-id.js';
+import { StoreTree, type StoreObjects } from './startup/store-tree.js';
+import { StoreWorkspaceView } from './store-workspace-view.js';
+import type { FloatingReads } from './floating-reads.js';
+import type { DraftSearchFolders, DraftSearchPlace } from './draft-search.js';
+import { StoreReadFilesystem } from './store-read-filesystem.js';
+import { DraftWriter, EXECUTABLE_MODE, FILE_MODE, type DraftAuthor, type DraftChange, type DraftWriteDeps } from './draft-writer.js';
+import type { LocalFilesystem } from '@mastra/core/workspace';
 import {
   BranchNotFoundError,
+  PushNeedsAgentResolutionError,
   RemoteBranchGoneError,
   VersionControlDomainError,
   isMissingRemoteBranchFailure,
@@ -44,13 +60,22 @@ import {
 import { redactSecret, urlQuerySecrets } from '../../shared/redact-secret.js';
 import { setAsideClone, setAsideRepository, setAsideRootFor, setAsideStamp } from './set-aside-clone.js';
 import { workingCopyShape } from './kb-repository.js';
-import { readTmpRef, stageTmpRef, statTmpRef, sweepTmpFolder, TMP_MAX_AGE_MS, type TmpFileStat } from './workspace-tmp.js';
-import type { IKbRepository } from './kb-repository.contract.js';
+import {
+  readTmpRef,
+  stageTmpRef,
+  statTmpRef,
+  sweepTmpFolder,
+  TMP_MAX_AGE_MS,
+  TMP_SWEEP_INTERVAL_MS,
+  type TmpFileStat,
+} from './workspace-tmp.js';
+import type { FetchOptions, IKbRepository } from './kb-repository.contract.js';
 import {
   cloneCredentialConfigArgs,
   credentialHelperValue,
   cloneTrackingConfigArgs,
-  SAFE_IMPLICIT_FETCH_ARGS,
+  fetchEveryBranchArgs,
+  type FetchBesideMirror,
 } from '../kb-fs/index.js';
 import type { IDiffService } from '../diff/index.js';
 
@@ -91,27 +116,163 @@ export interface UnzipResult {
   destination: string;
   /** Workspace-relative paths of files that were written. */
   extracted: string[];
-  /** Workspace-relative entry paths from the archive that were intentionally skipped (e.g. macOS metadata, invalid names). */
+  /** Entry names from the archive that were not extracted, with the reason (e.g. an invalid name, a size cap). macOS metadata is dropped without a report. */
   skipped: { path: string; reason: string }[];
 }
 
-// Zip-bomb guardrails. The upload cap is 50 MB compressed; even a generous
-// 100× expansion ratio still fits inside these limits, so a well-behaved
-// archive will never trip them. They exist so a hostile or malformed zip
-// can't run the container out of disk by inflating to gigabytes.
-const UNZIP_MAX_ENTRIES = 10_000;
-const UNZIP_MAX_ENTRY_BYTES = 100 * 1024 * 1024; // 100 MB per file
-const UNZIP_MAX_TOTAL_BYTES = 500 * 1024 * 1024; // 500 MB across the whole archive
+/**
+ * Where `unzipFile` lands an archive's files: `LockingFilesystem.writeFiles`,
+ * which takes every path's lock before it writes a byte and commits the whole
+ * set as one change. A lock another holds refuses the batch with nothing
+ * written ({@link PathHeldError}). A lock the lock's own gates refuse is handed
+ * to `refused`, which skips that entry or refuses the batch. A write or commit
+ * that fails commits nothing, with one exception: a commit whose push needs
+ * resolution (`PushNeedsAgentResolutionError`) has landed, and only its sharing
+ * is pending.
+ */
+export interface ArchiveLanding {
+  writeFiles(
+    writes: { path: string; content: Buffer }[],
+    summary: string,
+    deletes?: string[],
+    /** Run with every lock held, after the locks' gates and before any byte lands: the writes that may still land. */
+    check?: (writes: readonly { path: string; content: Buffer }[]) => Promise<{ path: string; content: Buffer }[]>,
+    refused?: (path: string, err: unknown) => void,
+  ): Promise<unknown>;
+}
+
+/**
+ * Makes the landing of one person's extraction on one workspace. The app's
+ * unzip route is handed one by the composition root, which is where the
+ * lock-aware filesystem behind it is constructed.
+ */
+export type ArchiveLandingFor = (workspaceId: string, branch: string, user: AuthUser) => Promise<ArchiveLanding>;
+
+/**
+ * An archive refused whole: nothing in it was written or committed, and no
+ * lock taken for it is still held.
+ *
+ * Raised by an archive's judge ({@link ArchiveEntryJudge}) for an entry that
+ * decides the archive rather than only itself: a file no archive may carry,
+ * or one of the archive's own access rules that cannot land. `entry` is the
+ * workspace path (or, when it has none, the name in the archive) of the entry
+ * that decided it.
+ */
+export class ArchiveRefusedError extends VersionControlDomainError {
+  readonly kind = 'archive-refused' as const;
+  constructor(
+    readonly entry: string,
+    message: string,
+    status: number,
+  ) {
+    super(message, status, { kind: 'archive-refused', entry });
+    this.name = 'ArchiveRefusedError';
+  }
+}
+
+/**
+ * How one archive's entries are judged, by both doors that land an archive
+ * (the agent `unzip` tool and the app's unzip route, through `unzipFile`) and
+ * by `apply_file_upload`. An extraction first asks two questions, each
+ * before anything on disk at its path is looked at:
+ *
+ *  - `archive`: may the caller read the archive at `wsPath`, asked by
+ *    `unzipFile` before it reads a byte of it. Throwing refuses the
+ *    extraction with what was thrown: nothing is written and no entry is
+ *    named. (`apply_file_upload` lands the caller's own upload, which is no
+ *    file of the knowledge base, and does not ask it.)
+ *  - `destination`: may the caller change the folder at `wsPath` the archive
+ *    extracts into, asked by `unzipFile` before the folder is probed.
+ *    Throwing refuses the extraction as `archive` does. (`apply_file_upload`
+ *    asks its destination its own way.)
+ *
+ * Then one judge answers three questions about an entry:
+ *
+ *  - `entry`: may it be landed at all, asked before anything is locked or
+ *    written. Throwing skips the entry with the thrown message; throwing
+ *    `ArchiveRefusedError` refuses the whole archive.
+ *  - `refusedAtLock`: taking the entry's lock threw — the lock's own gates
+ *    refused it, or the lock service failed — with nothing written yet.
+ *    Returning skips the entry with `err`'s message; throwing refuses the
+ *    whole archive with what was thrown.
+ *  - `skipped`: what an entry that will not land, for any reason, means for
+ *    the archive: the whole-archive refusal to raise, or null when only the
+ *    entry is skipped. (An extraction drops macOS metadata entries without
+ *    asking.) `wsPath` is where the entry would land, or null when
+ *    its name gives it no place.
+ */
+export interface ArchiveEntryJudge {
+  archive(wsPath: string): Promise<void>;
+  destination(wsPath: string): Promise<void>;
+  entry(wsPath: string, kind: 'file' | 'dir'): Promise<void>;
+  refusedAtLock(wsPath: string, err: unknown): void;
+  skipped(wsPath: string | null, entryName: string, why: unknown): ArchiveRefusedError | null;
+}
+
+/**
+ * The 409 an extraction answers when another holds a lock its landing needs.
+ * It carries `PathHeldError`'s payload, `{ kind: 'path-held', path }`, as the
+ * write tools that pass that error on do; its sentence is the extraction's
+ * own, saying nothing was extracted.
+ */
+function extractionHeldRefusal(err: PathHeldError): VersionControlDomainError {
+  return new VersionControlDomainError(
+    err.lapsed
+      ? `The extraction could not confirm it still held the lock on "${err.path}", so nothing was extracted. Try again.`
+      : `"${err.path}" is being edited by ${err.holderName ?? 'another user'}, so nothing was extracted. Try again once they are done.`,
+    409,
+    { kind: 'path-held', path: err.path },
+  );
+}
+
+// What one archive may land as one commit: an extraction (`unzipFile`) and an
+// apply (`apply_file_upload`) both hold every entry's bytes in memory until
+// that commit, so the property that makes the landing atomic is the one that
+// makes a zip bomb expensive. These bound what one archive may expand into;
+// an entry past them is skipped with the reason, and nothing else changes.
+export const ONE_COMMIT_MAX_ENTRIES = 5_000;
+export const ONE_COMMIT_MAX_TOTAL_BYTES = 128 * 1024 * 1024; // 128 MB uncompressed
+/** The caps above and the one on a single file, as both surfaces hand them to `planZipEntries`. */
+export const ONE_COMMIT_LIMITS: ZipPlanLimits = {
+  entries: ONE_COMMIT_MAX_ENTRIES,
+  totalBytes: ONE_COMMIT_MAX_TOTAL_BYTES,
+  entryBytes: 100 * 1024 * 1024, // 100 MB per file
+};
+
+/** The refusal `unzipFile` reports for an entry whose target meets a link or the git folder. */
+function obstacleRefusal(obstacle: LandingObstacle): Error {
+  return obstacle.kind === 'link' ? new PathTraversalError() : new GitInternalsError();
+}
+
+/** What `unzipFile` reports, as `skipped[].reason`, for an entry the planner skipped. */
+function unzipSkipReason(step: ZipPlanSkip): string {
+  switch (step.reason) {
+    case 'too_many_entries':
+      return `Archive exceeds ${ONE_COMMIT_LIMITS.entries} entries`;
+    case 'invalid_name':
+      return step.detail;
+    case 'escapes_destination':
+      return 'Path escapes destination';
+    case 'link':
+      return 'Entry is a symbolic link, not a file';
+    case 'directory_is_a_file':
+      return 'Directory entry is at the path of a file in the same archive';
+    case 'entry_too_large':
+      return `Entry exceeds ${ONE_COMMIT_LIMITS.entryBytes} byte per-file limit`;
+    case 'total_too_large':
+      return `Archive exceeds ${ONE_COMMIT_LIMITS.totalBytes} byte total uncompressed limit`;
+    case 'unreadable':
+      return `Entry could not be read: ${step.detail}`;
+  }
+}
 
 // Folder-download cap. The whole zip is built in memory by adm-zip (no
 // streaming) so the cap also bounds peak heap usage for one download.
-// Reuses the unzip total as a single "fits in a workspace" budget.
-export const ZIP_DOWNLOAD_MAX_BYTES = UNZIP_MAX_TOTAL_BYTES;
+export const ZIP_DOWNLOAD_MAX_BYTES = 500 * 1024 * 1024;
 
-// How many files one agent download request may carry: what one zip may hold
-// for `apply_file_upload` to unzip it back, and a bound on the lists a
+// How many files one agent download request may carry: a bound on the lists a
 // request builds before anything is judged.
-export const DOWNLOAD_MAX_FILES = UNZIP_MAX_ENTRIES;
+export const DOWNLOAD_MAX_FILES = 10_000;
 
 /**
  * Which of a folder's files a zip may pack: handed every file the walk found
@@ -205,6 +366,30 @@ function assertValidPath(relativePath: string): void {
   if (reason) throw new VersionControlValidationError(`Invalid path: ${reason}`);
 }
 
+/** A conditional write's refusal: the file changed since its writer read it (409). */
+function staleConditionalWrite(relativePath: string): Error & { status?: number } {
+  const stale: Error & { status?: number } = new Error(
+    `"${relativePath}" changed since you opened it. Reload it and apply your edit again, ` +
+      'so the other change is not overwritten.',
+  );
+  stale.status = 409;
+  return stale;
+}
+
+/** A write to a path a folder is at (400), as a conditional write's read says it. */
+function directoryNotFile(relativePath: string): Error & { status?: number } {
+  const notAFile: Error & { status?: number } = new Error(`"${relativePath}" is a directory, not a file.`);
+  notAFile.status = 400;
+  return notAFile;
+}
+
+/** An exclusive create over what is there (409). */
+function alreadyThere(relativePath: string): Error & { status?: number } {
+  const conflict: Error & { status?: number } = new Error(`"${relativePath}" already exists.`);
+  conflict.status = 409;
+  return conflict;
+}
+
 /** Throw the conditional write's 409 unless the file still holds `expectedContent`. */
 async function assertConditionalWriteMatches(
   absolutePath: string,
@@ -230,6 +415,74 @@ async function assertConditionalWriteMatches(
  */
 export type ReadTreeFilter = (wsRelPaths: string[]) => Promise<Map<string, boolean>>;
 
+/** What a branch with no checkout is read from (`WorkspaceService.readPlaceOf`). */
+export interface StoreReadFiles extends IFsProbe, ITreeWalker {
+  /** The bytes of a file below the repository folder. */
+  readBytes(p: string): Promise<Buffer>;
+  /** At most the first `n` bytes of a file below the repository folder, never holding more of it. */
+  readHead(p: string, n: number): Promise<Buffer>;
+  /** `readHead` of many files below the repository folder, in order, read together: one git process for the small ones. */
+  readHeads(paths: readonly string[], n: number): Promise<Buffer[]>;
+  /** Whether a link the repository holds lies along `p` (the path itself included). */
+  linkAlong(p: string): Promise<boolean>;
+  /** Where `p` lands with every link along it followed, as the disk resolves it (`GitInternalsLinks`). */
+  realPath(p: string): Promise<string | null | undefined>;
+  /** The git mode of the file at `p` itself, links not followed; null when no file is there. */
+  modeOf(p: string): Promise<string | null>;
+}
+
+/** Where a workspace is read by a reader that runs git itself (`WorkspaceService.readPlaceOf`). */
+export interface WorkspaceReadPlace {
+  /** The repository folder of the workspace: its checkout's path, whether or not a checkout is there. */
+  readonly repoDir: string;
+  /** Where git runs for it: the checkout, or the shared repository when there is none. */
+  readonly gitDir: string;
+  /**
+   * For a branch with no checkout: the commit it is read at, its files, and
+   * the repository's fetch (its remote-tracking refs are the repository's).
+   * Null when the checkout is read.
+   */
+  readonly store: {
+    /**
+     * The commit the files are read at. For a draft read over the default
+     * branch as it stands now (`readDraftsOverDefaultBranch`), a commit
+     * made for reading (`FloatingReads`): never one of the draft's own.
+     */
+    readonly commit: string;
+    /** The draft's own commit, its published tip: what its history, and every read that names it as a branch, starts from. */
+    readonly tip: string;
+    readonly files: StoreReadFiles;
+    fetch(opts: FetchOptions): Promise<boolean>;
+    /**
+     * The draft holds a save not in a commit yet that changed its access
+     * rules: its access is read from `files` (the commit with its saves), not
+     * from the commit alone, until the save is in a commit.
+     */
+    readonly accessSaved: boolean;
+    /** Which saves `files` holds over the commit (their ids), '' for none: a cache of what was read keys on it beside the commit. */
+    readonly savesKey: string;
+  } | null;
+}
+
+/**
+ * A draft's saves not in a commit yet, as the reads of a branch with no
+ * checkout take them (`readCheckoutlessFromStore`): the version-control
+ * module's `DraftSavesService` answers it, wired by the composition root.
+ */
+export interface DraftSaveRows {
+  savesOf(
+    workspaceId: string,
+  ): Promise<ReadonlyArray<{ path: string; blobId: string | null; mode: string | null; saveId: string; touchesAccess: boolean }>>;
+}
+
+/** The state contracts the workspace service is handed (see `contracts/state`). */
+export interface WorkspaceState {
+  /** The deployment's lock: checkout setup, per-file writes and folder structure changes. */
+  locks?: IKeyedLock;
+  /** The deployment's signal: a working copy taken away on one server-worker is forgotten by the others. */
+  signal?: ISignal;
+}
+
 export class WorkspaceService implements IWorkspaceService {
   /** Maps branch → absolute directory path. Lazily populated. */
   private readonly branchDirs = new Map<string, string>();
@@ -247,16 +500,14 @@ export class WorkspaceService implements IWorkspaceService {
   private readonly lastFetchOk = new Map<string, boolean>();
   private readonly inFlightFetches = new Map<string, Promise<void>>();
   /**
-   * One mutation at a time per file, keyed by RESOLVED absolute path — so
-   * `x/a.md`, `./x/a.md` and `x//a.md` are one queue and not three. See
-   * {@link withPathTurn} for what takes a turn and why.
+   * The folder structure changes in flight on THIS server-worker, keyed by
+   * RESOLVED absolute folder path — see {@link withFolderTurn}.
    */
-  private readonly writeTurns = new Map<string, Promise<void>>();
-  /**
-   * The folder structure changes in flight, keyed by RESOLVED absolute folder
-   * path — see {@link withFolderTurn}.
-   */
+  // eslint-disable-next-line bevel/no-worker-local-state -- orders this worker's own folder turns by overlap; the other workers are held off by the folder-structure lock around them
   private readonly folderTurns = new Map<string, Promise<void>>();
+  /** This worker's hold of each checkout's folder-structure lock, while it has folder turns in flight there. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- the bookkeeping of a lock this worker holds; what it shares with the others is the lock itself
+  private readonly folderHolds = new Map<string, { users: number; entered: Promise<void>; leave: () => void }>();
   /**
    * The turns the CURRENT async context already holds. Taking one it holds
    * runs straight through instead of waiting for itself, which is what lets a
@@ -340,9 +591,448 @@ export class WorkspaceService implements IWorkspaceService {
      * root, never here.
      */
     readonly repository: IKbRepository,
+    /**
+     * What this service keeps beyond one request, as the deployment's state
+     * contracts (`contracts/state`). The composition root passes the ones
+     * every server-worker shares; absent (a harness), each is this object's
+     * own and reaches no other worker.
+     */
+    state: WorkspaceState = {},
   ) {
     this.kbRepoUrl = typeof kbRepoUrl === 'function' ? kbRepoUrl : () => kbRepoUrl;
+    this.checkoutSetup = new WorkspaceMutex(LOCKS.checkoutSetup, state.locks);
+    this.fileTurns = new WorkspaceMutex(LOCKS.filePath, state.locks);
+    this.folderStructure = new WorkspaceMutex(LOCKS.folderStructure, state.locks);
+    this.checkoutGone = new InvalidationRelay<string>(
+      state.signal,
+      { name: 'workspace-checkout-gone' },
+      (workspaceId) => this.forgetCloneLocal(workspaceId),
+      // Word of a checkout that went may have been missed: forget every one,
+      // and find each again on the disk when it is next asked for.
+      () => {
+        for (const branch of [...this.branchDirs.keys()]) this.forgetCloneLocal(workspaceIdForBranch(branch));
+      },
+    );
   }
+
+  /** The repository's objects for workspaces read without a checkout; null until `readCheckoutlessFromStore`. */
+  private storeObjects: StoreObjects | null = null;
+  /** The tree each checkout-less branch was last read at, kept while its tip does not move. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- a cache checked against the branch's tip on every read: a worker whose entry is behind makes a new one
+  private readonly storeTrees = new Map<string, StoreTree>();
+  /** What sits beside a repository folder in a workspace (`tmp/`): read from the disk. */
+  private besideDisk: IFsProbe & ITreeWalker | null = null;
+  /** A draft's saves not in a commit yet, read over its commit (`readCheckoutlessFromStore`). */
+  private draftSaveRows: DraftSaveRows | null = null;
+  /** What a person's writes to a draft with no checkout go through (`writeDraftsToStoreWith`). */
+  private draftWriteDeps: DraftWriteDeps | null = null;
+  /** Make a draft's saves held in the database its commits now (`bundleSavesBeforeCheckoutWith`). */
+  private bundleBeforeCheckout: ((workspaceId: string, branch: string) => Promise<void>) | null = null;
+
+  /** Where a draft with no checkout is read while the default branch moves on (`readDraftsOverDefaultBranch`). */
+  private floating: Pick<FloatingReads, 'at' | 'changes'> | null = null;
+  /** Where the files a draft reads differently from the default branch are kept to be searched (`searchDraftsIn`). */
+  private searchFolders: DraftSearchFolders | null = null;
+
+  /**
+   * From here on, a draft with no checkout that is read over the default
+   * branch (`readDraftsOverDefaultBranch`) is SEARCHED with none made
+   * (`searchPlaceOf`): the default branch's folder for the files it reads
+   * as the default branch has them, and `folders` for the rest.
+   */
+  searchDraftsIn(folders: DraftSearchFolders): void {
+    this.searchFolders = folders;
+  }
+
+  /**
+   * Where a search of the workspace runs when its branch is a draft with no
+   * checkout, read over the default branch: see {@link DraftSearchPlace}.
+   * The draft's own folder is brought to what the draft holds now first.
+   * Null when the checkout is searched, as before: the branch has one, it is
+   * the default branch, or drafts are not read or searched this way.
+   */
+  async searchPlaceOf(workspaceId: string): Promise<DraftSearchPlace | null> {
+    const folders = this.searchFolders;
+    const floating = this.floating;
+    if (!folders || !floating || !this.storeObjects) return null;
+    const branch = branchForWorkspaceId(workspaceId);
+    if (branch === this.kb.defaultBranch) return null;
+    const at = await this.storeViewOf(workspaceId);
+    const commit = at?.view.commit;
+    if (!at || !commit) return null;
+    const main = await this.defaultBranchHead();
+    if (main === null) return null;
+    const [files, differing, saves, mainDir] = await Promise.all([
+      at.view.regularFiles(),
+      floating.changes(main, commit),
+      this.draftSaveRows ? this.draftSaveRows.savesOf(workspaceId) : [],
+      this.getWorkspacePath(workspaceIdForBranch(this.kb.defaultBranch)).then((dir) => fs.realpath(dir)),
+    ]);
+    // What the draft reads differently from the default branch's commit: its
+    // own changes, in a commit or saved since. Only those still files are kept.
+    const own = new Map<string, string>();
+    for (const p of [...differing.map((c) => c.path), ...saves.map((s) => s.path)]) {
+      const id = files.get(p);
+      if (id !== undefined) own.set(p, id);
+    }
+    const ownDir = await folders.sync(workspaceId, this.kbDirName, own, (paths) => at.view.contentOfMany(paths.map((p) => own.get(p)!)));
+    return { workspaceDir: at.workspaceDir, mainDir, ownDir, kbDirName: this.kbDirName, files: [...files.keys()], own: new Set(own.keys()), read: at.view };
+  }
+
+  /**
+   * From here on, a draft with no checkout is read OVER THE DEFAULT BRANCH AS
+   * IT STANDS NOW: a file the draft did not change is the default branch's
+   * of today, not of the day the draft left it (`FloatingReads`). The
+   * draft's branch does not move for it. On together with the saves of such
+   * a draft going to the store: before that, its first save made a checkout
+   * at its own commit, and the draft would have gone back to old content.
+   */
+  readDraftsOverDefaultBranch(floating: Pick<FloatingReads, 'at' | 'changes'>): void {
+    this.floating = floating;
+  }
+
+  /**
+   * The default branch's commit as its checkout stands (its local head in
+   * the repository every checkout is a worktree of), else its published tip;
+   * null when the repository knows neither.
+   */
+  async defaultBranchHead(): Promise<string | null> {
+    const local = `refs/heads/${this.kb.defaultBranch}`;
+    const published = `refs/remotes/origin/${this.kb.defaultBranch}`;
+    // From the ref files, with no process: this is asked by every read of
+    // every draft (see `storeViewOf` on what a process per read costs). Git
+    // is asked only when the files cannot say.
+    let fromFiles = true;
+    for (const ref of [local, published]) {
+      const read = await readRefSha(this.repository.dir, ref);
+      if (read === 'unreadable') {
+        fromFiles = false;
+        break;
+      }
+      if (read !== 'missing') return read.sha;
+    }
+    if (fromFiles) return null;
+    const out = (await this.gitRunner.run(this.repository.dir, ['for-each-ref', '--format=%(refname) %(objectname)', local, published])).stdout;
+    const heads = new Map(out.split(/\r?\n/).filter(Boolean).map((line) => line.trim().split(' ') as [string, string]));
+    return heads.get(local) ?? heads.get(published) ?? null;
+  }
+
+  /**
+   * Before a checkout is made of a draft that holds saves in the database,
+   * `bundle` makes them its commits (the bundler, wired by the composition
+   * root), so the checkout holds them.
+   */
+  bundleSavesBeforeCheckoutWith(bundle: (workspaceId: string, branch: string) => Promise<void>): void {
+    this.bundleBeforeCheckout = bundle;
+  }
+  /** Each branch's commit with its saves on it, kept until a save or a new commit changes them. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- a cache checked against the draft's saves (read from the database) on every read: a worker whose entry is behind builds a new one
+  private readonly savedTrees = new Map<string, { base: StoreTree; saves: string; tree: StoreTree }>();
+
+  /**
+   * From here on, a workspace whose branch has no checkout is READ from the
+   * repository, at its remote-tracking tip, instead of being checked out to
+   * be read: listing its files, reading one, asking whether one is there,
+   * reading every page. Writing still makes the checkout (`getOrCreateForBranch`),
+   * and the workspace is read from that checkout from then on.
+   *
+   * `disk` reads what sits beside the repository folder (the staged files
+   * under `tmp/`), as it does for a workspace with a checkout. `objects` is
+   * the repository's objects as these reads take them, bounded in what it
+   * remembers (`GitStoreObjects` over this service's repository, built by the
+   * composition root).
+   *
+   * `saves`, when given, are the draft's saves not in a commit yet
+   * (`draft_saves`): every read of a branch with no checkout sees them over
+   * its commit, as a read of a checkout sees a save before its commit.
+   */
+  readCheckoutlessFromStore(disk: IFsProbe & ITreeWalker, objects: StoreObjects, saves?: DraftSaveRows): void {
+    this.besideDisk = disk;
+    this.storeObjects = objects;
+    this.draftSaveRows = saves ?? null;
+  }
+
+  /**
+   * Where a READ of the workspace is answered from: its checkout, made if it
+   * is missing (as every read was answered before), or, when reads of
+   * checkout-less branches are on and the branch has none, the repository
+   * (`view`). The checkout decides whenever anything is at its path: one
+   * being made, one whose link is broken, a clone of an earlier release.
+   */
+  private async readPlace(workspaceId: string): Promise<{ workspaceDir: string; view: StoreWorkspaceView | null }> {
+    // A failure to tell (git, the disk) is the caller's, not a reason to make
+    // a checkout: `storeViewOf` answers null only for what the checkout decides.
+    const view = this.storeObjects ? await this.storeViewOf(workspaceId) : null;
+    if (view) return view;
+    return { workspaceDir: await this.resolveWorkspaceDir(workspaceId), view: null };
+  }
+
+  /**
+   * Where a reader that runs git itself (the access check) reads a workspace:
+   * its checkout, made if it is missing, or, when reads of checkout-less
+   * branches are on and the branch has none, the repository at the branch's
+   * remote-tracking tip. `repoDir` is the checkout's path either way, so a
+   * path under it names the same file. For a branch with no checkout, git runs
+   * in the repository (`gitDir`) and `store` holds the commit and the files:
+   * never the repository's `HEAD`, which is the default branch's.
+   */
+  async readPlaceOf(workspaceId: string): Promise<WorkspaceReadPlace> {
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
+    const commit = view?.commit;
+    if (view && commit) {
+      const repository = this.repository;
+      return { repoDir: this.repoRoot(workspaceDir), gitDir: repository.dir, store: { commit, tip: view.tip ?? commit, files: view, fetch: (opts) => repository.fetch(opts), accessSaved: view.accessSaved, savesKey: view.savesKey } };
+    }
+    const checkoutDir = this.repoRoot(view ? await this.resolveWorkspaceDir(workspaceId) : workspaceDir);
+    return { repoDir: checkoutDir, gitDir: checkoutDir, store: null };
+  }
+
+  /** When each commit read from the repository was made, for the dates its entries report. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- a cache by commit id: a commit's date never changes, and a miss asks git
+  private readonly commitDates = new Map<string, Promise<Date>>();
+
+  /**
+   * The agent tools' read-only filesystem for a branch read from the
+   * repository with no checkout (`StoreReadFilesystem`), or null when the
+   * branch has a checkout, or is not read that way: the caller then takes the
+   * checkout's filesystem, as before. Nothing is made on disk for it.
+   */
+  async readOnlyFilesystemFromStore(workspaceId: string): Promise<LocalFilesystem | null> {
+    // A branch the checkout decides for is the caller's `getFilesystem`; a
+    // failure to read the repository is said, not turned into a checkout.
+    const view = this.storeObjects ? (await this.storeViewOf(workspaceId))?.view : null;
+    const commit = view?.commit;
+    if (!view || !commit) return null;
+    let date = this.commitDates.get(commit);
+    if (!date) {
+      date = this.gitRunner.run(this.repository.dir, ['show', '-s', '--format=%cI', commit]).then((r) => new Date(r.stdout.trim()));
+      date.catch(() => this.commitDates.delete(commit));
+      this.commitDates.set(commit, date);
+      if (this.commitDates.size > 1_024) this.commitDates.delete(this.commitDates.keys().next().value!);
+    }
+    return new StoreReadFilesystem(view, await date);
+  }
+
+  /**
+   * Where a write to a branch with no checkout lands (`StoreLockingFilesystem`):
+   * its workspace and repository folders, by path only (no folder is made),
+   * and how to read the branch NOW, its commit with its saves, fresh for each
+   * operation, so a write reads what the one before it saved. Null when the
+   * branch's checkout decides (it has one, or reads from the repository are
+   * off): such a write goes to the checkout, as before.
+   */
+  async storeWritePlaceOf(
+    workspaceId: string,
+  ): Promise<{ workspaceDir: string; repoDir: string; read: { files(): Promise<StoreReadFiles>; reader(): Promise<StoreReadFilesystem> } } | null> {
+    const place = this.storeObjects ? await this.storeViewOf(workspaceId) : null;
+    if (!place) return null;
+    const now = async () => {
+      const at = await this.readPlaceOf(workspaceId);
+      if (!at.store) throw new Error(`the draft of ${workspaceId} has a checkout now; its write is refused, and goes to the checkout when tried again`);
+      return at.store.files;
+    };
+    return {
+      workspaceDir: place.workspaceDir,
+      repoDir: this.repoRoot(place.workspaceDir),
+      read: {
+        files: now,
+        reader: async () => {
+          const reader = await this.readOnlyFilesystemFromStore(workspaceId);
+          if (!reader) throw new Error(`the draft of ${workspaceId} has a checkout now; its write is refused, and goes to the checkout when tried again`);
+          return reader as StoreReadFilesystem;
+        },
+      },
+    };
+  }
+
+  /**
+   * The workspace folder the git-folder guard follows links in
+   * (`createGitInternalsRouteGuard`), or null for a branch read from the
+   * repository with no checkout, which has none on disk. Anything else is
+   * `getWorkspacePath`, which makes a missing checkout.
+   */
+  async checkoutDirToGuard(workspaceId: string): Promise<string | null> {
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
+    return view ? null : workspaceDir;
+  }
+
+  /**
+   * The git-folder guard's resolved check for a branch read from the
+   * repository with no checkout (`checkoutDirToGuard` answered null): each of
+   * `inputs` goes through the disk check's own rule (`assertNotGitInternals`:
+   * every way a spelling can land, a backslash as a separator or a
+   * character, a leading slash or climb dropped), with the links the
+   * repository holds followed in place of the disk's, and once more with
+   * the repository folder in front, as a route names a path inside it. It is
+   * refused (`GitInternalsError`) when one leads into a git folder: the
+   * repository's own, by a link that climbs out and back in too, or another
+   * one outside it, judged on the target's path, as the disk check judges
+   * it. A loop is no path into it, as on disk. Nothing to check for a branch that has a checkout:
+   * the disk check covers it.
+   */
+  async assertStoreInputsNotGitInternals(workspaceId: string, inputs: readonly string[]): Promise<void> {
+    const place = this.storeObjects ? await this.storeViewOf(workspaceId) : null;
+    if (!place) return;
+    // The view answers where the repository's links lead (`StoreWorkspaceView.realPath`).
+    const { workspaceDir, view: links } = place;
+    for (const input of inputs) {
+      await assertNotGitInternals(workspaceDir, input, undefined, links);
+      for (const spelling of new Set([input, input.replace(/\\/g, '/')])) {
+        const anchored = spelling.replace(/^[\\/]+/, '').replace(/^(\.\.?[\\/])+/, '');
+        if (anchored === this.kbDirName || anchored.startsWith(`${this.kbDirName}/`)) continue;
+        await assertNotGitInternals(workspaceDir, `${this.kbDirName}/${anchored}`, undefined, links);
+      }
+    }
+  }
+
+  /** The repository's answer for a branch with no checkout, or null when the checkout path must decide. */
+  private async storeViewOf(workspaceId: string): Promise<{ workspaceDir: string; view: StoreWorkspaceView } | null> {
+    const objects = this.storeObjects;
+    const besideDisk = this.besideDisk;
+    if (!objects || !besideDisk || !workspaceId) return null;
+    const branch = branchForWorkspaceId(workspaceId);
+    assertValidBranchName(branch);
+    if (this.branchDirs.has(branch)) return null;
+    await this.awaitBootstrapOrEvict(branch).catch(() => undefined);
+    if (this.branchDirs.has(branch)) return null;
+    // The branch's own folder name, whichever spelling of its id arrived (a
+    // route's decoded `alice/feature`, a tool's `alice%2Ffeature`): the one a
+    // checkout of it is made in (`getOrCreateForBranch`).
+    const workspaceDir = this.workspaceDirWithinRoot(workspaceIdForBranch(branch));
+    const repoDir = this.repoRoot(workspaceDir);
+    // Anything at the checkout's path (only absence is no; a probe that fails otherwise is said).
+    if (await besideDisk.exists(repoDir)) return null;
+    // As fresh as any other read of the remote's refs: one fetch for every
+    // workspace, within the window (a repository not made yet is made by it).
+    // One that fails is said, as making the checkout would say it (it asks
+    // the remote for the branch): refs from before it are never served as
+    // the branch's.
+    if (!(await this.repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS }))) {
+      throw new Error(`git fetch origin failed: ${this.repository.lastFetchFailure() ?? 'unknown failure'}`);
+    }
+    const tip = `refs/remotes/origin/${branch}`;
+    // Read with no lock, on purpose: only the repository's refs and objects
+    // are read, and an object never changes. A tip that moves while it is
+    // read is the staleness every read of a draft tolerates: the next read
+    // is of the new tip.
+    //
+    // WHERE THE TIP IS READ FROM: the ref files, with no process. This is
+    // asked several times by every read of the draft (the tool's filesystem,
+    // the read itself, the git-folder guard, the access check), and asked of
+    // git it was two processes each time: under 750 readers the server spent
+    // its time starting git, and answered in seconds where a checkout
+    // answers in milliseconds (the rig, 2026-11-30). Git is asked only for
+    // what the files cannot say, and once for the tree of a commit this
+    // worker has not read the draft at before.
+    const fromFiles = await readRefSha(this.repository.dir, tip);
+    // Not on the remote: the checkout path answers it, as it always has.
+    if (fromFiles === 'missing') return null;
+    let commit: string;
+    let tree: string | undefined;
+    if (fromFiles !== 'unreadable') {
+      commit = fromFiles.sha;
+    } else {
+      // The files could not decide (a ref format this reader does not know):
+      // git does. A branch pruned between the two calls fails this one read
+      // with git's error, and the next read finds it gone.
+      try {
+        await this.gitRunner.run(this.repository.dir, ['show-ref', '--verify', '--quiet', tip]);
+      } catch (err) {
+        // Not on the remote (`show-ref` says so with exit 1 and nothing
+        // else). Any other failure is git's, and is said.
+        if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut) return null;
+        throw err;
+      }
+      const out = (await this.gitRunner.run(this.repository.dir, ['rev-parse', `${tip}^{commit}`, `${tip}^{tree}`])).stdout;
+      const [askedCommit, askedTree] = out.trim().split('\n').map((line) => line.trim());
+      if (!askedCommit || !askedTree) throw new Error(`git rev-parse gave no commit and tree for ${tip}`);
+      commit = askedCommit;
+      tree = askedTree;
+    }
+    // A draft is read over the default branch as it stands now; the default branch is read as it is.
+    let at: { commit: string; tree: string | undefined } = { commit, tree };
+    if (this.floating && branch !== this.kb.defaultBranch) {
+      const main = await this.defaultBranchHead();
+      if (main !== null) at = await this.floating.at(commit, main);
+    }
+    let read = this.storeTrees.get(branch);
+    if (!read || read.commit !== at.commit) {
+      // A commit's tree never changes: asked once, when the commit is new here.
+      const readTree = at.tree ?? (await this.gitRunner.run(this.repository.dir, ['rev-parse', `${at.commit}^{tree}`])).stdout.trim();
+      if (!readTree) throw new Error(`git rev-parse gave no tree for ${at.commit}`);
+      read = new StoreTree(repoDir, at.commit, readTree, objects);
+    }
+    // A write may have made the checkout while the refs were read: from then
+    // on the checkout answers, as it does for every later read. Looked at
+    // last, after everything this read waited for.
+    if (this.branchDirs.has(branch) || (await besideDisk.exists(repoDir))) return null;
+    this.storeTrees.set(branch, read);
+    const saved = await this.withSavesOf(workspaceId, branch, read);
+    return { workspaceDir, view: new StoreWorkspaceView(saved.tree, besideDisk, saved.accessSaved, saved.savesKey, commit) };
+  }
+
+  /**
+   * `commitTree` with the branch's saves not in a commit yet on it, when it
+   * has any: built once per set of saves (each save is a new `saveId`) and
+   * per commit, and kept for the next read until either changes.
+   */
+  private async withSavesOf(
+    workspaceId: string,
+    branch: string,
+    commitTree: StoreTree,
+  ): Promise<{ tree: StoreTree; accessSaved: boolean; savesKey: string }> {
+    const rows = this.draftSaveRows ? await this.draftSaveRows.savesOf(workspaceId) : [];
+    if (rows.length === 0) {
+      this.savedTrees.delete(branch);
+      return { tree: commitTree, accessSaved: false, savesKey: '' };
+    }
+    const accessSaved = rows.some((r) => r.touchesAccess);
+    const saves = rows.map((r) => r.saveId).join(',');
+    const kept = this.savedTrees.get(branch);
+    if (kept && kept.base === commitTree && kept.saves === saves) return { tree: kept.tree, accessSaved, savesKey: saves };
+    const tree = await commitTree.withSaves(rows);
+    this.savedTrees.set(branch, { base: commitTree, saves, tree });
+    return { tree, accessSaved, savesKey: saves };
+  }
+
+  /** Tells the other server-workers when a working copy this one knew is taken away. */
+  private readonly checkoutGone: InvalidationRelay<string>;
+
+  /**
+   * The work this service wants done on a timer, for the server-worker to
+   * run (see `contracts/state/job.contract.ts`).
+   *
+   * The sweep of every workspace's `tmp/` folder, hourly and at start, so
+   * what a previous process left past its age goes without waiting: ONCE
+   * across the deployment, since the folders are on the disk every
+   * server-worker shares and several sweeps would only race each other to
+   * delete the same entries.
+   */
+  jobs(): JobDeclaration[] {
+    return [
+      {
+        name: 'workspace-tmp-sweep',
+        runs: 'once',
+        everyMs: TMP_SWEEP_INTERVAL_MS,
+        run: async (signal) => {
+          await this.sweepTmp(undefined, undefined, signal);
+        },
+      },
+    ];
+  }
+
+  /**
+   * One making (or taking away) of a branch's checkout at a time, across
+   * server-workers. A checkout is on the shared disk, and one being made has
+   * a `.git` long before its files: a second worker that looked meanwhile
+   * would either adopt it half-made or take it for a crashed attempt and
+   * wipe it. Key: the branch.
+   */
+  private readonly checkoutSetup: WorkspaceMutex;
+  /** One mutation at a time per file, across server-workers. Key: the file's resolved path. See {@link withPathTurn}. */
+  private readonly fileTurns: WorkspaceMutex;
+  /** Folder structure changes in one checkout, one at a time across server-workers. Key: the checkout. See {@link withFolderTurn}. */
+  private readonly folderStructure: WorkspaceMutex;
 
   /**
    * Whether the checkout folder `repoDir` is a worktree (its `.git` a file)
@@ -429,6 +1119,14 @@ export class WorkspaceService implements IWorkspaceService {
    * In memory only, by the spec's decision — no new persistence. A restart
    * forgets a deleted branch whose clone was already retired, and that name
    * then reads as unknown, which is exactly what the platform then knows.
+   *
+   * PER SERVER-WORKER, ON PURPOSE. Each worker keeps its own set and the
+   * workers do not tell each other: what they share is the disk, so a branch
+   * with a clone is known to all of them. For a deleted branch with no clone
+   * left, one worker may answer 410 and another 404, as a single process
+   * does before and after a restart. Both say the branch cannot be opened;
+   * only the wording differs, and that is not worth a shared record or a
+   * message between workers.
    */
   private readonly branchesEverHeardOf = new Set<string>();
 
@@ -465,6 +1163,17 @@ export class WorkspaceService implements IWorkspaceService {
   private async hasHeardOfBranch(branch: string): Promise<boolean> {
     if (this.branchDirs.has(branch)) return true;
     if (this.branchesEverHeardOf.has(branch)) return true;
+    // The repository's own record of the remote: a branch whose tip a fetch
+    // brought is one the platform has heard of, whether or not it has a
+    // checkout. This is what answers for a draft that is read from the
+    // repository and never checked out: without it every tool call on such a
+    // draft asked the remote whether the branch exists (`isBranchMissing`),
+    // a process and a network round trip each (the rig, 2026-11-30).
+    const tip = await readRefSha(this.repository.dir, `refs/remotes/origin/${branch}`);
+    if (tip !== 'missing' && tip !== 'unreadable') {
+      this.branchesEverHeardOf.add(branch);
+      return true;
+    }
     try {
       await fs.access(path.join(this.workspacesRoot, workspaceIdForBranch(branch), this.kbDirName, '.git'));
       return true;
@@ -670,10 +1379,31 @@ export class WorkspaceService implements IWorkspaceService {
     }
 
     // Check disk — the worktree (or a clone from an earlier release) may have
-    // been made by a previous process and survived a restart. A worktree whose
-    // repository is gone is not on disk in any useful sense: bootstrap below
-    // recreates it.
-    const onDisk = await this.hasWorkingCopy(repoDir).catch(() => false);
+    // been made by a previous process, or by another server-worker, and
+    // survived a restart. A worktree whose repository is gone is not on disk
+    // in any useful sense: bootstrap below recreates it.
+    //
+    // Looked at under the checkout's setup lock: another server-worker may be
+    // making this very checkout, and one being made looks like a working
+    // copy well before it is one. Inside the lock nobody is making it, so
+    // what is seen is finished.
+    //
+    // A draft with no checkout may hold saves in the database not in a commit
+    // yet: they become its commits before a checkout is made of it, or the
+    // checkout would stand on a commit without them and every read of it
+    // would miss them. A bundle that fails refuses the checkout. Under the
+    // same lock as the look: another server-worker opening this branch waits
+    // here, and makes its checkout of the draft with the saves in it, not of
+    // the commit from before them.
+    const onDisk = await this.checkoutSetup.run(branch, async () => {
+      const there = await this.hasWorkingCopy(repoDir).catch(() => false);
+      if (!there && this.bundleBeforeCheckout && this.draftSaveRows && (await this.draftSaveRows.savesOf(id)).length > 0) {
+        await this.bundleBeforeCheckout(id, branch);
+      }
+      return there;
+    });
+    // A draft about to have a checkout is searched there from now on: what was kept to search it without one goes.
+    if (!onDisk) await this.searchFolders?.remove(id).catch(() => undefined);
     // A clone fetches and pushes through the address stored in its OWN
     // `remote.origin.url`, which nothing rewrites when the configured
     // repository changes. Adopting one of the repository that was replaced is
@@ -844,8 +1574,23 @@ export class WorkspaceService implements IWorkspaceService {
     try {
       // A clone with `-b <branch>` against a never-seeded remote fails
       // naturally; seeding the remote is the KB startup phase's job, at boot.
-      createdWorkspaceDir = await fs.mkdir(workspaceDir, { recursive: true });
-      await this.cloneProcessMapForBranch(workspaceDir, branch);
+      //
+      // Under the checkout's setup lock, rollback included: a server-worker
+      // that arrives while this one is making the checkout waits, and then
+      // finds it made (the clone step adopts a finished working copy).
+      await this.checkoutSetup.run(branch, async () => {
+        try {
+          createdWorkspaceDir = await fs.mkdir(workspaceDir, { recursive: true });
+          await this.cloneProcessMapForBranch(workspaceDir, branch);
+          await this.settleSavesInto(id, branch, repoDir);
+        } catch (err) {
+          if (createdWorkspaceDir !== undefined) {
+            await fs.rm(workspaceDir, { recursive: true, force: true }).catch(() => {});
+            createdWorkspaceDir = undefined;
+          }
+          throw err;
+        }
+      });
       this.adoptBootstrapped(branch, workspaceDir, discardsAtBootstrap);
       resolveBootstrap();
     } catch (err) {
@@ -873,6 +1618,21 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   /**
+   * A save can land between the bundle that precedes a checkout and the
+   * checkout standing (from then on a write goes to its disk): the checkout
+   * was made of the draft's commit without it. Asked once more now that the
+   * checkout is there: such a save becomes a commit, and the checkout is
+   * brought to it, so no save is left in the database behind a checkout that
+   * never reads it. A failure refuses the checkout, as a failed bundle does.
+   */
+  private async settleSavesInto(workspaceId: string, branch: string, repoDir: string): Promise<void> {
+    if (!this.bundleBeforeCheckout || !this.draftSaveRows) return;
+    if ((await this.draftSaveRows.savesOf(workspaceId)).length === 0) return;
+    await this.bundleBeforeCheckout(workspaceId, branch);
+    await this.gitRunner.run(repoDir, ['merge', '--ff-only', `refs/remotes/origin/${branch}`]);
+  }
+
+  /**
    * Convenience: open-or-create the workspace using the caller's user
    * record only for typing / auditing context. Used by route handlers
    * that don't know the target branch up-front (e.g. legacy bootstrap
@@ -881,6 +1641,19 @@ export class WorkspaceService implements IWorkspaceService {
    */
   async getOrCreateForUser(_user: AuthUser, branch?: string): Promise<WorkspaceInfo> {
     return this.getOrCreateForBranch(branch ?? this.kb.defaultBranch);
+  }
+
+  /**
+   * The workspace of `branch`, for a caller that only reads it (opening a
+   * branch to look at it): a branch read from the repository
+   * (`readCheckoutlessFromStore`) is answered with no checkout made. Anything
+   * else is `getOrCreateForBranch`, with its answers and its errors.
+   */
+  async openForReading(branch: string): Promise<WorkspaceInfo> {
+    assertValidBranchName(branch);
+    const read = this.storeObjects ? await this.storeViewOf(workspaceIdForBranch(branch)) : null;
+    if (read) return this.buildWorkspaceInfo(branch, read.workspaceDir);
+    return this.getOrCreateForBranch(branch);
   }
 
   private buildWorkspaceInfo(branch: string, workspaceDir: string): WorkspaceInfo {
@@ -1050,8 +1823,17 @@ export class WorkspaceService implements IWorkspaceService {
    * would ever re-clone it. The branch NAME is deliberately left in
    * `branchesEverHeardOf` — the branch was real, and that record outlives
    * its clone.
+   *
+   * The working copy is on the disk every server-worker shares, and each
+   * worker remembers it on its own: the others are told, and forget theirs.
    */
   forgetClone(workspaceId: string): void {
+    this.forgetCloneLocal(workspaceId);
+    this.checkoutGone.announce(workspaceId);
+  }
+
+  /** {@link forgetClone} for what THIS server-worker remembers of the working copy. */
+  private forgetCloneLocal(workspaceId: string): void {
     const branch = branchForWorkspaceId(workspaceId);
     const workspaceDir = path.join(this.workspacesRoot, workspaceId);
     const repoDir = path.join(workspaceDir, this.kbDirName);
@@ -1359,15 +2141,80 @@ export class WorkspaceService implements IWorkspaceService {
     const repoDir = path.join(workspaceDir, this.kbDirName);
     // A worktree is removed through git and pruned from the repository, with
     // its branch's local ref; the repository's objects and every other
-    // worktree are untouched.
-    if (await this.isWorktree(repoDir)) await this.repository.removeWorktree(repoDir, branch);
-    await fs.rm(workspaceDir, { recursive: true, force: true });
-    this.branchDirs.delete(branch);
+    // worktree are untouched. Under the checkout's setup lock, so no
+    // server-worker makes the checkout again while it is being taken away.
+    await this.checkoutSetup.run(branch, async () => {
+      if (await this.isWorktree(repoDir)) await this.repository.removeWorktree(repoDir, branch);
+      await fs.rm(workspaceDir, { recursive: true, force: true });
+    });
+    // Forgotten here and, told through the signal, on every other
+    // server-worker: one that kept the path would hand out a folder that is
+    // gone, and a branch made again under the same name would never be
+    // opened afresh there.
+    this.forgetClone(workspaceId);
+    // What was kept of the draft's review with no checkout goes with it, and what was kept to search it.
+    await this.diffService?.forgetDraft(workspaceId).catch(() => undefined);
+    await this.searchFolders?.remove(workspaceId).catch(() => undefined);
   }
 
   async listFiles(workspaceId: string, readFilter?: ReadTreeFilter): Promise<FileTreeEntry> {
-    const workspaceDir = await this.resolveWorkspaceDir(workspaceId);
-    return this.buildFileTree(workspaceDir, workspaceDir, readFilter);
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
+    return this.buildFileTree(workspaceDir, workspaceDir, readFilter, undefined, view ?? this.disk);
+  }
+
+  /**
+   * The part of the tree at `wsPath`: a folder's subtree exactly as
+   * {@link listFiles} holds it (the same read filter, `.bevelignore` rules,
+   * order and workspace-relative paths), built by walking that folder alone.
+   * A file answers its own entry, when the filter lets the caller read it.
+   * `null` when nothing is at the path, when it is not a file or a folder, or
+   * when a `.bevelignore` above it hides it, as the whole tree would not show
+   * it either.
+   *
+   * The folder's own readability is the caller's question, as it is for the
+   * workspace root in `listFiles`: the filter judges what is INSIDE.
+   */
+  async listFilesUnder(
+    workspaceId: string,
+    wsPath: string,
+    options: { readFilter?: ReadTreeFilter } = {},
+  ): Promise<FileTreeEntry | null> {
+    return this.entryUnder(await this.readLocated(workspaceId, wsPath), options);
+  }
+
+  /** {@link listFilesUnder}, for the place its path resolved to. */
+  private async entryUnder(
+    at: { workspaceDir: string; relativePath: string; absolutePath: string; view?: StoreWorkspaceView | null },
+    options: { readFilter?: ReadTreeFilter },
+  ): Promise<FileTreeEntry | null> {
+    const { workspaceDir, relativePath, absolutePath } = at;
+    const view = at.view ?? null;
+    await this.guardRead({ ...at, view });
+    let stat;
+    try {
+      stat = view ? await view.lstatOrNull(absolutePath) : await fs.lstat(absolutePath);
+    } catch (err) {
+      if (isAbsence(err)) return null;
+      throw err;
+    }
+    if (!stat) return null;
+    if (!stat.isFile() && !stat.isDirectory()) return null;
+    const repoRoot = path.join(workspaceDir, this.kbDirName);
+    const inRepo = (relativePath === this.kbDirName ? '' : relativePath.slice(this.kbDirName.length + 1)).replace(/\/+$/, '');
+    // The rules above the entry, and whether one of them hides it or a folder
+    // on the way to it.
+    const parent = inRepo.includes('/') ? inRepo.slice(0, inRepo.lastIndexOf('/')) : '';
+    const above = await ignoreRulesAbove(repoRoot, stat.isDirectory() ? inRepo : parent, view ? (file) => view.readTextFile(file) : undefined);
+    if (!above) return null;
+    if (stat.isFile()) {
+      const rules = await above.extendedWith(path.dirname(absolutePath));
+      if (rules.isIgnored(absolutePath, false)) return null;
+      const name = path.basename(absolutePath);
+      if (isFolderPlaceholder(name)) return null;
+      if (options.readFilter && (await options.readFilter([relativePath])).get(relativePath) !== true) return null;
+      return { name, relativePath, type: 'file' };
+    }
+    return this.buildFileTree(absolutePath, workspaceDir, options.readFilter, above, view ?? this.disk);
   }
 
   /** The repository inside a workspace directory: `<workspaceDir>/<kbDirName>`. */
@@ -1400,33 +2247,103 @@ export class WorkspaceService implements IWorkspaceService {
    * error messages — so what is checked is what is written. Nine inline
    * `path.resolve(workspaceDir, …)` calls used to do this, none of them
    * checking the repository root; a drift-guard test now fails if one returns.
+   *
+   * `gate` is for a caller that asks who may have the path looked at HERE and
+   * not at its door (`unzipFile`): see {@link gitRuleThenGate}. `at` is the
+   * workspace directory when the caller already knows where it is read from
+   * (`readLocated`): one with no checkout is not checked out by asking.
    */
   private async resolveInsideRepo(
     workspaceId: string,
     wsPath: string,
+    gate?: (relativePath: string) => Promise<void>,
+    at?: string,
   ): Promise<{ workspaceDir: string; relativePath: string; absolutePath: string }> {
-    const workspaceDir = await this.resolveWorkspaceDir(workspaceId);
-    await assertNotGitInternals(workspaceDir, wsPath); // The RAW spelling, first — see above.
+    const workspaceDir = at ?? (await this.resolveWorkspaceDir(workspaceId));
+    if (gate) await this.gitRuleThenGate(workspaceDir, wsPath, gate);
+    else await assertNotGitInternals(workspaceDir, wsPath); // The RAW spelling, first — see above.
     const relativePath = normalizeWorkspacePath(wsPath, this.kbDirName);
     const absolutePath = path.resolve(workspaceDir, relativePath);
     assertWithinDirectory(absolutePath, this.repoRoot(workspaceDir));
     return { workspaceDir, relativePath, absolutePath };
   }
 
+  /**
+   * The git rule on a raw spelling, with `gate` asked between its two halves:
+   * the spelling check first, then `gate` with the normalised path, and only
+   * then the rule's look at the disk (a link that resolves into the git
+   * folder). A caller `gate` refuses so learns nothing of what the path
+   * resolves to. One case is put to the disk unasked: a spelling the
+   * normaliser refuses names no workspace path anyone could be asked about,
+   * and the git rule must still answer it before the path rule does.
+   */
+  private async gitRuleThenGate(
+    workspaceDir: string,
+    wsPath: string,
+    gate: (relativePath: string) => Promise<void>,
+  ): Promise<void> {
+    assertNoGitInternalsSegment(wsPath);
+    let asked: string;
+    try {
+      asked = normalizeWorkspacePath(wsPath, this.kbDirName);
+    } catch (err) {
+      await assertNotGitInternals(workspaceDir, wsPath);
+      throw err;
+    }
+    await gate(asked);
+    await assertNotGitInternals(workspaceDir, wsPath);
+  }
+
+
+  /**
+   * `resolveInsideRepo` for a read: the same rules, in the same order, on the
+   * place `readPlace` answers. A path read from the repository is also
+   * refused when a link the repository holds lies along it, as one on disk is.
+   */
+  private async readLocated(
+    workspaceId: string,
+    wsPath: string,
+  ): Promise<{ workspaceDir: string; relativePath: string; absolutePath: string; view: StoreWorkspaceView | null }> {
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
+    return { ...(await this.resolveInsideRepo(workspaceId, wsPath, undefined, workspaceDir)), view };
+  }
+
+  /** The guards every read of one path passes, on disk or in the repository. */
+  private async guardRead(at: { workspaceDir: string; relativePath: string; absolutePath: string; view: StoreWorkspaceView | null }): Promise<void> {
+    assertNoGitInternalsSegment(at.relativePath);
+    await assertNotGitInternals(at.workspaceDir, at.relativePath, at.absolutePath);
+    if (at.view) {
+      if (await at.view.linkAlong(at.absolutePath)) throw new PathTraversalError();
+      return;
+    }
+    await this.assertNotThroughLink(at.absolutePath, at.workspaceDir);
+  }
+
   async readFile(workspaceId: string, wsPath: string): Promise<string> {
-    const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
-    assertNoGitInternalsSegment(relativePath);
-    await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
-    await this.assertNotThroughLink(absolutePath, workspaceDir);
-    return fs.readFile(absolutePath, 'utf-8');
+    const at = await this.readLocated(workspaceId, wsPath);
+    await this.guardRead(at);
+    return at.view ? at.view.readTextFile(at.absolutePath) : fs.readFile(at.absolutePath, 'utf-8');
+  }
+
+  /** At most the first `n` bytes of a file, never holding more of it: for a reader that decides from a file's start. */
+  async readFileHead(workspaceId: string, wsPath: string, n: number): Promise<Buffer> {
+    const at = await this.readLocated(workspaceId, wsPath);
+    await this.guardRead(at);
+    if (at.view) return at.view.readHead(at.absolutePath, n);
+    const handle = await fs.open(at.absolutePath, 'r');
+    try {
+      const chunk = Buffer.alloc(n);
+      const { bytesRead } = await handle.read(chunk, 0, n, 0);
+      return chunk.subarray(0, bytesRead);
+    } finally {
+      await handle.close();
+    }
   }
 
   async readFileBinary(workspaceId: string, wsPath: string): Promise<Buffer> {
-    const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
-    assertNoGitInternalsSegment(relativePath);
-    await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
-    await this.assertNotThroughLink(absolutePath, workspaceDir);
-    return fs.readFile(absolutePath);
+    const at = await this.readLocated(workspaceId, wsPath);
+    await this.guardRead(at);
+    return at.view ? at.view.readBytes(at.absolutePath) : fs.readFile(at.absolutePath);
   }
 
   /**
@@ -1435,10 +2352,10 @@ export class WorkspaceService implements IWorkspaceService {
    * mint), on a file that may be hundreds of megabytes.
    */
   async isFile(workspaceId: string, wsPath: string): Promise<boolean> {
-    const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
-    assertNoGitInternalsSegment(relativePath);
-    await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
-    await this.assertNotThroughLink(absolutePath, workspaceDir);
+    const at = await this.readLocated(workspaceId, wsPath);
+    await this.guardRead(at);
+    const { absolutePath } = at;
+    if (at.view) return (await at.view.statOrNull(absolutePath))?.isFile() ?? false;
     try {
       return (await fs.stat(absolutePath)).isFile();
     } catch (err) {
@@ -1517,15 +2434,16 @@ export class WorkspaceService implements IWorkspaceService {
    * connection pool).
    */
   async readAllKbFiles(workspaceId: string): Promise<Record<string, string>> {
-    const workspaceDir = await this.resolveWorkspaceDir(workspaceId);
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
     const repoRoot = path.join(workspaceDir, this.kbDirName);
     const files: Record<string, string> = {};
-    await this.disk.walk(repoRoot, explorerWalk(), [
+    const read = (abs: string) => (view ? view.readTextFile(abs) : fs.readFile(abs, 'utf-8'));
+    await (view ?? this.disk).walk(repoRoot, explorerWalk(), [
       {
         async onFile(dir, name) {
           if (!name.endsWith('.md')) return;
           const repoPath = dir ? `${dir}/${name}` : name;
-          files[repoPath] = await fs.readFile(path.join(repoRoot, dir, name), 'utf-8');
+          files[repoPath] = await read(path.join(repoRoot, dir, name));
         },
       },
     ]);
@@ -1562,11 +2480,21 @@ export class WorkspaceService implements IWorkspaceService {
    * files packed; a withheld file costs nothing and reveals nothing.
    */
   async createFolderZip(workspaceId: string, wsPath: string, include: ZipEntryFilter): Promise<Buffer> {
-    const { workspaceDir, relativePath, absolutePath: absoluteRoot } = await this.resolveInsideRepo(workspaceId, wsPath);
+    // A branch with no checkout is zipped from the repository (`readLocated`).
+    const { workspaceDir, relativePath, absolutePath: absoluteRoot, view } = await this.readLocated(workspaceId, wsPath);
     assertNoGitInternalsSegment(relativePath);
     await assertNotGitInternals(workspaceDir, relativePath, absoluteRoot);
-    const stat = await fs.stat(absoluteRoot);
-    if (!stat.isDirectory()) {
+    if (view && (await view.linkAlong(absoluteRoot))) throw new PathTraversalError();
+    let isDirectory: boolean;
+    if (view) {
+      const found = await view.statOrNull(absoluteRoot);
+      // As the disk's stat fails for nothing there.
+      if (found === null) throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${relativePath}'`), { code: 'ENOENT' });
+      isDirectory = found.isDirectory();
+    } else {
+      isDirectory = (await fs.stat(absoluteRoot)).isDirectory();
+    }
+    if (!isDirectory) {
       throw new Error('Not a directory');
     }
 
@@ -1578,7 +2506,7 @@ export class WorkspaceService implements IWorkspaceService {
     // filter would then withhold the whole folder in silence.
     const folderInRepo = (relativePath === this.kbDirName ? '' : relativePath.slice(this.kbDirName.length + 1)).replace(/\/+$/, '');
     const found: { dir: string; name: string; repoRelative: string }[] = [];
-    await this.disk.walk(absoluteRoot, explorerWalk(), [
+    await (view ?? this.disk).walk(absoluteRoot, explorerWalk(), [
       {
         async onFile(dir, name) {
           found.push({ dir, name, repoRelative: [folderInRepo, dir, name].filter(Boolean).join('/') });
@@ -1598,11 +2526,11 @@ export class WorkspaceService implements IWorkspaceService {
       // buffer before the throw — defeating the cap as a peak-heap
       // bound. `stat.size` is an upper bound that we re-verify after
       // the read in case the file grew between stat and readFile.
-      const stat = await fs.stat(childAbs);
-      if (totalBytes + stat.size > ZIP_DOWNLOAD_MAX_BYTES) {
+      const size = view ? ((await view.sizeOf(childAbs)) ?? 0) : (await fs.stat(childAbs)).size;
+      if (totalBytes + size > ZIP_DOWNLOAD_MAX_BYTES) {
         throw new FolderTooLargeError(ZIP_DOWNLOAD_MAX_BYTES);
       }
-      const data = await fs.readFile(childAbs);
+      const data = view ? await view.readBytes(childAbs) : await fs.readFile(childAbs);
       if (totalBytes + data.byteLength > ZIP_DOWNLOAD_MAX_BYTES) {
         throw new FolderTooLargeError(ZIP_DOWNLOAD_MAX_BYTES);
       }
@@ -1637,29 +2565,40 @@ export class WorkspaceService implements IWorkspaceService {
     workspaceId: string,
     wsPath: string,
   ): Promise<{ kind: 'missing' } | { kind: 'file' | 'folder'; files: { path: string; bytes: number }[] }> {
-    const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
-    assertNoGitInternalsSegment(relativePath);
-    await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
-    await this.assertNotThroughLink(absolutePath, workspaceDir);
-    let stat;
-    try {
-      stat = await fs.lstat(absolutePath);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') {
-        return { kind: 'missing' };
+    // A branch with no checkout is answered from the repository (`readLocated`), through the same guards (`guardRead`).
+    const at = await this.readLocated(workspaceId, wsPath);
+    const { workspaceDir, relativePath, absolutePath, view } = at;
+    await this.guardRead(at);
+    let stat: { isFile(): boolean; isDirectory(): boolean };
+    if (view) {
+      const found = await view.lstatOrNull(absolutePath);
+      if (found === null) return { kind: 'missing' };
+      stat = found;
+    } else {
+      try {
+        stat = await fs.lstat(absolutePath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') {
+          return { kind: 'missing' };
+        }
+        throw err;
       }
-      throw err;
     }
+    const sizeAt = async (abs: string): Promise<number> => (view ? ((await view.sizeOf(abs)) ?? 0) : (await fs.lstat(abs)).size);
     const inRepo = (relativePath === this.kbDirName ? '' : relativePath.slice(this.kbDirName.length + 1)).replace(/\/+$/, '');
-    if (stat.isFile()) return { kind: 'file', files: [{ path: inRepo, bytes: stat.size }] };
+    if (stat.isFile()) return { kind: 'file', files: [{ path: inRepo, bytes: await sizeAt(absolutePath) }] };
     if (!stat.isDirectory()) return { kind: 'missing' };
     const files: { path: string; bytes: number }[] = [];
-    const rules = await ignoreRulesAbove(path.join(workspaceDir, this.kbDirName), inRepo);
+    const rules = await ignoreRulesAbove(
+      path.join(workspaceDir, this.kbDirName),
+      inRepo,
+      view ? (file) => view.readTextFile(file) : undefined,
+    );
     if (!rules) return { kind: 'folder', files };
-    await this.disk.walk(absolutePath, { ...explorerWalk(), ignore: rules }, [
+    await (view ?? this.disk).walk(absolutePath, { ...explorerWalk(), ignore: rules }, [
       {
         async onFile(dir, name) {
-          const size = (await fs.lstat(path.join(absolutePath, dir, name))).size;
+          const size = await sizeAt(path.join(absolutePath, dir, name));
           files.push({ path: [inRepo, dir, name].filter(Boolean).join('/'), bytes: size });
         },
       },
@@ -1716,9 +2655,11 @@ export class WorkspaceService implements IWorkspaceService {
     workspaceId: string,
     opts: { strict?: boolean; force?: boolean } = {},
   ): Promise<void> {
-    const workspaceDir = await this.resolveWorkspaceDir(workspaceId);
+    // A branch read from the repository has its refs there: the repository's
+    // fetch, as for a worktree, and no checkout made to ask.
+    const { workspaceDir, view } = await this.readPlace(workspaceId);
     const repoDir = path.join(workspaceDir, this.kbDirName);
-    if (await this.isWorktree(repoDir)) {
+    if (view || (await this.isWorktree(repoDir))) {
       // ONE fetch for every workspace: the repository's, throttled and joined
       // there.
       const ok = await this.repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS, force: opts.force });
@@ -1756,8 +2697,10 @@ export class WorkspaceService implements IWorkspaceService {
     // refreshing it for the whole TTL.
     const discardsAtFetch = this.discardsOf(workspaceId);
     const stillTheSameClone = (): boolean => this.discardsOf(workspaceId) === discardsAtFetch;
-    const promise = this.gitRunner
-      .run(repoDir, [...SAFE_IMPLICIT_FETCH_ARGS])
+    const beside = this.besideMirror;
+    const fetchNow = async () => this.gitRunner.run(repoDir, fetchEveryBranchArgs((await beside?.exclusions()) ?? []));
+    const promise = (beside ? beside.around(fetchNow) : fetchNow())
+      .finally(() => beside?.fetched().catch(() => undefined))
       .then(() => {
         if (!stillTheSameClone()) return;
         this.lastFetchAt.set(repoDir, Date.now());
@@ -1793,7 +2736,10 @@ export class WorkspaceService implements IWorkspaceService {
     }
   }
 
-  async deleteFile(workspaceId: string, wsPath: string): Promise<void> {
+  async deleteFile(workspaceId: string, wsPath: string, author?: DraftAuthor): Promise<void> {
+    const who = this.authorOf(author);
+    const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
+    if (inStore) return this.deleteFromStore(inStore, who!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
     assertNoGitInternalsSegment(relativePath);
     // Under the path's turn like every other single-file mutation: a delete
@@ -1812,14 +2758,33 @@ export class WorkspaceService implements IWorkspaceService {
   /**
    * The bytes of the one file a tmp ref (`__tmp__/<path>`, see
    * `workspace-tmp.ts`) names in `ownerId`'s own folder of this workspace's
-   * `tmp/`, under the ref's rules: one file, nothing outside that folder, and
+   * `tmp/` (or, when it is not there, of the default branch's: see
+   * {@link inTmpOf}), under the ref's rules: one file, nothing outside that folder, and
    * a missing file — what somebody else staged included — a
    * `PathNotFoundError` naming the ref. This is how a distribution's own tool
    * reads a staged file without a reader of its own; the file tools read the
    * folder through the same resolver, as the calling user.
    */
   async readTmpFile(workspaceId: string, ownerId: string, ref: string): Promise<Buffer> {
-    return readTmpRef(this.workspaceDirForTmp(workspaceId), ownerId, ref);
+    return this.inTmpOf(workspaceId, (workspaceDir) => readTmpRef(workspaceDir, ownerId, ref));
+  }
+
+  /**
+   * A look at `workspaceId`'s `tmp/` and, when the file is not there, at the
+   * default branch's: what was staged where no branch was named (a tool
+   * result too large to answer, see `parked-results.ts`) lands on the default
+   * branch, and its owner reads it back whichever branch their call names.
+   * The owner's own folder in both, so nobody else's file is reached this way.
+   */
+  private async inTmpOf<T>(workspaceId: string, look: (workspaceDir: string) => Promise<T>): Promise<T> {
+    const named = this.workspaceDirForTmp(workspaceId);
+    try {
+      return await look(named);
+    } catch (err) {
+      const onDefault = this.workspaceDirForTmp(workspaceIdForBranch(this.kb.defaultBranch));
+      if (!(err instanceof PathNotFoundError) || onDefault === named) throw err;
+      return look(onDefault);
+    }
   }
 
   /**
@@ -1828,7 +2793,7 @@ export class WorkspaceService implements IWorkspaceService {
    * {@link readTmpFile} resolves it.
    */
   async statTmpFile(workspaceId: string, ownerId: string, ref: string): Promise<TmpFileStat> {
-    return statTmpRef(this.workspaceDirForTmp(workspaceId), ownerId, ref);
+    return this.inTmpOf(workspaceId, (workspaceDir) => statTmpRef(workspaceDir, ownerId, ref));
   }
 
   /**
@@ -1847,9 +2812,11 @@ export class WorkspaceService implements IWorkspaceService {
   /**
    * Remove, in every workspace directory under the root, each entry of its
    * `tmp/` folder last modified more than `olderThanMs` ago — the platform's
-   * periodic cleanup (see `TmpSweeper`). Judged on the entry's own `lstat`,
+   * periodic cleanup (see {@link jobs}). Judged on the entry's own `lstat`,
    * never through a link. Returns how many entries went, per workspace.
-   * An aborted `signal` ends the sweep at the next entry (see `TmpSweeper`).
+   * An aborted `signal` ends the sweep at the next entry: it removes nothing
+   * more, though one stuck inside a filesystem call (a hung mount) ends only
+   * when that call returns.
    */
   async sweepTmp(
     olderThanMs: number = TMP_MAX_AGE_MS,
@@ -1885,7 +2852,10 @@ export class WorkspaceService implements IWorkspaceService {
    * itself, which that rule allows — `<root>/tmp` is no workspace's folder.
    */
   private workspaceDirForTmp(workspaceId: string): string {
-    const dir = this.workspaceDirWithinRoot(workspaceId);
+    // The branch's own folder, whichever spelling of its id arrived (a route's
+    // decoded `alice/feature`, a tool's `alice%2Ffeature`): the one its
+    // checkout is made in and the repository's reads look beside.
+    const dir = this.workspaceDirWithinRoot(canonicalWorkspaceId(workspaceId));
     if (dir === path.resolve(this.workspacesRoot)) {
       throw new Error(`Invalid workspace ID "${workspaceId}": a tmp ref resolves inside one workspace directory.`);
     }
@@ -1905,7 +2875,7 @@ export class WorkspaceService implements IWorkspaceService {
     // Guard against a malicious/odd workspaceId (e.g. "..") escaping the root
     // and force-removing an unintended directory.
     const root = path.resolve(this.workspacesRoot);
-    const tmpDir = path.resolve(root, workspaceId, 'tmp');
+    const tmpDir = path.resolve(root, canonicalWorkspaceId(workspaceId), 'tmp');
     if (!tmpDir.startsWith(root + path.sep)) {
       throw new Error(`clearTmp: refusing to remove a path outside the workspaces root (workspaceId="${workspaceId}").`);
     }
@@ -1922,7 +2892,13 @@ export class WorkspaceService implements IWorkspaceService {
    * outside that guarantee; the version-control lock on the moved path is what
    * serializes it against the app's own editors.
    */
-  async moveEntry(workspaceId: string, oldWsPath: string, newWsPath: string): Promise<void> {
+  async moveEntry(workspaceId: string, oldWsPath: string, newWsPath: string, author?: DraftAuthor): Promise<void> {
+    const who = this.authorOf(author);
+    const inStore = who ? await this.storeWriteAt(workspaceId, oldWsPath) : null;
+    if (inStore) {
+      const to = await this.resolveInsideRepo(workspaceId, newWsPath, undefined, inStore.workspaceDir);
+      return this.moveInStore(inStore, to, who!);
+    }
     const { workspaceDir, relativePath: oldRelativePath, absolutePath: oldAbsolute } =
       await this.resolveInsideRepo(workspaceId, oldWsPath);
     const { relativePath: newRelativePath, absolutePath: newAbsolute } =
@@ -1999,6 +2975,15 @@ export class WorkspaceService implements IWorkspaceService {
     wsPath: string,
     expectedContent: string,
   ): Promise<void> {
+    const inStore = await this.storeWriteAt(workspaceId, wsPath);
+    if (inStore) {
+      assertValidPath(inStore.relativePath);
+      await this.guardStoreWrite(inStore, 'path');
+      const now = await inStore.writer.at(inStore.absolutePath, inStore.relativePath);
+      if (now.kind === 'dir') throw directoryNotFile(inStore.relativePath);
+      if ((now.bytes?.toString('utf-8') ?? '') !== expectedContent) throw staleConditionalWrite(inStore.relativePath);
+      return;
+    }
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
     assertNoGitInternalsSegment(relativePath);
     assertValidPath(relativePath);
@@ -2022,17 +3007,17 @@ export class WorkspaceService implements IWorkspaceService {
    * runs the op WITHOUT acquiring when the caller already holds the lock, so
    * two requests from that holder would interleave.
    *
-   * The reach of the guarantee, exactly: within this process, one mutation at
-   * a time per resolved path. ACROSS instances the version-control lock row is the
-   * coordinator, and it agrees with this queue only because `PUT /file`
-   * canonicalises the path before taking either (see `canonicalRelativePath`);
-   * a caller that reaches the service directly with an odd spelling gets the
-   * local queue and whatever lock it took itself. Case is not folded: on the
+   * The reach of the guarantee, exactly: one mutation at a time per resolved
+   * path, on this server-worker and across all of them (the turn is the
+   * deployment's `file-path` lock, keyed by the resolved path on the disk the
+   * workers share). The version-control lock row says WHO may write a file;
+   * this says that two writes by that one holder, landing on two workers at
+   * once, still compare and write one after the other. Case is not folded: on the
    * Linux deployment target `Foo.md` and `foo.md` are two files, and treating
    * them as one would be a worse bug than the race it would close.
    */
   async withPathTurn<T>(workspaceId: string, wsPath: string, op: () => Promise<T>): Promise<T> {
-    const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
+    const { workspaceDir, relativePath, absolutePath } = await this.resolveForWrite(workspaceId, wsPath);
     assertNoGitInternalsSegment(relativePath);
     assertValidPath(relativePath);
     // The resolved check reads the disk, and how long that takes depends on
@@ -2046,6 +3031,47 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   /**
+   * {@link withPathTurn} for SEVERAL files at once: `op` runs holding the turn
+   * of every one of them, taken together in one step.
+   *
+   * For a sequence that is one decision over more than one file: a save that
+   * starts a new folder writes the folder's `access.md` and then the file,
+   * and no other save may come between them. Taking the second file's turn
+   * INSIDE the first's would be holding one lock and asking for another of
+   * the same kind, which is how two such sequences end up each waiting for
+   * the other; the lock refuses it under test and reports it in a
+   * deployment. Asked for as one set, the lock takes the
+   * files in an order that is the same for every caller on every
+   * server-worker, so two such sequences cannot each hold what the other
+   * wants. A write to any of these files inside `op` takes its turn
+   * re-entrantly, as inside a single file's turn.
+   *
+   * Not to be called while a turn is already held.
+   */
+  async withPathTurns<T>(workspaceId: string, wsPaths: readonly string[], op: () => Promise<T>): Promise<T> {
+    if (this.heldTurns.getStore()?.size) {
+      throw new Error('Several file turns are taken together at the top of a sequence, not inside another turn.');
+    }
+    const resolved = await Promise.all(wsPaths.map((wsPath) => this.resolveForWrite(workspaceId, wsPath)));
+    for (const { relativePath } of resolved) {
+      assertNoGitInternalsSegment(relativePath);
+      assertValidPath(relativePath);
+    }
+    const run = (): Promise<T> =>
+      this.heldTurns.run(new Map(resolved.map(({ absolutePath }) => [absolutePath, { tail: Promise.resolve() }])), async () => {
+        // Inside the turns, as for one file: the resolved check reads the disk.
+        for (const { workspaceDir, relativePath, absolutePath } of resolved) {
+          await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
+        }
+        return op();
+      });
+    return this.fileTurns.runAll(
+      resolved.map(({ absolutePath }) => absolutePath),
+      run,
+    );
+  }
+
+  /**
    * One folder structure change at a time per SUBTREE: an explicit folder
    * delete and the placeholder that keeps an emptied folder. Two turns wait
    * for each other when one folder is, or sits inside, the other, so keeping
@@ -2054,33 +3080,81 @@ export class WorkspaceService implements IWorkspaceService {
    * files), and a delete never starts while a folder under it is being kept.
    * Not re-entrant: take it once, and never around another folder's turn.
    *
-   * The reach of the guarantee, like {@link withPathTurn}'s: within this
-   * process, over this process's clones. Across instances the version-control lock
-   * rows coordinate — the placeholder write takes its own path's lock, as the
-   * folder delete takes each file's — and each clone's changes meet in git,
-   * as any write into a folder another instance deletes already does.
+   * The reach of the guarantee has two halves. On THIS server-worker, turns
+   * wait for each other exactly when their folders overlap, so changes in
+   * folders side by side run together. ACROSS server-workers, one worker at
+   * a time changes the folder structure of a checkout at all (see
+   * {@link whileHoldingFolderStructure}): "is, or sits inside" is not
+   * compared between workers, the whole checkout is one key. A file's own
+   * turn ({@link withPathTurn}) may be taken inside a folder's, never around
+   * it.
    */
   async withFolderTurn<T>(workspaceId: string, wsDir: string, op: () => Promise<T>): Promise<T> {
-    const { relativePath: relativeDir, absolutePath: absoluteDir } = await this.resolveInsideRepo(workspaceId, wsDir);
+    const { workspaceDir, relativePath: relativeDir, absolutePath: absoluteDir } = await this.resolveForWrite(workspaceId, wsDir);
     assertValidPath(relativeDir);
-    const overlaps = (held: string) =>
-      held === absoluteDir ||
-      held.startsWith(absoluteDir + path.sep) ||
-      absoluteDir.startsWith(held + path.sep);
-    // Check-and-claim with no await in between, so two callers cannot both
-    // find the subtree free.
-    for (;;) {
-      const waiting = [...this.folderTurns].filter(([held]) => overlaps(held)).map(([, turn]) => turn);
-      if (waiting.length === 0) break;
-      await Promise.all(waiting);
+    return this.whileHoldingFolderStructure(workspaceDir, async () => {
+      const overlaps = (held: string) =>
+        held === absoluteDir ||
+        held.startsWith(absoluteDir + path.sep) ||
+        absoluteDir.startsWith(held + path.sep);
+      // Check-and-claim with no await in between, so two callers cannot both
+      // find the subtree free.
+      for (;;) {
+        const waiting = [...this.folderTurns].filter(([held]) => overlaps(held)).map(([, turn]) => turn);
+        if (waiting.length === 0) break;
+        await Promise.all(waiting);
+      }
+      let release!: () => void;
+      this.folderTurns.set(absoluteDir, new Promise<void>((resolve) => (release = resolve)));
+      try {
+        return await op();
+      } finally {
+        this.folderTurns.delete(absoluteDir);
+        release();
+      }
+    });
+  }
+
+  /**
+   * Run `op` while THIS server-worker holds the checkout's folder-structure
+   * lock, shared between every folder turn the worker has in flight for that
+   * checkout: the first one in takes the lock, the last one out gives it
+   * back. So the worker's own turns are ordered among themselves by which
+   * folders overlap (above), and no other worker changes the checkout's
+   * folder structure meanwhile.
+   */
+  private async whileHoldingFolderStructure<T>(workspaceDir: string, op: () => Promise<T>): Promise<T> {
+    let hold = this.folderHolds.get(workspaceDir);
+    if (!hold) {
+      let leave!: () => void;
+      const left = new Promise<void>((resolve) => (leave = resolve));
+      let enter!: () => void;
+      let refuse!: (err: unknown) => void;
+      const entered = new Promise<void>((resolve, reject) => {
+        enter = resolve;
+        refuse = reject;
+      });
+      // A refusal reaches every user through `entered`; nothing else awaits it.
+      entered.catch(() => undefined);
+      hold = { users: 0, entered, leave };
+      this.folderHolds.set(workspaceDir, hold);
+      void this.folderStructure
+        .run(workspaceDir, () => {
+          enter();
+          return left;
+        })
+        .catch(refuse);
     }
-    let release!: () => void;
-    this.folderTurns.set(absoluteDir, new Promise<void>((resolve) => (release = resolve)));
+    hold.users += 1;
     try {
+      await hold.entered;
       return await op();
     } finally {
-      this.folderTurns.delete(absoluteDir);
-      release();
+      hold.users -= 1;
+      if (hold.users === 0) {
+        if (this.folderHolds.get(workspaceDir) === hold) this.folderHolds.delete(workspaceDir);
+        hold.leave();
+      }
     }
   }
 
@@ -2093,11 +3167,11 @@ export class WorkspaceService implements IWorkspaceService {
    * left unhandled; the entry is dropped once it is still the tail, so the
    * map does not grow by an entry per file ever touched.
    *
-   * Nesting a DIFFERENT file's turn inside one is safe here because the only
-   * caller that does it is `PUT /file`, and the grant it seeds is always an
-   * `access.md` at or above its target: two such sequences cannot each hold
-   * what the other wants, since that would need each target to sit above the
-   * other. Every other holder takes one turn and nests nothing.
+   * A DIFFERENT file's turn is not to be taken inside one: a second key of
+   * its kind asked for while one is held is refused under test and reported
+   * in a deployment. A sequence over two files
+   * (`PUT /file` seeding the new folder's `access.md` before the file) takes
+   * both at its top, with {@link withPathTurns}.
    */
   private async withResolvedPathTurn<T>(absolutePath: string, op: () => Promise<T>): Promise<T> {
     const held = this.heldTurns.getStore();
@@ -2116,17 +3190,11 @@ export class WorkspaceService implements IWorkspaceService {
     }
     const run = (): Promise<T> =>
       this.heldTurns.run(new Map([...(held ?? []), [absolutePath, { tail: Promise.resolve() }]]), op);
-    const previous = this.writeTurns.get(absolutePath);
-    const turn = previous ? previous.then(run) : run();
-    const tail = turn.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.writeTurns.set(absolutePath, tail);
-    void tail.then(() => {
-      if (this.writeTurns.get(absolutePath) === tail) this.writeTurns.delete(absolutePath);
-    });
-    return turn;
+    // The file's lock: callers on this server-worker take their turn in call
+    // order, and one server-worker at a time holds the file. Checkouts are on
+    // the disk every worker shares, so the resolved path names the same file
+    // to all of them.
+    return this.fileTurns.run(absolutePath, run);
   }
 
   /**
@@ -2149,8 +3217,11 @@ export class WorkspaceService implements IWorkspaceService {
     workspaceId: string,
     wsPath: string,
     content: string,
-    options?: { failIfExists?: boolean; expectedContent?: string },
+    options?: { failIfExists?: boolean; expectedContent?: string; author?: DraftAuthor },
   ): Promise<void> {
+    const who = this.authorOf(options?.author);
+    const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
+    if (inStore) return this.writeToStore(inStore, Buffer.from(content, 'utf-8'), who!, options);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
     // A write creates the folders on the way to it, so the reserved root name
     // is refused here too — otherwise `knowledge-base/knowledge-base/x.md`
@@ -2195,7 +3266,10 @@ export class WorkspaceService implements IWorkspaceService {
     });
   }
 
-  async createDirectory(workspaceId: string, wsPath: string): Promise<void> {
+  async createDirectory(workspaceId: string, wsPath: string, author?: DraftAuthor): Promise<void> {
+    const who = this.authorOf(author);
+    const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
+    if (inStore) return this.createDirectoryInStore(inStore, who!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
     assertRepoRootNameFree(relativePath, this.kbDirName);
     assertNoGitInternalsSegment(relativePath);
@@ -2217,7 +3291,10 @@ export class WorkspaceService implements IWorkspaceService {
    * refused like any write through one, so the placeholder cannot land
    * outside the workspace.
    */
-  async writeFolderPlaceholder(workspaceId: string, wsDir: string): Promise<boolean> {
+  async writeFolderPlaceholder(workspaceId: string, wsDir: string, author?: DraftAuthor): Promise<boolean> {
+    const who = this.authorOf(author);
+    const inStore = who ? await this.storeWriteAt(workspaceId, wsDir) : null;
+    if (inStore) return this.placeholderIfEmptyInStore(inStore, who!);
     const { workspaceDir, relativePath: relativeDir, absolutePath: absoluteDir } =
       await this.resolveInsideRepo(workspaceId, wsDir);
     assertValidPath(relativeDir);
@@ -2235,7 +3312,10 @@ export class WorkspaceService implements IWorkspaceService {
     return true;
   }
 
-  async writeFileBinary(workspaceId: string, wsPath: string, data: Uint8Array): Promise<void> {
+  async writeFileBinary(workspaceId: string, wsPath: string, data: Uint8Array, author?: DraftAuthor): Promise<void> {
+    const who = this.authorOf(author);
+    const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
+    if (inStore) return this.writeToStore(inStore, Buffer.from(data), who!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
     assertRepoRootNameFree(relativePath, this.kbDirName);
     assertNoGitInternalsSegment(relativePath);
@@ -2253,45 +3333,322 @@ export class WorkspaceService implements IWorkspaceService {
     });
   }
 
+  // ── A person's writes to a draft with no checkout ──────────────────────────
+  //
+  // Each write method above takes the person it writes as (`author`). Given
+  // one, a write to a draft with no checkout is a save (`DraftWriter`): its
+  // content goes to the store and the save to the database, as that person,
+  // and no checkout is made; the bundler commits the draft's saves. Without
+  // one (a writer that has not been moved yet), or for a draft with a
+  // checkout, the write goes to the checkout as before. The guards are the
+  // disk write's, over the draft's files: the git-folder rule, no write
+  // through a link, the reserved root name, the path rule. The diff service's
+  // baseline is a checkout's, and is not kept for a draft without one.
+
+  /** The person the writes of the current call are made as (`writingAs`). */
+  private readonly writer = new AsyncLocalStorage<DraftAuthor>();
+
+  /**
+   * Run `op` with every write in it made as `author`, unless a write names
+   * its own: on a draft with no checkout each is their save. For a caller
+   * whose writes are made deep inside another service (an access edit, under
+   * the lock `author` holds), so the person need not be passed down by hand.
+   */
+  writingAs<T>(author: DraftAuthor, op: () => Promise<T>): Promise<T> {
+    return this.writer.run({ email: author.email, name: author.name }, op);
+  }
+
+  private authorOf(given: DraftAuthor | undefined): DraftAuthor | undefined {
+    return given ?? this.writer.getStore();
+  }
+
+  private besideMirror: FetchBesideMirror | null = null;
+
+  /** Drafts that are ahead of the remote here are left alone by a checkout's fetch of every branch (see `DraftMirror`). */
+  fetchBesideMirror(mirror: FetchBesideMirror): void {
+    this.besideMirror = mirror;
+  }
+
+  /** Set by the composition root: the content store, the saves, and the plugins root. */
+  writeDraftsToStoreWith(deps: DraftWriteDeps): void {
+    this.draftWriteDeps = deps;
+  }
+
+  /**
+   * Whether a person's write to `workspaceId` is a save in the store, with no
+   * checkout made. The routes ask it to look at the draft as the write will
+   * (what is there, whether a folder is emptied) without making a checkout.
+   */
+  async writesToStore(workspaceId: string): Promise<boolean> {
+    return this.draftWriteDeps !== null && (await this.storeWritePlaceOf(workspaceId)) !== null;
+  }
+
+  /** What is at `wsPath` now, a file, a folder or nothing, read where its reads are answered: no checkout is made. */
+  async kindAt(workspaceId: string, wsPath: string): Promise<'file' | 'dir' | null> {
+    const at = await this.readLocated(workspaceId, wsPath);
+    assertNoGitInternalsSegment(at.relativePath);
+    const stat = at.view ? await at.view.statOrNull(at.absolutePath) : await fs.stat(at.absolutePath).catch((err: unknown) => {
+      if (isAbsence(err) || (err as NodeJS.ErrnoException).code === 'ENOTDIR') return null;
+      throw err;
+    });
+    if (stat === null) return null;
+    return stat.isDirectory() ? 'dir' : 'file';
+  }
+
+  /** The files below the folder `wsDir` of a draft with no checkout, workspace-relative; [] when it has a checkout. */
+  async storeFilesUnder(workspaceId: string, wsDir: string): Promise<string[]> {
+    const at = await this.storeWriteAt(workspaceId, wsDir);
+    if (!at) return [];
+    const files = await at.writer.removalOf(at.absolutePath, at.relativePath);
+    return files.map((c) => path.relative(at.workspaceDir, c.abs).split(path.sep).join('/'));
+  }
+
+  /**
+   * `wsPath` resolved where a write to it lands: in a draft with no checkout
+   * (its writes are saves, the agent's and a person's), at the path its checkout
+   * would have, with none made (the turns are
+   * keyed by that path, the same one a checkout's writes take); otherwise in
+   * the checkout, made if it is missing, as before.
+   */
+  private async resolveForWrite(
+    workspaceId: string,
+    wsPath: string,
+  ): Promise<{ workspaceDir: string; relativePath: string; absolutePath: string }> {
+    const place = await this.storeWritePlaceOf(workspaceId);
+    return this.resolveInsideRepo(workspaceId, wsPath, undefined, place?.workspaceDir);
+  }
+
+  /** The draft writer of `workspaceId` and where `wsPath` is in it, or null when its writes go to a checkout. */
+  private async storeWriteAt(
+    workspaceId: string,
+    wsPath: string,
+  ): Promise<{ writer: DraftWriter; workspaceDir: string; relativePath: string; absolutePath: string } | null> {
+    if (!this.draftWriteDeps) return null;
+    const place = await this.storeWritePlaceOf(workspaceId);
+    if (!place) return null;
+    const branch = branchForWorkspaceId(workspaceId);
+    const writer = new DraftWriter(
+      { workspaceId: workspaceIdForBranch(branch), branch, repoDir: place.repoDir, read: place.read },
+      this.draftWriteDeps,
+    );
+    return { writer, ...(await this.resolveInsideRepo(workspaceId, wsPath, undefined, place.workspaceDir)) };
+  }
+
+  /** The guards of a disk write, over the draft's files: the git-folder rule, and no path through (or onto) a link. */
+  private async guardStoreWrite(
+    at: { writer: DraftWriter; workspaceDir: string; relativePath: string; absolutePath: string },
+    linkAt: 'path' | 'above',
+  ): Promise<void> {
+    assertNoGitInternalsSegment(at.relativePath);
+    await assertNotGitInternals(at.workspaceDir, at.relativePath, at.absolutePath);
+    const files = await at.writer.place.read.files();
+    if (await files.linkAlong(linkAt === 'path' ? at.absolutePath : path.dirname(at.absolutePath))) throw new PathTraversalError();
+  }
+
+  /** `writeFile` and `writeFileBinary` of a draft with no checkout: one save of the file, as `author`. */
+  private async writeToStore(
+    at: { writer: DraftWriter; workspaceDir: string; relativePath: string; absolutePath: string },
+    content: Buffer,
+    author: DraftAuthor,
+    options?: { failIfExists?: boolean; expectedContent?: string },
+  ): Promise<void> {
+    const { writer, relativePath, absolutePath } = at;
+    assertRepoRootNameFree(relativePath, this.kbDirName);
+    assertNoGitInternalsSegment(relativePath);
+    assertValidPath(relativePath);
+    await this.withResolvedPathTurn(absolutePath, async () => {
+      await this.guardStoreWrite(at, 'path');
+      const now = await writer.at(absolutePath, relativePath);
+      if (now.kind === 'dir') throw directoryNotFile(relativePath);
+      if (options?.expectedContent !== undefined && (now.bytes?.toString('utf-8') ?? '') !== options.expectedContent) {
+        throw staleConditionalWrite(relativePath);
+      }
+      if (options?.failIfExists && now.kind === 'file') throw alreadyThere(relativePath);
+      // A file that was executable stays so, as a write over it on disk keeps its mode.
+      const mode = now.mode === EXECUTABLE_MODE ? EXECUTABLE_MODE : FILE_MODE;
+      await writer.record([{ abs: absolutePath, bytes: content, mode, before: now.bytes }], author);
+    });
+  }
+
+  /** `deleteFile` of a draft with no checkout: the file, or every file of the folder, in one save. */
+  private async deleteFromStore(
+    at: { writer: DraftWriter; workspaceDir: string; relativePath: string; absolutePath: string },
+    author: DraftAuthor,
+  ): Promise<void> {
+    await this.withResolvedPathTurn(at.absolutePath, async () => {
+      // A link is removed as the disk removes it, itself; only a path through one is refused.
+      await this.guardStoreWrite(at, 'above');
+      await at.writer.record(await at.writer.removalOf(at.absolutePath, at.relativePath), author);
+    });
+  }
+
+  /** `moveEntry` of a draft with no checkout: both ends of every file in one save, never over what is there. */
+  private async moveInStore(
+    from: { writer: DraftWriter; workspaceDir: string; relativePath: string; absolutePath: string },
+    to: { relativePath: string; absolutePath: string },
+    author: DraftAuthor,
+  ): Promise<void> {
+    const { writer } = from;
+    assertRepoRootNameFree(to.relativePath, this.kbDirName);
+    assertNoGitInternalsSegment(from.relativePath);
+    assertNoGitInternalsSegment(to.relativePath);
+    assertValidPath(to.relativePath);
+    // Both ends, and a link used AS the source too, as the disk move refuses them.
+    await this.guardStoreWrite(from, 'path');
+    await this.guardStoreWrite({ ...from, ...to }, 'path');
+    const source = await writer.at(from.absolutePath, from.relativePath);
+    if (source.kind === null) throw new PathNotFoundError(from.relativePath);
+    if (from.absolutePath === to.absolutePath) return;
+    const there = await writer.at(to.absolutePath, to.relativePath);
+    if (there.kind !== null) throw new EntryExistsError(there.kind === 'dir' ? 'folder' : 'file', to.relativePath);
+    if (to.absolutePath.startsWith(from.absolutePath + path.sep)) {
+      throw new VersionControlValidationError(`"${from.relativePath}" cannot be moved into itself.`);
+    }
+    const changes: DraftChange[] = [];
+    for (const file of source.kind === 'dir' ? await writer.filesBelow(from.absolutePath) : [from.absolutePath]) {
+      const now = file === from.absolutePath ? source : await writer.at(file, file);
+      if (now.kind !== 'file') continue;
+      const target = to.absolutePath + file.slice(from.absolutePath.length);
+      changes.push({ abs: target, bytes: now.bytes, mode: now.mode ?? FILE_MODE, before: null });
+      changes.push({ abs: file, bytes: null, mode: null, before: now.bytes });
+    }
+    await writer.record(changes, author);
+  }
+
+  /** `createDirectory` of a draft with no checkout: a folder is kept by its placeholder, saved when it holds nothing yet. */
+  private async createDirectoryInStore(
+    at: { writer: DraftWriter; workspaceDir: string; relativePath: string; absolutePath: string },
+    author: DraftAuthor,
+  ): Promise<void> {
+    assertRepoRootNameFree(at.relativePath, this.kbDirName);
+    assertNoGitInternalsSegment(at.relativePath);
+    assertValidPath(at.relativePath);
+    await this.guardStoreWrite(at, 'path');
+    const now = await at.writer.at(at.absolutePath, at.relativePath);
+    if (now.kind === 'file') throw alreadyThere(at.relativePath);
+    if (now.kind === 'dir') return;
+    await this.placeholderInStore(at, author);
+  }
+
+  /**
+   * `writeFolderPlaceholder` of a draft with no checkout. A folder of a draft
+   * is there while it holds a file, so the removal that emptied it took it
+   * away: the placeholder brings it back. Called only right after such a
+   * removal (`keepFolderOf`), in the folder's turn.
+   */
+  private async placeholderIfEmptyInStore(
+    at: { writer: DraftWriter; workspaceDir: string; relativePath: string; absolutePath: string },
+    author: DraftAuthor,
+  ): Promise<boolean> {
+    assertValidPath(at.relativePath);
+    await this.guardStoreWrite(at, 'path');
+    const now = await at.writer.at(at.absolutePath, at.relativePath);
+    if (now.kind !== null) return false;
+    await this.placeholderInStore(at, author);
+    return true;
+  }
+
+  private async placeholderInStore(
+    at: { writer: DraftWriter; relativePath: string; absolutePath: string },
+    author: DraftAuthor,
+  ): Promise<void> {
+    const placeholder = path.join(at.absolutePath, FOLDER_PLACEHOLDER);
+    await at.writer.record([{ abs: placeholder, bytes: Buffer.alloc(0), mode: FILE_MODE, before: null }], author);
+  }
+
   /**
    * Extract a `.zip` file already present in the workspace into a destination
    * directory (defaults to the archive's parent directory — "unzip here").
-   * Validation + zip-bomb guards are identical to the per-user version that
-   * preceded the workspace-per-branch migration.
+   *
+   * Before a byte of the archive is read, the judge's `archive` is asked
+   * whether the caller may read it, and its refusal is the answer: nothing
+   * is written and no entry is named.
+   *
+   * Every entry is judged first and nothing is written while it is: the
+   * archive's plan (`planZipEntries`: the entry rules and the zip-bomb caps,
+   * `ONE_COMMIT_LIMITS`), the guards below on what is on disk at each target,
+   * and the `judge`'s `entry`. The files that pass are then handed to
+   * `landing` in ONE call, and the directory entries that pass are created
+   * after it returns. With `LockingFilesystem` as the landing, the files that
+   * pass land as one commit: an archive's own `access.md` and the files beside
+   * it arrive together. A file whose lock the lock's own gates refuse is
+   * skipped through the judge's `refusedAtLock`.
+   *
+   * Every entry that will not land, whatever the reason, is put to the
+   * judge's `skipped` (macOS metadata aside, which the plan drops without
+   * counting or reporting it), and one that decides the archive refuses it
+   * whole (`ArchiveRefusedError`) with nothing written. A
+   * landing refused because
+   * another holds one of its paths' locks is answered as a 409 naming that
+   * path, and no directory entry is created. A landing whose commit landed
+   * but whose push needs resolution (`PushNeedsAgentResolutionError`) has its
+   * directory entries created and its files synced before that error goes on
+   * to the caller: the files are committed, only their sharing is pending.
+   *
+   * The files' bytes are all held in memory until they land: at most
+   * `ONE_COMMIT_MAX_TOTAL_BYTES` of entries, besides the archive itself.
    */
   async unzipFile(
     workspaceId: string,
     zipWsPath: string,
-    destDirWsPath?: string,
+    destDirWsPath: string | undefined,
     /**
-     * Per-extracted-path write guard. Called with each entry's
-     * workspace-relative target before it is written; if it throws, the entry
-     * is skipped (with the thrown message as the reason) rather than aborting
-     * the whole extraction. Omitted by non-agent / human callers.
+     * How the archive's read, its destination and each entry are judged (see
+     * {@link ArchiveEntryJudge}). Required: the rules an entry's path must meet
+     * beyond its name (inside the repository, never the checkout's own name at
+     * the repository root) are the judge's to ask, so an extraction with no
+     * judge would land what they refuse. Both unzip doors pass `archiveEntryJudge`.
      */
-    guardWrite?: (wsRelativePath: string) => Promise<void>,
+    judge: ArchiveEntryJudge,
+    /** Where the files land: one call, for every file that passed. */
+    landing: ArchiveLanding,
   ): Promise<UnzipResult> {
+    // A draft with no checkout is read, and its archive's files land, where its
+    // files are (its commit with its saves), with no checkout made. Its landing
+    // is then the person's store filesystem (`StoreLockingFilesystem`).
+    const store = await this.storeWritePlaceOf(workspaceId);
+    const files = store ? await store.read.files() : null;
+    // Every check about the archive and the destination that reads the disk
+    // (the git folder a path resolves into, a link on the way) comes after
+    // the judge's question about that path: what is on disk at a path the
+    // caller may not read is not theirs to learn from the answer. So the
+    // judge is asked inside the resolution itself (`resolveInsideRepo`'s
+    // `gate`), after the path is judged by its spelling and before the git
+    // rule resolves it on disk.
     const { workspaceDir, relativePath: zipRelativePath, absolutePath: zipAbsolute } =
-      await this.resolveInsideRepo(workspaceId, zipWsPath);
-    assertNoGitInternalsSegment(zipRelativePath);
-    await assertNotGitInternals(workspaceDir, zipRelativePath, zipAbsolute);
-    if (!zipRelativePath.toLowerCase().endsWith('.zip')) {
-      throw new VersionControlValidationError('Only .zip files can be extracted');
-    }
-
+      await this.resolveInsideRepo(workspaceId, zipWsPath, async (relativePath) => {
+        assertNoGitInternalsSegment(relativePath);
+        if (!relativePath.toLowerCase().endsWith('.zip')) {
+          throw new VersionControlValidationError('Only .zip files can be extracted');
+        }
+        // Extracting an archive reads it: one the caller may not read is
+        // refused before its bytes, or the disk at its path, are looked at.
+        await judge.archive(relativePath);
+      }, store?.workspaceDir);
+    await assertNotGitInternals(workspaceDir, zipRelativePath, zipAbsolute, files ?? undefined);
     // Inferred from the NORMALISED archive path, so an archive named without
     // the prefix extracts beside itself inside the repository rather than at
     // the workspace root.
-    const inferredDest = path.posix.dirname(zipRelativePath);
-    const { relativePath: destRel, absolutePath: destAbsolute } =
-      await this.resolveInsideRepo(workspaceId, destDirWsPath ?? inferredDest);
-    assertValidPath(destRel);
-    assertNoGitInternalsSegment(destRel);
-    await assertNotGitInternals(workspaceDir, destRel, destAbsolute);
+    const { relativePath: destRel, absolutePath: destAbsolute } = await this.resolveInsideRepo(
+      workspaceId,
+      destDirWsPath ?? path.posix.dirname(zipRelativePath),
+      async (relativePath) => {
+        assertValidPath(relativePath);
+        assertNoGitInternalsSegment(relativePath);
+        await judge.destination(relativePath);
+      },
+      store?.workspaceDir,
+    );
+    await assertNotGitInternals(workspaceDir, destRel, destAbsolute, files ?? undefined);
     // Neither the archive nor the destination may sit behind a link; each
-    // entry's own target is checked again below, once it is known.
-    await this.assertNotThroughLink(zipAbsolute, workspaceDir);
-    if (destAbsolute !== this.repoRoot(workspaceDir)) await this.assertNotThroughLink(destAbsolute, workspaceDir);
+    // entry's own target is checked under its lock, below.
+    if (files) {
+      if (await files.linkAlong(zipAbsolute)) throw new PathTraversalError();
+      if (destAbsolute !== this.repoRoot(workspaceDir) && (await files.linkAlong(destAbsolute))) throw new PathTraversalError();
+    } else {
+      await this.assertNotThroughLink(zipAbsolute, workspaceDir);
+      if (destAbsolute !== this.repoRoot(workspaceDir)) await this.assertNotThroughLink(destAbsolute, workspaceDir);
+    }
 
     // The archive is READ ONCE, here, and the reader is handed those bytes —
     // it is never given the path to open for itself. Two reasons, and the
@@ -2310,7 +3667,8 @@ export class WorkspaceService implements IWorkspaceService {
     // whole file in anyway.
     let zipBytes: Buffer;
     try {
-      zipBytes = await fs.readFile(zipAbsolute);
+      if (files && !(await files.lstatOrNull(zipAbsolute))?.isFile()) throw new PathNotFoundError(zipRelativePath);
+      zipBytes = files ? await files.readBytes(zipAbsolute) : await fs.readFile(zipAbsolute);
     } catch (err) {
       if (isAbsence(err)) throw new PathNotFoundError(zipRelativePath);
       throw err;
@@ -2323,162 +3681,165 @@ export class WorkspaceService implements IWorkspaceService {
       throw new UnreadableArchiveError(err instanceof Error ? err.message : String(err));
     }
 
-    // The destination directory is created on demand by the first allowed entry
-    // (each guarded path mkdirs its parents with `recursive: true`). Creating it
-    // up front would leave it behind even when every entry is write-blocked.
+    // The destination directory is created by the landing, with the first
+    // file under it, or by a directory entry. Creating it up front would
+    // leave it behind even when every entry is write-blocked.
     const extracted: string[] = [];
     const skipped: UnzipResult['skipped'] = [];
-    let processedCount = 0;
-    let totalUncompressed = 0;
+    const writes: { path: string; content: Buffer }[] = [];
+    /** The name in the archive of each file handed to the landing, for the report. */
+    const entryNameAt = new Map<string, string>();
+    /** Files the landing dropped because the lock's gates refused their lock. */
+    const refusedAtLock = new Set<string>();
+    const directories: { name: string; target: string; absolute: string }[] = [];
+    const destination = path.relative(workspaceDir, destAbsolute).replace(/\\/g, '/');
 
-    for (const entry of zip.getEntries()) {
-      if (processedCount >= UNZIP_MAX_ENTRIES) {
-        skipped.push({
-          path: entry.entryName,
-          reason: `Archive exceeds ${UNZIP_MAX_ENTRIES} entries`,
-        });
+    /**
+     * Record that the entry named `name` in the archive will not land, and
+     * why — unless the judge says that entry decides the whole archive, which
+     * then refuses the extraction before anything is written. `wsPath` is
+     * where the entry would have landed, or null when its name gives it none.
+     */
+    const skip = (name: string, wsPath: string | null, why: unknown): void => {
+      const whole = judge.skipped(wsPath, name, why);
+      if (whole) throw whole;
+      skipped.push({ path: name, reason: why instanceof Error ? why.message : String(why) });
+    };
+
+    // The archive's plan is `zip-entry-rules`' (`planZipEntries`), so
+    // `apply_file_upload` lands the same archive by the same plan rather than
+    // by a second copy of it. A directory entry is created below; a file
+    // marked `duplicate` lands like any other, in the same batch.
+    for (const step of planZipEntries(zip, destination, ONE_COMMIT_LIMITS)) {
+      if (step.kind === 'skip') {
+        skip(step.name, step.target, unzipSkipReason(step));
         continue;
       }
-      processedCount++;
-      const rawName = zipEntryName(entry.entryName);
-
-      if (isZipNoiseEntry(rawName)) continue;
-
-      // What an entry's NAME may be — invalid path, the git folder in any
-      // spelling, a segment no filesystem keeps intact — is `zip-entry-rules`,
-      // so `apply_file_upload` judges the same names by the same rules rather
-      // than by a second copy of them.
-      const nameRefusal = zipEntryNameRefusal(rawName);
-      if (nameRefusal !== null) {
-        skipped.push({ path: rawName || '(empty)', reason: nameRefusal });
-        continue;
-      }
-
-      const trimmed = rawName.replace(/\/+$/, '');
-      const segments = zipEntrySegments(rawName);
-
-      const targetAbsolute = path.resolve(destAbsolute, ...segments);
-      const destRoot = path.resolve(destAbsolute);
-      if (targetAbsolute !== destRoot && !targetAbsolute.startsWith(destRoot + path.sep)) {
-        skipped.push({ path: rawName, reason: 'Path escapes destination' });
-        continue;
-      }
-
-      const relForReport = path
-        .relative(workspaceDir, targetAbsolute)
-        .replace(/\\/g, '/');
-      // An entry the write guard refuses is skipped, not extracted, so an
-      // archive can't be a way around whatever the guard enforces. Runs before
-      // any filesystem side effect — including directory creation — so a
-      // refused entry leaves nothing behind on disk.
-      const allowEntry = async (): Promise<boolean> => {
-        if (!guardWrite) return true;
+      // An entry the judge refuses is skipped, not extracted, so an archive
+      // can't be a way around whatever the judge enforces. Every entry is
+      // judged before anything is written, so a refused entry leaves nothing
+      // behind on disk.
+      const allowEntry = async (kind: 'file' | 'dir'): Promise<boolean> => {
         try {
-          await guardWrite(relForReport);
+          await judge.entry(step.target, kind);
           return true;
         } catch (err) {
-          skipped.push({ path: rawName, reason: err instanceof Error ? err.message : 'Refused before it was written' });
+          if (err instanceof ArchiveRefusedError) throw err;
+          skip(step.name, step.target, err instanceof Error ? err : 'Refused before it was written');
           return false;
         }
       };
 
-      // The symbolic-link rule, per entry: a link already on disk under the
-      // destination must not redirect this entry's bytes. Reported like the
-      // other per-entry refusals, so one such entry does not fail the rest.
-      // The checkout's own name is reserved at the repository root here too: an
-      // archive carrying it would otherwise create the one folder no workspace
-      // path can name. Reported like the other per-entry refusals — one such
-      // entry does not fail the rest — and asked on its own rather than inside
-      // the catch below, which stays the closed list of types it was.
-      const reservedName = (() => {
-        try {
-          assertRepoRootNameFree(relForReport, this.kbDirName);
-          return null;
-        } catch (err) {
-          return err instanceof Error ? err.message : String(err);
-        }
-      })();
-      if (reservedName !== null) {
-        skipped.push({ path: rawName, reason: reservedName });
-        continue;
-      }
-
-      try {
-        await assertNotGitInternals(workspaceDir, trimmed, targetAbsolute);
-        await this.assertNotThroughLink(targetAbsolute, workspaceDir);
-      } catch (err) {
-        if (err instanceof PathTraversalError || err instanceof GitInternalsError) {
-          skipped.push({ path: rawName, reason: err.message });
+      // What is on disk at and above an entry's target (a link on the way,
+      // the git folder) is asked only once the entry's own gates have let it
+      // through: a directory entry's here, after the judge; a file's under
+      // its lock, in the landing's check below.
+      if (step.kind === 'dir') {
+        if (!(await allowEntry('dir'))) continue;
+        const obstacle = await landingObstacle(workspaceDir, this.kbDirName, step.target, files ?? undefined);
+        if (obstacle !== null) {
+          skip(step.name, step.target, obstacleRefusal(obstacle));
           continue;
         }
-        throw err;
-      }
-
-      if (entry.isDirectory) {
-        if (!(await allowEntry())) continue;
-        await fs.mkdir(targetAbsolute, { recursive: true });
+        // The plan's target is the destination plus the entry's own path.
+        directories.push({ name: step.name, target: step.target, absolute: path.resolve(destAbsolute, step.target.slice(destination.length + 1)) });
         continue;
       }
 
-      const declaredSize = entry.header?.size ?? 0;
-      if (declaredSize > UNZIP_MAX_ENTRY_BYTES) {
-        skipped.push({
-          path: rawName,
-          reason: `Entry exceeds ${UNZIP_MAX_ENTRY_BYTES} byte per-file limit`,
-        });
-        continue;
-      }
-      if (totalUncompressed + declaredSize > UNZIP_MAX_TOTAL_BYTES) {
-        skipped.push({
-          path: rawName,
-          reason: `Archive exceeds ${UNZIP_MAX_TOTAL_BYTES} byte total uncompressed limit`,
-        });
-        continue;
-      }
-
-      // Read through the one bounded reader (`readZipEntry`), never with the
-      // declared size above as the only bound: an entry that declares ZERO is
-      // inflated with no cap at all by the archive reader, so a few kilobytes
-      // could expand to whatever memory there is before the checks below ran.
-      // Capped at what is left of both limits, and a read that fails is this
-      // entry's refusal rather than the whole archive's.
-      const read = readZipEntry(
-        entry,
-        Math.min(UNZIP_MAX_ENTRY_BYTES, UNZIP_MAX_TOTAL_BYTES - totalUncompressed),
-      );
-      if (!read.ok && read.reason === 'unreadable') {
-        skipped.push({ path: rawName, reason: `Entry could not be read: ${read.detail}` });
-        continue;
-      }
-      if (!read.ok) {
-        skipped.push({
-          path: rawName,
-          reason:
-            totalUncompressed + UNZIP_MAX_ENTRY_BYTES > UNZIP_MAX_TOTAL_BYTES
-              ? `Archive exceeds ${UNZIP_MAX_TOTAL_BYTES} byte total uncompressed limit`
-              : `Entry exceeds ${UNZIP_MAX_ENTRY_BYTES} byte per-file limit`,
-        });
-        continue;
-      }
-      const data = read.data;
-      if (totalUncompressed + data.byteLength > UNZIP_MAX_TOTAL_BYTES) {
-        skipped.push({
-          path: rawName,
-          reason: `Archive exceeds ${UNZIP_MAX_TOTAL_BYTES} byte total uncompressed limit`,
-        });
-        continue;
-      }
-      if (!(await allowEntry())) continue;
-      await fs.mkdir(path.dirname(targetAbsolute), { recursive: true });
-      await fs.writeFile(targetAbsolute, data);
-      totalUncompressed += data.byteLength;
-      extracted.push(relForReport);
-      await this.diffService?.syncFromDisk(workspaceId, relForReport);
+      if (!(await allowEntry('file'))) continue;
+      writes.push({ path: step.target, content: step.data });
+      entryNameAt.set(step.target, step.name);
+      extracted.push(step.target);
     }
 
+    // A file the lock's gates refuse is the judge's to answer for: skipped,
+    // or the whole extraction refused (the landing then gives back every lock
+    // with nothing written).
+    const refused = (wsPath: string, err: unknown): void => {
+      judge.refusedAtLock(wsPath, err);
+      skip(entryNameAt.get(wsPath) ?? wsPath, wsPath, err);
+      refusedAtLock.add(wsPath);
+    };
+    // Each file's landing target, asked with every lock held and after the
+    // lock's gates (see the directory entries above): a file that meets a
+    // link or the git folder is skipped, or refuses the extraction when the
+    // judge says so, and is never written.
+    const obstructed = new Set<string>();
+    const targetCheck = async (
+      pending: readonly { path: string; content: Buffer }[],
+    ): Promise<{ path: string; content: Buffer }[]> => {
+      const kept: { path: string; content: Buffer }[] = [];
+      for (const write of pending) {
+        const obstacle = await landingObstacle(workspaceDir, this.kbDirName, write.path, files ?? undefined);
+        if (obstacle === null) {
+          kept.push(write);
+          continue;
+        }
+        skip(entryNameAt.get(write.path) ?? write.path, write.path, obstacleRefusal(obstacle));
+        obstructed.add(write.path);
+      }
+      return kept;
+    };
+    // A draft with no checkout holds a folder while a file is in it: an empty
+    // folder the archive carries lands as its placeholder, in the same batch.
+    // (On a checkout it is made on disk, below.)
+    if (files) {
+      for (const dir of directories.splice(0)) {
+        const target = dir.target.replace(/\/+$/, '');
+        if (writes.some((w) => w.path.startsWith(`${target}/`))) continue;
+        const placeholder = `${target}/${FOLDER_PLACEHOLDER}`;
+        writes.push({ path: placeholder, content: Buffer.alloc(0) });
+        entryNameAt.set(placeholder, dir.name);
+      }
+    }
+    let sharingPending: PushNeedsAgentResolutionError | undefined;
+    // In the destination folder's turn, which `delete_folder` takes over the
+    // same subtree: a folder delete running between the landing creating the
+    // destination and its commit would remove the folder the files are
+    // landing in (see `apply_file_upload`, which lands the same way).
+    await this.withFolderTurn(workspaceId, destRel, async () => {
+      if (writes.length > 0) {
+        try {
+          await landing.writeFiles(
+            writes,
+            `Extract ${zipRelativePath} (${writes.length} file${writes.length === 1 ? '' : 's'})`,
+            [],
+            targetCheck,
+            refused,
+          );
+        } catch (err) {
+          if (err instanceof PathHeldError) throw extractionHeldRefusal(err);
+          if (!(err instanceof PushNeedsAgentResolutionError)) throw err;
+          // Committed; only the push needs help. The rest of the extraction
+          // happens as it would have, and the caller is told after.
+          sharingPending = err;
+        }
+      }
+      // Past the commit nothing may throw: the files have landed, and the
+      // caller is owed the answer, the sync and the tree event. A directory
+      // entry that cannot be created (a file already sits at its path) is a
+      // skipped entry, reported without a server path.
+      for (const dir of directories) {
+        try {
+          await fs.mkdir(dir.absolute, { recursive: true });
+        } catch (err) {
+          const code = (err as { code?: unknown }).code;
+          if (code !== 'EEXIST' && code !== 'ENOTDIR') log.warn(`could not create a folder an archive carries:`, { err });
+          skipped.push({
+            path: dir.name,
+            reason: code === 'EEXIST' || code === 'ENOTDIR' ? 'A file is already at this path, so the folder was not created' : 'The folder could not be created',
+          });
+        }
+      }
+    });
+    const landed = extracted.filter((p) => !refusedAtLock.has(p) && !obstructed.has(p));
+    // The diff baseline is a checkout's.
+    if (!files) for (const written of new Set(landed)) await this.diffService?.syncFromDisk(workspaceId, written);
+    if (sharingPending) throw sharingPending;
+
     return {
-      destination: path.relative(workspaceDir, destAbsolute).replace(/\\/g, '/') || '.',
-      extracted,
+      destination: destination || '.',
+      extracted: landed,
       skipped,
     };
   }
@@ -2515,25 +3876,61 @@ export class WorkspaceService implements IWorkspaceService {
 
   /**
    * See `IWorkspaceService.workingCopyOf`. Absent means ENOENT; EACCES, EIO
-   * and the like throw.
+   * and the like throw. The folder asked about is the checkout's own
+   * (`<workspace>/<knowledge base>`), not the workspace's: a draft worked on
+   * with no checkout keeps a workspace folder for its staged files, and has
+   * no working copy all the same.
    */
   async workingCopyOf(workspaceId: string): Promise<'live' | 'gone'> {
     if (!workspaceId) throw new Error('Invalid workspace ID');
     const workspaceDir = this.workspaceDirWithinRoot(workspaceId);
-    let live = this.branchDirs.has(branchForWorkspaceId(workspaceId));
-    if (!live) {
-      live = await fs.stat(workspaceDir).then(
-        () => true,
-        (err: unknown) => {
-          if (isAbsence(err)) return false;
-          throw err;
-        },
-      );
-      if (live && !(await this.hasWorkingCopy(this.repoRoot(workspaceDir)))) {
-        throw new Error(`Workspace "${workspaceId}" has a folder but no working copy.`);
-      }
+    if (this.branchDirs.has(branchForWorkspaceId(workspaceId))) return 'live';
+    const checkout = this.repoRoot(workspaceDir);
+    const there = await fs.stat(checkout).then(
+      () => true,
+      (err: unknown) => {
+        if (isAbsence(err)) return false;
+        throw err;
+      },
+    );
+    if (!there) return 'gone';
+    if (!(await this.hasWorkingCopy(checkout))) {
+      throw new Error(`Workspace "${workspaceId}" has a checkout folder that is not a working copy.`);
     }
-    return live ? 'live' : 'gone';
+    return 'live';
+  }
+
+  /**
+   * True when the branch of `workspaceId` can be worked on here with no
+   * checkout made for the asking: it has one ({@link hasBootstrappedWorkspace}),
+   * or it is a branch of the remote read from the repository with none
+   * (`readCheckoutlessFromStore`). What a caller handed a workspace id in a
+   * request asks before it stages a file beside the branch or lists what is on
+   * it. An id that names no branch answers false, and no checkout is made to
+   * find that out. False too when the repository cannot say (a fetch that
+   * failed): the caller refuses, and the next ask is a new one.
+   *
+   * Either spelling of the id is the same branch (a route's decoded
+   * `alice/feature`, a tool's `alice%2Ffeature`). The shared repository is
+   * asked as every read of a draft asks it: fetched within the usual window,
+   * and made by that fetch on a server that has not made it yet. That is the
+   * one repository of all branches, not something of the branch asked about.
+   */
+  async holdsBranch(workspaceId: string): Promise<boolean> {
+    let id: string;
+    try {
+      id = canonicalWorkspaceId(workspaceId);
+    } catch {
+      return false;
+    }
+    if (!id) return false;
+    if (await this.hasBootstrappedWorkspace(id)) return true;
+    if (!this.storeObjects) return false;
+    try {
+      return (await this.storeViewOf(id)) !== null;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -2655,7 +4052,8 @@ export class WorkspaceService implements IWorkspaceService {
       const dir = path.join(this.workspacesRoot, entry.name);
       try {
         await fs.rm(dir, { recursive: true, force: true });
-        this.branchDirs.delete(branchForWorkspaceId(entry.name));
+        // Here and on every other server-worker, as for a deleted workspace.
+        this.forgetClone(entry.name);
         removed.push(entry.name);
       } catch (err) {
         log.warn(`sweep failed for ${entry.name}:`, { err });
@@ -2755,7 +4153,18 @@ export class WorkspaceService implements IWorkspaceService {
     }
   }
 
-  private async buildFileTree(root: string, workspaceRoot: string, readFilter?: ReadTreeFilter): Promise<FileTreeEntry> {
+  /**
+   * The tree of the folder at `root`, with paths relative to `workspaceRoot`.
+   * `ignore` are the `.bevelignore` rules in force above `root` (none for a
+   * walk from the workspace's top).
+   */
+  private async buildFileTree(
+    root: string,
+    workspaceRoot: string,
+    readFilter?: ReadTreeFilter,
+    ignore?: IgnoreRules,
+    disk: ITreeWalker = this.disk,
+  ): Promise<FileTreeEntry> {
     /** A folder while the tree is built: whether the caller may read it decides, once its subtree is known, whether it stays. */
     interface DirNode {
       name: string;
@@ -2773,8 +4182,9 @@ export class WorkspaceService implements IWorkspaceService {
     const relOf = (abs: string) => path.relative(workspaceRoot, abs).replace(/\\/g, '/');
     const top: DirNode = { name: path.basename(root), relativePath: relOf(root) || '.', readable: true, children: [], withheld: 0 };
     const nodes = new Map<string, DirNode>([['', top]]);
+    const walk: TreeWalkOptions = { ...explorerWalk(), ...(ignore ? { ignore } : {}) };
 
-    await this.disk.walk(root, explorerWalk(), [
+    await disk.walk(root, walk, [
       {
         async onDir(rel, entries) {
           const node = nodes.get(rel)!;
@@ -2855,8 +4265,12 @@ export class WorkspaceService implements IWorkspaceService {
  * one of those rules hides the folder or an ancestor, as the explorer's walk
  * from the root would never enter it.
  */
-async function ignoreRulesAbove(repoRoot: string, inRepo: string): Promise<IgnoreRules | null> {
-  let rules: IgnoreRules = BevelIgnoreStack.empty();
+async function ignoreRulesAbove(
+  repoRoot: string,
+  inRepo: string,
+  read?: (file: string) => Promise<string>,
+): Promise<IgnoreRules | null> {
+  let rules: IgnoreRules = read ? BevelIgnoreStack.empty(read) : BevelIgnoreStack.empty();
   let dir = repoRoot;
   for (const segment of inRepo.split('/').filter(Boolean)) {
     rules = await rules.extendedWith(dir);

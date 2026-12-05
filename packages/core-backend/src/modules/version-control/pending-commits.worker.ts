@@ -159,7 +159,8 @@ export interface VersionControlCommitDriver {
     branch: string,
     path: string,
     user: AuthUser,
-    opts?: { skipValidation?: boolean },
+    /** `push: false`: commit only; a later row of the same burst pushes for this one too. */
+    opts?: { skipValidation?: boolean; push?: boolean },
   ): Promise<void>;
 }
 
@@ -172,6 +173,15 @@ export interface VersionControlCommitDriver {
  */
 export interface WorkspaceProvider {
   knownWorkspaces(): Iterable<WorkspaceDescriptor>;
+  /**
+   * The ids of the workspaces that have a row waiting in the queue, read
+   * from the queue itself. With several server-workers a save is queued by
+   * whichever worker took the request, for a workspace the worker that
+   * drains may never have opened: its own list of opened workspaces would
+   * leave that row waiting until somebody happened to open the branch
+   * there. Optional: a harness that drains only what it opened omits it.
+   */
+  queuedWorkspaces?(): Promise<Iterable<string>>;
 }
 
 export interface PendingCommitsWorkerDeps {
@@ -260,7 +270,20 @@ export class PendingCommitsWorker {
     // workspace here would be two concurrent drains of one working tree, which
     // is exactly the interleaving the mutex exists to prevent and the reason
     // the id is canonicalized BEFORE anything runs side by side.
-    const ids = [...new Set([...this.deps.workspaces.knownWorkspaces()].map((w) => canonicalWorkspaceId(w.id)))];
+    //
+    // The workspaces this process opened, and every workspace the queue
+    // itself names: a row queued by another server-worker is found here even
+    // though this one never opened its branch. A queue that cannot be read
+    // this pass costs those rows one poll interval, not the pass.
+    let queued: string[] = [];
+    try {
+      queued = [...((await this.deps.workspaces.queuedWorkspaces?.()) ?? [])];
+    } catch (err) {
+      log.warn('could not read which workspaces have queued commits; draining the ones this process opened:', { err });
+    }
+    const ids = [
+      ...new Set([...[...this.deps.workspaces.knownWorkspaces()].map((w) => w.id), ...queued].map(canonicalWorkspaceId)),
+    ];
     const queue = ids;
     const slots = Math.min(MAX_CONCURRENT_WORKSPACES, queue.length);
     await Promise.all(
@@ -285,8 +308,43 @@ export class PendingCommitsWorker {
     );
   }
 
-  /** Drain one workspace's ready rows, in order, up to the burst ceiling. */
+  /**
+   * Drain one workspace's ready rows, in order, up to the burst ceiling.
+   *
+   * ONE PUSH PER BURST. Every row but the last commits and leaves the push
+   * to the last, whose push carries every commit before it: the round trip
+   * to the remote is paid once for the burst, not once per file. A row that
+   * committed without pushing (`carried`) stays claimed until that push has
+   * been tried, so a process that stops in between finds it again at the
+   * next start (`startupReconcile` puts a claimed row back) and pushes then.
+   * When the push fails, the last row keeps it in the retry ladder, and the
+   * rows before it are done: their commits ride that row's next attempt.
+   */
   private async drainWorkspace(workspaceId: string): Promise<void> {
+    const carried: PendingCommit[] = [];
+    const settle = async (): Promise<void> => {
+      for (const row of carried.splice(0)) {
+        // Best effort: a row left claimed is put back at the next start, and its commit is then found made.
+        await this.deps.service.markSucceeded(row.id).catch((err: unknown) => {
+          log.warn(`could not clear a committed row for ws=${workspaceId}; the next start clears it: ${sanitizeError(err)}`);
+        });
+      }
+    };
+    try {
+      await this.drainBurst(workspaceId, carried, settle);
+    } finally {
+      // The burst ended on a row that left its push to a later one, and none
+      // came (the worker is stopping, or the row peeked at was gone): the
+      // last one carried pushes for all of them.
+      const last = carried.pop();
+      if (last) {
+        await this.processRow(last, { skipValidation: true });
+        await settle();
+      }
+    }
+  }
+
+  private async drainBurst(workspaceId: string, carried: PendingCommit[], settle: () => Promise<void>): Promise<void> {
     for (let drained = 0; drained < MAX_BURST_PER_WORKSPACE; drained += 1) {
       if (!this.running) return;
       const row = await this.deps.service.claimNext(workspaceId, this.deps.now());
@@ -318,7 +376,12 @@ export class PendingCommitsWorker {
           lastOfBurst = true;
         }
       }
-      await this.processRow(row, { skipValidation: !lastOfBurst });
+      if (!lastOfBurst) {
+        if (await this.processRow(row, { skipValidation: true, push: false })) carried.push(row);
+        continue;
+      }
+      await this.processRow(row, { skipValidation: false });
+      await settle();
     }
   }
 
@@ -356,7 +419,7 @@ export class PendingCommitsWorker {
    *   - throws, transient exhausted, recovery budget remains → spawn agent.
    *   - throws, recovery exhausted → markNeedsAttention + feedback notice.
    */
-  private async processRow(row: PendingCommit, opts?: { skipValidation?: boolean }): Promise<void> {
+  private async processRow(row: PendingCommit, opts?: { skipValidation?: boolean; push?: boolean }): Promise<boolean> {
     const user: AuthUser = {
       // The worker doesn't have a real `users.id` for the commit author —
       // commit attribution flows through `git commit --author="Name <email>"`,
@@ -372,10 +435,20 @@ export class PendingCommitsWorker {
     try {
       await this.deps.versionControl.runPendingCommit(row.workspaceId, row.branch, row.path, user, {
         skipValidation: opts?.skipValidation,
+        ...(opts?.push === false ? { push: false } : {}),
       });
-      await this.deps.service.markSucceeded(row.id);
-      return;
+      // A row that left its push to a later one stays claimed until that push was tried (`drainWorkspace`).
+      if (opts?.push !== false) await this.deps.service.markSucceeded(row.id);
+      return true;
     } catch (err) {
+      await this.failed(row, err);
+      return false;
+    }
+  }
+
+  /** What becomes of a row whose commit or push threw: a retry, a recovery agent, or a person. */
+  private async failed(row: PendingCommit, err: unknown): Promise<void> {
+    {
       // Sanitize once at the source: this string flows into the DB
       // (`pending_commits.last_error`), stdout logs, the recovery-agent
       // LLM prompt, AND the user-facing feedback notice. Git stderr can

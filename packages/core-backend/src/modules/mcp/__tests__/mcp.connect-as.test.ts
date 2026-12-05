@@ -3,10 +3,8 @@ import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { CONNECTION_META_KEY, McpService, type McpCaller } from '../mcp.service.js';
-import { SpillStore } from '../../workspace/index.js';
+import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 import { ToolRegistry, createManualRoutes } from '../../tool-registry/index.js';
 import { toolDef } from '../../tool-helpers/index.js';
 import type { ConnectionScopeWire } from '../../agent-scope/index.js';
@@ -52,9 +50,9 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function harness() {
+async function harness(opts: { revisionInProcess?: boolean } = {}) {
   await closeHttpServer();
-  const state = { builds: 0, base: '' };
+  const state = { builds: 0, base: '', revisionRouteHits: 0 };
   const connectionOf = (req: express.Request) => CONNECTIONS[(req.headers.authorization ?? '').replace(/^Bearer /, '')];
   const registry = new ToolRegistry();
   for (const name of ['read_file', 'edit_file']) {
@@ -65,6 +63,7 @@ async function harness() {
   const app = express();
   app.use(express.json());
   app.get('/api/agent/catalog-revision', (req, res) => {
+    state.revisionRouteHits += 1;
     const connection = connectionOf(req);
     res.json({ revision: 'rev-1', tools: 0, skills: 0, ...(connection ? { connection } : {}) });
   });
@@ -107,8 +106,19 @@ async function harness() {
   const mcp = new McpService({
     loopbackBaseUrl: state.base,
     manualName: 'KNOWLEDGE_BASE',
-    spillStore: new SpillStore(join(tmpdir(), 'bevel-test-spills')),
+    parkedResults: fakeParkedResults,
     publicFrontendUrl: 'http://localhost:5173',
+    // As the composition root wires it: the revision, and the agent the
+    // connection is narrowed to, answered by a function for the caller the
+    // request's bearer resolves to (each key here names its connection).
+    ...(opts.revisionInProcess
+      ? {
+          readCatalogRevision: async (bearer: string) => {
+            const connection = CONNECTIONS[bearer];
+            return { revision: 'rev-1', ...(connection ? { connection } : {}) };
+          },
+        }
+      : {}),
   });
   return { state, mcp };
 }
@@ -178,6 +188,24 @@ describe('a narrowed connection', () => {
         'Before anything else, call `get_agent_guide` and read the guide: it says what this deployment is and what this connection loads.',
       );
     }
+  });
+
+  it('is told the same at the handshake when the revision is read in process, and the server is asked nothing for it', async () => {
+    const { state, mcp } = await harness({ revisionInProcess: true });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const narrowed = (await connect(mcp, { bearer: 'bevel_narrow', agentPath: 'Agents/narrow.agent' }, true)).getInstructions();
+    const gone = (await connect(mcp, { bearer: 'bevel_gone', agentPath: 'Agents/gone.agent' }, true)).getInstructions();
+    const everything = (await connect(mcp, {}, true)).getInstructions();
+
+    expect(narrowed).toBe(
+      `${everything}
+
+This connection is connected as the agent "narrow" (\`Agents/narrow.agent\`): it loads only the ` +
+        'platform tools, connectors, skills and plugins that file lists, and of those only what you may read.',
+    );
+    expect(gone?.endsWith(GONE.unavailable!)).toBe(true);
+    expect(everything).not.toContain('connected as the agent');
+    expect(state.revisionRouteHits).toBe(0);
   });
 
   it('two connections of one person made as different agents never share a built surface', async () => {

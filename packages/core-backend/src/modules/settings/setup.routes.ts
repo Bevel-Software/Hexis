@@ -111,6 +111,14 @@ export interface RepositoryChangeRequests {
    * move runs as it is.
    */
   whileCommitsHeld?<T>(work: () => Promise<T>): Promise<T>;
+  /**
+   * Run a save as the only one in the DEPLOYMENT. The routes already take
+   * saves one at a time in this process; with several server-workers two
+   * admins' saves may be served by two of them, and the reasons a save must
+   * not interleave with another (see `saveTurn`) hold across workers. Absent
+   * (one process), the turn taken in this process is all there is.
+   */
+  oneSaveAtATime?<T>(work: () => Promise<T>): Promise<T>;
 }
 
 /**
@@ -162,6 +170,11 @@ export function createSetupRoutes(
     lastFailure?(): string | null;
     /** That failure classified, for the setup screen; absent, the message is read instead. */
     lastFailureKind?(): GitFailure | null;
+    /**
+     * Whether another server-worker is running the phase right now. The app
+     * stays shut here too while it does. Absent (one process), never.
+     */
+    runningElsewhere?(): boolean;
   },
   /**
    * The knowledge base's context as the running graph holds it: the save
@@ -241,6 +254,18 @@ export function createSetupRoutes(
    */
   let kbInitInFlight: Promise<void> | null = null;
   /**
+   * `kbInit` as it STANDS. A setup-time run that failed here is a failure the
+   * runner holds too, and with several server-workers the save that retries
+   * it may be served by another one: its clean run clears the runner's
+   * failure on every worker, and the failure remembered in this closure has
+   * then been answered. Read through this, and let go of once it is stale, so
+   * a worker is never left gated on a failure another worker has fixed.
+   */
+  const standingKbInit = (): GitFailure | null => {
+    if (kbInit !== null && kbInitInFlight === null && kbStartupRunner.lastFailure && bootFailure() === null) kbInit = null;
+    return kbInit;
+  };
+  /**
    * Whether the folder names in effect were put there by a setup-time save
    * rather than by boot. While that run stands failed the app is still gated
    * shut, so a retrying save may apply names the admin corrected in between.
@@ -260,7 +285,12 @@ export function createSetupRoutes(
   };
   /** The app-gate answer: settings complete AND the KB phase settled clean, whoever ran it. */
   const kbReady = () =>
-    isComplete(settings, kb, source) && kbInit === null && kbInitInFlight === null && bootFailure() === null;
+    isComplete(settings, kb, source) &&
+    standingKbInit() === null &&
+    kbInitInFlight === null &&
+    bootFailure() === null &&
+    // Shut on every server-worker while one of them runs the phase.
+    kbStartupRunner.runningElsewhere?.() !== true;
 
   /**
    * Which ways of having a repository this deployment offers and which one
@@ -323,7 +353,7 @@ export function createSetupRoutes(
       settings: settings.describe(),
       ...repositoryStatus(),
       oidcVerification: await settings.oidcVerification(),
-      ...(kbInit ? { kbInit } : bootFailure() !== null ? { kbInit: bootFailureKind() } : {}),
+      ...(standingKbInit() ? { kbInit: standingKbInit() } : bootFailure() !== null ? { kbInit: bootFailureKind() } : {}),
       ...(sync ? { sync: { url: sync.url, last: sync.lastSync() } } : {}),
     });
   });
@@ -345,7 +375,11 @@ export function createSetupRoutes(
    * first clone, so a partial write is never better than none.
    */
   router.post('/setup/settings', requireAdmin, async (req, res) => {
-    const turn = saveTurn.then(() => handleSave(req, res));
+    // This process's turn first, then the deployment's: a save served by
+    // another server-worker is waited for as one served here is.
+    const turn = saveTurn.then(() =>
+      changeRequests.oneSaveAtATime ? changeRequests.oneSaveAtATime(() => handleSave(req, res)) : handleSave(req, res),
+    );
     saveTurn = turn.catch(() => {});
     await turn;
   });
@@ -392,7 +426,7 @@ export function createSetupRoutes(
       // everything and served nobody: correcting its address is finishing
       // setup, and a question about leaving a repository nobody ever worked
       // on would be a question with nothing behind it.
-      const hasServed = wasComplete && kbInit === null;
+      const hasServed = wasComplete && standingKbInit() === null;
       const repositoryChange = await repositoryChangeFor(
         entries,
         body.confirmRepositoryChange,
@@ -473,7 +507,10 @@ export function createSetupRoutes(
        * What is left pinned is a save that changes the mode WITHOUT moving
        * the repository, which no path produces today; it keeps the restart.
        */
-      if (source && (!wasServing || repositoryChange.changing)) source.takeEffect();
+      // Waited for: the mode's record for the other server-workers is written
+      // before the startup phase below runs for it. When that write fails it
+      // is logged, made again later, and the save goes on to the phase.
+      if (source && (!wasServing || repositoryChange.changing)) await source.takeEffect();
       /**
        * The restart the mode owes is read off the two modes themselves, not
        * off what this save wrote: it is owed for as long as the mode chosen
@@ -540,7 +577,7 @@ export function createSetupRoutes(
        */
       if (
         (!wasComplete ||
-          kbInit !== null ||
+          standingKbInit() !== null ||
           bootFailure() !== null ||
           repositoryChange.changing) &&
         isComplete(settings, kb, source)
@@ -555,7 +592,7 @@ export function createSetupRoutes(
          * the names an earlier setup save applied before a run that failed:
          * the gate never opened, so the retry initializes what is saved now.
          */
-        if (isDefaultKbLayout(kb.layout) || (kbInit !== null && layoutAppliedBySetup)) {
+        if (isDefaultKbLayout(kb.layout) || (standingKbInit() !== null && layoutAppliedBySetup)) {
           const layout = settings.resolveKbLayout();
           if (!validateKbLayout(layout)) {
             kb.applyLayout(layout);

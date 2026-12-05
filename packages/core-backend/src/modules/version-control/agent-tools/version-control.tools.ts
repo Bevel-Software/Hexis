@@ -10,13 +10,14 @@ import { readablePathsAt, readableAtCommits, assertReadableAtCommits } from '../
 import type { KbContext } from '../../../shared/kb-context.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { assertInsideRepo, normalizePathArgs } from '../../kb-fs/index.js';
-import { RETIRED_TOOL_MESSAGES } from '@bevel-software/platform-mcp-core';
 import {
   CHANGE_REQUEST_INCLUDES,
-  CHANGE_REQUEST_PATH_LIMIT,
   parseInclude,
   summarizeChangeRequest,
 } from './change-request-summary.js';
+import { CHANGE_REQUEST_PATH_LIMIT } from '../change-request-ownership.js';
+import { APPLY_FAILURE_REASON_WITHHELD, fileIsReadable, pathsOf } from './change-request-read-shape.js';
+import { VersionControlDomainError } from '../../../shared/domain-errors.js';
 
 /** `knowledge-base/KnowledgeBase/x.md` → `KnowledgeBase/x.md`; anything else unchanged. */
 function stripKbDir(path: string, kbDirName: string): string {
@@ -146,7 +147,17 @@ const changeRequestSummarySchema: JsonSchema = {
       type: 'array',
       items: { type: 'string' },
       description:
-        'On the answer to an open only: the channels that reached the approvers ("email", say), as the deployment\'s listeners said; empty when nobody was told and the request waits to be found in the app.',
+        'On the answer to an open only: the channels that reached the reviewers ("email", say), as the deployment\'s listeners said; empty when nobody was told and the request waits to be found in the app.',
+    },
+    unownedPaths: {
+      type: 'array',
+      items: { type: 'string' },
+      description: `On the answer to an open only, when some changed file has no owner: those files, the first ${CHANGE_REQUEST_PATH_LIMIT} in diff order. No owner was notified about them.`,
+    },
+    unownedPathsTotal: { type: 'integer', description: 'How many changed files have no owner, cut or not; with `unownedPaths` only.' },
+    ownersNote: {
+      type: 'string',
+      description: 'On the answer to an open only: a sentence for the user when some changed file has no owner, or when the owners could not be resolved. Relay it.',
     },
   },
   required: ['url', 'number', 'title', 'state', 'sourceBranch', 'targetBranch', 'approvals', 'mergeBlockedReasons', 'files', 'totalFiles'],
@@ -294,7 +305,7 @@ export function registerVersionControlTools(
     name: 'commit_change',
     description:
       'Commit, as you, the one file left uncommitted on `branch`, without sharing it. Writes commit and share ' +
-      'on their own moments later (`branch_status` lists those still landing); `unzip` leaves its files uncommitted. ' +
+      'on their own moments later (`branch_status` lists those still landing). ' +
       'If several files are uncommitted, returns a structured error listing them; commit them one at a time. ' +
       'Refused on protected branches without write permission.',
     inputs: {
@@ -324,7 +335,7 @@ export function registerVersionControlTools(
     name: 'save_file',
     description:
       'Schedule the file at <path> for commit + push using whatever bytes are on disk (no content ' +
-      'rewrite) — for files left uncommitted, such as those `unzip` extracts. On lock contention returns ' +
+      'rewrite) — for a file left uncommitted. On lock contention returns ' +
       '`{ saved: false, reason }` rather than throwing. The commit lands asynchronously.',
     inputs: {
       type: 'object',
@@ -395,7 +406,8 @@ export function registerVersionControlTools(
       `backend rejects protected names (${protectedInline(kb)}) and filesystem-invalid names — surface ` +
       'those errors verbatim. Name it `<you>/<kebab-slug>`: `<you>` is the person\'s email before the @, in lower case, ' +
       'with each run of characters other than letters and digits as one `-` (`paul.brandt@` gives `paul-brandt/`). ' +
-      'Only that prefix makes the draft theirs, to delete later. Does NOT switch the agent onto the new draft.',
+      'Only that prefix makes the draft theirs, to delete later; a name with no `/` that they could not delete gets the ' +
+      'prefix added for them, so use the name the answer gives. Does NOT switch the agent onto the new draft.',
     // `branch` here is the fork BASE — its own meaning — so skip the generic
     // workspace-`branch` injection ("the branch to work on: ... or your draft"),
     // whose wording invites filling in the draft being created instead.
@@ -443,8 +455,15 @@ export function registerVersionControlTools(
           400,
         );
       }
+      // A bare name the caller could not delete later gets their own draft
+      // prefix: an agent rarely knows the person's email, and a draft its
+      // own maker cannot remove is a dead end (an MCP client's
+      // create-then-delete test ran into exactly that). The answer names the
+      // draft as created.
+      const workspaceId = workspaceIdForBranch(base);
+      const draft = await ctx.versionControlService.draftNameFor(workspaceId, name, ctx.user);
       return {
-        branch: await ctx.versionControlService.createBranch(workspaceIdForBranch(base), name),
+        branch: await ctx.versionControlService.createBranch(workspaceId, draft),
       };
     },
   });
@@ -452,16 +471,17 @@ export function registerVersionControlTools(
   mount({
     name: 'open_change_request',
     description:
-      'Open a change request from a draft branch into a target branch. Auto-merges the latest target ' +
-      'into the source first, pushes, then creates the CR. On conflicts returns a ' +
-      '`change-request-conflicts` error with affected paths. ' +
+      'Open a change request from a draft branch into a target branch. A draft that conflicts with the ' +
+      'latest target is refused (`change-request-conflicts`, with the paths): sync it with `update_branch` first. ' +
       'Answers a SUMMARY, not the request\'s content: `url` first (hand it to the user), then `number`, ' +
       '`title`, `state`, `sourceBranch`, `targetBranch`, `approvals` (who must approve each file), ' +
       '`mergeBlockedReasons` (what blocks the merge), and `files` — the changed paths with their kind of ' +
       `change (\`added\` / \`changed\` / \`deleted\` / \`moved\`), cut to ${CHANGE_REQUEST_PATH_LIMIT} of \`totalFiles\`. ` +
       'No patches and no file content: ask for the diffs with `include: ["patches"]` and for every path ' +
       'with `include: ["all-paths"]`. ' +
-      'An agent proposes; a person reviews and merges the request in the app — hand the user its `url`.',
+      'Hand the user its `url`, and relay `ownersNote` when there is one: it names the changed files that have no ' +
+      'owner (`unownedPaths`), or says their owners could not be resolved and were not notified. ' +
+      'Approved, `merge_change_request` applies it; `delete_branch` on its source withdraws it.',
     inputs: {
       type: 'object',
       properties: {
@@ -565,9 +585,9 @@ export function registerVersionControlTools(
   mount({
     name: 'merge_branch',
     description:
-      'Merge `source` into `target` as you, and publish `target`. An agent proposes and syncs; ' +
-      'a person merges: this never lands a change request. It refuses while a change request from `source` ' +
-      'into `target` is open (naming it): ask the user to review it in the app. It refuses ' +
+      'Merge branch `source` into branch `target` as you, and publish `target`. This never lands a change ' +
+      'request: it refuses while one from `source` into `target` is open (naming it), and ' +
+      '`merge_change_request` applies that one, under its approvals. It refuses ' +
       'when `target` is a protected branch unless you could commit every changed file directly to it (never ' +
       'for a change to `roles.yaml`). ' +
       'SYNC: merging the target into your draft (`source` = the change request\'s target, `target` = your draft) ' +
@@ -636,12 +656,12 @@ export function registerVersionControlTools(
   mount({
     name: 'delete_branch',
     description:
-      'Delete branch `name` from the shared repository and the server. Allowed for the ' +
+      'Delete branch `name` from the shared repository and the server. It is also how a change request is ' +
+      'WITHDRAWN: an open one from the branch is closed by its deletion. Allowed for the ' +
       'branch\'s author (`<you>/…` per `create_branch`, or your own `suggestions/…` bundle) or an Admin. Refuses a ' +
       'protected branch, a name that is not a branch, a branch with saves still landing or a file held ' +
-      '(retry once they land). An open change request from or into it that proposes nothing is closed and the ' +
-      'delete goes ahead; one that still proposes something refuses it, naming and linking it: its author ' +
-      'withdraws it or an Admin declines it, in the app (one you cannot see is not named, nor in a preview). ' +
+      '(retry once they land). An open change request INTO it that proposes nothing is closed too; one that ' +
+      'still proposes something refuses the delete, naming and linking it (one you cannot see is not named). ' +
       'Refuses a branch holding commits that are not on the ' +
       'default branch, saying how many; `discardUnmerged: true` deletes it anyway and reports them as ' +
       '`discardedCommits`. Refuses if the shared repository is unreachable. Preview with ' +
@@ -671,6 +691,11 @@ export function registerVersionControlTools(
         branch: { type: 'string' },
         lastCommit: { type: ['string', 'null'], description: 'The branch\'s tip — what a restore starts from. Null in a preview of a branch that does not exist.' },
         discardedCommits: { type: 'integer', description: 'When `kind` is `deleted`: commits not on the default branch that went with it.' },
+        closedChangeRequests: {
+          type: 'array',
+          items: { type: 'integer' },
+          description: 'When `kind` is `deleted`: the change requests the delete closed. One from the branch is withdrawn by it.',
+        },
         exists: { type: 'boolean', description: 'When `kind` is `preview`.' },
         canDelete: { type: 'boolean', description: 'When `kind` is `preview`: whether a delete asked for now would go through.' },
         refusals: { type: 'array', items: { type: 'string' }, description: 'When `kind` is `preview`: why it would not.' },
@@ -684,9 +709,18 @@ export function registerVersionControlTools(
               number: { type: 'integer' },
               end: { type: 'string', enum: ['source', 'target'] },
               url: { type: 'string', description: 'Link to the request in the app.' },
-              proposesNothing: { type: 'boolean', description: 'True when the delete would close it rather than be refused by it.' },
+              proposesNothing: {
+                type: 'boolean',
+                description: 'True for a request that proposes nothing any more: the delete closes it.',
+              },
+              withdrawn: {
+                type: 'boolean',
+                description:
+                  'True for a request from this branch that still proposes something: the delete withdraws it. ' +
+                  'A request with both false refuses the delete.',
+              },
             },
-            required: ['number', 'end', 'url', 'proposesNothing'],
+            required: ['number', 'end', 'url', 'proposesNothing', 'withdrawn'],
           },
         },
       },
@@ -708,11 +742,178 @@ export function registerVersionControlTools(
     },
   });
 
-  // `merge_change_request` is retired: a change request is merged by a person
-  // in the app. It is in no catalog, but a caller holding an old manual still
-  // posts to its path — answer with who merges now, not a bare 404.
-  router.post('/agent/tools/merge_change_request', toolAuth, (_req, res) => {
-    res.status(410).json({ error: RETIRED_TOOL_MESSAGES.merge_change_request });
+  mount({
+    name: 'merge_change_request',
+    description:
+      'Apply an OPEN change request to its target branch, as you: what the app\'s Apply does, with your access ' +
+      'and no more. First records your approval, at the current head, on each file you may approve; then merges. ' +
+      'Refused while a file still needs an approval you cannot give (unless an admin passes `bypass`): hand the ' +
+      'user the `url` for its approvers. The refusal says what it waits on only when you may read every file of ' +
+      'the request, and lists as `approved` the files this call approved. ' +
+      'Returns `merged` with the merge commit, or `conflicts-need-resolution` with the conflicting paths (nothing ' +
+      'is merged: sync the draft with `update_branch`, resolve, and merge again). A change to `roles.yaml` is ' +
+      'never carried across. A request you may not see answers 404, as `get_change_request` does.',
+    // Keyed by change-request number; the merge runs in the target's workspace.
+    skipBranch: true,
+    inputs: {
+      type: 'object',
+      properties: {
+        number: { type: 'integer', minimum: 1, description: 'Change request number.' },
+        bypass: {
+          type: 'boolean',
+          description:
+            'Merge despite approvals still missing. Accepted from an admin only, and only when the person asked for it in so many words.',
+        },
+      },
+      required: ['number'],
+      additionalProperties: false,
+    },
+    outputs: {
+      type: 'object',
+      properties: {
+        number: { type: 'integer' },
+        url: changeRequestUrlSchema,
+        urlNote: changeRequestUrlNoteSchema,
+        outcome: {
+          type: 'object',
+          description: 'A completed merge, or a signal that conflicts must be resolved first.',
+          properties: {
+            kind: { type: 'string', enum: ['merged', 'conflicts-need-resolution'] },
+            sha: { type: 'string', description: 'Present when `kind` is `merged`: the merge commit, now the tip of the target.' },
+            mergedAt: { type: 'string', description: 'Present when `kind` is `merged`: ISO timestamp.' },
+            conflictedPaths: { type: 'array', items: { type: 'string' }, description: 'Present when `kind` is `conflicts-need-resolution`: the conflicting paths you may read.' },
+            withheldConflicts: { type: 'integer', description: 'Present when `kind` is `conflicts-need-resolution`: conflicting paths you may not read. Above zero, a person who can read them resolves those.' },
+          },
+          required: ['kind'],
+        },
+        approved: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'The files this call recorded your approval on. A refusal carries the same list: they stay approved.',
+        },
+      },
+      required: ['number', 'url', 'outcome', 'approved'],
+    },
+    write: true,
+    handler: async (args, ctx: ToolContext) => {
+      const number = args.number as number;
+      // A request the caller may not read is not found, before anything is
+      // approved or its state is read (as `update_change_request`).
+      if (!(await maySeeChangeRequest(ctx, number))) {
+        throw new ToolError(`Change request #${number} not found.`, 404);
+      }
+      const workspaceId = await repoGlobalWorkspaceId(ctx);
+      // Fresh, because an approval pins to the current head and the gate reads
+      // the approvals handed to it: neither may come from a cached detail.
+      const load = async () => {
+        const detail = await ctx.versionControlService.getChangeRequestDetail(number, {
+          fresh: true,
+          workspaceId,
+          viewerEmail: ctx.user.email,
+          patches: false,
+        });
+        if (!detail) throw new ToolError(`Change request #${number} not found.`, 404);
+        return detail;
+      };
+      // The gate judges every file of the request; the ANSWER names only what
+      // the caller may read at the request's base, by the rule
+      // `get_change_request` lists files with. A refusal quotes the paths it
+      // waits on, so its words go only to a caller who may read every file:
+      // the rule the app applies to the same reason (`scopeApplyFailures`).
+      // Judged with each reading of the request, so the answer is scoped to
+      // the reading the merge is asked with, files added since the first
+      // reading included.
+      const read = async () => {
+        const detail = await load();
+        const readable = await readablePathsAt(
+          accessControl,
+          workspaceId,
+          ctx.user.email,
+          detail.base,
+          detail.files.flatMap(pathsOf),
+        );
+        const mayRead = (path: string) => readable.has(path);
+        const readsEveryFile = detail.files.length > 0 && detail.files.every((f) => fileIsReadable(f, mayRead));
+        return { detail, mayRead, readsEveryFile };
+      };
+      // The caller's own view of the request first (it refuses one they are
+      // not shown), then what is applied is what was saved: the source
+      // draft's saves held in the database become its commits, and the
+      // request is read again at them. A bundle that fails is answered
+      // without its own words, which may name a file the caller cannot read.
+      let request = await read();
+      try {
+        await ctx.versionControlService.bundleChangeRequestSource?.(number);
+      } catch (err) {
+        throw new ToolError(APPLY_FAILURE_REASON_WITHHELD, hasHttpStatus(err) ? err.status : 503);
+      }
+      request = await read();
+      const approved: string[] = [];
+      let outcome: Awaited<ReturnType<ToolContext['versionControlService']['mergeChangeRequest']>>;
+      try {
+        // The app's Apply, step for step: approve what the caller may, then
+        // let the gate say whether that is enough. A refused approval is "not
+        // your file" and is the gate's to report.
+        const first = request.detail;
+        if (first.state === 'open') {
+          for (const a of first.approvals) {
+            if (a.isApproved || !a.inMergeGate || !a.viewerCanApprove) continue;
+            try {
+              await ctx.versionControlService.approveFile(
+                number,
+                a.path,
+                ctx.user,
+                first.files,
+                first.headSha,
+                first.base,
+                first.authorId ?? null,
+                workspaceId,
+              );
+              approved.push(a.path);
+            } catch (err) {
+              if (!(hasHttpStatus(err) && err.status === 403)) throw err;
+            }
+          }
+          if (approved.length > 0) request = await read();
+        }
+        const { detail } = request;
+        outcome = await ctx.versionControlService.mergeChangeRequest(
+          number,
+          ctx.user,
+          detail.headSha,
+          detail.approvals,
+          detail.state,
+          detail.title,
+          detail.base,
+          workspaceId,
+          { bypass: args.bypass === true },
+        );
+      } catch (err) {
+        // One answer for every refusal past the first approval: its status,
+        // its words when the caller may read them, and the approvals this
+        // call recorded, which a refused merge leaves in place.
+        if (!hasHttpStatus(err)) throw err;
+        const { readsEveryFile, mayRead } = request;
+        const payload = readsEveryFile && err instanceof VersionControlDomainError ? err.payload : undefined;
+        throw new ToolError(readsEveryFile ? err.message : APPLY_FAILURE_REASON_WITHHELD, err.status, {
+          ...payload,
+          approved: approved.filter(mayRead),
+        });
+      }
+      const { detail, mayRead } = request;
+      return {
+        ...linkOf(detail),
+        outcome:
+          outcome.kind === 'merged'
+            ? { kind: outcome.kind, sha: outcome.result.sha, mergedAt: outcome.result.mergedAt }
+            : {
+                kind: outcome.kind,
+                conflictedPaths: outcome.conflictedPaths.filter(mayRead),
+                withheldConflicts: outcome.conflictedPaths.filter((p) => !mayRead(p)).length,
+              },
+        approved: approved.filter(mayRead),
+      };
+    },
   });
 
   mount({
@@ -720,7 +921,7 @@ export function registerVersionControlTools(
     description:
       'Switch the agent to a different draft for the NEXT user turn. The current turn finishes on ' +
       'the original draft (writes from this point still land there), so finish anything important ' +
-      'first. Validates the target exists (use list_branches if unsure) and pre-warms its clone; ' +
+      'first. Validates the target exists (use list_branches if unsure); ' +
       'the frontend navigates on turn completion. After calling, summarise the switch and stop.',
     // Internal-only: this controls OUR agent's next turn — meaningless to a remote caller.
     internalOnly: true,
@@ -754,7 +955,8 @@ export function registerVersionControlTools(
         const known = branches.map((b) => b.name).slice(0, 25).join(', ');
         throw new ToolError(`No draft named "${target}" on this workspace. Known: ${known || '(none)'}.`, 404);
       }
-      await ctx.workspaceService.getOrCreateForBranch(target);
+      // Opened as a read opens it: a draft with no checkout needs none to be switched to.
+      await ctx.workspaceService.openForReading(target);
       const targetWorkspaceId = workspaceIdForBranch(target);
       // Publish keyed on the user (no threadId over the loopback); the frontend
       // follows on turn completion. No-op for callers with no chat session.
@@ -775,9 +977,13 @@ export function registerVersionControlTools(
   // version-control service's gated methods and takes the per-file read the file
   // itself takes.
 
-  /** The branch's workspace, made when it is not on disk yet, and its id. */
-  const workspaceOf = async (ctx: ToolContext, branch: string): Promise<string> => {
-    await ctx.workspaceService.getOrCreateForBranch(branch);
+  /**
+   * The branch's workspace opened to be read, and its id: a branch with no
+   * checkout is read from the repository with none made
+   * (`WorkspaceService.openForReading`); any other is its checkout.
+   */
+  const workspaceToRead = async (ctx: ToolContext, branch: string): Promise<string> => {
+    await ctx.workspaceService.openForReading(branch);
     return workspaceIdForBranch(branch);
   };
 
@@ -841,7 +1047,7 @@ export function registerVersionControlTools(
       const branch = args.branch as string;
       const path = args.path;
       if (typeof path !== 'string' || path.length === 0) throw new ToolError('`path` is required.', 400);
-      const workspaceId = await workspaceOf(ctx, branch);
+      const workspaceId = await workspaceToRead(ctx, branch);
       const rel = await requireRead(ctx, branch, workspaceId, path);
       const limit = typeof args.limit === 'number' ? args.limit : undefined;
       const changes = await ctx.versionControlService.listChangesForFile(workspaceId, path, limit);
@@ -886,7 +1092,7 @@ export function registerVersionControlTools(
       const at = args.at;
       if (typeof path !== 'string' || path.length === 0) throw new ToolError('`path` is required.', 400);
       if (typeof at !== 'string' || at.length === 0) throw new ToolError('`at` is required: a commit sha or a branch name.', 400);
-      const workspaceId = await workspaceOf(ctx, branch);
+      const workspaceId = await workspaceToRead(ctx, branch);
       // The hook and the workspace gate first, whichever point in history is
       // read: the file is this workspace's file.
       const rel = await requireRead(ctx, branch, workspaceId, path);
@@ -934,7 +1140,7 @@ export function registerVersionControlTools(
       const branch = args.branch as string;
       const path = args.path;
       if (typeof path !== 'string' || path.length === 0) throw new ToolError('`path` is required.', 400);
-      const workspaceId = await workspaceOf(ctx, branch);
+      const workspaceId = await workspaceToRead(ctx, branch);
       // As the compare route: the workspace's own gate on the path (the
       // checked-out side can be served from the working tree), then each
       // compared side at the commit it was served from.
@@ -992,7 +1198,7 @@ export function registerVersionControlTools(
     write: false,
     handler: async (args, ctx: ToolContext) => {
       const branch = args.branch as string;
-      const workspaceId = await workspaceOf(ctx, branch);
+      const workspaceId = await workspaceToRead(ctx, branch);
       // Each read below takes the workspace's reservation on its own: this
       // is a REPORT of independent facts, not a range measured across steps,
       // and a save or sync landing between two of them is tolerated — the
@@ -1146,7 +1352,8 @@ export function registerVersionControlTools(
           return out;
         });
       }
-      const workspaceId = await workspaceOf(ctx, branch);
+      // Opened to be read: a draft with no checkout is merged into in the repository, with none made.
+      const workspaceId = await workspaceToRead(ctx, branch);
       /**
        * Whether the caller may read `rel` on both sides of this merge — at
        * the two COMMITS the answer says the merge was of, which is what its
