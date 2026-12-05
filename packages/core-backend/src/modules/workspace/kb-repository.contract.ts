@@ -1,3 +1,5 @@
+import type { FetchBesideMirror } from '../kb-fs/index.js';
+
 /**
  * The knowledge base's one repository, every branch workspace a worktree of
  * it — the contract its consumers (the workspace service, the KB startup
@@ -85,6 +87,27 @@ export interface IKbRepository {
    * nothing else does. Never throws.
    */
   maintain(): Promise<void>;
+  /**
+   * Content the repository holds that no branch names yet, and must keep:
+   * the saves of drafts with no checkout that are not in a commit, and what
+   * their review ledgers hold. `ids` answers their object ids, asked each
+   * time before a collection (`maintain`), which then spares them however
+   * old they are. A collection whose ids cannot be read does not run.
+   */
+  keepThroughCollection(ids: () => Promise<readonly string[]>): void;
+  /**
+   * Have this repository's fetch of every branch leave alone the drafts that
+   * are ahead of the remote here, and check after each fetch that none was
+   * moved back (see `DraftMirror`).
+   */
+  fetchBesideMirror(mirror: Pick<FetchBesideMirror, 'exclusions' | 'fetched'>): void;
+  /**
+   * Run `op` as this repository's fetch of every branch runs: one at a time
+   * across server-workers, never beside that fetch. What marks a draft ahead
+   * of the remote takes it, so a fetch never starts knowing less than it
+   * should leave alone.
+   */
+  besideFetch<T>(op: () => Promise<T>): Promise<T>;
   /** The last time the repository reached the remote and whether it worked; null before any attempt. */
   lastContact(): { at: number; ok: boolean } | null;
   /** Why the last fetch failed, redacted; null when it did not. */

@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 const compositionRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../create-core-services.ts');
 
 describe('the erasure slices the composition root wires', () => {
-  it('passes the port’s array untouched and the vault’s slice beside it, once', async () => {
+  it('passes the port’s array untouched and core’s own slices beside it, once', async () => {
     const source = await fs.readFile(compositionRoot, 'utf8');
 
     const constructions = source.match(/new AccountErasureService\(/g) ?? [];
@@ -35,8 +35,12 @@ describe('the erasure slices the composition root wires', () => {
     const call = source.slice(source.indexOf('new AccountErasureService('));
     const args = call.slice(0, call.indexOf(');') + 2);
     expect(args).toMatch(/ports\.erasureParticipants \?\? \[\]/);
-    expect(args).toMatch(/\[\s*managedSignInErasure\(secretsVaultService\),?\s*\]/);
+    expect(args).toMatch(/\[\s*managedSignInErasure\(secretsVaultService\),/);
     expect(args.indexOf('ports.erasureParticipants')).toBeLessThan(args.indexOf('managedSignInErasure'));
+    // Then the files in transit, whose records name the account in the
+    // state every server-worker shares: both stores, after the vault's slice.
+    expect(args).toMatch(/agentTransferErasure\(\[agentUploadStore, agentDownloadStore\]\),?\s*\]\);$/);
+    expect(args.indexOf('managedSignInErasure')).toBeLessThan(args.indexOf('agentTransferErasure'));
 
     // Never written into, never copied: the array a root fills after
     // construction is the array erasure reads, with nothing of core's in it.

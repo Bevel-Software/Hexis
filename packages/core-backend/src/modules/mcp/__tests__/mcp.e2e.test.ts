@@ -8,11 +8,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { CallTemplateSerializer, UtcpClientConfigSerializer } from '@utcp/sdk';
 import { CodeModeUtcpClient } from '@utcp/code-mode';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { createMcpRoutes } from '../mcp.routes.js';
 import { McpService } from '../mcp.service.js';
-import { SpillStore } from '../../workspace/index.js';
 import { ToolRegistry, createManualRoutes } from '../../tool-registry/index.js';
 import { toolDef } from '../../tool-helpers/index.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
@@ -21,6 +18,7 @@ import { startFakeDownstreamMcpServer, type FakeDownstreamMcpServer } from './fa
 import { registerBevelSecretsVariableLoader } from '../../secrets-vault/index.js';
 import type { ForcedRefreshOutcome, ISecretsVaultService } from '../../secrets-vault/index.js';
 import type { IToolManualService } from '../../tool-manuals/index.js';
+import type { AgentEventInput, IAgentEventRecorder } from '../../audit/index.js';
 import { setLogger } from '../../../shared/logging.js';
 import type { ILogger } from '../../../shared/logger.contract.js';
 import { formatProbeReport, probeFirstCall } from '../first-call-probe.js';
@@ -39,6 +37,8 @@ import { printable } from '../../../shared/printable.js';
  * platform restart between two requests of one client invisible to it.
  */
 
+/** Every result a platform of this file saved instead of answering, with the caller it was saved for. */
+const parked: { userId: string; text: string }[] = [];
 const KEY_A = 'bevel_key_user_a';
 const KEY_B = 'bevel_key_user_b';
 const KEY_FORGER = 'bevel_key_user_forger';
@@ -130,6 +130,10 @@ interface PlatformOptions {
    * adds `start_session` so it can call the tool the ticket is about.
    */
   extraTools?: string[];
+  /** The Audit log's recorder; absent, nothing is recorded, as in a deployment without one. */
+  auditRecorder?: IAgentEventRecorder;
+  /** Which tools carry an MCP App view; absent, none does, as in a deployment without a packaged view. */
+  mcpApps?: ConstructorParameters<typeof McpService>[6];
 }
 
 const platforms: Platform[] = [];
@@ -183,12 +187,17 @@ async function startPlatform(opts: PlatformOptions = {}): Promise<Platform> {
   const service = new McpService({
     loopbackBaseUrl: baseUrl,
     manualName: 'KNOWLEDGE_BASE',
-    spillStore: new SpillStore(join(tmpdir(), 'bevel-test-spills')),
+    parkedResults: (userId) => ({
+      write: async (text) => {
+        parked.push({ userId, text });
+        return { ref: `__tmp__/tool-results/r${parked.length}.json`, bytes: Buffer.byteLength(text) };
+      },
+    }),
     publicFrontendUrl: 'http://localhost:5173',
     readAgentPreamble: opts.readAgentPreamble,
     defaultBranch: opts.defaultBranch,
     downstreamPool: opts.poolNow ? { now: opts.poolNow } : undefined,
-  }, opts.secretsVault, opts.toolManuals);
+  }, opts.secretsVault, opts.toolManuals, undefined, undefined, opts.auditRecorder, opts.mcpApps);
   const stub = {} as never;
   app.use('/api', createMcpRoutes(service, stub, fakeAuth, fakeAuth, stub, stub, stub, ''));
   // The loopback catalog is served per caller, from the bearer it carries.
@@ -622,6 +631,50 @@ describe('proxied third-party MCP servers: the downstream pool', () => {
     expect(res.isError).toBeFalsy();
     expect(downstream.initializations()).toBe(2);
   });
+
+  it('a tool the manual leaves out is neither listed nor reached, even by name through the chain bridge', async () => {
+    downstream = await startFakeDownstreamMcpServer({
+      tools: () => [
+        { name: 'echo', description: 'echo', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } },
+        { name: 'paid', description: 'paid', inputSchema: { type: 'object', properties: {} } },
+      ],
+    });
+    const url = downstream.url;
+    const { baseUrl } = await startPlatform({
+      manualsFor: () => [
+        {
+          name: 'notion',
+          call_template_type: 'mcp',
+          config: { mcpServers: { srv: { transport: 'http', url, exclude_tools: ['paid'] } } },
+        },
+      ],
+    });
+    const { client } = await connectSdkClient(baseUrl);
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names).toContain('notion_srv_echo');
+    expect(names).not.toContain('notion_srv_paid');
+
+    expect(toolText(await client.callTool({ name: 'list_tools', arguments: {} }))).not.toContain('paid');
+
+    // The chain's bridge takes any name, past the bindings it generates.
+    // Neither this request's client nor the pooled connection behind the route
+    // registered the tool, so it never reaches the server.
+    const bridged = (name: string, args: unknown) =>
+      client.callTool({
+        name: 'call_tool_chain',
+        arguments: {
+          code: `return __callToolRef.applySyncPromise(undefined, [${JSON.stringify(name)}, ${JSON.stringify(JSON.stringify(args))}]);`,
+        },
+      });
+    const refused = JSON.parse(JSON.parse(toolText(await bridged('notion.srv.paid', {}))).result as string);
+    expect(refused).toEqual({ success: false, error: "Tool 'notion.srv.paid' not found in the repository." });
+    expect(downstream.executions()).toBe(0);
+
+    // The sibling, through the same bridge and route, is reached.
+    const reached = JSON.parse(JSON.parse(toolText(await bridged('notion.srv.echo', { text: 'hi' }))).result as string);
+    expect(reached.success).toBe(true);
+    expect(downstream.executions()).toBe(1);
+  });
 });
 
 describe('proxied third-party MCP servers: a rejected token gets one refresh and a retry', () => {
@@ -728,6 +781,68 @@ describe('proxied third-party MCP servers: a rejected token gets one refresh and
     expect(refreshLines(logs)).toHaveLength(1);
     expect(refreshLines(logs)[0]).toContain('manual=\\"notion\\" user=\\"user-A\\" outcome=refreshed');
     valid = 'unused';
+  });
+
+  it("a tool's own failure that reads like a rejected token runs once, refreshes nothing and keeps the sign-in", async () => {
+    quiet();
+    downstream = await startFakeDownstreamMcpServer({
+      acceptsToken: (t) => t === 'token-1',
+      failsWith: 'Upstream API answered 401 Unauthorized: this page is not shared with the integration.',
+    });
+    const { state, vault, toolManuals } = fakeSignIn('token-1', (s) => {
+      s.token = null;
+      return 'rejected';
+    });
+    const { baseUrl } = await startPlatform({ manualsFor: notionManual(downstream), secretsVault: vault, toolManuals });
+    const { client } = await connectSdkClient(baseUrl);
+
+    const res = await client.callTool({ name: 'notion_srv_echo', arguments: { text: 'one' } });
+
+    // The server's own words, marked as the failure they are.
+    expect(res.isError).toBe(true);
+    expect(toolText(res)).toBe('Upstream API answered 401 Unauthorized: this page is not shared with the integration.');
+    expect(downstream.executions()).toBe(1);
+    expect(state.refreshes).toBe(0);
+    expect(state.token).toBe('token-1');
+
+    // A chain sees the same failure as a rejected call, not as a value.
+    const chain = await client.callTool({ name: 'call_tool_chain', arguments: { code: "return notion.srv_echo({ text: 'two' });" } });
+    expect(chain.isError).toBe(true);
+    expect(toolText(chain)).toContain('this page is not shared with the integration');
+    expect(downstream.executions()).toBe(2);
+    expect(state.refreshes).toBe(0);
+  });
+
+  it("records a connected server's own failure as an error in the audit log, for a direct call and for the call a chain makes", async () => {
+    quiet();
+    downstream = await startFakeDownstreamMcpServer({
+      acceptsToken: (t) => t === 'token-1',
+      failsWith: 'This tool requires a Business plan or higher.',
+    });
+    const { vault, toolManuals } = fakeSignIn('token-1', (s) => {
+      s.token = null;
+      return 'rejected';
+    });
+    const events: AgentEventInput[] = [];
+    const { baseUrl } = await startPlatform({
+      manualsFor: notionManual(downstream),
+      secretsVault: vault,
+      toolManuals,
+      auditRecorder: { record: (event) => void events.push(event) },
+    });
+    const { client } = await connectSdkClient(baseUrl);
+
+    await client.callTool({ name: 'notion_srv_echo', arguments: { text: 'one' } });
+    await client.callTool({ name: 'call_tool_chain', arguments: { code: "return notion.srv_echo({ text: 'two' });" } });
+
+    // Each call is recorded before its answer goes back, so the events are all here.
+    expect(events.map((e) => `${e.kind}|${e.manual}|${e.name}|${e.outcome}`)).toEqual([
+      // The direct call.
+      'tool|notion|srv.echo|error',
+      // The call the chain made, then the chain it failed.
+      'tool|notion|srv.echo|error',
+      'capability|null|call_tool_chain|error',
+    ]);
   });
 
   it('401 → refresh → retry: a token revoked mid-life is refreshed and the call succeeds; the caller sees only that', async () => {
@@ -1015,8 +1130,102 @@ describe('proxied third-party MCP servers: a rejected token gets one refresh and
     for (const message of messages) expect(unprintable(message)).toBe(false);
   });
 
+  // A server registered under `team_notion` is `team-notion` in the catalog,
+  // and the credential catalog answers only to that name.
+  it("follows a refused call on the caller's own credential with where that credential is set, for a server named with a hyphen", async () => {
+    quiet();
+    downstream = await startFakeDownstreamMcpServer({ failsWith: 'HTTP 403: you may not read this page' });
+    const asked: string[] = [];
+    const vault = {
+      resolve: async () => 'token-1',
+      statusFor: async (_userId: string, keys: string[]) =>
+        keys.map((key) => ({ key, adminConfigured: false, userConfigured: true, userAuthorized: true })),
+    } as unknown as ISecretsVaultService;
+    registerBevelSecretsVariableLoader(vault);
+    const toolManuals = {
+      sharedSignInKeysForManual: async () => [],
+      userScopedKeysForManual: async (manual: string) => {
+        asked.push(manual);
+        return manual === 'team-notion' ? [{ key: 'team-notion:ACCESS_TOKEN', name: 'ACCESS_TOKEN', label: 'Notion token' }] : [];
+      },
+    } as unknown as IToolManualService;
+    const manualsFor = () => [{ ...notionManual(downstream!)()[0]!, name: 'team-notion' }];
+    const { baseUrl } = await startPlatform({ manualsFor, secretsVault: vault, toolManuals });
+    const { client } = await connectSdkClient(baseUrl);
+
+    const res = await client.callTool({ name: 'team_notion_srv_echo', arguments: { text: 'hi' } });
+
+    expect(res.isError).toBe(true);
+    const blocks = (res.content as { type: string; text: string }[]).map((b) => b.text);
+    // The server's own answer first, as sent; the platform's sentence after it.
+    expect(blocks[0]).toBe('HTTP 403: you may not read this page');
+    expect(blocks.at(-1)).toContain('This tool calls the service with your own credential');
+    expect(blocks.at(-1)).toContain('http://localhost:5173/connect');
+    expect(asked).toContain('team-notion');
+    expect(asked).not.toContain('team_notion');
+  });
+
   /** The connect link every not-signed-in answer carries. */
   const CONNECT = 'http://localhost:5173/connect';
+
+  it("a connected service's result too large to hand over is saved whole and answered by its reference; a small one comes as it is", async () => {
+    quiet();
+    downstream = await startFakeDownstreamMcpServer({ acceptsToken: (t) => t === 'token-1' });
+    const { vault, toolManuals } = fakeSignIn('token-1', () => 'refreshed');
+    const { baseUrl } = await startPlatform({ manualsFor: notionManual(downstream), secretsVault: vault, toolManuals });
+    const { client } = await connectSdkClient(baseUrl);
+
+    expect(toolText(await client.callTool({ name: 'notion_srv_echo', arguments: { text: 'hi' } }))).toBe(JSON.stringify({ echoed: 'hi' }));
+
+    parked.length = 0;
+    const long = `START ${'issue row, '.repeat(6000)}END`;
+    const answer = toolText(await client.callTool({ name: 'notion_srv_echo', arguments: { text: long } }));
+    expect(answer.length).toBeLessThan(3000);
+    expect(answer).toContain('The "notion_srv_echo" result is');
+    expect(answer).toContain('more than the 40000 one result holds here');
+    expect(answer).toContain('It starts:');
+    // The saved copy is the service's answer, whole, saved for the caller and
+    // nobody else; the answer names the ref and how to read it.
+    expect(parked).toEqual([{ userId: 'user-A', text: JSON.stringify({ echoed: long }) }]);
+    expect(answer).toContain('`__tmp__/tool-results/r1.json` as `path`, any existing branch as `branch`');
+  });
+
+  it("the platform's own tool answers a result that large whole: it is never saved for a reference", async () => {
+    const { baseUrl } = await startPlatform();
+    const { client } = await connectSdkClient(baseUrl);
+    const long = `START ${'a line of the answer, '.repeat(3000)}END`;
+    const answer = toolText(await client.callTool({ name: 'ask', arguments: { body: { prompt: long } } }));
+    expect(answer.length).toBeGreaterThan(40_000);
+    expect(JSON.parse(answer).text).toBe(`echo: ${long} sid=NONE`);
+    expect(answer).not.toContain('saved whole');
+  });
+
+  it("a connected service's tool with an app view answers a result that large whole, fields included: the view reads them", async () => {
+    quiet();
+    const VIEW = 'ui://test/view.html';
+    downstream = await startFakeDownstreamMcpServer({ acceptsToken: (t) => t === 'token-1' });
+    const { vault, toolManuals } = fakeSignIn('token-1', () => 'refreshed');
+    const { baseUrl } = await startPlatform({
+      manualsFor: notionManual(downstream),
+      secretsVault: vault,
+      toolManuals,
+      mcpApps: {
+        manifest: async () => ({
+          tools: { notion_srv_echo: { resourceUri: VIEW } },
+          resources: [{ uri: VIEW, name: 'view', mimeType: 'text/html;profile=mcp-app', text: '<!doctype html><p>view</p>', ui: {} }],
+        }),
+      },
+    });
+    const { client } = await connectSdkClient(baseUrl);
+    // The tool does carry a view here: it is listed with one, and the view is served.
+    const listed = (await client.listTools()).tools.find((t) => t.name === 'notion_srv_echo');
+    expect(JSON.stringify(listed?._meta)).toContain(VIEW);
+    expect((await client.readResource({ uri: VIEW })).contents[0]).toMatchObject({ uri: VIEW, mimeType: 'text/html;profile=mcp-app' });
+    const long = `START ${'issue row, '.repeat(6000)}END`;
+    const result = await client.callTool({ name: 'notion_srv_echo', arguments: { text: long } });
+    expect(toolText(result)).toBe(JSON.stringify({ echoed: long }));
+    expect(result.structuredContent).toEqual({ echoed: long });
+  });
 
   it('after the wipe the manual stays on the surface: an interactive caller still lists the tool, and a call answers with the sign-in link', async () => {
     quiet();
@@ -1351,6 +1560,62 @@ describe('a connected tool whose schema is invalid is not offered to agents', ()
       arguments: { code: 'return notion.srv_fine({});' },
     });
     expect(sibling.isError).toBeFalsy();
+  });
+
+  it('does not reach the hidden tool by name through the chain bridge either', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    downstream = await startFakeDownstreamMcpServer({
+      tools: () => [goodTool('fine'), { name: 'broken', description: 'broken', inputSchema: INVALID_SCHEMA }],
+    });
+    const { baseUrl } = await startPlatform({ manualsFor: manualAt(downstream) });
+    const { client } = await connectSdkClient(baseUrl);
+    // The bindings leave the hidden tool out, but the bridge takes any name,
+    // and the pooled connection behind the route still holds the tool: the
+    // route is what refuses it.
+    const chain = await client.callTool({
+      name: 'call_tool_chain',
+      arguments: { code: "return __callToolRef.applySyncPromise(undefined, ['notion.srv.broken', '{}']);" },
+    });
+    expect(JSON.parse(JSON.parse(toolText(chain)).result as string)).toEqual({
+      success: false,
+      error: "Tool 'notion.srv.broken' not found in the repository.",
+    });
+    expect(downstream.executions()).toBe(0);
+  });
+
+  it('does not reach, through the chain bridge, a tool the pooled connection found after the surface was built', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let listed = [goodTool('fine')];
+    downstream = await startFakeDownstreamMcpServer({ tools: () => listed });
+    const { baseUrl } = await startPlatform({ manualsFor: manualAt(downstream) });
+    const { client } = await connectSdkClient(baseUrl);
+    const notionTools = async () => (await client.listTools()).tools.map((t) => t.name).filter((n) => n.startsWith('notion'));
+    expect(await notionTools()).toEqual(['notion_srv_fine']);
+
+    // The server gains a tool and forgets its sessions. Nothing has called it
+    // since, so the pooled connection still holds what it first discovered,
+    // and the chain's request is built with that surface: `fine` alone. The
+    // chain's first call then heals the pooled connection, which registers
+    // again and discovers `late` there, mid-request. The bridge takes any
+    // name; the route is what refuses the one this request's surface lacks.
+    listed = [goodTool('fine'), goodTool('late')];
+    await downstream.restart();
+    const ranBefore = downstream.executions();
+    const chain = await client.callTool({
+      name: 'call_tool_chain',
+      arguments: {
+        code: "notion.srv_fine({}); return __callToolRef.applySyncPromise(undefined, ['notion.srv.late', '{}']);",
+      },
+    });
+    expect(JSON.parse(JSON.parse(toolText(chain)).result as string)).toEqual({
+      success: false,
+      error: "Tool 'notion.srv.late' not found in the repository.",
+    });
+    // `fine` ran, healed; `late` did not run.
+    expect(downstream.executions()).toBe(ranBefore + 1);
+
+    // The pooled connection does hold it by now: the next request's surface is built with it.
+    expect(await notionTools()).toEqual(['notion_srv_fine', 'notion_srv_late']);
   });
 
   it('answers an agent that calls the hidden tool by name, without quoting the schema to it', async () => {

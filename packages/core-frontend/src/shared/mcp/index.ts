@@ -1,6 +1,6 @@
 /**
  * Connecting an agent to this workspace over MCP — the endpoint, the snippets
- * each client needs, and the one-click Claude install link.
+ * each client needs, and the snippet and row components they are shown in.
  *
  * Import from this barrel, the same convention `shared/components` follows.
  */
@@ -28,8 +28,7 @@ export {
   workspaceBaseUrl,
 } from './connect-snippets';
 
-export { ClaudeInstallLink } from './ClaudeInstallLink';
-export { ChatGptInstallLink } from './ChatGptInstallLink';
-export { AssistantConnectionInstructions, OtherAgentConnectionInstructions } from './ConnectionInstructions';
 export { CopyBlock } from './CopyBlock';
+export { SnippetBlock } from './SnippetBlock';
 export { useCopyFeedback } from './useCopyFeedback';
+export { MoreRow } from './MoreRow';

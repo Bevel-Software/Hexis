@@ -97,7 +97,12 @@ describe('mergeChangeRequest — roles.yaml preservation guard', () => {
     } as unknown as IChangeRequestReviewService;
 
     const workspaceService = {
-      getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
+      // The guard opens the request's head to be read: a checkout of it asked for fails the merge.
+      getOrCreateForBranch: vi.fn(async (branch: string) => {
+        if (branch === HEAD) throw new Error(`a checkout of "${branch}" was asked for`);
+        return { id: encodeURIComponent(branch) };
+      }),
+      openForReading: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
       getWorkspacePath: vi.fn(async (id: string) => path.join(root, id)),
     } as unknown as WorkspaceService;
 
@@ -528,6 +533,12 @@ describe('mergeChangeRequest — roles.yaml preservation guard', () => {
       expect((err as Error).message).not.toMatch(/Admin|re-approve/);
       expect((err as ApprovalCarryPendingError).payload).toMatchObject({ waitingPaths: ['Sales/Deal.md'] });
       expect((err as ApprovalCarryPendingError).payload).not.toHaveProperty('mergeBlockedReasons');
+    });
+
+    // The carry still owed may be an earlier update's from the target, not this Apply's restore.
+    it('names both ways the server updates a draft, since either may be the carry still owed', () => {
+      const message = new ApprovalCarryPendingError(['Sales/Deal.md']).message;
+      expect(message).toMatch(/^The server updated this draft \(an update from its target, or while applying it\)/);
     });
 
     it('a long list of waiting files is cut with a count, so the whole refusal fits the stored one', () => {

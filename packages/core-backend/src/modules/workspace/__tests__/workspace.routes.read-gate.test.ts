@@ -62,7 +62,7 @@ async function makeHarness(opts: {
 
   let captured: ReadTreeFilter | undefined;
   const workspaceService = {
-    getOrCreateForBranch: vi.fn(async (branch: string) => ({
+    openForReading: vi.fn(async (branch: string) => ({
       id: branch,
       name: branch,
       absolutePath: `/tmp/${branch}`,
