@@ -10,23 +10,12 @@
  * flag takes a whole number: `--seed`, `--files`, `--bulk`, `--access-files`,
  * `--own-entries`, `--unchanged-commits`, `--access-commits`, `--rounds`.
  * `--json` prints the whole report as JSON. Exit code 2 when the command
- * itself was wrong or git is missing, 1 when the measurement failed.
+ * itself was wrong or git is missing, 1 when the measurement failed. It sets
+ * up no branch model: the measurement needs none, and reports the same with or
+ * without one.
  */
-import { branchModelFromEnv, configureBranchModel } from '@bevel-software/platform-shared';
-import { measureAccessMap, runMeasureCli, type MeasureOptions } from './access-map-measure.js';
+import { runMeasureCli } from './access-map-measure.js';
 
-/**
- * The measurement with the branch model the service reads (a measurement has
- * one branch, `main`), set up inside the command's error handling, so a bad
- * branch-model setting ends the command like any other failure.
- */
-async function measure(opts: MeasureOptions) {
-  process.env.DEFAULT_BRANCH ??= 'main';
-  process.env.PROTECTED_BRANCHES ??= 'main';
-  configureBranchModel(branchModelFromEnv());
-  return measureAccessMap(opts);
-}
-
-void runMeasureCli(process.argv.slice(2), { out: console.log, err: console.error }, measure).then((code) => {
+void runMeasureCli(process.argv.slice(2), { out: console.log, err: console.error }).then((code) => {
   process.exitCode = code;
 });
