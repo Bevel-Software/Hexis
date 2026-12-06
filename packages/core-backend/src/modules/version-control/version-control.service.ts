@@ -2767,7 +2767,8 @@ export class VersionControlService implements IVersionControlService {
    *   1. Validation — non-empty branches, distinct branches, source is not
    *      protected, title present.
    *   2. CR uniqueness — refuse if an open CR already exists for the same
-   *      `(source, target)` pair (A→B blocks A→B; B→A is allowed).
+   *      `(source, target)` pair, in either direction (A→B blocks A→B and
+   *      B→A).
    *   3. Auto-merge — `git merge origin/<target>` into `<source>` locally,
    *      so the resulting CR shows the post-merge diff. Conflicts surface
    *      as `ChangeRequestConflictsError` (409 with the conflicting paths)
@@ -2828,8 +2829,7 @@ export class VersionControlService implements IVersionControlService {
         | { detail: null; pushRefused: null; detailError: Error }
       )
     > => {
-    // Uniqueness rule — A→B blocks A→B (the spec is explicit that B→A in
-    // parallel is still allowed). `listOpenPrs` is cached for 30s so we
+    // Uniqueness rule — A→B blocks A→B. `listOpenPrs` is cached for 30s so we
     // force-fresh to catch a CR that opened just now.
     const openCrs = await this.prs.listOpenPrs({ fresh: true });
     const duplicate = openCrs.find(
@@ -2841,6 +2841,18 @@ export class VersionControlService implements IVersionControlService {
         input.targetBranch,
         duplicate.number,
       );
+    }
+    // A→B blocks B→A too. A request from the target into the source is open:
+    // opening this one would merge that request's unreviewed changes into its
+    // target (the refresh below, or this request's Update later), which is
+    // the merge `mergeBranch` refuses while it is open. Refused with the same
+    // answer, before anything is merged or stored, whether or not the draft
+    // has a checkout.
+    const reverse = openCrs.find(
+      (cr) => cr.branch === input.targetBranch && cr.base === input.sourceBranch,
+    );
+    if (reverse) {
+      throw new OpenChangeRequestBlocksMergeError(input.targetBranch, input.sourceBranch, reverse.number);
     }
 
     // A draft with no checkout is ASKED whether the target would merge into
@@ -3195,6 +3207,14 @@ export class VersionControlService implements IVersionControlService {
         403,
       );
     }
+    // A request the other way round (the target into the source) is open:
+    // this update would merge that request's unreviewed changes into its
+    // target, the merge `mergeBranch` refuses while it is open, and is
+    // refused with the same answer. `openChangeRequest` refuses to open such
+    // a pair, so only pairs opened before it did can reach this, and none can
+    // appear while this request is open: asked once, with no lock.
+    const reverse = await this.openRequestBlockingMerge(detail.base, detail.branch);
+    if (reverse !== null) throw new OpenChangeRequestBlocksMergeError(detail.base, detail.branch, reverse);
     // Taken BEFORE the head moves (the pull below can move it too): only a
     // refusal recorded earlier describes the revision this replaces (see
     // `clearApplyFailure`).

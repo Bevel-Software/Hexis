@@ -543,6 +543,9 @@ export interface IVersionControlService {
    * Open a new change request. Auto-merges `targetBranch` into
    * `sourceBranch` and surfaces the resulting diff as the changes to review.
    * A conflicting merge surfaces as `ChangeRequestConflictsError` (409).
+   * Refused with `OpenChangeRequestBlocksMergeError` (409, naming the open
+   * request) while a request from `targetBranch` into `sourceBranch` is open:
+   * a pair of branches has one open request at a time, in one direction.
    */
   openChangeRequest(
     workspaceId: string,
@@ -556,7 +559,10 @@ export interface IVersionControlService {
    * advanced since the request was opened. Only the request's author or
    * someone who may apply it (`viewerCanUpdate`) may run it (403 otherwise).
    * A conflicting merge is aborted, leaving the branch exactly as it was, and
-   * surfaces as `ChangeRequestConflictsError` (409).
+   * surfaces as `ChangeRequestConflictsError` (409). Refused with
+   * `OpenChangeRequestBlocksMergeError` (409) while a request from the target
+   * into the source is open, which only a pair opened before
+   * `openChangeRequest` refused the second one can be.
    *
    * Answers the refreshed detail plus `updatedPaths`: which files the merge
    * changed on the branch, so a caller showing the pre-update files can
