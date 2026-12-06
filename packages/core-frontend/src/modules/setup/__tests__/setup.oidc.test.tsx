@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const api = vi.hoisted(() => ({
@@ -24,6 +24,7 @@ vi.mock('../../../lib/api', async (importOriginal) => ({
 import { SetupGate } from '../components/SetupGate';
 import { SetupScreen } from '../components/SetupScreen';
 import { SettingsProblems, type SettingStatus } from '../services/setup.api';
+import { ConfirmProvider } from '../../../shared/components';
 
 const SIGN_IN = 'sign-in' as const;
 const setting = (key: string, envVar: string, extra: Partial<SettingStatus> = {}): SettingStatus => ({
@@ -179,22 +180,35 @@ describe('SetupScreen — removing single sign-on', () => {
       : s,
   );
 
+  /** The card as the app mounts it: under the app's confirmation provider. */
+  const card = (settings: SettingStatus[], onSaved: () => void = () => {}) => (
+    <ConfirmProvider>
+      <SetupScreen settings={settings} onSaved={onSaved} variant="settings" oidcVerification="verified" />
+    </ConfirmProvider>
+  );
+  /** Press Remove single sign-on, and return the app's confirmation dialog it opens. */
+  async function askToRemove() {
+    await userEvent.click(screen.getByRole('button', { name: 'Remove single sign-on' }));
+    return screen.findByRole('dialog', { name: 'Remove single sign-on' });
+  }
+
   it('removes the saved provider after a confirmation, sending null for each saved value, and refreshes', async () => {
     api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: SETTINGS, oidcVerification: 'not-configured' });
     const onSaved = vi.fn();
-    render(<SetupScreen settings={SAVED} onSaved={onSaved} variant="settings" oidcVerification="verified" />);
-    await userEvent.click(screen.getByRole('button', { name: 'Remove single sign-on' }));
+    render(card(SAVED, onSaved));
+    const dialog = await askToRemove();
     expect(api.saveSettings).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(api.saveSettings).toHaveBeenCalledWith({ oidcIssuerUrl: null, oidcClientId: null, oidcClientSecret: null });
     expect(screen.getByTestId('oidc-verification')).toHaveTextContent('Not configured');
   });
 
   it('cancelling removes nothing', async () => {
-    render(<SetupScreen settings={SAVED} onSaved={() => {}} variant="settings" oidcVerification="verified" />);
-    await userEvent.click(screen.getByRole('button', { name: 'Remove single sign-on' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    render(card(SAVED));
+    const dialog = await askToRemove();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.saveSettings).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Remove single sign-on' })).toBeInTheDocument();
   });
@@ -202,17 +216,15 @@ describe('SetupScreen — removing single sign-on', () => {
   it('leaves out a value the environment sets', async () => {
     api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: SETTINGS, oidcVerification: 'not-configured' });
     const withEnvClientId = SAVED.map((s) => (s.key === 'oidcClientId' ? { ...s, source: 'env' as const } : s));
-    render(<SetupScreen settings={withEnvClientId} onSaved={() => {}} variant="settings" oidcVerification="verified" />);
-    await userEvent.click(screen.getByRole('button', { name: 'Remove single sign-on' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    render(card(withEnvClientId));
+    await userEvent.click(within(await askToRemove()).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ oidcIssuerUrl: null, oidcClientSecret: null }));
   });
 
   it('shows a refused removal against its field', async () => {
     api.saveSettings.mockRejectedValue(new SettingsProblems({ oidcClientSecret: 'Remove the application secret along with the provider address.' }));
-    render(<SetupScreen settings={SAVED} onSaved={() => {}} variant="settings" oidcVerification="verified" />);
-    await userEvent.click(screen.getByRole('button', { name: 'Remove single sign-on' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    render(card(SAVED));
+    await userEvent.click(within(await askToRemove()).getByRole('button', { name: 'Remove' }));
     expect(await screen.findByText('Remove the application secret along with the provider address.')).toBeInTheDocument();
   });
 

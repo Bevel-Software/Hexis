@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { DEFAULT_KB_LAYOUT, type KbLayout } from '@bevel-software/platform-shared';
-import { Banner, Button, Surface, TextField } from '../../../shared/components';
+import { Banner, Button, Surface, TextField, useConfirm } from '../../../shared/components';
 import { SlotBoundary } from '../../../shared/components/SlotBoundary';
 import { tokenUsernameForHost } from '../utils/git-host';
 import { suggestedBranch } from '../utils/suggested-branch';
@@ -536,8 +536,7 @@ export function SetupScreen({
     setLatest(null);
   }
   const verification = latest ?? oidcVerification;
-  /** Whether the admin has asked to remove the provider and is being asked to confirm. */
-  const [confirmingRemoval, setConfirmingRemoval] = useState(false);
+  const confirm = useConfirm();
   /**
    * The provider values Remove takes away: the saved ones. None while the
    * environment sets the provider address, since removing the rest would not
@@ -865,11 +864,19 @@ export function SetupScreen({
   }
 
   /**
-   * Remove the saved provider: its address, application ID and secret go,
-   * and the sign-in page stops offering it at once. Nothing is probed.
+   * Remove the saved provider, once the admin confirms it through the app's
+   * confirmation dialog: its address, application ID and secret go, and the
+   * sign-in page stops offering it at once. Nothing is probed.
    */
   async function removeOidc() {
     if (saving || retrying || oidcTesting) return;
+    const { confirmed } = await confirm({
+      title: 'Remove single sign-on',
+      message: 'Remove single sign-on? The sign-in page stops offering it at once. Accounts it created are kept.',
+      confirmLabel: 'Remove',
+      destructive: true,
+    });
+    if (!confirmed) return;
     setSaving(true);
     setError(null);
     setProblems({});
@@ -884,7 +891,6 @@ export function SetupScreen({
       if (err instanceof SettingsProblems) showProblems(err.problems);
       else setError(err instanceof Error ? err.message : 'Could not remove single sign-on.');
     } finally {
-      setConfirmingRemoval(false);
       setSaving(false);
     }
   }
@@ -951,30 +957,16 @@ export function SetupScreen({
           </p>
         )}
         {removableOidc.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            {confirmingRemoval ? (
-              <>
-                <span className="text-detail text-ink">
-                  Remove single sign-on? The sign-in page stops offering it at once. Accounts it created are kept.
-                </span>
-                <Button type="button" variant="danger" size="sm" onClick={() => void removeOidc()} disabled={saving}>
-                  {saving ? 'Removing…' : 'Remove'}
-                </Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => setConfirmingRemoval(false)} disabled={saving}>
-                  Cancel
-                </Button>
-              </>
-            ) : (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setConfirmingRemoval(true)}
-                disabled={oidcTesting || saving}
-              >
-                Remove single sign-on
-              </Button>
-            )}
+          <div className="mt-3">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void removeOidc()}
+              disabled={oidcTesting || saving}
+            >
+              Remove single sign-on
+            </Button>
           </div>
         )}
       </Surface>
