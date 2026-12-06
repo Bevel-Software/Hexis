@@ -676,7 +676,9 @@ export class ChangeRequestConflictsError extends VersionControlDomainError {
 /**
  * A direct branch merge was asked to do what an open change request is
  * there to do under its approvals: merge `sourceBranch` into `targetBranch`.
- * Carries the request's number so the caller can apply that instead.
+ * Carries the request's number so the caller can apply that instead. Opening
+ * or updating a request in the other direction (from `targetBranch` into
+ * `sourceBranch`) would make that same merge, and is refused with this too.
  */
 export class OpenChangeRequestBlocksMergeError extends VersionControlDomainError {
   readonly kind = 'open-change-request-blocks-merge' as const;
@@ -697,7 +699,8 @@ export class OpenChangeRequestBlocksMergeError extends VersionControlDomainError
 
 /**
  * Caller tried to open a change request for a `(source, target)` pair that
- * already has one open. Spec rule: A→B blocks A→B (B→A is allowed). Carries
+ * already has one open. Spec rule: A→B blocks A→B (an open B→A is refused
+ * with `OpenChangeRequestBlocksMergeError`). Carries
  * the existing CR number so the UI / agent can deep-link to it instead of
  * trying to recover.
  */

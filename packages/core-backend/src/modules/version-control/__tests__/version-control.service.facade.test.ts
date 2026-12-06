@@ -21,6 +21,7 @@ import { VersionControlService } from '../version-control.service.js';
 import type { ChangeRequestOpenedEvent, IChangeRequestHooks } from '../change-request-hooks.js';
 import {
   ChangeRequestConflictsError,
+  OpenChangeRequestBlocksMergeError,
   PullRebaseConflictError,
   PushNeedsAgentResolutionError,
   VersionControlDomainError,
@@ -1888,6 +1889,108 @@ describe('VersionControlService.openChangeRequest — when the repository host r
     await expect(h.svc.openChangeRequest('ali%2Fx', makeUser(), INPUT)).resolves.toMatchObject({ number: 12 });
     expect(h.git.pull).toHaveBeenCalledWith('ali%2Fx', { preserveMerges: true });
     expect(push).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * Two branches have one open request between them, in one direction. While
+ * x → y is open, opening y → x is refused and names it: on a checkout the
+ * open would merge x's unreviewed changes into y, and on a draft with no
+ * checkout the new request's Update would. That is the merge `mergeBranch`
+ * refuses while x → y is open, and the answer is the same one.
+ */
+describe('VersionControlService.openChangeRequest — refused while the reverse request is open', () => {
+  const INPUT = { sourceBranch: 'ali/y', targetBranch: 'bob/x', title: 'Bring y into x' };
+  type OpenRow = { number: number; branch: string; base: string };
+  const MODES = [
+    { mode: 'a draft with a checkout', inStore: false },
+    { mode: 'a draft with no checkout', inStore: true },
+  ];
+
+  function makeReverseHarness(open: OpenRow[], inStore: boolean) {
+    const mergeFromOrigin = vi.fn().mockResolvedValue({ kind: 'clean', alreadyUpToDate: false });
+    const conflictsOfMergeInStore = vi.fn().mockResolvedValue([]);
+    const push = vi.fn().mockResolvedValue(undefined);
+    const git = Object.assign(makeGit(), {
+      mergeFromOrigin,
+      conflictsOfMergeInStore,
+      changedPathsForPr: vi.fn().mockResolvedValue([]),
+      push,
+    }) as unknown as GitService;
+    const prs = makePrs();
+    (prs.listOpenPrs as ReturnType<typeof vi.fn>).mockImplementation(async () => [...open]);
+    (prs.getPrDetail as ReturnType<typeof vi.fn>).mockImplementation(async (number: number) => ({ number }));
+    // The row lands in the open list, as it does in the table the list reads.
+    const values = vi.fn((row: { sourceBranch: string; targetBranch: string }) => ({
+      returning: vi.fn(async () => {
+        const number = 12 + open.length;
+        open.push({ number, branch: row.sourceBranch, base: row.targetBranch });
+        return [{ number }];
+      }),
+    }));
+    const db = { insert: vi.fn(() => ({ values })) } as unknown as Database;
+    const svc = new VersionControlService(
+      db, git, prs, makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(),
+      makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate(),
+    );
+    const bundle = vi.fn(async () => {});
+    svc.bundleDraftsWith({ bundle, pending: async () => false, writesToStore: async () => inStore });
+    return { svc, mergeFromOrigin, conflictsOfMergeInStore, push, values, bundle };
+  }
+
+  it.each(MODES)('$mode: y → x is refused while x → y is open, naming it; nothing is merged into y and no request is stored', async ({ inStore }) => {
+    const h = makeReverseHarness([{ number: 5, branch: 'bob/x', base: 'ali/y' }], inStore);
+    const err = await h.svc.openChangeRequest('ali%2Fy', makeUser(), INPUT).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OpenChangeRequestBlocksMergeError);
+    expect(err).toMatchObject({
+      status: 409,
+      payload: { kind: 'open-change-request-blocks-merge', sourceBranch: 'bob/x', targetBranch: 'ali/y', number: 5 },
+    });
+    expect((err as Error).message).toContain('Change request #5 proposes merging "bob/x" into "ali/y" and is still open.');
+    expect(h.mergeFromOrigin).not.toHaveBeenCalled();
+    expect(h.conflictsOfMergeInStore).not.toHaveBeenCalled();
+    expect(h.push).not.toHaveBeenCalled();
+    expect(h.values).not.toHaveBeenCalled();
+    // What a refused open does do, as every refused open does: y's own saves
+    // held in the database were made y's commits before the refusal.
+    expect(h.bundle).toHaveBeenCalledTimes(1);
+    expect(h.bundle).toHaveBeenCalledWith('ali%2Fy', 'ali/y');
+  });
+
+  it.each(MODES)('$mode: open requests that share only one of the two branches do not refuse it', async ({ inStore }) => {
+    const h = makeReverseHarness(
+      [
+        { number: 5, branch: 'bob/x', base: 'main' },
+        { number: 6, branch: 'cy/z', base: 'ali/y' },
+      ],
+      inStore,
+    );
+    await expect(h.svc.openChangeRequest('ali%2Fy', makeUser(), INPUT)).resolves.toMatchObject({ number: 14 });
+    expect(inStore ? h.conflictsOfMergeInStore : h.mergeFromOrigin).toHaveBeenCalledTimes(1);
+    expect(h.values).toHaveBeenCalledTimes(1);
+  });
+
+  it('two opposite opens at the same moment: the second waits for the first and is refused', async () => {
+    const h = makeReverseHarness([], false);
+    let letFirstMerge!: () => void;
+    const firstMergeHeld = new Promise<void>((resolve) => {
+      letFirstMerge = resolve;
+    });
+    h.mergeFromOrigin.mockImplementationOnce(async () => {
+      await firstMergeHeld;
+      return { kind: 'clean', alreadyUpToDate: false };
+    });
+    const first = h.svc.openChangeRequest('bob%2Fx', makeUser(), {
+      sourceBranch: 'bob/x',
+      targetBranch: 'ali/y',
+      title: 'Bring x into y',
+    });
+    const second = h.svc.openChangeRequest('ali%2Fy', makeUser(), INPUT).catch((e: unknown) => e);
+    letFirstMerge();
+    await expect(first).resolves.toMatchObject({ number: 12 });
+    expect(await second).toMatchObject({ payload: { kind: 'open-change-request-blocks-merge', number: 12 } });
+    expect(h.mergeFromOrigin).toHaveBeenCalledTimes(1);
+    expect(h.values).toHaveBeenCalledTimes(1);
   });
 });
 
