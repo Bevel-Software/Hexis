@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { CommunicationProtocol } from '@utcp/sdk';
+import type { CommunicationProtocol } from '@utcp/sdk';
+import { decorateEveryProtocol } from './every-protocol.js';
 
 /**
  * An http tool call whose response is kept as BYTES.
@@ -197,13 +198,11 @@ type Protocol = {
 };
 
 /** Decorate one protocol instance in place, when it is one that sends through axios. */
-function decorate(protocol: CommunicationProtocol): CommunicationProtocol {
-  const p = protocol as unknown as Protocol & Record<symbol, unknown>;
-  if (!p || p[DECORATED] === true) return protocol;
+function decorate(protocol: CommunicationProtocol): void {
+  const p = protocol as unknown as Protocol;
   const axios = p._axiosInstance as AxiosLike | undefined;
   // An axios instance is a callable function with the interceptors on it, not a plain object.
-  if (!axios || (typeof axios !== 'object' && typeof axios !== 'function') || !axios.interceptors) return protocol;
-  p[DECORATED] = true;
+  if (!axios || (typeof axios !== 'object' && typeof axios !== 'function') || !axios.interceptors) return;
   decorateAxios(axios);
   // The template is the LAST argument of both methods (`caller, toolName, toolArgs, toolCallTemplate`), as in
   // `get-has-no-body.ts`; outside a scope the call is left exactly as it was.
@@ -215,7 +214,6 @@ function decorate(protocol: CommunicationProtocol): CommunicationProtocol {
       return original.apply(this, args);
     };
   }
-  return protocol;
 }
 
 /**
@@ -224,19 +222,5 @@ function decorate(protocol: CommunicationProtocol): CommunicationProtocol {
  * outside {@link captureBinaryResponse} is untouched.
  */
 export function installBinaryResponses(): void {
-  const instances = CommunicationProtocol.communicationProtocols;
-  for (const type of Object.keys(instances)) {
-    const instance = instances[type];
-    if (instance) decorate(instance);
-  }
-  const factories = CommunicationProtocol.communicationProtocolFactories;
-  for (const type of Object.keys(factories)) {
-    const factory = factories[type];
-    if (!factory) continue;
-    const marked = factory as typeof factory & Record<symbol, unknown>;
-    if (marked[DECORATED] === true) continue;
-    const wrapped = (() => decorate(factory())) as typeof factory & Record<symbol, unknown>;
-    wrapped[DECORATED] = true;
-    factories[type] = wrapped;
-  }
+  decorateEveryProtocol(DECORATED, decorate);
 }
