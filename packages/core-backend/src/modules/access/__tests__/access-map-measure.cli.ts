@@ -13,12 +13,20 @@
  * itself was wrong or git is missing, 1 when the measurement failed.
  */
 import { branchModelFromEnv, configureBranchModel } from '@bevel-software/platform-shared';
-import { runMeasureCli } from './access-map-measure.js';
+import { measureAccessMap, runMeasureCli, type MeasureOptions } from './access-map-measure.js';
 
-// The service reads the branch model; a measurement has one branch, `main`.
-process.env.DEFAULT_BRANCH ??= 'main';
-process.env.PROTECTED_BRANCHES ??= 'main';
-configureBranchModel(branchModelFromEnv());
-void runMeasureCli(process.argv.slice(2), { out: console.log, err: console.error }).then((code) => {
+/**
+ * The measurement with the branch model the service reads (a measurement has
+ * one branch, `main`), set up inside the command's error handling, so a bad
+ * branch-model setting ends the command like any other failure.
+ */
+async function measure(opts: MeasureOptions) {
+  process.env.DEFAULT_BRANCH ??= 'main';
+  process.env.PROTECTED_BRANCHES ??= 'main';
+  configureBranchModel(branchModelFromEnv());
+  return measureAccessMap(opts);
+}
+
+void runMeasureCli(process.argv.slice(2), { out: console.log, err: console.error }, measure).then((code) => {
   process.exitCode = code;
 });
