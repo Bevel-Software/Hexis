@@ -132,12 +132,16 @@ export function redactSubstitutedText(text: string, scope: SubstitutionScope): s
  * In place, so the error keeps its class, status and cause chain — the token
  * refresh and session recovery decide on those. When a rewrite does not take
  * (a frozen error, a getter), a plain error carrying the redacted message and
- * status is returned instead: the secret never stays.
+ * status is returned instead: the secret never stays. A thrown number,
+ * boolean or bigint is judged as the text a surface would serve it as: a key
+ * of digits thrown as a number is the key all the same, and comes back as
+ * that text redacted.
  */
 export function redactSubstitutedFailure(err: unknown, scope: SubstitutionScope): unknown {
   if (scope.values.size === 0) return err;
   const redact = redactorFor(scope);
   if (typeof err === 'string') return redact(err);
+  if (typeof err === 'number' || typeof err === 'boolean' || typeof err === 'bigint') return redactScalar(err, redact);
   if (err === null || typeof err !== 'object') return err;
   if (rewrite(err, redact, new Set())) return err;
   const withheld = new Error(redact(messageOf(err))) as Error & { status?: unknown };
@@ -157,6 +161,10 @@ export function redactSubstitutedFailure(err: unknown, scope: SubstitutionScope)
  *
  * A value echoed in part goes too (`maskedEchoes`): what a provider shows of
  * a credential when it masks it, the start or the end of it beside the mask.
+ * Those are found in the ORIGINAL text as well, and join the same runs: the
+ * shown start of one value may itself hold the whole of another (`abcdef****`
+ * with the values `abcdefghi` and `abc`), and looked for only in what the
+ * whole occurrences left, `def` would stay.
  */
 function redactorFor(scope: SubstitutionScope): (text: string) => string {
   const markers = new Map<string, string>();
@@ -190,25 +198,62 @@ function redactorFor(scope: SubstitutionScope): (text: string) => string {
       }
       return forms[best];
     };
+    // The masked echoes of the whole text, in order; `echoAt` is the next not yet in a run.
+    const echoes = maskedEchoes(text, forms);
+    let echoAt = 0;
     let out = '';
     let copied = 0;
-    for (let start = nextHit(0); start !== -1; start = nextHit(copied)) {
-      const [form, marker] = longestAt(start);
-      let end = start + form.length;
-      let replacement = marker;
-      // Every occurrence that starts inside the run joins it; one that reaches
-      // past its end extends it and adds its own marker, one inside it adds nothing.
-      for (let at = nextHit(start + 1); at !== -1 && at < end; at = nextHit(at + 1)) {
-        const [inner, innerMarker] = longestAt(at);
-        if (at + inner.length > end) {
-          end = at + inner.length;
-          if (!replacement.endsWith(innerMarker)) replacement += innerMarker;
+    for (;;) {
+      const hit = nextHit(copied);
+      const echo = echoAt < echoes.length ? echoes[echoAt] : null;
+      if (hit === -1 && echo === null) break;
+      // A run opens at whichever comes first; an echo, when both start together.
+      let start: number;
+      let end: number;
+      let replacement: string;
+      let scan: number;
+      if (echo !== null && (hit === -1 || echo.start <= hit)) {
+        ({ start, end, marker: replacement } = echo);
+        echoAt++;
+        // A whole occurrence may start where the echo does, and reach past it.
+        scan = start;
+      } else {
+        const [form, marker] = longestAt(hit);
+        start = hit;
+        end = start + form.length;
+        replacement = marker;
+        scan = start + 1;
+      }
+      // Every occurrence and every echo that starts inside the run joins it;
+      // one that reaches past its end extends it and adds its own marker, one
+      // inside it adds nothing.
+      for (;;) {
+        const at = nextHit(scan);
+        const inner = echoAt < echoes.length ? echoes[echoAt] : null;
+        const hitInside = at !== -1 && at < end;
+        const echoInside = inner !== null && inner.start < end;
+        if (!hitInside && !echoInside) break;
+        let reach: number;
+        let reachMarker: string;
+        if (echoInside && (!hitInside || inner.start <= at)) {
+          reach = inner.end;
+          reachMarker = inner.marker;
+          echoAt++;
+        } else {
+          const [form, marker] = longestAt(at);
+          reach = at + form.length;
+          reachMarker = marker;
+          scan = at + 1;
+        }
+        if (reach > end) {
+          end = reach;
+          if (!replacement.endsWith(reachMarker)) replacement += reachMarker;
         }
       }
-      out += maskedEchoes(text.slice(copied, start), forms) + replacement;
+      out += text.slice(copied, start) + replacement;
       copied = end;
     }
-    return out + maskedEchoes(text.slice(copied), forms);
+    return copied === 0 ? text : out + text.slice(copied);
   };
 }
 
@@ -222,21 +267,24 @@ const MASK = /\*{3,}|•{3,}|●{3,}|#{3,}|x{3,}|X{3,}|…+|\.{3,}/g;
 const SHOWN_AT_LEAST = 2;
 
 /**
- * `text` with every MASKED echo of a value replaced by its marker: a provider
- * that refuses a credential often quotes it back with the middle or the end
- * hidden (`sk-abc1****`, `****wxyz`, `sk-a...wxyz`), and the part it shows is
- * still part of the secret. The start of a value that stands right before a
- * mask, and the end of one that stands right after it, go with the mask.
+ * Where `text` holds a MASKED echo of a value, and the marker that replaces
+ * it: a provider that refuses a credential often quotes it back with the
+ * middle or the end hidden (`sk-abc1****`, `****wxyz`, `sk-a...wxyz`), and
+ * the part it shows is still part of the secret. The start of a value that
+ * stands right before a mask, and the end of one that stands right after it,
+ * go with the mask. In the order they stand in, none overlapping another.
  *
  * Only beside a mask: the start of a value on its own is not taken for an
  * echo, because a substituted value is as often an address as a secret, and
  * the first characters of an address (`https://`) open every other address in
- * the text. `text` holds no marker: the sweep hands over only what lies
- * between the ones it put in.
+ * the text. `text` is the original, before any marker is put in.
  */
-function maskedEchoes(text: string, forms: readonly (readonly [string, string])[]): string {
-  if (text.length === 0 || forms.length === 0) return text;
-  let out = '';
+function maskedEchoes(
+  text: string,
+  forms: readonly (readonly [string, string])[],
+): Array<{ start: number; end: number; marker: string }> {
+  const found: Array<{ start: number; end: number; marker: string }> = [];
+  if (text.length === 0 || forms.length === 0) return found;
   let copied = 0;
   MASK.lastIndex = 0;
   for (let mask = MASK.exec(text); mask !== null; mask = MASK.exec(text)) {
@@ -244,7 +292,7 @@ function maskedEchoes(text: string, forms: readonly (readonly [string, string])[
     const maskEnd = maskStart + mask[0].length;
     // The longest start of any spelling that ends where the mask begins, and
     // the longest end of any spelling that begins where the mask ends. Never
-    // the whole spelling: the sweep has already taken every whole occurrence.
+    // the whole spelling: the sweep takes every whole occurrence itself.
     let before = 0;
     let beforeMarker = '';
     let after = 0;
@@ -265,11 +313,11 @@ function maskedEchoes(text: string, forms: readonly (readonly [string, string])[
     }
     if (before === 0 && after === 0) continue;
     const marker = before > 0 && after > 0 && beforeMarker !== afterMarker ? beforeMarker + afterMarker : beforeMarker || afterMarker;
-    out += text.slice(copied, maskStart - before) + marker;
+    found.push({ start: maskStart - before, end: maskEnd + after, marker });
     copied = maskEnd + after;
     MASK.lastIndex = copied;
   }
-  return copied === 0 ? text : out + text.slice(copied);
+  return found;
 }
 
 function spellings(value: string): string[] {
@@ -325,29 +373,37 @@ function rewrite(target: object, redact: (text: string) => string, seen: Set<obj
 /**
  * An upstream answer, redacted through its JSON text — the JSON-escaped
  * spelling of every value is one of the forms replaced, and a `${NAME}`
- * marker is JSON-safe. The SAME object when nothing in it needed redacting;
- * text that no longer parses (a value matched JSON's own punctuation) is
- * withheld like data that cannot be serialised. A number, a boolean or a
- * bigint is checked as the text it is served as, and answered as that text
- * redacted when a value is in it: a key of digits echoed as a number is the
- * key all the same.
+ * marker is JSON-safe. What comes back is a SNAPSHOT parsed from the text
+ * that was checked, never the object handed in, changed or not: an object
+ * says what it serialises to each time it is asked (`toJSON`, a getter), and
+ * one that answered clean here could answer with the value when served.
+ * Text that no longer parses (a value matched JSON's own punctuation) is
+ * withheld like data that cannot be serialised, and data with no JSON text
+ * at all (a function) serves nothing. A number, a boolean or a bigint is
+ * checked as the text it is served as (`redactScalar`).
  */
 function redactData(data: unknown, redact: (text: string) => string): unknown {
   if (typeof data === 'string') return redact(data);
-  if (typeof data === 'number' || typeof data === 'boolean' || typeof data === 'bigint') {
-    const shown = String(data);
-    const redacted = redact(shown);
-    return redacted === shown ? data : redacted;
-  }
-  if (data === null || typeof data !== 'object') return data;
+  if (typeof data === 'number' || typeof data === 'boolean' || typeof data === 'bigint') return redactScalar(data, redact);
+  if (data === null) return data;
   try {
     const json = JSON.stringify(data);
-    if (json === undefined) return data;
-    const redacted = redact(json);
-    return redacted === json ? data : JSON.parse(redacted);
+    if (json === undefined) return undefined;
+    return JSON.parse(redact(json));
   } catch {
     return UNCHECKABLE_DATA;
   }
+}
+
+/**
+ * A number, a boolean or a bigint, checked as the text it is served as, and
+ * answered as that text redacted when a value is in it: a key of digits
+ * echoed as a number is the key all the same.
+ */
+function redactScalar(value: number | boolean | bigint, redact: (text: string) => string): unknown {
+  const shown = String(value);
+  const redacted = redact(shown);
+  return redacted === shown ? value : redacted;
 }
 
 function read(record: Record<string, unknown>, field: string): unknown {

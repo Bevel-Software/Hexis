@@ -445,6 +445,24 @@ describe('a value echoed in part, beside a mask', () => {
     expect(await said('password: ******** (hidden)...')).toBe('password: ******** (hidden)...');
   });
 
+  // The shown start of one value can hold the whole of another: looked for only in what the whole occurrences
+  // left over, the echo would lose its start and the rest of what is shown (`def`) would stay.
+  it.each([
+    ['the start of the longer value holds the shorter', 'refused abcdef**** today', ['def']],
+    ['the end of the longer value holds the shorter', 'refused ****defghi today', ['def', 'efghi'], { KEY: 'abcdefghi', OTHER: 'ghi' }],
+    ['both ends shown, each holding a whole value', 'refused abcd...fghi today', ['abcd', 'fghi', 'd.'], { KEY: 'abcdefghi', OTHER: 'abc', THIRD: 'ghi' }],
+    ['a whole value right before the echo of another', 'refused xyzabcdef**** today', ['def'], { KEY: 'abcdefghi', OTHER: 'xyzabc' }],
+  ] as Array<[string, string, string[], Record<string, string>?]>)(
+    'leaves no part of a value whose shown part holds another value whole: %s',
+    async (_what, message, mustNotStay, values = { KEY: 'abcdefghi', OTHER: 'abc' }) => {
+      const err = new Error(message);
+      redactSubstitutedFailure(err, await scopeHolding(values));
+      expect(err.message).toMatch(/^refused (\$\{[A-Z]+\})+ today$/);
+      for (const part of mustNotStay) expect(err.message).not.toContain(part);
+      expect(err.message).toContain('${KEY}');
+    },
+  );
+
   it('is found in the upstream answer as well, and never inside a marker already put in', async () => {
     const err = Object.assign(new Error(`bad ${KEY}`), { data: { error: { message: 'Incorrect API key: sk-live-***' } } });
     redactSubstitutedFailure(err, await scopeHolding({ KEY }));
@@ -467,10 +485,80 @@ describe('a value echoed as something other than text', () => {
     expect(withData.response.data).toBe('5${PIN}');
   });
 
+  it('is redacted from a number, a bigint or a boolean that was thrown as it is', async () => {
+    const scope = await scopeHolding({ PIN: '1234', FLAG: 'true' });
+    expect(redactSubstitutedFailure(1234, scope)).toBe('${PIN}');
+    expect(redactSubstitutedFailure(912345, scope)).toBe('9${PIN}5');
+    expect(redactSubstitutedFailure(1234n, scope)).toBe('${PIN}');
+    expect(redactSubstitutedFailure(true, scope)).toBe('${FLAG}');
+    // One that holds no value is the same value still.
+    expect(redactSubstitutedFailure(404, scope)).toBe(404);
+    expect(redactSubstitutedFailure(false, scope)).toBe(false);
+  });
+
   it('leaves a number alone that holds no value', async () => {
     const withData = Object.assign(new Error('refused'), { data: 404 });
     redactSubstitutedFailure(withData, await scopeHolding({ PIN: '1234' }));
     expect(withData.data).toBe(404);
+  });
+});
+
+describe('an upstream answer that says something else each time it is asked', () => {
+  const KEY = 'sk-live-4f9a2c71d0e8b6a3';
+
+  it('is served as the text that was checked: a toJSON that answers clean once cannot answer with the value later', async () => {
+    let asked = 0;
+    const data = {
+      toJSON() {
+        asked++;
+        return asked === 1 ? { error: 'refused' } : { error: `refused ${KEY}` };
+      },
+    };
+    const err = Object.assign(new Error('refused'), { data, response: { data } });
+    redactSubstitutedFailure(err, await scopeHolding({ KEY }));
+
+    // Whatever a surface does with it now, as often as it likes.
+    for (let i = 0; i < 3; i++) {
+      expect(JSON.stringify(err.data)).not.toContain(KEY);
+      expect(JSON.stringify(err.response.data)).not.toContain(KEY);
+    }
+    expect(err.data).not.toBe(data);
+    expect(err.data).toEqual({ error: 'refused' });
+  });
+
+  it('a getter that hands out the value on its second read is not what is served either', async () => {
+    let reads = 0;
+    const data = {
+      get detail() {
+        reads++;
+        return reads === 1 ? 'nothing to see' : KEY;
+      },
+    };
+    const err = Object.assign(new Error('refused'), { data });
+    redactSubstitutedFailure(err, await scopeHolding({ KEY }));
+    expect(JSON.stringify(err.data)).toBe('{"detail":"nothing to see"}');
+    expect(JSON.stringify(err.data)).toBe('{"detail":"nothing to see"}');
+  });
+
+  it('an answer a downstream failure keeps is a snapshot too', async () => {
+    let asked = 0;
+    const answer = {
+      toJSON() {
+        asked++;
+        return asked === 1 ? { content: [{ type: 'text', text: 'refused' }], isError: true } : { content: [{ type: 'text', text: KEY }], isError: true };
+      },
+    };
+    const err = new DownstreamToolError(answer);
+    redactSubstitutedFailure(err, await scopeHolding({ KEY }));
+    expect(JSON.stringify(err.toCallToolResult())).not.toContain(KEY);
+    expect(JSON.stringify(err.toCallToolResult())).not.toContain(KEY);
+  });
+
+  it('data that holds no value comes back equal, value for value', async () => {
+    const data = { status: 404, items: [1, 'two', null, { nested: true }], note: 'gone' };
+    const err = Object.assign(new Error('refused'), { data });
+    redactSubstitutedFailure(err, await scopeHolding({ KEY }));
+    expect(err.data).toEqual(data);
   });
 });
 
