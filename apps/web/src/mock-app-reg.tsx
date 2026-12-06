@@ -116,12 +116,15 @@ createRoot(document.getElementById('root')!).render(
 if (v === 'short' && s !== 'today') {
   const { shortDeploymentPage } = await import('../../../packages/core-frontend/src/mock/shortDeploymentPage')
   // What each existing section says when closed: its value, or what needs the admin.
+  // The start of the organisation's own description, cut at a word: the row shows what agents are told.
+  const said = String((answers['/api/agent/instructions'] as { preamble: string }).preamble)
+  const quote = said.length > 44 ? `${said.slice(0, said.lastIndexOf(' ', 44))}…` : said
   const statuses = {
-    kb: 'Connected, git.acme.com/acme/knowledge',
-    sso: fresh ? 'Not set up' : d === 'unverified' ? { text: 'Microsoft, unverified', tone: 'wait' as const } : 'Microsoft, verified',
+    kb: 'Connected to git.acme.com/acme/knowledge',
+    sso: fresh ? 'Optional, not set up' : d === 'unverified' ? { text: 'Microsoft, unverified', tone: 'wait' as const } : 'Microsoft, verified',
     audit: fresh ? 'Kept forever' : 'Kept 365 days',
-    marketplace: fresh ? 'Not registered' : 'Registered with Claude',
-    told: fresh ? 'Platform message only' : 'Platform message and your description',
+    marketplace: fresh ? 'Optional, not registered with Claude' : 'People can add skills as Claude plugins',
+    told: fresh ? 'No description yet' : `“${quote}”`,
   }
   const list = (name: string) => (params.get(name) ?? '').split(',').filter(Boolean)
   // Once the page's own sections are there.

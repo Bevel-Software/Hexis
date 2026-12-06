@@ -154,7 +154,7 @@ function secretLine(r: Registration, noExpiry: boolean, failed: boolean, lean = 
   if (noExpiry) return `Registered ${formatRelativeTime(r.registeredAt)}`;
   // One line per row in the lean variant: how many people it hits is said where it matters, on the broken one.
   if (r.secret === 'expired' && lean)
-    return `Secret expired ${formatRelativeTime(r.expiresAt)}, sign‑ins fail for ${r.users} people`;
+    return `Secret expired ${formatRelativeTime(r.expiresAt)}, none of its ${r.users}\u00a0people can sign in`;
   if (r.secret === 'expired') return `Secret expired ${formatRelativeTime(r.expiresAt)}, sign‑ins fail`;
   if (r.secret === 'soon') return `Secret expires in ${Math.round((r.expiresAt - now) / DAY)}\u00a0days`;
   // The same secret goes on working: say so, or the admin goes looking in the agent's settings.
@@ -204,8 +204,9 @@ export function AppRegistrationsSection({
 }: {
   screen: AppRegScreen;
   /**
-   * The shorter variant drawn after the owner's review: one line under each name, the usage facts in
-   * the row's menu, and the add form behind one button.
+   * The shorter variant drawn after the owner's review: one line under each name, who uses a
+   * registration said where an action would cost them (the broken row, the two confirms), and the
+   * add form behind one button.
    */
   lean?: boolean;
   /** The line at the top of the page. Off where the section's own status is on the first screen. */
@@ -250,17 +251,22 @@ export function AppRegistrationsSection({
 
   const expired = rows.filter((r) => r.secret === 'expired').length;
   const soon = rows.filter((r) => r.secret === 'soon').length;
+  const hit = rows.filter((r) => r.secret === 'expired').reduce((n, r) => n + r.users, 0);
   // Beside the title, the worst state wins, so an admin scrolling past sees what needs them.
   const status = failedToLoad ? (
     'Could not load'
   ) : expired > 0 ? (
     <span className="font-medium text-danger">
       {expired} secret{expired > 1 ? 's' : ''} expired
+      {/* A closed row is all the admin sees of it: say how many people it hits. */}
+      {lean && `, ${hit}\u00a0people affected`}
     </span>
   ) : soon > 0 ? (
     <span className="font-medium text-ink">
       {SOON_DOT}
-      {soon} secret{soon > 1 ? 's' : ''} expire{soon > 1 ? '' : 's'} soon
+      {lean && soon === 1
+        ? `1 secret expires in ${Math.round((rows.find((r) => r.secret === 'soon')!.expiresAt - now) / DAY)}\u00a0days`
+        : `${soon} secret${soon > 1 ? 's expire' : ' expires'} soon`}
     </span>
   ) : rows.length > 0 ? (
     `${rows.length} active`
@@ -281,8 +287,8 @@ export function AppRegistrationsSection({
         title: 'New secret',
         message: (
           <p className="text-detail leading-snug text-ink">
-            Issue a new secret for {target}? The current one stops working now, and sign-ins fail until the new one is
-            in {SAMPLE[1]!.agent}.
+            Issue a new secret for {target}? The current one stops working now, and the {SAMPLE[1]!.users} people who
+            sign in with it cannot until the new one is in {SAMPLE[1]!.agent}.
           </p>
         ),
         confirmLabel: 'New secret',
@@ -295,7 +301,7 @@ export function AppRegistrationsSection({
         message: (
           <p className="text-detail leading-snug text-ink">
             Remove {target}? The {SAMPLE[1]!.users} people who sign in with it lose access, and it cannot be brought
-            back.
+            back. Last used {formatRelativeTime(SAMPLE[1]!.lastUsedAt!)}.
           </p>
         ),
         confirmLabel: 'Remove',
@@ -451,12 +457,6 @@ export function AppRegistrationsSection({
                     {screen === 'menu' && r.id === 'b' && (
                       <div className="absolute right-0 top-[calc(100%+5px)] z-40">
                         <MenuPanel role="menu" aria-label={`More actions for ${r.name}`} className="min-w-[212px]">
-                          {/* The facts that inform these actions sit with them, not on every row. */}
-                          {lean && (
-                            <div className="whitespace-nowrap px-2.5 pb-1.5 pt-1 text-meta text-ink-faint">
-                              {usage(r)}
-                            </div>
-                          )}
                           <MenuItem role="menuitem">
                             <span className="flex items-center gap-2">
                               <KeyRound size={14} />
@@ -555,17 +555,17 @@ export function AppRegistrationsSection({
             <TextField
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Acme Copilot"
+              placeholder="e.g. Copilot for the sales team"
               maxLength={200}
               data-mock-register-name
             />
           </label>
           <label className="flex flex-col gap-1.5">
-            <span className="text-meta text-ink-muted">Redirect URL</span>
+            <span className="text-meta text-ink-muted">Redirect URL, not needed for Copilot</span>
             <TextField
               value={redirect}
               onChange={(e) => setRedirect(e.target.value)}
-              placeholder="Not needed for Microsoft Copilot"
+              placeholder="From the agent’s settings"
             />
           </label>
           {screen === 'register-failed' && (
