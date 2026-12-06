@@ -126,7 +126,13 @@ then `npx vite --port 5181 --host 127.0.0.1` in `apps/web`, and open
 4. Done: both tickets were filed on 6 December 2026 as delivery packages in
    the team's knowledge base, as one change request that waits for approval.
    The rows ticket is delivered first; App registrations waits for it.
-5. Next: approval of that change request. No product code before that.
+5. Done: a third ticket was added to the same change request, for a record of
+   what admins do to app registrations on the Audit log page. Its quick mock
+   is `apps/web/mock-audit.html` with
+   `packages/core-frontend/src/mock/AdminActionsRow.tsx`; the pictures are in
+   `ux-mock/shots-admin-actions/` (`node ux-mock/shoot-admin-actions.mjs`).
+   One proposal, approved as shown, not audited.
+6. Next: approval of that change request. No product code before that.
 
 Standing rules for any further change: the create-ui-design skill, Hexis's
 `KnowledgeBase/Engineering/Knowledge/Hexis/UX-Principles.md` (Bevel KB) and
