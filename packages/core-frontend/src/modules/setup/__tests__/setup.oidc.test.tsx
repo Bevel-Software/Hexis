@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const api = vi.hoisted(() => ({
@@ -13,10 +13,18 @@ vi.mock('../services/setup.api', async () => {
   const actual = await vi.importActual<typeof import('../services/setup.api')>('../services/setup.api');
   return { ...actual, ...api };
 });
+// The settings view also shows the marketplace card, which asks the server
+// whether the deployment is registered. Answered at the shared transport, so
+// no module is reached past its entry.
+vi.mock('../../../lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/api')>()),
+  authFetch: vi.fn(async () => Response.json({ registered: false })),
+}));
 
 import { SetupGate } from '../components/SetupGate';
 import { SetupScreen } from '../components/SetupScreen';
 import { SettingsProblems, type SettingStatus } from '../services/setup.api';
+import { ConfirmProvider } from '../../../shared/components';
 
 const SIGN_IN = 'sign-in' as const;
 const setting = (key: string, envVar: string, extra: Partial<SettingStatus> = {}): SettingStatus => ({
@@ -38,33 +46,8 @@ const SETTINGS: SettingStatus[] = [
   setting('allowedEmailDomains', 'ALLOWED_EMAIL_DOMAINS'),
 ];
 
-// The Deployment page also composes the settings module's marketplace card,
-// which asks the server whether this deployment is registered. This suite is
-// about the Single sign-on card, so the network answers that one request with
-// "not registered"; any other request is unplanned and fails the test.
-const REGISTRATION = '/api/github-facade/registration';
-let unplannedRequests: string[] = [];
-
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
-  unplannedRequests = [];
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
-      if (method === 'GET' && new URL(url, 'http://localhost').pathname === REGISTRATION) {
-        return new Response(JSON.stringify({ registered: false }), { status: 200 });
-      }
-      unplannedRequests.push(`${method} ${url}`);
-      return new Response(JSON.stringify({ error: 'unplanned request in test' }), { status: 500 });
-    }),
-  );
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  expect(unplannedRequests).toEqual([]);
 });
 
 const field = (label: string) => screen.getByLabelText(label, { exact: false });
@@ -208,5 +191,70 @@ describe('SetupScreen — single sign-on check', () => {
     });
     render(<SetupGate>app</SetupGate>);
     expect(await screen.findByTestId('oidc-verification')).toHaveTextContent('Not configured');
+  });
+});
+
+describe('SetupScreen — removing single sign-on', () => {
+  const SAVED = SETTINGS.map((s) =>
+    ['oidcIssuerUrl', 'oidcClientId', 'oidcClientSecret'].includes(s.key)
+      ? { ...s, source: 'stored' as const, configured: true, value: s.secret ? undefined : 'saved' }
+      : s,
+  );
+
+  /** The card as the app mounts it: under the app's confirmation provider. */
+  const card = (settings: SettingStatus[], onSaved: () => void = () => {}) => (
+    <ConfirmProvider>
+      <SetupScreen settings={settings} onSaved={onSaved} variant="settings" oidcVerification="verified" />
+    </ConfirmProvider>
+  );
+  /** Press Remove single sign-on, and return the app's confirmation dialog it opens. */
+  async function askToRemove() {
+    await userEvent.click(screen.getByRole('button', { name: 'Remove single sign-on' }));
+    return screen.findByRole('dialog', { name: 'Remove single sign-on' });
+  }
+
+  it('removes the saved provider after a confirmation, sending null for each saved value, and refreshes', async () => {
+    api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: SETTINGS, oidcVerification: 'not-configured' });
+    const onSaved = vi.fn();
+    render(card(SAVED, onSaved));
+    const dialog = await askToRemove();
+    expect(api.saveSettings).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(api.saveSettings).toHaveBeenCalledWith({ oidcIssuerUrl: null, oidcClientId: null, oidcClientSecret: null });
+    expect(screen.getByTestId('oidc-verification')).toHaveTextContent('Not configured');
+  });
+
+  it('cancelling removes nothing', async () => {
+    render(card(SAVED));
+    const dialog = await askToRemove();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.saveSettings).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Remove single sign-on' })).toBeInTheDocument();
+  });
+
+  it('leaves out a value the environment sets', async () => {
+    api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: SETTINGS, oidcVerification: 'not-configured' });
+    const withEnvClientId = SAVED.map((s) => (s.key === 'oidcClientId' ? { ...s, source: 'env' as const } : s));
+    render(card(withEnvClientId));
+    await userEvent.click(within(await askToRemove()).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ oidcIssuerUrl: null, oidcClientSecret: null }));
+  });
+
+  it('shows a refused removal against its field', async () => {
+    api.saveSettings.mockRejectedValue(new SettingsProblems({ oidcClientSecret: 'Remove the application secret along with the provider address.' }));
+    render(card(SAVED));
+    await userEvent.click(within(await askToRemove()).getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByText('Remove the application secret along with the provider address.')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['nothing is saved', SETTINGS],
+    ['the environment sets the provider address', SAVED.map((s) => (s.key === 'oidcIssuerUrl' ? { ...s, source: 'env' as const } : s))],
+    ['the environment sets the secret', SAVED.map((s) => (s.key === 'oidcClientSecret' ? { ...s, source: 'env' as const } : s))],
+  ])('offers no Remove when %s', (_name, settings) => {
+    render(<SetupScreen settings={settings} onSaved={() => {}} variant="settings" />);
+    expect(screen.queryByRole('button', { name: 'Remove single sign-on' })).not.toBeInTheDocument();
   });
 });

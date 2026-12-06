@@ -457,7 +457,10 @@ export class EmbedService implements IEmbedService {
           throw err;
         });
     }
-    const workspace = await this.workspaceService.getOrCreateForBranch(branch);
+    // The suggestions branch is a draft with no checkout: read from the repository, written as the person's save.
+    const workspace = await (this.workspaceService.openForReading
+      ? this.workspaceService.openForReading(branch)
+      : this.workspaceService.getOrCreateForBranch(branch));
     // One proposal at a time per file on this branch: two from the same
     // person landing together would otherwise write over each other before
     // either commit staged the file, and one would commit the other's text.
@@ -465,7 +468,7 @@ export class EmbedService implements IEmbedService {
     // app's file routes take around a write whose decision spans more than
     // one call — and the write inside takes the same turn, re-entrantly.
     await this.workspaceService.withPathTurn(workspace.id, wsPath, async () => {
-      await this.workspaceService.writeFile(workspace.id, wsPath, content);
+      await this.workspaceService.writeFile(workspace.id, wsPath, content, { author: user });
       // Scoped to the one path this proposal is about: the suggestions branch
       // is shared by everything this person has proposed, and a bare commit
       // would sweep in another in-flight write of theirs under this message.

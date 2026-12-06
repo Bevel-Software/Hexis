@@ -14,10 +14,17 @@ import {
 import { createHmac } from 'node:crypto';
 import { TokenCrypto } from '../../shared/token-crypto.js';
 import { parseEmailDomainList } from '../../shared/email-domains.js';
+import type { Followed, ISignal, SignalTopic } from '../../contracts/state/index.js';
 import { assertKbDirNameFree, hasControlCharacter } from '../kb-fs/index.js';
 import { parseRetentionWindow } from '../audit/index.js';
 import { normalizeIssuerUrl } from './oidc-check.js';
 import { GIT_MODES, isGitMode } from './repository-source.js';
+
+/**
+ * What a save names: each setting's new value, or `null` to remove a
+ * `removable` one (see {@link SettingDef.removable}).
+ */
+export type SettingsBatch = Record<string, string | null>;
 
 /**
  * A setting an admin may set from the setup screen instead of the environment.
@@ -59,6 +66,13 @@ export interface SettingDef {
    * clearing it is the one way back to that default and never a loss.
    */
   blankMeansDefault?: boolean;
+  /**
+   * A save may REMOVE the stored value by naming the setting with `null`.
+   * Not a blank: a blank still leaves the value alone, so a stray Enter or a
+   * secret field left empty never unconfigures anything. `null` is a request
+   * nobody sends by accident — the single sign-on card's Remove control.
+   */
+  removable?: boolean;
   /**
    * What an UNSET setting already means to the code that reads it — the
    * layout's defaults, the pointer consent's "on unless turned off".
@@ -365,12 +379,14 @@ export const CORE_SETTINGS: SettingDef[] = [
   /**
    * Single sign-on. Applies without a restart: the OIDC provider is mounted
    * once at boot but reads these on every probe and sign-in, advertising
-   * itself only while issuer, client id and secret are all set.
+   * itself only while issuer, client id and secret are all set. The three
+   * are `removable`: removing them is how an admin takes the provider away.
    */
   {
     key: 'oidcIssuerUrl',
     envVar: 'OIDC_ISSUER_URL',
     section: 'sign-in',
+    removable: true,
     validate: (v) => {
       try {
         return new URL(v).protocol === 'https:' ? null : 'The issuer URL must start with https://';
@@ -383,12 +399,14 @@ export const CORE_SETTINGS: SettingDef[] = [
     key: 'oidcClientId',
     envVar: 'OIDC_CLIENT_ID',
     section: 'sign-in',
+    removable: true,
   },
   {
     key: 'oidcClientSecret',
     envVar: 'OIDC_CLIENT_SECRET',
     section: 'sign-in',
     secret: true,
+    removable: true,
   },
   {
     key: 'oidcScopes',
@@ -572,27 +590,61 @@ export interface ResolvedSetting {
  * and every git call, and a database round-trip there would be a tax on the
  * hot path for data that changes about twice in a deployment's life.
  *
- * WHICH MAKES THE CACHE PER-PROCESS, and that is a real constraint rather than
- * an oversight: a second replica keeps serving what it read at boot until it
- * restarts. It is acceptable here only because of what these settings are —
- * the knowledge-base connection, written once during first-run setup, on a
- * deployment that has nothing to serve until it is. Nobody is mid-session on a
- * second replica at that moment.
- *
- * The single sign-on settings are the first to bend that: they apply live, so
- * on a multi-replica deployment an OIDC change, or a change to the allowed
- * email domains, reaches only the replica that served the save until the
- * others restart.
- *
- * It stops being acceptable the moment a setting is something an operator
- * changes on a live multi-replica deployment. Adding one means adding
- * invalidation with it — the event bus already carries user-scoped and
- * broadcast messages, so a `settings-changed` event that triggers `load()` is
- * the natural shape.
+ * WHICH MAKES THE CACHE PER SERVER-WORKER: each worker of a deployment holds
+ * its own copy of the rows. So every write here is told to the others
+ * through the deployment's signal ({@link SETTINGS_CHANGED}), and each reads
+ * the rows again and tells whoever applies a setting to the running graph
+ * ({@link DeploymentSettingsService.onReloaded}). A save is in effect on the
+ * worker that served it when it returns, and on the others a moment later.
+ * A process outside that signal (the outgoing container of a redeploy, for
+ * the seconds the two overlap) keeps what it read until it stops.
  */
+
+/** A stored setting was written on some server-worker; the others read the rows again. Carries nothing: the rows are the message. */
+export const SETTINGS_CHANGED: SignalTopic<null> = { name: 'deployment-settings-changed' };
+
+/**
+ * One worker's copy of the stored rows, telling its owner of every change
+ * the worker itself makes to it (a save, a removal), and of none made while
+ * it is being filled from the database.
+ */
+class StoredRows extends Map<string, string> {
+  private filled = false;
+
+  constructor(
+    private readonly changed: () => void,
+    rows?: Iterable<readonly [string, string]>,
+  ) {
+    // `Map` fills itself through `set`, before `filled` is set: those do not count.
+    super(rows);
+    this.filled = true;
+  }
+
+  override set(key: string, value: string): this {
+    if (this.filled) this.changed();
+    return super.set(key, value);
+  }
+
+  override delete(key: string): boolean {
+    if (this.filled) this.changed();
+    return super.delete(key);
+  }
+}
+
 export class DeploymentSettingsService {
+  // eslint-disable-next-line bevel/no-worker-local-state -- the setting definitions the graph was built with: code, the same on every worker
   private readonly defs = new Map<string, SettingDef>();
-  private stored = new Map<string, string>();
+  /**
+   * Counts this worker's own changes to its copy. A re-read of the rows that
+   * was under way when one was made may have read from before it, and is
+   * made again instead of being put in the copy's place (see
+   * `reread`).
+   */
+  private ownChanges = 0;
+  /** Counts the times every row was read again and put in the copy's place (see `reload`). */
+  private rereads = 0;
+  private readonly noteOwnChange = (): void => void this.ownChanges++;
+  private stored = new StoredRows(this.noteOwnChange);
   private readonly crypto: TokenCrypto | null;
 
   /**
@@ -605,26 +657,110 @@ export class DeploymentSettingsService {
    */
   private readonly env: NodeJS.ProcessEnv;
 
+  /** The deployment's signal: a save on one server-worker is told to the others, which read the rows again. */
+  private readonly signal: ISignal | undefined;
+  /** This worker's copy of the rows, as a copy that follows the others' saves (`ISignal.follow`). */
+  private readonly followed: Followed | undefined;
+  /** The handle the rows are read through. */
+  private readonly readThrough: Database;
+  // eslint-disable-next-line bevel/no-worker-local-state -- callbacks of this worker's own graph, run when its copy was read again
+  private readonly reloadListeners = new Set<() => void>();
+
   constructor(
     private readonly db: Database,
     private readonly secretsEncKey: string,
     defs: SettingDef[] = CORE_SETTINGS,
-    options: { env?: NodeJS.ProcessEnv } = {},
+    options: {
+      env?: NodeJS.ProcessEnv;
+      /**
+       * The deployment's signal (`contracts/state`). With several
+       * server-workers each holds its own copy of the stored rows; with the
+       * signal, a write through one makes the others read them again, so a
+       * setting saved on the Deployment page is in effect on every worker
+       * and not only on the one that served the save. Absent (a suite, a
+       * single worker), a write stays in this object.
+       */
+      signal?: ISignal;
+      /**
+       * The handle the rows are READ through, when it is not `db`: the state
+       * services' own, whose statements have a time limit. A re-read after
+       * another worker's save then fails within that limit when the database
+       * does not answer, and is made again, instead of waiting for as long
+       * as the database says nothing.
+       */
+      readThrough?: Database;
+    } = {},
   ) {
     this.env = options.env ?? process.env;
+    this.signal = options.signal;
+    this.readThrough = options.readThrough ?? db;
     for (const def of defs) this.defs.set(def.key, def);
     // No key configured means secrets cannot be stored — surfaced when someone
     // tries, rather than pretended away by writing plaintext.
     this.crypto = secretsEncKey ? new TokenCrypto(secretsEncKey) : null;
+    // Read again when another worker saved, when a save may have been missed,
+    // and again until it can be when a read failed: all of that is what
+    // following is. (The worker that wrote has the value already.)
+    this.followed = this.signal?.follow(SETTINGS_CHANGED, () => this.reread());
+  }
+
+  /**
+   * Be told after this server-worker has read the stored rows again. For
+   * whoever applied a setting to the running graph when it was saved here
+   * (the branch model, the folder names), or keeps something made from the
+   * rows: the same must happen on the workers that did not serve the save.
+   */
+  onReloaded(listener: () => void): () => void {
+    this.reloadListeners.add(listener);
+    return () => this.reloadListeners.delete(listener);
+  }
+
+  /** Tell the other server-workers that a stored row changed. */
+  private announceChange(): void {
+    this.signal?.publish(SETTINGS_CHANGED, null);
+  }
+
+  /** Read the rows into this worker's copy, then tell the listeners. One at a time: only ever run by {@link followed}, or by `load` without one. */
+  private async reread(): Promise<void> {
+    for (;;) {
+      // Read, and put in the copy's place only if this worker changed nothing
+      // meanwhile. A save of its own that finished during the read is in the
+      // copy already and may be missing from what was read (the read can be
+      // from before it): the rows are read again, so what replaces the copy
+      // is never older than the worker's own last save.
+      const changesWhenAsked = this.ownChanges;
+      const rows = await this.readRows();
+      if (this.ownChanges !== changesWhenAsked) continue;
+      this.stored = new StoredRows(this.noteOwnChange, rows);
+      this.rereads++;
+      break;
+    }
+    for (const listener of [...this.reloadListeners]) {
+      try {
+        listener();
+      } catch (err) {
+        log.error('a deployment-settings reload listener failed:', { err });
+      }
+    }
   }
 
   get definitions(): SettingDef[] {
     return [...this.defs.values()];
   }
 
-  /** Read every stored row into memory. Call once, before services are built. */
+  /**
+   * Read every stored row into memory. Call once, before services are built.
+   * Through the same door as every later read, so the first read and one
+   * that another worker's save starts in the same moment are never two reads
+   * at once, of which the older could be answered last.
+   */
   async load(): Promise<void> {
-    const rows = await this.db.select().from(deploymentSettings);
+    await (this.followed ? this.followed.read() : this.reread());
+  }
+
+  /** The stored rows as the database has them now, decrypted. */
+  private async readRows(): Promise<Map<string, string>> {
+    const rows = await this.readThrough.select().from(deploymentSettings);
     const next = new Map<string, string>();
     for (const row of rows) {
       if (!this.defs.has(row.key)) continue; // a setting this build no longer has
@@ -645,7 +781,7 @@ export class DeploymentSettingsService {
       }
       next.set(row.key, row.value);
     }
-    this.stored = next;
+    return next;
   }
 
   /**
@@ -762,7 +898,9 @@ export class DeploymentSettingsService {
   /**
    * Validate and persist. Rejects the whole batch if any field fails, so a
    * half-applied configuration is never written — a KB URL saved without the
-   * token that reads it is a deployment that fails at first clone.
+   * token that reads it is a deployment that fails at first clone. A valid
+   * batch is written in one transaction, so a database failure part-way
+   * through writes none of it either.
    *
    * A setting whose environment variable is set is REFUSED rather than silently
    * stored, because storing it would write a row that can never take effect and
@@ -775,7 +913,7 @@ export class DeploymentSettingsService {
    * completes setup has just applied them, and reports only what remains.
    */
   async save(
-    entries: Record<string, string>,
+    entries: SettingsBatch,
     updatedBy: string | null,
     /** Set by {@link record} alone: the batch is the deployment's own, and may name internal settings. */
     by: 'admin' | 'deployment' = 'admin',
@@ -784,9 +922,6 @@ export class DeploymentSettingsService {
 
     /** The settings this save changed that a running server cannot pick up. */
     const restartKeys: string[] = [];
-    // A blanked blank-means-default setting: its row goes, and its readers
-    // are back on the default from the next read.
-    for (const key of toClear) await this.clear(key);
     for (const { key, value, def } of toWrite) {
       // Compared against the EFFECTIVE value: a setting that was unset was
       // already running on whatever its readers make of "unset" — the layout
@@ -794,17 +929,33 @@ export class DeploymentSettingsService {
       // answer changes nothing a restart would pick up.
       const effective = this.resolve(key) || def.unsetMeans || '';
       if (def.restartToApply && effective !== value) restartKeys.push(key);
-      const encrypted = def.secret === true;
-      const stored = encrypted ? this.crypto!.encrypt(value) : value;
-      await this.db
-        .insert(deploymentSettings)
-        .values({ key, value: stored, encrypted, updatedBy })
-        .onConflictDoUpdate({
-          target: deploymentSettings.key,
-          set: { value: stored, encrypted, updatedBy, updatedAt: new Date() },
-        });
-      this.stored.set(key, value);
     }
+    // Every row of the batch lands in ONE transaction, and the cache follows
+    // only once it has committed: a batch that fails part-way leaves the
+    // rows and the cache as they were. So a save that removes the single
+    // sign-on issuer cannot fail with its saved secret left behind.
+    await this.db.transaction(async (tx) => {
+      // A cleared row goes (a removed setting, a blanked blank-means-default
+      // one), and its readers are back on unset from the next read.
+      if (toClear.length > 0) await tx.delete(deploymentSettings).where(inArray(deploymentSettings.key, toClear));
+      for (const { key, value, def } of toWrite) {
+        const encrypted = def.secret === true;
+        const stored = encrypted ? this.crypto!.encrypt(value) : value;
+        await tx
+          .insert(deploymentSettings)
+          .values({ key, value: stored, encrypted, updatedBy })
+          .onConflictDoUpdate({
+            target: deploymentSettings.key,
+            set: { value: stored, encrypted, updatedBy, updatedAt: new Date() },
+          });
+      }
+    });
+    for (const key of toClear) this.stored.delete(key);
+    for (const { key, value } of toWrite) this.stored.set(key, value);
+    // In effect on this server-worker now; the others are told ONCE, after the
+    // batch has committed, and read the rows again. A batch that failed wrote
+    // nothing, so there is nothing to tell.
+    if (toClear.length > 0 || toWrite.length > 0) this.announceChange();
 
     // A token saved here is in effect at once: the git runner's credentials
     // read `resolve('gitToken')` on every call, so nothing is published to
@@ -819,7 +970,7 @@ export class DeploymentSettingsService {
    * checks the values a save would put in effect (the repository connection)
    * before letting the save happen.
    */
-  resolveAfter(entries: Record<string, string>): (key: string) => string {
+  resolveAfter(entries: SettingsBatch): (key: string) => string {
     const { toWrite, toClear } = this.plan(entries);
     return (key) =>
       toClear.includes(key) ? '' : (toWrite.find((w) => w.key === key)?.value ?? this.resolve(key));
@@ -856,6 +1007,7 @@ export class DeploymentSettingsService {
       .returning({ key: deploymentSettings.key });
     if (inserted.length === 0) return false;
     this.stored.set(key, write.value);
+    this.announceChange();
     return true;
   }
 
@@ -877,6 +1029,7 @@ export class DeploymentSettingsService {
       const gone = await this.db.delete(deploymentSettings).where(same).returning({ key: deploymentSettings.key });
       if (gone.length === 0) return false;
       this.stored.delete(key);
+      this.announceChange();
       return true;
     }
     const write = this.plan({ [key]: next }, 'deployment').toWrite.find((w) => w.key === key);
@@ -888,12 +1041,13 @@ export class DeploymentSettingsService {
       .returning({ key: deploymentSettings.key });
     if (swapped.length === 0) return false;
     this.stored.set(key, write.value);
+    this.announceChange();
     return true;
   }
 
   /** Validate a batch and return the writes (and the clears) it amounts to; throws on any problem. */
   private plan(
-    entries: Record<string, string>,
+    entries: SettingsBatch,
     by: 'admin' | 'deployment' = 'admin',
   ): {
     toWrite: { key: string; value: string; def: SettingDef }[];
@@ -919,12 +1073,20 @@ export class DeploymentSettingsService {
         problems[key] = `Set by the ${def.envVar} environment variable — change it there.`;
         continue;
       }
+      // `null` removes the stored value — of a setting that says it may be
+      // removed (`SettingDef.removable`), and of no other.
+      if (raw === null) {
+        if (def.removable) toClear.push(key);
+        else problems[key] = 'This setting cannot be removed.';
+        continue;
+      }
       const value = raw.trim();
-      // An empty field means "leave it alone", not "erase it". Clearing a
-      // setting is not something the setup screen offers, and treating a blank
-      // input as a delete would let a stray Enter unconfigure a deployment.
-      // The one exception is a setting that SAYS a blank is its default (see
+      // A blank means "leave it alone", not "erase it": treating a blank input
+      // as a delete would let a stray Enter unconfigure a deployment. The one
+      // exception is a setting that SAYS a blank is its default (see
       // `SettingDef.blankMeansDefault`): for it a blank clears the stored row.
+      // Otherwise a save removes a stored value only when it names the setting
+      // with `null` (above), and only a `removable` setting accepts that.
       if (!value) {
         if (def.blankMeansDefault) toClear.push(key);
         continue;
@@ -1138,20 +1300,28 @@ export class DeploymentSettingsService {
   async reload(key: string): Promise<string> {
     const def = this.defs.get(key);
     if (!def || def.secret) return this.resolve(key);
+    const rereadsWhenAsked = this.rereads;
     const rows = await this.db
       .select({ value: deploymentSettings.value, encrypted: deploymentSettings.encrypted })
       .from(deploymentSettings)
       .where(eq(deploymentSettings.key, key));
+    // Every row was read again while this one was out, and put in the copy's
+    // place: that read is not older than this one in any way this worker can
+    // tell, and what this one found is not put over it. (The other way round
+    // is covered where the rows are read again: taking this row into the
+    // copy is one of this worker's own changes, and makes that read repeat.)
+    if (this.rereads !== rereadsWhenAsked) return this.resolve(key);
     const row = rows.find((r) => !r.encrypted);
     if (row) this.stored.set(key, row.value);
     else this.stored.delete(key);
     return this.resolve(key);
   }
 
-  /** Remove one stored row (used by tests and by `prune`). */
+  /** Remove one stored row and tell the other server-workers. Only tests call it. */
   async clear(key: string): Promise<void> {
     await this.db.delete(deploymentSettings).where(eq(deploymentSettings.key, key));
     this.stored.delete(key);
+    this.announceChange();
   }
 }
 

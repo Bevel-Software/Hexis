@@ -36,6 +36,8 @@ async function makeHarness(
 ): Promise<{ server: Server; baseUrl: string }> {
   const workspaceService = {
     getOrCreateForBranch: vi.fn(getOrCreateForBranch),
+    // Opening a branch to read it answers as `getOrCreateForBranch` does for one it must check out.
+    openForReading: vi.fn(getOrCreateForBranch),
     listFiles: vi.fn(async () => emptyTree),
   } as unknown as WorkspaceService;
 

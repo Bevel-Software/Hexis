@@ -1,4 +1,5 @@
 import type { CodeModeUtcpClient } from '@utcp/code-mode';
+import { installChainDeadline, ranOutOfChainTime, withinChainDeadline } from './chain-deadline.js';
 import { utcpNameToTsInterfaceName } from './code-mode-names.js';
 import { describeToolFailure } from './results.js';
 
@@ -42,6 +43,17 @@ export const CHAIN_TIMEOUT_MIN_MS = 1_000;
 
 /** The `timeout` a chain that does not ask for one gets, in milliseconds. */
 export const CHAIN_TIMEOUT_DEFAULT_MS = 30_000;
+
+/** What `timeout` means, as every surface that offers a chain describes it. */
+export const CHAIN_TIMEOUT_DESCRIPTION = `Timeout in ms for the whole chain, every tool call inside it included (default ${CHAIN_TIMEOUT_DEFAULT_MS}, max ${CHAIN_TIMEOUT_MAX_MS}).`;
+
+/**
+ * How much sooner than its chain a tool call inside it runs out of time. A call
+ * still running when the chain's own timer fires would be abandoned with the
+ * chain's message, which cannot say which call it was; stopped this much
+ * earlier, the call's own error reaches the chain first and names it.
+ */
+const CALL_DEADLINE_RESERVE_MS = 250;
 
 /**
  * How long past its own `timeout` the runner is given to answer before the
@@ -213,6 +225,44 @@ export function chainTimeoutMessage(timeoutMs: number): string {
   );
 }
 
+/**
+ * What a chain is told when one of its tool calls ran out of the time the chain
+ * had left: the call as the chain wrote it, the time it was allowed and where
+ * that came from, and the two ways to give it enough.
+ */
+export function chainCallTimeoutMessage(call: string, allowedMs: number, timeoutMs: number): string {
+  const seconds = allowedMs < 10_000 ? (allowedMs / 1000).toFixed(1) : String(Math.round(allowedMs / 1000));
+  return (
+    `\`${call}\` did not answer within about ${seconds} s, the time left in this chain (timeout ${timeoutMs} ms), and was stopped. ` +
+    `Ask it for less in one call (a narrower path, a smaller page), or raise \`timeout\` (milliseconds, up to a maximum of ${CHAIN_TIMEOUT_MAX_MS}).`
+  );
+}
+
+/**
+ * The client as one chain uses it: a view whose `callTool` (the entry the
+ * isolate bridges every tool call to) runs each call under the chain's deadline
+ * (see `chain-deadline.ts`), and which is otherwise the client itself, its
+ * prototype. A call cut at the deadline fails with
+ * {@link chainCallTimeoutMessage}; only an error's message crosses the bridge
+ * back into the chain, so the whole explanation is in it.
+ */
+function withCallDeadlines(client: CodeModeUtcpClient, timeoutMs: number): CodeModeUtcpClient {
+  const callsMayRunMs = Math.max(0, timeoutMs - CALL_DEADLINE_RESERVE_MS);
+  const started = performance.now();
+  const deadline = AbortSignal.timeout(callsMayRunMs);
+  const chain = Object.create(client) as CodeModeUtcpClient;
+  chain.callTool = async (toolName: string, toolArgs: Record<string, unknown>) => {
+    const allowedMs = Math.max(0, callsMayRunMs - (performance.now() - started));
+    try {
+      return await withinChainDeadline(deadline, () => client.callTool(toolName, toolArgs));
+    } catch (err) {
+      if (!ranOutOfChainTime(err)) throw err;
+      throw new Error(chainCallTimeoutMessage(utcpNameToTsInterfaceName(toolName), allowedMs, timeoutMs));
+    }
+  };
+  return chain;
+}
+
 /** What a chain is told when it exhausted the isolate's heap. */
 export function chainOutOfMemoryMessage(reason: string): string {
   return (
@@ -311,13 +361,15 @@ export async function runToolChain(
 ): Promise<ToolChainOutcome> {
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   try {
+    installChainDeadline();
+    const chain = withCallDeadlines(client, timeoutMs);
     const watchdogFired = new Promise<'watchdog'>((resolve) => {
       watchdog = setTimeout(() => resolve('watchdog'), timeoutMs + WATCHDOG_GRACE_MS);
       // A watchdog nobody is waiting on must not hold a CLI's exit open.
       (watchdog as unknown as { unref?: () => void }).unref?.();
     });
     const settled = await Promise.race([
-      client.callToolChain(withChainRuntime(code), timeoutMs).then((outcome) => ({ outcome })),
+      chain.callToolChain(withChainRuntime(code), timeoutMs).then((outcome) => ({ outcome })),
       watchdogFired,
     ]);
     if (settled === 'watchdog') return { ok: false, error: chainTimeoutMessage(timeoutMs), logs: [] };

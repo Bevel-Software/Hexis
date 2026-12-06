@@ -24,10 +24,19 @@ interface IgnoreLayer {
  * path, or to hand a walk the rules in force above its root.
  */
 export class BevelIgnoreStack implements IgnoreRules {
-  private constructor(private readonly layers: readonly IgnoreLayer[]) {}
+  private constructor(
+    private readonly layers: readonly IgnoreLayer[],
+    private readonly read: (file: string) => Promise<string>,
+  ) {}
 
-  static empty(): BevelIgnoreStack {
-    return new BevelIgnoreStack([]);
+  /**
+   * No rules yet. `read` is how a `.bevelignore` is read when the stack is
+   * extended: the disk by default; a tree that is not on disk (a commit in
+   * the repository) passes its own, failing as the disk does (`ENOENT` for a
+   * file that is not there).
+   */
+  static empty(read: (file: string) => Promise<string> = (file) => fs.readFile(file, 'utf-8')): BevelIgnoreStack {
+    return new BevelIgnoreStack([], read);
   }
 
   /**
@@ -40,13 +49,13 @@ export class BevelIgnoreStack implements IgnoreRules {
     const file = path.join(dir, IGNORE_FILENAME);
     let contents: string;
     try {
-      contents = await fs.readFile(file, 'utf-8');
+      contents = await this.read(file);
     } catch (err) {
       if (isAbsence(err)) return this;
       throw err;
     }
     const matcher = ignore().add(contents);
-    return new BevelIgnoreStack([...this.layers, { root: dir, matcher }]);
+    return new BevelIgnoreStack([...this.layers, { root: dir, matcher }], this.read);
   }
 
   /**

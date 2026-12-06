@@ -49,6 +49,7 @@
  * fire-and-forget; nothing awaits a listener.
  */
 import type { FilesChange } from '@bevel-software/platform-shared';
+import type { ISignal, SignalAudience, SignalTopic } from '../../contracts/state/index.js';
 import { callFireAndForget, type FireAndForgetListener } from '../../shared/fire-and-forget.js';
 import { logger } from '../../shared/logging.js';
 
@@ -59,13 +60,42 @@ export type { FilesChange };
 /** Fire-and-forget: a listener may answer a promise, which nobody awaits; a rejection is logged like a throw. */
 export type FilesChangedListener = FireAndForgetListener<FilesChange>;
 
-export class FileChangeNotifier {
-  private readonly listeners = new Set<FilesChangedListener>();
+/** A commit landed, on whichever server-worker made it. */
+export const FILES_COMMITTED: SignalTopic<FilesChange> = { name: 'files-committed' };
 
-  /** Register a listener. Returns an unsubscribe fn. */
-  onFilesChanged(listener: FilesChangedListener): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+export class FileChangeNotifier {
+  private readonly listeners = new Set<{ listener: FilesChangedListener; audience: SignalAudience }>();
+
+  /**
+   * @param signal The deployment's signal. With it, a commit landed on any
+   *   server-worker is announced on every one. Absent (a harness), an
+   *   announcement stays in this object, as in a deployment of one worker.
+   */
+  constructor(private readonly signal?: ISignal) {}
+
+  /**
+   * Register a listener. Returns an unsubscribe fn.
+   *
+   * `audience` says which server-workers' listeners hear a commit (see
+   * `contracts/state/signal.contract.ts`), and every listener states it:
+   *
+   *   - `every-worker` for a listener that keeps this worker's own memory
+   *     right (dropping a cache). It runs on every worker, wherever the
+   *     commit landed.
+   *   - `origin-worker` for a listener with an effect of its own (writing a
+   *     file, starting a run, sending a mail). It runs only on the worker
+   *     where the commit landed, so the effect happens once.
+   */
+  onFilesChanged(listener: FilesChangedListener, audience: SignalAudience): () => void {
+    if (audience !== 'every-worker' && audience !== 'origin-worker') {
+      throw new Error(
+        'onFilesChanged needs its audience: "every-worker" (it keeps memory right) or "origin-worker" (it has an effect).',
+      );
+    }
+    if (this.signal) return this.signal.on(FILES_COMMITTED, audience, (change) => listener(change));
+    const entry = { listener, audience };
+    this.listeners.add(entry);
+    return () => this.listeners.delete(entry);
   }
 
   /** Fan a change out to every listener — paths sorted and unique, nothing for an empty set; each isolated (a throw or a rejection is logged) so one can't break the commit. */
@@ -73,7 +103,13 @@ export class FileChangeNotifier {
     const paths = [...new Set(change.paths)].sort();
     if (paths.length === 0) return;
     const shaped: FilesChange = { ...change, paths };
-    for (const listener of this.listeners) {
+    if (this.signal) {
+      // The signal runs this worker's listeners before it returns, each
+      // isolated, and carries the change to the other workers.
+      this.signal.publish(FILES_COMMITTED, shaped);
+      return;
+    }
+    for (const { listener } of this.listeners) {
       callFireAndForget(listener, shaped, log, 'a file-change listener failed:');
     }
   }

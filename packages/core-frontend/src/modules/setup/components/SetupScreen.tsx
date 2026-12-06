@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { DEFAULT_KB_LAYOUT, type KbLayout } from '@bevel-software/platform-shared';
-import { Banner, Button, Surface, TextField } from '../../../shared/components';
+import { Banner, Button, Surface, TextField, useConfirm } from '../../../shared/components';
 import { SlotBoundary } from '../../../shared/components/SlotBoundary';
 import { tokenUsernameForHost } from '../utils/git-host';
 import { suggestedBranch } from '../utils/suggested-branch';
@@ -536,6 +536,18 @@ export function SetupScreen({
     setLatest(null);
   }
   const verification = latest ?? oidcVerification;
+  const confirm = useConfirm();
+  /**
+   * The provider values Remove takes away: the saved ones. None while the
+   * environment sets the provider address, since removing the rest would not
+   * take the provider away, or the secret, which stays paired with the saved
+   * address and is changed only there, so the server refuses the removal.
+   */
+  const sourceOf = (key: string) => settings.find((s) => s.key === key)?.source;
+  const removableOidc =
+    sourceOf('oidcIssuerUrl') === 'stored' && sourceOf('oidcClientSecret') !== 'env'
+      ? settings.filter((s) => OIDC_KEYS.includes(s.key) && s.source === 'stored').map((s) => s.key)
+      : [];
 
   /**
    * What a field would save as, given a set of typed answers: what is in them,
@@ -851,6 +863,38 @@ export function SetupScreen({
     }
   }
 
+  /**
+   * Remove the saved provider, once the admin confirms it through the app's
+   * confirmation dialog: its address, application ID and secret go, and the
+   * sign-in page stops offering it at once. Nothing is probed.
+   */
+  async function removeOidc() {
+    if (saving || retrying || oidcTesting) return;
+    const { confirmed } = await confirm({
+      title: 'Remove single sign-on',
+      message: 'Remove single sign-on? The sign-in page stops offering it at once. Accounts it created are kept.',
+      confirmLabel: 'Remove',
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setSaving(true);
+    setError(null);
+    setProblems({});
+    try {
+      const result = await saveSettings(Object.fromEntries(removableOidc.map((key) => [key, null])));
+      oidcEpoch.current++;
+      setOidcTest(null);
+      setDraft((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !OIDC_KEYS.includes(key))));
+      if (result.oidcVerification) setLatest(result.oidcVerification);
+      onSaved();
+    } catch (err) {
+      if (err instanceof SettingsProblems) showProblems(err.problems);
+      else setError(err instanceof Error ? err.message : 'Could not remove single sign-on.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   /** What a sign-in test came back with, in words. */
   function describeOidcTest(result: OidcTest): string {
     switch (result.outcome) {
@@ -911,6 +955,19 @@ export function SetupScreen({
           >
             {describeOidcTest(oidcTest)}
           </p>
+        )}
+        {removableOidc.length > 0 && (
+          <div className="mt-3">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void removeOidc()}
+              disabled={oidcTesting || saving}
+            >
+              Remove single sign-on
+            </Button>
+          </div>
         )}
       </Surface>
     );

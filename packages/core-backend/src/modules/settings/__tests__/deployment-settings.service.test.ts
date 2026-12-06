@@ -9,7 +9,9 @@ import {
   LEGACY_LAYOUT_ENV_VARS,
   retireMergedBranchesOn,
   parseToolReadOnlyOverrides,
+  SETTINGS_CHANGED,
 } from '../deployment-settings.service.js';
+import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
 import type { Database } from '../../database/index.js';
 import { ToolReadOnlyHints, ToolRegistry } from '../../tool-registry/index.js';
 import { toolDef } from '../../tool-helpers/index.js';
@@ -57,6 +59,13 @@ function makeDb() {
     // key AND value, by reading the bound parameters off the drizzle `where`.
     delete: () => ({
       where: (predicate: unknown) => {
+        // `delete … where key = ?` (a clear) removes that key's row. The
+        // conditional swap below binds a value too, and removes in `returning`.
+        const bound = boundParams(predicate);
+        if (bound.length === 1) {
+          const at = rows.findIndex((r) => r.key === bound[0]);
+          if (at !== -1) rows.splice(at, 1);
+        }
         const done = Promise.resolve();
         return Object.assign(done, {
           returning: () => {
@@ -82,6 +91,16 @@ function makeDb() {
         }),
       }),
     }),
+    // A transaction's statements run on this same table, and are undone if it fails.
+    async transaction(run: (tx: unknown) => unknown) {
+      const before = rows.map((r) => ({ ...r }));
+      try {
+        return await run(this);
+      } catch (err) {
+        rows.splice(0, rows.length, ...before);
+        throw err;
+      }
+    },
   } as unknown as Database;
   return { db, rows };
 }
@@ -804,5 +823,209 @@ describe('the read-only overrides setting holds only a map of tool names to bool
 
   it.each(['[]', 'true', '{"read_file":"false"}', '{"bad name":true}', 'not json'])('refuses %s', (raw) => {
     expect(parseToolReadOnlyOverrides(raw)).toBeNull();
+  });
+});
+
+/**
+ * Each server-worker keeps its own copy of the rows. A write on one is told
+ * to the others, which read the rows again. Two workers here are two services
+ * over one table and one hub.
+ */
+describe('DeploymentSettingsService — with several server-workers', () => {
+  function twoWorkers() {
+    const table = makeDb();
+    const hub = new MemorySignalHub();
+    const signalA = hub.join('a');
+    const announced = { count: 0 };
+    signalA.on(SETTINGS_CHANGED, 'origin-worker', () => void announced.count++);
+    const a = new DeploymentSettingsService(table.db, ENC_KEY, CORE_SETTINGS, { signal: signalA });
+    const b = new DeploymentSettingsService(table.db, ENC_KEY, CORE_SETTINGS, { signal: hub.join('b') });
+    // Told to every worker, and read by each that follows the rows.
+    const settled = () => hub.settled();
+    return { a, b, table, hub, announced, settled };
+  }
+
+  it('a save through one worker is in effect on the other once it has read the rows again', async () => {
+    const { a, b, settled } = twoWorkers();
+    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+    expect(a.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+    await settled();
+    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+  });
+
+  /**
+   * A worker reading in the middle of a save would take half of it for a
+   * configuration: the new address with the old token. So a save says it
+   * once, at its end, however many rows it wrote and removed.
+   */
+  it('a save of several settings, one of them removed, is told to the others once', async () => {
+    const { a, b, announced, settled } = twoWorkers();
+    await a.save({ auditRetentionDays: '30', kbRepoUrl: 'https://example.com/one.git' }, null);
+    await settled();
+    announced.count = 0;
+    await a.save({ auditRetentionDays: '', kbRepoUrl: 'https://example.com/two.git', gitUsername: 'x-access-token' }, null);
+    expect(announced.count).toBe(1);
+    await settled();
+    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/two.git');
+    expect(b.resolve('auditRetentionDays')).toBe('');
+  });
+
+  /**
+   * A save is one transaction: one that fails part-way wrote no row, and the
+   * worker's copy is as it was. There is nothing for the others to read, so
+   * nothing is told, and the workers agree on what was there before.
+   */
+  it('a save that fails part-way writes none of it, on this worker or the others', async () => {
+    const { a, b, table, announced, settled } = twoWorkers();
+    await a.save({ kbRepoUrl: 'https://example.com/zero.git' }, null);
+    await settled();
+    announced.count = 0;
+    const insert = table.db.insert.bind(table.db);
+    (table.db as unknown as { insert: unknown }).insert = (...args: unknown[]) => {
+      const builder = (insert as (...a: unknown[]) => { values(v: { key: string }): unknown })(...args);
+      return {
+        values: (v: { key: string }) => {
+          if (v.key === 'gitUsername') throw new Error('the database went away');
+          return builder.values(v);
+        },
+      };
+    };
+    await expect(
+      a.save({ kbRepoUrl: 'https://example.com/one.git', gitUsername: 'x-access-token' }, null),
+    ).rejects.toThrow('the database went away');
+    expect(announced.count).toBe(0);
+    expect(table.rows.map((r) => r.key)).toEqual(['kbRepoUrl']);
+    await settled();
+    expect(a.resolve('kbRepoUrl')).toBe('https://example.com/zero.git');
+    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/zero.git');
+  });
+
+  /**
+   * A worker reads the rows again because another saved, and the read takes
+   * a moment. A save of its OWN that finishes in that moment is in its copy,
+   * and may not be in what the read brings back (the read can be from before
+   * it). Put in the copy's place, the read would undo the worker's own save
+   * until something else was saved.
+   */
+  it('a read begun before this worker\'s own save does not undo that save when it is answered', async () => {
+    const { a, b, table, settled } = twoWorkers();
+    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+    // b's next read of the rows is answered when the test says so, with what it found when it was made.
+    const select = table.db.select.bind(table.db) as (...args: unknown[]) => { from: (...from: unknown[]) => Promise<unknown[]> };
+    let answer: (() => void) | undefined;
+    let hold = true;
+    (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
+      const real = select(...args);
+      if (!hold) return real;
+      hold = false;
+      return {
+        from: (...from: unknown[]) => {
+          const found = real.from(...from);
+          return found.then(
+            (rows) =>
+              new Promise<unknown[]>((resolve) => {
+                answer = () => resolve(rows);
+              }),
+          );
+        },
+      };
+    };
+    // a's save reaches b, which starts reading.
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    // b saves something of its own while that read is out.
+    await b.save({ kbDirName: 'company-brain' }, null);
+    expect(b.resolve('kbDirName')).toBe('company-brain');
+    // The old read is answered: it knows a's save and not b's.
+    answer!();
+    await settled();
+    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+    expect(b.resolve('kbDirName')).toBe('company-brain');
+  });
+
+  /**
+   * The telling is spent by the read it started. A worker whose read failed
+   * is known to be behind, by the signal it follows the rows through, and is
+   * read again on the worker's catch-up (`hub.retryFollowed()` here, a job
+   * on a timer in a running worker) until it can be. The service keeps no
+   * timer of its own for it.
+   */
+  it('a worker that could not read the rows again is read again by the catch-up until it can be', async () => {
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { a, b, table, hub, settled } = twoWorkers();
+      const select = table.db.select.bind(table.db);
+      let failures = 2;
+      (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
+        if (failures > 0) {
+          failures--;
+          return { from: () => Promise.reject(new Error('connection refused')) };
+        }
+        return (select as (...a: unknown[]) => unknown)(...args);
+      };
+      await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+      await settled();
+      expect(b.resolve('kbRepoUrl')).toBe('');
+      // The first catch-up fails as well, and leaves the copy as it was.
+      hub.retryFollowed();
+      await settled();
+      expect(b.resolve('kbRepoUrl')).toBe('');
+      hub.retryFollowed();
+      await settled();
+      expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+      // Read, so nothing is owed: a further catch-up reads nothing.
+      let reads = 0;
+      (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
+        reads++;
+        return (select as (...a: unknown[]) => unknown)(...args);
+      };
+      hub.retryFollowed();
+      await settled();
+      expect(reads).toBe(0);
+    } finally {
+      // Whatever happened above: the next test's warnings are its own to show.
+      quiet.mockRestore();
+    }
+  });
+
+  /**
+   * A worker listens from the moment it is built, and reads the rows for the
+   * first time just after. A save elsewhere in that moment makes it read
+   * again. Two reads at once could be answered in either order, and the
+   * older one put over the newer; so the first read goes through the same
+   * door, and the two are one after the other.
+   */
+  it('the first read of a starting worker and a re-read a save elsewhere starts are never two reads at once', async () => {
+    const { a, b, table, settled } = twoWorkers();
+    const select = table.db.select.bind(table.db) as (...args: unknown[]) => { from: (...from: unknown[]) => Promise<unknown[]> };
+    let inFlight = 0;
+    let most = 0;
+    (table.db as unknown as { select: unknown }).select = (...args: unknown[]) => {
+      const real = select(...args);
+      return {
+        from: async (...from: unknown[]) => {
+          inFlight++;
+          most = Math.max(most, inFlight);
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          const rows = await real.from(...from);
+          inFlight--;
+          return rows;
+        },
+      };
+    };
+    const loaded = b.load();
+    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+    await loaded;
+    await settled();
+    expect(most).toBe(1);
+    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+  });
+
+  /** A first read that fails is the boot's failure, not a warning: the worker must not start on no settings. */
+  it('a first read that fails is thrown to whoever asked for it', async () => {
+    const { b, table } = twoWorkers();
+    (table.db as unknown as { select: unknown }).select = () => ({
+      from: () => Promise.reject(new Error('connection refused')),
+    });
+    await expect(b.load()).rejects.toThrow('connection refused');
   });
 });

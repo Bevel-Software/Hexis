@@ -1,3 +1,4 @@
+import type { ConnectedAs } from '../bots/index.js';
 /**
  * The Audit log's contracts: what an external agent's activity is recorded
  * as, who a recorded call is attributed to, and the two services around
@@ -87,7 +88,14 @@ export function isPagePath(path: string): boolean {
 
 /** One recorded call, as the recorder takes it. */
 export interface AgentEventInput {
+  /** The person: who made the connection (the bot's maker, for a bot's connection). */
   userId: string;
+  /**
+   * The bot the call was made as: the bot its connection acts as, or, for a
+   * call refused because that bot could not be used, the bot the connection
+   * was made as. Absent or null for the person themselves.
+   */
+  botUserId?: string | null;
   principal: RecordedPrincipal;
   kind: AgentEventKind;
   /** The MCP server / `.tool` manual for a tool, the skill folder for a skill; null for a capability. */
@@ -119,6 +127,13 @@ export interface AuditPrincipal {
   keyKind?: string;
   /** When the key was created / the agent connected / the page first called a tool. Epoch ms. */
   createdAt: number;
+  /**
+   * When its newest recorded event happened (a tool call, a skill read, a
+   * meta-tool run), epoch ms; null when it has none on record. Connecting,
+   * listing tools or refreshing a sign-in records no event, so none of them
+   * counts. Events past the retention window are pruned, so a principal whose
+   * only calls were pruned reads null again.
+   */
   lastUsedAt: number | null;
   revokedAt: number | null;
   /** Who ended it, once revoked: the owner, or an admin. */
@@ -129,11 +144,11 @@ export interface AuditPrincipal {
   eventCount: number;
   user: { id: string; email: string; name: string };
   /**
-   * For a key or an agent connection: the agent configuration it connects as (a
-   * repo-relative knowledge-base path), or null for Everything. Absent for a
-   * page, which acts as its viewer.
+   * For a key or an agent connection: whom it connects as, judged now — its
+   * owner ("you"), a bot by name, or a bot it stopped acting as and why.
+   * Absent for a page, which acts as its viewer.
    */
-  agentPath?: string | null;
+  connectedAs?: ConnectedAs;
 }
 
 /** One event as the page reads it. */
@@ -203,6 +218,16 @@ export interface AgentUse {
 export interface IAgentConnectionStatus {
   /** The newest use among the person's live agent connections and connection keys; null when none has been used. */
   lastAgentUse(userId: string): Promise<AgentUse | null>;
+}
+
+/**
+ * When each of one person's keys and agent connections last made a recorded
+ * call, computed as the Audit log computes its "last used", for a page
+ * outside this module that lists the same keys.
+ */
+export interface IAgentLastCalls {
+  /** Newest event instant (epoch ms) by key or connection id; an id with no event on record is absent. */
+  lastCalls(userId: string): Promise<Map<string, number>>;
 }
 
 export class AuditPrincipalNotFoundError extends Error {

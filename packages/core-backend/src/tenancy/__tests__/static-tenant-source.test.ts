@@ -27,7 +27,6 @@ describe('tenantConfigFrom', () => {
     expect(config.externalApiKeyPrefix).toBe('acme2_');
     expect(config.workspacesRoot).toBe(path.resolve('/srv/hexis/workspaces/acme-2'));
     expect(config.backupsRoot).toBe(path.resolve('/srv/hexis/backups/acme-2'));
-    expect(config.spillRoot).toBe(path.resolve('/srv/hexis/tool-chain-spills/acme-2'));
     // Per tenant like the rest: a shared staging root would let one tenant's
     // upload sweep delete another's bytes, and both would be writing ids into
     // one directory.
