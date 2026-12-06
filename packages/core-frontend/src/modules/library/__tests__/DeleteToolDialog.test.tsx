@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import {
@@ -10,6 +10,8 @@ import { AdminContext } from '../../admin/state/admin.context';
 import { AuthContext, type AuthContextValue } from '../../auth/state/auth.context';
 import type { ToolSecrets } from '../../secrets-vault/services/tool-secrets.api';
 import type { ToolDependents, ToolManualDetail } from '../services/tools.api';
+import type { VersionControlEvent } from '@bevel-software/platform-shared';
+import { EventBusContext, type EventBusContextValue } from '../../version-control/state/event-bus.context';
 
 /**
  * Deleting a tool from its page: who is offered it, what the confirmation says
@@ -77,6 +79,12 @@ vi.mock('../state/library-data', () => ({
 vi.mock('../../change-requests/services/change-requests.api', () => ({ readFileOnBranch: vi.fn() }));
 vi.mock('../../secrets-vault/services/connect.api', () => ({ startToolOAuth: vi.fn() }));
 vi.mock('../utils/navigate-external', () => ({ navigateExternal: vi.fn() }));
+// The re-read behind "deleted elsewhere": the tool's file is gone once the
+// delete has run.
+vi.mock('../../workspace/services/workspace.api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../workspace/services/workspace.api')>();
+  return { ...real, readFile: vi.fn(async () => { throw new real.WorkspaceApiError(404); }) };
+});
 
 import { ToolPage } from '../components/tool-page/ToolPage';
 import { DeleteToolDialog } from '../components/tool-page/DeleteToolDialog';
@@ -144,11 +152,26 @@ function LocationProbe() {
   return <div aria-label="pathname">{location.pathname}</div>;
 }
 
+/** The live-update bus, so a test can deliver the delete's own file-changed. */
+const fileChanged: ((e: VersionControlEvent) => void)[] = [];
+const BUS: EventBusContextValue = {
+  subscribe(kind, handler) {
+    if (kind !== 'file-changed') return () => {};
+    const h = handler as (e: VersionControlEvent) => void;
+    fileChanged.push(h);
+    return () => fileChanged.splice(fileChanged.indexOf(h), 1);
+  },
+  setFocus() {},
+  watchWorkspace: () => () => {},
+};
+
 function wrap(children: ReactNode) {
   return (
     <AuthContext.Provider value={AUTH}>
       <AdminContext.Provider value={ADMIN}>
-        <WorkspaceContext.Provider value={workspace}>{children}</WorkspaceContext.Provider>
+        <WorkspaceContext.Provider value={workspace}>
+          <EventBusContext.Provider value={BUS}>{children}</EventBusContext.Provider>
+        </WorkspaceContext.Provider>
       </AdminContext.Provider>
     </AuthContext.Provider>
   );
@@ -309,6 +332,36 @@ describe('confirming', () => {
     // The cards and the sidebar are stale the moment the tool is gone.
     expect(libraryData.reload).toHaveBeenCalled();
     expect(libraryData.reloadPlugins).toHaveBeenCalled();
+  });
+
+  it('lands on the plugin, not on "This file was deleted", when its own delete is announced first', async () => {
+    // The server announces the delete before the request answers.
+    let answer: (v: { plugin: string }) => void = () => {};
+    toolsMock.deleteTool.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click((await openMenu())!);
+    await screen.findByText('outreach, follow-up');
+    confirmName();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete tool' }));
+    await waitFor(() => expect(toolsMock.deleteTool).toHaveBeenCalled());
+
+    await act(async () => {
+      [...fileChanged].forEach((h) => h({
+        id: 1,
+        ts: '',
+        kind: 'file-changed',
+        workspaceId: 'target-company-state',
+        branch: 'target-company-state',
+        path: 'knowledge-base/Plugins/GTM/heyreach.tool',
+        newSha: 'abc',
+        byUserId: 'u1',
+        byUserName: 'Ola',
+      }));
+    });
+    expect(screen.queryByText('This file was deleted')).toBeNull();
+
+    await act(async () => answer({ plugin: 'gtm' }));
+    expect(await screen.findByText('Plugin page')).toBeInTheDocument();
+    expect(screen.queryByText('This file was deleted')).toBeNull();
   });
 
   it("keeps the page and shows the backend's refusal verbatim", async () => {

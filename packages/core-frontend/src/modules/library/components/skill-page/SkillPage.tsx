@@ -18,7 +18,7 @@ import {
   useFocusHandoff,
 } from '../../../../shared/components';
 import { useAuth } from '../../../auth';
-import { useWorkspace, kbFileUrl, useFileNav, useFileNodeId, useNodeIdNav, useWorkspaceImageResolver, isBinaryFile } from '../../../workspace';
+import { useWorkspace, kbFileUrl, useFileNav, useFileNodeId, useNodeIdNav, useWorkspaceImageResolver, isBinaryFile, DeletedFileNotice, useDeletedElsewhere } from '../../../workspace';
 import { useGit } from '../../../git';
 import { FileHistoryPanel } from '../../../git/components/FileHistoryPanel';
 import { cancelPullRequest } from '../../../pr';
@@ -37,7 +37,7 @@ import {
 import { useCrFileDiffs, useDefaultBranchFile, useFileOnBranch, changeAuthorName, formatWhen, conflictResolutionPrompt } from '../../../change-requests';
 import { useLibrary } from '../../state/library-data';
 import { useLibraryToast } from '../../state/toast.context';
-import { CONNECT_TOOLS_PATH, libraryHomeForItemPath, urlForSkillFile } from '../../routes/library-paths';
+import { CONNECT_TOOLS_PATH, LIBRARY_ROOT, libraryHomeForItemPath, urlForSkillFile } from '../../routes/library-paths';
 import { ownersTextOf, pluginLabel } from '../../utils/plugin-summary';
 import { neededToolsFor, toolStatus } from '../../utils/status';
 import { StatusDot } from '../StatusDot';
@@ -544,6 +544,22 @@ export function SkillPage({
   const resolveImage = useWorkspaceImageResolver(skillWorkspaceId, fileWorkspacePath);
 
   /**
+   * Someone else deleted this skill (its SKILL.md): the page shows the same
+   * notice as the Knowledge file page, instead of the old content until a
+   * reload. `draft` is the editor's unsaved text, kept here because the
+   * editor goes when the notice comes, and the notice is then the only place
+   * left to copy it from.
+   */
+  const skillFolder = kbDirName && skillPath ? `${kbDirName}/${skillPath}` : null;
+  const deletedBy = useDeletedElsewhere({
+    workspaceId: skillWorkspaceId,
+    itemPath: skillFolder,
+    keyFile: skillFolder && `${skillFolder}/SKILL.md`,
+  });
+  const [draft, setDraft] = useState<string | null>(null);
+  if (!editing && draft !== null) setDraft(null);
+
+  /**
    * A heading's citation deep-link — the file's KNOWLEDGE URL plus `#slug`,
    * because that is the surface that scrolls to a heading fragment. Same
    * affordance, same destination as copying the link from the Knowledge view
@@ -628,6 +644,22 @@ export function SkillPage({
       {`‹ ${home.label}`}
     </Button>
   );
+
+  if (deletedBy) {
+    return (
+      <DeletedFileNotice
+        fileName={`${skillPath.slice(skillPath.lastIndexOf('/') + 1)}/SKILL.md`}
+        branch={DEFAULT_BRANCH}
+        deletedBy={deletedBy}
+        edits={draft}
+        onClose={() => {
+          // No tab to close: Skills & Tools, without the skill it listed.
+          data.reload();
+          navigate(LIBRARY_ROOT, { replace: true });
+        }}
+      />
+    );
+  }
 
   // "Doesn't exist" is a VERDICT, and a provisional name has not earned one:
   // the route guessed it from the URL's folder name, so a failed lookup may
@@ -863,6 +895,7 @@ export function SkillPage({
           owner={ownerName}
           onCancel={() => setEditing(false)}
           onSubmit={canEditDirectly ? saveDirect : submitProposal}
+          onDraftChange={setDraft}
         />
       ) : (
         <SkillFilePane

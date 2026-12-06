@@ -30,6 +30,7 @@ import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import {
   currentBranchModel,
   isProtectedBranch,
+  pathUnderRoot,
   validateFilename,
   KNOWLEDGE_BASE_DIR,
   DATA_DIR,
@@ -274,6 +275,13 @@ export interface TreeNav {
   activePath: string | null;
   open(path: string): void;
   /**
+   * Where the surface goes once a delete from this tree took the entry on
+   * screen (`activePath`, or a folder holding it): `next` is the tab left
+   * active, null for none. The address has to move with the tab, or the page
+   * keeps waiting for a file that is gone. Absent, a delete moves nothing.
+   */
+  leave?(next: string | null): void;
+  /**
    * Extra items for a row's context menu, decided by the SURFACE for the
    * entry at hand — injected, so the one tree serves every nav without
    * growing a verb per caller. Rendered after the tree's own create items,
@@ -478,6 +486,7 @@ function ContextMenu({
     workspaceBranch,
   } = useWorkspace();
   const suggestions = useSuggestions();
+  const nav = useTreeNav();
   const { isPinned, togglePin, available: pinning } = usePinned();
   const openManageAccess = useManageAccess();
   const confirm = useTreeConfirm();
@@ -636,8 +645,13 @@ function ContextMenu({
       // nothing to delete here, and asking the server would only queue a
       // commit for a path that does not exist.
       if (fileTree && !pathExistsInTree(fileTree, entry.relativePath)) return true;
+      // Read before the delete, which closes the tab on screen.
+      const onScreen = nav.activePath !== null && pathUnderRoot(nav.activePath, entry.relativePath);
       try {
-        return (await deleteEntry(entry.relativePath)) !== false;
+        const deleted = await deleteEntry(entry.relativePath);
+        if (deleted === false) return false;
+        if (deleted && onScreen) nav.leave?.(deleted.activePath);
+        return true;
       } catch (err) {
         console.error('Failed to delete entry:', err);
         const msg = err instanceof Error ? err.message : String(err);
@@ -2416,7 +2430,7 @@ export function FileExplorer({
 }: { roots?: readonly string[]; lead?: GivenNode; fileOnScreen?: boolean } = {}) {
   const { openFilePath, dispatchUpload, kbDirName } = useWorkspace();
   const claims = useRootClaims();
-  const { openFile } = useFileNav();
+  const { openFile, openWorkspacePath } = useFileNav();
   const [dragOver, setDragOver] = useState(false);
   // Download is a per-path permission (resolved server-side from the access
   // tree's `download:` verb), so there is no global gate here: the menu asks
@@ -2434,8 +2448,13 @@ export function FileExplorer({
   // The pane workspace's own navigation: the open tab is the current row, and
   // a click opens the file on the checked-out branch.
   const nav = useMemo<TreeNav>(
-    () => ({ activePath: fileOnScreen ? openFilePath : null, open: openFile }),
-    [fileOnScreen, openFilePath, openFile],
+    () => ({
+      activePath: fileOnScreen ? openFilePath : null,
+      open: openFile,
+      // Replaces the entry: Back must not return to the deleted file.
+      leave: (next) => openWorkspacePath(next ?? '', { replace: true }),
+    }),
+    [fileOnScreen, openFilePath, openFile, openWorkspacePath],
   );
 
   // Pinned folders — a personal, client-side shortcut list surfaced at the top

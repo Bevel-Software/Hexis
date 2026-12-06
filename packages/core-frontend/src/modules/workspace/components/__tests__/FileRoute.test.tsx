@@ -1164,3 +1164,97 @@ describe('FileRoute: ?trace=files diagnostics', () => {
     expect(traceCalls(info)).toHaveLength(0);
   });
 });
+
+/**
+ * Someone else deleted the file on screen. The workspace marks its tab
+ * (`OpenTab.deletedBy`) and the page says so in the file's place, instead of
+ * the file as it was before the delete, or "Opening…" for a file that is gone.
+ */
+describe('FileRoute: a file deleted elsewhere', () => {
+  const FOO = 'Knowledge/Foo.md';
+  const URL = `/workspace/alice%2Fdraft/${FOO}`;
+  const hydrateTabs = () =>
+    vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult({ surviving: [FOO] }));
+  const deletedTab = (overrides: Partial<OpenTab> = {}, name: string | null = 'Dana'): OpenTab => ({
+    ...makeTab({ path: FOO, ...overrides }),
+    ...('content' in overrides ? { content: overrides.content as string } : {}),
+    deletedBy: { name, at: Date.now() },
+  });
+
+  it('says the file was deleted, by whom, in place of the stale file', async () => {
+    const tab = deletedTab();
+    renderAt(URL, { workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, hydrateTabs: hydrateTabs() }) });
+
+    expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
+    expect(screen.getByText(/was deleted from/)).toHaveTextContent('Foo.md was deleted from alice/draft by Dana a moment ago.');
+    expect(screen.queryByText(`content:${FOO}`)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Copy edits/)).not.toBeInTheDocument();
+  });
+
+  it('names nobody when the delete came with no name, such as a pull from the repository host', async () => {
+    const tab = deletedTab({}, null);
+    renderAt(URL, { workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, hydrateTabs: hydrateTabs() }) });
+
+    expect(await screen.findByText(/was deleted from/)).toHaveTextContent('Foo.md was deleted from alice/draft.');
+  });
+
+  it('keeps unsaved edits on screen with Copy edits, since they exist nowhere else', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      const tab = deletedTab({ content: 'my new paragraph', savedContent: 'old', isDirty: true });
+      renderAt(URL, { workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, hydrateTabs: hydrateTabs() }) });
+
+      expect(await screen.findByLabelText('Your unsaved edits')).toHaveTextContent('my new paragraph');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Copy edits' }));
+      });
+      expect(writeText).toHaveBeenCalledWith('my new paragraph');
+      expect(screen.getByRole('status')).toHaveTextContent('Edits copied.');
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('shows the notice, not "Opening…", for a marked tab whose bytes are gone', async () => {
+    const tab = { ...deletedTab(), content: null } as unknown as OpenTab;
+    renderAt(URL, {
+      workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, openFileContent: null, hydrateTabs: hydrateTabs() }),
+    });
+
+    expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
+    expect(screen.queryByText(/Opening/)).not.toBeInTheDocument();
+  });
+
+  it('Close closes the tab without asking again and lands on the tab that is left, replacing the entry', async () => {
+    const tab = deletedTab({ content: 'my new paragraph', savedContent: 'old', isDirty: true });
+    const closeTab = vi.fn<WorkspaceContextValue['closeTab']>(async () => ({
+      closed: true,
+      newActivePath: 'Knowledge/Bar.md',
+    }));
+    renderAt(URL, {
+      workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, closeTab, hydrateTabs: hydrateTabs() }),
+    });
+
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
+    });
+    expect(closeTab).toHaveBeenCalledWith(tab, { skipConfirm: true });
+    await waitFor(() =>
+      expect(screen.getByLabelText('pathname')).toHaveTextContent('/workspace/alice%2Fdraft/Knowledge/Bar.md'),
+    );
+  });
+
+  it('Close of the last tab lands on Knowledge home on the same branch', async () => {
+    const tab = deletedTab();
+    const closeTab = vi.fn<WorkspaceContextValue['closeTab']>(async () => ({ closed: true, newActivePath: null }));
+    renderAt(URL, {
+      workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, closeTab, hydrateTabs: hydrateTabs() }),
+    });
+
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
+    });
+    await waitFor(() => expect(screen.getByLabelText('pathname').textContent).toBe('/workspace/alice%2Fdraft'));
+  });
+});

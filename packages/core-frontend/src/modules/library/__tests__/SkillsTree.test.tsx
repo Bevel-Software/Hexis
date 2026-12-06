@@ -1,10 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, act } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
 import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace/state/workspace.context';
 import { makeWorkspaceFixture } from '../../workspace/__tests__/testFixtures';
 import { PluginsTree, SkillsTree } from '../components/SkillsTree';
+import { LibraryContext } from '../state/library-context';
+import type { LibraryContextValue } from '../state/library-data';
 
 /**
  * The Skills section of the Library nav: the shared root as Knowledge's tree
@@ -336,6 +338,52 @@ describe('PluginsTree', () => {
     renderPlugins('/skills-and-tools');
     fireEvent.contextMenu(row('Plugins'));
     expect(within(screen.getByRole('menu', { name: 'Actions for Plugins' })).queryByRole('menuitem', { name: 'New plugin' })).toBeNull();
+  });
+});
+
+/**
+ * Deleting, from the tree, the skill on screen lands on Skills & Tools in
+ * place of its entry, with the catalog read again so it no longer lists the
+ * skill. Before, the page stayed on the item that was gone.
+ */
+describe('SkillsTree: deleting the item on screen', () => {
+  const ON_SCREEN = `/workspace/${DEFAULT_BRANCH}/${KB}/Skills/Sales/discovery-call/SKILL.md`;
+
+  async function deleteRow(name: string) {
+    const reload = vi.fn();
+    const deleteEntry = vi.fn(async () => ({ activePath: null }));
+    const workspace = makeWorkspaceFixture({ fileTree: TREE, kbDirName: KB, openFilePath: null, deleteEntry });
+    render(
+      <MemoryRouter initialEntries={[ON_SCREEN]}>
+        <LibraryContext.Provider value={{ reload } as unknown as LibraryContextValue}>
+          <WorkspaceContext.Provider value={workspace}>
+            <SkillsTree />
+            <LocationProbe />
+          </WorkspaceContext.Provider>
+        </LibraryContext.Provider>
+      </MemoryRouter>,
+    );
+    fireEvent.contextMenu(row(name));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: /Delete/i }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    });
+    return { reload, deleteEntry };
+  }
+
+  it('lands on Skills & Tools with the catalog read again', async () => {
+    const { reload, deleteEntry } = await deleteRow('discovery-call');
+    expect(deleteEntry).toHaveBeenCalledWith(`${KB}/Skills/Sales/discovery-call`);
+    expect(screen.getByLabelText('pathname')).toHaveTextContent(/^\/skills-and-tools$/);
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it('stays on the page when the item deleted is another one', async () => {
+    const { reload } = await deleteRow('checklist.md');
+    expect(screen.getByLabelText('pathname')).toHaveTextContent(ON_SCREEN);
+    expect(reload).not.toHaveBeenCalled();
   });
 });
 

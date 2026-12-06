@@ -48,6 +48,7 @@ export function makeWorkspaceFixture(
     dispatchUpload: async () => {},
     clearUploadError: () => {},
     deleteEntry: async () => {},
+    isBeingDeleted: () => false,
     moveEntry: async () => {},
     saveFile: async () => {},
     reloadTabFromDisk: async () => {},
