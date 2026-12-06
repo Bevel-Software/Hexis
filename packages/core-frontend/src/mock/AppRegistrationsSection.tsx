@@ -1,9 +1,9 @@
 import { useEffect, useId, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Eye, KeyRound, Trash2 } from 'lucide-react';
 import { Banner, Button, IconButton, MenuItem, MenuPanel, Surface, TextField, useConfirm } from '../shared/components';
 import { Dialog } from '../shared/components/Dialog';
 import { MoreRow, SnippetBlock } from '../shared/mcp';
-import { SegmentedChoice } from '../modules/onboarding/components/SegmentedChoice';
 import { cn, formatRelativeTime } from '../lib/utils';
 
 /**
@@ -58,8 +58,8 @@ const COPILOT_PLACE = 'Teams Developer Portal, OAuth client registration';
 const PORTAL_URL = 'https://dev.teams.microsoft.com';
 
 /** Where the values go: Microsoft's portal is a link, so nobody has to look for it. */
-function Place({ r }: { r: Registration }) {
-  if (r.place !== COPILOT_PLACE) return <>{r.place}</>;
+function Place({ r, link = true }: { r: Registration; link?: boolean }) {
+  if (r.place !== COPILOT_PLACE || !link) return <>{r.place}</>;
   return (
     <>
       <a href={PORTAL_URL} target="_blank" rel="noreferrer" className="text-ink underline underline-offset-2">
@@ -138,16 +138,14 @@ const SOON_DOT = <span aria-hidden className="mr-1.5 inline-block size-1.5 round
 /** What a row says about its secret, in words, with the page's own date formatter. */
 function secretLine(r: Registration, noExpiry: boolean, failed: boolean): string {
   // A failure is said on the registration it was for, where its button is, with the next step.
-  if (failed) return 'Could not extend the secret, sign-ins still fail. Try again';
+  if (failed) return 'Could not extend the secret, sign‑ins still fail. Try again';
   if (noExpiry) return `Registered ${formatRelativeTime(r.registeredAt)}`;
-  if (r.secret === 'expired') return `Secret expired ${formatRelativeTime(r.expiresAt)}, sign-ins fail`;
+  if (r.secret === 'expired') return `Secret expired ${formatRelativeTime(r.expiresAt)}, sign‑ins fail`;
   if (r.secret === 'soon') return `Secret expires in ${Math.round((r.expiresAt - now) / DAY)} days`;
   // The same secret goes on working: say so, or the admin goes looking in the agent's settings.
   if (r.secret === 'extended') return `Extended to ${formatRelativeTime(r.expiresAt)}, nothing to change in the agent`;
   return `Secret expires ${formatRelativeTime(r.expiresAt)}`;
 }
-
-type Kind = 'copilot' | 'other';
 
 /**
  * The values the agent's form asks for, in the order and with the labels of
@@ -163,7 +161,7 @@ function SetupValues({ secret }: { secret: 'here' | 'gone' | 'none' }) {
         <div>
           <div className="mb-1.5 text-meta text-ink-muted">Client secret</div>
           <p className="text-detail text-ink-muted">
-            Shown only once, when it was made. To replace it, use New secret in the ⋯ menu.
+            Shown only once, when it was made. Lost? Close this, then ⋯ on its row, New secret.
           </p>
         </div>
       )}
@@ -188,9 +186,8 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
   const titleId = useId();
   const confirm = useConfirm();
   const filled = screen === 'registering' || screen === 'register-failed';
-  const [kind, setKind] = useState<Kind>(screen === 'other' ? 'other' : 'copilot');
-  const [name, setName] = useState(filled ? NEW.name : '');
-  const [redirect, setRedirect] = useState('');
+  const [name, setName] = useState(filled ? NEW.name : screen === 'other' ? 'Helpdesk assistant (EU)' : '');
+  const [redirect, setRedirect] = useState(screen === 'other' ? 'https://helpdesk.acme.com/callback' : '');
 
   // The variant for the expiry question: a registration made here never expires, like an API key.
   const noExpiry = screen === 'open-no-expiry';
@@ -266,11 +263,53 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
     }
   }, [screen, confirm]);
 
-  const canRegister = name.trim() !== '' && (kind === 'copilot' || redirect.trim() !== '');
+  const canRegister = name.trim() !== '';
+
+  // The line at the top of the Deployment page (the owner's choice): the section sits below the whole
+  // setup form, so while a secret needs the admin the page says so where it opens. The mock places it
+  // through a portal at the top of the page's content; in the product the page renders it there.
+  const [top, setTop] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const content = document.querySelector('[data-testid=deployment-panel]')?.parentElement;
+    if (!content) return;
+    const node = document.createElement('div');
+    node.className = 'mb-6 w-full max-w-2xl empty:hidden';
+    content.insertBefore(node, content.firstChild);
+    setTop(node);
+    return () => node.remove();
+  }, []);
+  const needsAdmin = !noExpiry && (expired > 0 || soon > 0);
+  const firstSoon = rows.find((r) => r.secret === 'soon');
+  const topLine =
+    expired > 0
+      ? `App registrations: the secret of ${rows
+          .filter((r) => r.secret === 'expired')
+          .map((r) => r.name)
+          .join(', ')} expired, so sign‑ins fail.`
+      : firstSoon
+        ? `App registrations: the secret of ${firstSoon.name} expires in ${Math.round((firstSoon.expiresAt - now) / DAY)} days.`
+        : '';
+  const showSection = () =>
+    document
+      .querySelector('[data-testid=app-registrations-row]')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
   return (
     // The form's own column, so it shares one right edge with the sections above.
     <div className="w-full max-w-2xl">
+      {top &&
+        needsAdmin &&
+        createPortal(
+          <Banner tone={expired > 0 ? 'danger' : 'wait'} role="status" data-testid="app-registrations-notice">
+            <div className="flex items-center justify-between gap-3">
+              <span>{topLine}</span>
+              <Button size="tiny" className="flex-none" onClick={showSection}>
+                Go to it
+              </Button>
+            </div>
+          </Banner>,
+          top,
+        )}
       <Surface
         as="section"
         tone="surface"
@@ -319,27 +358,24 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
                     <div className="line-clamp-2 text-ui font-medium text-ink [overflow-wrap:anywhere]" title={r.name}>
                       {r.name}
                     </div>
-                    {/* Each fact stays whole: a narrow row breaks between facts, never inside one. */}
+                    {/* Two lines at every width: the secret's state, then a plain sentence of facts. No "·" can end or
+                        start a line, and what an action says on the first line does not move the facts. */}
                     <div className="text-meta text-ink-muted">
                       <span
                         role={failed ? 'alert' : undefined}
                         className={cn(
-                          'block sm:inline',
+                          'block',
                           !noExpiry && (failed ? 'font-medium text-danger' : SECRET_TONE[r.secret]),
                         )}
                       >
                         {!noExpiry && !failed && r.secret === 'soon' && SOON_DOT}
                         {secretLine(r, noExpiry, failed)}
                       </span>
-                      <span className="hidden sm:inline"> · </span>
-                      {r.lastUsedAt === null ? (
-                        <span className="whitespace-nowrap">Not used yet</span>
-                      ) : (
-                        <>
-                          <span className="whitespace-nowrap">{r.users} people have signed in ·</span>{' '}
-                          <span className="whitespace-nowrap">Last used {formatRelativeTime(r.lastUsedAt)}</span>
-                        </>
-                      )}
+                      <span className="block">
+                        {r.lastUsedAt === null
+                          ? 'Not used yet'
+                          : `${r.users} people sign in with it, last used ${formatRelativeTime(r.lastUsedAt)}`}
+                      </span>
                     </div>
                   </div>
                   {/* One fix where a secret is running out or has run out; everything else is in the menu.
@@ -393,40 +429,30 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
           </ul>
         )}
 
-        {/* Adding one comes last. The choice sits with the form it changes, so it cannot read as a filter of the list. */}
+        {/* Adding one comes last. The redirect URL is the only thing that differs between agents,
+            so it is one optional field that says when it is needed, not a choice to make first. */}
         <div>
           {rows.length > 0 && <div className="mb-1.5 text-meta text-ink-muted">New registration</div>}
-          <SegmentedChoice
-            label="Which agent the registration is for"
-            options={[
-              { id: 'copilot', label: 'Microsoft Copilot' },
-              { id: 'other', label: 'Another agent' },
-            ]}
-            value={kind}
-            onChange={setKind}
-          />
           {/* On a phone the fields take a line each, so a placeholder is never cut. */}
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <TextField
               aria-label="Name of the new registration"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Name, e.g. Acme Copilot"
               maxLength={200}
-              className="min-w-[180px] flex-1 py-[7px]"
+              className="min-w-[216px] flex-1 py-[7px]"
             />
-            {/* Only another agent needs it said: Copilot's redirect address is always the same. */}
-            {kind === 'other' && (
-              <TextField
-                aria-label="Redirect address of the agent"
-                value={redirect}
-                onChange={(e) => setRedirect(e.target.value)}
-                placeholder="Redirect address, https://…"
-                className="min-w-[180px] flex-1 py-[7px]"
-              />
-            )}
+            <TextField
+              aria-label="Redirect URL, for agents other than Microsoft Copilot"
+              value={redirect}
+              onChange={(e) => setRedirect(e.target.value)}
+              placeholder="Redirect URL, empty for Copilot"
+              className="min-w-[216px] flex-1 py-[7px]"
+            />
             {/* Off until there is something to register, as Create key is. */}
-            <Button className="flex-none" disabled={!canRegister || screen === 'registering'}>
+            {/* One width in every state, so the form does not jump while it registers. */}
+            <Button className="min-w-[118px] flex-none" disabled={!canRegister || screen === 'registering'}>
               {screen === 'registering' ? 'Registering…' : 'Register'}
             </Button>
           </div>
@@ -451,7 +477,8 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
       >
         <div className="space-y-3">
           <p className={HINT}>
-            For <Place r={made} />. Lost? Use New secret in the ⋯ menu.
+            {/* Plain text here: the dialog's first focus belongs on the secret's copy button. */}
+            For <Place r={made} link={false} />. Lost? ⋯ on its row, New secret.
           </p>
           <SnippetBlock
             label="Client secret, shown only now"
@@ -460,7 +487,7 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
             wrap
           />
           <MoreRow
-            summary="Also needed now, and shown again later: base URL, client ID, endpoints, scope"
+            summary="The other 5 values for the portal, also under ⋯ on its row"
             group="reg-values"
             open={screen === 'reveal-values'}
           >
@@ -479,7 +506,7 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
       >
         <div className="space-y-3">
           <p className={HINT}>
-            Paste these into <Place r={SAMPLE[1]!} />.
+            Same field names as in <Place r={SAMPLE[1]!} />.
           </p>
           <SetupValues secret="gone" />
         </div>

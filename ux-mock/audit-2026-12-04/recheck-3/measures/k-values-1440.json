@@ -1,0 +1,297 @@
+{
+  "area": {
+    "readingWords": 46,
+    "sentences": [
+      "Setup values for Acme Copilot (test)",
+      "Shown only once, when it was made. To replace it, use New secret in the ⋯ menu.",
+      "Token endpoint, also the Refresh endpoint"
+    ],
+    "choices": 0,
+    "toCopy": 5,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Done"
+      ],
+      "quiet": 7
+    },
+    "textSizes": {
+      "13": 40,
+      "12.5": 281,
+      "11.5": 98
+    },
+    "textStyles": 6,
+    "boxes": 6
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 3.7,
+  "words": 53,
+  "controls": 8,
+  "filled": [],
+  "fontSizes": {
+    "13": 40,
+    "12.5": 281,
+    "11.5": 98
+  },
+  "fontWeights": {
+    "400": 379,
+    "500": 4,
+    "600": 36
+  },
+  "boxes": 7,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 449,
+      "count": 9
+    },
+    {
+      "x": 450,
+      "count": 5
+    },
+    {
+      "x": 959,
+      "count": 5
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "6": 1,
+    "12": 2,
+    "27": 1,
+    "58": 4
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy base URL",
+  "tabWalk": [
+    {
+      "name": "Teams Developer Portal",
+      "tag": "a",
+      "inDialog": true,
+      "ring": true,
+      "box": [
+        547,
+        222,
+        141,
+        15
+      ]
+    },
+    {
+      "name": "Copy base URL",
+      "tag": "button",
+      "inDialog": true,
+      "ring": true,
+      "box": [
+        959,
+        283,
+        24,
+        24
+      ]
+    },
+    {
+      "name": "Copy client ID",
+      "tag": "button",
+      "inDialog": true,
+      "ring": true,
+      "box": [
+        959,
+        358,
+        24,
+        24
+      ]
+    },
+    {
+      "name": "Copy authorization endpoint",
+      "tag": "button",
+      "inDialog": true,
+      "ring": true,
+      "box": [
+        959,
+        485,
+        24,
+        24
+      ]
+    },
+    {
+      "name": "Copy token endpoint",
+      "tag": "button",
+      "inDialog": true,
+      "ring": true,
+      "box": [
+        959,
+        560,
+        24,
+        24
+      ]
+    },
+    {
+      "name": "Copy scope",
+      "tag": "button",
+      "inDialog": true,
+      "ring": true,
+      "box": [
+        959,
+        635,
+        24,
+        24
+      ]
+    },
+    {
+      "name": "Done",
+      "tag": "button",
+      "inDialog": true,
+      "ring": true,
+      "box": [
+        926,
+        692,
+        65,
+        36
+      ]
+    },
+    {
+      "name": "Close",
+      "tag": "button",
+      "inDialog": true,
+      "ring": true,
+      "box": [
+        967,
+        172,
+        24,
+        24
+      ]
+    },
+    {
+      "name": "Teams Developer Portal",
+      "tag": "a",
+      "inDialog": true,
+      "ring": true,
+      "box": [
+        547,
+        222,
+        141,
+        15
+      ]
+    },
+    {
+      "name": "Copy base URL",
+      "tag": "button",
+      "inDialog": true,
+      "ring": true,
+      "box": [
+        959,
+        283,
+        24,
+        24
+      ]
+    }
+  ],
+  "read": {
+    "dialogStillOpen": "Setup values for Acme Copilot (test)"
+  },
+  "rects": {
+    "dialog": [
+      432,
+      159,
+      576,
+      581
+    ],
+    "dtitle": [
+      449,
+      175,
+      227,
+      20
+    ],
+    "dhint": [
+      449,
+      221,
+      542,
+      19
+    ],
+    "link": [
+      547,
+      222,
+      141,
+      15
+    ],
+    "done": [
+      926,
+      692,
+      65,
+      36
+    ],
+    "copy1": [
+      959,
+      283,
+      24,
+      24
+    ],
+    "copy2": [
+      959,
+      358,
+      24,
+      24
+    ],
+    "copy3": [
+      959,
+      485,
+      24,
+      24
+    ],
+    "copy4": [
+      959,
+      560,
+      24,
+      24
+    ],
+    "copy5": [
+      959,
+      635,
+      24,
+      24
+    ],
+    "copy6": null,
+    "valuesrow": null,
+    "secretnote": [
+      449,
+      402,
+      542,
+      41
+    ],
+    "confirm": null,
+    "cancel": null,
+    "row": [
+      313,
+      411,
+      672,
+      440
+    ]
+  },
+  "share": {
+    "dialog": 25.8,
+    "dtitle": 0.3,
+    "dhint": 0.8,
+    "link": 0.2,
+    "done": 0.2,
+    "copy1": 0,
+    "copy2": 0,
+    "copy3": 0,
+    "copy4": 0,
+    "copy5": 0,
+    "secretnote": 1.7,
+    "row": 22.8
+  }
+}

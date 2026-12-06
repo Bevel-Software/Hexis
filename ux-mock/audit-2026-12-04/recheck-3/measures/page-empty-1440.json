@@ -1,0 +1,167 @@
+{
+  "area": {
+    "readingWords": 136,
+    "sentences": [
+      "Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register i",
+      "Registered. Everyone sees the Cowork and claude.ai steps on External agent access.",
+      "Every agent that connects gets this at the start of each session, whatever it may read in ",
+      "Acme Engineering: processes, runbooks and customer playbooks. Look here first for anything",
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot."
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [
+        "Save and continue"
+      ],
+      "outlined": [
+        "Mark as not registered",
+        "Register"
+      ],
+      "quiet": 0
+    },
+    "textSizes": {
+      "13": 25,
+      "15": 28,
+      "12.5": 492,
+      "11.5": 403,
+      "10.5": 20
+    },
+    "textStyles": 10,
+    "boxes": 9
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.43,
+  "words": 583,
+  "controls": 8,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save and continue"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 25,
+    "15": 28,
+    "12.5": 492,
+    "11.5": 403,
+    "10.5": 20
+  },
+  "fontWeights": {
+    "400": 804,
+    "500": 99,
+    "600": 65
+  },
+  "boxes": 9,
+  "shadows": 3,
+  "prose": [
+    {
+      "words": 48,
+      "text": "Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register it once with your Claude organization, then mark it registered below: u",
+      "box": [
+        338,
+        87,
+        473,
+        73
+      ]
+    },
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        313,
+        460,
+        672,
+        35
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "WHAT AGENTS ARE TOLD",
+      "ratio": 2.61,
+      "size": 10.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        313,
+        433,
+        151,
+        15
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        650,
+        747,
+        308,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 338,
+      "count": 7
+    },
+    {
+      "x": 313,
+      "count": 3
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 2,
+    "12": 1,
+    "62": 1,
+    "67": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      313,
+      657,
+      672,
+      194
+    ],
+    "agentsTold": [
+      313,
+      433,
+      672,
+      184
+    ],
+    "save": [
+      838,
+      350,
+      147,
+      36
+    ],
+    "extend1": null
+  },
+  "share": {
+    "row": 10,
+    "agentsTold": 9.6,
+    "save": 0.4
+  }
+}

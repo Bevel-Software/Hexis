@@ -1,0 +1,171 @@
+{
+  "area": {
+    "readingWords": 145,
+    "sentences": [
+      "Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register i",
+      "Registered. Everyone sees the Cowork and claude.ai steps on External agent access.",
+      "Every agent that connects gets this at the start of each session, whatever it may read in ",
+      "Acme Engineering: processes, runbooks and customer playbooks. Look here first for anything",
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Could not load the app registrations."
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [
+        "Save and continue"
+      ],
+      "outlined": [
+        "Mark as not registered",
+        "Retry",
+        "Register"
+      ],
+      "quiet": 0
+    },
+    "textSizes": {
+      "13": 25,
+      "15": 28,
+      "12.5": 492,
+      "11.5": 422,
+      "10.5": 20,
+      "13.5": 37
+    },
+    "textStyles": 11,
+    "boxes": 10
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.53,
+  "words": 593,
+  "controls": 9,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save and continue"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 25,
+    "15": 28,
+    "12.5": 492,
+    "11.5": 422,
+    "10.5": 20,
+    "13.5": 37
+  },
+  "fontWeights": {
+    "400": 855,
+    "500": 104,
+    "600": 65
+  },
+  "boxes": 10,
+  "shadows": 3,
+  "prose": [
+    {
+      "words": 48,
+      "text": "Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register it once with your Claude organization, then mark it registered below: u",
+      "box": [
+        66,
+        7,
+        473,
+        73
+      ]
+    },
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        41,
+        379,
+        618,
+        35
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "WHAT AGENTS ARE TOLD",
+      "ratio": 2.61,
+      "size": 10.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        353,
+        151,
+        15
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        351,
+        747,
+        281,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 66,
+      "count": 7
+    },
+    {
+      "x": 41,
+      "count": 3
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 2,
+    "12": 1,
+    "67": 1,
+    "127": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      41,
+      593,
+      618,
+      258
+    ],
+    "agentsTold": [
+      41,
+      353,
+      618,
+      200
+    ],
+    "save": [
+      512,
+      269,
+      147,
+      36
+    ],
+    "extend1": null
+  },
+  "share": {
+    "row": 25.3,
+    "agentsTold": 19.6,
+    "save": 0.8
+  }
+}

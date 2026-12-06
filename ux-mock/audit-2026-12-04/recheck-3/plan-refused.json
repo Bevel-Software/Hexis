@@ -1,0 +1,63 @@
+{
+ "baseUrl": "http://127.0.0.1:5181",
+ "out": ".",
+ "widths": [
+  1440
+ ],
+ "height": 900,
+ "scale": 1,
+ "area": "[data-testid=\"app-registrations-row\"]",
+ "timeout": 4000,
+ "rectTimeout": 150,
+ "clipboard": false,
+ "states": [
+  {
+   "name": "x-reveal-copy-refused",
+   "goto": "/mock-app-reg.html?s=reveal",
+   "steps": [
+    {
+     "eval": "(() => { const sc = document.querySelector('.overflow-y-auto'); if (sc) sc.scrollTop = sc.scrollHeight; })()"
+    },
+    {
+     "click": "role=button[name=\"Copy client secret\"]"
+    },
+    {
+     "wait": 400
+    },
+    {
+     "read": [
+      "dialogText",
+      "[aria-modal=\"true\"]"
+     ]
+    },
+    {
+     "wait": 2500
+    },
+    {
+     "read": [
+      "dialogTextLater",
+      "[aria-modal=\"true\"]"
+     ]
+    }
+   ],
+   "rects": {
+    "dialog": "[aria-modal=\"true\"]",
+    "dtitle": "[aria-modal=\"true\"] h2",
+    "dhint": "[aria-modal=\"true\"] p >> nth=0",
+    "link": "[aria-modal=\"true\"] a",
+    "done": "[aria-modal=\"true\"] >> role=button[name=/Done/]",
+    "copy1": "[aria-modal=\"true\"] >> role=button[name=/^Copy/] >> nth=0",
+    "copy2": "[aria-modal=\"true\"] >> role=button[name=/^Copy/] >> nth=1",
+    "copy3": "[aria-modal=\"true\"] >> role=button[name=/^Copy/] >> nth=2",
+    "copy4": "[aria-modal=\"true\"] >> role=button[name=/^Copy/] >> nth=3",
+    "copy5": "[aria-modal=\"true\"] >> role=button[name=/^Copy/] >> nth=4",
+    "copy6": "[aria-modal=\"true\"] >> role=button[name=/^Copy/] >> nth=5",
+    "valuesrow": "[aria-modal=\"true\"] details > summary",
+    "secretnote": "[aria-modal=\"true\"] .space-y-3 > div:has(> p)",
+    "confirm": "[aria-modal=\"true\"] >> role=button[name=/^(New secret|Remove)$/]",
+    "cancel": "role=button[name=\"Cancel\"]",
+    "row": "[data-testid=\"app-registrations-row\"]"
+   }
+  }
+ ]
+}

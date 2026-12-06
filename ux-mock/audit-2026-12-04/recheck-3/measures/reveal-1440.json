@@ -1,0 +1,160 @@
+{
+  "area": {
+    "readingWords": 27,
+    "sentences": [
+      "Save the secret for Acme Copilot (EU) now",
+      ". Lost? Use New secret in the ⋯ menu."
+    ],
+    "choices": 0,
+    "toCopy": 1,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 2
+    },
+    "textSizes": {
+      "13": 60,
+      "12.5": 206,
+      "11.5": 29
+    },
+    "textStyles": 6,
+    "boxes": 1
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 3.7,
+  "words": 46,
+  "controls": 4,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 60,
+    "12.5": 206,
+    "11.5": 29
+  },
+  "fontWeights": {
+    "400": 235,
+    "500": 19,
+    "600": 41
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [
+    {
+      "name": "Also needed now, and shown again later: base URL, client ID, endpoints",
+      "box": [
+        449,
+        486,
+        542,
+        18
+      ]
+    }
+  ],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 449,
+      "count": 4
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 1,
+    "25": 1,
+    "58": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Teams Developer Portal",
+  "read": {
+    "focusAtOpen": "Teams Developer Portal",
+    "dialogText": "Save the secret for Acme Copilot (EU) now\n\nFor Teams Developer Portal, OAuth client registration. Lost? Use New secret in the ⋯ menu.\n\nClient secret, shown only now\nhxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi\nAlso needed now, and shown again later: base URL, client ID, endpoints, scope\nDone: I’ve saved it"
+  },
+  "rects": {
+    "dialog": [
+      432,
+      323,
+      576,
+      255
+    ],
+    "dtitle": [
+      449,
+      336,
+      266,
+      20
+    ],
+    "dhint": [
+      449,
+      380,
+      542,
+      19
+    ],
+    "link": [
+      472,
+      381,
+      141,
+      15
+    ],
+    "done": [
+      845,
+      529,
+      146,
+      36
+    ],
+    "copy1": [
+      959,
+      442,
+      24,
+      24
+    ],
+    "copy2": null,
+    "copy3": null,
+    "copy4": null,
+    "copy5": null,
+    "copy6": null,
+    "valuesrow": [
+      449,
+      486,
+      542,
+      18
+    ],
+    "secretnote": null,
+    "confirm": null,
+    "cancel": null,
+    "row": [
+      313,
+      411,
+      672,
+      440
+    ]
+  },
+  "share": {
+    "dialog": 11.3,
+    "dtitle": 0.4,
+    "dhint": 0.8,
+    "link": 0.2,
+    "done": 0.4,
+    "copy1": 0,
+    "valuesrow": 0.8,
+    "row": 22.8
+  }
+}

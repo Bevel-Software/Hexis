@@ -1,0 +1,206 @@
+{
+  "area": {
+    "readingWords": 160,
+    "sentences": [
+      "Registered. Everyone sees the Cowork and claude.ai steps on External agent access.",
+      "Every agent that connects gets this at the start of each session, whatever it may read in ",
+      "Acme Engineering: processes, runbooks and customer playbooks. Look here first for anything",
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Extended to Dec 6, 2027, nothing to change in the agent"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [
+        "Save and continue"
+      ],
+      "outlined": [
+        "Mark as not registered",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 74,
+      "14": 3,
+      "15": 17,
+      "12.5": 258,
+      "10.5": 20,
+      "11.5": 629
+    },
+    "textStyles": 12,
+    "boxes": 10
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.68,
+  "words": 661,
+  "controls": 11,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save and continue"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 74,
+    "14": 3,
+    "15": 17,
+    "12.5": 258,
+    "10.5": 20,
+    "11.5": 629
+  },
+  "fontWeights": {
+    "400": 724,
+    "500": 223,
+    "600": 54
+  },
+  "boxes": 10,
+  "shadows": 3,
+  "prose": [
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        313,
+        230,
+        672,
+        35
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "WHAT AGENTS ARE TOLD",
+      "ratio": 2.61,
+      "size": 10.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        313,
+        203,
+        151,
+        15
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        555,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        612,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        669,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        650,
+        746,
+        308,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 338,
+      "count": 6
+    },
+    {
+      "x": 313,
+      "count": 3
+    },
+    {
+      "x": 351,
+      "count": 3
+    },
+    {
+      "x": 919,
+      "count": 3
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 1,
+    "12": 1,
+    "52": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      313,
+      427,
+      672,
+      423
+    ],
+    "agentsTold": [
+      313,
+      203,
+      672,
+      184
+    ],
+    "save": [
+      838,
+      120,
+      147,
+      36
+    ],
+    "extend1": null
+  },
+  "share": {
+    "row": 21.9,
+    "agentsTold": 9.6,
+    "save": 0.4
+  }
+}

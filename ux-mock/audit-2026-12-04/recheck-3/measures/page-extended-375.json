@@ -1,0 +1,163 @@
+{
+  "area": {
+    "readingWords": 109,
+    "sentences": [
+      "Acme Engineering: processes, runbooks and customer playbooks. Look here first for anything",
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Extended to Dec 6, 2027, nothing to change in the agent"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 57,
+      "14": 3,
+      "15": 17,
+      "11.5": 445,
+      "12.5": 154
+    },
+    "textStyles": 10,
+    "boxes": 8
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 4.65,
+  "words": 658,
+  "controls": 9,
+  "filled": [],
+  "fontSizes": {
+    "13": 57,
+    "14": 3,
+    "15": 17,
+    "11.5": 445,
+    "12.5": 154
+  },
+  "fontWeights": {
+    "400": 458,
+    "500": 184,
+    "600": 34
+  },
+  "boxes": 8,
+  "shadows": 2,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        355,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        462,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        589,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        189,
+        703,
+        127,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 71,
+      "count": 7
+    },
+    {
+      "x": 58,
+      "count": 5
+    },
+    {
+      "x": 276,
+      "count": 3
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "21": 1,
+    "41": 1,
+    "54": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      33,
+      193,
+      309,
+      658
+    ],
+    "agentsTold": [
+      33,
+      -98,
+      309,
+      250
+    ],
+    "save": [
+      195,
+      -181,
+      147,
+      36
+    ],
+    "extend1": null
+  },
+  "share": {
+    "row": 60.3,
+    "agentsTold": 14,
+    "save": 0
+  }
+}

@@ -1,0 +1,378 @@
+{
+  "area": {
+    "readingWords": 203,
+    "sentences": [
+      "Where everything lives, together in one git repository: knowledge, skills and tools. Conne",
+      "Where your knowledge, skills and tools are stored. Copy the address from your repository p",
+      "Only change this if the same repository was moved or renamed.",
+      "Pointing it at a different repository does not carry anything over: the knowledge, skills ",
+      "Lets this deployment read and write that repository. Create one in your git provider with ",
+      "Checks the address and token against the host, looks for the folders below, and fills in t",
+      "The top-level folder in the repository that holds the knowledge. Change it only to read a ",
+      "The top-level folder that holds shared skills. The three folder names must differ. Case ma"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 4,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Test connection"
+      ],
+      "quiet": 0
+    },
+    "textSizes": {
+      "15": 35,
+      "12.5": 266,
+      "11.5": 934
+    },
+    "textStyles": 6,
+    "boxes": 8
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.75,
+  "words": 658,
+  "controls": 5,
+  "filled": [],
+  "fontSizes": {
+    "15": 35,
+    "12.5": 266,
+    "11.5": 934
+  },
+  "fontWeights": {
+    "400": 1065,
+    "500": 74,
+    "600": 96
+  },
+  "boxes": 8,
+  "shadows": 2,
+  "prose": [
+    {
+      "words": 34,
+      "text": "Where everything lives, together in one git repository: knowledge, skills and tools. Connect one (an empty repository is fine, it will be set up for you) and te",
+      "box": [
+        66,
+        174,
+        473,
+        54
+      ]
+    },
+    {
+      "words": 29,
+      "text": "Where your knowledge, skills and tools are stored. Copy the address from your repository page: GitHub, GitLab, Bitbucket and Azure DevOps all work. A brand-new ",
+      "box": [
+        66,
+        315,
+        568,
+        33
+      ]
+    },
+    {
+      "words": 39,
+      "text": "Only change this if the same repository was moved or renamed. Pointing it at a different repository does not carry anything over: the knowledge, skills and tool",
+      "box": [
+        66,
+        354,
+        568,
+        50
+      ]
+    },
+    {
+      "words": 27,
+      "text": "Lets this deployment read and write that repository. Create one in your git provider with read and write access to it. Stored encrypted, and never shown again.",
+      "box": [
+        66,
+        491,
+        568,
+        33
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "Checks the address and token against the host, loo",
+      "ratio": 2.35,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#f4f3f0",
+      "box": [
+        83,
+        605,
+        534,
+        33
+      ]
+    },
+    {
+      "text": "Where your knowledge, skills and tools are stored.",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        66,
+        315,
+        568,
+        33
+      ]
+    },
+    {
+      "text": "Lets this deployment read and write that repositor",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        66,
+        491,
+        568,
+        33
+      ]
+    },
+    {
+      "text": "The top-level folder in the repository that holds ",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        66,
+        742,
+        568,
+        33
+      ]
+    },
+    {
+      "text": "The top-level folder that holds shared skills. The",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        66,
+        862,
+        568,
+        33
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 66,
+      "count": 11
+    },
+    {
+      "x": 83,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 5,
+    "6": 1,
+    "45": 3,
+    "177": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      41,
+      2874,
+      618,
+      456
+    ],
+    "title": [
+      66,
+      2899,
+      122,
+      24
+    ],
+    "status": [
+      548,
+      2904,
+      86,
+      17
+    ],
+    "hint": [
+      66,
+      2927,
+      473,
+      36
+    ],
+    "list": [
+      66,
+      2979,
+      568,
+      206
+    ],
+    "li1": [
+      67,
+      2980,
+      566,
+      74
+    ],
+    "li2": [
+      67,
+      3054,
+      566,
+      74
+    ],
+    "li3": [
+      67,
+      3128,
+      566,
+      56
+    ],
+    "li1name": [
+      79,
+      2990,
+      384,
+      20
+    ],
+    "li2name": [
+      79,
+      3064,
+      384,
+      20
+    ],
+    "li3name": [
+      79,
+      3138,
+      502,
+      20
+    ],
+    "li1line": [
+      79,
+      3010,
+      384,
+      33
+    ],
+    "li2line": [
+      79,
+      3084,
+      384,
+      33
+    ],
+    "li3line": [
+      79,
+      3157,
+      502,
+      17
+    ],
+    "extend1": [
+      475,
+      3003,
+      106,
+      28
+    ],
+    "extend2": [
+      475,
+      3076,
+      106,
+      28
+    ],
+    "more1": [
+      593,
+      3003,
+      28,
+      28
+    ],
+    "more2": [
+      593,
+      3076,
+      28,
+      28
+    ],
+    "more3": [
+      593,
+      3142,
+      28,
+      28
+    ],
+    "newlabel": [
+      66,
+      3201,
+      568,
+      17
+    ],
+    "choice": [
+      66,
+      3224,
+      568,
+      34
+    ],
+    "name": [
+      66,
+      3270,
+      477,
+      36
+    ],
+    "redirect": null,
+    "register": [
+      551,
+      3270,
+      83,
+      36
+    ],
+    "banner": null,
+    "retry": null,
+    "menu": null,
+    "agentsTold": [
+      41,
+      2634,
+      618,
+      200
+    ],
+    "save": [
+      512,
+      2550,
+      147,
+      36
+    ],
+    "h1": [
+      24,
+      32,
+      88,
+      24
+    ]
+  },
+  "share": {
+    "row": 0,
+    "title": 0,
+    "status": 0,
+    "hint": 0,
+    "list": 0,
+    "li1": 0,
+    "li2": 0,
+    "li3": 0,
+    "li1name": 0,
+    "li2name": 0,
+    "li3name": 0,
+    "li1line": 0,
+    "li2line": 0,
+    "li3line": 0,
+    "extend1": 0,
+    "extend2": 0,
+    "more1": 0,
+    "more2": 0,
+    "more3": 0,
+    "newlabel": 0,
+    "choice": 0,
+    "name": 0,
+    "register": 0,
+    "agentsTold": 0,
+    "save": 0,
+    "h1": 0.3
+  }
+}

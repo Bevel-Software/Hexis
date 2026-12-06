@@ -1,4 +1,4 @@
-# UX mock: "App registrations" row on External agent access
+# UX mock: "App registrations" on the Deployment page
 
 THROWAWAY MOCK BRANCH. Never merge it, never open a PR from it. It exists so a
 cloud agent can finish the mock and Juan can review pictures before any ticket
@@ -28,31 +28,31 @@ he approves the pictures.
 
 ## What is on this branch
 
-- `packages/core-frontend/src/mock/AppRegistrationsRow.tsx`: the proposed row,
-  static data, built from the real design-system components.
-- `packages/core-frontend/src/modules/toolbar/components/ExternalAgentAccessPage.tsx`:
-  a 5-line prototype hook that renders the row for admins when
-  `window.__APP_REG__` is set.
+The design moved on 6 December 2026: Juan chose the Deployment page over
+External agent access (see "Decisions" below).
+
+- `packages/core-frontend/src/mock/AppRegistrationsSection.tsx`: the proposed
+  section, static data, built from the real design-system components.
 - `apps/web/mock-app-reg.html` + `apps/web/src/mock-app-reg.tsx`: renders the
-  REAL page on canned data (fetch is stubbed). Screens by `?s=`: `today`,
-  `member`, `closed`, `closed-ok`, `closed-error`, `open`, `open-no-expiry`,
-  `long`, `other`, `menu`, `extending`, `extend-failed`, `extended`,
-  `confirm-secret`, `confirm-remove`, `values`, `registering`,
-  `register-failed`, `reveal`, `reveal-values`, `reveal-other`,
-  `registered`, `empty`, `error`.
+  REAL Deployment page on canned data (fetch is stubbed) and mounts the section
+  through the page's existing `deploymentPanel` slot, so no product file is
+  changed. `ExternalAgentAccessPage.tsx` is back to 0.44.0. States by `?s=`:
+  `today`, `open`, `open-no-expiry`, `long`, `other`, `menu`, `extending`,
+  `extend-failed`, `extended`, `confirm-secret`, `confirm-remove`, `values`,
+  `registering`, `register-failed`, `reveal`, `reveal-values`,
+  `reveal-other`, `registered`, `empty`, `error`.
 - `ux-mock/shoot.mjs`: the screenshot script. With the mock running,
-  `node ux-mock/shoot.mjs` retakes every screen at 1440, 700 and 375.
-- `ux-mock/shots-round-1/`: the first screenshots, kept for comparison. They
-  show the design before the audit.
-- `ux-mock/UX-Mock.md` and `ux-mock/shots-round-2/`: the review document.
-  Every screen in reading order, the never-expires variant, what the audit
-  found, and the open questions at the end. Start there.
-- `ux-mock/audit-2026-12-04/`: the audit by a fresh reviewer (`AUDIT.md`,
-  `index.html`: Not done, 3 of 8), the recheck after the fixes (`recheck/`:
-  Not done, 6 of 8), `quick-check.md` for the repairs after that, and
-  `STATUS.md` with one line per finding. `plan.json` retakes its captures.
-  The audit skill's scripts are not in the repository: fetch them with
-  `get_skill` from the Bevel KB.
+  `node ux-mock/shoot.mjs` retakes every state at 1440, 700 and 375 into
+  `ux-mock/shots-round-3/` (`page` and `today` are the whole page).
+- `ux-mock/UX-Mock.md` and `ux-mock/shots-round-3/`: the review document.
+  Start there.
+- `ux-mock/shots-round-1/`, `ux-mock/shots-round-2/`: the earlier rounds, when
+  it was a row on External agent access. Kept for comparison.
+- `ux-mock/audit-2026-12-04/`: the audits by fresh reviewers (`AUDIT.md` 3 of
+  8, `recheck/` 6 of 8, `recheck-2/` 7 of 8, `recheck-3/` the section on the
+  Deployment page), `quick-check.md`, and `STATUS.md` with one line per finding
+  and Juan's decisions. The audit skill's scripts are not in the repository:
+  fetch them with `get_skill` from the Bevel KB.
 
 Run it: `pnpm install`, `pnpm --filter @bevel-software/platform-shared build`,
 then `npx vite --port 5181 --host 127.0.0.1` in `apps/web`, and open
@@ -60,51 +60,56 @@ then `npx vite --port 5181 --host 127.0.0.1` in `apps/web`, and open
 
 ## The design so far (quick mode of the create-ui-design skill)
 
-- A fourth closed row, admins only, in the same accordion group as API keys.
-  Closed, its right side says the worst state: "1 secret expired" (danger),
-  "1 secret expires soon" (wait), else "3 active".
-- Open: one hint line; then the list; then, under a small "New registration"
+- A card on the Deployment page, admins only, after "What agents are told",
+  built like the page's other cards (title, one blurb, then content). Beside
+  the title it says the worst state: "1 secret expired" (danger), a dot and
+  "1 secret expires soon", else "3 active".
+- The blurb: "For agents that sign in with a client ID and secret, such as
+  Microsoft Copilot." plus "Extending keeps the same secret." where there is
+  something to extend. Then the list; then, under a small "New registration"
   label, a two-way choice (Microsoft Copilot / Another agent, which reveals a
   Redirect address field) and Name + Register. Register is off until filled.
 - Each registration: name (two lines, then cut, whole on hover); a meta line
   that leads with the secret's state in words ("Secret expired 5d ago,
   sign-ins fail", a dot and "Secret expires in 12 days", "Secret expires Sep
-  2, 2027"), then "14 users so far" and last used. One button, "Extend 1
-  year", only where the secret is running out or has run out. The hint says
-  "Extending keeps the same secret." After it, the row says "Secret extended
-  to Dec 4, 2027. Nothing to change in the agent." A failure is said on the
-  same line. A "..." menu on every row: New secret..., Show setup values,
-  Remove registration... The first and the last ask first.
-- Register (and New secret) open "Save the secret for <name> now": the client
-  secret alone, and one closed row "Setup values" with Client ID,
-  Authorization URL, Token URL (also the refresh URL) and Scope, each with
-  copy. "Show setup values" opens the same values without the secret.
+  2, 2027"), then "14 people have signed in" and last used. One button,
+  "Extend 1 year", only where the secret is running out or has run out. After
+  it: "Extended to <date>, nothing to change in the agent". A failure is said
+  on the same line, with "Try again". A "..." menu on every row: New
+  secret..., Show setup values, Remove registration... The first and the last
+  ask first.
+- Register (and New secret) open "Save the secret for <name> now": "For Teams
+  Developer Portal (a link), OAuth client registration. Lost? Use New secret
+  in the ⋯ menu.", the client secret alone, and one closed row "Also needed
+  now, and shown again later" with the five setup values. "Show setup values"
+  opens the same five, and says in its place in the order that the secret was
+  shown only once.
+- The setup values follow Microsoft's form, labels and order: Base URL, Client
+  ID, Authorization endpoint, Token endpoint (also the Refresh endpoint),
+  Scope. One copy button each.
 
 ## Still to do
 
-1. Done: every screenshot was read, at all three widths.
-2. Done another way: the mock was audited with the `audit-ux` skill by a
-   fresh reviewer, and its findings in the mock were fixed. The verdict and
-   what is left are in UX-Mock.md, section "The audit".
-3. Standing rules for any further change: the create-ui-design skill, Hexis's
+1. Done: every screenshot read at all three widths, the mock audited with the
+   `audit-ux` skill by fresh reviewers, and their findings in the mock fixed.
+   The verdict and what is left are in UX-Mock.md.
+2. Standing rules for any further change: the create-ui-design skill, Hexis's
    `KnowledgeBase/Engineering/Knowledge/Hexis/UX-Principles.md` (Bevel KB) and
    Juan's house style: minimal, title plus one action, no explanatory text
    beyond one hint line, one name per thing, no em dashes in UI copy, invented
    people and companies only (acme.com).
-4. Done: the result is `ux-mock/UX-Mock.md` on this branch, readable on
-   GitHub.
-5. Next: Juan answers the four questions below and the fifth the audit
-   raised (four setup values to copy, or one block: F16). Then a full recheck
-   by a fresh reviewer. No ticket and no product code before that.
+3. Next: Juan approves the pictures, or says what to change. No ticket and no
+   product code before that.
 
-## Open questions for Juan (ask, do not decide)
+## Decisions (Juan, 6 December 2026)
 
-1. Expiry: a year with a warning and "Extend 1 year" (as mocked), or no expiry
-   at all for registrations made here, like API keys on the same page?
-2. Place: this row on External agent access (as he asked), or a card on the
-   Deployment page, where PR #509 moved the other workspace-wide setting
-   ("What agents are told")?
-3. Name: "App registrations" (Microsoft's own term for this object) is a taste
-   call.
-4. Which existing clients the list shows: only those with a secret, and what
+1. Setup values: one copy button per value, because the agent's form takes
+   each in its own field. Add the Base URL; use Microsoft's labels and order.
+2. Place: the Deployment page, next to "What agents are told".
+3. Name: "App registrations".
+4. Expiry: a year, with "Extend 1 year".
+
+## Still open for Juan
+
+1. Which existing clients the list shows: only those with a secret, and what
    happens to self-registered ones such as Claude's.

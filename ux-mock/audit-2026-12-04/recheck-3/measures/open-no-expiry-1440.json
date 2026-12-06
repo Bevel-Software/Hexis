@@ -1,0 +1,368 @@
+{
+  "area": {
+    "readingWords": 72,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot."
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 57,
+      "14": 3,
+      "15": 17,
+      "11.5": 207,
+      "12.5": 109
+    },
+    "textStyles": 6,
+    "boxes": 3
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.66,
+  "words": 641,
+  "controls": 10,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save and continue"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 74,
+    "14": 3,
+    "15": 17,
+    "12.5": 213,
+    "10.5": 20,
+    "11.5": 574
+  },
+  "fontWeights": {
+    "400": 735,
+    "500": 112,
+    "600": 54
+  },
+  "boxes": 9,
+  "shadows": 3,
+  "prose": [
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        313,
+        249,
+        672,
+        35
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "WHAT AGENTS ARE TOLD",
+      "ratio": 2.61,
+      "size": 10.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        313,
+        222,
+        151,
+        15
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        556,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        613,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        670,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        650,
+        747,
+        308,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 338,
+      "count": 6
+    },
+    {
+      "x": 313,
+      "count": 3
+    },
+    {
+      "x": 351,
+      "count": 3
+    },
+    {
+      "x": 919,
+      "count": 3
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 919,
+      "onLine": 3,
+      "off": 917,
+      "by": -2,
+      "items": [
+        {
+          "text": "3 active",
+          "box": [
+            917,
+            476,
+            43,
+            17
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "4": 1,
+    "12": 1,
+    "52": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "read": {
+    "hint": "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+    "status": "3 active",
+    "li1": "Acme Copilot\nRegistered Nov 1, 2026 · 14 people have signed in · Last used 1h ago\n⋯",
+    "li2": "Acme Copilot (test)\nRegistered 2w ago · 2 people have signed in · Last used 2h ago\n⋯",
+    "li3": "Helpdesk assistant\nRegistered Sep 2, 2026 · 31 people have signed in · Last used 5m ago\n⋯",
+    "allText": "App registrations\n3 active\n\nFor agents that sign in with a client ID and secret, such as Microsoft Copilot.\n\nAcme Copilot\nRegistered Nov 1, 2026 · 14 people have signed in · Last used 1h ago\n⋯\nAcme Copilot (test)\nRegistered 2w ago · 2 people have signed in · Last used 2h ago\n⋯\nHelpdesk assistant\nRegistered Sep 2, 2026 · 31 people have signed in · Last used 5m ago\n⋯\nNew registration\nMicrosoft Copilot\nAnother agent\nRegister"
+  },
+  "rects": {
+    "row": [
+      313,
+      446,
+      672,
+      405
+    ],
+    "title": [
+      338,
+      471,
+      122,
+      24
+    ],
+    "status": [
+      917,
+      476,
+      43,
+      17
+    ],
+    "hint": [
+      338,
+      499,
+      473,
+      18
+    ],
+    "list": [
+      338,
+      534,
+      622,
+      173
+    ],
+    "li1": [
+      339,
+      535,
+      620,
+      57
+    ],
+    "li2": [
+      339,
+      592,
+      620,
+      57
+    ],
+    "li3": [
+      339,
+      649,
+      620,
+      56
+    ],
+    "li1name": [
+      351,
+      545,
+      556,
+      20
+    ],
+    "li2name": [
+      351,
+      602,
+      556,
+      20
+    ],
+    "li3name": [
+      351,
+      659,
+      556,
+      20
+    ],
+    "li1line": [
+      351,
+      564,
+      556,
+      17
+    ],
+    "li2line": [
+      351,
+      621,
+      556,
+      17
+    ],
+    "li3line": [
+      351,
+      678,
+      556,
+      17
+    ],
+    "extend1": null,
+    "extend2": null,
+    "more1": [
+      919,
+      549,
+      28,
+      28
+    ],
+    "more2": [
+      919,
+      606,
+      28,
+      28
+    ],
+    "more3": [
+      919,
+      663,
+      28,
+      28
+    ],
+    "newlabel": [
+      338,
+      722,
+      622,
+      17
+    ],
+    "choice": [
+      338,
+      745,
+      622,
+      34
+    ],
+    "name": [
+      338,
+      791,
+      531,
+      36
+    ],
+    "redirect": null,
+    "register": [
+      877,
+      791,
+      83,
+      36
+    ],
+    "banner": null,
+    "retry": null,
+    "menu": null,
+    "agentsTold": [
+      313,
+      222,
+      672,
+      184
+    ],
+    "save": [
+      838,
+      139,
+      147,
+      36
+    ]
+  },
+  "share": {
+    "row": 21,
+    "title": 0.2,
+    "status": 0.1,
+    "hint": 0.7,
+    "list": 8.3,
+    "li1": 2.7,
+    "li2": 2.7,
+    "li3": 2.7,
+    "li1name": 0.8,
+    "li2name": 0.8,
+    "li3name": 0.8,
+    "li1line": 0.7,
+    "li2line": 0.7,
+    "li3line": 0.7,
+    "more1": 0.1,
+    "more2": 0.1,
+    "more3": 0.1,
+    "newlabel": 0.8,
+    "choice": 1.6,
+    "name": 1.5,
+    "register": 0.2,
+    "agentsTold": 9.6,
+    "save": 0.4
+  }
+}

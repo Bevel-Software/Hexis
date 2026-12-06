@@ -1,0 +1,189 @@
+{
+  "area": {
+    "readingWords": 105,
+    "sentences": [
+      "Acme Engineering: processes, runbooks and customer playbooks. Look here first for anything",
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, sign-ins fail"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 57,
+      "14": 3,
+      "15": 17,
+      "11.5": 348,
+      "12.5": 167,
+      "13.5": 47
+    },
+    "textStyles": 11,
+    "boxes": 8
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 4.73,
+  "words": 663,
+  "controls": 9,
+  "filled": [],
+  "fontSizes": {
+    "13": 57,
+    "14": 3,
+    "15": 17,
+    "11.5": 348,
+    "12.5": 167,
+    "13.5": 47
+  },
+  "fontWeights": {
+    "400": 447,
+    "500": 158,
+    "600": 34
+  },
+  "boxes": 8,
+  "shadows": 2,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        262,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        389,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        515,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        189,
+        630,
+        127,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 71,
+      "count": 8
+    },
+    {
+      "x": 58,
+      "count": 5
+    },
+    {
+      "x": 276,
+      "count": 3
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 71,
+      "onLine": 8,
+      "off": 72,
+      "by": 1,
+      "items": [
+        {
+          "text": "Could not register Acme Copilot (EU). Tr",
+          "box": [
+            72,
+            777,
+            231,
+            37
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "21": 2,
+    "41": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      33,
+      121,
+      309,
+      730
+    ],
+    "agentsTold": [
+      33,
+      -170,
+      309,
+      250
+    ],
+    "save": [
+      195,
+      -253,
+      147,
+      36
+    ],
+    "extend1": [
+      71,
+      333,
+      106,
+      28
+    ]
+  },
+  "share": {
+    "row": 66.8,
+    "agentsTold": 7.4,
+    "save": 0,
+    "extend1": 0.9
+  }
+}

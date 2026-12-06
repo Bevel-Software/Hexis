@@ -1,0 +1,224 @@
+{
+  "area": {
+    "readingWords": 17,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot."
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Register"
+      ],
+      "quiet": 0
+    },
+    "textSizes": {
+      "13": 8,
+      "15": 17,
+      "12.5": 109
+    },
+    "textStyles": 4,
+    "boxes": 2
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.46,
+  "words": 583,
+  "controls": 8,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save and continue"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 25,
+    "15": 28,
+    "12.5": 492,
+    "11.5": 403,
+    "10.5": 20
+  },
+  "fontWeights": {
+    "400": 804,
+    "500": 99,
+    "600": 65
+  },
+  "boxes": 9,
+  "shadows": 3,
+  "prose": [
+    {
+      "words": 48,
+      "text": "Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register it once with your Claude organization, then mark it registered below: u",
+      "box": [
+        66,
+        71,
+        473,
+        73
+      ]
+    },
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        41,
+        443,
+        618,
+        35
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "WHAT AGENTS ARE TOLD",
+      "ratio": 2.61,
+      "size": 10.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        417,
+        151,
+        15
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        351,
+        746,
+        281,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 66,
+      "count": 7
+    },
+    {
+      "x": 41,
+      "count": 3
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 2,
+    "12": 1,
+    "62": 1,
+    "67": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "read": {
+    "hint": "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+    "status": "",
+    "allText": "App registrations\n\nFor agents that sign in with a client ID and secret, such as Microsoft Copilot.\n\nMicrosoft Copilot\nAnother agent\nRegister"
+  },
+  "rects": {
+    "row": [
+      41,
+      657,
+      618,
+      194
+    ],
+    "title": [
+      66,
+      682,
+      122,
+      24
+    ],
+    "status": [
+      634,
+      699,
+      0,
+      0
+    ],
+    "hint": [
+      66,
+      710,
+      473,
+      18
+    ],
+    "list": null,
+    "li1": null,
+    "li2": null,
+    "li3": null,
+    "li1name": null,
+    "li2name": null,
+    "li3name": null,
+    "li1line": null,
+    "li2line": null,
+    "li3line": null,
+    "extend1": null,
+    "extend2": null,
+    "more1": null,
+    "more2": null,
+    "more3": null,
+    "newlabel": null,
+    "choice": [
+      66,
+      744,
+      568,
+      34
+    ],
+    "name": [
+      66,
+      790,
+      477,
+      36
+    ],
+    "redirect": null,
+    "register": [
+      551,
+      790,
+      83,
+      36
+    ],
+    "banner": null,
+    "retry": null,
+    "menu": null,
+    "agentsTold": [
+      41,
+      417,
+      618,
+      200
+    ],
+    "save": [
+      512,
+      333,
+      147,
+      36
+    ]
+  },
+  "share": {
+    "row": 19,
+    "title": 0.5,
+    "status": 0,
+    "hint": 1.4,
+    "choice": 3.1,
+    "name": 2.7,
+    "register": 0.5,
+    "agentsTold": 19.6,
+    "save": 0.8
+  }
+}

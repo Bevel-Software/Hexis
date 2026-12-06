@@ -1,0 +1,180 @@
+{
+  "area": {
+    "readingWords": 43,
+    "sentences": [
+      "Save the secret for Acme Copilot (EU) now",
+      ". Lost? Use New secret in the ⋯ menu.",
+      "Your browser did not allow copying. The text is selected: press ⌘C or Ctrl+C."
+    ],
+    "choices": 0,
+    "toCopy": 1,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 2
+    },
+    "textSizes": {
+      "13": 60,
+      "14": 11,
+      "12.5": 206,
+      "11.5": 106
+    },
+    "textStyles": 8,
+    "boxes": 1
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 3.7,
+  "words": 62,
+  "controls": 4,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 60,
+    "14": 11,
+    "12.5": 206,
+    "11.5": 106
+  },
+  "fontWeights": {
+    "400": 323,
+    "500": 19,
+    "600": 41
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [
+    {
+      "name": "Also needed now, and shown again later: base URL, client ID, endpoints",
+      "box": [
+        449,
+        497,
+        542,
+        18
+      ]
+    }
+  ],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [
+    {
+      "text": "Copy failed",
+      "box": [
+        448,
+        461,
+        1,
+        1
+      ],
+      "hidden": 74
+    }
+  ],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 449,
+      "count": 5
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 2,
+    "25": 1,
+    "52": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy client secret",
+  "read": {
+    "dialogText": "Save the secret for Acme Copilot (EU) now\n\nFor Teams Developer Portal, OAuth client registration. Lost? Use New secret in the ⋯ menu.\n\nClient secret, shown only now\nhxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi\nCopy failed\n\nYour browser did not allow copying. The text is selected: press ⌘C or Ctrl+C.\n\nAlso needed now, and shown again later: base URL, client ID, endpoints, scope\nDone: I’ve saved it",
+    "dialogTextLater": "Save the secret for Acme Copilot (EU) now\n\nFor Teams Developer Portal, OAuth client registration. Lost? Use New secret in the ⋯ menu.\n\nClient secret, shown only now\nhxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi\nCopy failed\n\nYour browser did not allow copying. The text is selected: press ⌘C or Ctrl+C.\n\nAlso needed now, and shown again later: base URL, client ID, endpoints, scope\nDone: I’ve saved it"
+  },
+  "rects": {
+    "dialog": [
+      432,
+      311,
+      576,
+      277
+    ],
+    "dtitle": [
+      449,
+      324,
+      266,
+      20
+    ],
+    "dhint": [
+      449,
+      369,
+      542,
+      19
+    ],
+    "link": [
+      472,
+      370,
+      141,
+      15
+    ],
+    "done": [
+      845,
+      540,
+      146,
+      36
+    ],
+    "copy1": [
+      959,
+      430,
+      24,
+      24
+    ],
+    "copy2": null,
+    "copy3": null,
+    "copy4": null,
+    "copy5": null,
+    "copy6": null,
+    "valuesrow": [
+      449,
+      497,
+      542,
+      18
+    ],
+    "secretnote": [
+      449,
+      400,
+      542,
+      85
+    ],
+    "confirm": null,
+    "cancel": null,
+    "row": [
+      313,
+      411,
+      672,
+      440
+    ]
+  },
+  "share": {
+    "dialog": 12.3,
+    "dtitle": 0.4,
+    "dhint": 0.8,
+    "link": 0.2,
+    "done": 0.4,
+    "copy1": 0,
+    "valuesrow": 0.8,
+    "secretnote": 3.6,
+    "row": 22.8
+  }
+}

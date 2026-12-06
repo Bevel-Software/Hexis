@@ -1,0 +1,245 @@
+{
+  "area": {
+    "readingWords": 91,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Acme Copilot for the customer service department in Northern Europe (production tenant)",
+      "Secret expired 5d ago, sign-ins fail"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 193,
+      "14": 3,
+      "15": 17,
+      "11.5": 239,
+      "12.5": 167
+    },
+    "textStyles": 9,
+    "boxes": 5
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.74,
+  "words": 666,
+  "controls": 11,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save and continue"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 210,
+    "14": 3,
+    "15": 17,
+    "10.5": 20,
+    "11.5": 606,
+    "12.5": 167
+  },
+  "fontWeights": {
+    "400": 642,
+    "500": 327,
+    "600": 54
+  },
+  "boxes": 10,
+  "shadows": 3,
+  "prose": [
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        313,
+        175,
+        672,
+        35
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "WHAT AGENTS ARE TOLD",
+      "ratio": 2.61,
+      "size": 10.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        313,
+        148,
+        151,
+        15
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        518,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        603,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        670,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        650,
+        747,
+        308,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 338,
+      "count": 4
+    },
+    {
+      "x": 313,
+      "count": 3
+    },
+    {
+      "x": 351,
+      "count": 3
+    },
+    {
+      "x": 919,
+      "count": 3
+    },
+    {
+      "x": 801,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 1,
+    "52": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      313,
+      372,
+      672,
+      479
+    ],
+    "li1": [
+      339,
+      479,
+      620,
+      93
+    ],
+    "li2": [
+      339,
+      572,
+      620,
+      77
+    ],
+    "li1name": [
+      351,
+      489,
+      438,
+      39
+    ],
+    "li2name": [
+      351,
+      582,
+      438,
+      39
+    ],
+    "extend1": [
+      801,
+      511,
+      106,
+      28
+    ],
+    "extend2": [
+      801,
+      596,
+      106,
+      28
+    ],
+    "more1": [
+      919,
+      511,
+      28,
+      28
+    ],
+    "more2": [
+      919,
+      596,
+      28,
+      28
+    ]
+  },
+  "share": {
+    "row": 24.8,
+    "li1": 4.5,
+    "li2": 3.7,
+    "li1name": 1.3,
+    "li2name": 1.3,
+    "extend1": 0.2,
+    "extend2": 0.2,
+    "more1": 0.1,
+    "more2": 0.1
+  }
+}

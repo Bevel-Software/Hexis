@@ -61,5 +61,10 @@ The verdict above stands until a fresh reviewer rechecks. What the builder chang
 
 The move makes the mock a new layout, so `recheck-2/` judged a page the section is no longer on. Its findings on words still apply (F17, F22 to F25); its findings on placement do not.
 
-**Next:** a full recheck by a fresh reviewer, of the section on the Deployment page.
+**After the recheck in `recheck-3/` (5 of 8):**
+
+- The owner, 6 December 2026, on row 4 (the section sits about 3.3 screens down the Deployment page and nothing on the first screen said a secret expired): one line at the top of the Deployment page, only while a secret has expired or expires soon, with one action that goes to the section. Nothing shows when all is well. Drawn in `first` and `first-soon`.
+- The builder repaired F27 (the agent switch is gone: the redirect URL is one optional field, "Redirect URL, empty for Copilot"), F28 (the count reads "14 people sign in with it", the words of the remove confirm), F29 (the place is plain text in the secret dialog, so focus opens on "Copy client secret"; measured at three widths), F30 (each registration is two lines below its name: the secret's state, then a plain sentence of facts with no "·"), and words that later fresh readers stumbled on (the top line names the registration; the dialogs say "⋯ on its row"; the closed row says the values are for the portal). Unverified by a reviewer.
+
+**Next:** a full recheck by a fresh reviewer.
 

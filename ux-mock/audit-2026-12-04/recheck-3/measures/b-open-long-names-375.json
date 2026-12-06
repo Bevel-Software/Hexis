@@ -1,0 +1,204 @@
+{
+  "area": {
+    "readingWords": 88,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Acme Copilot for the customer service department in Northern Europe (production tenant)",
+      "Secret expired 5d ago, sign-ins fail"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 193,
+      "14": 3,
+      "15": 17,
+      "11.5": 236,
+      "12.5": 167
+    },
+    "textStyles": 9,
+    "boxes": 5
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 4.69,
+  "words": 663,
+  "controls": 10,
+  "filled": [],
+  "fontSizes": {
+    "13": 193,
+    "14": 3,
+    "15": 17,
+    "11.5": 422,
+    "12.5": 167
+  },
+  "fontWeights": {
+    "400": 458,
+    "500": 310,
+    "600": 34
+  },
+  "boxes": 9,
+  "shadows": 2,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        296,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        442,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        588,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        189,
+        703,
+        127,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 71,
+      "count": 8
+    },
+    {
+      "x": 58,
+      "count": 5
+    },
+    {
+      "x": 276,
+      "count": 3
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "21": 2,
+    "41": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      33,
+      155,
+      309,
+      696
+    ],
+    "li1": [
+      59,
+      279,
+      257,
+      146
+    ],
+    "li2": [
+      59,
+      425,
+      257,
+      146
+    ],
+    "li1name": [
+      71,
+      289,
+      193,
+      39
+    ],
+    "li2name": [
+      71,
+      435,
+      193,
+      39
+    ],
+    "extend1": [
+      71,
+      386,
+      106,
+      28
+    ],
+    "extend2": [
+      71,
+      532,
+      106,
+      28
+    ],
+    "more1": [
+      276,
+      289,
+      28,
+      28
+    ],
+    "more2": [
+      276,
+      435,
+      28,
+      28
+    ]
+  },
+  "share": {
+    "row": 63.7,
+    "li1": 11.1,
+    "li2": 11.1,
+    "li1name": 2.2,
+    "li2name": 2.2,
+    "extend1": 0.9,
+    "extend2": 0.9,
+    "more1": 0.2,
+    "more2": 0.2
+  }
+}

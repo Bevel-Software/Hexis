@@ -1,0 +1,126 @@
+{
+  "area": {
+    "readingWords": 25,
+    "sentences": [
+      "people who sign in with it lose access, and it cannot be brought back."
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Cancel",
+        "Remove"
+      ],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 19,
+      "12.5": 115
+    },
+    "textStyles": 4,
+    "boxes": 2
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 3.7,
+  "words": 24,
+  "controls": 3,
+  "filled": [],
+  "fontSizes": {
+    "13": 19,
+    "12.5": 115
+  },
+  "fontWeights": {
+    "400": 82,
+    "500": 33,
+    "600": 19
+  },
+  "boxes": 3,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 513,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "27": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Close",
+  "read": {
+    "focusAtOpen": "Close",
+    "dialogText": "Remove registration\n\nRemove “Acme Copilot (test)”? The 2 people who sign in with it lose access, and it cannot be brought back.\n\nCancel\nRemove"
+  },
+  "rects": {
+    "dialog": [
+      496,
+      369,
+      448,
+      163
+    ],
+    "dtitle": [
+      513,
+      384,
+      126,
+      20
+    ],
+    "dhint": [
+      513,
+      431,
+      414,
+      34
+    ],
+    "link": null,
+    "done": null,
+    "copy1": null,
+    "copy2": null,
+    "copy3": null,
+    "copy4": null,
+    "copy5": null,
+    "copy6": null,
+    "valuesrow": null,
+    "secretnote": null,
+    "confirm": [
+      853,
+      490,
+      74,
+      28
+    ],
+    "cancel": [
+      778,
+      490,
+      68,
+      28
+    ],
+    "row": [
+      313,
+      411,
+      672,
+      440
+    ]
+  },
+  "share": {
+    "dialog": 5.6,
+    "dtitle": 0.2,
+    "dhint": 1.1,
+    "confirm": 0.2,
+    "cancel": 0.1,
+    "row": 22.8
+  }
+}

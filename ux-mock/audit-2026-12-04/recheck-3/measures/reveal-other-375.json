@@ -1,0 +1,144 @@
+{
+  "area": {
+    "readingWords": 26,
+    "sentences": [
+      "Save the secret for Helpdesk assistant now",
+      ". Lost? Use New secret in the ⋯ menu."
+    ],
+    "choices": 0,
+    "toCopy": 1,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 61,
+      "12.5": 183,
+      "11.5": 29
+    },
+    "textStyles": 5,
+    "boxes": 1
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 4.64,
+  "words": 43,
+  "controls": 3,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 61,
+    "12.5": 183,
+    "11.5": 29
+  },
+  "fontWeights": {
+    "400": 212,
+    "500": 19,
+    "600": 42
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 33,
+      "count": 4
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 1,
+    "25": 1,
+    "76": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy client secret",
+  "read": {
+    "focusAtOpen": "Copy client secret",
+    "dialogText": "Save the secret for Helpdesk assistant now\n\nFor the agent’s OAuth settings. Lost? Use New secret in the ⋯ menu.\n\nClient secret, shown only now\nhxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi\nAlso needed now, and shown again later: base URL, client ID, endpoints, scope\nDone: I’ve saved it"
+  },
+  "rects": {
+    "dialog": [
+      16,
+      295,
+      343,
+      310
+    ],
+    "dtitle": [
+      33,
+      308,
+      271,
+      20
+    ],
+    "dhint": [
+      33,
+      353,
+      309,
+      38
+    ],
+    "link": null,
+    "done": [
+      196,
+      556,
+      146,
+      36
+    ],
+    "copy1": [
+      310,
+      433,
+      24,
+      24
+    ],
+    "copy2": null,
+    "copy3": null,
+    "copy4": null,
+    "copy5": null,
+    "copy6": null,
+    "valuesrow": [
+      33,
+      495,
+      309,
+      36
+    ],
+    "secretnote": null,
+    "confirm": null,
+    "cancel": null,
+    "row": [
+      33,
+      194,
+      309,
+      657
+    ]
+  },
+  "share": {
+    "dialog": 31.5,
+    "dtitle": 1.6,
+    "dhint": 3.4,
+    "done": 1.5,
+    "copy1": 0.2,
+    "valuesrow": 3.3,
+    "row": 60.1
+  }
+}

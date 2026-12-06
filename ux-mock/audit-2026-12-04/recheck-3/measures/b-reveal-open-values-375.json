@@ -1,0 +1,191 @@
+{
+  "area": {
+    "readingWords": 40,
+    "sentences": [
+      "Save the secret for Acme Copilot (EU) now",
+      ". Lost? Use New secret in the ⋯ menu.",
+      "Token endpoint, also the Refresh endpoint"
+    ],
+    "choices": 0,
+    "toCopy": 6,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 7
+    },
+    "textSizes": {
+      "13": 60,
+      "12.5": 342,
+      "11.5": 114
+    },
+    "textStyles": 6,
+    "boxes": 6
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 4.64,
+  "words": 64,
+  "controls": 9,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 60,
+    "12.5": 342,
+    "11.5": 114
+  },
+  "fontWeights": {
+    "400": 456,
+    "500": 19,
+    "600": 41
+  },
+  "boxes": 7,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 33,
+      "count": 9
+    },
+    {
+      "x": 34,
+      "count": 6
+    },
+    {
+      "x": 310,
+      "count": 6
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "8": 1,
+    "12": 1,
+    "25": 1,
+    "54": 2,
+    "72": 2,
+    "76": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Also needed now, and shown again later: base URL, client ID, endpoints",
+  "read": {
+    "valuesOpen": ""
+  },
+  "rects": {
+    "dialog": [
+      16,
+      100,
+      343,
+      700
+    ],
+    "dtitle": [
+      33,
+      113,
+      266,
+      20
+    ],
+    "dhint": [
+      33,
+      158,
+      309,
+      38
+    ],
+    "link": [
+      56,
+      159,
+      141,
+      15
+    ],
+    "done": [
+      196,
+      751,
+      146,
+      36
+    ],
+    "copy1": [
+      310,
+      238,
+      24,
+      24
+    ],
+    "copy2": [
+      310,
+      375,
+      24,
+      24
+    ],
+    "copy3": [
+      310,
+      446,
+      24,
+      24
+    ],
+    "copy4": [
+      310,
+      535,
+      24,
+      24
+    ],
+    "copy5": [
+      310,
+      624,
+      24,
+      24
+    ],
+    "copy6": [
+      310,
+      694,
+      24,
+      24
+    ],
+    "valuesrow": [
+      33,
+      300,
+      309,
+      36
+    ],
+    "secretnote": null,
+    "confirm": null,
+    "cancel": null,
+    "row": [
+      33,
+      194,
+      309,
+      657
+    ]
+  },
+  "share": {
+    "dialog": 71.1,
+    "dtitle": 1.5,
+    "dhint": 3.4,
+    "link": 0.6,
+    "done": 1.5,
+    "copy1": 0.2,
+    "copy2": 0.2,
+    "copy3": 0.2,
+    "copy4": 0.2,
+    "copy5": 0.2,
+    "copy6": 0.2,
+    "valuesrow": 3.3,
+    "row": 60.1
+  }
+}

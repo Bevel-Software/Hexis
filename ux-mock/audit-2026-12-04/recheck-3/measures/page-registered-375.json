@@ -1,0 +1,177 @@
+{
+  "area": {
+    "readingWords": 107,
+    "sentences": [
+      "Acme Engineering: processes, runbooks and customer playbooks. Look here first for anything",
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, sign-ins fail"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 4
+    },
+    "textSizes": {
+      "13": 74,
+      "14": 4,
+      "15": 17,
+      "11.5": 386,
+      "12.5": 167
+    },
+    "textStyles": 10,
+    "boxes": 8
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 4.73,
+  "words": 667,
+  "controls": 10,
+  "filled": [],
+  "fontSizes": {
+    "13": 74,
+    "14": 4,
+    "15": 17,
+    "11.5": 386,
+    "12.5": 167
+  },
+  "fontWeights": {
+    "400": 439,
+    "500": 175,
+    "600": 34
+  },
+  "boxes": 8,
+  "shadows": 2,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        261,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        335,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        462,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        588,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        189,
+        702,
+        127,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 71,
+      "count": 10
+    },
+    {
+      "x": 58,
+      "count": 5
+    },
+    {
+      "x": 276,
+      "count": 4
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "21": 2,
+    "38": 1,
+    "41": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      33,
+      120,
+      309,
+      731
+    ],
+    "agentsTold": [
+      33,
+      -171,
+      309,
+      250
+    ],
+    "save": [
+      195,
+      -254,
+      147,
+      36
+    ],
+    "extend1": null
+  },
+  "share": {
+    "row": 66.9,
+    "agentsTold": 7.3,
+    "save": 0
+  }
+}

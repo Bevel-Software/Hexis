@@ -1,0 +1,368 @@
+{
+  "area": {
+    "readingWords": 83,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, sign-ins fail"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 57,
+      "14": 3,
+      "15": 17,
+      "11.5": 239,
+      "12.5": 167
+    },
+    "textStyles": 9,
+    "boxes": 5
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.7,
+  "words": 658,
+  "controls": 12,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save and continue"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 74,
+    "14": 3,
+    "15": 17,
+    "12.5": 189,
+    "10.5": 20,
+    "11.5": 606
+  },
+  "fontWeights": {
+    "400": 642,
+    "500": 213,
+    "600": 54
+  },
+  "boxes": 11,
+  "shadows": 3,
+  "prose": [
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        313,
+        214,
+        672,
+        35
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "WHAT AGENTS ARE TOLD",
+      "ratio": 2.61,
+      "size": 10.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        313,
+        187,
+        151,
+        15
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        547,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        613,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        670,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        650,
+        747,
+        308,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 338,
+      "count": 5
+    },
+    {
+      "x": 313,
+      "count": 3
+    },
+    {
+      "x": 351,
+      "count": 3
+    },
+    {
+      "x": 919,
+      "count": 3
+    },
+    {
+      "x": 801,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 1,
+    "52": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "read": {
+    "hint": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "status": "1 secret expired",
+    "li1": "Acme Copilot\nSecret expired 5d ago, sign-ins fail · 14 people have signed in · Last used 1w ago\nExtend 1 year\n⋯",
+    "li2": "Acme Copilot (test)\nSecret expires in 12 days · 2 people have signed in · Last used 2h ago\nExtend 1 year\n⋯",
+    "li3": "Helpdesk assistant\nSecret expires Sep 2, 2027 · 31 people have signed in · Last used 5m ago\n⋯",
+    "allText": "App registrations\n1 secret expired\n\nFor agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.\n\nAcme Copilot\nSecret expired 5d ago, sign-ins fail · 14 people have signed in · Last used 1w ago\nExtend 1 year\n⋯\nAcme Copilot (test)\nSecret expires in 12 days · 2 people have signed in · Last used 2h ago\nExtend 1 year\n⋯\nHelpdesk assistant\nSecret expires Sep 2, 2027 · 31 people have signed in · Last used 5m ago\n⋯\nNew registration\nMicrosoft Copilot\nAnother agent\nRegister"
+  },
+  "rects": {
+    "row": [
+      313,
+      411,
+      672,
+      440
+    ],
+    "title": [
+      338,
+      436,
+      122,
+      24
+    ],
+    "status": [
+      874,
+      441,
+      86,
+      17
+    ],
+    "hint": [
+      338,
+      464,
+      473,
+      36
+    ],
+    "list": [
+      338,
+      517,
+      622,
+      189
+    ],
+    "li1": [
+      339,
+      518,
+      620,
+      74
+    ],
+    "li2": [
+      339,
+      592,
+      620,
+      57
+    ],
+    "li3": [
+      339,
+      649,
+      620,
+      56
+    ],
+    "li1name": [
+      351,
+      528,
+      438,
+      20
+    ],
+    "li2name": [
+      351,
+      602,
+      438,
+      20
+    ],
+    "li3name": [
+      351,
+      659,
+      556,
+      20
+    ],
+    "li1line": [
+      351,
+      547,
+      438,
+      33
+    ],
+    "li2line": [
+      351,
+      621,
+      438,
+      17
+    ],
+    "li3line": [
+      351,
+      678,
+      556,
+      17
+    ],
+    "extend1": [
+      801,
+      540,
+      106,
+      28
+    ],
+    "extend2": [
+      801,
+      606,
+      106,
+      28
+    ],
+    "more1": [
+      919,
+      540,
+      28,
+      28
+    ],
+    "more2": [
+      919,
+      606,
+      28,
+      28
+    ],
+    "more3": [
+      919,
+      663,
+      28,
+      28
+    ],
+    "newlabel": [
+      338,
+      722,
+      622,
+      17
+    ],
+    "choice": [
+      338,
+      745,
+      622,
+      34
+    ],
+    "name": [
+      338,
+      791,
+      531,
+      36
+    ],
+    "redirect": null,
+    "register": [
+      877,
+      791,
+      83,
+      36
+    ],
+    "banner": null,
+    "retry": null,
+    "menu": null,
+    "agentsTold": [
+      313,
+      187,
+      672,
+      184
+    ],
+    "save": [
+      838,
+      104,
+      147,
+      36
+    ]
+  },
+  "share": {
+    "row": 22.8,
+    "title": 0.2,
+    "status": 0.1,
+    "hint": 1.3,
+    "list": 9.1,
+    "li1": 3.5,
+    "li2": 2.7,
+    "li3": 2.7,
+    "li1name": 0.7,
+    "li2name": 0.7,
+    "li3name": 0.8,
+    "li1line": 1.1,
+    "li2line": 0.6,
+    "li3line": 0.7,
+    "extend1": 0.2,
+    "extend2": 0.2,
+    "more1": 0.1,
+    "more2": 0.1,
+    "more3": 0.1,
+    "newlabel": 0.8,
+    "choice": 1.6,
+    "name": 1.5,
+    "register": 0.2,
+    "agentsTold": 9.6,
+    "save": 0.4
+  }
+}

@@ -1,0 +1,494 @@
+{
+  "area": {
+    "readingWords": 0,
+    "sentences": [],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [],
+      "quiet": 0
+    },
+    "textSizes": {},
+    "textStyles": 0,
+    "boxes": 0
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.7,
+  "words": 658,
+  "controls": 5,
+  "filled": [],
+  "fontSizes": {
+    "15": 35,
+    "12.5": 266,
+    "11.5": 934
+  },
+  "fontWeights": {
+    "400": 1065,
+    "500": 74,
+    "600": 96
+  },
+  "boxes": 7,
+  "shadows": 2,
+  "prose": [
+    {
+      "words": 34,
+      "text": "Where everything lives, together in one git repository: knowledge, skills and tools. Connect one (an empty repository is fine, it will be set up for you) and te",
+      "box": [
+        338,
+        174,
+        473,
+        54
+      ]
+    },
+    {
+      "words": 29,
+      "text": "Where your knowledge, skills and tools are stored. Copy the address from your repository page: GitHub, GitLab, Bitbucket and Azure DevOps all work. A brand-new ",
+      "box": [
+        338,
+        315,
+        622,
+        33
+      ]
+    },
+    {
+      "words": 39,
+      "text": "Only change this if the same repository was moved or renamed. Pointing it at a different repository does not carry anything over: the knowledge, skills and tool",
+      "box": [
+        338,
+        354,
+        622,
+        50
+      ]
+    },
+    {
+      "words": 27,
+      "text": "Lets this deployment read and write that repository. Create one in your git provider with read and write access to it. Stored encrypted, and never shown again.",
+      "box": [
+        338,
+        491,
+        622,
+        33
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "Checks the address and token against the host, loo",
+      "ratio": 2.35,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#f4f3f0",
+      "box": [
+        355,
+        605,
+        540,
+        17
+      ]
+    },
+    {
+      "text": "Where your knowledge, skills and tools are stored.",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        338,
+        315,
+        622,
+        33
+      ]
+    },
+    {
+      "text": "Lets this deployment read and write that repositor",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        338,
+        491,
+        622,
+        33
+      ]
+    },
+    {
+      "text": "The top-level folder in the repository that holds ",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        338,
+        726,
+        622,
+        33
+      ]
+    },
+    {
+      "text": "The top-level folder that holds shared skills. The",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        338,
+        846,
+        622,
+        33
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 338,
+      "count": 11
+    },
+    {
+      "x": 355,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 5,
+    "6": 1,
+    "45": 3,
+    "160": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Knowledge folder",
+  "tabWalk": [
+    {
+      "name": "Extend 1 year",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        801,
+        540,
+        106,
+        28
+      ]
+    },
+    {
+      "name": "More actions for Acme Copilot",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        919,
+        540,
+        28,
+        28
+      ]
+    },
+    {
+      "name": "Extend 1 year",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        801,
+        606,
+        106,
+        28
+      ]
+    },
+    {
+      "name": "More actions for Acme Copilot (test)",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        919,
+        606,
+        28,
+        28
+      ]
+    },
+    {
+      "name": "More actions for Helpdesk assistant",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        919,
+        663,
+        28,
+        28
+      ]
+    },
+    {
+      "name": "Microsoft Copilot",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        340,
+        747,
+        308,
+        30
+      ]
+    },
+    {
+      "name": "Name of the new registration",
+      "tag": "input",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        338,
+        791,
+        531,
+        36
+      ]
+    },
+    {
+      "name": null,
+      "inDialog": null
+    },
+    {
+      "name": "https://git.acme.com/acme/knowledge.git",
+      "tag": "input",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        338,
+        274,
+        622,
+        38
+      ]
+    },
+    {
+      "name": "Saved. Type to replace",
+      "tag": "input",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        338,
+        449,
+        622,
+        38
+      ]
+    },
+    {
+      "name": "Test connection",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        355,
+        565,
+        122,
+        28
+      ]
+    },
+    {
+      "name": "KnowledgeBase",
+      "tag": "input",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        338,
+        684,
+        622,
+        38
+      ]
+    }
+  ],
+  "rects": {
+    "row": [
+      313,
+      2841,
+      672,
+      440
+    ],
+    "title": [
+      338,
+      2866,
+      122,
+      24
+    ],
+    "status": [
+      874,
+      2871,
+      86,
+      17
+    ],
+    "hint": [
+      338,
+      2894,
+      473,
+      36
+    ],
+    "list": [
+      338,
+      2947,
+      622,
+      189
+    ],
+    "li1": [
+      339,
+      2948,
+      620,
+      74
+    ],
+    "li2": [
+      339,
+      3022,
+      620,
+      57
+    ],
+    "li3": [
+      339,
+      3079,
+      620,
+      56
+    ],
+    "li1name": [
+      351,
+      2958,
+      438,
+      20
+    ],
+    "li2name": [
+      351,
+      3032,
+      438,
+      20
+    ],
+    "li3name": [
+      351,
+      3089,
+      556,
+      20
+    ],
+    "li1line": [
+      351,
+      2977,
+      438,
+      33
+    ],
+    "li2line": [
+      351,
+      3051,
+      438,
+      17
+    ],
+    "li3line": [
+      351,
+      3108,
+      556,
+      17
+    ],
+    "extend1": [
+      801,
+      2970,
+      106,
+      28
+    ],
+    "extend2": [
+      801,
+      3036,
+      106,
+      28
+    ],
+    "more1": [
+      919,
+      2970,
+      28,
+      28
+    ],
+    "more2": [
+      919,
+      3036,
+      28,
+      28
+    ],
+    "more3": [
+      919,
+      3093,
+      28,
+      28
+    ],
+    "newlabel": [
+      338,
+      3152,
+      622,
+      17
+    ],
+    "choice": [
+      338,
+      3175,
+      622,
+      34
+    ],
+    "name": [
+      338,
+      3221,
+      531,
+      36
+    ],
+    "redirect": null,
+    "register": [
+      877,
+      3221,
+      83,
+      36
+    ],
+    "banner": null,
+    "retry": null,
+    "menu": null,
+    "agentsTold": [
+      313,
+      2617,
+      672,
+      184
+    ],
+    "save": [
+      838,
+      2534,
+      147,
+      36
+    ]
+  },
+  "share": {
+    "row": 0,
+    "title": 0,
+    "status": 0,
+    "hint": 0,
+    "list": 0,
+    "li1": 0,
+    "li2": 0,
+    "li3": 0,
+    "li1name": 0,
+    "li2name": 0,
+    "li3name": 0,
+    "li1line": 0,
+    "li2line": 0,
+    "li3line": 0,
+    "extend1": 0,
+    "extend2": 0,
+    "more1": 0,
+    "more2": 0,
+    "more3": 0,
+    "newlabel": 0,
+    "choice": 0,
+    "name": 0,
+    "register": 0,
+    "agentsTold": 0,
+    "save": 0
+  }
+}

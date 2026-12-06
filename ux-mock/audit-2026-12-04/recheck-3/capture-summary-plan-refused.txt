@@ -1,0 +1,1 @@
+x-reveal-copy-refused-1440: folds 3.7, words 62, filled 1x#1b76d0, sizes 4, boxes 2, shadows 1, prose 0, small 1, unnamed 0, contrast 0, clipped 1, scrollX 0, lines 1, off-line 0, uneven 0, AREA reading 43w, choices 0, to copy 1, filled 1, outlined 0, sizes 4, styles 8, boxes 1

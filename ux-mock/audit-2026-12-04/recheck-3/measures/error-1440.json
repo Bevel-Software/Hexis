@@ -1,0 +1,241 @@
+{
+  "area": {
+    "readingWords": 26,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Could not load the app registrations."
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Retry",
+        "Register"
+      ],
+      "quiet": 0
+    },
+    "textSizes": {
+      "13": 8,
+      "15": 17,
+      "11.5": 19,
+      "12.5": 109,
+      "13.5": 37
+    },
+    "textStyles": 7,
+    "boxes": 3
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.5,
+  "words": 593,
+  "controls": 9,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save and continue"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 25,
+    "15": 28,
+    "12.5": 492,
+    "11.5": 422,
+    "10.5": 20,
+    "13.5": 37
+  },
+  "fontWeights": {
+    "400": 855,
+    "500": 104,
+    "600": 65
+  },
+  "boxes": 10,
+  "shadows": 3,
+  "prose": [
+    {
+      "words": 48,
+      "text": "Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register it once with your Claude organization, then mark it registered below: u",
+      "box": [
+        338,
+        22,
+        473,
+        73
+      ]
+    },
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        313,
+        395,
+        672,
+        35
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "WHAT AGENTS ARE TOLD",
+      "ratio": 2.61,
+      "size": 10.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        313,
+        368,
+        151,
+        15
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        650,
+        746,
+        308,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 338,
+      "count": 7
+    },
+    {
+      "x": 313,
+      "count": 3
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 2,
+    "12": 1,
+    "67": 1,
+    "127": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "read": {
+    "hint": "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+    "status": "Could not load",
+    "allText": "App registrations\nCould not load\n\nFor agents that sign in with a client ID and secret, such as Microsoft Copilot.\n\nCould not load the app registrations.\nRetry\nMicrosoft Copilot\nAnother agent\nRegister"
+  },
+  "rects": {
+    "row": [
+      313,
+      592,
+      672,
+      258
+    ],
+    "title": [
+      338,
+      617,
+      122,
+      24
+    ],
+    "status": [
+      881,
+      622,
+      79,
+      17
+    ],
+    "hint": [
+      338,
+      645,
+      473,
+      18
+    ],
+    "list": null,
+    "li1": null,
+    "li2": null,
+    "li3": null,
+    "li1name": null,
+    "li2name": null,
+    "li3name": null,
+    "li1line": null,
+    "li2line": null,
+    "li3line": null,
+    "extend1": null,
+    "extend2": null,
+    "more1": null,
+    "more2": null,
+    "more3": null,
+    "newlabel": null,
+    "choice": [
+      338,
+      744,
+      622,
+      34
+    ],
+    "name": [
+      338,
+      790,
+      531,
+      36
+    ],
+    "redirect": null,
+    "register": [
+      877,
+      790,
+      83,
+      36
+    ],
+    "banner": [
+      338,
+      680,
+      622,
+      49
+    ],
+    "retry": [
+      895,
+      692,
+      51,
+      25
+    ],
+    "menu": null,
+    "agentsTold": [
+      313,
+      368,
+      672,
+      184
+    ],
+    "save": [
+      838,
+      285,
+      147,
+      36
+    ]
+  },
+  "share": {
+    "row": 13.4,
+    "title": 0.2,
+    "status": 0.1,
+    "hint": 0.7,
+    "choice": 1.6,
+    "name": 1.5,
+    "register": 0.2,
+    "banner": 2.3,
+    "retry": 0.1,
+    "agentsTold": 9.6,
+    "save": 0.4
+  }
+}

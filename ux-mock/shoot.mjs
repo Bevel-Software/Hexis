@@ -15,7 +15,7 @@ try {
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
-const ALL = 'today,page,open,open-no-expiry,long,other,menu,extending,extend-failed,extended,confirm-secret,confirm-remove,values,registering,register-failed,reveal,reveal-values,reveal-other,registered,empty,error';
+const ALL = 'today,page,first,first-soon,open,open-no-expiry,long,other,menu,extending,extend-failed,extended,confirm-secret,confirm-remove,values,registering,register-failed,reveal,reveal-values,reveal-other,registered,empty,error';
 const screens = (process.argv[2] || ALL).split(',');
 const widths = (process.argv[3] || '1440,700,375').split(',').map(Number);
 const out = resolve(process.argv[4] || `${here}/shots-round-3`);
@@ -31,13 +31,18 @@ for (const w of widths) {
   for (const s of screens) {
     // `page` is the open state shown whole, to say where the section sits; `today` is the page as it is.
     const whole = s === 'page' || s === 'today';
+    // `first` and `first-soon`: the page's first screen as it opens, with the line at the top.
+    const first = s.startsWith('first');
+    const state = { page: 'open', first: 'open', 'first-soon': 'extended' }[s] ?? s;
     await page.setViewportSize({ width: w, height: 860 });
-    await page.goto(`http://127.0.0.1:5181/mock-app-reg.html?s=${s === 'page' ? 'open' : s}`, { waitUntil: 'networkidle' });
+    await page.goto(`http://127.0.0.1:5181/mock-app-reg.html?s=${state}`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(600);
     await page.evaluate(() => { const a = document.activeElement; if (a instanceof HTMLTextAreaElement) a.setSelectionRange(0, 0); if (a instanceof HTMLElement) a.blur(); getSelection()?.removeAllRanges(); });
     await page.mouse.move(2, 2);
     const dialog = await page.evaluate(() => !!document.querySelector('[role=dialog]'));
-    if (dialog) {
+    if (first) {
+      // The window as it opens: no growing, no scrolling.
+    } else if (dialog) {
       // Under a dialog: the section in view behind it, and the window grown only for the dialog's own scroll.
       await page.evaluate(() => document.querySelector('[data-testid=app-registrations-row]')?.scrollIntoView({ block: 'center' }));
       const extra = await page.evaluate(() => Math.max(0, ...[...document.querySelectorAll('[role=dialog] *, [role=dialog]')].filter((e) => ['auto', 'scroll'].includes(getComputedStyle(e).overflowY)).map((e) => e.scrollHeight - e.clientHeight)));
@@ -67,6 +72,8 @@ for (const w of widths) {
     const width = w >= 1000 ? Math.min(w - x, Math.ceil(box.right - box.left + 96)) : w;
     const clip = dialog
       ? undefined
+      : first
+        ? { x, y: 0, width, height }
       : whole
         ? { x, y: 0, width, height: Math.min(height, Math.ceil(box.pageBottom) + 40) }
         : { x, y: Math.max(0, Math.floor(box.top - 28)), width, height: Math.min(height, Math.ceil(box.bottom) + 36) - Math.max(0, Math.floor(box.top - 28)) };

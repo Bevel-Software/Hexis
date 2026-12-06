@@ -1,0 +1,44 @@
+[
+  {"image": "screenshots/open-1440.png", "out": "annotated/place-open-view-1440.png", "scale": 1,
+   "title": "Where the section sits, scrolled to it at 1440: under the form's Save and continue and What agents are told",
+   "boxes": [
+     {"rect": "rects.save", "from": "measures/open-1440.json", "label": "The page's one filled action", "note": "Saves the setup form above. Readers W and X asked if it applies to the section."},
+     {"rect": "rects.agentsTold", "from": "measures/open-1440.json", "label": "What agents are told", "note": "Reader V: the two sections read like two separate settings on one page."},
+     {"rect": "rects.row", "from": "measures/open-1440.json", "label": "The section", "note": "Its top is 2841px below where the page opens: 3.16 screens."}
+   ]},
+  {"image": "screenshots/open-1440.png", "out": "annotated/f27-switch-open-1440.png", "scale": 1,
+   "title": "F27: four of five readers could not say what the two options change",
+   "boxes": [
+     {"rect": "rects.choice", "from": "measures/open-1440.json", "label": "Microsoft Copilot / Another agent", "note": "U, V, W and X: what differs? Only Another agent asks for a redirect address, and nothing says so before the click."}
+   ]},
+  {"image": "screenshots/extended-1440.png", "out": "annotated/f28-count-extended-1440.png", "scale": 1,
+   "title": "F28: \"14 people have signed in\": signed in to what?",
+   "boxes": [
+     {"rect": [553, 563, 170, 17], "label": "14 people have signed in", "note": "Reader V: the agent, or this system through the agent? The remove confirm says \"the 2 people who sign in with it\"."}
+   ]},
+  {"image": "screenshots/reveal-1440.png", "out": "annotated/f29-reveal-focus-1440.png", "scale": 1,
+   "title": "F29: the secret dialog opens with focus on the portal link, not on the secret's copy button",
+   "boxes": [
+     {"rect": "rects.link", "from": "measures/reveal-1440.json", "label": "Focus starts here", "note": "The first focusable control. Enter opens the Teams portal in a new tab."},
+     {"rect": "rects.copy1", "from": "measures/reveal-1440.json", "label": "Where F01 put it", "note": "Copy client secret: one Tab away now. Still first in reveal-other, which has no link."}
+   ]},
+  {"image": "screenshots/values-1440.png", "out": "annotated/f22-values-1440.png", "scale": 1,
+   "title": "F22, the part still open: the secret's line points to a menu the dialog covers",
+   "boxes": [
+     {"rect": "rects.secretnote", "from": "measures/values-1440.json", "label": "Client secret", "note": "Reader Y: if I did not save it, I do not know what to paste, and I cannot see the ... menu."},
+     {"rect": [432, 760, 576, 100], "label": "The registration's ... menu is under the scrim", "note": "Which menu, and when (after Done), is not said."}
+   ]},
+  {"image": "screenshots/open-375.png", "out": "annotated/f30-dots-375.png", "scale": 1,
+   "title": "F30: at 375 every registration's facts line ends a line on a separator",
+   "boxes": [
+     {"rect": "rects.li1line", "from": "measures/open-375.json", "label": "\"14 people have signed in ·\""},
+     {"rect": "rects.li2line", "from": "measures/open-375.json", "label": "\"2 people have signed in ·\""},
+     {"rect": "rects.li3line", "from": "measures/open-375.json", "label": "\"31 people have signed in ·\""}
+   ]},
+  {"image": "screenshots/open-1440.png", "out": "annotated/f30-open-1440.png", "scale": 1,
+   "title": "F30 at 1440: the first registration's facts wrap, leave a separator at the line end, and make the row 74px",
+   "boxes": [
+     {"rect": "rects.li1line", "from": "measures/open-1440.json", "label": "Two lines, \"·\" at the end of the first"},
+     {"rect": "rects.extend2", "from": "measures/open-1440.json", "label": "Next Extend at y 606", "note": "In extending and extended it is at y 589 relative to the same section top: 17px higher (F19)."}
+   ]}
+]

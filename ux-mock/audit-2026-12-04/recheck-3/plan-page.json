@@ -1,0 +1,215 @@
+{
+ "baseUrl": "http://127.0.0.1:5181",
+ "out": ".",
+ "widths": [
+  1440,
+  700,
+  375
+ ],
+ "height": 900,
+ "scale": 1,
+ "area": "#root",
+ "timeout": 4000,
+ "rectTimeout": 150,
+ "states": [
+  {
+   "name": "page-today",
+   "goto": "/mock-app-reg.html?s=today",
+   "steps": [
+    {
+     "eval": "(() => { const sc = document.querySelector('.overflow-y-auto'); if (sc) sc.scrollTop = sc.scrollHeight; })()"
+    },
+    {
+     "wait": 200
+    }
+   ],
+   "area": "#root",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "agentsTold": "[data-testid=\"agent-instructions-section\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]"
+   }
+  },
+  {
+   "name": "page-open",
+   "goto": "/mock-app-reg.html?s=open",
+   "steps": [
+    {
+     "eval": "(() => { const sc = document.querySelector('.overflow-y-auto'); if (sc) sc.scrollTop = sc.scrollHeight; })()"
+    },
+    {
+     "wait": 200
+    }
+   ],
+   "area": "#root",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "agentsTold": "[data-testid=\"agent-instructions-section\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]"
+   }
+  },
+  {
+   "name": "page-extended",
+   "goto": "/mock-app-reg.html?s=extended",
+   "steps": [
+    {
+     "eval": "(() => { const sc = document.querySelector('.overflow-y-auto'); if (sc) sc.scrollTop = sc.scrollHeight; })()"
+    },
+    {
+     "wait": 200
+    }
+   ],
+   "area": "#root",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "agentsTold": "[data-testid=\"agent-instructions-section\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]"
+   }
+  },
+  {
+   "name": "page-extend-failed",
+   "goto": "/mock-app-reg.html?s=extend-failed",
+   "steps": [
+    {
+     "eval": "(() => { const sc = document.querySelector('.overflow-y-auto'); if (sc) sc.scrollTop = sc.scrollHeight; })()"
+    },
+    {
+     "wait": 200
+    }
+   ],
+   "area": "#root",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "agentsTold": "[data-testid=\"agent-instructions-section\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]"
+   }
+  },
+  {
+   "name": "page-long",
+   "goto": "/mock-app-reg.html?s=long",
+   "steps": [
+    {
+     "eval": "(() => { const sc = document.querySelector('.overflow-y-auto'); if (sc) sc.scrollTop = sc.scrollHeight; })()"
+    },
+    {
+     "wait": 200
+    }
+   ],
+   "area": "#root",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "agentsTold": "[data-testid=\"agent-instructions-section\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]"
+   }
+  },
+  {
+   "name": "page-register-failed",
+   "goto": "/mock-app-reg.html?s=register-failed",
+   "steps": [
+    {
+     "eval": "(() => { const sc = document.querySelector('.overflow-y-auto'); if (sc) sc.scrollTop = sc.scrollHeight; })()"
+    },
+    {
+     "wait": 200
+    }
+   ],
+   "area": "#root",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "agentsTold": "[data-testid=\"agent-instructions-section\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]"
+   }
+  },
+  {
+   "name": "page-registered",
+   "goto": "/mock-app-reg.html?s=registered",
+   "steps": [
+    {
+     "eval": "(() => { const sc = document.querySelector('.overflow-y-auto'); if (sc) sc.scrollTop = sc.scrollHeight; })()"
+    },
+    {
+     "wait": 200
+    }
+   ],
+   "area": "#root",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "agentsTold": "[data-testid=\"agent-instructions-section\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]"
+   }
+  },
+  {
+   "name": "page-error",
+   "goto": "/mock-app-reg.html?s=error",
+   "steps": [
+    {
+     "eval": "(() => { const sc = document.querySelector('.overflow-y-auto'); if (sc) sc.scrollTop = sc.scrollHeight; })()"
+    },
+    {
+     "wait": 200
+    }
+   ],
+   "area": "#root",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "agentsTold": "[data-testid=\"agent-instructions-section\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]"
+   }
+  },
+  {
+   "name": "page-empty",
+   "goto": "/mock-app-reg.html?s=empty",
+   "steps": [
+    {
+     "eval": "(() => { const sc = document.querySelector('.overflow-y-auto'); if (sc) sc.scrollTop = sc.scrollHeight; })()"
+    },
+    {
+     "wait": 200
+    }
+   ],
+   "area": "#root",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "agentsTold": "[data-testid=\"agent-instructions-section\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]"
+   }
+  },
+  {
+   "name": "tall-today",
+   "goto": "/mock-app-reg.html?s=today",
+   "steps": [],
+   "tall": true,
+   "area": "#root",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "agentsTold": "[data-testid=\"agent-instructions-section\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "h1": "h1"
+   }
+  },
+  {
+   "name": "tall-open",
+   "goto": "/mock-app-reg.html?s=open",
+   "steps": [],
+   "tall": true,
+   "area": "#root",
+   "rects": {
+    "row": "[data-testid=\"app-registrations-row\"]",
+    "agentsTold": "[data-testid=\"agent-instructions-section\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "extend1": "[data-testid=\"app-registrations-row\"] ul > li:nth-child(1) >> role=button[name=/Extend/]",
+    "h1": "h1"
+   }
+  }
+ ]
+}
