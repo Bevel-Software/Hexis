@@ -26,11 +26,16 @@
  * that can never be abandoned cannot satisfy it. Every call made through this
  * port carries one, and the implementation kills the child when it expires.
  *
- * WHAT THIS PORT DOES NOT DO. It does not lock. Serializing git against a
- * clone is the `WorkspaceMutex`'s job, under the canonical workspace id, and
+ * WHAT THIS PORT DOES NOT DO. It does not serialize. Serializing git against
+ * a clone is the `WorkspaceMutex`'s job, under the canonical workspace id, and
  * moving that responsibility here would give the codebase two answers to
  * "which operations exclude each other". A runner is told what to run and
  * where; whether it was safe to run it there was decided before the call.
+ * What it does do in a checkout's folder is MARK the command as running
+ * there: git runs holding the checkout's flock, shared, so no two commands
+ * wait for each other, and so that the one thing that must know no git is
+ * running there (removing a leftover `index.lock`) can tell, from any
+ * process. That is the flock's only use.
  *
  * It also does not stream. A long-lived child whose output is piped somewhere
  * as it arrives — `git http-backend` serving a clone, `git archive` piped into

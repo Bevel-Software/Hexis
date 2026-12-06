@@ -94,33 +94,14 @@ export class WorkspaceIdMutex extends WorkspaceMutex {
     super(LOCKS.checkout, locks);
   }
 
-  /** Exclusive holds this handle has been granted and that have not ended. */
-  private holding = 0;
-  private whenIdle: Array<() => void> = [];
-
   override async runAll<T>(keys: string[], fn: () => Promise<T>, opts?: LockOptions): Promise<T> {
     const canonical = keys.map(canonicalWorkspaceId);
     const onGranted = this.onGranted;
+    if (!onGranted) return super.runAll(canonical, fn, opts);
     return super.runAll(canonical, async () => {
-      this.holding++;
-      try {
-        if (onGranted) for (const key of new Set(canonical)) await onGranted(key);
-        return await fn();
-      } finally {
-        if (--this.holding === 0) for (const release of this.whenIdle.splice(0)) release();
-      }
+      for (const key of new Set(canonical)) await onGranted(key);
+      return fn();
     }, opts);
-  }
-
-  /**
-   * Resolves once no exclusive hold granted through this handle is still
-   * running: at once when there is none. What must outlast every git command
-   * of this process (its presence among the server processes) waits on this
-   * before it goes, however long the last holder takes.
-   */
-  idle(): Promise<void> {
-    if (this.holding === 0) return Promise.resolve();
-    return new Promise((resolve) => this.whenIdle.push(resolve));
   }
 
   /** The same spelling as {@link runAll}, or a shared holder under one spelling would not be seen by a `run` under the other. */

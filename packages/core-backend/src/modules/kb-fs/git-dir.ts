@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { accessSync, constants, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isAbsence } from '../../shared/fs.contract.js';
@@ -54,31 +56,94 @@ export async function gitDirOf(checkoutDir: string): Promise<string | null> {
 }
 
 /**
+ * THE CHECKOUT'S FLOCK: how any process tells whether a git command is
+ * running in a checkout, for exactly as long as one is.
+ *
+ * Every git command the runner starts at a checkout's folder runs under
+ * `flock(1)` holding a SHARED lock on that checkout's git directory
+ * ({@link sharedCheckoutFlock}); a leftover `index.lock` is removed only by a
+ * process holding it EXCLUSIVELY ({@link leftoverIndexLockRemover}). The lock
+ * belongs to the open file, which git and everything git starts inherit, and
+ * the kernel lets go of it when the last of them exits, however it exits. So
+ * it lasts as long as the git command, not as long as the server process
+ * that started it, its database session or its shutdown; and it reaches
+ * every process and container that shares the volume on the same host.
+ *
+ * Taken on `<git dir>/.`: given a path that does not exist, flock(1) creates
+ * a file there, and `.` under a folder that is gone names nothing it can
+ * create. Short options only, which BusyBox's flock reads too.
+ */
+const FLOCK = 'flock';
+
+/** How long a removal waits for the git commands running in the checkout to end. */
+const REMOVAL_WAIT_SECONDS = 5;
+
+/** The ceiling on a removal's own process: its wait, and then some. */
+const REMOVAL_DEADLINE_MS = (REMOVAL_WAIT_SECONDS + 10) * 1000;
+
+let flockFound: boolean | undefined;
+
+/**
+ * Whether `flock` can be started here, looked up once on this process's
+ * PATH. Linux hosts have it (util-linux, part of every Debian image); macOS
+ * and Windows do not, and there git runs without it and no leftover is
+ * removed, as before this existed.
+ */
+function flockOnHost(): boolean {
+  flockFound ??= (process.env.PATH ?? '')
+    .split(path.delimiter)
+    .some((dir) => dir !== '' && isExecutable(path.join(dir, FLOCK)));
+  return flockFound;
+}
+
+function isExecutable(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+const lockTarget = (gitDir: string): string => `${gitDir}${path.sep}.`;
+
+/**
+ * What a git command run at `cwd` is started under: `flock` holding the
+ * shared lock of the checkout whose folder `cwd` is, as the program and its
+ * arguments to put before `git`. Null where `cwd` is no checkout's folder (a
+ * bare repository, a folder inside a checkout), or the host has no `flock`.
+ */
+export async function sharedCheckoutFlock(cwd: string): Promise<string[] | null> {
+  if (!flockOnHost()) return null;
+  const gitDir = await gitDirOf(cwd).catch(() => null);
+  if (gitDir === null) return null;
+  // A `.git` file naming a folder that is gone: git says what is wrong.
+  if (!(await fs.stat(gitDir).then((st) => st.isDirectory(), () => false))) return null;
+  return [FLOCK, '-s', lockTarget(gitDir)];
+}
+
+/**
  * What a checkout's lock does, once granted exclusively, before its holder's
  * work: remove the `index.lock` a git process left in that checkout's git
  * directory when it died (a container stopped, a server-worker killed, a
  * deadline's SIGKILL). Git never removes such a file itself, and every later
  * command that writes the index refuses at once while it is there.
  *
- * Safe only because of WHO calls it: the holder of the checkout's lock, which
- * every platform command that writes that checkout's index runs under, and
- * which no other holder shares. Holding it is what says no git command of the
- * platform is writing that index now, so the file is a leftover. The one
- * writer outside it, `git worktree add` making the checkout, marks the
- * worktree `locked` as `initializing` while it works, and such a worktree is
- * left alone. Read-only
- * commands do not take the file at all (`GIT_OPTIONAL_LOCKS=0`, set on every
- * command the runner starts). No age test: see the ticket's decision 4.
+ * Removed only under the checkout's flock, held exclusively: that is what
+ * shows no git command the runner started at the checkout's folder is
+ * running, in this process or any other, so the file is a leftover. The wait
+ * for the commands that are running is a few seconds; past it the file
+ * stays, git refuses as it did, and the next holder looks again. The one
+ * writer of the platform's that the flock does not see, `git worktree add`
+ * making the checkout, marks the worktree `locked` as `initializing` while it
+ * works, and such a worktree is left alone. No age test: see the ticket's
+ * decision 4.
  *
- * The checkout's lock says that only where it reaches. A lock kept inside
- * one process (the deployment of one server-worker) says nothing about the
- * other PROCESS a redeploy runs beside this one over the same checkouts, and
- * that process's git may be writing the index now. So where the lock is not
- * shared by every process, the deployment passes `whileNoOtherProcess`, and
- * the file is removed only inside it: with this process shown to be the only
- * one running. Otherwise the file stays, git refuses as it did, and the next
- * holder asks again. Not passed, the lock itself is taken to reach every
- * process (several server-workers on a shared lock; a suite).
+ * What the flock cannot see, and so this does not cover: git a person runs
+ * by hand in the checkout; a server of a version from before the flock,
+ * running beside this one over the same volume (the upgrade notes say to
+ * stop it first); a volume shared between machines over a file system that
+ * does not pass locks between them.
  *
  * `checkoutOf` names the checkout a lock key stands for, or null when the key
  * names none this can touch; a checkout with no `.git` holds nothing to
@@ -88,17 +153,14 @@ export async function gitDirOf(checkoutDir: string): Promise<string | null> {
 export function leftoverIndexLockRemover(opts: {
   checkoutOf: (key: string) => string | null;
   log: Pick<ILogger, 'info' | 'warn'>;
-  /**
-   * Runs `remove` while no other server process is running over these
-   * checkouts and answers true, or answers false without running it.
-   */
-  whileNoOtherProcess?: (remove: () => Promise<void>) => Promise<boolean>;
 }): (key: string) => Promise<void> {
   return async (key) => {
     const checkout = opts.checkoutOf(key);
     if (checkout === null) return;
+    let gitDir: string | null;
+    let indexLock: string;
     try {
-      const gitDir = await gitDirOf(checkout);
+      gitDir = await gitDirOf(checkout);
       if (gitDir === null) return;
       // A worktree git is still making (`worktree add`, run under the
       // checkout's SETUP lock, not this one) is marked `locked` with the
@@ -106,32 +168,45 @@ export function leftoverIndexLockRemover(opts: {
       // index.lock is live. Any other reason is a lock someone set with
       // `git worktree lock` on a finished checkout, and its leftover goes.
       if ((await readMarker(path.join(gitDir, 'locked'))) === WORKTREE_BEING_MADE) return;
-      const indexLock = path.join(gitDir, 'index.lock');
-      if (opts.whileNoOtherProcess) {
-        // Looked for first: the usual case is that there is none, and asking
-        // who else is running costs a round trip that case does not owe.
-        await fs.lstat(indexLock);
-        if (!(await opts.whileNoOtherProcess(() => fs.unlink(indexLock)))) {
-          opts.log.warn(
-            'left an index.lock in place: another server process may be running over this checkout, ' +
-              'and the file may be its own. Git will report it; it is removed once this process runs alone',
-            { checkout: key },
-          );
-          return;
-        }
-      } else {
-        await fs.unlink(indexLock);
-      }
+      indexLock = path.join(gitDir, 'index.lock');
+      // Looked for first: the usual case is that there is none, and that
+      // case does not owe a process started to find out.
+      await fs.lstat(indexLock);
     } catch (err) {
       if (isAbsence(err)) return;
-      opts.log.warn('could not remove a leftover index.lock; git will report it', {
+      opts.log.warn('could not look for a leftover index.lock; git will report one', {
         checkout: key,
         error: (err as NodeJS.ErrnoException).code ?? String(err),
       });
       return;
     }
-    opts.log.info('removed an index.lock left by a git process that is no longer running', { checkout: key });
+    if (!flockOnHost()) {
+      opts.log.warn('left an index.lock in place: this host has no flock, so a git command still using it cannot be ruled out', {
+        checkout: key,
+      });
+      return;
+    }
+    // `rm` without `-f`: it succeeds only if it removed the file, so a file a
+    // finishing git took away meanwhile is not reported as removed.
+    if ((await exitCodeOf(FLOCK, ['-x', '-w', String(REMOVAL_WAIT_SECONDS), lockTarget(gitDir), 'rm', '--', indexLock])) === 0) {
+      opts.log.info('removed an index.lock left by a git process that is no longer running', { checkout: key });
+      return;
+    }
+    if (await fs.lstat(indexLock).then(() => true, (err: unknown) => !isAbsence(err))) {
+      opts.log.warn('left an index.lock in place: a git command is still running in this checkout, or the file could not be removed; git will report it', {
+        checkout: key,
+      });
+    }
   };
+}
+
+/** Run a program to its end with no input or output, and answer its exit code; null when it could not be started or was stopped. */
+function exitCodeOf(file: string, args: string[]): Promise<number | null> {
+  return new Promise((resolve) => {
+    const child = spawn(file, args, { stdio: 'ignore', timeout: REMOVAL_DEADLINE_MS, windowsHide: true });
+    child.on('error', () => resolve(null));
+    child.on('close', (code) => resolve(code));
+  });
 }
 
 /**

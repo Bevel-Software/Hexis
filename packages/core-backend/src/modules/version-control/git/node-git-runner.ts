@@ -10,7 +10,7 @@ import {
   type IGitRunner,
 } from '../../../shared/git.contract.js';
 import { logger } from '../../../shared/logging.js';
-import { credentialHelperValue } from '../../kb-fs/index.js';
+import { credentialHelperValue, sharedCheckoutFlock } from '../../kb-fs/index.js';
 
 const log = logger('git-runner');
 
@@ -80,19 +80,11 @@ const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
  * server process has no terminal for git to ask at; before the deadline
  * existed a prompt hung the call forever, and with it a prompt still burns the
  * whole deadline to learn what an immediate refusal says at once.
- *
- * `GIT_OPTIONAL_LOCKS=0` keeps a read (`status`, `diff`) from taking a
- * checkout's `index.lock` to save a refreshed index on the side. Only the
- * commands that write the index take it then, and those run under the
- * checkout's lock, whose holder removes a file of that name as a leftover of
- * a dead process (`leftoverIndexLockRemover`); a read that took the file
- * outside the lock would have it removed under it.
  */
 const FIXED_ENV = {
   LC_ALL: 'C',
   LANG: 'C',
   GIT_TERMINAL_PROMPT: '0',
-  GIT_OPTIONAL_LOCKS: '0',
 } as const;
 
 /**
@@ -101,9 +93,10 @@ const FIXED_ENV = {
  * file by hand. Neither the path on the server nor the advice is anything the
  * caller can act on, and trying again works: the file is either a live
  * command's, gone when it ends, or a leftover the next holder of the
- * checkout's lock removes. Only the index lock: no other lock file git keeps
- * is removed by anyone, so for those "try again" would not be true, and
- * git's own words reach the caller as before.
+ * checkout's lock removes once no git command is running in the checkout.
+ * Only the index lock: no other lock file git keeps is removed by anyone, so
+ * for those "try again" would not be true, and git's own words reach the
+ * caller as before.
  */
 const INDEX_LOCK_EXISTS = /Unable to create '[^']*[/\\]index\.lock': File exists/;
 
@@ -185,17 +178,22 @@ interface CommandFailure extends Error {
  * missing git — a string `code`, which is how callers tell "git never ran"
  * from "git said no"), and cuts off a child whose output passes `maxBuffer`.
  */
-/** `shown` is what a failure message names — the caller's arguments, without the runner's own `-c` pairs. */
+/**
+ * `shown` is what a failure message names — the caller's arguments, without the runner's own `-c` pairs. `under` is
+ * the program and arguments git is started through (the checkout's flock), or null for git itself.
+ */
 function spawnGit(
   args: string[],
   shown: string[],
   options: SpawnOptions & { maxBuffer: number; stdoutLimit?: number },
+  under: string[] | null = null,
 ): {
   promise: Promise<Captured>;
   child: ChildProcess;
 } {
   const { stdoutLimit, ...spawnOptions } = options;
-  const child = spawn('git', args, { ...spawnOptions, stdio: ['pipe', 'pipe', 'pipe'] });
+  const [file, ...argv] = under === null ? ['git', ...args] : [...under, 'git', ...args];
+  const child = spawn(file!, argv, { ...spawnOptions, stdio: ['pipe', 'pipe', 'pipe'] });
   const promise = new Promise<Captured>((resolve, reject) => {
     const out: Buffer[] = [];
     const errOut: Buffer[] = [];
@@ -373,6 +371,11 @@ export class NodeGitRunner implements IGitRunner {
     try {
       // The helper rides the invocation, not the error text: a failure
       // message names the command the caller asked for.
+      //
+      // In a checkout, git runs holding the checkout's flock, shared: for as
+      // long as it and anything it starts live, no other process removes
+      // the checkout's `index.lock` as a leftover (`leftoverIndexLockRemover`).
+      const under = await sharedCheckoutFlock(cwd);
       const { promise: pending, child } = spawnGit([...this.helperArgs(), ...args], args, {
         cwd,
         env: this.childEnv(opts.env),
@@ -384,7 +387,7 @@ export class NodeGitRunner implements IGitRunner {
         // group", and where `taskkill /T` walks the tree without it.
         detached: process.platform !== 'win32',
         windowsHide: true,
-      });
+      }, under);
 
       // Abandonment, as a promise that loses every race it is not needed for.
       // It is the backstop for a tree that outlived even a forced kill: at that

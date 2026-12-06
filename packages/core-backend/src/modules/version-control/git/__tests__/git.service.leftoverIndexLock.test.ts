@@ -1,11 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import type { AddressInfo } from 'node:net';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import express from 'express';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
+import { toolHandlerFactory } from '../../../../__tests__/tool-handler.js';
 import { WorkspaceIdMutex, checkoutUnderRoot, leftoverIndexLockRemover } from '../../../kb-fs/index.js';
+import type { ToolContext } from '../../../tool-helpers/index.js';
 import { GitService } from '../git.service.js';
 import { NodeGitRunner } from '../node-git-runner.js';
 import { gitOut, runGit, stubVersionControlHooks, stubWorkspaceService } from './git-test-helpers.js';
@@ -17,6 +21,12 @@ import { gitOut, runGit, stubVersionControlHooks, stubWorkspaceService } from '.
  * git left in that checkout's git directory, and the write goes on. Driven
  * through the service's public writes, with the lock and the remover wired
  * as the composition root wires them, against real git.
+ *
+ * "Another process" below is a git command started by a runner under a lock
+ * this suite's lock does not see: a second server process with its own
+ * in-memory lock, or one whose database session (and with it a shared lock)
+ * is gone. Nothing but the checkout's flock is shared between them, which is
+ * the worst case the removal must be safe in.
  */
 
 const KB = 'knowledge-base';
@@ -54,15 +64,9 @@ async function exists(p: string): Promise<boolean> {
   return fs.access(p).then(() => true, () => false);
 }
 
-function wired(
-  dirs: Record<string, string>,
-  whileNoOtherProcess?: (remove: () => Promise<void>) => Promise<boolean>,
-) {
+function wired(dirs: Record<string, string>) {
   const log = { info: vi.fn(), warn: vi.fn() };
-  const mutex = new WorkspaceIdMutex(
-    undefined,
-    leftoverIndexLockRemover({ checkoutOf: checkoutUnderRoot(root, KB), log, ...(whileNoOtherProcess ? { whileNoOtherProcess } : {}) }),
-  );
+  const mutex = new WorkspaceIdMutex(undefined, leftoverIndexLockRemover({ checkoutOf: checkoutUnderRoot(root, KB), log }));
   const svc = new GitService(stubWorkspaceService(dirs), stubVersionControlHooks(), testKbContext({ kbDirName: KB }), mutex);
   return { svc, mutex, log };
 }
@@ -140,42 +144,66 @@ describe('a leftover index.lock', () => {
     expect(await exists(lock)).toBe(false);
   });
 
-  it('is never removed while the git command holding it runs: the second write waits, and the first completes', async () => {
+  it("is never removed while another process's git command holds it: the second write waits for it, and both land", async () => {
     const { workspaceDir, repo } = await cloneCheckout('main');
     const lock = await indexLockOf(repo);
-    const { svc, mutex, log } = wired({ main: workspaceDir });
-
-    let release!: () => void;
-    const released = new Promise<void>((r) => (release = r));
-    let held!: () => void;
-    const holding = new Promise<void>((r) => (held = r));
-    // A git command of the platform's, under the checkout's lock, holding the index lock.
-    const first = mutex.run('main', async () => {
-      await fs.writeFile(lock, '');
-      held();
-      await released;
-      expect(await exists(lock)).toBe(true);
-      await fs.unlink(lock); // what git does when it finishes
-      return 'first done';
-    });
-    await holding;
+    await fs.writeFile(path.join(repo, 'Seed.md'), 'seed, edited\n');
+    // The other process's write: `commit -a` holds the index lock while its editor runs.
+    const other = new NodeGitRunner().run(repo, ['commit', '-a', '-q', '-e', '-m', 'Other process'], { env: { GIT_EDITOR: 'sleep 2 #' } });
+    await until(() => exists(lock));
+    const { svc, log } = wired({ main: workspaceDir });
 
     await fs.writeFile(path.join(repo, 'Second.md'), 'second\n');
-    let secondDone = false;
-    const second = svc.commitChanges('main', USER, 'Second', [`${KB}/Second.md`]).then((c) => {
-      secondDone = true;
-      return c;
-    });
-    await new Promise((r) => setTimeout(r, 200));
-    expect(secondDone).toBe(false);
-    expect(await exists(lock)).toBe(true);
+    const second = await svc.commitChanges('main', USER, 'Second', [`${KB}/Second.md`]);
 
-    release();
-    expect(await first).toBe('first done');
-    expect((await second)?.sha).toBeTruthy();
-    // The lock was its holder's, so nothing was removed and nothing said so.
+    await other;
+    expect(second?.sha).toBeTruthy();
+    expect(await gitOut(repo, ['log', '-2', '--format=%s'])).toBe('Second\nOther process');
+    // The lock was a running command's, so nothing was removed and nothing said so.
     expect(log.info).not.toHaveBeenCalled();
+    expect(log.warn).not.toHaveBeenCalled();
   });
+
+  // The server process that started the git command is gone (killed, or its bounded shutdown ended and the
+  // container moved on), and its git is not: the lock lasts as long as the git command, not as its starter.
+  it('is never removed while a git command outlives the process that started it, however long it runs', async () => {
+    const { workspaceDir, repo } = await cloneCheckout('main');
+    const lock = await indexLockOf(repo);
+    await fs.writeFile(path.join(repo, 'Seed.md'), 'seed, edited\n');
+    const marker = `outlives-${path.basename(root)}`;
+    const script = path.join(root, 'other-process.mjs');
+    await fs.writeFile(
+      script,
+      `const { NodeGitRunner } = await import(${JSON.stringify(pathToFileURL(RUNNER_SOURCE).href)});\n` +
+        `await new NodeGitRunner().run(process.argv[2], ['commit', '-a', '-q', '-e', '-m', 'Other process'], ` +
+        `{ env: { GIT_EDITOR: ${JSON.stringify(`sleep 8 # ${marker}`)} } });\n`,
+    );
+    const starter = spawn(process.execPath, ['--import', 'tsx', script, repo], { cwd: PACKAGE_DIR, stdio: 'ignore' });
+    const starterGone = new Promise((resolve) => starter.on('exit', resolve));
+    try {
+      await until(() => exists(lock), 15_000);
+      starter.kill('SIGKILL');
+      await starterGone;
+      const { svc, log } = wired({ main: workspaceDir });
+
+      await fs.writeFile(path.join(repo, 'Second.md'), 'second\n');
+      const err = await svc.commitChanges('main', USER, 'Second', [`${KB}/Second.md`]).then(() => null, (e: unknown) => e as Error);
+
+      // Past the removal's wait: the file stays, and git's refusal reaches the caller cleaned.
+      expect(await exists(lock)).toBe(true);
+      expect(log.info).not.toHaveBeenCalled();
+      expect(log.warn).toHaveBeenCalledTimes(1);
+      expect(log.warn.mock.calls[0]![1]).toEqual({ checkout: 'main' });
+      expect(err?.message).toMatch(/may be tried again/);
+      expect(err?.message).not.toContain(root);
+      // And the other process's commit, never disturbed, lands when its editor is done.
+      await until(async () => !(await exists(lock)), 15_000);
+      expect(await gitOut(repo, ['log', '-1', '--format=%s'])).toBe('Other process');
+    } finally {
+      starter.kill('SIGKILL');
+      spawnSync('pkill', ['-KILL', '-f', marker]);
+    }
+  }, 30_000);
 
   it('with no lock file, nothing is removed or logged and the write is as before', async () => {
     const { workspaceDir, repo } = await cloneCheckout('main');
@@ -248,62 +276,33 @@ describe('a leftover index.lock', () => {
     expect(err?.message).not.toMatch(/remove the file/i);
   });
 
-  // A lock kept inside one process says nothing about the outgoing process of a redeploy, whose git may be
-  // writing that index now: the deployment then removes the file only while it is the one process running.
-  it('is left in place while another server process may be running, and git\'s refusal reaches the caller cleaned', async () => {
-    const { workspaceDir, repo } = await cloneCheckout('main');
-    const lock = await indexLockOf(repo);
-    await fs.writeFile(lock, 'the other process is writing this');
-    const asked = vi.fn<(remove: () => Promise<void>) => Promise<boolean>>(async () => false);
-    const { svc, log } = wired({ main: workspaceDir }, asked);
-
-    await fs.writeFile(path.join(repo, 'A.md'), 'a\n');
-    const err = await svc.commitChanges('main', USER, 'A', [`${KB}/A.md`]).then(() => null, (e: unknown) => e as Error);
-
-    expect(asked).toHaveBeenCalledTimes(1);
-    expect(await fs.readFile(lock, 'utf8')).toBe('the other process is writing this');
-    expect(log.info).not.toHaveBeenCalled();
-    expect(log.warn).toHaveBeenCalledTimes(1);
-    expect(log.warn.mock.calls[0]![1]).toEqual({ checkout: 'main' });
-    expect(err?.message).toMatch(/may be tried again/);
-    expect(err?.message).not.toContain(root);
-  });
-
-  it('is removed inside the proof that this is the only server process, and nowhere else', async () => {
-    const { workspaceDir, repo } = await cloneCheckout('main');
+  it('on a host without flock: git runs as before, and a leftover is left for git to report', async () => {
+    const { repo } = await cloneCheckout('main');
     const lock = await indexLockOf(repo);
     await fs.writeFile(lock, '');
-    const seen: boolean[] = [];
-    const alone = async (remove: () => Promise<void>): Promise<boolean> => {
-      seen.push(await exists(lock));
-      await remove();
-      seen.push(await exists(lock));
-      return true;
-    };
-    const { svc, log } = wired({ main: workspaceDir }, alone);
+    // A PATH with git on it and nothing else, read by fresh copies of the modules.
+    const bin = path.join(root, 'bin');
+    await fs.mkdir(bin);
+    await fs.symlink(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), path.join(bin, 'git'));
+    vi.stubEnv('PATH', bin);
+    vi.resetModules();
+    try {
+      const kbFs = await import('../../../kb-fs/index.js');
+      const { NodeGitRunner: FreshRunner } = await import('../node-git-runner.js');
+      const log = { info: vi.fn(), warn: vi.fn() };
 
-    await fs.writeFile(path.join(repo, 'A.md'), 'a\n');
-    const change = await svc.commitChanges('main', USER, 'A', [`${KB}/A.md`]);
+      await kbFs.leftoverIndexLockRemover({ checkoutOf: kbFs.checkoutUnderRoot(root, KB), log })('main');
+      expect(await exists(lock)).toBe(true);
+      expect(log.info).not.toHaveBeenCalled();
+      expect(log.warn).toHaveBeenCalledTimes(1);
+      expect(await kbFs.sharedCheckoutFlock(repo)).toBeNull();
 
-    expect(change?.sha).toBeTruthy();
-    // There when the proof was given, gone when it ended: the removal is the work done under it.
-    expect(seen).toEqual([true, false]);
-    expect(log.info).toHaveBeenCalledTimes(1);
-    expect(log.warn).not.toHaveBeenCalled();
-  });
-
-  it('nobody is asked who else is running when there is no index.lock: the usual write costs nothing more', async () => {
-    const { workspaceDir, repo } = await cloneCheckout('main');
-    const asked = vi.fn<(remove: () => Promise<void>) => Promise<boolean>>(async () => false);
-    const { svc, log } = wired({ main: workspaceDir }, asked);
-
-    await fs.writeFile(path.join(repo, 'A.md'), 'a\n');
-    const change = await svc.commitChanges('main', USER, 'A', [`${KB}/A.md`]);
-
-    expect(change?.sha).toBeTruthy();
-    expect(asked).not.toHaveBeenCalled();
-    expect(log.info).not.toHaveBeenCalled();
-    expect(log.warn).not.toHaveBeenCalled();
+      await fs.unlink(lock);
+      expect((await new FreshRunner().run(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])).stdout.trim()).toBe('main');
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 
   it('a lock key that names no folder directly under the workspaces root touches nothing', async () => {
@@ -355,10 +354,42 @@ describe('when git still finds a lock file', () => {
     expect(err?.message).not.toMatch(/may be tried again/);
   });
 
-  it("a read takes no index lock of its own (GIT_OPTIONAL_LOCKS=0 on every command)", async () => {
-    const { repo } = await cloneCheckout('main');
-    const { stdout } = await new NodeGitRunner().run(repo, ['-c', 'alias.optional-locks=!printenv GIT_OPTIONAL_LOCKS', 'optional-locks']);
-    expect(stdout.trim()).toBe('0');
+  // No status of its own is promised: the refusal is git's failure, answered as every git failure is (500),
+  // with the cleaned words, which an agent reads.
+  it('an agent whose write meets it is answered 500 with the cleaned words', async () => {
+    const { workspaceDir, repo } = await cloneCheckout('main');
+    await fs.mkdir(await indexLockOf(repo)); // a file that stays: unlink refuses a folder
+    const { svc } = wired({ main: workspaceDir });
+    await fs.writeFile(path.join(repo, 'A.md'), 'a\n');
+    const resolve = async (_auth: unknown, signal: AbortSignal): Promise<ToolContext> =>
+      ({ user: { id: USER.id, email: USER.email, name: USER.name }, scope: 'write', source: 'external', abortSignal: signal }) as unknown as ToolContext;
+    const app = express();
+    app.use(express.json());
+    app.post(
+      '/api/agent/tools/save_two_files',
+      (req, _res, next) => {
+        req.toolAuth = { source: 'external', userId: USER.id, scope: 'write' };
+        next();
+      },
+      toolHandlerFactory(resolve)(async () => svc.commitChanges('main', USER, 'A', [`${KB}/A.md`])),
+    );
+    const server = app.listen(0);
+    try {
+      const { port } = server.address() as AddressInfo;
+      const res = await fetch(`http://127.0.0.1:${port}/api/agent/tools/save_two_files`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      const body = (await res.json()) as { error: string };
+
+      expect(res.status).toBe(500);
+      expect(body.error).toMatch(/may be tried again/);
+      expect(body.error).not.toContain(root);
+      expect(body.error).not.toMatch(/index\.lock|remove the file/i);
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
   });
 });
 
@@ -383,13 +414,66 @@ describe('one place clears it', () => {
     // And there it is the checkout lock's hook, the one place every checkout's holder passes.
     const composition = await fs.readFile(path.join(src, 'core/create-core-services.ts'), 'utf8');
     expect(composition.match(/leftoverIndexLockRemover\(/g)).toHaveLength(1);
-    expect(composition).toMatch(/const clearLeftoverIndexLock = leftoverIndexLockRemover\(/);
-    expect(composition).toMatch(/: clearLeftoverIndexLock,\s*\);/);
-    // Where the lock is one process's own, the removal is tied to the proof that no other process runs,
-    // every holder is shown present first, and the presence outlasts the last holder.
-    expect(composition).toMatch(/state\.backend === 'memory' \? new ProcessPresence\(/);
-    expect(composition).toMatch(/whileNoOtherProcess: \(remove\) => serverPresence\.whileAlone\(remove,/);
-    expect(composition).toMatch(/await serverPresence\.ensure\(\);\s*await clearLeftoverIndexLock\(key\);/);
-    expect(composition).toMatch(/await workspaceMutex\.idle\(\);\s*await serverPresence\.stop\(\);/);
+    expect(composition).toMatch(/new WorkspaceIdMutex\(\s*state\.locks,\s*leftoverIndexLockRemover\(/);
   });
 });
+
+describe('the checkout flock', () => {
+  // The removal is safe only if every git command that can be writing a checkout's index holds its flock: so
+  // git is started in one place, the runner, which takes it. The others named here run nowhere near a
+  // checkout's index.
+  it('git is spawned only by the runner, apart from commands that write no checkout index', async () => {
+    const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+    const spawners: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+        const p = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name !== '__tests__') await walk(p);
+        } else if (entry.name.endsWith('.ts')) {
+          // The code, not what its comments say about other code.
+          const text = (await fs.readFile(p, 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+          if (/\b(?:spawn|spawnSync|execFile|execFileSync|execFileAsync|exec|execSync)\(\s*['"`]git['"`]/.test(text)) {
+            spawners.push(path.relative(src, p).split(path.sep).join('/'));
+          }
+        }
+      }
+    };
+    await walk(src);
+    expect(spawners.sort()).toEqual([
+      'modules/marketplace/git-http.routes.ts', // `git http-backend`, serving the marketplace repository
+      'modules/marketplace/marketplace-repo.service.ts', // `git archive` of the marketplace repository
+      'modules/version-control/git/git-version.ts', // `git --version`
+      'modules/version-control/version-control.service.ts', // `git diff` of two commits: reads no index
+    ]);
+    // And the runner starts every command through the checkout's flock where there is one.
+    const runner = await fs.readFile(path.join(src, 'modules/version-control/git/node-git-runner.ts'), 'utf8');
+    expect(runner).toMatch(/const under = await sharedCheckoutFlock\(cwd\);/);
+    expect(runner).toMatch(/\[\.\.\.under, 'git', \.\.\.args\]/);
+  });
+
+  it('a git command the runner starts in a checkout holds its flock: no exclusive hold is granted until it ends', async () => {
+    const { repo } = await cloneCheckout('main');
+    const gitDir = path.resolve(repo, await gitOut(repo, ['rev-parse', '--git-dir']));
+    const running = new NodeGitRunner().run(repo, ['-c', 'alias.hold=!sleep 1', 'hold']);
+    await new Promise((r) => setTimeout(r, 300));
+    const busy = spawnSync('flock', ['-x', '-n', `${gitDir}${path.sep}.`, 'true']);
+    await running;
+    const free = spawnSync('flock', ['-x', '-n', `${gitDir}${path.sep}.`, 'true']);
+
+    expect(busy.status).toBe(1);
+    expect(free.status).toBe(0);
+  });
+});
+
+const RUNNER_SOURCE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../node-git-runner.ts');
+const PACKAGE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
+
+/** Wait until `check` answers true, failing after `ms`. */
+async function until(check: () => Promise<boolean>, ms = 10_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error('waited too long');
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}

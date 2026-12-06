@@ -67,39 +67,21 @@ describe('WorkspaceIdMutex', () => {
     await a;
   });
 
-  // What must outlast every git command of this process waits on this before it goes.
-  it('is idle only once every exclusive hold has ended, whatever a holder threw and however long the last one takes', async () => {
-    const mutex = new WorkspaceIdMutex();
-    await mutex.idle();
+  // Where the deployment removes what a dead git process left in a checkout: once per checkout, inside the hold, first.
+  it('runs what the grant runs first once per checkout, in its canonical spelling, before the work; not for a shared holder', async () => {
+    const seen: string[] = [];
+    const mutex = new WorkspaceIdMutex(undefined, async (key) => { seen.push(`granted ${key}`); });
+    await mutex.runAll(['alice/feature', 'alice%2Ffeature', 'main'], async () => { seen.push('work'); });
+    expect(seen).toEqual(['granted alice%2Ffeature', 'granted main', 'work']);
 
-    const first = held();
-    const second = held();
-    const a = mutex.run('main', first.task);
-    const b = mutex.run('alice/feature', second.task);
-    await Promise.all([first.begun, second.begun]);
-    let idle = false;
-    const waiting = mutex.idle().then(() => { idle = true; });
+    seen.length = 0;
+    expect(await mutex.tryShared('main', async () => 'read')).toBe('read');
+    expect(seen).toEqual([]);
 
-    first.release();
-    await a;
-    await settled();
-    expect(idle).toBe(false);
-
-    second.release();
-    await b;
-    await waiting;
-    expect(idle).toBe(true);
-
-    await expect(mutex.run('main', async () => { throw new Error('git failed'); })).rejects.toThrow('git failed');
-    await mutex.idle();
-  });
-
-  it('runs no work when what the grant runs first refuses, and is idle afterwards', async () => {
-    const mutex = new WorkspaceIdMutex(undefined, async () => { throw new Error('not present'); });
+    const refusing = new WorkspaceIdMutex(undefined, async () => { throw new Error('refused'); });
     let ran = false;
-    await expect(mutex.run('main', async () => { ran = true; })).rejects.toThrow('not present');
+    await expect(refusing.run('main', async () => { ran = true; })).rejects.toThrow('refused');
     expect(ran).toBe(false);
-    await mutex.idle();
   });
 
   it('leaves a protected branch (no slash, one spelling) and a malformed id as they are', async () => {
