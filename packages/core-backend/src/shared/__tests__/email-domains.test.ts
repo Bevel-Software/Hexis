@@ -1,23 +1,11 @@
-import { readdir, readFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parseEmailDomainList } from '../email-domains.js';
+import { shippedSources } from '../../__tests__/shipped-sources.js';
 
 const SRC = fileURLToPath(new URL('../..', import.meta.url));
-
-async function shippedSources(dir: string): Promise<string[]> {
-  const out: string[] = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (entry.name !== '__tests__' && entry.name !== 'node_modules') out.push(...(await shippedSources(full)));
-    } else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) {
-      out.push(full);
-    }
-  }
-  return out;
-}
 
 describe('parseEmailDomainList', () => {
   it('reads commas and whitespace as separators, lower-cases, and drops a leading @ or .', () => {

@@ -74,9 +74,11 @@ Set `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` for any
 spec-compliant provider, or configure it on the setup screen, which shows you
 the redirect URI to register with your identity provider. A configuration
 saved there, or a later change to it, applies to the next sign-in without a
-restart — on the replica that served the save. Each replica reads settings once
-at boot, so if you run more than one, restart the others after changing SSO
-(especially after rotating the client secret).
+restart. With [several server-workers](#several-server-workers), the worker
+that served the save has it at once and the others a moment later. A server
+process that is not one of those workers (the outgoing container during a
+redeploy, or a second copy of the server you run beside it) can keep what it
+read until it restarts.
 
 - **SSO-only deployments**: set `LOGIN_PASSWORD=false` and drop
   `ADMIN_PASSWORD`. The password endpoint is then rejected, not merely hidden.
@@ -85,9 +87,8 @@ at boot, so if you run more than one, restart the others after changing SSO
   **only** signup boundary. Without it, anyone with an account at the issuer
   can sign in. You can also set the list on the setup screen's Single sign-on
   card; the card's value applies only while the environment variable is
-  unset. A save there applies at the next sign-in, with no restart. With
-  [several server-workers](#several-server-workers), the worker that served
-  the save has it at once and the others a moment later. It
+  unset. A save there applies like the provider settings above: at the next
+  sign-in, with no restart. It
   applies to existing accounts too: after you narrow the list, an account
   outside it is refused at its next SSO sign-in, and an Atlassian panel viewer
   outside it at their next panel token. Sessions that are already signed in
