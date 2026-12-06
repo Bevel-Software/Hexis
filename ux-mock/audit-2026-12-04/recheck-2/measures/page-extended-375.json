@@ -1,0 +1,162 @@
+{
+  "area": {
+    "readingWords": 90,
+    "sentences": [
+      "Connected. Claude reached this knowledge base 2h ago.",
+      "For agents that ask for a client ID and secret, such as Microsoft Copilot.",
+      "Secret extended to Dec 6, 2027. Nothing to change in the agent."
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Connect another agent",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 124,
+      "14": 3,
+      "15": 21,
+      "12.5": 223,
+      "11.5": 256
+    },
+    "textStyles": 11,
+    "boxes": 9
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 120,
+  "controls": 12,
+  "filled": [],
+  "fontSizes": {
+    "13": 124,
+    "14": 3,
+    "15": 21,
+    "12.5": 223,
+    "11.5": 256
+  },
+  "fontWeights": {
+    "400": 325,
+    "500": 197,
+    "600": 105
+  },
+  "boxes": 9,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        472,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        562,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        672,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        189,
+        770,
+        152,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 46,
+      "count": 7
+    },
+    {
+      "x": 33,
+      "count": 5
+    },
+    {
+      "x": 17,
+      "count": 3
+    },
+    {
+      "x": 301,
+      "count": 3
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 3,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            16,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "21": 1,
+    "25": 1,
+    "38": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {},
+  "share": {}
+}

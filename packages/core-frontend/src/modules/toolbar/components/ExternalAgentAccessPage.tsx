@@ -23,7 +23,6 @@ import { connectedAsLabel, listAgentChoices, useConnectAsChoice } from '../../ag
 import { ConnectAsChoice } from '../../agents/components/ConnectAsChoice';
 import { useAgentConnection } from '../../onboarding';
 import { ConnectYourAgent } from '../../onboarding/components/ConnectYourAgent';
-import { AppRegistrationsRow, type AppRegScreen } from '../../../mock/AppRegistrationsRow';
 import {
   type ExternalApiKeySummary,
   type MintedExternalApiKey,
@@ -554,11 +553,6 @@ export function ExternalAgentAccessPage() {
             )
           )}
         </MoreRow>
-
-        {/* UX MOCK: the proposed row, for admins only. */}
-        {isAdmin && (window as unknown as { __APP_REG__?: AppRegScreen }).__APP_REG__ && (
-          <AppRegistrationsRow screen={(window as unknown as { __APP_REG__: AppRegScreen }).__APP_REG__} />
-        )}
       </PageShell>
 
       {/* The Cowork and claude.ai tutorial, opened from the plugins row only

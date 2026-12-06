@@ -1,0 +1,112 @@
+{
+  "area": {
+    "readingWords": 26,
+    "sentences": [
+      "? The 2 people who use it can no longer sign in, and it cannot be brought back."
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Cancel",
+        "Remove"
+      ],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 19,
+      "12.5": 118
+    },
+    "textStyles": 4,
+    "boxes": 2
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1.02,
+  "words": 25,
+  "controls": 3,
+  "filled": [],
+  "fontSizes": {
+    "13": 19,
+    "12.5": 118
+  },
+  "fontWeights": {
+    "400": 85,
+    "500": 33,
+    "600": 19
+  },
+  "boxes": 3,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 33,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "27": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Close",
+  "rects": {
+    "dialog": [
+      16,
+      360,
+      343,
+      180
+    ],
+    "dtitle": [
+      33,
+      375,
+      126,
+      20
+    ],
+    "dhint": [
+      33,
+      422,
+      309,
+      52
+    ],
+    "done": null,
+    "copy1": null,
+    "copy2": null,
+    "copy3": null,
+    "copy4": null,
+    "copy5": null,
+    "valuesrow": null,
+    "confirm": [
+      268,
+      499,
+      74,
+      28
+    ],
+    "cancel": [
+      193,
+      499,
+      68,
+      28
+    ]
+  },
+  "share": {
+    "dialog": 18.3,
+    "dtitle": 0.7,
+    "dhint": 4.7,
+    "confirm": 0.6,
+    "cancel": 0.6
+  }
+}

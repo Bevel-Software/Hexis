@@ -52,5 +52,14 @@ The verdict above stands until a fresh reviewer rechecks. What the builder chang
 | F20 | Fixed but unverified by a reviewer | Both long names show two lines at 375, the unbroken one too, with no sideways scroll |
 | F16 | Decided by the owner on 6 December 2026: keep four | Not changed, on purpose |
 
-**Next:** a full recheck by a fresh reviewer.
+**More decisions, 6 December 2026, the owner, after the recheck in `recheck-2/`:**
+
+- F21: add the Base URL. The setup values are now five, in the order and with the labels of Microsoft's own form (Teams Developer Portal, OAuth client registration): Base URL, Client ID, Authorization endpoint, Token endpoint (also the Refresh endpoint), Scope. Same rule as F16: one copy button per field the form asks for.
+- Place: the section moves to the Deployment page, next to "What agents are told". External agent access is back to how it is in 0.44.0.
+- Name: keep "App registrations".
+- Expiry: keep a year, with "Extend 1 year".
+
+The move makes the mock a new layout, so `recheck-2/` judged a page the section is no longer on. Its findings on words still apply (F17, F22 to F25); its findings on placement do not.
+
+**Next:** a full recheck by a fresh reviewer, of the section on the Deployment page.
 

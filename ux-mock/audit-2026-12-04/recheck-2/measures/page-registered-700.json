@@ -1,0 +1,180 @@
+{
+  "area": {
+    "readingWords": 99,
+    "sentences": [
+      "Connected. Claude reached this knowledge base 2h ago.",
+      "For agents that ask for a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, sign-ins fail"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Connect another agent",
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 4
+    },
+    "textSizes": {
+      "13": 141,
+      "14": 4,
+      "15": 21,
+      "12.5": 236,
+      "11.5": 267
+    },
+    "textStyles": 11,
+    "boxes": 10
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 132,
+  "controls": 14,
+  "filled": [],
+  "fontSizes": {
+    "13": 141,
+    "14": 4,
+    "15": 21,
+    "12.5": 236,
+    "11.5": 267
+  },
+  "fontWeights": {
+    "400": 368,
+    "500": 196,
+    "600": 105
+  },
+  "boxes": 10,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        625,
+        441,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        625,
+        498,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        625,
+        555,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        625,
+        612,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        351,
+        689,
+        306,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 41,
+      "count": 5
+    },
+    {
+      "x": 54,
+      "count": 4
+    },
+    {
+      "x": 618,
+      "count": 4
+    },
+    {
+      "x": 25,
+      "count": 3
+    },
+    {
+      "x": 500,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 25,
+      "onLine": 3,
+      "off": 24,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            24,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "44": 1,
+    "52": 1,
+    "189": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {},
+  "share": {}
+}

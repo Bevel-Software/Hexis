@@ -1,0 +1,149 @@
+{
+  "area": {
+    "readingWords": 33,
+    "sentences": [
+      "Setup values for Acme Copilot (test)",
+      "’s OAuth settings. They stay the same and can be shown any time.",
+      "Token URL, also the refresh URL"
+    ],
+    "choices": 0,
+    "toCopy": 4,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Done"
+      ],
+      "quiet": 5
+    },
+    "textSizes": {
+      "13": 40,
+      "12.5": 193,
+      "11.5": 62
+    },
+    "textStyles": 5,
+    "boxes": 5
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1.02,
+  "words": 37,
+  "controls": 6,
+  "filled": [],
+  "fontSizes": {
+    "13": 40,
+    "12.5": 193,
+    "11.5": 62
+  },
+  "fontWeights": {
+    "400": 255,
+    "500": 4,
+    "600": 36
+  },
+  "boxes": 6,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 33,
+      "count": 6
+    },
+    {
+      "x": 34,
+      "count": 4
+    },
+    {
+      "x": 310,
+      "count": 4
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 1,
+    "27": 1,
+    "58": 1,
+    "76": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Close",
+  "read": {
+    "focusAtOpen": "Close",
+    "dhintText": "For Microsoft Copilot’s OAuth settings. They stay the same and can be shown any time.",
+    "dtitleText": "Setup values for Acme Copilot (test)"
+  },
+  "rects": {
+    "dialog": [
+      16,
+      196,
+      343,
+      508
+    ],
+    "dtitle": [
+      33,
+      211,
+      227,
+      20
+    ],
+    "dhint": [
+      33,
+      258,
+      309,
+      38
+    ],
+    "done": [
+      277,
+      656,
+      65,
+      36
+    ],
+    "copy1": [
+      310,
+      338,
+      24,
+      24
+    ],
+    "copy2": null,
+    "copy3": [
+      310,
+      431,
+      24,
+      24
+    ],
+    "copy4": [
+      310,
+      524,
+      24,
+      24
+    ],
+    "copy5": [
+      310,
+      599,
+      24,
+      24
+    ],
+    "valuesrow": null,
+    "confirm": null,
+    "cancel": null
+  },
+  "share": {
+    "dialog": 51.7,
+    "dtitle": 1.3,
+    "dhint": 3.4,
+    "done": 0.7,
+    "copy1": 0.2,
+    "copy3": 0.2,
+    "copy4": 0.2,
+    "copy5": 0.2
+  }
+}

@@ -1,0 +1,205 @@
+{
+  "area": {
+    "readingWords": 0,
+    "sentences": [],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [],
+      "quiet": 0
+    },
+    "textSizes": {
+      "13": 17,
+      "11.5": 8
+    },
+    "textStyles": 2,
+    "boxes": 0
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 30,
+  "controls": 4,
+  "filled": [],
+  "fontSizes": {
+    "13": 67,
+    "15": 21,
+    "12.5": 74,
+    "11.5": 24
+  },
+  "fontWeights": {
+    "400": 77,
+    "500": 21,
+    "600": 88
+  },
+  "boxes": 5,
+  "shadows": 0,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 361,
+      "count": 3
+    },
+    {
+      "x": 377,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 361,
+      "onLine": 3,
+      "off": 360,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            360,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "14": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      360,
+      325,
+      720,
+      46
+    ],
+    "summary": [
+      361,
+      326,
+      718,
+      44
+    ],
+    "status": [
+      998,
+      339,
+      43,
+      17
+    ],
+    "hint": [
+      377,
+      369,
+      686,
+      19
+    ],
+    "choice": [
+      377,
+      611,
+      686,
+      34
+    ],
+    "name": null,
+    "redirect": null,
+    "register": null,
+    "list": [
+      377,
+      400,
+      686,
+      173
+    ],
+    "li1": [
+      378,
+      401,
+      684,
+      57
+    ],
+    "li2": [
+      378,
+      458,
+      684,
+      57
+    ],
+    "li3": [
+      378,
+      515,
+      684,
+      56
+    ],
+    "li1name": null,
+    "li2name": null,
+    "li3name": null,
+    "li1line": [
+      390,
+      431,
+      147,
+      14
+    ],
+    "li2line": [
+      390,
+      489,
+      147,
+      14
+    ],
+    "extend1": null,
+    "extend2": null,
+    "more1": [
+      1022,
+      415,
+      28,
+      28
+    ],
+    "more2": [
+      1022,
+      472,
+      28,
+      28
+    ],
+    "more3": [
+      1022,
+      529,
+      28,
+      28
+    ],
+    "newlabel": [
+      377,
+      588,
+      686,
+      17
+    ],
+    "banner": null,
+    "retry": null,
+    "menu": null
+  },
+  "share": {
+    "row": 2.5,
+    "summary": 2.4,
+    "status": 0.1,
+    "hint": 1,
+    "choice": 1.8,
+    "list": 9.1,
+    "li1": 3,
+    "li2": 3,
+    "li3": 3,
+    "li1line": 0.2,
+    "li2line": 0.2,
+    "more1": 0.1,
+    "more2": 0.1,
+    "more3": 0.1,
+    "newlabel": 0.9
+  }
+}

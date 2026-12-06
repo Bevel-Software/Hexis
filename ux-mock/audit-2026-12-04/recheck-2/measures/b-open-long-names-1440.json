@@ -1,0 +1,197 @@
+{
+  "area": {
+    "readingWords": 82,
+    "sentences": [
+      "For agents that ask for a client ID and secret, such as Microsoft Copilot.",
+      "Acme Copilot for the customer service department in Northern Europe (production tenant)",
+      "Secret expired 5d ago, sign-ins fail"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 210,
+      "14": 3,
+      "11.5": 212,
+      "12.5": 162
+    },
+    "textStyles": 9,
+    "boxes": 5
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 127,
+  "controls": 13,
+  "filled": [],
+  "fontSizes": {
+    "13": 260,
+    "14": 3,
+    "15": 21,
+    "12.5": 236,
+    "11.5": 228
+  },
+  "fontWeights": {
+    "400": 328,
+    "500": 315,
+    "600": 105
+  },
+  "boxes": 10,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        1029,
+        432,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        1029,
+        508,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        1029,
+        575,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        721,
+        652,
+        340,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 377,
+      "count": 5
+    },
+    {
+      "x": 361,
+      "count": 3
+    },
+    {
+      "x": 390,
+      "count": 3
+    },
+    {
+      "x": 1022,
+      "count": 3
+    },
+    {
+      "x": 904,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 361,
+      "onLine": 3,
+      "off": 360,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            360,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "44": 1,
+    "52": 1,
+    "189": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      360,
+      325,
+      720,
+      424
+    ],
+    "li1name": null,
+    "li2name": null,
+    "extend1": [
+      904,
+      425,
+      106,
+      28
+    ],
+    "extend2": [
+      904,
+      501,
+      106,
+      28
+    ],
+    "more2": [
+      1022,
+      501,
+      28,
+      28
+    ]
+  },
+  "share": {
+    "row": 23.6,
+    "extend1": 0.2,
+    "extend2": 0.2,
+    "more2": 0.1
+  }
+}

@@ -1,0 +1,145 @@
+{
+  "area": {
+    "readingWords": 24,
+    "sentences": [
+      "Save the secret for Acme Copilot (EU) now",
+      "’s OAuth settings now. It is not shown again."
+    ],
+    "choices": 0,
+    "toCopy": 1,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 60,
+      "12.5": 169,
+      "11.5": 13
+    },
+    "textStyles": 5,
+    "boxes": 1
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 37,
+  "controls": 3,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 60,
+    "12.5": 169,
+    "11.5": 13
+  },
+  "fontWeights": {
+    "400": 182,
+    "500": 19,
+    "600": 41
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [
+    {
+      "name": "Setup values, also shown later: client ID, URLs, scope",
+      "box": [
+        449,
+        486,
+        542,
+        18
+      ]
+    }
+  ],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 449,
+      "count": 4
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 1,
+    "25": 1,
+    "58": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy client secret",
+  "read": {
+    "focusAtOpen": "Copy client secret",
+    "dhintText": "Paste it into Microsoft Copilot’s OAuth settings now. It is not shown again.",
+    "dtitleText": "Save the secret for Acme Copilot (EU) now"
+  },
+  "rects": {
+    "dialog": [
+      432,
+      323,
+      576,
+      255
+    ],
+    "dtitle": [
+      449,
+      336,
+      266,
+      20
+    ],
+    "dhint": [
+      449,
+      380,
+      542,
+      19
+    ],
+    "done": [
+      845,
+      529,
+      146,
+      36
+    ],
+    "copy1": null,
+    "copy2": [
+      959,
+      442,
+      24,
+      24
+    ],
+    "copy3": null,
+    "copy4": null,
+    "copy5": null,
+    "valuesrow": [
+      449,
+      486,
+      542,
+      18
+    ],
+    "confirm": null,
+    "cancel": null
+  },
+  "share": {
+    "dialog": 11.3,
+    "dtitle": 0.4,
+    "dhint": 0.8,
+    "done": 0.4,
+    "copy2": 0,
+    "valuesrow": 0.8
+  }
+}

@@ -1,24 +1,59 @@
-// UX MOCK entry: the real External agent access page on canned data.
-// ?s=today | member | closed | closed-ok | closed-error | open | open-no-expiry | long | other | menu | extending |
-//   extend-failed | extended | confirm-secret | confirm-remove | values | registering | register-failed | reveal |
-//   reveal-values | reveal-other | registered | empty | error
+// UX MOCK entry: the real Deployment page on canned data, with the proposed
+// "App registrations" section. ?s= picks the state (see AppRegScreen); ?s=today
+// is the page as it is. The section is mounted through the page's existing
+// `deploymentPanel` slot, so no product file is changed for the mock.
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import './index.css'
 
 const s = new URLSearchParams(location.search).get('s') ?? 'open'
-const member = s === 'member'
-if (s !== 'today' && !member) (window as unknown as { __APP_REG__: string }).__APP_REG__ = s
 
-const HOUR = 3600_000
-const now = Date.now()
+const KB = 'knowledge-base'
+const setting = (key: string, section: string, value: string | undefined, extra: Record<string, unknown> = {}) => ({
+  key,
+  section,
+  source: value === undefined || value === '' ? 'unset' : 'stored',
+  value,
+  configured: value !== undefined && value !== '',
+  secret: false,
+  restartToApply: false,
+  ...extra,
+})
+const SETTINGS = [
+  setting('kbRepoUrl', KB, 'https://git.acme.com/acme/knowledge.git', { envVar: 'KB_REPO_URL' }),
+  setting('gitToken', KB, undefined, { envVar: 'GIT_TOKEN', secret: true, configured: true, source: 'stored' }),
+  setting('gitUsername', KB, 'acme-bot', { envVar: 'GIT_USERNAME' }),
+  setting('kbDirName', KB, 'knowledge', { envVar: 'KB_DIR_NAME', restartToApply: true }),
+  setting('knowledgeBaseDir', KB, 'KnowledgeBase', { restartToApply: true }),
+  setting('skillsDir', KB, 'Skills', { restartToApply: true }),
+  setting('pluginsDir', KB, 'Plugins', { restartToApply: true }),
+  setting('defaultBranch', KB, 'main', { envVar: 'DEFAULT_BRANCH', restartToApply: true }),
+  setting('protectedBranches', KB, 'main', { envVar: 'PROTECTED_BRANCHES', restartToApply: true }),
+  setting('retireMergedBranches', KB, 'true', { envVar: 'RETIRE_MERGED_BRANCHES' }),
+  setting('oidcIssuerUrl', 'sign-in', 'https://login.microsoftonline.com/acme/v2.0', { envVar: 'OIDC_ISSUER_URL' }),
+  setting('oidcClientId', 'sign-in', '3c1f8e2a-acme-sso', { envVar: 'OIDC_CLIENT_ID' }),
+  setting('oidcClientSecret', 'sign-in', undefined, { envVar: 'OIDC_CLIENT_SECRET', secret: true, configured: true, source: 'stored' }),
+  setting('oidcScopes', 'sign-in', 'openid profile email', { envVar: 'OIDC_SCOPES' }),
+  setting('oidcProviderLabel', 'sign-in', 'Microsoft', { envVar: 'OIDC_PROVIDER_LABEL' }),
+  setting('allowedEmailDomains', 'sign-in', 'acme.com', { envVar: 'ALLOWED_EMAIL_DOMAINS', restartToApply: true }),
+  setting('auditRetentionDays', 'audit', '365', { envVar: 'AUDIT_RETENTION_DAYS' }),
+]
+
 const answers: Record<string, unknown> = {
-  '/api/mcp/external-api-keys': [
-    { id: 'k1', label: 'Nightly pipeline', kind: 'key', createdAt: now - 40 * 24 * HOUR, lastUsedAt: now - 3 * HOUR, revokedAt: null, revokedBy: null, agentPath: null },
-  ],
-  '/api/mcp/agent-choices': { agents: [] },
-  '/api/onboarding/agent-connection': { connected: true, at: new Date(now - 2 * HOUR).toISOString(), client: 'Claude', kind: 'agent' },
-  '/api/github-facade/registration': { registered: false },
+  '/api/setup/status': { complete: true, awaitingRestart: false, isAdmin: true, settings: SETTINGS, oidcVerification: 'verified' },
+  '/api/agent/instructions': {
+    header: 'This is the Acme knowledge base. Search it before answering from memory.',
+    preamble: 'Acme Engineering: processes, runbooks and customer playbooks. Look here first for anything about how Acme works.',
+    instructions: '',
+    toolPrefixLine: '',
+    toolPrefix: '',
+    truncated: false,
+    preambleChars: 114,
+    toolPrefixTruncated: false,
+    toolPrefixChars: 0,
+    unterminatedComment: false,
+  },
+  '/api/github-facade/registration': { registered: true },
 }
 const realFetch = window.fetch.bind(window)
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -30,30 +65,35 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   return realFetch(input, init)
 }
 
-const [{ ExternalAgentAccessPage }, { ConfirmProvider }, { AdminContext }, { AuthContext }, mcp] = await Promise.all([
-  import('../../../packages/core-frontend/src/modules/toolbar/components/ExternalAgentAccessPage'),
-  import('../../../packages/core-frontend/src/shared/components'),
-  import('../../../packages/core-frontend/src/modules/admin'),
-  import('../../../packages/core-frontend/src/modules/auth'),
-  import('../../../packages/core-frontend/src/shared/mcp'),
-])
-mcp.configureMcpUrl('https://acme.hexis.software/api/mcp')
+const [{ DeploymentPage }, { ConfirmProvider }, { AdminContext }, { AuthContext }, { AppRegistryContext, EMPTY_REGISTRY }, { AppRegistrationsSection }] =
+  await Promise.all([
+    import('../../../packages/core-frontend/src/modules/settings/components/DeploymentPage'),
+    import('../../../packages/core-frontend/src/shared/components'),
+    import('../../../packages/core-frontend/src/modules/admin'),
+    import('../../../packages/core-frontend/src/modules/auth'),
+    import('../../../packages/core-frontend/src/core/registry'),
+    import('../../../packages/core-frontend/src/mock/AppRegistrationsSection'),
+  ])
 
 const user = { id: 'u1', email: 'dana.admin@acme.com', name: 'Dana Admin' }
-const admin = { isAdmin: !member, isAdminLoading: false, unreadCount: 0, lastSeen: null, markSeen() {}, refresh() {}, rolesBroken: false }
+const admin = { isAdmin: true, isAdminLoading: false, unreadCount: 0, lastSeen: null, markSeen() {}, refresh() {}, rolesBroken: false }
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const registry = s === 'today' ? EMPTY_REGISTRY : { ...EMPTY_REGISTRY, deploymentPanel: () => <AppRegistrationsSection screen={s as any} /> }
 
 createRoot(document.getElementById('root')!).render(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   <AuthContext.Provider value={{ user, token: 't', isLoading: false, login: async () => {}, logout() {} } as any}>
     {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
     <AdminContext.Provider value={admin as any}>
-      <MemoryRouter>
-        <ConfirmProvider>
-          <div className="h-screen">
-            <ExternalAgentAccessPage />
-          </div>
-        </ConfirmProvider>
-      </MemoryRouter>
+      <AppRegistryContext.Provider value={registry}>
+        <MemoryRouter>
+          <ConfirmProvider>
+            <div className="h-screen">
+              <DeploymentPage />
+            </div>
+          </ConfirmProvider>
+        </MemoryRouter>
+      </AppRegistryContext.Provider>
     </AdminContext.Provider>
   </AuthContext.Provider>,
 )

@@ -1,0 +1,90 @@
+{
+ "baseUrl": "http://127.0.0.1:5181",
+ "out": ".",
+ "widths": [
+  1440,
+  700,
+  375
+ ],
+ "height": 900,
+ "scale": 1,
+ "area": "#root",
+ "states": [
+  {
+   "name": "page-closed",
+   "goto": "/mock-app-reg.html?s=closed",
+   "area": "#root"
+  },
+  {
+   "name": "page-closed-ok",
+   "goto": "/mock-app-reg.html?s=closed-ok",
+   "area": "#root"
+  },
+  {
+   "name": "page-closed-error",
+   "goto": "/mock-app-reg.html?s=closed-error",
+   "area": "#root"
+  },
+  {
+   "name": "page-open",
+   "goto": "/mock-app-reg.html?s=open",
+   "area": "#root"
+  },
+  {
+   "name": "page-long",
+   "goto": "/mock-app-reg.html?s=long",
+   "area": "#root"
+  },
+  {
+   "name": "page-other",
+   "goto": "/mock-app-reg.html?s=other",
+   "area": "#root"
+  },
+  {
+   "name": "page-menu",
+   "goto": "/mock-app-reg.html?s=menu",
+   "area": "#root"
+  },
+  {
+   "name": "page-extended",
+   "goto": "/mock-app-reg.html?s=extended",
+   "area": "#root"
+  },
+  {
+   "name": "page-extend-failed",
+   "goto": "/mock-app-reg.html?s=extend-failed",
+   "area": "#root"
+  },
+  {
+   "name": "page-register-failed",
+   "goto": "/mock-app-reg.html?s=register-failed",
+   "area": "#root"
+  },
+  {
+   "name": "page-registered",
+   "goto": "/mock-app-reg.html?s=registered",
+   "area": "#root"
+  },
+  {
+   "name": "page-empty",
+   "goto": "/mock-app-reg.html?s=empty",
+   "area": "#root"
+  },
+  {
+   "name": "page-error",
+   "goto": "/mock-app-reg.html?s=error",
+   "area": "#root"
+  },
+  {
+   "name": "page-reveal-other",
+   "goto": "/mock-app-reg.html?s=reveal-other",
+   "area": "#root"
+  },
+  {
+   "name": "page-today",
+   "goto": "/mock-app-reg.html?s=today",
+   "area": "#root"
+  }
+ ],
+ "rectTimeout": 150
+}

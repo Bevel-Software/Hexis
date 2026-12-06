@@ -1,0 +1,299 @@
+{
+  "area": {
+    "readingWords": 77,
+    "sentences": [
+      "For agents that ask for a client ID and secret, such as Microsoft Copilot.",
+      "Secret extended to Dec 6, 2027. Nothing to change in the agent."
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 74,
+      "14": 3,
+      "11.5": 240,
+      "12.5": 149
+    },
+    "textStyles": 9,
+    "boxes": 4
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 120,
+  "controls": 12,
+  "filled": [],
+  "fontSizes": {
+    "13": 124,
+    "14": 3,
+    "15": 21,
+    "12.5": 223,
+    "11.5": 256
+  },
+  "fontWeights": {
+    "400": 325,
+    "500": 197,
+    "600": 105
+  },
+  "boxes": 9,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        472,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        562,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        672,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        189,
+        770,
+        152,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 46,
+      "count": 7
+    },
+    {
+      "x": 33,
+      "count": 5
+    },
+    {
+      "x": 17,
+      "count": 3
+    },
+    {
+      "x": 301,
+      "count": 3
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 3,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            16,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "21": 1,
+    "25": 1,
+    "38": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "read": {
+    "hint": "For agents that ask for a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "li1": "Acme Copilot\nSecret extended to Dec 6, 2027. Nothing to change in the agent.\n14 users so far · Last used 1w ago\n⋯"
+  },
+  "rects": {
+    "row": [
+      16,
+      341,
+      343,
+      525
+    ],
+    "summary": [
+      17,
+      342,
+      341,
+      44
+    ],
+    "status": [
+      192,
+      355,
+      128,
+      17
+    ],
+    "hint": [
+      33,
+      385,
+      309,
+      56
+    ],
+    "choice": [
+      33,
+      768,
+      309,
+      34
+    ],
+    "name": [
+      33,
+      814,
+      218,
+      36
+    ],
+    "redirect": null,
+    "register": [
+      259,
+      814,
+      83,
+      36
+    ],
+    "list": [
+      33,
+      454,
+      309,
+      275
+    ],
+    "li1": [
+      34,
+      455,
+      307,
+      91
+    ],
+    "li2": [
+      34,
+      545,
+      307,
+      110
+    ],
+    "li3": [
+      34,
+      655,
+      307,
+      73
+    ],
+    "li1name": null,
+    "li2name": null,
+    "li3name": null,
+    "li1line": [
+      46,
+      484,
+      243,
+      33
+    ],
+    "li2line": [
+      46,
+      575,
+      243,
+      17
+    ],
+    "extend1": null,
+    "extend2": [
+      46,
+      616,
+      106,
+      28
+    ],
+    "more1": [
+      301,
+      465,
+      28,
+      28
+    ],
+    "more2": [
+      301,
+      555,
+      28,
+      28
+    ],
+    "more3": [
+      301,
+      665,
+      28,
+      28
+    ],
+    "newlabel": [
+      33,
+      745,
+      309,
+      17
+    ],
+    "banner": null,
+    "retry": null,
+    "menu": null
+  },
+  "share": {
+    "row": 53.4,
+    "summary": 4.4,
+    "status": 0.6,
+    "hint": 5.2,
+    "choice": 3.1,
+    "name": 2.3,
+    "register": 0.9,
+    "list": 25.2,
+    "li1": 8.2,
+    "li2": 10,
+    "li3": 6.6,
+    "li1line": 2.4,
+    "li2line": 1.2,
+    "extend2": 0.9,
+    "more1": 0.2,
+    "more2": 0.2,
+    "more3": 0.2,
+    "newlabel": 1.5
+  }
+}

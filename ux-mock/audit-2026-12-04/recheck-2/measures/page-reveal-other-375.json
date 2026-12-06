@@ -1,0 +1,80 @@
+{
+  "area": {
+    "readingWords": 23,
+    "sentences": [
+      "Save the secret for Helpdesk assistant now",
+      "’s OAuth settings now. It is not shown again."
+    ],
+    "choices": 0,
+    "toCopy": 1,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 61,
+      "12.5": 161,
+      "11.5": 13
+    },
+    "textStyles": 5,
+    "boxes": 1
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1.02,
+  "words": 36,
+  "controls": 3,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 61,
+    "12.5": 161,
+    "11.5": 13
+  },
+  "fontWeights": {
+    "400": 174,
+    "500": 19,
+    "600": 42
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 33,
+      "count": 4
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 1,
+    "25": 1,
+    "76": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy client secret",
+  "rects": {},
+  "share": {}
+}

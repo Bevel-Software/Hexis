@@ -1,21 +1,18 @@
 import { useEffect, useId, useState } from 'react';
 import { Eye, KeyRound, Trash2 } from 'lucide-react';
-import { Banner, Button, IconButton, MenuItem, MenuPanel, TextField, useConfirm } from '../shared/components';
+import { Banner, Button, IconButton, MenuItem, MenuPanel, Surface, TextField, useConfirm } from '../shared/components';
 import { Dialog } from '../shared/components/Dialog';
 import { MoreRow, SnippetBlock } from '../shared/mcp';
 import { SegmentedChoice } from '../modules/onboarding/components/SegmentedChoice';
 import { cn, formatRelativeTime } from '../lib/utils';
 
 /**
- * UX MOCK, not product code: the "App registrations" row proposed for the
- * External agent access page (admins only). Static data, no API calls. The
- * screen to show comes from `window.__APP_REG__`.
+ * UX MOCK, not product code: the "App registrations" section proposed for the
+ * Deployment page (admins only), next to "What agents are told". Static data,
+ * no API calls. The state to show comes from the mock page's `?s=`.
  */
 
 export type AppRegScreen =
-  | 'closed'
-  | 'closed-ok'
-  | 'closed-error'
   | 'open'
   | 'open-no-expiry'
   | 'long'
@@ -41,12 +38,14 @@ type SecretState = 'ok' | 'soon' | 'expired' | 'extended';
 interface Registration {
   id: string;
   name: string;
-  /** What the registration is for, as the row names it. */
+  /** Where the values go, as the dialogs name it. */
+  place: string;
+  /** What the registration is for, as a confirm names it. */
   agent: string;
   registeredAt: number;
   /** When the secret runs out, or ran out. */
   expiresAt: number;
-  people: number;
+  users: number;
   lastUsedAt: number | null;
   secret: SecretState;
 }
@@ -54,35 +53,54 @@ interface Registration {
 const DAY = 24 * 3600_000;
 const now = Date.now();
 const NEXT_YEAR = now + 365 * DAY;
+/** Microsoft's own screen for these values (Teams Developer Portal), named as it names itself. */
+const COPILOT_PLACE = 'Teams Developer Portal, OAuth client registration';
+const PORTAL_URL = 'https://dev.teams.microsoft.com';
+
+/** Where the values go: Microsoft's portal is a link, so nobody has to look for it. */
+function Place({ r }: { r: Registration }) {
+  if (r.place !== COPILOT_PLACE) return <>{r.place}</>;
+  return (
+    <>
+      <a href={PORTAL_URL} target="_blank" rel="noreferrer" className="text-ink underline underline-offset-2">
+        Teams Developer Portal
+      </a>
+      , OAuth client registration
+    </>
+  );
+}
 
 const SAMPLE: Registration[] = [
   {
     id: 'a',
     name: 'Acme Copilot',
+    place: COPILOT_PLACE,
     agent: 'Microsoft Copilot',
     registeredAt: now - 35 * DAY,
     expiresAt: now - 5 * DAY,
-    people: 14,
+    users: 14,
     lastUsedAt: now - 10 * DAY,
     secret: 'expired',
   },
   {
     id: 'b',
     name: 'Acme Copilot (test)',
+    place: COPILOT_PLACE,
     agent: 'Microsoft Copilot',
     registeredAt: now - 18 * DAY,
     expiresAt: now + 12 * DAY,
-    people: 2,
+    users: 2,
     lastUsedAt: now - 2 * 3600_000,
     secret: 'soon',
   },
   {
     id: 'c',
     name: 'Helpdesk assistant',
+    place: 'the agent’s OAuth settings',
     agent: 'the agent',
     registeredAt: new Date(2026, 8, 2).getTime(),
     expiresAt: new Date(2027, 8, 2).getTime(),
-    people: 31,
+    users: 31,
     lastUsedAt: now - 5 * 60_000,
     secret: 'ok',
   },
@@ -92,10 +110,11 @@ const SAMPLE: Registration[] = [
 const NEW: Registration = {
   id: 'n',
   name: 'Acme Copilot (EU)',
+  place: COPILOT_PLACE,
   agent: 'Microsoft Copilot',
   registeredAt: now,
   expiresAt: NEXT_YEAR,
-  people: 0,
+  users: 0,
   lastUsedAt: null,
   secret: 'ok',
 };
@@ -118,40 +137,54 @@ const SOON_DOT = <span aria-hidden className="mr-1.5 inline-block size-1.5 round
 
 /** What a row says about its secret, in words, with the page's own date formatter. */
 function secretLine(r: Registration, noExpiry: boolean, failed: boolean): string {
-  // A failure is said on the registration it was for, where its button is.
-  if (failed) return 'Could not extend the secret, sign-ins still fail';
+  // A failure is said on the registration it was for, where its button is, with the next step.
+  if (failed) return 'Could not extend the secret, sign-ins still fail. Try again';
   if (noExpiry) return `Registered ${formatRelativeTime(r.registeredAt)}`;
   if (r.secret === 'expired') return `Secret expired ${formatRelativeTime(r.expiresAt)}, sign-ins fail`;
   if (r.secret === 'soon') return `Secret expires in ${Math.round((r.expiresAt - now) / DAY)} days`;
   // The same secret goes on working: say so, or the admin goes looking in the agent's settings.
-  if (r.secret === 'extended')
-    return `Secret extended to ${formatRelativeTime(r.expiresAt)}. Nothing to change in the agent.`;
+  if (r.secret === 'extended') return `Extended to ${formatRelativeTime(r.expiresAt)}, nothing to change in the agent`;
   return `Secret expires ${formatRelativeTime(r.expiresAt)}`;
 }
 
 type Kind = 'copilot' | 'other';
 
-const CLOSED: AppRegScreen[] = ['closed', 'closed-ok', 'closed-error'];
-const SETUP_VALUES = (
-  <>
-    <SnippetBlock label="Client ID" value="7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77" copyLabel="Copy client ID" wrap />
-    <SnippetBlock
-      label="Authorization URL"
-      value="https://acme.hexis.software/authorize"
-      copyLabel="Copy authorization URL"
-      wrap
-    />
-    <SnippetBlock
-      label="Token URL, also the refresh URL"
-      value="https://acme.hexis.software/token"
-      copyLabel="Copy token URL"
-      wrap
-    />
-    <SnippetBlock label="Scope" value="mcp" copyLabel="Copy scope" wrap />
-  </>
-);
+/**
+ * The values the agent's form asks for, in the order and with the labels of
+ * Microsoft's own form, one copy button each (the owner's decision). The
+ * secret sits in its place in that order: shown once, never here again.
+ */
+function SetupValues({ secret }: { secret: 'here' | 'gone' | 'none' }) {
+  return (
+    <>
+      <SnippetBlock label="Base URL" value="https://acme.hexis.software" copyLabel="Copy base URL" wrap />
+      <SnippetBlock label="Client ID" value="7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77" copyLabel="Copy client ID" wrap />
+      {secret === 'gone' && (
+        <div>
+          <div className="mb-1.5 text-meta text-ink-muted">Client secret</div>
+          <p className="text-detail text-ink-muted">
+            Shown only once, when it was made. To replace it, use New secret in the ⋯ menu.
+          </p>
+        </div>
+      )}
+      <SnippetBlock
+        label="Authorization endpoint"
+        value="https://acme.hexis.software/authorize"
+        copyLabel="Copy authorization endpoint"
+        wrap
+      />
+      <SnippetBlock
+        label="Token endpoint, also the Refresh endpoint"
+        value="https://acme.hexis.software/token"
+        copyLabel="Copy token endpoint"
+        wrap
+      />
+      <SnippetBlock label="Scope" value="mcp" copyLabel="Copy scope" wrap />
+    </>
+  );
+}
 
-export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
+export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
   const titleId = useId();
   const confirm = useConfirm();
   const filled = screen === 'registering' || screen === 'register-failed';
@@ -159,20 +192,19 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
   const [name, setName] = useState(filled ? NEW.name : '');
   const [redirect, setRedirect] = useState('');
 
-  // The variant for open question 1: a registration made here never expires, like an API key.
+  // The variant for the expiry question: a registration made here never expires, like an API key.
   const noExpiry = screen === 'open-no-expiry';
-  const failedToLoad = screen === 'error' || screen === 'closed-error';
+  const failedToLoad = screen === 'error';
 
   const rows: Registration[] =
     screen === 'empty' || failedToLoad
       ? []
       : screen === 'extended'
         ? SAMPLE.map((r) => (r.id === 'a' ? { ...r, secret: 'extended' as const, expiresAt: NEXT_YEAR } : r))
-        : screen === 'closed-ok' || noExpiry
+        : noExpiry
           ? SAMPLE.map((r) => ({
               ...r,
               secret: 'ok' as const,
-              expiresAt: r.id === 'c' ? r.expiresAt : NEXT_YEAR,
               lastUsedAt: r.id === 'a' ? now - 3600_000 : r.lastUsedAt,
             }))
           : screen === 'long'
@@ -183,7 +215,7 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
 
   const expired = rows.filter((r) => r.secret === 'expired').length;
   const soon = rows.filter((r) => r.secret === 'soon').length;
-  // The closed row already says when something needs the admin: the worst state wins.
+  // Beside the title, the worst state wins, so an admin scrolling past sees what needs them.
   const status = failedToLoad ? (
     'Could not load'
   ) : expired > 0 ? (
@@ -224,7 +256,8 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
         title: 'Remove registration',
         message: (
           <p className="text-detail leading-snug text-ink">
-            Remove {target}? The 2 people who use it can no longer sign in, and it cannot be brought back.
+            Remove {target}? The {SAMPLE[1]!.users} people who sign in with it lose access, and it cannot be brought
+            back.
           </p>
         ),
         confirmLabel: 'Remove',
@@ -236,46 +269,48 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
   const canRegister = name.trim() !== '' && (kind === 'copilot' || redirect.trim() !== '');
 
   return (
-    <>
-      <MoreRow
-        variant="card"
-        group="access-rows"
-        className="mt-3"
-        data-testid="app-registrations-row"
+    // The form's own column, so it shares one right edge with the sections above.
+    <div className="w-full max-w-2xl">
+      <Surface
+        as="section"
+        tone="surface"
+        radius="lg"
+        elevation="card"
+        className="p-6 space-y-4"
         aria-labelledby={titleId}
-        open={!CLOSED.includes(screen)}
-        summary={
-          <>
-            <span id={titleId}>App registrations</span>
-            <span className="ml-auto text-meta font-normal text-ink-muted">{status}</span>
-          </>
-        }
+        data-testid="app-registrations-row"
       >
-        <p className={HINT}>
-          For agents that ask for a client ID and secret, such as Microsoft Copilot.
-          {/* Said before the click, where there is something to extend: the agent keeps what it has. */}
-          {canExtend && ' Extending keeps the same secret.'}
-        </p>
-
-        {/* A failure, once, where the list would be, with the way out beside it. */}
-        <div className="mt-3 space-y-3 empty:hidden">
-          {screen === 'error' && (
-            <Banner tone="danger" role="alert">
-              <div className="flex items-center justify-between gap-3">
-                <span>Could not load the app registrations.</span>
-                <Button size="tiny" className="flex-none">
-                  Retry
-                </Button>
-              </div>
-            </Banner>
-          )}
+        <div>
+          {/* On a phone a long status takes its own line; the title is never broken for it. */}
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <h2 id={titleId} className="whitespace-nowrap text-title font-semibold text-ink">
+              App registrations
+            </h2>
+            <span className="ml-auto text-meta text-ink-muted">{status}</span>
+          </div>
+          <p className="mt-1 max-w-[60ch] text-detail text-ink-muted">
+            For agents that sign in with a client ID and secret, such as Microsoft Copilot.
+            {/* Said before the click, where there is something to extend: the agent keeps what it has. */}
+            {canExtend && ' Extending keeps the same secret.'}
+          </p>
         </div>
+
+        {/* A failure to load, once, where the list would be, with the way out beside it. */}
+        {failedToLoad && (
+          <Banner tone="danger" role="alert">
+            <div className="flex items-center justify-between gap-3">
+              <span>Could not load the app registrations.</span>
+              <Button size="tiny" className="flex-none">
+                Retry
+              </Button>
+            </div>
+          </Banner>
+        )}
 
         {/* The list leads: an admin comes back here to keep a registration working, not to add one. */}
         {rows.length > 0 && (
-          <ul className="mt-3 divide-y divide-line rounded-md border border-line" aria-label="App registrations">
+          <ul className="divide-y divide-line rounded-md border border-line" aria-label="App registrations">
             {rows.map((r) => {
-              const said = !noExpiry && r.secret === 'extended';
               const failed = screen === 'extend-failed' && r.id === 'a';
               return (
                 <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
@@ -286,34 +321,29 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
                     </div>
                     {/* Each fact stays whole: a narrow row breaks between facts, never inside one. */}
                     <div className="text-meta text-ink-muted">
-                      {/* What an action just did is a longer line: it joins the facts only where there is room. */}
                       <span
                         role={failed ? 'alert' : undefined}
                         className={cn(
-                          'block',
-                          said || failed ? 'lg:inline' : 'sm:inline',
-                          !noExpiry && SECRET_TONE[r.secret],
+                          'block sm:inline',
+                          !noExpiry && (failed ? 'font-medium text-danger' : SECRET_TONE[r.secret]),
                         )}
                       >
-                        {!noExpiry && r.secret === 'soon' && SOON_DOT}
+                        {!noExpiry && !failed && r.secret === 'soon' && SOON_DOT}
                         {secretLine(r, noExpiry, failed)}
                       </span>
+                      <span className="hidden sm:inline"> · </span>
                       {r.lastUsedAt === null ? (
-                        <>
-                          <span className="hidden sm:inline"> · </span>
-                          <span className="whitespace-nowrap">Not used yet</span>
-                        </>
+                        <span className="whitespace-nowrap">Not used yet</span>
                       ) : (
                         <>
-                          <span className={cn('hidden', said || failed ? 'lg:inline' : 'sm:inline')}> · </span>
-                          <span className="whitespace-nowrap">{r.people} users so far ·</span>{' '}
+                          <span className="whitespace-nowrap">{r.users} people have signed in ·</span>{' '}
                           <span className="whitespace-nowrap">Last used {formatRelativeTime(r.lastUsedAt)}</span>
                         </>
                       )}
                     </div>
                   </div>
                   {/* One fix where a secret is running out or has run out; everything else is in the menu.
-                    On a phone it drops under the text, and the menu stays in the row's top corner. */}
+                      On a phone it drops under the text, and the menu stays in the row's top corner. */}
                   {!noExpiry && (r.secret === 'expired' || r.secret === 'soon') && (
                     <div className="order-3 basis-full sm:order-none sm:basis-auto">
                       <Button size="sm" disabled={screen === 'extending' && r.id === 'a'}>
@@ -364,48 +394,49 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
         )}
 
         {/* Adding one comes last. The choice sits with the form it changes, so it cannot read as a filter of the list. */}
-        {rows.length > 0 && <div className="mt-4 text-meta text-ink-muted">New registration</div>}
-        <SegmentedChoice
-          label="Which agent the registration is for"
-          className={rows.length > 0 ? 'mt-1.5' : 'mt-3'}
-          options={[
-            { id: 'copilot', label: 'Microsoft Copilot' },
-            { id: 'other', label: 'Another agent' },
-          ]}
-          value={kind}
-          onChange={setKind}
-        />
-        {/* On a phone the fields take a line each, so a placeholder is never cut. */}
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <TextField
-            aria-label="Name of the new registration"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Name, e.g. Acme Copilot"
-            maxLength={200}
-            className="min-w-[180px] flex-1 py-[7px]"
+        <div>
+          {rows.length > 0 && <div className="mb-1.5 text-meta text-ink-muted">New registration</div>}
+          <SegmentedChoice
+            label="Which agent the registration is for"
+            options={[
+              { id: 'copilot', label: 'Microsoft Copilot' },
+              { id: 'other', label: 'Another agent' },
+            ]}
+            value={kind}
+            onChange={setKind}
           />
-          {/* Only another agent needs it said: Copilot's redirect address is always the same. */}
-          {kind === 'other' && (
+          {/* On a phone the fields take a line each, so a placeholder is never cut. */}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <TextField
-              aria-label="Redirect address of the agent"
-              value={redirect}
-              onChange={(e) => setRedirect(e.target.value)}
-              placeholder="Redirect address, https://…"
+              aria-label="Name of the new registration"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Name, e.g. Acme Copilot"
+              maxLength={200}
               className="min-w-[180px] flex-1 py-[7px]"
             />
+            {/* Only another agent needs it said: Copilot's redirect address is always the same. */}
+            {kind === 'other' && (
+              <TextField
+                aria-label="Redirect address of the agent"
+                value={redirect}
+                onChange={(e) => setRedirect(e.target.value)}
+                placeholder="Redirect address, https://…"
+                className="min-w-[180px] flex-1 py-[7px]"
+              />
+            )}
+            {/* Off until there is something to register, as Create key is. */}
+            <Button className="flex-none" disabled={!canRegister || screen === 'registering'}>
+              {screen === 'registering' ? 'Registering…' : 'Register'}
+            </Button>
+          </div>
+          {screen === 'register-failed' && (
+            <Banner tone="danger" role="alert" className="mt-3">
+              Could not register {NEW.name}. Try again.
+            </Banner>
           )}
-          {/* Off until there is something to register, as Create key is. */}
-          <Button className="flex-none" disabled={!canRegister || screen === 'registering'}>
-            {screen === 'registering' ? 'Registering…' : 'Register'}
-          </Button>
         </div>
-        {screen === 'register-failed' && (
-          <Banner tone="danger" role="alert" className="mt-3">
-            Could not register {NEW.name}. Try again.
-          </Banner>
-        )}
-      </MoreRow>
+      </Surface>
 
       {/* After Register and after "New secret…". The secret is the one thing shown once, so it leads
           alone; the values that never change wait in a closed row. */}
@@ -419,24 +450,26 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
         footer={<Button variant="primary">Done: I’ve saved it</Button>}
       >
         <div className="space-y-3">
-          <p className={HINT}>Paste it into {made.agent}’s OAuth settings now. It is not shown again.</p>
+          <p className={HINT}>
+            For <Place r={made} />. Lost? Use New secret in the ⋯ menu.
+          </p>
           <SnippetBlock
-            label="Client secret"
+            label="Client secret, shown only now"
             value="hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi"
             copyLabel="Copy client secret"
             wrap
           />
           <MoreRow
-            summary="Setup values, also shown later: client ID, URLs, scope"
+            summary="Also needed now, and shown again later: base URL, client ID, endpoints, scope"
             group="reg-values"
             open={screen === 'reveal-values'}
           >
-            {SETUP_VALUES}
+            <SetupValues secret="none" />
           </MoreRow>
         </div>
       </Dialog>
 
-      {/* "Show setup values" in the menu: the same values, any time, without the secret. */}
+      {/* "Show setup values" in the menu: the same values, any time, and where the secret went. */}
       <Dialog
         open={screen === 'values'}
         onClose={() => {}}
@@ -445,10 +478,12 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
         footer={<Button>Done</Button>}
       >
         <div className="space-y-3">
-          <p className={HINT}>For {SAMPLE[1]!.agent}’s OAuth settings. They stay the same and can be shown any time.</p>
-          {SETUP_VALUES}
+          <p className={HINT}>
+            Paste these into <Place r={SAMPLE[1]!} />.
+          </p>
+          <SetupValues secret="gone" />
         </div>
       </Dialog>
-    </>
+    </div>
   );
 }

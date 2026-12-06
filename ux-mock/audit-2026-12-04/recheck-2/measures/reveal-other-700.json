@@ -1,0 +1,145 @@
+{
+  "area": {
+    "readingWords": 23,
+    "sentences": [
+      "Save the secret for Helpdesk assistant now",
+      "’s OAuth settings now. It is not shown again."
+    ],
+    "choices": 0,
+    "toCopy": 1,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 61,
+      "12.5": 161,
+      "11.5": 13
+    },
+    "textStyles": 5,
+    "boxes": 1
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 36,
+  "controls": 3,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 61,
+    "12.5": 161,
+    "11.5": 13
+  },
+  "fontWeights": {
+    "400": 174,
+    "500": 19,
+    "600": 42
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [
+    {
+      "name": "Setup values, also shown later: client ID, URLs, scope",
+      "box": [
+        79,
+        486,
+        542,
+        18
+      ]
+    }
+  ],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 79,
+      "count": 4
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 1,
+    "25": 1,
+    "58": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy client secret",
+  "read": {
+    "focusAtOpen": "Copy client secret",
+    "dhintText": "Paste it into the agent’s OAuth settings now. It is not shown again.",
+    "dtitleText": "Save the secret for Helpdesk assistant now"
+  },
+  "rects": {
+    "dialog": [
+      62,
+      323,
+      576,
+      255
+    ],
+    "dtitle": [
+      79,
+      336,
+      271,
+      20
+    ],
+    "dhint": [
+      79,
+      380,
+      542,
+      19
+    ],
+    "done": [
+      475,
+      529,
+      146,
+      36
+    ],
+    "copy1": null,
+    "copy2": [
+      589,
+      442,
+      24,
+      24
+    ],
+    "copy3": null,
+    "copy4": null,
+    "copy5": null,
+    "valuesrow": [
+      79,
+      486,
+      542,
+      18
+    ],
+    "confirm": null,
+    "cancel": null
+  },
+  "share": {
+    "dialog": 23.3,
+    "dtitle": 0.8,
+    "dhint": 1.6,
+    "done": 0.8,
+    "copy2": 0.1,
+    "valuesrow": 1.6
+  }
+}

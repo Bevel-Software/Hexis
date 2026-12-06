@@ -1,0 +1,145 @@
+{
+  "area": {
+    "readingWords": 0,
+    "sentences": [],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [],
+      "quiet": 0
+    },
+    "textSizes": {
+      "13": 17,
+      "11.5": 14
+    },
+    "textStyles": 2,
+    "boxes": 0
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 31,
+  "controls": 4,
+  "filled": [],
+  "fontSizes": {
+    "13": 67,
+    "15": 21,
+    "12.5": 74,
+    "11.5": 30
+  },
+  "fontWeights": {
+    "400": 83,
+    "500": 21,
+    "600": 88
+  },
+  "boxes": 5,
+  "shadows": 0,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 25,
+      "count": 3
+    },
+    {
+      "x": 41,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 25,
+      "onLine": 3,
+      "off": 24,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            24,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "14": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      24,
+      325,
+      652,
+      46
+    ],
+    "summary": [
+      25,
+      326,
+      650,
+      44
+    ],
+    "status": [
+      558,
+      339,
+      79,
+      17
+    ],
+    "hint": [
+      41,
+      369,
+      618,
+      19
+    ],
+    "choice": [
+      41,
+      400,
+      618,
+      34
+    ],
+    "name": null,
+    "redirect": null,
+    "register": null,
+    "list": null,
+    "li1": null,
+    "li2": null,
+    "li3": null,
+    "li1name": null,
+    "li2name": null,
+    "li3name": null,
+    "li1line": null,
+    "li2line": null,
+    "extend1": null,
+    "extend2": null,
+    "more1": null,
+    "more2": null,
+    "more3": null,
+    "newlabel": null,
+    "banner": null,
+    "retry": null,
+    "menu": null
+  },
+  "share": {
+    "row": 4.7,
+    "summary": 4.5,
+    "status": 0.2,
+    "hint": 1.8,
+    "choice": 3.3
+  }
+}

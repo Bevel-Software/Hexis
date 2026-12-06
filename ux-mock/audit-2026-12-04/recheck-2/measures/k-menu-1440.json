@@ -1,0 +1,482 @@
+{
+  "area": {
+    "readingWords": 74,
+    "sentences": [
+      "For agents that ask for a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, sign-ins fail"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 6
+    },
+    "textSizes": {
+      "13": 122,
+      "14": 3,
+      "11.5": 212,
+      "12.5": 162
+    },
+    "textStyles": 12,
+    "boxes": 5
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 126,
+  "controls": 16,
+  "filled": [],
+  "fontSizes": {
+    "13": 172,
+    "14": 3,
+    "15": 21,
+    "12.5": 236,
+    "11.5": 228
+  },
+  "fontWeights": {
+    "400": 376,
+    "500": 179,
+    "600": 105
+  },
+  "boxes": 10,
+  "shadows": 2,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        1029,
+        422,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        1029,
+        536,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Another agent",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        721,
+        613,
+        340,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 377,
+      "count": 5
+    },
+    {
+      "x": 361,
+      "count": 3
+    },
+    {
+      "x": 390,
+      "count": 3
+    },
+    {
+      "x": 1022,
+      "count": 3
+    },
+    {
+      "x": 845,
+      "count": 3
+    },
+    {
+      "x": 904,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 361,
+      "onLine": 3,
+      "off": 360,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            360,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "44": 1,
+    "52": 1,
+    "189": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Name of the new registration",
+  "read": {
+    "menuStillOpen": "New secret…\nShow setup values\nRemove registration…"
+  },
+  "tabWalk": [
+    {
+      "name": "Connect another agent",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        377,
+        153,
+        163,
+        28
+      ]
+    },
+    {
+      "name": "API keys 1 active",
+      "tag": "summary",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        361,
+        211,
+        718,
+        44
+      ]
+    },
+    {
+      "name": "Install skills as native plugins Optional",
+      "tag": "summary",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        361,
+        268,
+        718,
+        44
+      ]
+    },
+    {
+      "name": "App registrations 1 secret expired",
+      "tag": "summary",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        361,
+        326,
+        718,
+        44
+      ]
+    },
+    {
+      "name": "Extend 1 year",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        904,
+        415,
+        106,
+        28
+      ]
+    },
+    {
+      "name": "More actions for Acme Copilot",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        1022,
+        415,
+        28,
+        28
+      ]
+    },
+    {
+      "name": "Extend 1 year",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        904,
+        472,
+        106,
+        28
+      ]
+    },
+    {
+      "name": "More actions for Acme Copilot (test)",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        1022,
+        472,
+        28,
+        28
+      ]
+    },
+    {
+      "name": "New secret…",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        845,
+        512,
+        198,
+        36
+      ]
+    },
+    {
+      "name": "Show setup values",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        845,
+        548,
+        198,
+        36
+      ]
+    },
+    {
+      "name": "Remove registration…",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        845,
+        583,
+        198,
+        36
+      ]
+    },
+    {
+      "name": "More actions for Helpdesk assistant",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        1022,
+        529,
+        28,
+        28
+      ]
+    },
+    {
+      "name": "Microsoft Copilot",
+      "tag": "button",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        379,
+        613,
+        340,
+        30
+      ]
+    },
+    {
+      "name": "Name of the new registration",
+      "tag": "input",
+      "inDialog": null,
+      "ring": true,
+      "box": [
+        377,
+        657,
+        595,
+        36
+      ]
+    }
+  ],
+  "rects": {
+    "row": [
+      360,
+      325,
+      720,
+      385
+    ],
+    "summary": [
+      361,
+      326,
+      718,
+      44
+    ],
+    "status": [
+      955,
+      339,
+      86,
+      17
+    ],
+    "hint": [
+      377,
+      369,
+      686,
+      19
+    ],
+    "choice": [
+      377,
+      611,
+      686,
+      34
+    ],
+    "name": [
+      377,
+      657,
+      595,
+      36
+    ],
+    "redirect": null,
+    "register": [
+      980,
+      657,
+      83,
+      36
+    ],
+    "list": [
+      377,
+      400,
+      686,
+      173
+    ],
+    "li1": [
+      378,
+      401,
+      684,
+      57
+    ],
+    "li2": [
+      378,
+      458,
+      684,
+      57
+    ],
+    "li3": [
+      378,
+      515,
+      684,
+      56
+    ],
+    "li1name": null,
+    "li2name": [
+      855,
+      520,
+      178,
+      20
+    ],
+    "li3name": null,
+    "li1line": [
+      390,
+      431,
+      191,
+      14
+    ],
+    "li2line": [
+      390,
+      489,
+      148,
+      14
+    ],
+    "extend1": [
+      904,
+      415,
+      106,
+      28
+    ],
+    "extend2": [
+      904,
+      472,
+      106,
+      28
+    ],
+    "more1": [
+      1022,
+      415,
+      28,
+      28
+    ],
+    "more2": [
+      1022,
+      472,
+      28,
+      28
+    ],
+    "more3": [
+      1022,
+      529,
+      28,
+      28
+    ],
+    "newlabel": [
+      377,
+      588,
+      686,
+      17
+    ],
+    "banner": null,
+    "retry": null,
+    "menu": [
+      838,
+      505,
+      212,
+      121
+    ]
+  },
+  "share": {
+    "row": 21.4,
+    "summary": 2.4,
+    "status": 0.1,
+    "hint": 1,
+    "choice": 1.8,
+    "name": 1.6,
+    "register": 0.2,
+    "list": 9.1,
+    "li1": 3,
+    "li2": 3,
+    "li3": 3,
+    "li2name": 0.3,
+    "li1line": 0.2,
+    "li2line": 0.2,
+    "extend1": 0.2,
+    "extend2": 0.2,
+    "more1": 0.1,
+    "more2": 0.1,
+    "more3": 0.1,
+    "newlabel": 0.9,
+    "menu": 2
+  }
+}

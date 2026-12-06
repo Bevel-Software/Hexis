@@ -1,0 +1,40 @@
+[
+ {"image": "screenshots/reveal-1440.png", "out": "annotated/f17-f22-reveal-1440.png", "scale": 1,
+  "title": "The secret dialog at 1440: one line of hint, but no exact place and no word on a lost secret",
+  "boxes": [
+   {"rect": [449, 380, 542, 19], "label": "Place not exact (F17)", "note": "\"Microsoft Copilot's OAuth settings\": three readers asked where that is."},
+   {"rect": [449, 430, 542, 40], "label": "Lost? Not said (F22)", "note": "The sibling key dialog says what to do if it is lost. This one does not."}
+  ]},
+ {"image": "screenshots/values-1440.png", "out": "annotated/f21-f22-values-1440.png", "scale": 1,
+  "title": "Show setup values at 1440: four values, no server address, no word on where the secret is",
+  "boxes": [
+   {"rect": [449, 285, 542, 19], "label": "No secret, no place (F22, F17)", "note": "Three of three readers asked where the secret is."},
+   {"rect": [449, 312, 542, 300], "label": "No server address (F21)", "note": "The agent's form asks for the server URL first. Four values, decided; the fifth is missing."}
+  ]},
+ {"image": "screenshots/extend-failed-1440.png", "out": "annotated/f23-extend-failed-1440.png", "scale": 1,
+  "title": "Extend failed at 1440: the failure is on its row, but it lost its \"Try again\"",
+  "boxes": [
+   {"rect": [388, 428, 250, 20], "label": "No next step (F23)", "note": "The banner it replaced said \"Try again\". The Register failure still does."}
+  ]},
+ {"image": "screenshots/open-700.png", "out": "annotated/f24-hint-700.png", "scale": 1,
+  "title": "The open row at 700: the hint takes two lines, one word alone on the second",
+  "boxes": [
+   {"rect": [41, 369, 618, 38], "label": "Two lines (F24)", "note": "\"secret.\" alone on line two. One line at 1440."}
+  ]},
+ {"image": "screenshots/extended-1440.png", "out": "annotated/f25-extended-1440.png", "scale": 1,
+  "title": "After Extend at 1440: a full stop and a separator meet",
+  "boxes": [
+   {"rect": [390, 429, 545, 16], "label": "\"agent. ·\" (F25)", "note": "A sentence ends, then a dot separator follows."}
+  ]},
+ {"image": "screenshots/confirm-remove-1440.png", "out": "annotated/f25-confirm-remove-1440.png", "scale": 1,
+  "title": "Remove confirm at 1440: \"people\" where the list now says \"users\"",
+  "boxes": [
+   {"rect": [513, 431, 414, 34], "label": "people / users (F25)", "note": "The list says \"2 users so far\"."}
+  ]},
+ {"image": "screenshots/reveal-other-1440.png", "out": "annotated/f11-reveal-other-1440.png", "scale": 1,
+  "title": "The secret dialog for an agent that is not Copilot, drawn now (F11)",
+  "boxes": [
+   {"rect": [449, 336, 271, 20], "label": "Names the registration"},
+   {"rect": [449, 380, 542, 19], "label": "\"the agent's OAuth settings\"", "note": "Generic, as it should be. No reader has seen this state."}
+  ]}
+]

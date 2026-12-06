@@ -1,0 +1,180 @@
+{
+  "area": {
+    "readingWords": 35,
+    "sentences": [
+      "Save the secret for Acme Copilot (EU) now",
+      "’s OAuth settings now. It is not shown again.",
+      "Token URL, also the refresh URL"
+    ],
+    "choices": 0,
+    "toCopy": 5,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 5
+    },
+    "textSizes": {
+      "13": 60,
+      "12.5": 278,
+      "11.5": 75
+    },
+    "textStyles": 5,
+    "boxes": 5
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 52,
+  "controls": 7,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 60,
+    "12.5": 278,
+    "11.5": 75
+  },
+  "fontWeights": {
+    "400": 353,
+    "500": 19,
+    "600": 41
+  },
+  "boxes": 6,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [
+    {
+      "name": "Setup values, also shown later: client ID, URLs, scope",
+      "box": [
+        79,
+        344,
+        542,
+        18
+      ]
+    }
+  ],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 79,
+      "count": 8
+    },
+    {
+      "x": 80,
+      "count": 5
+    },
+    {
+      "x": 589,
+      "count": 5
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "8": 1,
+    "12": 1,
+    "25": 1,
+    "54": 3,
+    "58": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy client secret",
+  "read": {
+    "focusAtOpen": "Copy client secret",
+    "dhintText": "Paste it into Microsoft Copilot’s OAuth settings now. It is not shown again.",
+    "dtitleText": "Save the secret for Acme Copilot (EU) now"
+  },
+  "rects": {
+    "dialog": [
+      62,
+      181,
+      576,
+      538
+    ],
+    "dtitle": [
+      79,
+      194,
+      266,
+      20
+    ],
+    "dhint": [
+      79,
+      239,
+      542,
+      19
+    ],
+    "done": [
+      475,
+      670,
+      146,
+      36
+    ],
+    "copy1": [
+      589,
+      401,
+      24,
+      24
+    ],
+    "copy2": [
+      589,
+      300,
+      24,
+      24
+    ],
+    "copy3": [
+      589,
+      472,
+      24,
+      24
+    ],
+    "copy4": [
+      589,
+      543,
+      24,
+      24
+    ],
+    "copy5": [
+      589,
+      613,
+      24,
+      24
+    ],
+    "valuesrow": [
+      79,
+      344,
+      542,
+      18
+    ],
+    "confirm": null,
+    "cancel": null
+  },
+  "share": {
+    "dialog": 49.2,
+    "dtitle": 0.8,
+    "dhint": 1.6,
+    "done": 0.8,
+    "copy1": 0.1,
+    "copy2": 0.1,
+    "copy3": 0.1,
+    "copy4": 0.1,
+    "copy5": 0.1,
+    "valuesrow": 1.6
+  }
+}

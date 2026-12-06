@@ -1,0 +1,312 @@
+{
+  "area": {
+    "readingWords": 74,
+    "sentences": [
+      "For agents that ask for a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, sign-ins fail"
+    ],
+    "choices": 1,
+    "toCopy": 0,
+    "fields": 2,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 74,
+      "14": 3,
+      "11.5": 212,
+      "12.5": 162
+    },
+    "textStyles": 9,
+    "boxes": 6
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 119,
+  "controls": 14,
+  "filled": [],
+  "fontSizes": {
+    "13": 124,
+    "14": 3,
+    "15": 21,
+    "12.5": 236,
+    "11.5": 228
+  },
+  "fontWeights": {
+    "400": 332,
+    "500": 179,
+    "600": 101
+  },
+  "boxes": 11,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        625,
+        441,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        625,
+        498,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        625,
+        555,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "Microsoft Copilot",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        43,
+        632,
+        306,
+        30
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 41,
+      "count": 5
+    },
+    {
+      "x": 25,
+      "count": 3
+    },
+    {
+      "x": 54,
+      "count": 3
+    },
+    {
+      "x": 618,
+      "count": 3
+    },
+    {
+      "x": 500,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 25,
+      "onLine": 3,
+      "off": 24,
+      "by": -1,
+      "items": [
+        {
+          "text": "External agent access",
+          "box": [
+            24,
+            32,
+            160,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "44": 1,
+    "52": 1,
+    "189": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "row": [
+      24,
+      325,
+      652,
+      404
+    ],
+    "summary": [
+      25,
+      326,
+      650,
+      44
+    ],
+    "status": [
+      551,
+      339,
+      86,
+      17
+    ],
+    "hint": [
+      41,
+      369,
+      618,
+      38
+    ],
+    "choice": [
+      41,
+      630,
+      618,
+      34
+    ],
+    "name": [
+      41,
+      676,
+      259,
+      36
+    ],
+    "redirect": [
+      308,
+      676,
+      259,
+      36
+    ],
+    "register": [
+      576,
+      676,
+      83,
+      36
+    ],
+    "list": [
+      41,
+      419,
+      618,
+      173
+    ],
+    "li1": [
+      42,
+      420,
+      616,
+      57
+    ],
+    "li2": [
+      42,
+      477,
+      616,
+      57
+    ],
+    "li3": [
+      42,
+      534,
+      616,
+      56
+    ],
+    "li1name": null,
+    "li2name": null,
+    "li3name": null,
+    "li1line": [
+      54,
+      450,
+      191,
+      14
+    ],
+    "li2line": [
+      54,
+      507,
+      148,
+      14
+    ],
+    "extend1": [
+      500,
+      434,
+      106,
+      28
+    ],
+    "extend2": [
+      500,
+      491,
+      106,
+      28
+    ],
+    "more1": [
+      618,
+      434,
+      28,
+      28
+    ],
+    "more2": [
+      618,
+      491,
+      28,
+      28
+    ],
+    "more3": [
+      618,
+      548,
+      28,
+      28
+    ],
+    "newlabel": [
+      41,
+      607,
+      618,
+      17
+    ],
+    "banner": null,
+    "retry": null,
+    "menu": null
+  },
+  "share": {
+    "row": 41.8,
+    "summary": 4.5,
+    "status": 0.2,
+    "hint": 3.7,
+    "choice": 3.3,
+    "name": 1.5,
+    "redirect": 1.5,
+    "register": 0.5,
+    "list": 16.9,
+    "li1": 5.6,
+    "li2": 5.6,
+    "li3": 5.5,
+    "li1line": 0.4,
+    "li2line": 0.3,
+    "extend1": 0.5,
+    "extend2": 0.5,
+    "more1": 0.1,
+    "more2": 0.1,
+    "more3": 0.1,
+    "newlabel": 1.6
+  }
+}
