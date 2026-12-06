@@ -291,7 +291,11 @@ export function AuditLogPage() {
                                       {formatRelative(p.createdAt)}
                                     </span>
                                     {' · '}
-                                    <span title={formatAbsolute(p.lastUsedAt)}>Last used {formatRelative(p.lastUsedAt)}</span>
+                                    {/* Not "never": events past the retention window are pruned,
+                                        so a row with none may have been used before. */}
+                                    <span title={formatAbsolute(p.lastUsedAt)}>
+                                      {p.lastUsedAt === null ? 'No calls on record' : `Last used ${formatRelative(p.lastUsedAt)}`}
+                                    </span>
                                     {revoked && (
                                       <>
                                         {' · '}

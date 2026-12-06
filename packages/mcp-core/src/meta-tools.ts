@@ -15,6 +15,7 @@ import { withCallExample } from './tool-interface.js';
 import { toolTitle } from './tool-title.js';
 import {
   CHAIN_TIMEOUT_DEFAULT_MS,
+  CHAIN_TIMEOUT_DESCRIPTION,
   CHAIN_TIMEOUT_MAX_MS,
   CHAIN_TIMEOUT_MIN_MS,
   runToolChain,
@@ -215,7 +216,7 @@ export function codeModeMetaTools(
             type: 'integer',
             minimum: CHAIN_TIMEOUT_MIN_MS,
             maximum: CHAIN_TIMEOUT_MAX_MS,
-            description: `Timeout in ms (default ${CHAIN_TIMEOUT_DEFAULT_MS}, max ${CHAIN_TIMEOUT_MAX_MS}).`,
+            description: CHAIN_TIMEOUT_DESCRIPTION,
           },
           max_output_size: { type: 'integer', minimum: 1000, maximum: 1000000, description: 'Max result+logs size in chars before it is saved instead of returned (default 200000, max 1000000).' },
         },

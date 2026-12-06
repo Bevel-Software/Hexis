@@ -9,6 +9,7 @@ import {
   SettingsValidationError,
   validateHttpsRemote,
   type OidcCredentials,
+  type SettingsBatch,
 } from './deployment-settings.service.js';
 import {
   checkOidcConfiguration,
@@ -359,13 +360,17 @@ export function createSetupRoutes(
   });
 
   /**
-   * Setup saves run strictly ONE AT A TIME, phase included: `settings.save`
-   * updates the live cache write by write, and the completing save runs the
-   * KB startup phase, which reads its configuration through live getters —
-   * a save interleaving with either would hand half-updated state to the
-   * other. A plain promise chain is enough: saves are a setup-screen rarity,
-   * not a hot path, and a save arriving mid-run simply waits the previous
-   * save (and its phase) out before proceeding.
+   * Setup saves run strictly ONE AT A TIME, phase included. `settings.save`
+   * writes a batch's settings in one transaction, but a save is more than
+   * that write: it first checks what it would put in effect against the
+   * settings in effect when it starts, and the completing save then runs the
+   * KB startup phase, which reads its configuration through live getters as
+   * it goes. Another save landing in between could leave that check about a
+   * configuration that never takes effect, or hand the phase part of one
+   * configuration and part of the next. A plain promise chain is enough:
+   * saves are a setup-screen rarity, not a hot path, and a save arriving
+   * mid-run simply waits the previous save (and its phase) out before
+   * proceeding.
    */
   let saveTurn: Promise<unknown> = Promise.resolve();
 
@@ -394,10 +399,11 @@ export function createSetupRoutes(
     };
     /** Lets the commit worker go again, once a move has held it. */
     let releaseCommits: (() => void) | undefined;
-    const entries: Record<string, string> = {};
+    const entries: SettingsBatch = {};
     for (const [key, value] of Object.entries(body.settings ?? {})) {
-      if (typeof value !== 'string') {
-        res.status(400).json({ error: `"${key}" must be a string.` });
+      // `null` asks to remove the setting; the service decides whether it may be.
+      if (typeof value !== 'string' && value !== null) {
+        res.status(400).json({ error: `"${key}" must be a string, or null to remove it.` });
         return;
       }
       entries[key] = value;
@@ -719,7 +725,7 @@ export function createSetupRoutes(
    * Returns null when it has already answered the request.
    */
   async function repositoryChangeFor(
-    entries: Record<string, string>,
+    entries: SettingsBatch,
     confirmation: unknown,
     /** How many open change requests the screen showed when the answer was given, when it says. */
     seenOpenChangeRequests: unknown,
@@ -769,7 +775,7 @@ export function createSetupRoutes(
    * environment supplies, stands. Every other mode has a repository that
    * already exists, whose branches are asked for, never guessed.
    */
-  function nameBranchesOfManagedRepository(entries: Record<string, string>): void {
+  function nameBranchesOfManagedRepository(entries: SettingsBatch): void {
     if (!source) return;
     const after = settings.resolveAfter(entries);
     if (source.mode(after) !== 'managed') return;
@@ -793,7 +799,7 @@ export function createSetupRoutes(
    */
   async function githubConnectionHoldsFor(
     setup: RepositorySetup,
-    entries: Record<string, string>,
+    entries: SettingsBatch,
     after: (key: string) => string,
     wasComplete: boolean,
     res: express.Response,
@@ -877,7 +883,7 @@ export function createSetupRoutes(
    * {@link SettingsValidationError} before any probe, exactly as the save would.
    */
   async function connectionHoldsFor(
-    entries: Record<string, string>,
+    entries: SettingsBatch,
     wasComplete: boolean,
     res: express.Response,
   ): Promise<boolean> {
@@ -974,7 +980,7 @@ export function createSetupRoutes(
    * when nothing about the configuration was proven.
    */
   async function signInHoldsFor(
-    entries: Record<string, string>,
+    entries: SettingsBatch,
     res: express.Response,
   ): Promise<{
     record?: { state: 'verified' | 'unverified'; credentials: OidcCredentials };
@@ -1001,6 +1007,10 @@ export function createSetupRoutes(
     // issuer is configured there is no provider it was set for — the save
     // that first names one (beside an OIDC_CLIENT_SECRET the form cannot
     // edit) pairs them.
+    //
+    // REMOVING the issuer is the same case: the secret left behind would be
+    // paired with whichever issuer is saved next, and sent there. So it goes
+    // with the provider, or a new one comes in the same save.
     const secretSupplied = Boolean(entries.oidcClientSecret?.trim());
     if (now.issuerUrl && next.issuerUrl !== now.issuerUrl && next.clientSecret && !secretSupplied) {
       return settings.sourceOf('oidcClientSecret') === 'env'
@@ -1008,7 +1018,11 @@ export function createSetupRoutes(
             oidcIssuerUrl:
               'The application secret is set by the OIDC_CLIENT_SECRET environment variable and is only sent to the provider it was set for — change both there.',
           })
-        : refuse({ oidcClientSecret: SECRET_FOR_THAT_PROVIDER });
+        : refuse({
+            oidcClientSecret: next.issuerUrl
+              ? SECRET_FOR_THAT_PROVIDER
+              : 'Remove the application secret along with the provider address.',
+          });
     }
 
     // Nothing to prove until all three are there; the save that completes
