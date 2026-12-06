@@ -30,7 +30,6 @@ import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import {
   currentBranchModel,
   isProtectedBranch,
-  pathUnderRoot,
   validateFilename,
   KNOWLEDGE_BASE_DIR,
   DATA_DIR,
@@ -42,6 +41,7 @@ import {
 import {
   KNOWLEDGE_UPLOAD_TARGET,
   useWorkspace,
+  type DeleteLanded,
   type UploadInput,
   type UploadTarget,
 } from '../state/workspace.context';
@@ -275,12 +275,13 @@ export interface TreeNav {
   activePath: string | null;
   open(path: string): void;
   /**
-   * Where the surface goes once a delete from this tree took the entry on
-   * screen (`activePath`, or a folder holding it): `next` is the tab left
-   * active, null for none. The address has to move with the tab, or the page
-   * keeps waiting for a file that is gone. Absent, a delete moves nothing.
+   * Called once a delete from this tree has landed: `deleted` is the path
+   * deleted, `landed` what it did to the tabs. The surface moves its address
+   * off what is on screen when the delete took it (a page that stayed on a
+   * file that is gone keeps waiting for it), deciding by what is on screen
+   * now, not when the delete was asked. Absent, a delete moves nothing.
    */
-  leave?(next: string | null): void;
+  leave?(deleted: string, landed: DeleteLanded): void;
   /**
    * Extra items for a row's context menu, decided by the SURFACE for the
    * entry at hand — injected, so the one tree serves every nav without
@@ -645,12 +646,10 @@ function ContextMenu({
       // nothing to delete here, and asking the server would only queue a
       // commit for a path that does not exist.
       if (fileTree && !pathExistsInTree(fileTree, entry.relativePath)) return true;
-      // Read before the delete, which closes the tab on screen.
-      const onScreen = nav.activePath !== null && pathUnderRoot(nav.activePath, entry.relativePath);
       try {
-        const deleted = await deleteEntry(entry.relativePath);
-        if (deleted === false) return false;
-        if (deleted && onScreen) nav.leave?.(deleted.activePath);
+        const landed = await deleteEntry(entry.relativePath);
+        if (landed === false) return false;
+        if (landed) nav.leave?.(entry.relativePath, landed);
         return true;
       } catch (err) {
         console.error('Failed to delete entry:', err);
@@ -2445,14 +2444,27 @@ export function FileExplorer({
   // when the workspace holds no checkout, which is its own empty state
   // rather than a cue to go looking for a root that looks about right.
   const checkout = useMemo(() => checkoutRoot(mergedTree, kbDirName), [mergedTree, kbDirName]);
+  // Whether the file page is on screen now. A delete lands seconds after it
+  // was asked, so it reads this, not the render's value; false once this
+  // explorer is gone.
+  const fileOnScreenRef = useRef(fileOnScreen);
+  useEffect(() => {
+    fileOnScreenRef.current = fileOnScreen;
+    return () => {
+      fileOnScreenRef.current = false;
+    };
+  }, [fileOnScreen]);
   // The pane workspace's own navigation: the open tab is the current row, and
   // a click opens the file on the checked-out branch.
   const nav = useMemo<TreeNav>(
     () => ({
       activePath: fileOnScreen ? openFilePath : null,
       open: openFile,
-      // Replaces the entry: Back must not return to the deleted file.
-      leave: (next) => openWorkspacePath(next ?? '', { replace: true }),
+      // The file page showed the tab the delete closed: on to the tab left,
+      // replacing the entry, so Back does not return to the deleted file.
+      leave: (_deleted, { activePath, closedActive }) => {
+        if (closedActive && fileOnScreenRef.current) openWorkspacePath(activePath ?? '', { replace: true });
+      },
     }),
     [fileOnScreen, openFilePath, openFile, openWorkspacePath],
   );

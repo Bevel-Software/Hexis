@@ -133,7 +133,7 @@ describe('useWorkspaceState: an open file that is deleted', () => {
       const { result } = await mount('Solo.md');
       let done: unknown;
       await act(async () => { done = await result.current.deleteEntry('Solo.md'); });
-      expect(done).toEqual({ activePath: null });
+      expect(done).toEqual({ activePath: null, closedActive: true });
       expect(result.current.openTabs).toEqual([]);
       expect(result.current.activeTab).toBeNull();
     });
@@ -143,7 +143,7 @@ describe('useWorkspaceState: an open file that is deleted', () => {
       expect(result.current.activeTab?.path).toBe('Gone.md');
       let done: unknown;
       await act(async () => { done = await result.current.deleteEntry('Gone.md'); });
-      expect(done).toEqual({ activePath: 'Other.md' });
+      expect(done).toEqual({ activePath: 'Other.md', closedActive: true });
       expect(result.current.activeTab?.path).toBe('Other.md');
       expect(result.current.openTabs.map((t) => t.path)).toEqual(['Keep.md', 'Other.md']);
     });
@@ -152,7 +152,7 @@ describe('useWorkspaceState: an open file that is deleted', () => {
       const { result } = await mount('Keep.md', 'Dir/Inner/Gone.md');
       let done: unknown;
       await act(async () => { done = await result.current.deleteEntry('Dir'); });
-      expect(done).toEqual({ activePath: 'Keep.md' });
+      expect(done).toEqual({ activePath: 'Keep.md', closedActive: true });
       expect(result.current.activeTab?.path).toBe('Keep.md');
     });
 
@@ -160,7 +160,27 @@ describe('useWorkspaceState: an open file that is deleted', () => {
       const { result } = await mount('Gone.md', 'Keep.md');
       let done: unknown;
       await act(async () => { done = await result.current.deleteEntry('Gone.md'); });
-      expect(done).toEqual({ activePath: 'Keep.md' });
+      expect(done).toEqual({ activePath: 'Keep.md', closedActive: false });
+      expect(result.current.openTabs.map((t) => t.path)).toEqual(['Keep.md']);
+    });
+
+    it('decides by the tabs when the delete lands: a file opened under the folder meanwhile is closed and left', async () => {
+      const { result } = await mount('Keep.md', 'Dir/A.md');
+      let finish!: () => void;
+      apiMocks.deleteFile.mockImplementationOnce(
+        () => new Promise<void>((resolve) => {
+          finish = () => { gone.add('Dir/A.md'); gone.add('Dir/B.md'); resolve(); };
+        }),
+      );
+      let deleting!: Promise<unknown>;
+      act(() => { deleting = result.current.deleteEntry('Dir'); });
+      // While the server works, the person opens another file of the folder.
+      await act(async () => { await result.current.addTab('Dir/B.md'); });
+      expect(result.current.activeTab?.path).toBe('Dir/B.md');
+      let done: unknown;
+      await act(async () => { finish(); done = await deleting; });
+      expect(done).toEqual({ activePath: 'Keep.md', closedActive: true });
+      expect(result.current.activeTab?.path).toBe('Keep.md');
       expect(result.current.openTabs.map((t) => t.path)).toEqual(['Keep.md']);
     });
 

@@ -1329,11 +1329,13 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     pendingDeletePathsRef.current.delete(relativePath);
     // Close tabs only after the server confirmed — keeps tab content +
     // cursor position intact on the rollback path.
+    // Decided from the tabs as they are now, not as they were when the delete
+    // was asked: the person may have switched to, or opened, a file it takes
+    // while the server worked.
     let activePath = activeTabPathRef.current;
-    if (toClose.length > 0) {
-      const survivingTabs = openTabsRef.current.filter(
-        (t) => !(t.path === relativePath || t.path.startsWith(prefix)),
-      );
+    const closedActive = activePath !== null && pathUnderRoot(activePath, relativePath);
+    const survivingTabs = openTabsRef.current.filter((t) => !pathUnderRoot(t.path, relativePath));
+    if (survivingTabs.length < openTabsRef.current.length) {
       // The editor of a closed tab saves its buffer as it unmounts, which
       // would write the deleted file back. Its tab is marked deleted in the
       // ref, in this tick, so `saveFile` refuses that save; the state just
@@ -1343,17 +1345,17 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
         pathUnderRoot(t.path, relativePath) ? { ...t, deletedBy: { name: null, at } } : t
       ));
       setOpenTabs(survivingTabs);
-      if (activePath && toClose.some((t) => t.path === activePath)) {
-        activePath = survivingTabs[survivingTabs.length - 1]?.path ?? null;
-        setActiveTabPath(activePath);
-      }
+    }
+    if (closedActive) {
+      activePath = survivingTabs[survivingTabs.length - 1]?.path ?? null;
+      setActiveTabPath(activePath);
     }
     // No final refreshFileTree() — the optimistic prune already matches
     // server state. The backend's end-of-batch `fs-tree-changed` SSE
     // event triggers a refresh anyway as belt-and-suspenders. No second
     // `bumpFs()` either — the optimistic bump above already counted.
     // The caller moves the address there: this hook never navigates.
-    return { activePath };
+    return { activePath, closedActive };
   }, [workspaceId, kbDirName, refreshFileTree, bumpFs, confirm]);
 
   const isBeingDeleted = useCallback((id: string, path: string) => {

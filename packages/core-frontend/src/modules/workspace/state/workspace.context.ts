@@ -115,6 +115,14 @@ export interface DeletedBy {
   at: number;
 }
 
+/** What a delete from this page did to the tabs, once the server confirmed it. */
+export interface DeleteLanded {
+  /** The tab active afterwards; null when none is left. */
+  activePath: string | null;
+  /** The tab active when the delete landed was one it closed. */
+  closedActive: boolean;
+}
+
 /** What a `hydrateTabs` call read, and whether its result reached the strip. */
 export interface HydrateResult {
   /** Paths that were read successfully. */
@@ -345,13 +353,14 @@ export interface WorkspaceContextValue {
   clearUploadError: (target: UploadTarget) => void;
   /**
    * Delete this branch's copy of a file or folder, and close the tabs it
-   * held. Resolves `{ activePath }`, the tab active afterwards (null for
-   * none), once the server has confirmed; `false` when nothing was deleted
-   * because the user kept their unsaved tabs; nothing when there is no
-   * workspace or it moved to another branch meanwhile. Rejects when the
-   * delete failed.
+   * held. Resolves once the server has confirmed, with `activePath`, the tab
+   * active afterwards (null for none), and `closedActive`, whether the tab
+   * active when the delete landed was one it closed. Resolves `false` when
+   * nothing was deleted because the user kept their unsaved tabs; nothing
+   * when there is no workspace or it moved to another branch meanwhile.
+   * Rejects when the delete failed.
    */
-  deleteEntry: (relativePath: string) => Promise<{ activePath: string | null } | false | void>;
+  deleteEntry: (relativePath: string) => Promise<DeleteLanded | false | void>;
   /**
    * Whether `path` is in, or under, a delete this page is running in
    * `workspaceId`. A page that watches for files deleted by someone else
