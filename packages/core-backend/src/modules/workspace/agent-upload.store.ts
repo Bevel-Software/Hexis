@@ -3,7 +3,11 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { logger } from '../../shared/logging.js';
+import type { IKeyedLock, ISharedState, ISharedStore, JobDeclaration, StoreDeclaration } from '../../contracts/state/index.js';
+import { LOCKS } from '../../contracts/locks.js';
+import { WorkspaceMutex } from '../kb-fs/index.js';
 import { MAX_UPLOAD_BYTES } from './upload-limits.js';
+import { accountsGone } from './gone-accounts.js';
 
 const log = logger('agent-uploads');
 
@@ -22,10 +26,12 @@ const SWEEP_INTERVAL_MS = 60 * 1000;
  * mid-apply would make the commit land short with no refusal naming the
  * reason, so a claim keeps its bytes alive. The grace is what stops that from
  * being forever: an apply that neither consumed nor released within it has
- * died with its process (the record is in memory, so there is no third
- * possibility), and the bytes are reclaimed.
+ * died with its process, and the bytes are reclaimed.
  */
 const CLAIM_GRACE_MS = 10 * 60 * 1000; // 10 minutes
+
+/** How much longer than its last possible use a record may stay stored before the store itself drops it. */
+const RECORD_MARGIN_MS = 5 * 60 * 1000;
 
 /**
  * THE one refusal for every way a token can fail to be usable: it was never
@@ -38,6 +44,9 @@ const CLAIM_GRACE_MS = 10 * 60 * 1000; // 10 minutes
 export const UPLOAD_TOKEN_REFUSAL =
   'That upload token cannot be used: it is unknown, already applied, expired, or was issued to someone else. ' +
   'Call `request_file_upload` for a new one.';
+
+/** What a request is told when its account was erased while it was being served. */
+export const ACCOUNT_GONE = 'This account no longer exists.';
 
 /**
  * How many tokens one user may hold open at once.
@@ -139,7 +148,24 @@ interface UploadRecord {
   claimedAt?: number;
 }
 
+/** The record of each upload token, keyed by the token's SHA-256. */
+const UPLOAD_RECORDS: StoreDeclaration<UploadRecord> = { name: 'agent-upload-records' };
+
 export interface AgentUploadStoreOptions {
+  /**
+   * The deployment's shared state (`contracts/state`), where the record of
+   * each token is kept. Required: a token is issued by one request, sent to
+   * by a second and applied by a third, and each may land on a different
+   * server-worker.
+   */
+  shared: ISharedState;
+  /**
+   * The deployment's lock, under which one user's open tokens are counted and
+   * the next one minted. Required, like `shared` and for the same reason: a
+   * store that ordered the count within itself would let one user past the
+   * limit once per server-worker, and say nothing.
+   */
+  locks: IKeyedLock;
   /** Directory the bytes are written to. A sibling of `workspacesRoot`, never inside one. */
   root: string;
   /** Absolute base URL of this deployment's API, e.g. `https://core.example.com`. */
@@ -150,6 +176,15 @@ export interface AgentUploadStoreOptions {
   maxBytes?: number;
   /** How many tokens one user may hold open at once. Defaults to {@link MAX_OPEN_UPLOADS_PER_USER}. */
   maxOpenPerUser?: number;
+  /**
+   * Whether `userId` is still an account, asked as a token is minted, in the
+   * same step: a request admitted just before its account was erased must
+   * not leave a record after the erasure removed that account's (see
+   * {@link AgentUploadStore.forgetUser}). Required, like `shared` and `locks`
+   * and for the same reason: a store made without it would leave such a
+   * record behind, and say nothing.
+   */
+  accountExists: (userId: string) => Promise<boolean>;
   /**
    * How the staging root is listed. Test seam — defaults to `fs.readdir`.
    *
@@ -179,7 +214,7 @@ export interface AgentUploadStoreOptions {
  *  - **Unguessable.** 32 random bytes, base64url. Nothing about the token is
  *    derived from the user, the time or a counter.
  *  - **Never stored in the clear.** Records are keyed by the token's SHA-256,
- *    so the store's own memory (and anything that dumps it) holds no usable
+ *    so the stored records (and anything that reads them) hold no usable
  *    credential.
  *  - **Bound and single-use.** A record carries the id of the user it was
  *    issued to and is consumed by the apply that lands it; a second apply, an
@@ -190,11 +225,17 @@ export interface AgentUploadStoreOptions {
  * inside one. No file tool can reach it: every workspace path is resolved
  * against a branch's checkout, so there is no spelling of a tool argument that
  * names a file in here. An upload nobody applies is deleted when its token
- * expires (see {@link startSweeping}), so an abandoned drop costs disk for at
+ * expires (see {@link sweepNow}), so an abandoned drop costs disk for at
  * most one TTL.
  */
 export class AgentUploadStore {
-  private readonly records = new Map<string, UploadRecord>();
+  /**
+   * The record of every token, keyed by the token's SHA-256, in the
+   * deployment's shared state: the request that sends the bytes and the one
+   * that applies them may each land on a different server-worker, and both
+   * must find the token the first one issued.
+   */
+  private readonly records: ISharedStore<UploadRecord>;
   private readonly root: string;
   private readonly publicBaseUrl: string;
   private readonly tokenPrefix: string;
@@ -202,13 +243,13 @@ export class AgentUploadStore {
   private readonly listRoot: (root: string) => Promise<string[]>;
   readonly maxBytes: number;
   private readonly maxOpenPerUser: number;
-  private sweepTimer: ReturnType<typeof setInterval> | null = null;
-  /** The sweep in flight, so a shutdown can wait for it — see {@link drainSweep}. */
-  private sweeping: Promise<void> | null = null;
-  /** Set by {@link stopSweeping}: no further sweep deletes anything. */
-  private stopped = false;
+
+  /** One user's count-and-mint at a time, across server-workers. Key: the user. */
+  private readonly slots: WorkspaceMutex;
 
   constructor(options: AgentUploadStoreOptions) {
+    this.records = options.shared.store(UPLOAD_RECORDS);
+    this.slots = new WorkspaceMutex(LOCKS.uploadSlots, options.locks);
     this.root = options.root;
     this.publicBaseUrl = options.publicBaseUrl.replace(/\/+$/, '');
     this.tokenPrefix = options.tokenPrefix ?? '';
@@ -216,6 +257,37 @@ export class AgentUploadStore {
     this.listRoot = options.listRoot ?? ((root) => fs.readdir(root));
     this.maxBytes = options.maxBytes ?? MAX_UPLOAD_BYTES;
     this.maxOpenPerUser = options.maxOpenPerUser ?? MAX_OPEN_UPLOADS_PER_USER;
+    this.accountExists = options.accountExists;
+  }
+
+  private readonly accountExists: (userId: string) => Promise<boolean>;
+
+  /**
+   * How long a record may stay stored at the very most: past every state it
+   * can be in (usable, then pinned by an apply for its grace). The sweep
+   * removes a record long before; this is what removes one when no sweep ran,
+   * or when the server-worker writing its bytes died and left it marked as
+   * still arriving.
+   */
+  private get recordLifetimeMs(): number {
+    return this.ttlMs + CLAIM_GRACE_MS + RECORD_MARGIN_MS;
+  }
+
+  /**
+   * The work this store wants done on a timer, for the server-worker to run
+   * (see `contracts/state/job.contract.ts`): the sweep, once across the
+   * deployment. Several workers sweeping one folder would each delete what
+   * the others were about to.
+   */
+  jobs(): JobDeclaration[] {
+    return [
+      {
+        name: 'agent-upload-sweep',
+        runs: 'once',
+        everyMs: SWEEP_INTERVAL_MS,
+        run: (signal) => this.sweepNow(signal),
+      },
+    ];
   }
 
   /** The URL a token's bytes are sent to. The one spelling of this route's address. */
@@ -225,10 +297,10 @@ export class AgentUploadStore {
 
   /**
    * Mint a token for `user` and answer the terms it is good for. Nothing is
-   * written to disk yet — a token nobody uploads against costs one map entry
-   * until the sweep drops it.
+   * written to disk yet — a token nobody uploads against costs one stored
+   * record until the sweep drops it.
    */
-  issue(user: { id: string }): IssuedUpload {
+  async issue(user: { id: string }): Promise<IssuedUpload> {
     // Counted over what the user still HOLDS: a token that can still be used,
     // and one whose expiry has passed but whose work has not ended — an upload
     // still arriving, an apply still reading. Those keep a connection or a file
@@ -236,34 +308,45 @@ export class AgentUploadStore {
     // at expiry would let a caller keep ten slow uploads going and ask for ten
     // more. An expired record that is doing nothing is waiting for the sweep,
     // and is not one the user holds.
-    const now = Date.now();
-    let open = 0;
-    for (const record of this.records.values()) {
-      if (record.userId !== user.id) continue;
-      if (record.expiresAt > now || this.pinned(record, now)) open += 1;
-    }
-    if (open >= this.maxOpenPerUser) {
-      throw new UploadTokenError(
-        `You already hold ${open} upload tokens, the most one user may have open at once. Apply one of them with ` +
-          '`apply_file_upload`, or wait for one to expire, then ask again. One token carries a zip of any number of files.',
-        429,
-      );
-    }
+    //
+    // Counting and minting are ONE step per user: the count is a read of the
+    // shared records and the mint a write to them, and two requests of one
+    // user (on one server-worker or two) that both counted before either
+    // minted would both be let through at the limit.
     const token = this.tokenPrefix + randomBytes(32).toString('base64url');
-    const expiresAt = Date.now() + this.ttlMs;
-    this.records.set(hash(token), {
-      id: `upload-${Date.now()}-${randomBytes(8).toString('hex')}`,
-      userId: user.id,
-      expiresAt,
-      attaching: false,
-      claimed: false,
+    const expiresAt = await this.slots.run(user.id, async () => {
+      const now = Date.now();
+      let open = 0;
+      for (const [, record] of await this.records.entries()) {
+        if (record.userId !== user.id) continue;
+        if (record.expiresAt > now || this.pinned(record, now)) open += 1;
+      }
+      if (open >= this.maxOpenPerUser) {
+        throw new UploadTokenError(
+          `You already hold ${open} upload tokens, the most one user may have open at once. Apply one of them with ` +
+            '`apply_file_upload`, or wait for one to expire, then ask again. One token carries a zip of any number of files.',
+          429,
+        );
+      }
+      // Asked here, inside the user's step and right before the record is
+      // made: an erasure removes this user's records in the same step
+      // (`forgetUser`), so it either waits for this and removes what it
+      // made, or has run, and then the account is gone and nothing is made.
+      if (!(await this.accountExists(user.id))) throw new UploadTokenError(ACCOUNT_GONE, 403);
+      const until = Date.now() + this.ttlMs;
+      await this.records.set(
+        hash(token),
+        {
+          id: `upload-${Date.now()}-${randomBytes(8).toString('hex')}`,
+          userId: user.id,
+          expiresAt: until,
+          attaching: false,
+          claimed: false,
+        },
+        { ttlMs: this.recordLifetimeMs },
+      );
+      return until;
     });
-    // AFTER the record exists, not before. The first sweep runs the moment the
-    // timer starts, and started from an empty map it would be a sweep that
-    // believes nothing is live — this token's own id included. And never once
-    // the store is stopped: a token issued after shutdown's `stopSweeping`
-    // must not re-arm the sweeper that was stopped for good.
-    if (!this.stopped) this.startSweeping();
     return {
       uploadUrl: this.uploadUrlFor(token),
       token,
@@ -295,12 +378,33 @@ export class AgentUploadStore {
     filename: string,
     body: AsyncIterable<Buffer | string>,
   ): Promise<ReceivedUpload> {
-    const record = this.openRecord(token);
-    // RESERVED FIRST, before any `await`: two uploads arriving at once would
-    // otherwise both find the token open, both write, and the apply would land
+    // RESERVED FIRST, in one step with the check that the token is open: two
+    // uploads arriving at once, on one server-worker or two, would otherwise
+    // both find the token open, both write, and the apply would land
     // whichever set of bytes finished last — against a token whose answer
     // described the other one.
-    record.attaching = true;
+    const key = hash(token);
+    let reserved: UploadRecord | undefined;
+    await this.records.update(key, (current) => {
+      reserved = undefined;
+      if (!current || !this.accepts(current)) return current;
+      reserved = { ...current, attaching: true };
+      return reserved;
+    });
+    // Not reserved, so not written to. `openRecord` says why in the words
+    // `assertOpen` uses, and tidies an expired record. If it finds the token
+    // open after all (the upload that held it failed in between), that is
+    // still not a reservation: this call is refused, and the sender's next
+    // one reserves it properly. Going on here would be a second writer to the
+    // one file.
+    if (!reserved) {
+      await this.openRecord(token);
+      throw new UploadTokenError(
+        'Another upload against this token was in progress and has just ended. Send the file again.',
+        409,
+      );
+    }
+    const record: UploadRecord = reserved;
     const stored = path.join(this.root, record.id);
     let bytes = 0;
     const received: ReceivedUpload = { filename, bytes: 0, kind: 'file' };
@@ -343,7 +447,9 @@ export class AgentUploadStore {
       // with the same one rather than ask for another. Whatever part of the
       // body reached the disk goes now, rather than at the next sweep.
       await this.remove(record.id);
-      record.attaching = false;
+      await this.records
+        .update(key, (current) => (current ? { ...current, attaching: false } : current))
+        .catch((storeErr: unknown) => log.warn('could not reopen an upload token after a failed upload:', { err: storeErr }));
       throw err;
     }
     // THE TTL MAY HAVE PASSED while the bytes were arriving — a 40 MB upload
@@ -354,12 +460,17 @@ export class AgentUploadStore {
     // would hand the sender a success it can do nothing with. The refusal is
     // the honest answer, and the bytes go with it rather than waiting for a
     // sweep to notice.
-    if (record.expiresAt <= Date.now()) {
-      this.records.delete(hash(token));
+    let kept = false;
+    await this.records.update(key, (current) => {
+      kept = false;
+      if (!current || current.expiresAt <= Date.now()) return undefined;
+      kept = true;
+      return { ...current, received };
+    });
+    if (!kept) {
       await this.remove(record.id);
       throw new UploadTokenError(UPLOAD_TOKEN_REFUSAL, 404);
     }
-    record.received = received;
     return received;
   }
 
@@ -373,17 +484,20 @@ export class AgentUploadStore {
    * token would let a handful of concurrent requests spend the process's
    * memory on bytes that were never going to be stored.
    */
-  assertOpen(token: string): void {
-    this.openRecord(token);
+  async assertOpen(token: string): Promise<void> {
+    await this.openRecord(token);
   }
 
   /** {@link assertOpen}, with the record it found — the store's own view of it. */
-  private openRecord(token: string): UploadRecord {
-    const record = this.find(token);
-    if (record.received !== undefined || record.attaching) {
-      throw new UploadTokenError(UPLOAD_TOKEN_REFUSAL, 404);
-    }
+  private async openRecord(token: string): Promise<UploadRecord> {
+    const record = await this.find(token);
+    if (!this.accepts(record)) throw new UploadTokenError(UPLOAD_TOKEN_REFUSAL, 404);
     return record;
+  }
+
+  /** Whether a record can take bytes: not expired, none received, none arriving. */
+  private accepts(record: UploadRecord): boolean {
+    return record.expiresAt > Date.now() && record.received === undefined && !record.attaching;
   }
 
   /**
@@ -398,23 +512,40 @@ export class AgentUploadStore {
    * {@link consume}s it once an answer exists, or {@link release}s it on a
    * refusal that landed nothing.
    */
-  claim(token: string, userId: string): ClaimedUpload {
-    const record = this.find(token);
-    if (record.userId !== userId || record.claimed || record.received === undefined) {
+  async claim(token: string, userId: string): Promise<ClaimedUpload> {
+    // Checked and taken in one step: of two applies arriving at once, on one
+    // server-worker or two, one holds the token.
+    let claimed: UploadRecord | undefined;
+    await this.records.update(hash(token), (current) => {
+      claimed = undefined;
+      if (
+        !current ||
+        current.expiresAt <= Date.now() ||
+        current.userId !== userId ||
+        current.claimed ||
+        current.received === undefined
+      ) {
+        return current;
+      }
+      claimed = { ...current, claimed: true, claimedAt: Date.now() };
+      return claimed;
+    });
+    const held = claimed as UploadRecord | undefined;
+    if (!held?.received) {
+      // Refused. `find` tidies an expired record on the way, as it always has.
+      await this.find(token);
       throw new UploadTokenError(UPLOAD_TOKEN_REFUSAL, 404);
     }
-    record.claimed = true;
-    record.claimedAt = Date.now();
-    return { ...record.received, absolutePath: path.join(this.root, record.id) };
+    return { ...held.received, absolutePath: path.join(this.root, held.id) };
   }
 
   /** Give a claimed token back, unused — the apply refused without landing anything. */
-  release(token: string): void {
-    const record = this.records.get(hash(token));
-    if (record) {
-      record.claimed = false;
-      record.claimedAt = undefined;
-    }
+  async release(token: string): Promise<void> {
+    await this.records.update(hash(token), (current) => {
+      if (!current) return current;
+      const { claimedAt: _claimedAt, ...rest } = current;
+      return { ...rest, claimed: false };
+    });
   }
 
   /**
@@ -428,20 +559,58 @@ export class AgentUploadStore {
    * discard never deletes a file somebody is writing or reading.
    */
   async discard(token: string): Promise<void> {
-    const record = this.find(token);
-    // `attaching` stays set once the bytes are in; only without `received` are they still arriving.
-    const arriving = record.attaching && record.received === undefined;
-    if (arriving || record.claimed) throw new UploadTokenError(UPLOAD_TOKEN_REFUSAL, 404);
-    await this.consume(token);
+    // Refused first for a token that is unknown or expired, with `find`'s tidying.
+    await this.find(token);
+    // Then checked and spent in one step, so a discard cannot land between an
+    // apply's claim and its read.
+    let spent: UploadRecord | undefined;
+    await this.records.update(hash(token), (current) => {
+      spent = undefined;
+      if (!current) return current;
+      // `attaching` stays set once the bytes are in; only without `received` are they still arriving.
+      const arriving = current.attaching && current.received === undefined;
+      if (arriving || current.claimed) return current;
+      spent = current;
+      return undefined;
+    });
+    const gone = spent as UploadRecord | undefined;
+    if (!gone) throw new UploadTokenError(UPLOAD_TOKEN_REFUSAL, 404);
+    await this.remove(gone.id);
   }
 
   /** Spend the token and delete its bytes. Idempotent. */
   async consume(token: string): Promise<void> {
-    const key = hash(token);
-    const record = this.records.get(key);
+    const record = await this.records.take(hash(token));
     if (!record) return;
-    this.records.delete(key);
     await this.remove(record.id);
+  }
+
+  /**
+   * Delete everything `userId` has here: every record, and the bytes each was
+   * holding. For account erasure: a record names the account and the file as
+   * its sender named it. Idempotent.
+   */
+  async forgetUser(userId: string, signal?: AbortSignal): Promise<void> {
+    // In the user's step, the one a token is minted in (`issue`): a mint
+    // under way is waited for and its record removed with the rest, and one
+    // that comes after finds the account gone and makes none.
+    //
+    // `signal` is the sweep's, when the sweep is the caller: asked after
+    // every wait and before every delete, as in the rest of the sweep. An
+    // erasure passes none and is not cut short.
+    await this.slots.run(userId, async () => {
+      if (signal?.aborted) return;
+      const listed = await this.records.entries();
+      for (const [key, record] of listed) {
+        if (record.userId !== userId) continue;
+        if (signal?.aborted) return;
+        // Taken, not deleted by what was listed: of this and a sweep or an
+        // apply's `consume` reaching the record at once, one removes the bytes.
+        const taken = await this.records.take(key);
+        if (signal?.aborted) return;
+        if (taken) await this.remove(taken.id);
+      }
+    });
   }
 
   /**
@@ -450,27 +619,57 @@ export class AgentUploadStore {
    * that has outlived every token that could name it.
    *
    * The second half is what makes the first one true. A process killed between
-   * the write and the apply leaves a file no map will ever mention again, and
+   * the write and the apply can leave a file no record mentions any more, and
    * sweeping by what the records DON'T name is the honest reading of the
    * promise: an upload nobody applied does not stay. By AGE rather than at
-   * once, because a file this map does not name may be another process's (see
-   * the loop below).
+   * once (see the loop below).
    *
    * ONE record is kept past its expiry: one an apply has CLAIMED. Those bytes
    * are being read right now, and a sweep that deleted them would make the
    * commit land short of what the answer promised. The pin lasts
    * {@link CLAIM_GRACE_MS}, after which a claim nobody consumed or released
    * belongs to a dead process and is reclaimed.
+   *
+   * `signal` aborts when the server-worker running the sweep stops or stops
+   * being the one that runs it: the sweep then deletes nothing more.
    */
-  async sweepNow(): Promise<void> {
-    if (this.stopped) return;
-    const now = Date.now();
-    for (const [key, record] of [...this.records]) {
-      if (record.expiresAt > now) continue;
-      if (this.pinned(record, now)) continue;
-      this.records.delete(key);
-      await this.remove(record.id);
+  async sweepNow(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return;
+    // First, what an erasure left behind: its last pass runs after the
+    // account is gone, and a server-worker that died between the two never
+    // made it. Every record here names its account, so the sweep finishes
+    // what that erasure began, on whichever worker runs it next.
+    for (const userId of await this.accountsGone()) {
+      if (signal?.aborted) return;
+      // One account that cannot be finished now (its step is held, the store
+      // is out of reach) is left for the next sweep; the rest of this one,
+      // and the passes below, still run.
+      await this.forgetUser(userId, signal).catch((err: unknown) =>
+        log.warn('could not remove the uploads of an account that no longer exists; left for the next sweep:', { err }),
+      );
     }
+    if (signal?.aborted) return;
+    const now = Date.now();
+    for (const [key] of await this.records.entries()) {
+      if (signal?.aborted) return;
+      // Judged again as it is removed, in one step: an apply may have claimed
+      // the record since it was listed, on this server-worker or another.
+      let swept: UploadRecord | undefined;
+      await this.records.update(key, (current) => {
+        swept = undefined;
+        if (!current || current.expiresAt > now || this.pinned(current, now)) return current;
+        swept = current;
+        return undefined;
+      });
+      const gone = swept as UploadRecord | undefined;
+      // Asked again after every wait, before every delete: a stop that landed
+      // while the record was being judged ends the sweep here. The bytes of a
+      // record already removed are then nobody's, and go by age in a later
+      // sweep (below).
+      if (signal?.aborted) return;
+      if (gone) await this.remove(gone.id);
+    }
+    if (signal?.aborted) return;
     let names: string[];
     try {
       names = await this.listRoot(this.root);
@@ -482,35 +681,41 @@ export class AgentUploadStore {
     // and one an apply has pinned past its expiry.
     //
     // Read AFTER the directory, never before. The gap between the two is a
-    // real one — the readdir is a filesystem round-trip, and this process
-    // serves other requests across it — so a token issued and uploaded during
-    // that gap would appear in `names` while a set taken earlier had never
-    // heard of it, and the sweep would delete bytes somebody had just been
-    // told were received. Taken afterwards, the set is a superset of what the
-    // listing could possibly name.
-    const live = new Set([...this.records.values()].map((r) => r.id));
+    // real one — the readdir is a filesystem round-trip, and requests are
+    // served across it — so a token issued and uploaded during that gap would
+    // appear in `names` while a set taken earlier had never heard of it, and
+    // the sweep would delete bytes somebody had just been told were received.
+    // Taken afterwards, the set is a superset of what the listing could
+    // possibly name.
+    const live = new Set((await this.records.entries()).map(([, record]) => record.id));
     for (const name of names) {
-      // Asked again per name: a stop (an evicted tenant, a shutdown) that
-      // landed while this sweep was reading the directory must not go on to
-      // delete files a replacement store may already have issued ids for.
-      if (this.stopped) return;
+      // Asked again per name: a stop that landed while this sweep was reading
+      // the directory must not go on to delete anything.
+      if (signal?.aborted) return;
       if (live.has(name)) continue;
-      // A file this map does not name is not necessarily nobody's. The records
-      // are ONE PROCESS's memory, and two processes share this directory
-      // whenever a deployment restarts by starting the new one before the old
-      // one has stopped: to each, the other's uploads are files no record
-      // names. So such a file goes only once it is older than any token could
-      // still be good for — its TTL, and the grace an apply holding it is
-      // given. A process that died leaves its files for that long and no
-      // longer; a process that is alive never loses one in use.
-      if (await this.outlivedEveryToken(name, now)) await this.remove(name);
+      if (!(await this.outlivedEveryToken(name, now))) continue;
+      // And once more after looking at the file, which is a wait too.
+      if (signal?.aborted) return;
+      // A file no record names is not necessarily nobody's: a release from
+      // before the records were shared kept them in one process's memory, and
+      // during an upgrade such a process may still be running beside this
+      // one, its uploads named by no record here. So such a file goes only
+      // once it is older than any token could still be good for — its TTL,
+      // and the grace an apply holding it is given.
+      await this.remove(name);
     }
+  }
+
+  /** The accounts that hold a record here and no longer exist (see `gone-accounts.ts`). */
+  private async accountsGone(): Promise<string[]> {
+    const holders = (await this.records.entries()).map(([, record]) => record.userId);
+    return accountsGone(holders, this.accountExists, 'an upload', log);
   }
 
   /**
    * Whether the stored file `name` is older than any token that could still be
-   * naming it, in this process or another. A file that cannot be examined is
-   * left for the next sweep rather than judged.
+   * naming it. A file that cannot be examined is left for the next sweep
+   * rather than judged.
    */
   private async outlivedEveryToken(name: string, now: number): Promise<boolean> {
     try {
@@ -530,84 +735,39 @@ export class AgentUploadStore {
    * being written or read right now. A sweep that deleted either would leave a
    * file no map mentions (the upload writes after the delete) or an apply
    * reading a path that has gone. The apply's pin has a grace, because a claim
-   * can be abandoned by a process that dies; the upload's needs none, because
-   * `receive` always ends — it clears `attaching` on failure and sets
-   * `received` on success, and one whose TTL passed meanwhile deletes the
-   * record itself rather than leaving it pinned.
+   * can be abandoned by a process that dies. The upload's has none of its
+   * own: `receive` clears `attaching` on failure and sets `received` on
+   * success, and one whose TTL passed meanwhile deletes the record itself.
+   * A server-worker that dies mid-upload leaves the record marked as still
+   * arriving; what ends that is the record's own lifetime in the store
+   * ({@link recordLifetimeMs}), after which the file is an old file no
+   * record names and goes with the next sweep.
    */
   private pinned(record: UploadRecord, now: number): boolean {
     if (record.attaching && record.received === undefined) return true;
     return record.claimed && now - (record.claimedAt ?? now) < CLAIM_GRACE_MS;
   }
 
-  /**
-   * Sweep now, and keep sweeping. Started by the first {@link issue} rather
-   * than at boot, so a deployment nobody uploads to runs no timer; idempotent,
-   * and the timer is `unref`'d because nothing here is worth keeping a process
-   * alive for — the records are in memory and go with it.
-   *
-   * The first sweep runs IMMEDIATELY, not one interval later, because the
-   * records are in memory: a process that restarted holds no record of what
-   * the previous one stored, and what that one left behind long enough ago
-   * has no reason to wait a further interval.
-   */
-  startSweeping(intervalMs: number = SWEEP_INTERVAL_MS): void {
-    if (this.sweepTimer) return;
-    this.stopped = false;
-    this.sweep();
-    this.sweepTimer = setInterval(() => this.sweep(), intervalMs);
-    this.sweepTimer.unref?.();
-  }
-
-  /**
-   * Stop sweeping, for good: the timer is cleared AND a sweep already running
-   * abandons the rest of its work.
-   *
-   * Both halves matter when a graph is stopped — a tenant evicted, the process
-   * shutting down. The root is this tenant's, and a reactivation builds a new
-   * store over the same directory with an empty record map: a sweep left
-   * running from the old store would find the new store's files named by no
-   * record of ITS own and delete them, under an apply that is about to read
-   * them. {@link drainSweep} is how a caller waits for the abandonment to
-   * actually have happened.
-   */
-  stopSweeping(): void {
-    this.stopped = true;
-    if (this.sweepTimer) clearInterval(this.sweepTimer);
-    this.sweepTimer = null;
-  }
-
-  /** Wait for the sweep in flight, if any. Pairs with {@link stopSweeping} on shutdown. */
-  async drainSweep(): Promise<void> {
-    await this.sweeping;
-  }
-
-  /** One sweep, with its failure logged and its promise kept for {@link drainSweep}. */
-  private sweep(): void {
-    const running = this.sweepNow()
-      .catch((err: unknown) => {
-        log.warn('could not sweep expired uploads:', { err });
-      })
-      .finally(() => {
-        if (this.sweeping === running) this.sweeping = null;
-      });
-    this.sweeping = running;
-  }
-
   /** The live record for `token`, or the one refusal. Expiry is judged here. */
-  private find(token: string): UploadRecord {
+  private async find(token: string): Promise<UploadRecord> {
     const key = hash(token);
-    const record = this.records.get(key);
+    const record = await this.records.get(key);
     if (!record) throw new UploadTokenError(UPLOAD_TOKEN_REFUSAL, 404);
     const now = Date.now();
     if (record.expiresAt <= now) {
       // Expired either way — but a record an apply is still reading keeps its
-      // bytes (and its map entry) until that apply ends, for the reason
-      // {@link sweepNow} gives. The refusal is the same; only the deletion waits.
-      if (!this.pinned(record, now)) {
-        this.records.delete(key);
-        void this.remove(record.id);
-      }
+      // bytes (and its stored record) until that apply ends, for the reason
+      // {@link sweepNow} gives. The refusal is the same; only the deletion
+      // waits. Removed in one step with the check, for the sweep's reason.
+      let dropped: UploadRecord | undefined;
+      await this.records.update(key, (current) => {
+        dropped = undefined;
+        if (!current || current.expiresAt > now || this.pinned(current, now)) return current;
+        dropped = current;
+        return undefined;
+      });
+      const gone = dropped as UploadRecord | undefined;
+      if (gone) void this.remove(gone.id);
       throw new UploadTokenError(UPLOAD_TOKEN_REFUSAL, 404);
     }
     return record;

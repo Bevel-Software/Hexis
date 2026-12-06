@@ -30,6 +30,49 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
+describe('materializePlugin: the archive request', () => {
+  const previousHome = process.env.HEXIS_HOME;
+  beforeEach(() => {
+    process.env.HEXIS_HOME = root;
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    if (previousHome === undefined) delete process.env.HEXIS_HOME;
+    else process.env.HEXIS_HOME = previousHome;
+  });
+
+  it("reports the config's client beside the credential, like every other upstream read", async () => {
+    const inits: Array<RequestInit | undefined> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        inits.push(init);
+        return new Response('{}', { status: 500 });
+      }),
+    );
+    const config: HexisMcpConfig = { baseUrl: 'https://x.example', connectionKey: 'bevel_k', client: 'pi/0.52.0' };
+    await expect(materializePlugin(config, 'GTM')).rejects.toThrow(/HTTP 500/);
+    const headers = (inits[0]?.headers ?? {}) as Record<string, string>;
+    expect(headers.Authorization).toBe('Bearer bevel_k');
+    expect(headers['X-Bevel-Client']).toBe('pi/0.52.0');
+  });
+
+  it('sends no client header for a config without a client', async () => {
+    const inits: Array<RequestInit | undefined> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        inits.push(init);
+        return new Response('{}', { status: 500 });
+      }),
+    );
+    const config: HexisMcpConfig = { baseUrl: 'https://x.example', connectionKey: 'bevel_k' };
+    await expect(materializePlugin(config, 'GTM')).rejects.toThrow(/HTTP 500/);
+    const headers = (inits[0]?.headers ?? {}) as Record<string, string>;
+    expect(headers['X-Bevel-Client']).toBeUndefined();
+  });
+});
+
 describe('materializePlugin: a rejected connection key', () => {
   const previousHome = process.env.HEXIS_HOME;
   beforeEach(() => {

@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isPersonalPluginFolder } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../../../shared/kb-context.js';
@@ -69,7 +68,7 @@ export class PersonalSpacesStep implements OnServerStart {
       const rel = `${this.pluginsDir}/${entry.name}/access.md`;
       let text: string;
       try {
-        text = await fs.readFile(path.join(repoDir, rel), 'utf8');
+        text = await this.disk.readTextFile(path.join(repoDir, rel));
       } catch (err) {
         if (isAbsence(err)) continue; // a folder with no rules is not a provisioned space
         throw err;

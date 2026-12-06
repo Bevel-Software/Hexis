@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
+import { NodeGitRunner } from '../../version-control/index.js';
 import { ManagedRepository, MANAGED_REPOSITORY_DIR } from '../managed-repository.js';
 import { RepositorySource, type GitHubAppRepository } from '../repository-source.js';
 
@@ -74,6 +74,63 @@ describe('RepositorySource: which way a deployment has its repository', () => {
     expect(s.url(after)).toBe(managed.path);
     // What is in effect has not moved.
     expect(s.mode()).toBe('token');
+  });
+});
+
+/**
+ * Each server-worker has a source of its own. The save that chooses a way is
+ * served by one of them, which puts it in effect and says so; the others are
+ * told and put the same way in effect, without saying it again.
+ */
+describe('RepositorySource: the way in effect, on several server-workers', () => {
+  it('says which way was put in effect, to whoever listens', async () => {
+    const values: Record<string, string> = {};
+    const { source: one } = source(values);
+    const told: Array<string | null> = [];
+    one.onTookEffect((mode) => void told.push(mode));
+    expect(one.mode()).toBeNull();
+
+    values.gitMode = 'managed';
+    // Saved, and not in effect until the save says so.
+    expect(one.mode()).toBeNull();
+    await one.takeEffect();
+    expect(one.mode()).toBe('managed');
+    expect(told).toEqual(['managed']);
+  });
+
+  /**
+   * Whoever listens records the way for the other server-workers. A save
+   * that put a way in effect here and could not record it has not finished:
+   * its caller must hear that, and not go on as if every worker had it.
+   */
+  it('waits for whoever listens, and a listener that fails is the failure of putting it in effect', async () => {
+    const values: Record<string, string> = { gitMode: 'managed' };
+    const { source: one } = source(values);
+    let recorded = false;
+    one.onTookEffect(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      recorded = true;
+    });
+    await one.takeEffect();
+    expect(recorded).toBe(true);
+
+    one.onTookEffect(async () => {
+      throw new Error('could not be recorded');
+    });
+    await expect(one.takeEffect()).rejects.toThrow('could not be recorded');
+  });
+
+  it('takes the way it is told, even before it has read the saved settings, and tells nobody', () => {
+    // This worker still reads the settings as they were: nothing chosen.
+    const { source: other } = source({});
+    const told: Array<string | null> = [];
+    other.onTookEffect((mode) => void told.push(mode));
+
+    other.putInEffect('managed');
+    expect(other.mode()).toBe('managed');
+    expect(other.answered()).toBe(true);
+    // Told back, two workers would tell each other for ever.
+    expect(told).toEqual([]);
   });
 });
 
