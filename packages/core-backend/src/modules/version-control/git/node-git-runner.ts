@@ -80,12 +80,32 @@ const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
  * server process has no terminal for git to ask at; before the deadline
  * existed a prompt hung the call forever, and with it a prompt still burns the
  * whole deadline to learn what an immediate refusal says at once.
+ *
+ * `GIT_OPTIONAL_LOCKS=0` keeps a read (`status`, `diff`) from taking a
+ * checkout's `index.lock` to save a refreshed index on the side. Only the
+ * commands that write the index take it then, and those run under the
+ * checkout's lock, whose holder removes a file of that name as a leftover of
+ * a dead process (`leftoverIndexLockRemover`); a read that took the file
+ * outside the lock would have it removed under it.
  */
 const FIXED_ENV = {
   LC_ALL: 'C',
   LANG: 'C',
   GIT_TERMINAL_PROMPT: '0',
+  GIT_OPTIONAL_LOCKS: '0',
 } as const;
+
+/**
+ * Git refusing because a checkout's index lock is there (`Unable to create
+ * '<git dir>/index.lock': File exists.`), followed by advice to remove the
+ * file by hand. Neither the path on the server nor the advice is anything the
+ * caller can act on, and trying again works: the file is either a live
+ * command's, gone when it ends, or a leftover the next holder of the
+ * checkout's lock removes. Only the index lock: no other lock file git keeps
+ * is removed by anyone, so for those "try again" would not be true, and
+ * git's own words reach the caller as before.
+ */
+const INDEX_LOCK_EXISTS = /Unable to create '[^']*[/\\]index\.lock': File exists/;
 
 /**
  * Stop a git command and everything it spawned.
@@ -428,8 +448,18 @@ export class NodeGitRunner implements IGitRunner {
       // caller laid over it for the call: both can be echoed back by git.
       const secrets = [this.credentials.token(), opts.env?.[GIT_TOKEN_ENV]];
       const scrub = (text: string): string => secrets.reduce<string>((out, token) => redactGitToken(out, token), text);
+      const exitCode = typeof original.code === 'number' ? original.code : undefined;
+      if (INDEX_LOCK_EXISTS.test(`${stderr ?? ''}\n${message}`)) {
+        // The whole text, path included, stays in the server's log; the
+        // caller is told what happened and that it may try again.
+        log.warn(`git ${subcommand} found an index.lock in ${cwd}`, { detail: scrub(stderr ?? message) });
+        const busy =
+          `git ${subcommand} failed: another git operation was using this working copy, ` +
+          'so the change could not be made. It may be tried again.';
+        throw new GitRunError(busy, { exitCode, stderr: busy });
+      }
       throw new GitRunError(`git ${subcommand} failed: ${scrub(message)}`, {
-        exitCode: typeof original.code === 'number' ? original.code : undefined,
+        exitCode,
         stderr: stderr === undefined ? undefined : scrub(stderr),
         ...(written === undefined ? {} : { stdout: scrub(written) }),
       });

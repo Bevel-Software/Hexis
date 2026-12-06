@@ -67,6 +67,41 @@ describe('WorkspaceIdMutex', () => {
     await a;
   });
 
+  // What must outlast every git command of this process waits on this before it goes.
+  it('is idle only once every exclusive hold has ended, whatever a holder threw and however long the last one takes', async () => {
+    const mutex = new WorkspaceIdMutex();
+    await mutex.idle();
+
+    const first = held();
+    const second = held();
+    const a = mutex.run('main', first.task);
+    const b = mutex.run('alice/feature', second.task);
+    await Promise.all([first.begun, second.begun]);
+    let idle = false;
+    const waiting = mutex.idle().then(() => { idle = true; });
+
+    first.release();
+    await a;
+    await settled();
+    expect(idle).toBe(false);
+
+    second.release();
+    await b;
+    await waiting;
+    expect(idle).toBe(true);
+
+    await expect(mutex.run('main', async () => { throw new Error('git failed'); })).rejects.toThrow('git failed');
+    await mutex.idle();
+  });
+
+  it('runs no work when what the grant runs first refuses, and is idle afterwards', async () => {
+    const mutex = new WorkspaceIdMutex(undefined, async () => { throw new Error('not present'); });
+    let ran = false;
+    await expect(mutex.run('main', async () => { ran = true; })).rejects.toThrow('not present');
+    expect(ran).toBe(false);
+    await mutex.idle();
+  });
+
   it('leaves a protected branch (no slash, one spelling) and a malformed id as they are', async () => {
     const mutex = new WorkspaceIdMutex();
     const seen: string[] = [];

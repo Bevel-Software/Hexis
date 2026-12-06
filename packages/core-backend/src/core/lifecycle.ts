@@ -632,6 +632,14 @@ export interface CoreStopDeps {
   /** The lease loop from {@link holdCommitWorkerLease}: its stop finishes the in-flight commit and releases the lease. */
   commitWorker: Pick<LeaseLoopHandle, 'stop'>;
   /**
+   * This process's presence among the deployment's server processes
+   * (`ProcessPresence`). Its `stop` gives it up only once no holder of a
+   * checkout's lock is left, so a git command that outlasts this sequence
+   * keeps this process counted until it ends (or the process exits, which
+   * ends its session).
+   */
+  serverPresence?: { stop(): Promise<void> };
+  /**
    * The plugin join-request jobs, whose sweep must be wound down before the
    * pool goes. The timer is stopped first so nothing new is scheduled, then
    * the jobs already running are awaited (within the budget) so the pool is
@@ -810,6 +818,10 @@ async function releaseCore(deps: CoreStopDeps, remaining: () => number, log: (m:
     await bounded(deps.documentExtractor.close(), remaining(), 'ending the extraction workers', log);
   }
   await bounded(deps.commitWorker.stop(), remaining(), 'stopping the commit worker', log);
+  // Asked after everything above that runs git has been told to end. The
+  // wait is bounded like the rest; the giving-up is not: it happens when the
+  // last git writer has actually ended, within this wait or after it.
+  if (deps.serverPresence) await bounded(deps.serverPresence.stop(), remaining(), 'ending the server presence', log);
   // After the commit worker, whose commit in flight holds a lock through it,
   // and before the pool, which it sends its last signals on.
   if (deps.state) await bounded(deps.state.stop(), remaining(), 'closing the state connection', log);

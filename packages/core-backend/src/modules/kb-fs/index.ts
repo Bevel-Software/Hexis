@@ -6,7 +6,7 @@
 export type { WriteValidator } from './locking-filesystem.js';
 export { WorkspaceMutex, WorkspaceIdMutex } from './mutex.js';
 export { readRefSha, readRevSha, type RefFileAnswer } from './ref-files.js';
-export { gitDirOf, readGitfile } from './git-dir.js';
+export { gitDirOf, readGitfile, leftoverIndexLockRemover, checkoutUnderRoot } from './git-dir.js';
 export { normalizeWorkspacePath } from './repo-path.js';
 export { TMP_REF_PREFIX, assertTmpRefsTaken, isTmpRef, tmpRefReadOnlyRefusal } from './tmp-ref.js';
 // Reached by other modules; exported here so they stop importing the files.

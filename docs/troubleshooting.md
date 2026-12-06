@@ -34,6 +34,28 @@ repository. The setup screen's test tells you which half failed. On GitHub,
 fine-grained tokens also need the repository explicitly selected, not just the
 right scopes.
 
+**The log says `removed an index.lock left by a git process that is no longer running`**
+Git was stopped while it wrote a branch's index (a restart, a deploy, a crash)
+and left its lock file behind. The next write to that branch removed it, and
+the line names the branch's checkout. Nothing to do. The platform removes the
+file only while it holds that checkout's lock, which every git command of its
+own that writes the index of an existing checkout takes. Making a new checkout
+(`git worktree add`) runs under a separate lock; git marks such a checkout as
+being made while it writes it, and the file there is left alone. So the
+platform never removes a file a running command of its own holds. Do not run
+git by hand in a live checkout.
+
+**The log says `left an index.lock in place: another server process may be running`**
+During a redeploy the replacement container runs beside the outgoing one for
+a while, over the same checkouts. With one server worker (the default) each
+of the two keeps its own locks, so neither can tell whether an `index.lock`
+is a leftover or the other one's git at work, and neither removes it. The
+write that met the file is answered "may be tried again". Once the outgoing
+container has exited, the next write to that branch removes the file. Nothing
+to do unless the line keeps appearing with only one container running: then
+something else holds a session on the database under the platform's own lock,
+which `pg_locks` shows (advisory lock, class `1212766281`, object `4`).
+
 ## Coding agents (the local MCP server)
 
 The `npx -y @bevel-software/hexis-mcp` command from **External agent access** →

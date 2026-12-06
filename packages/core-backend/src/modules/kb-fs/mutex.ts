@@ -82,12 +82,45 @@ export class WorkspaceMutex {
  * keyed store (the file locks, the pending commits) already uses.
  */
 export class WorkspaceIdMutex extends WorkspaceMutex {
-  constructor(locks?: IKeyedLock) {
+  /**
+   * @param onGranted Run for each key, in its canonical spelling, once the exclusive hold on it is granted and
+   *   before the holder's work: the deployment clears what a dead git process left in that checkout there
+   *   (`leftoverIndexLockRemover`). Only for `run`/`runAll`: a shared holder is not alone in the checkout.
+   */
+  constructor(
+    locks?: IKeyedLock,
+    private readonly onGranted?: (key: string) => Promise<void>,
+  ) {
     super(LOCKS.checkout, locks);
   }
 
+  /** Exclusive holds this handle has been granted and that have not ended. */
+  private holding = 0;
+  private whenIdle: Array<() => void> = [];
+
   override async runAll<T>(keys: string[], fn: () => Promise<T>, opts?: LockOptions): Promise<T> {
-    return super.runAll(keys.map(canonicalWorkspaceId), fn, opts);
+    const canonical = keys.map(canonicalWorkspaceId);
+    const onGranted = this.onGranted;
+    return super.runAll(canonical, async () => {
+      this.holding++;
+      try {
+        if (onGranted) for (const key of new Set(canonical)) await onGranted(key);
+        return await fn();
+      } finally {
+        if (--this.holding === 0) for (const release of this.whenIdle.splice(0)) release();
+      }
+    }, opts);
+  }
+
+  /**
+   * Resolves once no exclusive hold granted through this handle is still
+   * running: at once when there is none. What must outlast every git command
+   * of this process (its presence among the server processes) waits on this
+   * before it goes, however long the last holder takes.
+   */
+  idle(): Promise<void> {
+    if (this.holding === 0) return Promise.resolve();
+    return new Promise((resolve) => this.whenIdle.push(resolve));
   }
 
   /** The same spelling as {@link runAll}, or a shared holder under one spelling would not be seen by a `run` under the other. */

@@ -56,7 +56,7 @@ import { ManagedRepository, MANAGED_DEFAULT_BRANCH } from '../modules/settings/m
 import { RepositorySource, type GitMode } from '../modules/settings/repository-source.js';
 import { AppliedEverywhere } from './applied-everywhere.js';
 import { GitHubAppConnection } from '../modules/github-app/index.js';
-import { AdvisoryLease, AdvisoryLock } from '../modules/database/advisory-lock.js';
+import { AdvisoryLease, AdvisoryLock, ProcessPresence } from '../modules/database/advisory-lock.js';
 import {
   commitsHeldAcrossWorkers,
   holdCommitWorkerLease,
@@ -166,6 +166,7 @@ import { GitService } from '../modules/version-control/git/git.service.js';
 import { NodeGitRunner } from '../modules/version-control/git/node-git-runner.js';
 import { PullRequestService } from '../modules/version-control/git/pull-request.service.js';
 import { WorkspaceIdMutex, WorkspaceMutex } from '../modules/kb-fs/mutex.js';
+import { checkoutUnderRoot, leftoverIndexLockRemover } from '../modules/kb-fs/index.js';
 import { assertGitVersion } from '../modules/version-control/git/git-version.js';
 import { DiffService } from '../modules/diff/diff.service.js';
 import { DraftReviewLedger } from '../modules/diff/draft-review-ledger.js';
@@ -291,6 +292,13 @@ export interface CoreServices {
    * lease to the replacement.
    */
   commitWorker: LeaseLoopHandle;
+  /**
+   * This process's presence among the server processes of the deployment
+   * (`ProcessPresence`), held from the build of the graph until it stops
+   * and the last holder of a checkout's lock has ended: `stop` waits for
+   * that. Only where the locks are kept in memory.
+   */
+  serverPresence?: { stop(): Promise<void> };
   /**
    * Run something with no queued commit being written: the commit worker is
    * stopped for its duration and started again afterwards, the lease kept.
@@ -562,11 +570,14 @@ export async function createCoreServices(
 ): Promise<CoreServices> {
   // The state services hold a database connection of their own from the
   // moment they start. A graph that fails to build after that point would
-  // leave it open with nothing to close it, so it is closed here.
-  const made: { state?: WorkerState } = {};
+  // leave it open with nothing to close it, so it is closed here. The same
+  // for this process's presence: a session left open would keep every later
+  // process from ever finding itself alone.
+  const made: { state?: WorkerState; serverPresence?: { stop(): Promise<void> } } = {};
   try {
     return await buildCoreServices(config, ports, made);
   } catch (err) {
+    await made.serverPresence?.stop().catch(() => undefined);
     await made.state?.stop().catch(() => undefined);
     throw err;
   }
@@ -575,7 +586,7 @@ export async function createCoreServices(
 async function buildCoreServices(
   config: TenantConfig,
   ports: CorePorts,
-  made: { state?: WorkerState },
+  made: { state?: WorkerState; serverPresence?: { stop(): Promise<void> } },
 ): Promise<CoreServices> {
   // Fail fast on a runtime whose git is too old for `--no-write-fetch-head`
   // (see `git-version.ts`): every clone, fetch and refresh below depends on it,
@@ -878,7 +889,52 @@ async function buildCoreServices(
   // against each other — a backup-reseed races a concurrent commit otherwise.
   // Keyed by the CANONICAL workspace id: a route's Express-decoded `:id` and
   // a tool's encoded one reserve the same clone (see `WorkspaceIdMutex`).
-  const workspaceMutex = new WorkspaceIdMutex(state.locks);
+  //
+  // Whoever is granted a checkout's lock first removes the `index.lock` a git
+  // process that died mid-write left there (a stop, a crash, a deadline's
+  // SIGKILL), or every later write to that branch would fail until a person
+  // deleted it. Every git command that writes a checkout's index runs under
+  // this lock, which is what makes such a file a leftover.
+  //
+  // In THIS process, when the lock is kept in memory: the outgoing container
+  // of a redeploy has locks of its own over the same checkouts, and its git
+  // may be the file's writer. So this process is present for as long as it
+  // runs (`ProcessPresence`), from here, before it runs any git, and the
+  // file is removed only while it is shown to be the only one. On Postgres
+  // the checkout's lock is shared by every process and needs no more.
+  //
+  // The other process counts on the same from this one: so every holder of
+  // a checkout's lock is shown present before its work (`ensure`: a session
+  // lost meanwhile is asked for again first, and the work does not start
+  // without it), and the presence is given up only once the last holder has
+  // ended (`serverPresenceUntilIdle`), not when a stop has waited long enough.
+  const serverPresence = state.backend === 'memory' ? new ProcessPresence(db, { tenantKey }) : null;
+  if (serverPresence) made.serverPresence = serverPresence;
+  await serverPresence?.start();
+  // The lease loop is made further down; until then nothing here holds it.
+  let commitLeaseHeldHere: () => boolean = () => false;
+  const clearLeftoverIndexLock = leftoverIndexLockRemover({
+    checkoutOf: checkoutUnderRoot(config.workspacesRoot, kbDirName),
+    log: logger('checkout-lock'),
+    ...(serverPresence
+      ? { whileNoOtherProcess: (remove) => serverPresence.whileAlone(remove, () => commitLeaseHeldHere()) }
+      : {}),
+  });
+  const workspaceMutex = new WorkspaceIdMutex(
+    state.locks,
+    serverPresence
+      ? async (key) => {
+          await serverPresence.ensure();
+          await clearLeftoverIndexLock(key);
+        }
+      : clearLeftoverIndexLock,
+  );
+  const serverPresenceUntilIdle = serverPresence && {
+    stop: async () => {
+      await workspaceMutex.idle();
+      await serverPresence.stop();
+    },
+  };
   /**
    * The knowledge base's ONE repository: every branch workspace is a worktree
    * of it (see `kb-repository.ts`). One instance, handed to the workspace
@@ -1024,6 +1080,9 @@ async function buildCoreServices(
     // setup screen after this object exists, and the setup-completion run is
     // the first thing that needs them.
     kbRepoUrl: () => repositorySource.url(),
+    // The phase's own index writes take the lock the git layer takes for its
+    // (see `workspaceMutex` above): one writer of a checkout's index at a time.
+    checkouts: workspaceMutex,
     workspacesRoot: config.workspacesRoot,
     // The same folder the workspace service sets aside into — see
     // `replacedWorkingCopiesRoot` above for why the two must agree.
@@ -2350,6 +2409,7 @@ async function buildCoreServices(
     followersEnded: () => state.jobs.onceRunsEnded(),
   });
   // The same lease decides which server-worker runs the jobs declared `once`.
+  commitLeaseHeldHere = () => commitWorker.held;
   state.lease.attach(commitWorker);
 
   // The jobs the modules declared, handed to the one runner: each module says
@@ -2374,6 +2434,7 @@ async function buildCoreServices(
     draftMirror,
     draftWrites,
     commitWorker,
+    ...(serverPresenceUntilIdle ? { serverPresence: serverPresenceUntilIdle } : {}),
     whileCommitsHeld,
     startupRetry: null,
     tenantKey,
