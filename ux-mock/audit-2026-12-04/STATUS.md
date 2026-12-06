@@ -165,5 +165,7 @@ Everything above this line is about the long page. The findings F01 to F43 and t
 - F80: the Save bar has no shadow.
 - F81: "Extending adds a year from today and keeps the same secret." None of three fresh readers asks from when.
 
-**Next:** the owner reviews the pictures in `../UX-Mock.md` and approves or asks for changes.
+**The owner approved the pictures on 6 December 2026.** The tickets are drafted in `../TICKETS.md` and posted nowhere.
+
+**Next:** the owner reads the draft and answers what it leaves open.
 

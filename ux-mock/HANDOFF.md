@@ -61,6 +61,7 @@ registrations is one of those rows (see "Decisions" below).
   700 and 375 into `ux-mock/shots-round-5/`.
 - `ux-mock/UX-Mock.md` and `ux-mock/shots-round-5/`: the review document.
   Start there.
+- `ux-mock/TICKETS.md`: the two tickets drafted from the approved pictures.
 - `ux-mock/shots-round-3/` and `ux-mock/shoot.mjs`: the first audited design,
   kept for comparison. Its review document is `UX-Mock.md` at commit
   `b534daec`. `shots-round-1/` and `shots-round-2/` are older still, from when
@@ -119,8 +120,11 @@ then `npx vite --port 5181 --host 127.0.0.1` in `apps/web`, and open
    skill by fresh reviewers (four rounds), and their findings fixed. The last
    verdict is Ready to show, 8 of 8. The verdict and what is left are in
    UX-Mock.md.
-2. Next: Juan reviews the pictures in UX-Mock.md and approves or asks for
-   changes. Then the ticket.
+2. Done: the pictures were approved on 6 December 2026.
+3. Done: the tickets are drafted in `ux-mock/TICKETS.md`, two of them (the
+   rows first, App registrations as one more row). Posted nowhere.
+4. Next: the owner reads the draft, answers what it leaves open, and says
+   where the tickets go. No product code before that.
 
 Standing rules for any further change: the create-ui-design skill, Hexis's
 `KnowledgeBase/Engineering/Knowledge/Hexis/UX-Principles.md` (Bevel KB) and
