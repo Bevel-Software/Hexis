@@ -7,12 +7,12 @@
  */
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
-import { Banner, Button } from '../shared/components';
+import { Button } from '../shared/components';
 
 /** What a closed row says: a value, or what needs the admin (with its tone). */
 export type RowStatus = string | { text: string; tone: 'wait' | 'danger' };
 /** Where a Save stands, for the row drawn with an edit. */
-export type SaveState = 'saving' | 'saved' | 'failed' | undefined;
+export type SaveState = 'saving' | 'saved' | 'restart' | 'failed' | undefined;
 
 const KEYS: Record<string, string> = {
   'Knowledge, skills & tools': 'kb',
@@ -28,6 +28,8 @@ const ANCHORS: Record<string, string> = { '#marketplace': 'marketplace', '#app-r
 const EDITS: Record<string, { title: string; label?: string; value: string }> = {
   audit: { title: 'Audit log', value: '90' },
   kb: { title: 'Knowledge, skills & tools', label: 'Access token', value: 'glpat-2f9c7a41d0e8b356' },
+  // A folder name is a setting the running deployment picks up only after a restart.
+  'kb-restart': { title: 'Knowledge, skills & tools', label: 'Skills folder', value: 'TeamSkills' },
 };
 
 const SECTIONS =
@@ -64,17 +66,21 @@ section.mock-row:not([data-open]) > .mock-head [data-mock-open-only] { display: 
 section.mock-row[data-open] { display: flex; flex-direction: column; }
 section.mock-row[data-open] > [data-mock-title="action"] { justify-content: flex-end; order: 1; margin-top: 12px !important; }
 section.mock-row[data-open] > [data-mock-title="action"] + * { margin-top: 0 !important; }
-/* A Save with something to save stays in the window while its row runs past it. */
-section.mock-row[data-open] > .mock-save[data-dirty] {
-  position: sticky; bottom: 0; z-index: 1; margin: 16px -16px -16px !important; padding: 12px 16px;
-  background: var(--color-surface, #fff); border-top: 1px solid var(--color-line, #e7e5e0); border-radius: 0 0 8px 8px;
+/* Save's bar is one box in every state, so the button never moves. With something to save, or something
+   just said about a save, it stays in the window while its row runs past it. */
+section.mock-row > .mock-save {
+  margin: 16px -16px -16px !important; padding: 12px 16px; background: var(--color-surface, #fff);
+  border-top: 1px solid var(--color-line, #e7e5e0); border-radius: 0 0 8px 8px;
 }
+section.mock-row[data-open] > .mock-save[data-stuck] { position: sticky; bottom: 0; z-index: 1; }
+/* A field reached by keyboard is never left under that bar. */
+.overflow-y-auto:has(.mock-save[data-stuck]) { scroll-padding-bottom: 76px; }
 `;
 
-function statusHtml(status: RowStatus | undefined, unsaved: boolean): string {
+function statusHtml(status: RowStatus | undefined, unsaved: string | undefined): string {
   const text = !status ? '' : typeof status === 'string' ? status : status.text;
-  // An edit that is not saved is said beside the value it would replace.
-  if (unsaved) return `<span class="font-medium text-ink">${DOT}${text}, unsaved changes</span>`;
+  // An edit that is not saved comes first, then the value that is still in force.
+  if (unsaved) return `<span class="font-medium text-ink">${DOT}${unsaved}</span>`;
   if (!status || typeof status === 'string') return text;
   return status.tone === 'danger'
     ? `<span class="font-medium text-danger">${text}</span>`
@@ -86,6 +92,7 @@ export function shortDeploymentPage({
   unsaved,
   save,
   statuses,
+  unsavedStatuses,
 }: {
   /** The row that starts open. One row is open at a time: opening one closes the other. */
   open: string | undefined;
@@ -94,6 +101,8 @@ export function shortDeploymentPage({
   /** Where the Save of the row with the edit stands. */
   save?: SaveState;
   statuses: Record<string, RowStatus>;
+  /** What a row with an edit says: that it is not saved, and what still holds. */
+  unsavedStatuses: Record<string, string>;
 }) {
   if (!document.getElementById('mock-short-css')) {
     const style = document.createElement('style');
@@ -111,7 +120,7 @@ export function shortDeploymentPage({
 
   const formSections = () => [...document.querySelectorAll<HTMLElement>('#setup-settings-form > section')];
   for (const key of unsaved) {
-    const edit = EDITS[key];
+    const edit = EDITS[key === 'kb' && save === 'restart' ? 'kb-restart' : key];
     const sec = edit && formSections().find((s) => s.querySelector('h2')?.textContent?.trim() === edit.title);
     const input = edit?.label
       ? [...(sec?.querySelectorAll('label') ?? [])]
@@ -143,7 +152,8 @@ export function shortDeploymentPage({
       const title = (h2.textContent ?? '').trim();
       const key = KEYS[title] ?? title;
       const isOpen = opened === key;
-      const dirty = unsaved.includes(key) && save !== 'saved';
+      const edited = unsaved.includes(key);
+      const dirty = edited && save !== 'saved' && save !== 'restart';
 
       let head = sec.querySelector<HTMLButtonElement>(':scope > .mock-head');
       if (!head) {
@@ -152,7 +162,7 @@ export function shortDeploymentPage({
         head.className =
           'mock-head flex w-full cursor-pointer items-center gap-2 rounded-lg px-4 py-3 text-left text-ui font-semibold text-ink transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink-muted';
         const own = sec.querySelector('[data-mock-status]');
-        const status = own ? own.innerHTML : statusHtml(statuses[key], dirty);
+        const status = own ? own.innerHTML : statusHtml(statuses[key], dirty ? unsavedStatuses[key] : undefined);
         // The title is never broken for its status: where both do not fit, the status takes the line under it.
         head.innerHTML = `<span class="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5"><span class="whitespace-nowrap">${title}</span><span class="mock-status text-meta font-normal text-ink-muted">${status}</span></span>${CHEVRON}`;
         head.addEventListener('click', () => {
@@ -190,27 +200,31 @@ export function shortDeploymentPage({
       const root = saves.get(key);
       if (root) {
         const holder = sec.querySelector<HTMLElement>(':scope > .mock-save')!;
-        if (dirty) holder.setAttribute('data-dirty', '');
-        else holder.removeAttribute('data-dirty');
-        // Save is the row's main action only while there is something to save, and it says what it did.
+        if (edited) holder.setAttribute('data-stuck', '');
+        else holder.removeAttribute('data-stuck');
+        // Save is the row's main action only while there is something to save, and it says what it did,
+        // beside the button, where the admin is looking.
         flushSync(() =>
           root.render(
-            <div className="space-y-3">
+            <div className="flex items-center justify-end gap-3">
               {dirty && save === 'failed' && (
-                <Banner tone="danger" role="alert">
+                <span role="alert" className="min-w-0 flex-1 text-right text-meta font-medium text-danger">
                   Could not save. Your change is still here.
-                </Banner>
+                </span>
               )}
-              <div className="flex items-center justify-end gap-3">
-                {unsaved.includes(key) && save === 'saved' && (
-                  <span role="status" className="text-meta font-medium text-ok">
-                    Saved
-                  </span>
-                )}
-                <Button variant={dirty ? 'primary' : 'outline'} disabled={!dirty || save === 'saving'}>
-                  {dirty && save === 'saving' ? 'Saving…' : 'Save'}
-                </Button>
-              </div>
+              {edited && save === 'saved' && (
+                <span role="status" className="text-meta font-medium text-ok">
+                  Saved
+                </span>
+              )}
+              {edited && save === 'restart' && (
+                <span role="status" className="min-w-0 flex-1 text-right text-meta font-medium text-ink">
+                  Saved. It applies after this deployment restarts.
+                </span>
+              )}
+              <Button variant={dirty ? 'primary' : 'outline'} disabled={!dirty || save === 'saving'}>
+                {dirty && save === 'saving' ? 'Saving…' : 'Save'}
+              </Button>
             </div>,
           ),
         );

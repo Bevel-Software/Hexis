@@ -1,0 +1,285 @@
+{
+  "area": {
+    "readingWords": 45,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Could not extend the secret, sign‑ins still fail"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register app"
+      ],
+      "quiet": 4
+    },
+    "textSizes": {
+      "13": 66,
+      "14": 3,
+      "11.5": 115,
+      "12.5": 149
+    },
+    "textStyles": 8,
+    "boxes": 4
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1.05,
+  "words": 100,
+  "controls": 12,
+  "filled": [],
+  "fontSizes": {
+    "13": 145,
+    "14": 3,
+    "15": 10,
+    "11.5": 290,
+    "12.5": 149
+  },
+  "fontWeights": {
+    "400": 315,
+    "500": 176,
+    "600": 106
+  },
+  "boxes": 10,
+  "shadows": 0,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        608,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        718,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        812,
+        14,
+        14
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 46,
+      "count": 8
+    },
+    {
+      "x": 17,
+      "count": 6
+    },
+    {
+      "x": 301,
+      "count": 3
+    },
+    {
+      "x": 33,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 6,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "Deployment",
+          "box": [
+            16,
+            32,
+            88,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "8": 2,
+    "21": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      375,
+      945
+    ],
+    "title": [
+      16,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      16,
+      72,
+      343,
+      64
+    ],
+    "rowSso": [
+      16,
+      148,
+      343,
+      64
+    ],
+    "rowAudit": [
+      16,
+      224,
+      343,
+      64
+    ],
+    "rowMarket": [
+      16,
+      301,
+      343,
+      64
+    ],
+    "rowTold": [
+      16,
+      377,
+      343,
+      64
+    ],
+    "rowApps": [
+      16,
+      453,
+      343,
+      460
+    ],
+    "headApps": [
+      17,
+      454,
+      341,
+      62
+    ],
+    "statusApps": [
+      33,
+      487,
+      287,
+      17
+    ],
+    "statusMarket": [
+      33,
+      335,
+      287,
+      17
+    ],
+    "statusTold": [
+      33,
+      411,
+      287,
+      17
+    ],
+    "statusSso": [
+      33,
+      183,
+      287,
+      17
+    ],
+    "statusAudit": [
+      33,
+      259,
+      287,
+      17
+    ],
+    "openRow": [
+      16,
+      453,
+      343,
+      460
+    ],
+    "openHead": [
+      17,
+      454,
+      341,
+      62
+    ],
+    "save": null,
+    "saveHolder": null,
+    "dialog": null,
+    "list": [
+      33,
+      590,
+      309,
+      261
+    ],
+    "extend": [
+      46,
+      662,
+      106,
+      28
+    ],
+    "register": [
+      33,
+      868,
+      101,
+      28
+    ],
+    "menu": null
+  },
+  "share": {
+    "shell": 100,
+    "title": 0.6,
+    "rowKb": 6.5,
+    "rowSso": 6.5,
+    "rowAudit": 6.5,
+    "rowMarket": 6.5,
+    "rowTold": 6.5,
+    "rowApps": 45.4,
+    "headApps": 6.3,
+    "statusApps": 1.4,
+    "statusMarket": 1.4,
+    "statusTold": 1.4,
+    "statusSso": 1.4,
+    "statusAudit": 1.4,
+    "openRow": 45.4,
+    "openHead": 6.3,
+    "list": 23.9,
+    "extend": 0.9,
+    "register": 0.8
+  }
+}

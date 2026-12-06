@@ -127,5 +127,21 @@ Everything above this line is about the long page. The findings F01 to F43 and t
 - F60: existing product, report only.
 - From fresh reads after the audit: the row's menu holds actions only (who uses a registration is said in the two confirms); the broken registration's line reads "none of its 14 people can sign in".
 
-**Next:** a full recheck of the shorter page by a fresh reviewer, findings numbered from F61.
+**The recheck in `short-page-recheck/`: Not done, 7 of 8** (build `97b21e8e`). Only row 5 fails, narrowly, on the wording of row statuses. Rows 4 and 6 pass. Nothing needs the owner. Of F44 to F60: F44, F47, F50, F51, F53 to F58 fixed and verified; F45, F46, F48, F49, F52 fixed in part; F59 left on purpose (the reviewer agrees: leave it); F60 existing product.
+
+**After it, the builder's repairs.** All unverified by a reviewer.
+
+- F45: the Marketplace row says "On" (not set: "Optional, off").
+- F61 (caused by F50's fix): an edit that is not saved reads "Unsaved changes, records still kept 365 days". Two fresh readers asked which value is in force both answered 365.
+- F62: the Save bar stays in the window while it says "Saved". Driven: the note is inside the window in the Knowledge row at 1440 by 900, 700 by 900 and 375 by 812.
+- F63: one more state is drawn, a save that needs a restart (`o=kb&u=kb&save=restart`): "Saved. It applies after this deployment restarts."
+- F65: Save's bar is one box in every state, and a failure is said beside the button. Driven: the button's top is the same in the five Audit log states at each width.
+- F66: "still fail" stays together.
+- F67: on a fresh deployment the Audit log reads "Default, records kept forever". (The reviewer's "Optional, records kept forever" made a fresh reader ask whether the log was on.)
+- F68: a field reached by keyboard is not left under the Save bar. Driven: 35 stops in the Knowledge row at three sizes, none under the bar.
+- F69: "Microsoft, sign in once to verify".
+- F70: the broken registration's line reads "the 14 people who sign in with it cannot", the confirms' words.
+- F64 (which field holds the edit): left as it is.
+
+**Next:** a confirming recheck by a fresh reviewer, findings numbered from F71.
 

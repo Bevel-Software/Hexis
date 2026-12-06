@@ -6,7 +6,7 @@
 //   ?v=short  the chosen design and the default: every section a closed row, the leaner section.
 //   ?o=       the row that starts open: kb, sso, audit, marketplace, told or apps. A link ending #marketplace or
 //             #app-registrations opens that row too.
-//   ?u=       a row drawn with an edit that is not saved: audit or kb. &save=saving|saved|failed is where its Save stands.
+//   ?u=       a row drawn with an edit that is not saved: audit or kb. &save=saving|saved|restart|failed is where its Save stands.
 //   ?d=fresh  a deployment where little is set yet; ?d=unverified  sign-on not verified yet.
 //   ?v=long   the first audited design (long page, line at the top), kept for comparison.
 import { createRoot } from 'react-dom/client'
@@ -117,13 +117,13 @@ createRoot(document.getElementById('root')!).render(
 if (v === 'short' && s !== 'today') {
   const { shortDeploymentPage } = await import('../../../packages/core-frontend/src/mock/shortDeploymentPage')
   // What each existing section says when closed: its value, or what needs the admin.
-  const save = (params.get('save') ?? undefined) as 'saving' | 'saved' | 'failed' | undefined
+  const save = (params.get('save') ?? undefined) as 'saving' | 'saved' | 'restart' | 'failed' | undefined
   // Each status starts with its state. What can wait says so, on every row alike.
   const statuses = {
     kb: 'Connected to git.acme.com/acme/knowledge',
-    sso: fresh ? 'Optional, not set up' : d === 'unverified' ? { text: 'Microsoft, unverified', tone: 'wait' as const } : 'Microsoft, verified',
-    audit: fresh ? 'Records kept forever' : save === 'saved' ? 'Records kept 90 days' : 'Records kept 365 days',
-    marketplace: fresh ? 'Optional, off' : 'On: your people can add skills as Claude plugins',
+    sso: fresh ? 'Optional, not set up' : d === 'unverified' ? { text: 'Microsoft, sign in once to verify', tone: 'wait' as const } : 'Microsoft, verified',
+    audit: fresh ? 'Default, records kept forever' : save === 'saved' ? 'Records kept 90 days' : 'Records kept 365 days',
+    marketplace: fresh ? 'Optional, off' : 'On',
     told: fresh ? 'Optional, no description of the knowledge base' : 'Includes your description of the knowledge base',
   }
   const list = (name: string) => (params.get(name) ?? '').split(',').filter(Boolean)
@@ -131,6 +131,8 @@ if (v === 'short' && s !== 'today') {
   const wait = window.setInterval(() => {
     if (!document.querySelector('[data-testid=agent-instructions-section]') || !document.querySelector('#marketplace')) return
     window.clearInterval(wait)
-    shortDeploymentPage({ open: list('o')[0], unsaved: list('u'), save, statuses })
+    // An edit that is not saved: said first, then the value still in force.
+    const unsavedStatuses = { audit: 'Unsaved changes, records still kept 365 days', kb: 'Unsaved changes, still connected' }
+    shortDeploymentPage({ open: list('o')[0], unsaved: list('u'), save, statuses, unsavedStatuses })
   }, 50)
 }

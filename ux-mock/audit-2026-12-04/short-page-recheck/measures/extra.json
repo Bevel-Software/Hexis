@@ -1,0 +1,46 @@
+{
+ "1440x900": {
+  "kbSavedSameAsClean": false,
+  "kbUnsavedTab": [
+   "https://github.com/acme/knowledge-base.g [212-250, bar 840]",
+   "Saved. Type to replace [363-401, bar 840]",
+   "Test connection [471-499, bar 840]",
+   "KnowledgeBase [582-620, bar 840]",
+   "Skills [677-715, bar 840]",
+   "Plugins [789-827, bar 840]",
+   "Advanced(sensible defaults; open only if [875-893, bar 840] UNDER THE BAR",
+   "Save [853-888, bar 840] (in bar)",
+   "Single sign-on\nMicrosoft, verified [593-637, bar 519]"
+  ],
+  "twoUnsaved": [
+   "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge, unsaved changes",
+   "Single sign-on Microsoft, verified",
+   "Audit log Records kept 365 days, unsaved changes",
+   "Marketplace On: your people can add skills as Claude plugins",
+   "What agents are told Includes your description of the knowledge base",
+   "App registrations Acme Copilot and 2 more"
+  ]
+ },
+ "375x812": {
+  "kbSavedSameAsClean": false,
+  "kbUnsavedTab": [
+   "https://github.com/acme/knowledge-base.g [265-303, bar 752]",
+   "Saved. Type to replace [500-538, bar 752]",
+   "Test connection [625-653, bar 752]",
+   "KnowledgeBase [769-806, bar 752] UNDER THE BAR",
+   "Skills [388-425, bar 681]",
+   "Plugins [516-554, bar 681]",
+   "Advanced(sensible defaults; open only if [618-654, bar 681]",
+   "Save [694-730, bar 681] (in bar)",
+   "Single sign-on\nMicrosoft, verified [734-796, bar 659]"
+  ],
+  "twoUnsaved": [
+   "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge, unsaved changes",
+   "Single sign-on Microsoft, verified",
+   "Audit log Records kept 365 days, unsaved changes",
+   "Marketplace On: your people can add skills as Claude plugins",
+   "What agents are told Includes your description of the knowledge base",
+   "App registrations Acme Copilot and 2 more"
+  ]
+ }
+}

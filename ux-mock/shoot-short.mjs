@@ -35,6 +35,8 @@ export const SHOTS = {
   'audit-saving': 's=ok&o=audit&u=audit&save=saving',
   'audit-saved': 's=ok&o=audit&u=audit&save=saved',
   'audit-save-failed': 's=ok&o=audit&u=audit&save=failed',
+  'kb-unsaved': 's=ok&o=kb&u=kb',
+  'kb-saved-restart': 's=ok&o=kb&u=kb&save=restart',
   marketplace: 's=ok&o=marketplace',
   told: 's=ok&o=told',
   // App registrations, open.

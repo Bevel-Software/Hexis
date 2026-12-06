@@ -1,0 +1,320 @@
+{
+  "area": {
+    "readingWords": 175,
+    "sentences": [
+      "Where everything lives, together in one git repository: knowledge, skills and tools. Conne",
+      "Where your knowledge, skills and tools are stored. Copy the address from your repository p",
+      "Only change this if the same repository was moved or renamed.",
+      "Pointing it at a different repository does not carry anything over: the knowledge, skills ",
+      "Lets this deployment read and write that repository. Create one in your git provider with ",
+      "Checks the address and token against the host, looks for the folders below, and fills in t",
+      "The top-level folder in the repository that holds the knowledge. Change it only to read a "
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 3,
+    "actions": {
+      "filled": [
+        "Save"
+      ],
+      "outlined": [
+        "Test connection"
+      ],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 29,
+      "11.5": 854,
+      "12.5": 253
+    },
+    "textStyles": 8,
+    "boxes": 5
+  },
+  "viewport": [
+    375,
+    812
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 2.05,
+  "words": 273,
+  "controls": 6,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 29,
+    "15": 10,
+    "11.5": 854,
+    "12.5": 253
+  },
+  "fontWeights": {
+    "400": 928,
+    "500": 122,
+    "600": 96
+  },
+  "boxes": 6,
+  "shadows": 1,
+  "prose": [
+    {
+      "words": 34,
+      "text": "Where everything lives, together in one git repository: knowledge, skills and tools. Connect one (an empty repository is fine, it will be set up for you) and te",
+      "box": [
+        33,
+        156,
+        309,
+        73
+      ]
+    },
+    {
+      "words": 29,
+      "text": "Where your knowledge, skills and tools are stored. Copy the address from your repository page: GitHub, GitLab, Bitbucket and Azure DevOps all work. A brand-new ",
+      "box": [
+        33,
+        307,
+        309,
+        67
+      ]
+    },
+    {
+      "words": 39,
+      "text": "Only change this if the same repository was moved or renamed. Pointing it at a different repository does not carry anything over: the knowledge, skills and tool",
+      "box": [
+        33,
+        380,
+        309,
+        83
+      ]
+    },
+    {
+      "words": 27,
+      "text": "Lets this deployment read and write that repository. Create one in your git provider with read and write access to it. Stored encrypted, and never shown again.",
+      "box": [
+        33,
+        542,
+        309,
+        50
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "Checks the address and token against the host, loo",
+      "ratio": 2.35,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#f4f3f0",
+      "box": [
+        50,
+        665,
+        275,
+        50
+      ]
+    },
+    {
+      "text": "Where your knowledge, skills and tools are stored.",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        33,
+        307,
+        309,
+        67
+      ]
+    },
+    {
+      "text": "Lets this deployment read and write that repositor",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        33,
+        542,
+        309,
+        50
+      ]
+    },
+    {
+      "text": "The top-level folder in the repository that holds ",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        33,
+        810,
+        309,
+        50
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 33,
+      "count": 8
+    },
+    {
+      "x": 50,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 3,
+    "6": 1,
+    "37": 2,
+    "177": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      375,
+      1666
+    ],
+    "title": [
+      16,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      16,
+      72,
+      343,
+      1181
+    ],
+    "rowSso": [
+      16,
+      1265,
+      343,
+      64
+    ],
+    "rowAudit": [
+      16,
+      1341,
+      343,
+      64
+    ],
+    "rowMarket": [
+      16,
+      1417,
+      343,
+      64
+    ],
+    "rowTold": [
+      16,
+      1493,
+      343,
+      64
+    ],
+    "rowApps": [
+      16,
+      1569,
+      343,
+      64
+    ],
+    "headApps": [
+      17,
+      1570,
+      341,
+      62
+    ],
+    "statusApps": [
+      33,
+      1604,
+      287,
+      17
+    ],
+    "statusMarket": [
+      33,
+      1452,
+      287,
+      17
+    ],
+    "statusTold": [
+      33,
+      1528,
+      287,
+      17
+    ],
+    "statusSso": [
+      33,
+      1299,
+      287,
+      17
+    ],
+    "statusAudit": [
+      33,
+      1375,
+      287,
+      17
+    ],
+    "openRow": [
+      16,
+      72,
+      343,
+      1181
+    ],
+    "openHead": [
+      17,
+      73,
+      341,
+      79
+    ],
+    "save": [
+      280,
+      765,
+      62,
+      36
+    ],
+    "saveHolder": [
+      17,
+      752,
+      341,
+      61
+    ],
+    "dialog": null,
+    "list": null,
+    "extend": null,
+    "register": null,
+    "menu": null
+  },
+  "share": {
+    "shell": 100,
+    "title": 0.7,
+    "rowKb": 83.4,
+    "rowSso": 0,
+    "rowAudit": 0,
+    "rowMarket": 0,
+    "rowTold": 0,
+    "rowApps": 0,
+    "headApps": 0,
+    "statusApps": 0,
+    "statusMarket": 0,
+    "statusTold": 0,
+    "statusSso": 0,
+    "statusAudit": 0,
+    "openRow": 83.4,
+    "openHead": 8.8,
+    "save": 0.7,
+    "saveHolder": 6.8
+  }
+}

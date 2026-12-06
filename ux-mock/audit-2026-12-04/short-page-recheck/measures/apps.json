@@ -1,0 +1,3308 @@
+{
+ "375": {
+  "rows-open": {
+   "head": "App registrations 1 secret expired",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 3,
+    "lastLine": "same secret."
+   },
+   "hintHeight": 54,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 139,
+     "height": 110,
+     "extend": [
+      46,
+      209,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      301,
+      149,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expired 5d ago, none of its 14 people can sign in",
+      "lines": 2,
+      "lastLine": "can sign in"
+     },
+     "lineColour": "rgb(179, 38, 30)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 249,
+     "height": 93,
+     "extend": [
+      46,
+      303,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      301,
+      259,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 342,
+     "height": 56,
+     "extend": null,
+     "more": [
+      301,
+      352,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    33,
+    415,
+    101,
+    28
+   ],
+   "rowHeight": 460,
+   "anyDot": false
+  },
+  "rows-extending": {
+   "head": "App registrations 1 secret expired",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 3,
+    "lastLine": "same secret."
+   },
+   "hintHeight": 54,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 139,
+     "height": 110,
+     "extend": [
+      46,
+      209,
+      97,
+      28,
+      "disabled"
+     ],
+     "more": [
+      301,
+      149,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expired 5d ago, none of its 14 people can sign in",
+      "lines": 2,
+      "lastLine": "can sign in"
+     },
+     "lineColour": "rgb(179, 38, 30)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 249,
+     "height": 93,
+     "extend": [
+      46,
+      303,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      301,
+      259,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 342,
+     "height": 56,
+     "extend": null,
+     "more": [
+      301,
+      352,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    33,
+    415,
+    101,
+    28
+   ],
+   "rowHeight": 460,
+   "anyDot": false
+  },
+  "rows-extended": {
+   "head": "App registrations 1 secret expires in 12 days",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 3,
+    "lastLine": "same secret."
+   },
+   "hintHeight": 54,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 139,
+     "height": 74,
+     "extend": null,
+     "more": [
+      301,
+      149,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Extended to Dec 6, 2027, nothing to change in the agent",
+      "lines": 2,
+      "lastLine": "in the agent"
+     },
+     "lineColour": "rgb(51, 123, 88)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 212,
+     "height": 93,
+     "extend": [
+      46,
+      267,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      301,
+      222,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 306,
+     "height": 56,
+     "extend": null,
+     "more": [
+      301,
+      316,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    33,
+    379,
+    101,
+    28
+   ],
+   "rowHeight": 424,
+   "anyDot": false
+  },
+  "rows-extend-failed": {
+   "head": "App registrations 1 secret expired",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 3,
+    "lastLine": "same secret."
+   },
+   "hintHeight": 54,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 139,
+     "height": 110,
+     "extend": [
+      46,
+      209,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      301,
+      149,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Could not extend the secret, sign‑ins still fail",
+      "lines": 2,
+      "lastLine": "fail"
+     },
+     "lineColour": "rgb(179, 38, 30)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 249,
+     "height": 93,
+     "extend": [
+      46,
+      303,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      301,
+      259,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 342,
+     "height": 56,
+     "extend": null,
+     "more": [
+      301,
+      352,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    33,
+    415,
+    101,
+    28
+   ],
+   "rowHeight": 460,
+   "anyDot": false
+  },
+  "rows-ok": {
+   "head": "App registrations Acme Copilot and 2 more",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+    "lines": 2,
+    "lastLine": "such as Microsoft Copilot."
+   },
+   "hintHeight": 36,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 120,
+     "height": 57,
+     "extend": null,
+     "more": [
+      301,
+      130,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Nov 1, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Nov 1, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 178,
+     "height": 57,
+     "extend": null,
+     "more": [
+      301,
+      188,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Nov 18, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Nov 18, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 235,
+     "height": 56,
+     "extend": null,
+     "more": [
+      301,
+      245,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    33,
+    308,
+    101,
+    28
+   ],
+   "rowHeight": 353,
+   "anyDot": false
+  },
+  "rows-registered": {
+   "head": "App registrations 1 secret expired",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 3,
+    "lastLine": "same secret."
+   },
+   "hintHeight": 54,
+   "items": [
+    {
+     "name": "Acme Copilot (EU)",
+     "top": 139,
+     "height": 57,
+     "extend": null,
+     "more": [
+      301,
+      149,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Dec 6, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Dec 6, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    },
+    {
+     "name": "Acme Copilot",
+     "top": 196,
+     "height": 110,
+     "extend": [
+      46,
+      267,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      301,
+      206,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expired 5d ago, none of its 14 people can sign in",
+      "lines": 2,
+      "lastLine": "can sign in"
+     },
+     "lineColour": "rgb(179, 38, 30)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 306,
+     "height": 93,
+     "extend": [
+      46,
+      360,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      301,
+      316,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 399,
+     "height": 56,
+     "extend": null,
+     "more": [
+      301,
+      409,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    33,
+    472,
+    101,
+    28
+   ],
+   "rowHeight": 517,
+   "anyDot": false
+  },
+  "long": {
+   "overflowX": false,
+   "items": [
+    {
+     "nameRight": 289,
+     "extendLeft": 46,
+     "nameLines": 2,
+     "cut": true,
+     "title": true
+    },
+    {
+     "nameRight": 289,
+     "extendLeft": 46,
+     "nameLines": 1,
+     "cut": false,
+     "title": true
+    },
+    {
+     "nameRight": 289,
+     "extendLeft": null,
+     "nameLines": 2,
+     "cut": true,
+     "title": true
+    }
+   ]
+  },
+  "menu": {
+   "items": [
+    {
+     "t": "New secret…",
+     "icon": true,
+     "iconX": 134,
+     "h": 36,
+     "colour": "rgb(115, 112, 106)"
+    },
+    {
+     "t": "Show client ID and URLs",
+     "icon": true,
+     "iconX": 134,
+     "h": 36,
+     "colour": "rgb(115, 112, 106)"
+    },
+    {
+     "t": "Remove registration…",
+     "icon": true,
+     "iconX": 134,
+     "h": 36,
+     "colour": "rgb(179, 38, 30)"
+    }
+   ],
+   "gapUnderButton": 5,
+   "rightEdges": [
+    329,
+    329
+   ],
+   "inView": true,
+   "box": [
+    117,
+    744,
+    212,
+    121
+   ]
+  },
+  "register": {
+   "disabledEmpty": true,
+   "firstFocus": "e.g. Copilot for the sales team",
+   "disabledAfterName": false,
+   "labels": [
+    {
+     "label": "Name",
+     "value": "Acme Copilot (EU)",
+     "labelVisible": true
+    },
+    {
+     "label": "Redirect URL, only if the agent’s setup shows one",
+     "value": "https://helpdesk.acme.com/callback",
+     "labelVisible": true
+    }
+   ],
+   "tabWalk": [
+    "Cancel",
+    "Register",
+    "Close",
+    "e.g. Copilot for the sales tea",
+    "Microsoft Copilot needs none",
+    "Cancel"
+   ],
+   "box": [
+    16,
+    316,
+    343,
+    268
+   ],
+   "stillOpenAfterEscape": true
+  },
+  "dialog-reveal": {
+   "box": [
+    16,
+    276,
+    343,
+    347
+   ],
+   "inView": true,
+   "title": "Save the secret for Acme Copilot (EU) now",
+   "titleTop": 289,
+   "blocks": [
+    {
+     "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.",
+     "lines": 3,
+     "lastLine": "OAuth client registration ."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 2,
+     "lastLine": "Scope. Also under ⋯ on its row"
+    }
+   ],
+   "firstFocus": "Copy client secret",
+   "focusInside": true,
+   "links": 0,
+   "portal": 1,
+   "text": "Save the secret for Acme Copilot (EU) now For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration. Lost it? Use New secret in the ⋯ menu on its row. Client secret, shown only now hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row Done: I’ve saved it",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_2_",
+   "buttons": [
+    "Copy client secret 24x24",
+    "Copy base URL 24x24",
+    "Copy client ID 24x24",
+    "Copy authorization endpoint 24x24",
+    "Copy token endpoint 24x24",
+    "Copy scope 24x24",
+    "Done: I’ve saved it 146x36"
+   ],
+   "tabWalk": [
+    "Paste these too: Base URL,",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Paste these too: Base URL,",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Paste these too: Base URL,",
+    "Done: I’ve saved it",
+    "Copy client secret"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Copy client secret"
+  },
+  "dialog-reveal-values": {
+   "box": [
+    16,
+    81,
+    343,
+    737
+   ],
+   "inView": true,
+   "title": "Save the secret for Acme Copilot (EU) now",
+   "titleTop": 94,
+   "blocks": [
+    {
+     "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.",
+     "lines": 3,
+     "lastLine": "OAuth client registration ."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 2,
+     "lastLine": "Scope. Also under ⋯ on its row"
+    }
+   ],
+   "firstFocus": "Copy client secret",
+   "focusInside": true,
+   "links": 0,
+   "portal": 1,
+   "text": "Save the secret for Acme Copilot (EU) now For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration. Lost it? Use New secret in the ⋯ menu on its row. Client secret, shown only now hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row Base URL https://acme.hexis.software Client ID 7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77 Authorization endpoint https://acme.hexis.software/authorize Token endpoint, also the Refresh endpoint https://acme.hexis.software/token Scope mcp Done: I’ve saved it",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_2_",
+   "buttons": [
+    "Copy client secret 24x24",
+    "Copy base URL 24x24",
+    "Copy client ID 24x24",
+    "Copy authorization endpoint 24x24",
+    "Copy token endpoint 24x24",
+    "Copy scope 24x24",
+    "Done: I’ve saved it 146x36"
+   ],
+   "tabWalk": [
+    "Paste these too: Base URL,",
+    "Copy base URL",
+    "Copy client ID",
+    "Copy authorization endpoin",
+    "Copy token endpoint",
+    "Copy scope",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Paste these too: Base URL,"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Paste these too: Base URL, Client ID, endpoints, S"
+  },
+  "dialog-reveal-other": {
+   "box": [
+    16,
+    286,
+    343,
+    328
+   ],
+   "inView": true,
+   "title": "Save the secret for Helpdesk assistant now",
+   "titleTop": 299,
+   "blocks": [
+    {
+     "text": "For the agent’s OAuth settings. Sign‑ins fail until it is there.",
+     "lines": 2,
+     "lastLine": "is there."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 2,
+     "lastLine": "Scope. Also under ⋯ on its row"
+    }
+   ],
+   "firstFocus": "Copy client secret",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Save the secret for Helpdesk assistant now For the agent’s OAuth settings. Sign‑ins fail until it is there. Lost it? Use New secret in the ⋯ menu on its row. Client secret, shown only now hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row Done: I’ve saved it",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_2_",
+   "buttons": [
+    "Copy client secret 24x24",
+    "Copy base URL 24x24",
+    "Copy client ID 24x24",
+    "Copy authorization endpoint 24x24",
+    "Copy token endpoint 24x24",
+    "Copy scope 24x24",
+    "Done: I’ve saved it 146x36"
+   ],
+   "tabWalk": [
+    "Not changed: Base URL, Cli",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Not changed: Base URL, Cli",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Not changed: Base URL, Cli",
+    "Done: I’ve saved it",
+    "Copy client secret"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Copy client secret"
+  },
+  "dialog-values": {
+   "box": [
+    16,
+    123,
+    343,
+    654
+   ],
+   "inView": true,
+   "title": "Client ID and URLs for Acme Copilot (test)",
+   "titleTop": 138,
+   "blocks": [
+    {
+     "text": "Same field names as in Teams Developer Portal, OAuth client registration.",
+     "lines": 2,
+     "lastLine": "OAuth client registration ."
+    },
+    {
+     "text": "Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row.",
+     "lines": 2,
+     "lastLine": "this and use New secret in the ⋯ menu on its row."
+    }
+   ],
+   "firstFocus": "Close",
+   "focusInside": true,
+   "links": 1,
+   "portal": 1,
+   "text": "Client ID and URLs for Acme Copilot (test) Same field names as in Teams Developer Portal, OAuth client registration. Base URL https://acme.hexis.software Client ID 7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77 Client secret Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row. Authorization endpoint https://acme.hexis.software/authorize Token endpoint, also the Refresh endpoint https://acme.hexis.software/token Scope mcp Done",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_3_",
+   "buttons": [
+    "Close 24x24",
+    "Copy base URL 24x24",
+    "Copy client ID 24x24",
+    "Copy authorization endpoint 24x24",
+    "Copy token endpoint 24x24",
+    "Copy scope 24x24",
+    "Done 65x36"
+   ],
+   "tabWalk": [
+    "Teams Developer Portal",
+    "Copy base URL",
+    "Copy client ID",
+    "Copy authorization endpoin",
+    "Copy token endpoint",
+    "Copy scope",
+    "Done",
+    "Close",
+    "Teams Developer Portal"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Teams Developer Portal"
+  },
+  "dialog-confirm-secret": {
+   "box": [
+    16,
+    352,
+    343,
+    197
+   ],
+   "inView": true,
+   "title": "New secret",
+   "titleTop": 367,
+   "blocks": [
+    {
+     "text": "Issue a new secret for “Acme Copilot (test)”? The current one stops working now, and the 2 people who sign in with it cannot until the new one is in Microsoft Copilot.",
+     "lines": 4,
+     "lastLine": "Microsoft Copilot ."
+    }
+   ],
+   "firstFocus": "Close",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "New secret Issue a new secret for “Acme Copilot (test)”? The current one stops working now, and the 2 people who sign in with it cannot until the new one is in Microsoft Copilot. Cancel New secret",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_5_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 68x28",
+    "New secret 94x28"
+   ],
+   "tabWalk": [
+    "Cancel",
+    "New secret",
+    "Close",
+    "Cancel",
+    "New secret",
+    "Close",
+    "Cancel",
+    "New secret",
+    "Close"
+   ],
+   "stillOpenAfterEscape": false,
+   "focusAfterEscape": null
+  },
+  "dialog-confirm-remove": {
+   "box": [
+    16,
+    360,
+    343,
+    180
+   ],
+   "inView": true,
+   "title": "Remove registration",
+   "titleTop": 375,
+   "blocks": [
+    {
+     "text": "Remove “Acme Copilot (test)”? The 2 people who sign in with it lose access, and it cannot be brought back. Last used 2h ago.",
+     "lines": 3,
+     "lastLine": "back. Last used 2h ago ."
+    }
+   ],
+   "firstFocus": "Close",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Remove registration Remove “Acme Copilot (test)”? The 2 people who sign in with it lose access, and it cannot be brought back. Last used 2h ago. Cancel Remove",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_5_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 68x28",
+    "Remove 74x28"
+   ],
+   "tabWalk": [
+    "Cancel",
+    "Remove",
+    "Close",
+    "Cancel",
+    "Remove",
+    "Close",
+    "Cancel",
+    "Remove",
+    "Close"
+   ],
+   "stillOpenAfterEscape": false,
+   "focusAfterEscape": null
+  },
+  "dialog-register-failed": {
+   "box": [
+    16,
+    280,
+    343,
+    341
+   ],
+   "inView": true,
+   "title": "Register an app",
+   "titleTop": 295,
+   "blocks": [
+    {
+     "text": "Could not register Acme Copilot (EU). Try again.",
+     "lines": 2,
+     "lastLine": "Try again."
+    }
+   ],
+   "firstFocus": "e.g. Copilot for the sales team",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Register an app Name Redirect URL, only if the agent’s setup shows one Could not register Acme Copilot (EU). Try again. Cancel Register",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_1_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 63x36",
+    "Register 83x36"
+   ],
+   "tabWalk": [
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Register",
+    "Close",
+    "e.g. Copilot for the sales",
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Register",
+    "Close"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Close"
+  },
+  "dialog-registering": {
+   "box": [
+    16,
+    316,
+    343,
+    268
+   ],
+   "inView": true,
+   "title": "Register an app",
+   "titleTop": 331,
+   "blocks": [],
+   "firstFocus": "e.g. Copilot for the sales team",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Register an app Name Redirect URL, only if the agent’s setup shows one Cancel Registering…",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_1_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 63x36",
+    "Registering… 114x36 off"
+   ],
+   "tabWalk": [
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Close",
+    "e.g. Copilot for the sales",
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Close",
+    "e.g. Copilot for the sales",
+    "Microsoft Copilot needs no"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Microsoft Copilot needs none"
+  },
+  "dialog-other": {
+   "box": [
+    16,
+    316,
+    343,
+    268
+   ],
+   "inView": true,
+   "title": "Register an app",
+   "titleTop": 331,
+   "blocks": [],
+   "firstFocus": "e.g. Copilot for the sales team",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Register an app Name Redirect URL, only if the agent’s setup shows one Cancel Register",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_1_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 63x36",
+    "Register 83x36"
+   ],
+   "tabWalk": [
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Register",
+    "Close",
+    "e.g. Copilot for the sales",
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Register",
+    "Close"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Close"
+  },
+  "revealOtherOpened": {
+   "behind": [
+    "Acme Copilot Secret expired 5d ago, none of its 14 people can sign in Extend 1 y",
+    "Acme Copilot (test) Secret expires in 12 days Extend 1 year ⋯",
+    "Helpdesk assistant Secret expires Dec 6, 2027 ⋯"
+   ],
+   "copyButtons": 6,
+   "dialogInView": true,
+   "doneInView": true
+  },
+  "scan": {
+   "open": {
+    "bad": "",
+    "people": "people"
+   },
+   "ok": {
+    "bad": "",
+    "people": ""
+   },
+   "long": {
+    "bad": "",
+    "people": "people"
+   },
+   "empty": {
+    "bad": "",
+    "people": ""
+   },
+   "error": {
+    "bad": "",
+    "people": ""
+   },
+   "menu": {
+    "bad": "",
+    "people": "people"
+   },
+   "extending": {
+    "bad": "",
+    "people": "people"
+   },
+   "extend-failed": {
+    "bad": "",
+    "people": ""
+   },
+   "extended": {
+    "bad": "",
+    "people": ""
+   },
+   "registered": {
+    "bad": "",
+    "people": "people"
+   }
+  }
+ },
+ "700": {
+  "rows-open": {
+   "head": "App registrations 1 secret expired",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 2,
+    "lastLine": "Extending keeps the same secret."
+   },
+   "hintHeight": 36,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 102,
+     "height": 57,
+     "extend": [
+      500,
+      116,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      618,
+      116,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expired 5d ago, none of its 14 people can sign in",
+      "lines": 1,
+      "lastLine": "Secret expired 5d ago, none of its 14 people can sign in"
+     },
+     "lineColour": "rgb(179, 38, 30)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 159,
+     "height": 57,
+     "extend": [
+      500,
+      173,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      618,
+      173,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 216,
+     "height": 56,
+     "extend": null,
+     "more": [
+      618,
+      230,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    41,
+    289,
+    101,
+    28
+   ],
+   "rowHeight": 334,
+   "anyDot": false
+  },
+  "rows-extending": {
+   "head": "App registrations 1 secret expired",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 2,
+    "lastLine": "Extending keeps the same secret."
+   },
+   "hintHeight": 36,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 102,
+     "height": 57,
+     "extend": [
+      509,
+      116,
+      97,
+      28,
+      "disabled"
+     ],
+     "more": [
+      618,
+      116,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expired 5d ago, none of its 14 people can sign in",
+      "lines": 1,
+      "lastLine": "Secret expired 5d ago, none of its 14 people can sign in"
+     },
+     "lineColour": "rgb(179, 38, 30)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 159,
+     "height": 57,
+     "extend": [
+      500,
+      173,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      618,
+      173,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 216,
+     "height": 56,
+     "extend": null,
+     "more": [
+      618,
+      230,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    41,
+    289,
+    101,
+    28
+   ],
+   "rowHeight": 334,
+   "anyDot": false
+  },
+  "rows-extended": {
+   "head": "App registrations 1 secret expires in 12 days",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 2,
+    "lastLine": "Extending keeps the same secret."
+   },
+   "hintHeight": 36,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 102,
+     "height": 57,
+     "extend": null,
+     "more": [
+      618,
+      116,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Extended to Dec 6, 2027, nothing to change in the agent",
+      "lines": 1,
+      "lastLine": "Extended to Dec 6, 2027, nothing to change in the agent"
+     },
+     "lineColour": "rgb(51, 123, 88)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 159,
+     "height": 57,
+     "extend": [
+      500,
+      173,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      618,
+      173,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 216,
+     "height": 56,
+     "extend": null,
+     "more": [
+      618,
+      230,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    41,
+    289,
+    101,
+    28
+   ],
+   "rowHeight": 334,
+   "anyDot": false
+  },
+  "rows-extend-failed": {
+   "head": "App registrations 1 secret expired",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 2,
+    "lastLine": "Extending keeps the same secret."
+   },
+   "hintHeight": 36,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 102,
+     "height": 57,
+     "extend": [
+      500,
+      116,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      618,
+      116,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Could not extend the secret, sign‑ins still fail",
+      "lines": 1,
+      "lastLine": "Could not extend the secret, sign‑ins still fail"
+     },
+     "lineColour": "rgb(179, 38, 30)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 159,
+     "height": 57,
+     "extend": [
+      500,
+      173,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      618,
+      173,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 216,
+     "height": 56,
+     "extend": null,
+     "more": [
+      618,
+      230,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    41,
+    289,
+    101,
+    28
+   ],
+   "rowHeight": 334,
+   "anyDot": false
+  },
+  "rows-ok": {
+   "head": "App registrations Acme Copilot and 2 more",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+    "lines": 1,
+    "lastLine": "For agents that sign in with a client ID and secret, such as Microsoft Copilot."
+   },
+   "hintHeight": 18,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 84,
+     "height": 57,
+     "extend": null,
+     "more": [
+      618,
+      98,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Nov 1, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Nov 1, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 141,
+     "height": 57,
+     "extend": null,
+     "more": [
+      618,
+      155,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Nov 18, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Nov 18, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 198,
+     "height": 56,
+     "extend": null,
+     "more": [
+      618,
+      212,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    41,
+    271,
+    101,
+    28
+   ],
+   "rowHeight": 316,
+   "anyDot": false
+  },
+  "rows-registered": {
+   "head": "App registrations 1 secret expired",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 2,
+    "lastLine": "Extending keeps the same secret."
+   },
+   "hintHeight": 36,
+   "items": [
+    {
+     "name": "Acme Copilot (EU)",
+     "top": 102,
+     "height": 57,
+     "extend": null,
+     "more": [
+      618,
+      116,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Dec 6, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Dec 6, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    },
+    {
+     "name": "Acme Copilot",
+     "top": 159,
+     "height": 57,
+     "extend": [
+      500,
+      173,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      618,
+      173,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expired 5d ago, none of its 14 people can sign in",
+      "lines": 1,
+      "lastLine": "Secret expired 5d ago, none of its 14 people can sign in"
+     },
+     "lineColour": "rgb(179, 38, 30)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 216,
+     "height": 57,
+     "extend": [
+      500,
+      230,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      618,
+      230,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 273,
+     "height": 56,
+     "extend": null,
+     "more": [
+      618,
+      287,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    41,
+    346,
+    101,
+    28
+   ],
+   "rowHeight": 392,
+   "anyDot": false
+  },
+  "long": {
+   "overflowX": false,
+   "items": [
+    {
+     "nameRight": 488,
+     "extendLeft": 500,
+     "nameLines": 2,
+     "cut": false,
+     "title": true
+    },
+    {
+     "nameRight": 488,
+     "extendLeft": 500,
+     "nameLines": 1,
+     "cut": false,
+     "title": true
+    },
+    {
+     "nameRight": 606,
+     "extendLeft": null,
+     "nameLines": 1,
+     "cut": false,
+     "title": true
+    }
+   ]
+  },
+  "menu": {
+   "items": [
+    {
+     "t": "New secret…",
+     "icon": true,
+     "iconX": 451,
+     "h": 36,
+     "colour": "rgb(115, 112, 106)"
+    },
+    {
+     "t": "Show client ID and URLs",
+     "icon": true,
+     "iconX": 451,
+     "h": 36,
+     "colour": "rgb(115, 112, 106)"
+    },
+    {
+     "t": "Remove registration…",
+     "icon": true,
+     "iconX": 451,
+     "h": 36,
+     "colour": "rgb(179, 38, 30)"
+    }
+   ],
+   "gapUnderButton": 5,
+   "rightEdges": [
+    646,
+    646
+   ],
+   "inView": true,
+   "box": [
+    434,
+    566,
+    212,
+    121
+   ]
+  },
+  "register": {
+   "disabledEmpty": true,
+   "firstFocus": "e.g. Copilot for the sales team",
+   "disabledAfterName": false,
+   "labels": [
+    {
+     "label": "Name",
+     "value": "Acme Copilot (EU)",
+     "labelVisible": true
+    },
+    {
+     "label": "Redirect URL, only if the agent’s setup shows one",
+     "value": "https://helpdesk.acme.com/callback",
+     "labelVisible": true
+    }
+   ],
+   "tabWalk": [
+    "Cancel",
+    "Register",
+    "Close",
+    "e.g. Copilot for the sales tea",
+    "Microsoft Copilot needs none",
+    "Cancel"
+   ],
+   "box": [
+    126,
+    316,
+    448,
+    268
+   ],
+   "stillOpenAfterEscape": true
+  },
+  "dialog-reveal": {
+   "box": [
+    62,
+    313,
+    576,
+    273
+   ],
+   "inView": true,
+   "title": "Save the secret for Acme Copilot (EU) now",
+   "titleTop": 326,
+   "blocks": [
+    {
+     "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.",
+     "lines": 1,
+     "lastLine": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration ."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 1,
+     "lastLine": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+    }
+   ],
+   "firstFocus": "Copy client secret",
+   "focusInside": true,
+   "links": 0,
+   "portal": 1,
+   "text": "Save the secret for Acme Copilot (EU) now For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration. Lost it? Use New secret in the ⋯ menu on its row. Client secret, shown only now hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row Done: I’ve saved it",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_2_",
+   "buttons": [
+    "Copy client secret 24x24",
+    "Copy base URL 24x24",
+    "Copy client ID 24x24",
+    "Copy authorization endpoint 24x24",
+    "Copy token endpoint 24x24",
+    "Copy scope 24x24",
+    "Done: I’ve saved it 146x36"
+   ],
+   "tabWalk": [
+    "Paste these too: Base URL,",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Paste these too: Base URL,",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Paste these too: Base URL,",
+    "Done: I’ve saved it",
+    "Copy client secret"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Copy client secret"
+  },
+  "dialog-reveal-values": {
+   "box": [
+    62,
+    136,
+    576,
+    627
+   ],
+   "inView": true,
+   "title": "Save the secret for Acme Copilot (EU) now",
+   "titleTop": 149,
+   "blocks": [
+    {
+     "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.",
+     "lines": 1,
+     "lastLine": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration ."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 1,
+     "lastLine": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+    }
+   ],
+   "firstFocus": "Copy client secret",
+   "focusInside": true,
+   "links": 0,
+   "portal": 1,
+   "text": "Save the secret for Acme Copilot (EU) now For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration. Lost it? Use New secret in the ⋯ menu on its row. Client secret, shown only now hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row Base URL https://acme.hexis.software Client ID 7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77 Authorization endpoint https://acme.hexis.software/authorize Token endpoint, also the Refresh endpoint https://acme.hexis.software/token Scope mcp Done: I’ve saved it",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_2_",
+   "buttons": [
+    "Copy client secret 24x24",
+    "Copy base URL 24x24",
+    "Copy client ID 24x24",
+    "Copy authorization endpoint 24x24",
+    "Copy token endpoint 24x24",
+    "Copy scope 24x24",
+    "Done: I’ve saved it 146x36"
+   ],
+   "tabWalk": [
+    "Paste these too: Base URL,",
+    "Copy base URL",
+    "Copy client ID",
+    "Copy authorization endpoin",
+    "Copy token endpoint",
+    "Copy scope",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Paste these too: Base URL,"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Paste these too: Base URL, Client ID, endpoints, S"
+  },
+  "dialog-reveal-other": {
+   "box": [
+    62,
+    313,
+    576,
+    273
+   ],
+   "inView": true,
+   "title": "Save the secret for Helpdesk assistant now",
+   "titleTop": 326,
+   "blocks": [
+    {
+     "text": "For the agent’s OAuth settings. Sign‑ins fail until it is there.",
+     "lines": 1,
+     "lastLine": "For the agent’s OAuth settings . Sign‑ins fail until it is there."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 1,
+     "lastLine": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+    }
+   ],
+   "firstFocus": "Copy client secret",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Save the secret for Helpdesk assistant now For the agent’s OAuth settings. Sign‑ins fail until it is there. Lost it? Use New secret in the ⋯ menu on its row. Client secret, shown only now hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row Done: I’ve saved it",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_2_",
+   "buttons": [
+    "Copy client secret 24x24",
+    "Copy base URL 24x24",
+    "Copy client ID 24x24",
+    "Copy authorization endpoint 24x24",
+    "Copy token endpoint 24x24",
+    "Copy scope 24x24",
+    "Done: I’ve saved it 146x36"
+   ],
+   "tabWalk": [
+    "Not changed: Base URL, Cli",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Not changed: Base URL, Cli",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Not changed: Base URL, Cli",
+    "Done: I’ve saved it",
+    "Copy client secret"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Copy client secret"
+  },
+  "dialog-values": {
+   "box": [
+    62,
+    150,
+    576,
+    599
+   ],
+   "inView": true,
+   "title": "Client ID and URLs for Acme Copilot (test)",
+   "titleTop": 166,
+   "blocks": [
+    {
+     "text": "Same field names as in Teams Developer Portal, OAuth client registration.",
+     "lines": 1,
+     "lastLine": "Same field names as in Teams Developer Portal , OAuth client registration ."
+    },
+    {
+     "text": "Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row.",
+     "lines": 2,
+     "lastLine": "on its row."
+    }
+   ],
+   "firstFocus": "Close",
+   "focusInside": true,
+   "links": 1,
+   "portal": 1,
+   "text": "Client ID and URLs for Acme Copilot (test) Same field names as in Teams Developer Portal, OAuth client registration. Base URL https://acme.hexis.software Client ID 7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77 Client secret Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row. Authorization endpoint https://acme.hexis.software/authorize Token endpoint, also the Refresh endpoint https://acme.hexis.software/token Scope mcp Done",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_3_",
+   "buttons": [
+    "Close 24x24",
+    "Copy base URL 24x24",
+    "Copy client ID 24x24",
+    "Copy authorization endpoint 24x24",
+    "Copy token endpoint 24x24",
+    "Copy scope 24x24",
+    "Done 65x36"
+   ],
+   "tabWalk": [
+    "Teams Developer Portal",
+    "Copy base URL",
+    "Copy client ID",
+    "Copy authorization endpoin",
+    "Copy token endpoint",
+    "Copy scope",
+    "Done",
+    "Close",
+    "Teams Developer Portal"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Teams Developer Portal"
+  },
+  "dialog-confirm-secret": {
+   "box": [
+    126,
+    360,
+    448,
+    180
+   ],
+   "inView": true,
+   "title": "New secret",
+   "titleTop": 375,
+   "blocks": [
+    {
+     "text": "Issue a new secret for “Acme Copilot (test)”? The current one stops working now, and the 2 people who sign in with it cannot until the new one is in Microsoft Copilot.",
+     "lines": 3,
+     "lastLine": "new one is in Microsoft Copilot ."
+    }
+   ],
+   "firstFocus": "Close",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "New secret Issue a new secret for “Acme Copilot (test)”? The current one stops working now, and the 2 people who sign in with it cannot until the new one is in Microsoft Copilot. Cancel New secret",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_5_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 68x28",
+    "New secret 94x28"
+   ],
+   "tabWalk": [
+    "Cancel",
+    "New secret",
+    "Close",
+    "Cancel",
+    "New secret",
+    "Close",
+    "Cancel",
+    "New secret",
+    "Close"
+   ],
+   "stillOpenAfterEscape": false,
+   "focusAfterEscape": null
+  },
+  "dialog-confirm-remove": {
+   "box": [
+    126,
+    369,
+    448,
+    163
+   ],
+   "inView": true,
+   "title": "Remove registration",
+   "titleTop": 384,
+   "blocks": [
+    {
+     "text": "Remove “Acme Copilot (test)”? The 2 people who sign in with it lose access, and it cannot be brought back. Last used 2h ago.",
+     "lines": 2,
+     "lastLine": "access, and it cannot be brought back. Last used 2h ago ."
+    }
+   ],
+   "firstFocus": "Close",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Remove registration Remove “Acme Copilot (test)”? The 2 people who sign in with it lose access, and it cannot be brought back. Last used 2h ago. Cancel Remove",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_5_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 68x28",
+    "Remove 74x28"
+   ],
+   "tabWalk": [
+    "Cancel",
+    "Remove",
+    "Close",
+    "Cancel",
+    "Remove",
+    "Close",
+    "Cancel",
+    "Remove",
+    "Close"
+   ],
+   "stillOpenAfterEscape": false,
+   "focusAfterEscape": null
+  },
+  "dialog-register-failed": {
+   "box": [
+    126,
+    289,
+    448,
+    322
+   ],
+   "inView": true,
+   "title": "Register an app",
+   "titleTop": 304,
+   "blocks": [
+    {
+     "text": "Could not register Acme Copilot (EU). Try again.",
+     "lines": 1,
+     "lastLine": "Could not register Acme Copilot (EU) . Try again."
+    }
+   ],
+   "firstFocus": "e.g. Copilot for the sales team",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Register an app Name Redirect URL, only if the agent’s setup shows one Could not register Acme Copilot (EU). Try again. Cancel Register",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_1_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 63x36",
+    "Register 83x36"
+   ],
+   "tabWalk": [
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Register",
+    "Close",
+    "e.g. Copilot for the sales",
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Register",
+    "Close"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Close"
+  },
+  "dialog-registering": {
+   "box": [
+    126,
+    316,
+    448,
+    268
+   ],
+   "inView": true,
+   "title": "Register an app",
+   "titleTop": 331,
+   "blocks": [],
+   "firstFocus": "e.g. Copilot for the sales team",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Register an app Name Redirect URL, only if the agent’s setup shows one Cancel Registering…",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_1_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 63x36",
+    "Registering… 114x36 off"
+   ],
+   "tabWalk": [
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Close",
+    "e.g. Copilot for the sales",
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Close",
+    "e.g. Copilot for the sales",
+    "Microsoft Copilot needs no"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Microsoft Copilot needs none"
+  },
+  "dialog-other": {
+   "box": [
+    126,
+    316,
+    448,
+    268
+   ],
+   "inView": true,
+   "title": "Register an app",
+   "titleTop": 331,
+   "blocks": [],
+   "firstFocus": "e.g. Copilot for the sales team",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Register an app Name Redirect URL, only if the agent’s setup shows one Cancel Register",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_1_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 63x36",
+    "Register 83x36"
+   ],
+   "tabWalk": [
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Register",
+    "Close",
+    "e.g. Copilot for the sales",
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Register",
+    "Close"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Close"
+  },
+  "revealOtherOpened": {
+   "behind": [
+    "Acme Copilot Secret expired 5d ago, none of its 14 people can sign in Extend 1 y",
+    "Acme Copilot (test) Secret expires in 12 days Extend 1 year ⋯",
+    "Helpdesk assistant Secret expires Dec 6, 2027 ⋯"
+   ],
+   "copyButtons": 6,
+   "dialogInView": true,
+   "doneInView": true
+  },
+  "scan": {
+   "open": {
+    "bad": "",
+    "people": "people"
+   },
+   "ok": {
+    "bad": "",
+    "people": ""
+   },
+   "long": {
+    "bad": "",
+    "people": "people"
+   },
+   "empty": {
+    "bad": "",
+    "people": ""
+   },
+   "error": {
+    "bad": "",
+    "people": ""
+   },
+   "menu": {
+    "bad": "",
+    "people": "people"
+   },
+   "extending": {
+    "bad": "",
+    "people": "people"
+   },
+   "extend-failed": {
+    "bad": "",
+    "people": ""
+   },
+   "extended": {
+    "bad": "",
+    "people": ""
+   },
+   "registered": {
+    "bad": "",
+    "people": "people"
+   }
+  }
+ },
+ "1440": {
+  "rows-open": {
+   "head": "App registrations 1 secret expired",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 2,
+    "lastLine": "Extending keeps the same secret."
+   },
+   "hintHeight": 36,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 102,
+     "height": 57,
+     "extend": [
+      904,
+      116,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      1022,
+      116,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expired 5d ago, none of its 14 people can sign in",
+      "lines": 1,
+      "lastLine": "Secret expired 5d ago, none of its 14 people can sign in"
+     },
+     "lineColour": "rgb(179, 38, 30)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 159,
+     "height": 57,
+     "extend": [
+      904,
+      173,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      1022,
+      173,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 216,
+     "height": 56,
+     "extend": null,
+     "more": [
+      1022,
+      230,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    377,
+    289,
+    101,
+    28
+   ],
+   "rowHeight": 334,
+   "anyDot": false
+  },
+  "rows-extending": {
+   "head": "App registrations 1 secret expired",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 2,
+    "lastLine": "Extending keeps the same secret."
+   },
+   "hintHeight": 36,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 102,
+     "height": 57,
+     "extend": [
+      913,
+      116,
+      97,
+      28,
+      "disabled"
+     ],
+     "more": [
+      1022,
+      116,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expired 5d ago, none of its 14 people can sign in",
+      "lines": 1,
+      "lastLine": "Secret expired 5d ago, none of its 14 people can sign in"
+     },
+     "lineColour": "rgb(179, 38, 30)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 159,
+     "height": 57,
+     "extend": [
+      904,
+      173,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      1022,
+      173,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 216,
+     "height": 56,
+     "extend": null,
+     "more": [
+      1022,
+      230,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    377,
+    289,
+    101,
+    28
+   ],
+   "rowHeight": 334,
+   "anyDot": false
+  },
+  "rows-extended": {
+   "head": "App registrations 1 secret expires in 12 days",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 2,
+    "lastLine": "Extending keeps the same secret."
+   },
+   "hintHeight": 36,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 102,
+     "height": 57,
+     "extend": null,
+     "more": [
+      1022,
+      116,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Extended to Dec 6, 2027, nothing to change in the agent",
+      "lines": 1,
+      "lastLine": "Extended to Dec 6, 2027, nothing to change in the agent"
+     },
+     "lineColour": "rgb(51, 123, 88)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 159,
+     "height": 57,
+     "extend": [
+      904,
+      173,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      1022,
+      173,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 216,
+     "height": 56,
+     "extend": null,
+     "more": [
+      1022,
+      230,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    377,
+    289,
+    101,
+    28
+   ],
+   "rowHeight": 334,
+   "anyDot": false
+  },
+  "rows-extend-failed": {
+   "head": "App registrations 1 secret expired",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 2,
+    "lastLine": "Extending keeps the same secret."
+   },
+   "hintHeight": 36,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 102,
+     "height": 57,
+     "extend": [
+      904,
+      116,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      1022,
+      116,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Could not extend the secret, sign‑ins still fail",
+      "lines": 1,
+      "lastLine": "Could not extend the secret, sign‑ins still fail"
+     },
+     "lineColour": "rgb(179, 38, 30)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 159,
+     "height": 57,
+     "extend": [
+      904,
+      173,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      1022,
+      173,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 216,
+     "height": 56,
+     "extend": null,
+     "more": [
+      1022,
+      230,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    377,
+    289,
+    101,
+    28
+   ],
+   "rowHeight": 334,
+   "anyDot": false
+  },
+  "rows-ok": {
+   "head": "App registrations Acme Copilot and 2 more",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+    "lines": 1,
+    "lastLine": "For agents that sign in with a client ID and secret, such as Microsoft Copilot."
+   },
+   "hintHeight": 18,
+   "items": [
+    {
+     "name": "Acme Copilot",
+     "top": 84,
+     "height": 57,
+     "extend": null,
+     "more": [
+      1022,
+      98,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Nov 1, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Nov 1, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 141,
+     "height": 57,
+     "extend": null,
+     "more": [
+      1022,
+      155,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Nov 18, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Nov 18, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 198,
+     "height": 56,
+     "extend": null,
+     "more": [
+      1022,
+      212,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    377,
+    271,
+    101,
+    28
+   ],
+   "rowHeight": 316,
+   "anyDot": false
+  },
+  "rows-registered": {
+   "head": "App registrations 1 secret expired",
+   "hint": {
+    "text": "For agents that sign in with a client ID and secret, such as Microsoft Copilot. Extending keeps the same secret.",
+    "lines": 2,
+    "lastLine": "Extending keeps the same secret."
+   },
+   "hintHeight": 36,
+   "items": [
+    {
+     "name": "Acme Copilot (EU)",
+     "top": 102,
+     "height": 57,
+     "extend": null,
+     "more": [
+      1022,
+      116,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Dec 6, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Dec 6, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    },
+    {
+     "name": "Acme Copilot",
+     "top": 159,
+     "height": 57,
+     "extend": [
+      904,
+      173,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      1022,
+      173,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expired 5d ago, none of its 14 people can sign in",
+      "lines": 1,
+      "lastLine": "Secret expired 5d ago, none of its 14 people can sign in"
+     },
+     "lineColour": "rgb(179, 38, 30)"
+    },
+    {
+     "name": "Acme Copilot (test)",
+     "top": 216,
+     "height": 57,
+     "extend": [
+      904,
+      230,
+      106,
+      28,
+      "on"
+     ],
+     "more": [
+      1022,
+      230,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires in 12 days",
+      "lines": 1,
+      "lastLine": "Secret expires in 12 days"
+     },
+     "lineColour": "rgb(55, 53, 47)"
+    },
+    {
+     "name": "Helpdesk assistant",
+     "top": 273,
+     "height": 56,
+     "extend": null,
+     "more": [
+      1022,
+      287,
+      28,
+      28
+     ],
+     "line": {
+      "text": "Secret expires Sep 2, 2027",
+      "lines": 1,
+      "lastLine": "Secret expires Sep 2, 2027"
+     },
+     "lineColour": "rgb(115, 112, 106)"
+    }
+   ],
+   "register": [
+    377,
+    346,
+    101,
+    28
+   ],
+   "rowHeight": 392,
+   "anyDot": false
+  },
+  "long": {
+   "overflowX": false,
+   "items": [
+    {
+     "nameRight": 892,
+     "extendLeft": 904,
+     "nameLines": 2,
+     "cut": false,
+     "title": true
+    },
+    {
+     "nameRight": 892,
+     "extendLeft": 904,
+     "nameLines": 1,
+     "cut": false,
+     "title": true
+    },
+    {
+     "nameRight": 1010,
+     "extendLeft": null,
+     "nameLines": 1,
+     "cut": false,
+     "title": true
+    }
+   ]
+  },
+  "menu": {
+   "items": [
+    {
+     "t": "New secret…",
+     "icon": true,
+     "iconX": 855,
+     "h": 36,
+     "colour": "rgb(115, 112, 106)"
+    },
+    {
+     "t": "Show client ID and URLs",
+     "icon": true,
+     "iconX": 855,
+     "h": 36,
+     "colour": "rgb(115, 112, 106)"
+    },
+    {
+     "t": "Remove registration…",
+     "icon": true,
+     "iconX": 855,
+     "h": 36,
+     "colour": "rgb(179, 38, 30)"
+    }
+   ],
+   "gapUnderButton": 5,
+   "rightEdges": [
+    1050,
+    1050
+   ],
+   "inView": true,
+   "box": [
+    838,
+    566,
+    212,
+    121
+   ]
+  },
+  "register": {
+   "disabledEmpty": true,
+   "firstFocus": "e.g. Copilot for the sales team",
+   "disabledAfterName": false,
+   "labels": [
+    {
+     "label": "Name",
+     "value": "Acme Copilot (EU)",
+     "labelVisible": true
+    },
+    {
+     "label": "Redirect URL, only if the agent’s setup shows one",
+     "value": "https://helpdesk.acme.com/callback",
+     "labelVisible": true
+    }
+   ],
+   "tabWalk": [
+    "Cancel",
+    "Register",
+    "Close",
+    "e.g. Copilot for the sales tea",
+    "Microsoft Copilot needs none",
+    "Cancel"
+   ],
+   "box": [
+    496,
+    316,
+    448,
+    268
+   ],
+   "stillOpenAfterEscape": true
+  },
+  "dialog-reveal": {
+   "box": [
+    432,
+    313,
+    576,
+    273
+   ],
+   "inView": true,
+   "title": "Save the secret for Acme Copilot (EU) now",
+   "titleTop": 326,
+   "blocks": [
+    {
+     "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.",
+     "lines": 1,
+     "lastLine": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration ."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 1,
+     "lastLine": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+    }
+   ],
+   "firstFocus": "Copy client secret",
+   "focusInside": true,
+   "links": 0,
+   "portal": 1,
+   "text": "Save the secret for Acme Copilot (EU) now For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration. Lost it? Use New secret in the ⋯ menu on its row. Client secret, shown only now hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row Done: I’ve saved it",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_2_",
+   "buttons": [
+    "Copy client secret 24x24",
+    "Copy base URL 24x24",
+    "Copy client ID 24x24",
+    "Copy authorization endpoint 24x24",
+    "Copy token endpoint 24x24",
+    "Copy scope 24x24",
+    "Done: I’ve saved it 146x36"
+   ],
+   "tabWalk": [
+    "Paste these too: Base URL,",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Paste these too: Base URL,",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Paste these too: Base URL,",
+    "Done: I’ve saved it",
+    "Copy client secret"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Copy client secret"
+  },
+  "dialog-reveal-values": {
+   "box": [
+    432,
+    136,
+    576,
+    627
+   ],
+   "inView": true,
+   "title": "Save the secret for Acme Copilot (EU) now",
+   "titleTop": 149,
+   "blocks": [
+    {
+     "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.",
+     "lines": 1,
+     "lastLine": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration ."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 1,
+     "lastLine": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+    }
+   ],
+   "firstFocus": "Copy client secret",
+   "focusInside": true,
+   "links": 0,
+   "portal": 1,
+   "text": "Save the secret for Acme Copilot (EU) now For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration. Lost it? Use New secret in the ⋯ menu on its row. Client secret, shown only now hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row Base URL https://acme.hexis.software Client ID 7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77 Authorization endpoint https://acme.hexis.software/authorize Token endpoint, also the Refresh endpoint https://acme.hexis.software/token Scope mcp Done: I’ve saved it",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_2_",
+   "buttons": [
+    "Copy client secret 24x24",
+    "Copy base URL 24x24",
+    "Copy client ID 24x24",
+    "Copy authorization endpoint 24x24",
+    "Copy token endpoint 24x24",
+    "Copy scope 24x24",
+    "Done: I’ve saved it 146x36"
+   ],
+   "tabWalk": [
+    "Paste these too: Base URL,",
+    "Copy base URL",
+    "Copy client ID",
+    "Copy authorization endpoin",
+    "Copy token endpoint",
+    "Copy scope",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Paste these too: Base URL,"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Paste these too: Base URL, Client ID, endpoints, S"
+  },
+  "dialog-reveal-other": {
+   "box": [
+    432,
+    313,
+    576,
+    273
+   ],
+   "inView": true,
+   "title": "Save the secret for Helpdesk assistant now",
+   "titleTop": 326,
+   "blocks": [
+    {
+     "text": "For the agent’s OAuth settings. Sign‑ins fail until it is there.",
+     "lines": 1,
+     "lastLine": "For the agent’s OAuth settings . Sign‑ins fail until it is there."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 1,
+     "lastLine": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+    }
+   ],
+   "firstFocus": "Copy client secret",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Save the secret for Helpdesk assistant now For the agent’s OAuth settings. Sign‑ins fail until it is there. Lost it? Use New secret in the ⋯ menu on its row. Client secret, shown only now hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row Done: I’ve saved it",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_2_",
+   "buttons": [
+    "Copy client secret 24x24",
+    "Copy base URL 24x24",
+    "Copy client ID 24x24",
+    "Copy authorization endpoint 24x24",
+    "Copy token endpoint 24x24",
+    "Copy scope 24x24",
+    "Done: I’ve saved it 146x36"
+   ],
+   "tabWalk": [
+    "Not changed: Base URL, Cli",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Not changed: Base URL, Cli",
+    "Done: I’ve saved it",
+    "Copy client secret",
+    "Not changed: Base URL, Cli",
+    "Done: I’ve saved it",
+    "Copy client secret"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Copy client secret"
+  },
+  "dialog-values": {
+   "box": [
+    432,
+    150,
+    576,
+    599
+   ],
+   "inView": true,
+   "title": "Client ID and URLs for Acme Copilot (test)",
+   "titleTop": 166,
+   "blocks": [
+    {
+     "text": "Same field names as in Teams Developer Portal, OAuth client registration.",
+     "lines": 1,
+     "lastLine": "Same field names as in Teams Developer Portal , OAuth client registration ."
+    },
+    {
+     "text": "Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row.",
+     "lines": 2,
+     "lastLine": "on its row."
+    }
+   ],
+   "firstFocus": "Close",
+   "focusInside": true,
+   "links": 1,
+   "portal": 1,
+   "text": "Client ID and URLs for Acme Copilot (test) Same field names as in Teams Developer Portal, OAuth client registration. Base URL https://acme.hexis.software Client ID 7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77 Client secret Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row. Authorization endpoint https://acme.hexis.software/authorize Token endpoint, also the Refresh endpoint https://acme.hexis.software/token Scope mcp Done",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_3_",
+   "buttons": [
+    "Close 24x24",
+    "Copy base URL 24x24",
+    "Copy client ID 24x24",
+    "Copy authorization endpoint 24x24",
+    "Copy token endpoint 24x24",
+    "Copy scope 24x24",
+    "Done 65x36"
+   ],
+   "tabWalk": [
+    "Teams Developer Portal",
+    "Copy base URL",
+    "Copy client ID",
+    "Copy authorization endpoin",
+    "Copy token endpoint",
+    "Copy scope",
+    "Done",
+    "Close",
+    "Teams Developer Portal"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Teams Developer Portal"
+  },
+  "dialog-confirm-secret": {
+   "box": [
+    496,
+    360,
+    448,
+    180
+   ],
+   "inView": true,
+   "title": "New secret",
+   "titleTop": 375,
+   "blocks": [
+    {
+     "text": "Issue a new secret for “Acme Copilot (test)”? The current one stops working now, and the 2 people who sign in with it cannot until the new one is in Microsoft Copilot.",
+     "lines": 3,
+     "lastLine": "new one is in Microsoft Copilot ."
+    }
+   ],
+   "firstFocus": "Close",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "New secret Issue a new secret for “Acme Copilot (test)”? The current one stops working now, and the 2 people who sign in with it cannot until the new one is in Microsoft Copilot. Cancel New secret",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_5_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 68x28",
+    "New secret 94x28"
+   ],
+   "tabWalk": [
+    "Cancel",
+    "New secret",
+    "Close",
+    "Cancel",
+    "New secret",
+    "Close",
+    "Cancel",
+    "New secret",
+    "Close"
+   ],
+   "stillOpenAfterEscape": false,
+   "focusAfterEscape": null
+  },
+  "dialog-confirm-remove": {
+   "box": [
+    496,
+    369,
+    448,
+    163
+   ],
+   "inView": true,
+   "title": "Remove registration",
+   "titleTop": 384,
+   "blocks": [
+    {
+     "text": "Remove “Acme Copilot (test)”? The 2 people who sign in with it lose access, and it cannot be brought back. Last used 2h ago.",
+     "lines": 2,
+     "lastLine": "access, and it cannot be brought back. Last used 2h ago ."
+    }
+   ],
+   "firstFocus": "Close",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Remove registration Remove “Acme Copilot (test)”? The 2 people who sign in with it lose access, and it cannot be brought back. Last used 2h ago. Cancel Remove",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_5_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 68x28",
+    "Remove 74x28"
+   ],
+   "tabWalk": [
+    "Cancel",
+    "Remove",
+    "Close",
+    "Cancel",
+    "Remove",
+    "Close",
+    "Cancel",
+    "Remove",
+    "Close"
+   ],
+   "stillOpenAfterEscape": false,
+   "focusAfterEscape": null
+  },
+  "dialog-register-failed": {
+   "box": [
+    496,
+    289,
+    448,
+    322
+   ],
+   "inView": true,
+   "title": "Register an app",
+   "titleTop": 304,
+   "blocks": [
+    {
+     "text": "Could not register Acme Copilot (EU). Try again.",
+     "lines": 1,
+     "lastLine": "Could not register Acme Copilot (EU) . Try again."
+    }
+   ],
+   "firstFocus": "e.g. Copilot for the sales team",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Register an app Name Redirect URL, only if the agent’s setup shows one Could not register Acme Copilot (EU). Try again. Cancel Register",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_1_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 63x36",
+    "Register 83x36"
+   ],
+   "tabWalk": [
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Register",
+    "Close",
+    "e.g. Copilot for the sales",
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Register",
+    "Close"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Close"
+  },
+  "dialog-registering": {
+   "box": [
+    496,
+    316,
+    448,
+    268
+   ],
+   "inView": true,
+   "title": "Register an app",
+   "titleTop": 331,
+   "blocks": [],
+   "firstFocus": "e.g. Copilot for the sales team",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Register an app Name Redirect URL, only if the agent’s setup shows one Cancel Registering…",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_1_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 63x36",
+    "Registering… 114x36 off"
+   ],
+   "tabWalk": [
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Close",
+    "e.g. Copilot for the sales",
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Close",
+    "e.g. Copilot for the sales",
+    "Microsoft Copilot needs no"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Microsoft Copilot needs none"
+  },
+  "dialog-other": {
+   "box": [
+    496,
+    316,
+    448,
+    268
+   ],
+   "inView": true,
+   "title": "Register an app",
+   "titleTop": 331,
+   "blocks": [],
+   "firstFocus": "e.g. Copilot for the sales team",
+   "focusInside": true,
+   "links": 0,
+   "portal": 0,
+   "text": "Register an app Name Redirect URL, only if the agent’s setup shows one Cancel Register",
+   "badChars": "",
+   "modal": "true",
+   "label": "_r_1_",
+   "buttons": [
+    "Close 24x24",
+    "Cancel 63x36",
+    "Register 83x36"
+   ],
+   "tabWalk": [
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Register",
+    "Close",
+    "e.g. Copilot for the sales",
+    "Microsoft Copilot needs no",
+    "Cancel",
+    "Register",
+    "Close"
+   ],
+   "stillOpenAfterEscape": true,
+   "focusAfterEscape": "Close"
+  },
+  "revealOtherOpened": {
+   "behind": [
+    "Acme Copilot Secret expired 5d ago, none of its 14 people can sign in Extend 1 y",
+    "Acme Copilot (test) Secret expires in 12 days Extend 1 year ⋯",
+    "Helpdesk assistant Secret expires Dec 6, 2027 ⋯"
+   ],
+   "copyButtons": 6,
+   "dialogInView": true,
+   "doneInView": true
+  },
+  "scan": {
+   "open": {
+    "bad": "",
+    "people": "people"
+   },
+   "ok": {
+    "bad": "",
+    "people": ""
+   },
+   "long": {
+    "bad": "",
+    "people": "people"
+   },
+   "empty": {
+    "bad": "",
+    "people": ""
+   },
+   "error": {
+    "bad": "",
+    "people": ""
+   },
+   "menu": {
+    "bad": "",
+    "people": "people"
+   },
+   "extending": {
+    "bad": "",
+    "people": "people"
+   },
+   "extend-failed": {
+    "bad": "",
+    "people": ""
+   },
+   "extended": {
+    "bad": "",
+    "people": ""
+   },
+   "registered": {
+    "bad": "",
+    "people": "people"
+   }
+  }
+ },
+ "copyRefused": {
+  "text": "Save the secret for Acme Copilot (EU) now For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration. Lost it? Use New secret in the ⋯ menu on its row. Client secret, shown only now hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi Copy failed Your browser did not allow copying. The text is selected: press ⌘C or Ctrl+C. Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row Done: I’ve saved it",
+  "selection": "hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi"
+ },
+ "copyAllowed": {
+  "clipboard": "hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi",
+  "buttons": [
+   "Copy client secret",
+   "Copy base URL",
+   "Copy client ID",
+   "Copy authorization endpoint",
+   "Copy token endpoint",
+   "Copy scope",
+   "Done: I’ve saved it"
+  ],
+  "status": [
+   "Copied",
+   "",
+   "",
+   "",
+   "",
+   ""
+  ]
+ }
+}

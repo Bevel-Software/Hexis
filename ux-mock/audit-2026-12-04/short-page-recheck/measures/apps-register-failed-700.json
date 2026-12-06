@@ -1,0 +1,224 @@
+{
+  "area": {
+    "readingWords": 22,
+    "sentences": [
+      "Redirect URL, only if the agent’s setup shows one"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 2,
+    "actions": {
+      "filled": [
+        "Register"
+      ],
+      "outlined": [],
+      "quiet": 2
+    },
+    "textSizes": {
+      "13": 29,
+      "11.5": 53,
+      "13.5": 47
+    },
+    "textStyles": 5,
+    "boxes": 1
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 23,
+  "controls": 5,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Register"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 29,
+    "11.5": 53,
+    "13.5": 47
+  },
+  "fontWeights": {
+    "400": 100,
+    "500": 14,
+    "600": 15
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 143,
+      "count": 5
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "6": 2,
+    "12": 1,
+    "27": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Name",
+  "rects": {
+    "shell": [
+      0,
+      0,
+      700,
+      726
+    ],
+    "title": [
+      24,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      24,
+      72,
+      652,
+      46
+    ],
+    "rowSso": [
+      24,
+      130,
+      652,
+      46
+    ],
+    "rowAudit": [
+      24,
+      187,
+      652,
+      46
+    ],
+    "rowMarket": [
+      24,
+      245,
+      652,
+      46
+    ],
+    "rowTold": [
+      24,
+      302,
+      652,
+      46
+    ],
+    "rowApps": [
+      24,
+      360,
+      652,
+      334
+    ],
+    "headApps": [
+      25,
+      361,
+      650,
+      44
+    ],
+    "statusApps": [
+      551,
+      375,
+      86,
+      17
+    ],
+    "statusMarket": [
+      373,
+      260,
+      264,
+      17
+    ],
+    "statusTold": [
+      372,
+      317,
+      265,
+      17
+    ],
+    "statusSso": [
+      538,
+      145,
+      99,
+      17
+    ],
+    "statusAudit": [
+      512,
+      202,
+      125,
+      17
+    ],
+    "openRow": [
+      24,
+      360,
+      652,
+      334
+    ],
+    "openHead": [
+      25,
+      361,
+      650,
+      44
+    ],
+    "save": null,
+    "saveHolder": null,
+    "dialog": [
+      126,
+      289,
+      448,
+      322
+    ],
+    "list": [
+      41,
+      460,
+      618,
+      173
+    ],
+    "extend": [
+      500,
+      475,
+      106,
+      28
+    ],
+    "register": [
+      41,
+      649,
+      101,
+      28
+    ],
+    "menu": null
+  },
+  "share": {
+    "shell": 80.7,
+    "title": 0.3,
+    "rowKb": 4.7,
+    "rowSso": 4.7,
+    "rowAudit": 4.7,
+    "rowMarket": 4.7,
+    "rowTold": 4.7,
+    "rowApps": 34.6,
+    "headApps": 4.5,
+    "statusApps": 0.2,
+    "statusMarket": 0.7,
+    "statusTold": 0.7,
+    "statusSso": 0.3,
+    "statusAudit": 0.3,
+    "openRow": 34.6,
+    "openHead": 4.5,
+    "dialog": 22.9,
+    "list": 16.9,
+    "extend": 0.5,
+    "register": 0.5
+  }
+}

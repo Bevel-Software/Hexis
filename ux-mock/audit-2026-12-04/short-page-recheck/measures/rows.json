@@ -1,0 +1,7607 @@
+{
+ "1440x900": {
+  "closed": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 405,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      361,
+      73,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 793,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      361,
+      131,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 942,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      361,
+      188,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 916,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      361,
+      246,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 777,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      361,
+      303,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 776,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Secret expired: Acme Copilot fails for 14 people",
+     "expanded": "false",
+     "box": [
+      361,
+      361,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 780,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(179, 38, 30)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-soon": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 405,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      361,
+      73,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 793,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      361,
+      131,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 942,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      361,
+      188,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 916,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      361,
+      246,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 777,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      361,
+      303,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 776,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Acme Copilot (test): secret expires in 12 days",
+     "expanded": "false",
+     "box": [
+      361,
+      361,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 782,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(55, 53, 47)",
+     "dot": true
+    }
+   ]
+  },
+  "closed-ok": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 405,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      361,
+      73,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 793,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      361,
+      131,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 942,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      361,
+      188,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 916,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      361,
+      246,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 777,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      361,
+      303,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 776,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Acme Copilot and 2 more",
+     "expanded": "false",
+     "box": [
+      361,
+      361,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 903,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-error": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 405,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      361,
+      73,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 793,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      361,
+      131,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 942,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      361,
+      188,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 916,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      361,
+      246,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 777,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      361,
+      303,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 776,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Could not load",
+     "expanded": "false",
+     "box": [
+      361,
+      361,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 961,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(179, 38, 30)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-fresh": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 405,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      361,
+      73,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 793,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Optional, not set up",
+     "expanded": "false",
+     "box": [
+      361,
+      131,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 935,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept forever",
+     "expanded": "false",
+     "box": [
+      361,
+      188,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 928,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "Optional, off",
+     "expanded": "false",
+     "box": [
+      361,
+      246,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 974,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Optional, no description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      361,
+      303,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 784,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Optional, no apps registered",
+     "expanded": "false",
+     "box": [
+      361,
+      361,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 887,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-unverified": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 405,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      361,
+      73,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 793,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, unverified",
+     "expanded": "false",
+     "box": [
+      361,
+      131,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 915,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(55, 53, 47)",
+     "dot": true
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      361,
+      188,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 916,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      361,
+      246,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 777,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      361,
+      303,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 776,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Acme Copilot and 2 more",
+     "expanded": "false",
+     "box": [
+      361,
+      361,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 903,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-unsaved": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 405,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      361,
+      73,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 793,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      361,
+      131,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 942,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days, unsaved changes",
+     "expanded": "false",
+     "box": [
+      361,
+      188,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 800,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(55, 53, 47)",
+     "dot": true
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      361,
+      246,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 777,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      361,
+      303,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 776,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Acme Copilot and 2 more",
+     "expanded": "false",
+     "box": [
+      361,
+      361,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 903,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-long": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 424,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      361,
+      73,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 793,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      361,
+      131,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 942,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      361,
+      188,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 916,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      361,
+      246,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 777,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      361,
+      303,
+      718,
+      44
+     ],
+     "titleX": 377,
+     "statusLeft": 776,
+     "statusRight": 1041,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Secret expired: acme-copilot-production-tenant-europe-west-3-registered-by-platform-team-2026 fails for 14 people",
+     "expanded": "false",
+     "box": [
+      361,
+      361,
+      718,
+      62
+     ],
+     "titleX": 377,
+     "statusLeft": 377,
+     "statusRight": 1026,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 1049,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(179, 38, 30)",
+     "dot": false
+    }
+   ]
+  },
+  "stackByClick": [
+   {
+    "clicked": 0,
+    "headTopBefore": 73,
+    "headTopAfter": 73,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "Knowledge, skills & tools",
+    "scrollHeight": 1292,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 1260,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 1,
+    "headTopBefore": 985,
+    "headTopAfter": 16,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "Single sign-on",
+    "scrollHeight": 1130,
+    "clientHeight": 900,
+    "scrollTop": 115,
+    "lastRowBottom": 983,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 2,
+    "headTopBefore": 766,
+    "headTopAfter": 188,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "Audit log",
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 625,
+    "fits": true,
+    "overflowX": false
+   },
+   {
+    "clicked": 3,
+    "headTopBefore": 465,
+    "headTopAfter": 246,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "Marketplace",
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 592,
+    "fits": true,
+    "overflowX": false
+   },
+   {
+    "clicked": 4,
+    "headTopBefore": 490,
+    "headTopAfter": 303,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "What agents are told",
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 623,
+    "fits": true,
+    "overflowX": false
+   },
+   {
+    "clicked": 5,
+    "headTopBefore": 578,
+    "headTopAfter": 361,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "App registrations",
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 694,
+    "fits": true,
+    "overflowX": false
+   }
+  ],
+  "stackBackUp": [
+   {
+    "clicked": 4,
+    "headTopBefore": 303,
+    "headTopAfter": 303,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 623,
+    "fits": true,
+    "overflowX": false
+   },
+   {
+    "clicked": 3,
+    "headTopBefore": 246,
+    "headTopAfter": 246,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 592,
+    "fits": true,
+    "overflowX": false
+   },
+   {
+    "clicked": 2,
+    "headTopBefore": 188,
+    "headTopAfter": 188,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 625,
+    "fits": true,
+    "overflowX": false
+   },
+   {
+    "clicked": 1,
+    "headTopBefore": 131,
+    "headTopAfter": 131,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 1130,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 1098,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 0,
+    "headTopBefore": 73,
+    "headTopAfter": 73,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 1292,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 1260,
+    "fits": false,
+    "overflowX": false
+   }
+  ],
+  "closedAgain": 0,
+  "fromBottomOfKbClickApps": {
+   "pre": {
+    "page": {
+     "scrollHeight": 1292,
+     "clientHeight": 900,
+     "scrollTop": 392,
+     "lastRowBottom": 868,
+     "fits": false,
+     "overflowX": false
+    },
+    "sso": {
+     "top": 593,
+     "bottom": 637,
+     "inView": true
+    },
+    "apps": {
+     "top": 823,
+     "bottom": 867,
+     "inView": true
+    }
+   },
+   "post": {
+    "page": {
+     "scrollHeight": 900,
+     "clientHeight": 900,
+     "scrollTop": 0,
+     "lastRowBottom": 694,
+     "fits": true,
+     "overflowX": false
+    },
+    "apps": {
+     "top": 361,
+     "bottom": 404,
+     "inView": true
+    },
+    "open": 1,
+    "extendInView": true
+   }
+  },
+  "tabClosed": [
+   "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge [ring]",
+   "Single sign-on Microsoft, verified [ring]",
+   "Audit log Records kept 365 days [ring]",
+   "Marketplace On: your people can add skills as Claude plugins [ring]",
+   "What agents are told Includes your description of the knowledge base [ring]",
+   "App registrations Secret expired: Acme Copilot fails for 14 people [ring]",
+   "null [no ring]"
+  ],
+  "keyboard": {
+   "onApps": {
+    "name": "App registrations Secret expired: Acme Copilot fails for 14 people",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     361,
+     361,
+     718,
+     44
+    ],
+    "inView": true
+   },
+   "afterEnter": {
+    "focus": {
+     "name": "App registrations 1 secret expired",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      361,
+      361,
+      718,
+      44
+     ],
+     "inView": true
+    },
+    "open": true
+   },
+   "tabIntoRow": [
+    "Extend 1 year",
+    "More actions for Acme Copilot",
+    "Extend 1 year",
+    "More actions for Acme Copilot (test)",
+    "More actions for Helpdesk assistant",
+    "Register app",
+    null
+   ],
+   "backOnHead": {
+    "name": "App registrations 1 secret expired",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     361,
+     361,
+     718,
+     44
+    ],
+    "inView": true
+   },
+   "afterSpace": {
+    "focus": {
+     "name": "App registrations Secret expired: Acme Copilot fails for 14 people",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      361,
+      361,
+      718,
+      44
+     ],
+     "inView": true
+    },
+    "open": false
+   },
+   "onSso": {
+    "name": "Single sign-on Microsoft, verified",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     361,
+     131,
+     718,
+     44
+    ],
+    "inView": true
+   },
+   "trailThroughSso": [
+    "https://login.microsoftonline.com/<tenant>/v2.0",
+    "3c1f8e2a-acme-sso",
+    "Saved. Type to replace",
+    "Test sign-in configuration",
+    "example.com",
+    "Advanced(sensible defaults; open only if you need to change one)",
+    "Audit log Records kept 365 days"
+   ],
+   "kbSwitch": {
+    "focus": {
+     "name": "Audit log Records kept 365 days",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      361,
+      188,
+      718,
+      44
+     ],
+     "inView": true
+    },
+    "open": 1,
+    "openTitle": "Audit log"
+   }
+  },
+  "auditTyping": {
+   "before": {
+    "value": "365",
+    "head": "Audit log Records kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 1001,
+     "y": 400,
+     "right": 1063,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": true,
+     "bg": "rgba(0, 0, 0, 0)",
+     "colour": "rgb(55, 53, 47)",
+     "opacity": "0.5",
+     "sticky": "static",
+     "dirty": false,
+     "belowLastField": 54,
+     "gapToRowBottom": 17,
+     "note": null,
+     "alert": null
+    }
+   },
+   "typed": {
+    "value": "90",
+    "head": "Audit log Records kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 1001,
+     "y": 400,
+     "right": 1063,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": true,
+     "bg": "rgba(0, 0, 0, 0)",
+     "colour": "rgb(55, 53, 47)",
+     "opacity": "0.5",
+     "sticky": "static",
+     "dirty": false,
+     "belowLastField": 54,
+     "gapToRowBottom": 17,
+     "note": null,
+     "alert": null
+    }
+   },
+   "closedHead": "Audit log Records kept 365 days",
+   "reopened": {
+    "value": "90"
+   },
+   "reloaded": {
+    "value": "365"
+   }
+  },
+  "unsavedClickSave": {
+   "before": {
+    "head": "Audit log Records kept 365 days, unsaved changes",
+    "save": {
+     "label": "Save",
+     "x": 1001,
+     "y": 413,
+     "right": 1063,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": false,
+     "bg": "rgb(27, 118, 208)",
+     "colour": "rgb(255, 255, 255)",
+     "opacity": "1",
+     "sticky": "sticky",
+     "dirty": true,
+     "belowLastField": 67,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "afterClick": {
+    "head": "Audit log Records kept 365 days, unsaved changes",
+    "save": {
+     "label": "Save",
+     "x": 1001,
+     "y": 413,
+     "right": 1063,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": false,
+     "bg": "rgb(24, 103, 180)",
+     "colour": "rgb(255, 255, 255)",
+     "opacity": "1",
+     "sticky": "sticky",
+     "dirty": true,
+     "belowLastField": 67,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "auditHeadAfterOpeningSso": "Audit log Records kept 365 days, unsaved changes",
+   "open": 1
+  },
+  "open-kb": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge",
+     "top": 72,
+     "height": 900,
+     "bottom": 972,
+     "save": {
+      "label": "Save",
+      "x": 1001,
+      "y": 920,
+      "right": 1063,
+      "w": 62,
+      "h": 36,
+      "inView": false,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": -452,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 471,
+       "x": 394,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 920,
+       "x": 1001,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.44
+  },
+  "open-kb-unsaved": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge, unsaved changes",
+     "top": 72,
+     "height": 909,
+     "bottom": 981,
+     "save": {
+      "label": "Save",
+      "x": 1001,
+      "y": 853,
+      "right": 1063,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": -519,
+      "gapToRowBottom": 93,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 471,
+       "x": 394,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 853,
+       "x": 1001,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.45
+  },
+  "open-sso": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Single sign-on",
+     "head": "Single sign-on Microsoft, verified",
+     "top": 130,
+     "height": 738,
+     "bottom": 868,
+     "save": {
+      "label": "Save",
+      "x": 1001,
+      "y": 815,
+      "right": 1063,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": -151,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test sign-in configuration",
+       "y": 586,
+       "x": 394,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 815,
+       "x": 1001,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.26
+  },
+  "open-sso-unverified": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Single sign-on",
+     "head": "Single sign-on Microsoft, unverified",
+     "top": 130,
+     "height": 738,
+     "bottom": 868,
+     "save": {
+      "label": "Save",
+      "x": 1001,
+      "y": 815,
+      "right": 1063,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": -151,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test sign-in configuration",
+       "y": 586,
+       "x": 394,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 815,
+       "x": 1001,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.26
+  },
+  "open-audit": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days",
+     "top": 187,
+     "height": 265,
+     "bottom": 452,
+     "save": {
+      "label": "Save",
+      "x": 1001,
+      "y": 400,
+      "right": 1063,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": 54,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 400,
+       "x": 1001,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-audit-unsaved": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days, unsaved changes",
+     "top": 187,
+     "height": 274,
+     "bottom": 461,
+     "save": {
+      "label": "Save",
+      "x": 1001,
+      "y": 413,
+      "right": 1063,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": 67,
+      "gapToRowBottom": 13,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 413,
+       "x": 1001,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-audit-saving": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days, unsaved changes",
+     "top": 187,
+     "height": 274,
+     "bottom": 461,
+     "save": {
+      "label": "Saving…",
+      "x": 977,
+      "y": 413,
+      "right": 1063,
+      "w": 86,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "0.5",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": 67,
+      "gapToRowBottom": 13,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Saving…",
+       "y": 413,
+       "x": 977,
+       "disabled": true,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-audit-saved": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 90 days",
+     "top": 187,
+     "height": 265,
+     "bottom": 452,
+     "save": {
+      "label": "Save",
+      "x": 1001,
+      "y": 400,
+      "right": 1063,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": 54,
+      "gapToRowBottom": 17,
+      "note": {
+       "text": "Saved",
+       "colour": "rgb(51, 123, 88)",
+       "x": 955,
+       "y": 409
+      },
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 400,
+       "x": 1001,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-audit-save-failed": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days, unsaved changes",
+     "top": 187,
+     "height": 329,
+     "bottom": 516,
+     "save": {
+      "label": "Save",
+      "x": 1001,
+      "y": 467,
+      "right": 1063,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": 121,
+      "gapToRowBottom": 13,
+      "note": null,
+      "alert": {
+       "text": "Could not save. Your change is still here.",
+       "y": 413,
+       "inView": true
+      }
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 467,
+       "x": 1001,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-kb-saving": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge, unsaved changes",
+     "top": 72,
+     "height": 909,
+     "bottom": 981,
+     "save": {
+      "label": "Saving…",
+      "x": 977,
+      "y": 853,
+      "right": 1063,
+      "w": 86,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "0.5",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": -519,
+      "gapToRowBottom": 93,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 471,
+       "x": 394,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Saving…",
+       "y": 853,
+       "x": 977,
+       "disabled": true,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.45
+  },
+  "open-kb-saved": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge",
+     "top": 72,
+     "height": 900,
+     "bottom": 972,
+     "save": {
+      "label": "Save",
+      "x": 1001,
+      "y": 920,
+      "right": 1063,
+      "w": 62,
+      "h": 36,
+      "inView": false,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": -452,
+      "gapToRowBottom": 17,
+      "note": {
+       "text": "Saved",
+       "colour": "rgb(51, 123, 88)",
+       "x": 955,
+       "y": 929
+      },
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 471,
+       "x": 394,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 920,
+       "x": 1001,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.44
+  },
+  "open-kb-save-failed": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge, unsaved changes",
+     "top": 72,
+     "height": 964,
+     "bottom": 1036,
+     "save": {
+      "label": "Save",
+      "x": 1001,
+      "y": 853,
+      "right": 1063,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": -519,
+      "gapToRowBottom": 148,
+      "note": null,
+      "alert": {
+       "text": "Could not save. Your change is still here.",
+       "y": 798,
+       "inView": true
+      }
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 471,
+       "x": 394,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 853,
+       "x": 1001,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.51
+  },
+  "open-marketplace": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Marketplace",
+     "head": "Marketplace On: your people can add skills as Claude plugins",
+     "top": 245,
+     "height": 233,
+     "bottom": 477,
+     "save": null,
+     "actions": [
+      {
+       "label": "Go to step 1: Add manually",
+       "y": 491,
+       "x": 391,
+       "disabled": false,
+       "bg": "rgb(244, 243, 240)"
+      },
+      {
+       "label": "Go to step 2: Configure",
+       "y": 491,
+       "x": 523,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 3: Connect",
+       "y": 491,
+       "x": 654,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 4: Instance",
+       "y": 491,
+       "x": 786,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 5: Connector",
+       "y": 491,
+       "x": 917,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "",
+       "y": 1187,
+       "x": 407,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "",
+       "y": 1187,
+       "x": 958,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      },
+      {
+       "label": "Mark as not registered",
+       "y": 432,
+       "x": 891,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-told": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "What agents are told",
+     "head": "What agents are told Includes your description of the knowledge base",
+     "top": 302,
+     "height": 263,
+     "bottom": 565,
+     "save": null,
+     "actions": [
+      {
+       "label": "Edit description",
+       "y": 520,
+       "x": 925,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-apps": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "App registrations",
+     "head": "App registrations 1 secret expired",
+     "top": 360,
+     "height": 334,
+     "bottom": 694,
+     "save": null,
+     "actions": [
+      {
+       "label": "Extend 1 year",
+       "y": 475,
+       "x": 904,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "More actions for Acme Copilot",
+       "y": 475,
+       "x": 1022,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Extend 1 year",
+       "y": 532,
+       "x": 904,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "More actions for Acme Copilot (test)",
+       "y": 533,
+       "x": 1022,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "More actions for Helpdesk assistant",
+       "y": 590,
+       "x": 1022,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Register app",
+       "y": 649,
+       "x": 377,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-two-asked": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days",
+     "top": 187,
+     "height": 265,
+     "bottom": 452,
+     "save": {
+      "label": "Save",
+      "x": 1001,
+      "y": 400,
+      "right": 1063,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": 54,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 400,
+       "x": 1001,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-fresh-marketplace": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Marketplace",
+     "head": "Marketplace Optional, off",
+     "top": 245,
+     "height": 233,
+     "bottom": 477,
+     "save": null,
+     "actions": [
+      {
+       "label": "Go to step 1: Add manually",
+       "y": 491,
+       "x": 391,
+       "disabled": false,
+       "bg": "rgb(244, 243, 240)"
+      },
+      {
+       "label": "Go to step 2: Configure",
+       "y": 491,
+       "x": 523,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 3: Connect",
+       "y": 491,
+       "x": 654,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 4: Instance",
+       "y": 491,
+       "x": 786,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 5: Connector",
+       "y": 491,
+       "x": 917,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "",
+       "y": 1187,
+       "x": 407,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "",
+       "y": 1187,
+       "x": 958,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      },
+      {
+       "label": "Mark as registered",
+       "y": 432,
+       "x": 756,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-fresh-told": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "What agents are told",
+     "head": "What agents are told Optional, no description of the knowledge base",
+     "top": 302,
+     "height": 267,
+     "bottom": 569,
+     "save": null,
+     "actions": [
+      {
+       "label": "Edit description",
+       "y": 524,
+       "x": 925,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "kbUnsavedAtEnd": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge, unsaved changes",
+     "top": -329,
+     "height": 909,
+     "bottom": 580,
+     "save": {
+      "label": "Save",
+      "x": 1001,
+      "y": 532,
+      "right": 1063,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": -439,
+      "gapToRowBottom": 13,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 70,
+       "x": 394,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 532,
+       "x": 1001,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.45
+  },
+  "hashMarketplace": {
+   "hash": "#marketplace",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 246,
+   "headInView": true,
+   "scrollTop": 0
+  },
+  "hashApps": {
+   "hash": "#app-registrations",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 361,
+   "headInView": true,
+   "scrollTop": 0
+  },
+  "hashAppsFromAudit": {
+   "hash": "#app-registrations",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 361,
+   "headInView": true,
+   "scrollTop": 0
+  },
+  "hover": {
+   "before": "rgba(0, 0, 0, 0)",
+   "after": "rgba(55, 53, 47, 0.05)",
+   "cursor": "pointer"
+  },
+  "consoleErrors": []
+ },
+ "700x900": {
+  "closed": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 405,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      25,
+      73,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 389,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      25,
+      131,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 538,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      25,
+      188,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 512,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      25,
+      246,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 373,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      25,
+      303,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 372,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Secret expired: Acme Copilot fails for 14 people",
+     "expanded": "false",
+     "box": [
+      25,
+      361,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 376,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(179, 38, 30)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-soon": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 405,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      25,
+      73,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 389,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      25,
+      131,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 538,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      25,
+      188,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 512,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      25,
+      246,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 373,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      25,
+      303,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 372,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Acme Copilot (test): secret expires in 12 days",
+     "expanded": "false",
+     "box": [
+      25,
+      361,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 378,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(55, 53, 47)",
+     "dot": true
+    }
+   ]
+  },
+  "closed-ok": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 405,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      25,
+      73,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 389,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      25,
+      131,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 538,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      25,
+      188,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 512,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      25,
+      246,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 373,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      25,
+      303,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 372,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Acme Copilot and 2 more",
+     "expanded": "false",
+     "box": [
+      25,
+      361,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 499,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-error": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 405,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      25,
+      73,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 389,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      25,
+      131,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 538,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      25,
+      188,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 512,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      25,
+      246,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 373,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      25,
+      303,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 372,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Could not load",
+     "expanded": "false",
+     "box": [
+      25,
+      361,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 557,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(179, 38, 30)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-fresh": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 405,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      25,
+      73,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 389,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Optional, not set up",
+     "expanded": "false",
+     "box": [
+      25,
+      131,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 531,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept forever",
+     "expanded": "false",
+     "box": [
+      25,
+      188,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 524,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "Optional, off",
+     "expanded": "false",
+     "box": [
+      25,
+      246,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 570,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Optional, no description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      25,
+      303,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 380,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Optional, no apps registered",
+     "expanded": "false",
+     "box": [
+      25,
+      361,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 483,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-unverified": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 405,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      25,
+      73,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 389,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, unverified",
+     "expanded": "false",
+     "box": [
+      25,
+      131,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 511,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(55, 53, 47)",
+     "dot": true
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      25,
+      188,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 512,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      25,
+      246,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 373,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      25,
+      303,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 372,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Acme Copilot and 2 more",
+     "expanded": "false",
+     "box": [
+      25,
+      361,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 499,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-unsaved": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 405,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      25,
+      73,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 389,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      25,
+      131,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 538,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days, unsaved changes",
+     "expanded": "false",
+     "box": [
+      25,
+      188,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 396,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(55, 53, 47)",
+     "dot": true
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      25,
+      246,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 373,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      25,
+      303,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 372,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Acme Copilot and 2 more",
+     "expanded": "false",
+     "box": [
+      25,
+      361,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 499,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-long": {
+   "page": {
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 440,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      25,
+      73,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 389,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      25,
+      131,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 538,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      25,
+      188,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 512,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      25,
+      246,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 373,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      25,
+      303,
+      650,
+      44
+     ],
+     "titleX": 41,
+     "statusLeft": 372,
+     "statusRight": 637,
+     "statusTop": 14,
+     "titleTop": 12,
+     "statusUnder": false,
+     "statusLines": 1,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Secret expired: acme-copilot-production-tenant-europe-west-3-registered-by-platform-team-2026 fails for 14 people",
+     "expanded": "false",
+     "box": [
+      25,
+      361,
+      650,
+      79
+     ],
+     "titleX": 41,
+     "statusLeft": 41,
+     "statusRight": 637,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 2,
+     "chevronX": 645,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(179, 38, 30)",
+     "dot": false
+    }
+   ]
+  },
+  "stackByClick": [
+   {
+    "clicked": 0,
+    "headTopBefore": 73,
+    "headTopAfter": 73,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "Knowledge, skills & tools",
+    "scrollHeight": 1325,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 1293,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 1,
+    "headTopBefore": 1018,
+    "headTopAfter": 16,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "Single sign-on",
+    "scrollHeight": 1175,
+    "clientHeight": 900,
+    "scrollTop": 115,
+    "lastRowBottom": 1028,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 2,
+    "headTopBefore": 811,
+    "headTopAfter": 188,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "Audit log",
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 625,
+    "fits": true,
+    "overflowX": false
+   },
+   {
+    "clicked": 3,
+    "headTopBefore": 465,
+    "headTopAfter": 246,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "Marketplace",
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 622,
+    "fits": true,
+    "overflowX": false
+   },
+   {
+    "clicked": 4,
+    "headTopBefore": 520,
+    "headTopAfter": 303,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "What agents are told",
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 639,
+    "fits": true,
+    "overflowX": false
+   },
+   {
+    "clicked": 5,
+    "headTopBefore": 594,
+    "headTopAfter": 361,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "App registrations",
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 694,
+    "fits": true,
+    "overflowX": false
+   }
+  ],
+  "stackBackUp": [
+   {
+    "clicked": 4,
+    "headTopBefore": 303,
+    "headTopAfter": 303,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 639,
+    "fits": true,
+    "overflowX": false
+   },
+   {
+    "clicked": 3,
+    "headTopBefore": 246,
+    "headTopAfter": 246,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 622,
+    "fits": true,
+    "overflowX": false
+   },
+   {
+    "clicked": 2,
+    "headTopBefore": 188,
+    "headTopAfter": 188,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 900,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 625,
+    "fits": true,
+    "overflowX": false
+   },
+   {
+    "clicked": 1,
+    "headTopBefore": 131,
+    "headTopAfter": 131,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 1175,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 1143,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 0,
+    "headTopBefore": 73,
+    "headTopAfter": 73,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 1325,
+    "clientHeight": 900,
+    "scrollTop": 0,
+    "lastRowBottom": 1293,
+    "fits": false,
+    "overflowX": false
+   }
+  ],
+  "closedAgain": 0,
+  "fromBottomOfKbClickApps": {
+   "pre": {
+    "page": {
+     "scrollHeight": 1325,
+     "clientHeight": 900,
+     "scrollTop": 425,
+     "lastRowBottom": 868,
+     "fits": false,
+     "overflowX": false
+    },
+    "sso": {
+     "top": 593,
+     "bottom": 637,
+     "inView": true
+    },
+    "apps": {
+     "top": 823,
+     "bottom": 867,
+     "inView": true
+    }
+   },
+   "post": {
+    "page": {
+     "scrollHeight": 900,
+     "clientHeight": 900,
+     "scrollTop": 0,
+     "lastRowBottom": 694,
+     "fits": true,
+     "overflowX": false
+    },
+    "apps": {
+     "top": 361,
+     "bottom": 404,
+     "inView": true
+    },
+    "open": 1,
+    "extendInView": true
+   }
+  },
+  "tabClosed": [
+   "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge [ring]",
+   "Single sign-on Microsoft, verified [ring]",
+   "Audit log Records kept 365 days [ring]",
+   "Marketplace On: your people can add skills as Claude plugins [ring]",
+   "What agents are told Includes your description of the knowledge base [ring]",
+   "App registrations Secret expired: Acme Copilot fails for 14 people [ring]",
+   "null [no ring]"
+  ],
+  "keyboard": {
+   "onApps": {
+    "name": "App registrations Secret expired: Acme Copilot fails for 14 people",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     25,
+     361,
+     650,
+     44
+    ],
+    "inView": true
+   },
+   "afterEnter": {
+    "focus": {
+     "name": "App registrations 1 secret expired",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      25,
+      361,
+      650,
+      44
+     ],
+     "inView": true
+    },
+    "open": true
+   },
+   "tabIntoRow": [
+    "Extend 1 year",
+    "More actions for Acme Copilot",
+    "Extend 1 year",
+    "More actions for Acme Copilot (test)",
+    "More actions for Helpdesk assistant",
+    "Register app",
+    null
+   ],
+   "backOnHead": {
+    "name": "App registrations 1 secret expired",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     25,
+     361,
+     650,
+     44
+    ],
+    "inView": true
+   },
+   "afterSpace": {
+    "focus": {
+     "name": "App registrations Secret expired: Acme Copilot fails for 14 people",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      25,
+      361,
+      650,
+      44
+     ],
+     "inView": true
+    },
+    "open": false
+   },
+   "onSso": {
+    "name": "Single sign-on Microsoft, verified",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     25,
+     131,
+     650,
+     44
+    ],
+    "inView": true
+   },
+   "trailThroughSso": [
+    "https://login.microsoftonline.com/<tenant>/v2.0",
+    "3c1f8e2a-acme-sso",
+    "Saved. Type to replace",
+    "Test sign-in configuration",
+    "example.com",
+    "Advanced(sensible defaults; open only if you need to change one)",
+    "Audit log Records kept 365 days"
+   ],
+   "kbSwitch": {
+    "focus": {
+     "name": "Audit log Records kept 365 days",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      25,
+      188,
+      650,
+      44
+     ],
+     "inView": true
+    },
+    "open": 1,
+    "openTitle": "Audit log"
+   }
+  },
+  "auditTyping": {
+   "before": {
+    "value": "365",
+    "head": "Audit log Records kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 597,
+     "y": 400,
+     "right": 659,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": true,
+     "bg": "rgba(0, 0, 0, 0)",
+     "colour": "rgb(55, 53, 47)",
+     "opacity": "0.5",
+     "sticky": "static",
+     "dirty": false,
+     "belowLastField": 54,
+     "gapToRowBottom": 17,
+     "note": null,
+     "alert": null
+    }
+   },
+   "typed": {
+    "value": "90",
+    "head": "Audit log Records kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 597,
+     "y": 400,
+     "right": 659,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": true,
+     "bg": "rgba(0, 0, 0, 0)",
+     "colour": "rgb(55, 53, 47)",
+     "opacity": "0.5",
+     "sticky": "static",
+     "dirty": false,
+     "belowLastField": 54,
+     "gapToRowBottom": 17,
+     "note": null,
+     "alert": null
+    }
+   },
+   "closedHead": "Audit log Records kept 365 days",
+   "reopened": {
+    "value": "90"
+   },
+   "reloaded": {
+    "value": "365"
+   }
+  },
+  "unsavedClickSave": {
+   "before": {
+    "head": "Audit log Records kept 365 days, unsaved changes",
+    "save": {
+     "label": "Save",
+     "x": 597,
+     "y": 413,
+     "right": 659,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": false,
+     "bg": "rgb(27, 118, 208)",
+     "colour": "rgb(255, 255, 255)",
+     "opacity": "1",
+     "sticky": "sticky",
+     "dirty": true,
+     "belowLastField": 67,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "afterClick": {
+    "head": "Audit log Records kept 365 days, unsaved changes",
+    "save": {
+     "label": "Save",
+     "x": 597,
+     "y": 413,
+     "right": 659,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": false,
+     "bg": "rgb(24, 103, 180)",
+     "colour": "rgb(255, 255, 255)",
+     "opacity": "1",
+     "sticky": "sticky",
+     "dirty": true,
+     "belowLastField": 67,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "auditHeadAfterOpeningSso": "Audit log Records kept 365 days, unsaved changes",
+   "open": 1
+  },
+  "open-kb": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge",
+     "top": 72,
+     "height": 933,
+     "bottom": 1005,
+     "save": {
+      "label": "Save",
+      "x": 597,
+      "y": 953,
+      "right": 659,
+      "w": 62,
+      "h": 36,
+      "inView": false,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": -453,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 488,
+       "x": 58,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 953,
+       "x": 597,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.47
+  },
+  "open-kb-unsaved": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge, unsaved changes",
+     "top": 72,
+     "height": 942,
+     "bottom": 1014,
+     "save": {
+      "label": "Save",
+      "x": 597,
+      "y": 853,
+      "right": 659,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": -553,
+      "gapToRowBottom": 126,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 488,
+       "x": 58,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 853,
+       "x": 597,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.48
+  },
+  "open-sso": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Single sign-on",
+     "head": "Single sign-on Microsoft, verified",
+     "top": 130,
+     "height": 784,
+     "bottom": 913,
+     "save": {
+      "label": "Save",
+      "x": 597,
+      "y": 861,
+      "right": 659,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": -150,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test sign-in configuration",
+       "y": 586,
+       "x": 58,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 861,
+       "x": 597,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.31
+  },
+  "open-sso-unverified": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Single sign-on",
+     "head": "Single sign-on Microsoft, unverified",
+     "top": 130,
+     "height": 784,
+     "bottom": 913,
+     "save": {
+      "label": "Save",
+      "x": 597,
+      "y": 861,
+      "right": 659,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": -150,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test sign-in configuration",
+       "y": 586,
+       "x": 58,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 861,
+       "x": 597,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.31
+  },
+  "open-audit": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days",
+     "top": 187,
+     "height": 265,
+     "bottom": 452,
+     "save": {
+      "label": "Save",
+      "x": 597,
+      "y": 400,
+      "right": 659,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": 54,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 400,
+       "x": 597,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-audit-unsaved": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days, unsaved changes",
+     "top": 187,
+     "height": 274,
+     "bottom": 461,
+     "save": {
+      "label": "Save",
+      "x": 597,
+      "y": 413,
+      "right": 659,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": 67,
+      "gapToRowBottom": 13,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 413,
+       "x": 597,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-audit-saving": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days, unsaved changes",
+     "top": 187,
+     "height": 274,
+     "bottom": 461,
+     "save": {
+      "label": "Saving…",
+      "x": 573,
+      "y": 413,
+      "right": 659,
+      "w": 86,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "0.5",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": 67,
+      "gapToRowBottom": 13,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Saving…",
+       "y": 413,
+       "x": 573,
+       "disabled": true,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-audit-saved": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 90 days",
+     "top": 187,
+     "height": 265,
+     "bottom": 452,
+     "save": {
+      "label": "Save",
+      "x": 597,
+      "y": 400,
+      "right": 659,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": 54,
+      "gapToRowBottom": 17,
+      "note": {
+       "text": "Saved",
+       "colour": "rgb(51, 123, 88)",
+       "x": 551,
+       "y": 409
+      },
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 400,
+       "x": 597,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-audit-save-failed": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days, unsaved changes",
+     "top": 187,
+     "height": 329,
+     "bottom": 516,
+     "save": {
+      "label": "Save",
+      "x": 597,
+      "y": 467,
+      "right": 659,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": 121,
+      "gapToRowBottom": 13,
+      "note": null,
+      "alert": {
+       "text": "Could not save. Your change is still here.",
+       "y": 413,
+       "inView": true
+      }
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 467,
+       "x": 597,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-kb-saving": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge, unsaved changes",
+     "top": 72,
+     "height": 942,
+     "bottom": 1014,
+     "save": {
+      "label": "Saving…",
+      "x": 573,
+      "y": 853,
+      "right": 659,
+      "w": 86,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "0.5",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": -553,
+      "gapToRowBottom": 126,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 488,
+       "x": 58,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Saving…",
+       "y": 853,
+       "x": 573,
+       "disabled": true,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.48
+  },
+  "open-kb-saved": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge",
+     "top": 72,
+     "height": 933,
+     "bottom": 1005,
+     "save": {
+      "label": "Save",
+      "x": 597,
+      "y": 953,
+      "right": 659,
+      "w": 62,
+      "h": 36,
+      "inView": false,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": -453,
+      "gapToRowBottom": 17,
+      "note": {
+       "text": "Saved",
+       "colour": "rgb(51, 123, 88)",
+       "x": 551,
+       "y": 962
+      },
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 488,
+       "x": 58,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 953,
+       "x": 597,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.47
+  },
+  "open-kb-save-failed": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge, unsaved changes",
+     "top": 72,
+     "height": 997,
+     "bottom": 1069,
+     "save": {
+      "label": "Save",
+      "x": 597,
+      "y": 853,
+      "right": 659,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": -553,
+      "gapToRowBottom": 181,
+      "note": null,
+      "alert": {
+       "text": "Could not save. Your change is still here.",
+       "y": 798,
+       "inView": true
+      }
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 488,
+       "x": 58,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 853,
+       "x": 597,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.54
+  },
+  "open-marketplace": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Marketplace",
+     "head": "Marketplace On: your people can add skills as Claude plugins",
+     "top": 245,
+     "height": 263,
+     "bottom": 507,
+     "save": null,
+     "actions": [
+      {
+       "label": "Go to step 1: Add manually",
+       "y": 491,
+       "x": 55,
+       "disabled": false,
+       "bg": "rgb(244, 243, 240)"
+      },
+      {
+       "label": "Go to step 2: Configure",
+       "y": 491,
+       "x": 173,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 3: Connect",
+       "y": 491,
+       "x": 291,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 4: Instance",
+       "y": 491,
+       "x": 409,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 5: Connector",
+       "y": 491,
+       "x": 527,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "",
+       "y": 1135,
+       "x": 71,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "",
+       "y": 1135,
+       "x": 554,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      },
+      {
+       "label": "Mark as not registered",
+       "y": 462,
+       "x": 41,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-told": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "What agents are told",
+     "head": "What agents are told Includes your description of the knowledge base",
+     "top": 302,
+     "height": 279,
+     "bottom": 581,
+     "save": null,
+     "actions": [
+      {
+       "label": "Edit description",
+       "y": 536,
+       "x": 521,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-apps": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "App registrations",
+     "head": "App registrations 1 secret expired",
+     "top": 360,
+     "height": 334,
+     "bottom": 694,
+     "save": null,
+     "actions": [
+      {
+       "label": "Extend 1 year",
+       "y": 475,
+       "x": 500,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "More actions for Acme Copilot",
+       "y": 475,
+       "x": 618,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Extend 1 year",
+       "y": 532,
+       "x": 500,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "More actions for Acme Copilot (test)",
+       "y": 533,
+       "x": 618,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "More actions for Helpdesk assistant",
+       "y": 590,
+       "x": 618,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Register app",
+       "y": 649,
+       "x": 41,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-two-asked": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days",
+     "top": 187,
+     "height": 265,
+     "bottom": 452,
+     "save": {
+      "label": "Save",
+      "x": 597,
+      "y": 400,
+      "right": 659,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": 54,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 400,
+       "x": 597,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-fresh-marketplace": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Marketplace",
+     "head": "Marketplace Optional, off",
+     "top": 245,
+     "height": 233,
+     "bottom": 477,
+     "save": null,
+     "actions": [
+      {
+       "label": "Go to step 1: Add manually",
+       "y": 491,
+       "x": 55,
+       "disabled": false,
+       "bg": "rgb(244, 243, 240)"
+      },
+      {
+       "label": "Go to step 2: Configure",
+       "y": 491,
+       "x": 173,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 3: Connect",
+       "y": 491,
+       "x": 291,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 4: Instance",
+       "y": 491,
+       "x": 409,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 5: Connector",
+       "y": 491,
+       "x": 527,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "",
+       "y": 1135,
+       "x": 71,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "",
+       "y": 1135,
+       "x": 554,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      },
+      {
+       "label": "Mark as registered",
+       "y": 432,
+       "x": 420,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "open-fresh-told": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "What agents are told",
+     "head": "What agents are told Optional, no description of the knowledge base",
+     "top": 302,
+     "height": 267,
+     "bottom": 569,
+     "save": null,
+     "actions": [
+      {
+       "label": "Edit description",
+       "y": 524,
+       "x": 521,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1
+  },
+  "kbUnsavedAtEnd": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge, unsaved changes",
+     "top": -362,
+     "height": 942,
+     "bottom": 580,
+     "save": {
+      "label": "Save",
+      "x": 597,
+      "y": 532,
+      "right": 659,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": -440,
+      "gapToRowBottom": 13,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 54,
+       "x": 58,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 532,
+       "x": 597,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.48
+  },
+  "hashMarketplace": {
+   "hash": "#marketplace",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 246,
+   "headInView": true,
+   "scrollTop": 0
+  },
+  "hashApps": {
+   "hash": "#app-registrations",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 361,
+   "headInView": true,
+   "scrollTop": 0
+  },
+  "hashAppsFromAudit": {
+   "hash": "#app-registrations",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 361,
+   "headInView": true,
+   "scrollTop": 0
+  },
+  "hover": {
+   "before": "rgba(0, 0, 0, 0)",
+   "after": "rgba(55, 53, 47, 0.05)",
+   "cursor": "pointer"
+  },
+  "consoleErrors": []
+ },
+ "375x812": {
+  "closed": {
+   "page": {
+    "scrollHeight": 812,
+    "clientHeight": 812,
+    "scrollTop": 0,
+    "lastRowBottom": 517,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      17,
+      73,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      17,
+      149,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      17,
+      225,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      17,
+      302,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      17,
+      378,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Secret expired: Acme Copilot fails for 14 people",
+     "expanded": "false",
+     "box": [
+      17,
+      454,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(179, 38, 30)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-soon": {
+   "page": {
+    "scrollHeight": 812,
+    "clientHeight": 812,
+    "scrollTop": 0,
+    "lastRowBottom": 517,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      17,
+      73,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      17,
+      149,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      17,
+      225,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      17,
+      302,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      17,
+      378,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Acme Copilot (test): secret expires in 12 days",
+     "expanded": "false",
+     "box": [
+      17,
+      454,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(55, 53, 47)",
+     "dot": true
+    }
+   ]
+  },
+  "closed-ok": {
+   "page": {
+    "scrollHeight": 812,
+    "clientHeight": 812,
+    "scrollTop": 0,
+    "lastRowBottom": 517,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      17,
+      73,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      17,
+      149,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      17,
+      225,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      17,
+      302,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      17,
+      378,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Acme Copilot and 2 more",
+     "expanded": "false",
+     "box": [
+      17,
+      454,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-error": {
+   "page": {
+    "scrollHeight": 812,
+    "clientHeight": 812,
+    "scrollTop": 0,
+    "lastRowBottom": 517,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      17,
+      73,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      17,
+      149,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      17,
+      225,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      17,
+      302,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      17,
+      378,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Could not load",
+     "expanded": "false",
+     "box": [
+      17,
+      454,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(179, 38, 30)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-fresh": {
+   "page": {
+    "scrollHeight": 812,
+    "clientHeight": 812,
+    "scrollTop": 0,
+    "lastRowBottom": 517,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      17,
+      73,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Optional, not set up",
+     "expanded": "false",
+     "box": [
+      17,
+      149,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept forever",
+     "expanded": "false",
+     "box": [
+      17,
+      225,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "Optional, off",
+     "expanded": "false",
+     "box": [
+      17,
+      302,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Optional, no description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      17,
+      378,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Optional, no apps registered",
+     "expanded": "false",
+     "box": [
+      17,
+      454,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-unverified": {
+   "page": {
+    "scrollHeight": 812,
+    "clientHeight": 812,
+    "scrollTop": 0,
+    "lastRowBottom": 517,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      17,
+      73,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, unverified",
+     "expanded": "false",
+     "box": [
+      17,
+      149,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(55, 53, 47)",
+     "dot": true
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      17,
+      225,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      17,
+      302,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      17,
+      378,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Acme Copilot and 2 more",
+     "expanded": "false",
+     "box": [
+      17,
+      454,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-unsaved": {
+   "page": {
+    "scrollHeight": 812,
+    "clientHeight": 812,
+    "scrollTop": 0,
+    "lastRowBottom": 517,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      17,
+      73,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      17,
+      149,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days, unsaved changes",
+     "expanded": "false",
+     "box": [
+      17,
+      225,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(55, 53, 47)",
+     "dot": true
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      17,
+      302,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      17,
+      378,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Acme Copilot and 2 more",
+     "expanded": "false",
+     "box": [
+      17,
+      454,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    }
+   ]
+  },
+  "closed-long": {
+   "page": {
+    "scrollHeight": 812,
+    "clientHeight": 812,
+    "scrollTop": 0,
+    "lastRowBottom": 550,
+    "fits": true,
+    "overflowX": false
+   },
+   "heads": [
+    {
+     "title": "Knowledge, skills & tools",
+     "status": "Connected to git.acme.com/acme/knowledge",
+     "expanded": "false",
+     "box": [
+      17,
+      73,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Single sign-on",
+     "status": "Microsoft, verified",
+     "expanded": "false",
+     "box": [
+      17,
+      149,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Audit log",
+     "status": "Records kept 365 days",
+     "expanded": "false",
+     "box": [
+      17,
+      225,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "Marketplace",
+     "status": "On: your people can add skills as Claude plugins",
+     "expanded": "false",
+     "box": [
+      17,
+      302,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "What agents are told",
+     "status": "Includes your description of the knowledge base",
+     "expanded": "false",
+     "box": [
+      17,
+      378,
+      341,
+      62
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 1,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(115, 112, 106)",
+     "dot": false
+    },
+    {
+     "title": "App registrations",
+     "status": "Secret expired: acme-copilot-production-tenant-europe-west-3-registered-by-platform-team-2026 fails for 14 people",
+     "expanded": "false",
+     "box": [
+      17,
+      454,
+      341,
+      96
+     ],
+     "titleX": 33,
+     "statusLeft": 33,
+     "statusRight": 320,
+     "statusTop": 34,
+     "titleTop": 12,
+     "statusUnder": true,
+     "statusLines": 3,
+     "chevronX": 328,
+     "titleSize": "13px",
+     "statusSize": "11.5px",
+     "statusColour": "rgb(179, 38, 30)",
+     "dot": false
+    }
+   ]
+  },
+  "stackByClick": [
+   {
+    "clicked": 0,
+    "headTopBefore": 73,
+    "headTopAfter": 73,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "Knowledge, skills & tools",
+    "scrollHeight": 1640,
+    "clientHeight": 812,
+    "scrollTop": 0,
+    "lastRowBottom": 1608,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 1,
+    "headTopBefore": 1240,
+    "headTopAfter": 16,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "Single sign-on",
+    "scrollHeight": 1423,
+    "clientHeight": 812,
+    "scrollTop": 133,
+    "lastRowBottom": 1258,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 2,
+    "headTopBefore": 967,
+    "headTopAfter": 215,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "Audit log",
+    "scrollHeight": 822,
+    "clientHeight": 812,
+    "scrollTop": 10,
+    "lastRowBottom": 780,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 3,
+    "headTopBefore": 564,
+    "headTopAfter": 293,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "Marketplace",
+    "scrollHeight": 821,
+    "clientHeight": 812,
+    "scrollTop": 9,
+    "lastRowBottom": 780,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 4,
+    "headTopBefore": 640,
+    "headTopAfter": 369,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "What agents are told",
+    "scrollHeight": 833,
+    "clientHeight": 812,
+    "scrollTop": 9,
+    "lastRowBottom": 792,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 5,
+    "headTopBefore": 729,
+    "headTopAfter": 445,
+    "headInView": true,
+    "open": 1,
+    "openTitle": "App registrations",
+    "scrollHeight": 945,
+    "clientHeight": 812,
+    "scrollTop": 9,
+    "lastRowBottom": 904,
+    "fits": false,
+    "overflowX": false
+   }
+  ],
+  "stackBackUp": [
+   {
+    "clicked": 4,
+    "headTopBefore": 369,
+    "headTopAfter": 369,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 833,
+    "clientHeight": 812,
+    "scrollTop": 9,
+    "lastRowBottom": 792,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 3,
+    "headTopBefore": 293,
+    "headTopAfter": 293,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 821,
+    "clientHeight": 812,
+    "scrollTop": 9,
+    "lastRowBottom": 780,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 2,
+    "headTopBefore": 216,
+    "headTopAfter": 216,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 822,
+    "clientHeight": 812,
+    "scrollTop": 9,
+    "lastRowBottom": 781,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 1,
+    "headTopBefore": 140,
+    "headTopAfter": 140,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 1423,
+    "clientHeight": 812,
+    "scrollTop": 9,
+    "lastRowBottom": 1382,
+    "fits": false,
+    "overflowX": false
+   },
+   {
+    "clicked": 0,
+    "headTopBefore": 64,
+    "headTopAfter": 64,
+    "headInView": true,
+    "open": 1,
+    "scrollHeight": 1640,
+    "clientHeight": 812,
+    "scrollTop": 9,
+    "lastRowBottom": 1599,
+    "fits": false,
+    "overflowX": false
+   }
+  ],
+  "closedAgain": 0,
+  "fromBottomOfKbClickApps": {
+   "pre": {
+    "page": {
+     "scrollHeight": 1640,
+     "clientHeight": 812,
+     "scrollTop": 828,
+     "lastRowBottom": 780,
+     "fits": false,
+     "overflowX": false
+    },
+    "sso": {
+     "top": 412,
+     "bottom": 474,
+     "inView": true
+    },
+    "apps": {
+     "top": 717,
+     "bottom": 779,
+     "inView": true
+    }
+   },
+   "post": {
+    "page": {
+     "scrollHeight": 945,
+     "clientHeight": 812,
+     "scrollTop": 0,
+     "lastRowBottom": 913,
+     "fits": false,
+     "overflowX": false
+    },
+    "apps": {
+     "top": 454,
+     "bottom": 516,
+     "inView": true
+    },
+    "open": 1,
+    "extendInView": true
+   }
+  },
+  "tabClosed": [
+   "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge [ring]",
+   "Single sign-on Microsoft, verified [ring]",
+   "Audit log Records kept 365 days [ring]",
+   "Marketplace On: your people can add skills as Claude plugins [ring]",
+   "What agents are told Includes your description of the knowledge base [ring]",
+   "App registrations Secret expired: Acme Copilot fails for 14 people [ring]",
+   "null [no ring]"
+  ],
+  "keyboard": {
+   "onApps": {
+    "name": "App registrations Secret expired: Acme Copilot fails for 14 people",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     17,
+     454,
+     341,
+     62
+    ],
+    "inView": true
+   },
+   "afterEnter": {
+    "focus": {
+     "name": "App registrations 1 secret expired",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      17,
+      454,
+      341,
+      62
+     ],
+     "inView": true
+    },
+    "open": true
+   },
+   "tabIntoRow": [
+    "Extend 1 year",
+    "More actions for Acme Copilot",
+    "Extend 1 year",
+    "More actions for Acme Copilot (test)",
+    "More actions for Helpdesk assistant",
+    "Register app",
+    null
+   ],
+   "backOnHead": {
+    "name": "App registrations 1 secret expired",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     17,
+     321,
+     341,
+     62
+    ],
+    "inView": true
+   },
+   "afterSpace": {
+    "focus": {
+     "name": "App registrations Secret expired: Acme Copilot fails for 14 people",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      17,
+      454,
+      341,
+      62
+     ],
+     "inView": true
+    },
+    "open": false
+   },
+   "onSso": {
+    "name": "Single sign-on Microsoft, verified",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     17,
+     149,
+     341,
+     62
+    ],
+    "inView": true
+   },
+   "trailThroughSso": [
+    "https://login.microsoftonline.com/<tenant>/v2.0",
+    "3c1f8e2a-acme-sso",
+    "Saved. Type to replace",
+    "Test sign-in configuration",
+    "example.com",
+    "Advanced(sensible defaults; open only if you need to change one)",
+    "Audit log Records kept 365 days"
+   ],
+   "kbSwitch": {
+    "focus": {
+     "name": "Audit log Records kept 365 days",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      17,
+      215,
+      341,
+      62
+     ],
+     "inView": true
+    },
+    "open": 1,
+    "openTitle": "Audit log"
+   }
+  },
+  "auditTyping": {
+   "before": {
+    "value": "365",
+    "head": "Audit log Records kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 280,
+     "y": 509,
+     "right": 342,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": true,
+     "bg": "rgba(0, 0, 0, 0)",
+     "colour": "rgb(55, 53, 47)",
+     "opacity": "0.5",
+     "sticky": "static",
+     "dirty": false,
+     "belowLastField": 70,
+     "gapToRowBottom": 17,
+     "note": null,
+     "alert": null
+    }
+   },
+   "typed": {
+    "value": "90",
+    "head": "Audit log Records kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 280,
+     "y": 509,
+     "right": 342,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": true,
+     "bg": "rgba(0, 0, 0, 0)",
+     "colour": "rgb(55, 53, 47)",
+     "opacity": "0.5",
+     "sticky": "static",
+     "dirty": false,
+     "belowLastField": 70,
+     "gapToRowBottom": 17,
+     "note": null,
+     "alert": null
+    }
+   },
+   "closedHead": "Audit log Records kept 365 days",
+   "reopened": {
+    "value": "90"
+   },
+   "reloaded": {
+    "value": "365"
+   }
+  },
+  "unsavedClickSave": {
+   "before": {
+    "head": "Audit log Records kept 365 days, unsaved changes",
+    "save": {
+     "label": "Save",
+     "x": 280,
+     "y": 522,
+     "right": 342,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": false,
+     "bg": "rgb(27, 118, 208)",
+     "colour": "rgb(255, 255, 255)",
+     "opacity": "1",
+     "sticky": "sticky",
+     "dirty": true,
+     "belowLastField": 83,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "afterClick": {
+    "head": "Audit log Records kept 365 days, unsaved changes",
+    "save": {
+     "label": "Save",
+     "x": 280,
+     "y": 522,
+     "right": 342,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": false,
+     "bg": "rgb(24, 103, 180)",
+     "colour": "rgb(255, 255, 255)",
+     "opacity": "1",
+     "sticky": "sticky",
+     "dirty": true,
+     "belowLastField": 83,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "auditHeadAfterOpeningSso": "Audit log Records kept 365 days, unsaved changes",
+   "open": 1
+  },
+  "open-kb": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge",
+     "top": 72,
+     "height": 1155,
+     "bottom": 1227,
+     "save": {
+      "label": "Save",
+      "x": 280,
+      "y": 1175,
+      "right": 342,
+      "w": 62,
+      "h": 36,
+      "inView": false,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": -552,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 608,
+       "x": 50,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 1175,
+       "x": 280,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 2.02
+  },
+  "open-kb-unsaved": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge, unsaved changes",
+     "top": 72,
+     "height": 1181,
+     "bottom": 1253,
+     "save": {
+      "label": "Save",
+      "x": 280,
+      "y": 765,
+      "right": 342,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": -979,
+      "gapToRowBottom": 453,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 625,
+       "x": 50,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 765,
+       "x": 280,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 2.05
+  },
+  "open-sso": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Single sign-on",
+     "head": "Single sign-on Microsoft, verified",
+     "top": 148,
+     "height": 938,
+     "bottom": 1087,
+     "save": {
+      "label": "Save",
+      "x": 280,
+      "y": 1034,
+      "right": 342,
+      "w": 62,
+      "h": 36,
+      "inView": false,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": -168,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test sign-in configuration",
+       "y": 691,
+       "x": 50,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 1034,
+       "x": 280,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.75
+  },
+  "open-sso-unverified": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Single sign-on",
+     "head": "Single sign-on Microsoft, unverified",
+     "top": 148,
+     "height": 938,
+     "bottom": 1087,
+     "save": {
+      "label": "Save",
+      "x": 280,
+      "y": 1034,
+      "right": 342,
+      "w": 62,
+      "h": 36,
+      "inView": false,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": -168,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test sign-in configuration",
+       "y": 691,
+       "x": 50,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 1034,
+       "x": 280,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.75
+  },
+  "open-audit": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days",
+     "top": 224,
+     "height": 337,
+     "bottom": 561,
+     "save": {
+      "label": "Save",
+      "x": 280,
+      "y": 509,
+      "right": 342,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": 70,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 509,
+       "x": 280,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.01
+  },
+  "open-audit-unsaved": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days, unsaved changes",
+     "top": 224,
+     "height": 346,
+     "bottom": 570,
+     "save": {
+      "label": "Save",
+      "x": 280,
+      "y": 522,
+      "right": 342,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": 83,
+      "gapToRowBottom": 13,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 522,
+       "x": 280,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.02
+  },
+  "open-audit-saving": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days, unsaved changes",
+     "top": 224,
+     "height": 346,
+     "bottom": 570,
+     "save": {
+      "label": "Saving…",
+      "x": 256,
+      "y": 522,
+      "right": 342,
+      "w": 86,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "0.5",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": 83,
+      "gapToRowBottom": 13,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Saving…",
+       "y": 522,
+       "x": 256,
+       "disabled": true,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.02
+  },
+  "open-audit-saved": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 90 days",
+     "top": 224,
+     "height": 337,
+     "bottom": 561,
+     "save": {
+      "label": "Save",
+      "x": 280,
+      "y": 509,
+      "right": 342,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": 70,
+      "gapToRowBottom": 17,
+      "note": {
+       "text": "Saved",
+       "colour": "rgb(51, 123, 88)",
+       "x": 234,
+       "y": 518
+      },
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 509,
+       "x": 280,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.01
+  },
+  "open-audit-save-failed": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days, unsaved changes",
+     "top": 224,
+     "height": 400,
+     "bottom": 625,
+     "save": {
+      "label": "Save",
+      "x": 280,
+      "y": 576,
+      "right": 342,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": 137,
+      "gapToRowBottom": 13,
+      "note": null,
+      "alert": {
+       "text": "Could not save. Your change is still here.",
+       "y": 522,
+       "inView": true
+      }
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 576,
+       "x": 280,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.09
+  },
+  "open-kb-saving": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge, unsaved changes",
+     "top": 72,
+     "height": 1181,
+     "bottom": 1253,
+     "save": {
+      "label": "Saving…",
+      "x": 256,
+      "y": 765,
+      "right": 342,
+      "w": 86,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "0.5",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": -979,
+      "gapToRowBottom": 453,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 625,
+       "x": 50,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Saving…",
+       "y": 765,
+       "x": 256,
+       "disabled": true,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 2.05
+  },
+  "open-kb-saved": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge",
+     "top": 72,
+     "height": 1155,
+     "bottom": 1227,
+     "save": {
+      "label": "Save",
+      "x": 280,
+      "y": 1175,
+      "right": 342,
+      "w": 62,
+      "h": 36,
+      "inView": false,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": -552,
+      "gapToRowBottom": 17,
+      "note": {
+       "text": "Saved",
+       "colour": "rgb(51, 123, 88)",
+       "x": 234,
+       "y": 1184
+      },
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 608,
+       "x": 50,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 1175,
+       "x": 280,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 2.02
+  },
+  "open-kb-save-failed": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge, unsaved changes",
+     "top": 72,
+     "height": 1235,
+     "bottom": 1307,
+     "save": {
+      "label": "Save",
+      "x": 280,
+      "y": 765,
+      "right": 342,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": -979,
+      "gapToRowBottom": 507,
+      "note": null,
+      "alert": {
+       "text": "Could not save. Your change is still here.",
+       "y": 710,
+       "inView": true
+      }
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": 625,
+       "x": 50,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 765,
+       "x": 280,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 2.12
+  },
+  "open-marketplace": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Marketplace",
+     "head": "Marketplace On: your people can add skills as Claude plugins",
+     "top": 301,
+     "height": 336,
+     "bottom": 636,
+     "save": null,
+     "actions": [
+      {
+       "label": "Go to step 1: Add manually",
+       "y": 666,
+       "x": 47,
+       "disabled": false,
+       "bg": "rgb(244, 243, 240)"
+      },
+      {
+       "label": "Go to step 2: Configure",
+       "y": 666,
+       "x": 103,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 3: Connect",
+       "y": 666,
+       "x": 159,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 4: Instance",
+       "y": 666,
+       "x": 216,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 5: Connector",
+       "y": 666,
+       "x": 272,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "",
+       "y": 1151,
+       "x": 59,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "",
+       "y": 1151,
+       "x": 241,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      },
+      {
+       "label": "Mark as not registered",
+       "y": 591,
+       "x": 33,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.01
+  },
+  "open-told": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "What agents are told",
+     "head": "What agents are told Includes your description of the knowledge base",
+     "top": 377,
+     "height": 348,
+     "bottom": 725,
+     "save": null,
+     "actions": [
+      {
+       "label": "Edit description",
+       "y": 680,
+       "x": 204,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.03
+  },
+  "open-apps": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "App registrations",
+     "head": "App registrations 1 secret expired",
+     "top": 453,
+     "height": 460,
+     "bottom": 913,
+     "save": null,
+     "actions": [
+      {
+       "label": "Extend 1 year",
+       "y": 662,
+       "x": 46,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "More actions for Acme Copilot",
+       "y": 601,
+       "x": 301,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Extend 1 year",
+       "y": 756,
+       "x": 46,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "More actions for Acme Copilot (test)",
+       "y": 711,
+       "x": 301,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "More actions for Helpdesk assistant",
+       "y": 805,
+       "x": 301,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Register app",
+       "y": 868,
+       "x": 33,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.16
+  },
+  "open-two-asked": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Audit log",
+     "head": "Audit log Records kept 365 days",
+     "top": 224,
+     "height": 337,
+     "bottom": 561,
+     "save": {
+      "label": "Save",
+      "x": 280,
+      "y": 509,
+      "right": 342,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": true,
+      "bg": "rgba(0, 0, 0, 0)",
+      "colour": "rgb(55, 53, 47)",
+      "opacity": "0.5",
+      "sticky": "static",
+      "dirty": false,
+      "belowLastField": 70,
+      "gapToRowBottom": 17,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Save",
+       "y": 509,
+       "x": 280,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.01
+  },
+  "open-fresh-marketplace": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Marketplace",
+     "head": "Marketplace Optional, off",
+     "top": 301,
+     "height": 336,
+     "bottom": 636,
+     "save": null,
+     "actions": [
+      {
+       "label": "Go to step 1: Add manually",
+       "y": 666,
+       "x": 47,
+       "disabled": false,
+       "bg": "rgb(244, 243, 240)"
+      },
+      {
+       "label": "Go to step 2: Configure",
+       "y": 666,
+       "x": 103,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 3: Connect",
+       "y": 666,
+       "x": 159,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 4: Instance",
+       "y": 666,
+       "x": 216,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Go to step 5: Connector",
+       "y": 666,
+       "x": 272,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "",
+       "y": 1151,
+       "x": 59,
+       "disabled": true,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "",
+       "y": 1151,
+       "x": 241,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      },
+      {
+       "label": "Mark as registered",
+       "y": 591,
+       "x": 33,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.01
+  },
+  "open-fresh-told": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "What agents are told",
+     "head": "What agents are told Optional, no description of the knowledge base",
+     "top": 377,
+     "height": 336,
+     "bottom": 713,
+     "save": null,
+     "actions": [
+      {
+       "label": "Edit description",
+       "y": 668,
+       "x": 204,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      }
+     ]
+    }
+   ],
+   "screens": 1.01
+  },
+  "kbUnsavedAtEnd": {
+   "open": 1,
+   "rows": [
+    {
+     "title": "Knowledge, skills & tools",
+     "head": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge, unsaved changes",
+     "top": -782,
+     "height": 1181,
+     "bottom": 399,
+     "save": {
+      "label": "Save",
+      "x": 280,
+      "y": 350,
+      "right": 342,
+      "w": 62,
+      "h": 36,
+      "inView": true,
+      "disabled": false,
+      "bg": "rgb(27, 118, 208)",
+      "colour": "rgb(255, 255, 255)",
+      "opacity": "1",
+      "sticky": "sticky",
+      "dirty": true,
+      "belowLastField": -540,
+      "gapToRowBottom": 13,
+      "note": null,
+      "alert": null
+     },
+     "actions": [
+      {
+       "label": "Test connection",
+       "y": -229,
+       "x": 50,
+       "disabled": false,
+       "bg": "rgba(0, 0, 0, 0)"
+      },
+      {
+       "label": "Save",
+       "y": 350,
+       "x": 280,
+       "disabled": false,
+       "bg": "rgb(27, 118, 208)"
+      }
+     ]
+    }
+   ],
+   "screens": 2.05
+  },
+  "hashMarketplace": {
+   "hash": "#marketplace",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 293,
+   "headInView": true,
+   "scrollTop": 9
+  },
+  "hashApps": {
+   "hash": "#app-registrations",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 321,
+   "headInView": true,
+   "scrollTop": 133
+  },
+  "hashAppsFromAudit": {
+   "hash": "#app-registrations",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 321,
+   "headInView": true,
+   "scrollTop": 133
+  },
+  "hover": {
+   "before": "rgba(0, 0, 0, 0)",
+   "after": "rgba(55, 53, 47, 0.05)",
+   "cursor": "pointer"
+  },
+  "consoleErrors": []
+ }
+}

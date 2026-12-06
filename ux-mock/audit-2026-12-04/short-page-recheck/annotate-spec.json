@@ -1,0 +1,27 @@
+[
+ { "image": "screenshots/closed-ok-1440.png", "out": "annotated/f45-f47-closed-ok-1440.png", "title": "F45, F47. All well: the two statuses readers still question", "scale": 1, "boxes": [
+  { "rect": [771, 254, 276, 29], "label": "F45", "note": "\"On\" is read as the state. Readers cannot read the rest: publish or install, who, skills against plugins." },
+  { "rect": [770, 311, 277, 29], "label": "F47", "note": "Read right. Seven readers ask what else is included." },
+  { "rect": [897, 369, 150, 29], "label": "The name", "note": "Read as three apps. Readers ask what an app registration is: the name, decided by the owner." } ] },
+ { "image": "screenshots/closed-unsaved-1440.png", "out": "annotated/f61-closed-unsaved-1440.png", "title": "F61. An edit not saved: which value is in force, 365 or the new one?", "scale": 1, "boxes": [
+  { "rect": [794, 196, 253, 29], "label": "F61", "note": "One reader took 365 days for the edit that is not saved yet. Two more could not tell." } ] },
+ { "image": "screenshots/x-kb-saved-1440.png", "out": "annotated/f62-kb-saved-1440.png", "title": "F62. Knowledge row right after Save, 1440 by 900: nothing in view says it was saved", "scale": 1, "boxes": [
+  { "rect": [361, 840, 718, 60], "label": "F62", "note": "The bar with Save was here. \"Saved\" is now at y 929, below the window." },
+  { "rect": [787, 84, 260, 24], "label": "Head", "note": "Only \", unsaved changes\" went away." } ] },
+ { "image": "screenshots/audit-save-failed-1440.png", "out": "annotated/f65-audit-save-failed-1440.png", "title": "F65. After a failed save the button has moved 54px down", "scale": 1, "boxes": [
+  { "rect": [1001, 413, 62, 36], "label": "Before", "note": "Where Save was when it was pressed. The pointer is now on the failure line." },
+  { "rect": [1001, 467, 62, 36], "label": "After", "note": "Where Save is now." } ] },
+ { "image": "screenshots/apps-extend-failed-375.png", "out": "annotated/f66-extend-failed-375.png", "title": "F66. At 375 the failed line leaves one word alone (caused by F54's fix)", "scale": 1, "boxes": [
+  { "rect": [46, 621, 243, 33], "label": "F66", "note": "\"fail\" alone on the second line." } ] },
+ { "image": "screenshots/closed-fresh-1440.png", "out": "annotated/f48-f67-closed-fresh-1440.png", "title": "F48, F67. A fresh deployment: four rows say Optional, one does not", "scale": 1, "boxes": [
+  { "rect": [922, 196, 125, 29], "label": "F67", "note": "Five of six readers pause here: a default or a choice? Should I change it?" },
+  { "rect": [778, 311, 269, 29], "label": "First action", "note": "Four of six readers open this row first, as the most useful gap. None calls it required." } ] },
+ { "image": "screenshots/apps-other-1440.png", "out": "annotated/f52-other-1440.png", "title": "F52. The Register dialog filled for another agent: all three readers list the redirect field", "scale": 1, "boxes": [
+  { "rect": [509, 446, 422, 69], "label": "F52", "note": "\"I can't tell whether this app needs one, or what happens if I get it wrong.\"" } ] },
+ { "image": "screenshots/x-kb-unsaved-focus-under-bar-375.png", "out": "annotated/f68-focus-under-bar-375.png", "title": "F68. Keyboard at 375: the field that has focus is under the stuck Save bar", "scale": 1, "boxes": [
+  { "rect": [17, 752, 341, 60], "label": "F68", "note": "The Knowledge folder field has focus. It is behind this bar (y 769 to 806)." } ] },
+ { "image": "screenshots/closed-unverified-1440.png", "out": "annotated/f69-closed-unverified-1440.png", "title": "F69. Sign-on not verified", "scale": 1, "boxes": [
+  { "rect": [905, 139, 142, 29], "label": "F69", "note": "Four of four readers open this row first. One asks what is not verified and whether sign-on works meanwhile." } ] },
+ { "image": "screenshots/closed-1440.png", "out": "annotated/f46-closed-1440.png", "title": "F46. A secret expired: every reader opens this row. Three of ten ask what fails", "scale": 1, "boxes": [
+  { "rect": [774, 369, 273, 29], "label": "F46", "note": "The app is named and the people are counted. \"Fails\": signing in, or the app itself?" } ] }
+]

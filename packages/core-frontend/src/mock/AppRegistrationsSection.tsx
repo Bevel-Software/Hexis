@@ -152,12 +152,12 @@ function secretLine(r: Registration, noExpiry: boolean, failed: boolean, lean = 
   // A failure is said on the registration it was for, where its button is, with the next step.
   if (failed)
     return lean
-      ? 'Could not extend the secret, sign‑ins still fail'
+      ? 'Could not extend the secret, sign‑ins still\u00a0fail'
       : 'Could not extend the secret, sign‑ins still fail. Try again';
   if (noExpiry) return `Registered ${formatRelativeTime(r.registeredAt)}`;
   // One line per row in the lean variant: how many people it hits is said where it matters, on the broken one.
   if (r.secret === 'expired' && lean)
-    return `Secret expired ${formatRelativeTime(r.expiresAt)}, none of its ${r.users}\u00a0people can sign in`;
+    return `Secret expired ${formatRelativeTime(r.expiresAt)}, the ${r.users}\u00a0people who sign in with it cannot`;
   if (r.secret === 'expired') return `Secret expired ${formatRelativeTime(r.expiresAt)}, sign‑ins fail`;
   if (r.secret === 'soon') return `Secret expires in ${Math.round((r.expiresAt - now) / DAY)}\u00a0days`;
   // The same secret goes on working: say so, or the admin goes looking in the agent's settings.

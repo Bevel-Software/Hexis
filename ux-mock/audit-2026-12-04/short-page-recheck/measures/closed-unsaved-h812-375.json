@@ -1,0 +1,192 @@
+{
+  "area": {
+    "readingWords": 1,
+    "sentences": [],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [],
+      "quiet": 6
+    },
+    "textSizes": {
+      "13": 96,
+      "15": 10,
+      "11.5": 215
+    },
+    "textStyles": 4,
+    "boxes": 6
+  },
+  "viewport": [
+    375,
+    812
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 48,
+  "controls": 6,
+  "filled": [],
+  "fontSizes": {
+    "13": 96,
+    "15": 10,
+    "11.5": 215
+  },
+  "fontWeights": {
+    "400": 177,
+    "500": 38,
+    "600": 106
+  },
+  "boxes": 6,
+  "shadows": 0,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 17,
+      "count": 6
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 6,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "Deployment",
+          "box": [
+            16,
+            32,
+            88,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "14": 5
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      375,
+      549
+    ],
+    "title": [
+      16,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      16,
+      72,
+      343,
+      64
+    ],
+    "rowSso": [
+      16,
+      148,
+      343,
+      64
+    ],
+    "rowAudit": [
+      16,
+      224,
+      343,
+      64
+    ],
+    "rowMarket": [
+      16,
+      301,
+      343,
+      64
+    ],
+    "rowTold": [
+      16,
+      377,
+      343,
+      64
+    ],
+    "rowApps": [
+      16,
+      453,
+      343,
+      64
+    ],
+    "headApps": [
+      17,
+      454,
+      341,
+      62
+    ],
+    "statusApps": [
+      33,
+      487,
+      287,
+      17
+    ],
+    "statusMarket": [
+      33,
+      335,
+      287,
+      17
+    ],
+    "statusTold": [
+      33,
+      411,
+      287,
+      17
+    ],
+    "statusSso": [
+      33,
+      183,
+      287,
+      17
+    ],
+    "statusAudit": [
+      33,
+      259,
+      287,
+      17
+    ],
+    "openRow": null,
+    "openHead": null,
+    "save": null,
+    "saveHolder": null,
+    "dialog": null,
+    "list": null,
+    "extend": null,
+    "register": null,
+    "menu": null
+  },
+  "share": {
+    "shell": 67.6,
+    "title": 0.7,
+    "rowKb": 7.2,
+    "rowSso": 7.2,
+    "rowAudit": 7.2,
+    "rowMarket": 7.2,
+    "rowTold": 7.2,
+    "rowApps": 7.2,
+    "headApps": 7,
+    "statusApps": 1.6,
+    "statusMarket": 1.6,
+    "statusTold": 1.6,
+    "statusSso": 1.6,
+    "statusAudit": 1.6
+  }
+}
