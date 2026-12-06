@@ -7,11 +7,15 @@ import type { Server as HttpServer } from 'node:http';
  * backend idle for much longer (Traefik 90 s, nginx and AWS ALB 60 s), so
  * between the server's 5 seconds and the proxy's limit the proxy holds a
  * socket the server already closed. The next request it sends there fails
- * with a reset, and a POST with a body (an MCP call among them) is never
- * retried: the client sees a dropped connection or a 502. 120 seconds is
- * longer than the default pools of the proxies above, so with their defaults
- * the proxy lets go first. A proxy configured with a longer idle pool must be
- * set below this value, or the same reset returns.
+ * with a reset. Whether the proxy sends that request again depends on the
+ * proxy and its configuration. HTTP advises against resending a request
+ * whose method is not idempotent, such as a POST (every MCP call is one),
+ * unless the sender knows it is safe to repeat or was never applied. A
+ * request the proxy does not resend reaches the client as a dropped
+ * connection or a 502. 120 seconds is longer than the default pools of the
+ * proxies above, so with their defaults the proxy lets go first. A proxy
+ * configured with a longer idle pool must be set below this value, or the
+ * same reset returns.
  */
 export const HTTP_KEEP_ALIVE_TIMEOUT_MS = 120_000;
 
