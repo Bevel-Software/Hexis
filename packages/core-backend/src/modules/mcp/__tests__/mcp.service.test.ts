@@ -3,11 +3,9 @@ import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { CallTemplate } from '@utcp/sdk';
 import { McpService } from '../mcp.service.js';
-import { SpillStore } from '../../workspace/index.js';
+import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 import { createManualRoutes, ToolRegistry, GUIDE_FIRST_SENTENCE } from '../../tool-registry/index.js';
 import { toolDef } from '../../tool-helpers/index.js';
 import type { AgentEventInput, IAgentEventRecorder } from '../../audit/index.js';
@@ -31,6 +29,8 @@ let httpServer: HttpServer | undefined;
 const cleanups: Array<() => Promise<void>> = [];
 /** Every loopback call the skill routes saw this test, in order — with its body. */
 let skillRequests: { tool: string; body: Record<string, unknown> }[] = [];
+/** How each call of the `slow` route this test ended: answered, or cut off by its caller first. */
+let slowCalls: Promise<'answered' | 'cut off'>[] = [];
 
 // Module-hosted tool endpoints + their registered defs: a stand-in echo `ask`
 // (mirrors the real `{text, sessionId}` contract) and an erroring `boom`.
@@ -55,14 +55,15 @@ async function setup(deps?: {
   auditRecorder?: IAgentEventRecorder;
   /** The agent connection an OAuth caller arrived through (with `tokenId: null`). */
   connectionId?: string | null;
-  /** The agent the credential connects as; absent = Everything. */
-  agentPath?: string | null;
+  /** The bot the credential connects as; absent = Myself. */
+  botUserId?: string | null;
   /** Released skills listed beside `rfi` — listed only: `get_skill` answers not-found for them. */
   listedOnly?: { name: string; description: string; path: string }[];
   /** `list_skills` accepts the request and never answers: a hung loopback. */
   skillsHang?: boolean;
 }) {
   skillRequests = [];
+  slowCalls = [];
   const registry = new ToolRegistry();
   registry.registerExternalTool(
     toolDef({
@@ -110,6 +111,20 @@ async function setup(deps?: {
     res.json({ text: `echo: ${b.prompt}`, sessionId: typeof b.sessionId === 'string' ? b.sessionId : 'new-sess' });
   });
   app.post('/api/agent/tools/boom', (_req, res) => res.status(500).json({ error: 'kaboom' }));
+  // A tool that answers after `ms` milliseconds (registered as a tool only by
+  // the tests that need it, via `extraTools`).
+  app.post('/api/agent/tools/slow', (req, res) => {
+    const ms = Number((req.body as { ms?: unknown } | undefined)?.ms ?? 0);
+    const timer = setTimeout(() => res.json({ waited: ms }), ms);
+    slowCalls.push(
+      new Promise((resolve) =>
+        res.on('close', () => {
+          clearTimeout(timer);
+          resolve(res.writableEnded ? 'answered' : 'cut off');
+        }),
+      ),
+    );
+  });
   // The two the Audit log's skill classification reads through: a catalog of
   // one skill, and a file read that answers for any path (registered as
   // tools only by the tests that need them, via `extraTools`).
@@ -215,7 +230,7 @@ async function setup(deps?: {
     {
       loopbackBaseUrl: `http://127.0.0.1:${port}`,
       manualName: 'KNOWLEDGE_BASE',
-      spillStore: new SpillStore(join(tmpdir(), 'bevel-test-spills')),
+      parkedResults: fakeParkedResults,
       publicFrontendUrl: 'http://localhost:5173',
       readAgentPreamble: deps?.readAgentPreamble,
     },
@@ -229,7 +244,7 @@ async function setup(deps?: {
   );
   lastService = mcp;
   const tokenId = deps?.tokenId === undefined ? 'tok-1' : deps.tokenId;
-  return connectClient(mcp, tokenId, deps?.connectionId ?? null, deps?.agentPath ?? null);
+  return connectClient(mcp, tokenId, deps?.connectionId ?? null, deps?.botUserId ?? null);
 }
 
 /** The service `setup` built last — for a test that needs a SECOND request against the same service. */
@@ -246,10 +261,16 @@ async function connectClient(
   mcp: McpService,
   tokenId: string | null,
   connectionId: string | null = null,
-  agentPath: string | null = null,
+  botUserId: string | null = null,
 ): Promise<Client> {
   const server = await mcp.createRequestServer(
-    { userId: 'user-A', tokenId, connectionId, agentPath, bearer: 'bevel_testkey' },
+    {
+      userId: 'user-A',
+      tokenId,
+      connectionId,
+      ...(botUserId ? { connectionChoice: { botUserId, agentPath: null } } : {}),
+      bearer: 'bevel_testkey',
+    },
     { jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test-client', version: '0.0.0' } } },
   );
 
@@ -289,11 +310,11 @@ describe('McpService (UTCP→MCP proxy)', () => {
 
   it('opens every served meta-tool with the guide-first sentence, and states the chain rules nowhere on the chain', async () => {
     // What a chained read does to an IMAGE, a failure or a large result is one
-    // of the rules the file tools share, so it is stated once — in the
-    // handshake instructions and in the guide — and each meta-tool, like every
-    // tool of the platform's own, opens with the one sentence saying where.
-    // The clients that drop `instructions` have only descriptions to go on, so
-    // that sentence is their way to the rules.
+    // of the rules the file tools share, so it is stated once, in the guide
+    // (the handshake instructions only point there), and each meta-tool, like
+    // every tool of the platform's own, opens with the one sentence saying
+    // where. The clients that drop `instructions` have only descriptions to go
+    // on, so that sentence is their way to the rules.
     const client = await setup();
     const { tools } = await client.listTools();
     for (const name of ['call_tool_chain', 'list_tools', 'tools_info']) {
@@ -364,6 +385,34 @@ describe('McpService (UTCP→MCP proxy)', () => {
     const client = await setup();
     const res = await client.callTool({ name: 'ghost', arguments: {} });
     expect(res.isError).toBe(true);
+  });
+});
+
+describe('McpService — a call inside a chain runs as long as the chain allows', () => {
+  /** The chain's answer: its parsed JSON when it succeeded, its text when it failed. */
+  async function chain(client: Client, code: string, timeout: number) {
+    const res = await client.callTool({ name: 'call_tool_chain', arguments: { code, timeout } }, undefined, { timeout: 90_000 });
+    const text = (res.content as Array<{ text: string }>)[0].text;
+    return res.isError ? { isError: true as const, text } : { isError: false as const, parsed: JSON.parse(text) };
+  }
+
+  it('completes a call over 30 seconds when the chain\'s timeout allows it', { timeout: 90_000 }, async () => {
+    // Over the http protocol's own fixed limit of 30 seconds, once, with a
+    // real request: what the limit was before this change.
+    const client = await setup({ extraTools: ['slow'] });
+    const answer = await chain(client, 'return KNOWLEDGE_BASE.slow({ body: { ms: 31000 } });', 45_000);
+    expect(answer).toMatchObject({ isError: false, parsed: { success: true, result: { waited: 31000 } } });
+  });
+
+  it('stops a call that runs out of the chain\'s time, names it as the chain wrote it, and lets the server go', async () => {
+    const client = await setup({ extraTools: ['slow'] });
+    const answer = await chain(client, 'return KNOWLEDGE_BASE.slow({ body: { ms: 10000 } });', 2_000);
+    expect(answer.isError).toBe(true);
+    expect((answer as { text: string }).text).toMatch(
+      /`KNOWLEDGE_BASE\.slow` did not answer within about 1\.\d s, the time left in this chain \(timeout 2000 ms\), and was stopped\. Ask it for less in one call/,
+    );
+    expect(slowCalls).toHaveLength(1);
+    await expect(slowCalls[0]).resolves.toBe('cut off');
   });
 });
 
@@ -1016,8 +1065,8 @@ describe('McpService — the Audit log records what an agent calls', () => {
     await expect(client.getPrompt({ name: 'onboard' })).rejects.toThrow(/Unknown skill "onboard"/);
   });
 
-  it('serves a connection narrowed to an agent its skills and nothing beside them', async () => {
-    const client = await setup({ agentPath: 'Agents/support.agent' });
+  it('serves a connection made as a bot its skills, and not the onboarding meant for the person', async () => {
+    const client = await setup({ botUserId: 'bot-support' });
     expect((await client.listPrompts()).prompts.map((p) => p.name)).toEqual(['rfi']);
     await expect(client.getPrompt({ name: 'onboard' })).rejects.toThrow(/Unknown skill "onboard"/);
   });

@@ -35,6 +35,15 @@ import { SHARED_RULES_SECTION, SHARED_RULES_SECTION_ID, defaultBranchSentence } 
 
 export { PREAMBLE_CAP, PREAMBLE_FILE, TOOL_PREFIX_CAP };
 
+/**
+ * The one tool that returns the platform's guide (see `modules/agent-guide`).
+ * Named here, where the text that sends an agent to it is composed, and read
+ * from here by tool-registry's guide-first sentence: tool-registry already
+ * imports this module (`PREFIXED_TOOLS`), and this module imports no value
+ * from any other module, so neither import closes a cycle.
+ */
+export const GET_AGENT_GUIDE_TOOL = 'get_agent_guide';
+
 /** The tools whose descriptions carry the prefix. Every other tool is untouched. */
 export const PREFIXED_TOOLS: ReadonlySet<string> = new Set(['start_session', 'grep', 'list_files', 'read_file']);
 
@@ -58,9 +67,13 @@ export const PLATFORM_HEADER =
   // handshake stays the text an agent gets before it reads the guide, not a
   // second copy of the guide's routing.
   // Said here as well as on the write tools: agents wrote to the default
-  // branch without asking (the agent-guide benchmark, 2026-10-26), and this
-  // text reaches an agent that never fetches the guide.
-  'A write to the default branch is live for everyone: unless the person said where, ask first whether to write there or on a draft. ' +
+  // branch what nobody had asked for (the agent-guide benchmark, 2026-10-26),
+  // and this text reaches an agent that never fetches the guide. It no longer
+  // has the agent ask where a change should go (30 Nov 2026): the person's
+  // access decides that, and a refused write says whether it can be proposed
+  // and how. The guide's own rule for doubt stands (`access-control`), so it
+  // is named here: unsure, the agent proposes, it does not ask.
+  'A write to the default branch is live for everyone: write only what the person asked for, never ask where it should go, and when unsure propose a draft. ' +
   // There is no one calling shape to state: the knowledge-base tools take
   // their arguments under `body`, a tool that calls another service takes them
   // flat, and an agent told one rule for all of them sends a GET with a body.
@@ -80,18 +93,18 @@ export const TOOL_PREFIX_LINE = "This organisation's knowledge base. Search it b
  * The first line of the handshake text, ahead of everything else. Clients cut
  * the instructions they show the model, so the line that must survive the cut
  * comes first: it sends the agent to the guide, the one text that says in full
- * what this deployment is and, for a connection made as an agent, what that
+ * what this deployment is and, for a connection made as a bot, what that
  * connection loads.
  *
  * The same line on every handshake, unconditionally — also on a connection
- * whose `.agent` leaves `get_agent_guide` out of its platform tools. That
+ * whose bot the distribution offers without `get_agent_guide`. That
  * connection is already told the same thing by the sentence its platform
  * tools' descriptions open with (`GUIDE_FIRST_SENTENCE` in tool-registry), so
- * the line adds no case; which tools a narrowed connection loads is the
- * agent configuration's rule, not this text's, and is left as it is.
+ * the line adds no case; which tools a bot's connection loads is the
+ * distribution's rule, not this text's, and is left as it is.
  */
 export const GUIDE_FIRST_LINE =
-  'Before anything else, call `get_agent_guide` and read the guide: it says what this deployment is and what this connection loads.';
+  `Before anything else, call \`${GET_AGENT_GUIDE_TOOL}\` and read the guide: it says what this deployment is and what this connection loads.`;
 
 /**
  * Where the rules every file tool shares are, in place of the rules: they run
@@ -100,7 +113,7 @@ export const GUIDE_FIRST_LINE =
  */
 export const SHARED_RULES_POINTER =
   `The rules every file tool shares (what each kind of file reads and writes as, write modes, uploads, moves and deletes) ` +
-  `are in the guide's "${SHARED_RULES_SECTION}" section: call \`get_agent_guide\` with \`section\` \`${SHARED_RULES_SECTION_ID}\`.`;
+  `are in the guide's "${SHARED_RULES_SECTION}" section: call \`${GET_AGENT_GUIDE_TOOL}\` with \`section\` \`${SHARED_RULES_SECTION_ID}\`.`;
 
 /**
  * The whole platform-owned part of the handshake text: the guide-first line,
@@ -126,20 +139,20 @@ export function platformInstructions(defaultBranch = ''): string {
  * rest and appends `… [truncated]`, so anything beyond it never reaches the
  * model.
  *
- * Not the ceiling on every handshake. A connection made as an agent gets one
- * more line after these instructions, naming the agent by its name and path
+ * Not the ceiling on every handshake. A connection made as a bot gets one
+ * more line after these instructions, naming the bot by its name and address
  * (`describeConnection`, appended by both MCP servers). Neither is bounded,
- * so with a preamble near its cap a long name or path takes the handshake
+ * so with a preamble near its cap a long name or address takes the handshake
  * past this length, and Claude Code cuts the end of that line. The guide-first
  * line still sends the agent to the guide, which says what the connection
- * loads. A test pins the full handshake of a typical agent connection.
+ * loads. A test pins the full handshake of a typical bot connection.
  *
  * Measured, not guessed: Claude Code 2.1.332 (2026-11-26) cuts server
  * instructions at 4,096 characters by default (`CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`
  * overrides it; a claude.ai connector is not cut). Version 2.1.293 cut at
  * 2,048, which is why the opening and the preamble's start must also sit
  * within the first 2,000 characters. They do for any branch name without
- * backticks: the opening is about 1,450 characters with `main` and 1,700
+ * backticks: the opening is about 1,470 characters with `main` and 1,720
  * with a 255-character name. A name made mostly of backticks renders as a
  * longer code span and can push the preamble's start past 2,000, though
  * never past this cap.
@@ -165,7 +178,7 @@ export interface ComposedAgentInstructions {
   toolPrefix: string;
   /** The preamble exceeded {@link PREAMBLE_CAP} and was cut, marker appended. */
   truncated: boolean;
-  /** Length of the stripped preamble BEFORE the cut, so a card can show `N / 1,800`. */
+  /** Length of the stripped preamble BEFORE the cut, so a card can show `N / 1,750`. */
   preambleChars: number;
   /** The prefix exceeded {@link TOOL_PREFIX_CAP} and was cut. */
   toolPrefixTruncated: boolean;

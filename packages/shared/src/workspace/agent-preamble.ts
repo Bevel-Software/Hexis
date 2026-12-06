@@ -19,14 +19,26 @@ export const PREAMBLE_FILE = 'mcp-description.md';
  * UTF-16 units of preamble sent on the handshake before the marker replaces
  * the rest.
  *
- * 1,800 (it was 6,000) so the whole handshake fits the length Claude Code
- * keeps of a server's instructions (`INSTRUCTIONS_CAP` in the backend
- * composer, 4,096): past it the client cut the text, and a description that
- * followed the platform's opening never arrived. The backend test holds the
- * platform opening with the longest default-branch name, this cap and the
- * truncation marker under that length.
+ * 1,750 (it was 6,000) so the composed instructions (the platform's opening,
+ * then this preamble) fit the length Claude Code keeps of a server's
+ * instructions (`INSTRUCTIONS_CAP` in the backend composer, 4,096): past it
+ * the client cut the text, and a description that followed the platform's
+ * opening never arrived. The backend test holds the platform opening with
+ * the longest default-branch name, this cap and the truncation marker under
+ * that length.
+ *
+ * Set from a measurement (2026-12-06): the opening is 2,232 characters with
+ * the default-branch name that renders longest (255 backticks), and the two
+ * line breaks, the break before the marker and the marker take 71 more, which
+ * leaves 1,793. 1,750 is the round number under that. An opening that grows
+ * takes from this cap, and the backend test fails until it does.
+ *
+ * Not a promise about every handshake: a connection made as a bot gets one
+ * more line after the composed instructions, naming the bot, and its length
+ * is not bounded, so with a preamble near this cap that line can end past
+ * 4,096 and Claude Code cuts its end (see `INSTRUCTIONS_CAP`).
  */
-export const PREAMBLE_CAP = 1_800;
+export const PREAMBLE_CAP = 1_750;
 
 /** UTF-16 units of the whole tool prefix (fixed line included). */
 export const TOOL_PREFIX_CAP = 300;

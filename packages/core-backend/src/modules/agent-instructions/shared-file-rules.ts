@@ -73,8 +73,10 @@ const PRE_RENAME_AGENTS_FILE = 'CLAUDE.md';
  *
  * 8,400 since the measurement takes the name that RENDERS longest, not the
  * longest plain one: 255 characters (the bound `kb-fs` enforces) of
- * backticks, which the code span triples (8,315 in all). A CEILING, not a
- * sample, so no deployment's name can push the rules past it.
+ * backticks, which the code span triples (8,317 in all, measured again on
+ * 2026-12-06 with the tmp-folder rule naming the default branch's folder and
+ * saved tool results). A CEILING, not a sample, so no deployment's name can
+ * push the rules past it.
  */
 export const SHARED_FILE_RULES_CAP = 8_400;
 
@@ -135,7 +137,7 @@ export function sharedFileRules(layout: KbLayout, defaultBranch = ''): readonly 
       id: 'workspace-tmp',
       heading: "Files staged in the workspace's tmp folder",
       body:
-        "`__tmp__/<path>` names ONE file YOU staged in the branch workspace's `tmp/` folder (chat attachments land " +
+        "`__tmp__/<path>` names ONE file YOU staged in the branch workspace's `tmp/` folder, or the default branch's (chat attachments and saved tool results land " +
         'there; nobody else\'s staged files are reachable). read_file, file_stat, grep (`path`) and copy_file (`src`) ' +
         'read it as a repository file; it is read-only and never listed — copy_file it to a repository path to keep ' +
         'it. An entry stays up to seven days.',

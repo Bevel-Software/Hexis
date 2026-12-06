@@ -54,8 +54,8 @@ describe('no Hexis tool description is long enough to be cut', () => {
     // comment. A client that stops at 500 must still have the sentence saying
     // what the tool does — what it loses is the tail. The shared rules are
     // stated in the guide (which the opener sends every client to, including
-    // the description-only ones this cut is about) and, for the clients that
-    // honour it, in the handshake instructions as well. Lowering
+    // the description-only ones this cut is about); the handshake
+    // instructions point at them and do not repeat them. Lowering
     // the cap to 500 would not buy this; only order does.
     const late = (await hexisTools())
       .map((t) => ({ tool: t.name, endsAt: firstSentenceEnd(t) }))

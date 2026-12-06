@@ -22,8 +22,8 @@ is where the owners of the files approve, so a delete on your draft deletes
 for everyone only once they accept it.
 
 **On a protected branch, write access is checked per file.** If you may write
-every file a change touches, it lands directly; ask the person first. If not,
-the write is refused, and the refusal says how to propose it instead.
+every file a change touches, it lands directly; do not ask where it should go.
+If not, the write is refused, and the refusal says how to propose it instead.
 
 **An example.** A team keeps its specs in `{{knowledgeBaseDir}}/Products/Search/`,
 whose `access.md` is:

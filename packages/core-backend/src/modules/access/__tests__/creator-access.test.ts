@@ -35,6 +35,11 @@ function stubWorkspaceService(workspaceDir: string): WorkspaceService {
       if (id !== WS) throw new Error(`unexpected workspace ${id}`);
       return workspaceDir;
     },
+    readPlaceOf: async (id: string) => {
+      if (id !== WS) throw new Error(`unexpected workspace ${id}`);
+      const repoDir = path.join(workspaceDir, KB);
+      return { repoDir, gitDir: repoDir, store: null };
+    },
     readFile: async (_id: string, wsRel: string) =>
       fs.readFile(path.join(workspaceDir, wsRel), 'utf-8'),
     readFileBinary: async (_id: string, wsRel: string) => fs.readFile(path.join(workspaceDir, wsRel)),

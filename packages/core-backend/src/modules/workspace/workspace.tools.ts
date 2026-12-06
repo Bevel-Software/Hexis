@@ -1,5 +1,5 @@
 import nodeFs from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { dirname as pathDirname, isAbsolute, join, relative, sep } from 'node:path';
 import AdmZip from 'adm-zip';
 import type { Router, RequestHandler } from 'express';
 import type { LocalFilesystem } from '@mastra/core/workspace';
@@ -15,7 +15,8 @@ import type { IRoutineWritePolicy } from './routine-write-policy.js';
 import type { ToolHandlerFactory } from '../tool-helpers/index.js';
 import { requireInternalSource, requireExternalSource } from '../tool-auth/index.js';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
-import { GitInternalsError, VersionControlValidationError } from '../../shared/domain-errors.js';
+import { GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
+import { landingObstacle } from './landing-obstacle.js';
 // Leaf-level shared primitive (same exception `workspace.service.ts` already
 // relies on) — not a version-control service, so this stays inside the module boundary.
 import {
@@ -23,19 +24,20 @@ import {
   assertRepoRootNameFree,
   assertRepoRootNameFreeArgs,
   hasControlCharacter,
-  isInsideRepo,
   isTmpRef,
   normalizePathArgs,
   normalizeWorkspacePath,
 } from '../kb-fs/index.js';
 import { GitGuardedFilesystem, MoveLockedError, MoveRacedError, type LockingFilesystem } from '../kb-fs/index.js';
 import { assertNoGitInternalsSegment, assertNotGitInternals, hasGitInternalsSegment } from '../../shared/git-internals.js';
-import { isRolesYamlPath, toKbRelative, resolveReadableMap, AccessDeniedError } from '../access-model/index.js';
+import { FIXED_NAME_SOURCES, toKbRelative, resolveReadableMap, AccessDeniedError, unwritableRefusal } from '../access-model/index.js';
 import type { ISessionSink } from './session-sink.js';
-import { isAbsence, type ITreeWalker } from '../../shared/fs.contract.js';
+import { isAbsence, type EntryStat, type ITreeWalker } from '../../shared/fs.contract.js';
+import { StoreLockingFilesystem } from './store-locking-filesystem.js';
+import { StoreReadFilesystem } from './store-read-filesystem.js';
+import { DraftSearch, type DraftSearchPlace } from './draft-search.js';
 import type { AccessDecisionSource, AccessTargetKind, IAccessControl } from '../access/index.js';
 import { accessRoster, resolveAccessView, accessMdPathForFolder, fileCarriesAccessRules, governingFolderOf } from '../access/index.js';
-import type { SpillStore } from './spill-store.js';
 import type { DocExtractService } from './file-readers/doc-extract.service.js';
 import { displayPath, type FileKind, type FileReader, type FileReaderRegistry, type ReadOrigin, type ReadResult } from './file-readers/file-reader.js';
 import { fileTypeOf, needsContent } from './file-readers/content-mode.js';
@@ -50,7 +52,7 @@ import {
   isPlatformFolder,
   platformFileCreationRefusal,
   platformFileRefusal,
-  platformFileUploadRefusal,
+  platformFilesByDepth,
   platformFolderRefusal,
   isRepositoryOwnFile,
   repositoryOwnFileDeleteRefusal,
@@ -86,15 +88,25 @@ import type { AgentUploadStore} from './agent-upload.store.js';
 import { type ClaimedUpload } from './agent-upload.store.js';
 import type { IAgentDownloadStore } from './agent-download.store.js';
 import { buildDownload } from './agent-download.builder.js';
-import { DOWNLOAD_MAX_FILES, ZIP_DOWNLOAD_MAX_BYTES } from './workspace.service.js';
 import {
-  isSymlinkZipEntry,
-  isZipNoiseEntry,
-  readZipEntry,
-  zipEntryName,
-  zipEntryNameRefusal,
-  zipEntrySegments,
-} from './zip-entry-rules.js';
+  ArchiveRefusedError,
+  DOWNLOAD_MAX_FILES,
+  ONE_COMMIT_LIMITS,
+  ZIP_DOWNLOAD_MAX_BYTES,
+  type ArchiveEntryJudge,
+  type StoreReadFiles,
+} from './workspace.service.js';
+
+/**
+ * Where the moves and deletes look at a branch: its workspace folder, and,
+ * for a draft with no checkout, its files (its commit with its saves), read
+ * in place of the disk.
+ */
+interface ToolPlace {
+  readonly root: string;
+  readonly files: StoreReadFiles | null;
+}
+import { planZipEntries, type ZipPlanSkip } from './zip-entry-rules.js';
 
 const log = logger('workspace-tools');
 
@@ -228,8 +240,14 @@ async function keepFolderOf(
       try {
         entries = await fs.readdir(dir);
       } catch (err) {
-        if (isAbsence(err)) return;
-        throw err;
+        // A draft with no checkout has a folder while a file is in it: the
+        // removal that emptied the folder took it away, and the placeholder
+        // brings it back. A checkout keeps the emptied folder on disk.
+        if (!isAbsence(err) || !(fs instanceof StoreLockingFilesystem)) {
+          if (isAbsence(err)) return;
+          throw err;
+        }
+        entries = [];
       }
       if (entries.length > 0) return;
       await fs.writeFile(folderPlaceholderPath(dir), '');
@@ -250,12 +268,14 @@ const int = (description: string): JsonSchema => ({ type: 'integer', description
 const str = (description: string): JsonSchema => ({ type: 'string', description });
 
 /**
- * A write to the default branch is live at once, so the agent asks first. Said on the four
- * tools behind 87 of the 91 writes there in the agent-guide benchmark (2026-10-26); `start-here`
- * says it for the other write tools.
+ * A write to the default branch is live at once, so it is only what the person asked for. Said
+ * on the four tools behind 87 of the 91 writes there in the agent-guide benchmark (2026-10-26).
+ * Until 30 Nov 2026 the sentence had the agent ask where the change should go. A person who does
+ * not know the platform cannot answer that, and where their access allows the write the answer
+ * changes nothing; where it does not, the refusal says how to propose it.
  */
-const ASK_BEFORE_DEFAULT_BRANCH =
-  ' On the default branch a write is live for everyone at once: unless the person already said where, ask them first whether to write there or propose it on a draft.';
+const DEFAULT_BRANCH_IS_LIVE =
+  ' On the default branch a write is live for everyone at once: write only what the person asked for, without asking them where it should go.';
 
 /**
  * The upload route, named on every tool that takes content as a JSON string.
@@ -547,19 +567,6 @@ function decideWrite(mode: WriteMode, path: string, exists: boolean): WriteOutco
 const APPLY_ANSWER_CAP = 25;
 
 /**
- * How many entries of one uploaded archive are landed, and how many bytes of
- * uncompressed content in total.
- *
- * Tighter than `unzip`'s own caps on purpose. An apply lands its whole set as
- * ONE commit, which means every entry's bytes are held in memory at once —
- * the property that makes the commit atomic is the one that makes a zip bomb
- * expensive. The upload itself is already bounded by the deployment's upload
- * limit; these bound what that upload is allowed to expand into.
- */
-const APPLY_MAX_ENTRIES = 5_000;
-const APPLY_MAX_TOTAL_BYTES = 128 * 1024 * 1024; // 128 MB uncompressed
-
-/**
  * One path of an upload, as `apply_file_upload` plans it: the bytes to write,
  * or the reason this path is refused before any gate is asked. A refused path
  * carries the name the archive held rather than a workspace path, because for
@@ -570,30 +577,62 @@ interface PlannedUploadPath {
   content?: Buffer;
   error?: string;
   message?: string;
+  /**
+   * Where a refused entry would have landed, when its name gives it a place:
+   * what the archive judge reads to tell whether the refusal decides the
+   * whole upload. Never part of the answer.
+   */
+  at?: string;
+}
+
+/**
+ * The `error` and `message` an upload's path gets for an entry the archive's
+ * plan skipped, or null for a directory entry skipped because a file of the
+ * archive lands at its path: `apply_file_upload` lands no folder of its own (a
+ * folder comes into being with the files under it, the write path mkdirs each
+ * parent), so it ignores that entry as it ignores each directory entry the
+ * plan keeps.
+ */
+function applySkipRefusal(step: ZipPlanSkip): { error: string; message: string } | null {
+  switch (step.reason) {
+    case 'too_many_entries':
+      return {
+        error: 'too_many_entries',
+        message: `This archive holds more than ${ONE_COMMIT_LIMITS.entries} entries; the rest were not applied.`,
+      };
+    case 'invalid_name':
+      return { error: 'invalid_entry', message: step.detail };
+    case 'escapes_destination':
+      return { error: 'invalid_entry', message: 'Path escapes destination' };
+    case 'link':
+      return { error: 'link', message: `"${step.name}" is a symbolic link, not a file; an upload lands files, never links.` };
+    case 'directory_is_a_file':
+      return null;
+    case 'entry_too_large':
+      return {
+        error: 'too_large',
+        message: `This entry expands past the ${ONE_COMMIT_LIMITS.entryBytes} bytes one file may hold in one commit; this entry was not applied.`,
+      };
+    case 'total_too_large':
+      return {
+        error: 'too_large',
+        message: `This archive expands past the ${ONE_COMMIT_LIMITS.totalBytes} byte total the apply lands in one commit; this entry was not applied.`,
+      };
+    case 'unreadable':
+      return { error: 'unreadable_entry', message: `"${step.name}" could not be read: ${step.detail}.` };
+  }
 }
 
 /**
  * Turn a stored upload into one planned path per file.
  *
  * A single file is one path: the destination plus the name it was sent with.
- * A zip is one path per member, with the member's folder structure kept under
- * the destination — judged by the same entry rules `unzip` applies
- * (`zip-entry-rules.ts`), plus one `unzip` does not have: an entry that is a
- * symbolic LINK is refused outright. A zip stores a link as a member whose
- * bytes are its target text, so a reader that ignored the mode bits would
- * write that text out as a file — content nobody sent, under a name that was
- * meant to point elsewhere.
+ * A zip is one path per entry of the archive plan `unzip` lands too
+ * (`planZipEntries`), with the entry's folder structure kept under the
+ * destination. A directory entry is ignored, unless the plan skips it for a
+ * reason a file can be skipped for too (see `applySkipRefusal`).
  */
-/** The refusal an entry gets when the archive would expand past what one commit lands. */
-function tooLargeToApply(): string {
-  return `This archive expands past the ${APPLY_MAX_TOTAL_BYTES} byte total the apply lands in one commit; this entry was not applied.`;
-}
-
-async function planUpload(
-  upload: ClaimedUpload,
-  destination: string,
-  kbDirName: string,
-): Promise<PlannedUploadPath[]> {
+async function planUpload(upload: ClaimedUpload, destination: string): Promise<PlannedUploadPath[]> {
   const bytes = await nodeFs.readFile(upload.absolutePath);
   if (upload.kind !== 'zip') {
     return [{ path: `${destination}/${upload.filename}`, content: bytes }];
@@ -609,62 +648,14 @@ async function planUpload(
     );
   }
   const planned: PlannedUploadPath[] = [];
-  let seen = 0;
-  let totalBytes = 0;
-  for (const entry of zip.getEntries()) {
-    const rawName = zipEntryName(entry.entryName);
-    if (isZipNoiseEntry(rawName)) continue;
-    if (seen >= APPLY_MAX_ENTRIES) {
-      planned.push({
-        path: rawName || '(empty)',
-        error: 'too_many_entries',
-        message: `This archive holds more than ${APPLY_MAX_ENTRIES} entries; the rest were not applied.`,
-      });
+  for (const step of planZipEntries(zip, destination, ONE_COMMIT_LIMITS)) {
+    if (step.kind === 'file') {
+      planned.push({ path: step.target, content: step.data });
       continue;
     }
-    seen++;
-    const nameRefusal = zipEntryNameRefusal(rawName);
-    if (nameRefusal !== null) {
-      planned.push({ path: rawName || '(empty)', error: 'invalid_entry', message: nameRefusal });
-      continue;
-    }
-    if (isSymlinkZipEntry(entry)) {
-      planned.push({
-        path: rawName,
-        error: 'link',
-        message: `"${rawName}" is a symbolic link, not a file; an upload lands files, never links.`,
-      });
-      continue;
-    }
-    // A folder comes into being with the files under it (the write path mkdirs
-    // each parent), so a directory member has nothing of its own to land.
-    if (entry.isDirectory) continue;
-    const segments = zipEntrySegments(rawName);
-    const target = [destination, ...segments].join('/');
-    // Belt and braces: `zipEntryNameRefusal` already refuses a `..` segment
-    // and a root-anchored name, so nothing should reach here that climbs out.
-    // The check stays because the cost of being wrong about that is bytes
-    // landing outside the folder the caller named.
-    if (!target.startsWith(`${destination}/`) || !isInsideRepo(target, kbDirName)) {
-      planned.push({ path: rawName, error: 'invalid_entry', message: 'Path escapes destination' });
-      continue;
-    }
-    // Through the one bounded reader `unzip` uses too, capped at what is left
-    // of the budget: a deflate stream can expand a thousandfold, and the
-    // header's declared size is the archive's claim, not a fact — an entry
-    // declaring ZERO would otherwise be inflated with no cap at all (see
-    // `readZipEntry`). A read that fails is this entry's outcome and no more.
-    const read = readZipEntry(entry, APPLY_MAX_TOTAL_BYTES - totalBytes);
-    if (!read.ok) {
-      planned.push(
-        read.reason === 'too_large'
-          ? { path: rawName, error: 'too_large', message: tooLargeToApply() }
-          : { path: rawName, error: 'unreadable_entry', message: `"${rawName}" could not be read: ${read.detail}.` },
-      );
-      continue;
-    }
-    totalBytes += read.data.byteLength;
-    planned.push({ path: target, content: read.data });
+    // A directory entry the plan keeps is nothing the apply lands (see `applySkipRefusal`).
+    const refusal = step.kind === 'skip' ? applySkipRefusal(step) : null;
+    if (refusal !== null) planned.push({ path: step.name, ...refusal, at: step.target ?? undefined });
   }
   return planned;
 }
@@ -672,7 +663,7 @@ async function planUpload(
 /**
  * Record on `entry` that this path was refused, saying what the gate that
  * refused it said. Four kinds of refusal count as one path's outcome: a
- * typed tool refusal (`exists`, `platform_file`, the mode gate), a permission
+ * typed tool refusal (`exists`, the mode gate), a permission
  * refusal (the caller may not write this path, where the DESTINATION was
  * writable), the git folder in any spelling, and a path-shape refusal from the
  * repository rules. Anything else
@@ -813,25 +804,79 @@ async function searchableText(
  * {@link holdsNul} looks for in the very file that was judged.
  */
 async function grepTextFile(
-  fs: LocalFilesystem,
+  look: GrepLook,
   path: string,
   search: IPatternSearch,
   max: number,
   out: GrepMatch[],
 ): Promise<{ kind: 'searched' } | { kind: 'no-text' } | null> {
   const slash = path.lastIndexOf('/');
-  const scope = await treeScope(fs, slash < 0 ? '' : path.slice(0, slash));
+  const scope = await look.scope(slash < 0 ? '' : path.slice(0, slash));
   const name = path.slice(slash + 1);
-  const absolute = join(scope.cwd, scope.root, name);
-  const judged = await nodeFs.lstat(absolute).catch(() => null);
-  if (judged === null || !judged.isFile()) return null;
+  const judged = await look.regularFile(scope, name);
+  if (judged === null) return null;
   const from = out.length;
   for await (const file of search.files(scope, { only: [name], maxLinesPerFile: max })) {
     for (const l of file.lines) out.push({ path, line: l.line, text: l.text.slice(0, GREP_LINE_CHARS) });
   }
   if (out.length > from) return { kind: 'searched' };
-  const binary = await orNotFound(path, () => holdsNul(absolute, judged, search), 'Nothing to search');
+  const binary = await orNotFound(path, () => judged.holdsNul(search), 'Nothing to search');
   return binary ? { kind: 'no-text' } : { kind: 'searched' };
+}
+
+/**
+ * How grep looks at the files ripgrep searches: on the disk, in the
+ * checkout, or, for a draft with no checkout, in the repository
+ * (`WorkspaceService.searchPlaceOf`), where no folder of the draft is.
+ */
+interface GrepLook {
+  /** Where ripgrep searches the directory `root` (see {@link treeScope}). */
+  scope(root: string): Promise<TreeScope>;
+  /**
+   * The regular file `name` in the scope's directory, links not followed,
+   * with the read that looks for a NUL in that very file; null when no
+   * regular file is there.
+   */
+  regularFile(scope: TreeScope, name: string): Promise<{ holdsNul(search: IPatternSearch): Promise<boolean> } | null>;
+}
+
+/** {@link GrepLook} at a checkout. */
+function diskLook(fs: LocalFilesystem): GrepLook {
+  return {
+    scope: (root) => treeScope(fs, root),
+    regularFile: async (scope, name) => {
+      const absolute = join(scope.cwd, scope.root, name);
+      const judged = await nodeFs.lstat(absolute).catch(() => null);
+      if (judged === null || !judged.isFile()) return null;
+      return { holdsNul: (search) => holdsNul(absolute, judged, search) };
+    },
+  };
+}
+
+/**
+ * {@link GrepLook} at a draft with no checkout: a scope is a folder under the
+ * draft's workspace folder by path (the search maps it onto the folders that
+ * are on disk, `DraftSearch`), held inside the workspace with the links
+ * the repository holds followed, as the disk's are for a checkout.
+ */
+function draftLook(fs: LocalFilesystem, place: DraftSearchPlace): GrepLook {
+  return {
+    scope: async (root) => {
+      const absolute = fs.resolveAbsolutePath(root);
+      const landed = absolute === undefined ? undefined : ((await place.read.realPath(absolute)) ?? absolute);
+      const rel = landed === undefined ? '..' : relative(place.workspaceDir, landed);
+      if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+        throw new ToolError(`"${displayPath(root)}" is outside the workspace.`, 403);
+      }
+      return { cwd: place.workspaceDir, root: rel === '' ? '.' : rel.split(sep).join('/') };
+    },
+    regularFile: async (scope, name) => {
+      const absolute = join(scope.cwd, scope.root, name);
+      const judged = await place.read.lstatOrNull(absolute);
+      if (judged === null || !judged.isFile()) return null;
+      return { holdsNul: (search) => search.charged(async () => (await place.read.readBytes(absolute)).includes(0)) };
+    },
+  };
 }
 
 /** Append the lines `hits` names (0-based indices into `text`'s lines) to `out`, as matches in `path`. */
@@ -923,6 +968,7 @@ async function treeScope(fs: LocalFilesystem, root: string): Promise<TreeScope> 
  */
 async function grepTree(
   fs: LocalFilesystem,
+  look: GrepLook,
   root: string,
   search: IPatternSearch,
   max: number,
@@ -932,7 +978,7 @@ async function grepTree(
   /** A file the search leaves to its caller: never answered, never counted against `max`. */
   skip: (path: string) => boolean = () => false,
 ): Promise<GrepMatch[]> {
-  const scope = await treeScope(fs, root);
+  const scope = await look.scope(root);
   // A folder named with a trailing slash answers the paths it is spelled
   // with everywhere else (`a/b.md`, never `a//b.md`), so the guide's own
   // path and every verdict meet the one spelling.
@@ -1077,9 +1123,8 @@ export function sessionIdInputOf(def: { inputs?: unknown }): { description?: str
  * hook, the access gate, the not-found refusal and the per-extension reader,
  * in that order. Rejects with the same `ToolError`s `read_file` rejects with.
  *
- * `offset`/`limit` and the `__tool_chain_spill__/…` ref are deliberately NOT
- * here: they are `read_file`'s own arguments, not part of what reading a file
- * means.
+ * `offset`/`limit` are deliberately NOT here: they are `read_file`'s own
+ * arguments, not part of what reading a file means.
  */
 export type ReadForTool = (
   branch: string,
@@ -1100,6 +1145,202 @@ export interface WorkspaceToolsPorts {
 }
 
 /**
+ * The paths among `paths` that `email` may NOT write on `branch`, judged
+ * exactly as the lock gate judges them (`VersionControlService.acquireLock`):
+ * on a protected branch only, against the access tree at HEAD, with no rules
+ * at HEAD meaning allow. Empty on a draft branch — changes there reach a
+ * protected branch only through a change request.
+ */
+async function writeBlockedAtHead(
+  accessControl: IAccessControl,
+  kb: KbContext,
+  branch: string,
+  email: string,
+  paths: string[],
+): Promise<string[]> {
+  if (!kb.isProtectedBranch(branch)) return [];
+  const byRel = new Map<string, string>();
+  for (const p of paths) {
+    const rel = toKbRelative(p, kb.kbDirName);
+    if (rel !== null) byRel.set(rel, p);
+  }
+  if (byRel.size === 0) return [];
+  const verdicts = await accessControl.canWriteBatchAtRef(
+    workspaceIdForBranch(branch),
+    'HEAD',
+    email,
+    [...byRel.keys()],
+  );
+  if (!verdicts) return [];
+  return [...byRel].filter(([rel]) => verdicts.get(rel) !== true).map(([, p]) => p);
+}
+
+/**
+ * The refusal the lock gate itself would raise for a path a preflight
+ * already found unwritable: `unwritableRefusal`, the helper the lock calls,
+ * asked about the branch's workspace and about the path relative to the
+ * repository, as `writeBlockedAtHead` asked the write rule.
+ *
+ * Raised as that error rather than as a finished body on purpose: every
+ * proposable tool's handler is wrapped in ONE mapping
+ * (`rethrowAsWriteDenial`), which turns an access refusal into the
+ * `write-denied` answer with whether and how to propose instead. Going
+ * through it means a refusal the preflight found and a refusal the gate
+ * found are the same answer in the same shape, and there is one place that
+ * decides what that shape is.
+ */
+async function writeRefusalAtHead(
+  accessControl: IAccessControl,
+  kbDirName: string,
+  branch: string,
+  path: string,
+  targetKind: 'file' | 'dir',
+  /** The read-before-write gate, when the tools were given one, and the caller. */
+  read: { changeGate?: IChangeReadGate; email: string },
+): Promise<AccessDeniedError> {
+  return unwritableRefusal(
+    { accessControl, changeGate: read.changeGate },
+    workspaceIdForBranch(branch),
+    read.email,
+    { wsPath: path, repoRelative: toKbRelative(path, kbDirName), kind: targetKind },
+  );
+}
+
+/** Whether `err` is a refusal addressed to the caller (a 4xx), rather than something failing. */
+const isCallerRefusal = (err: unknown): err is Error & { status: number } =>
+  hasHttpStatus(err) && err.status >= 400 && err.status < 500;
+
+/**
+ * THE judge of an archive's entries (see `ArchiveEntryJudge`): the one the
+ * agent `unzip` tool and the app's unzip route hand `unzipFile`, and the one
+ * `apply_file_upload` asks about each path of an uploaded file. Of the archive
+ * itself it answers whether the caller may read it, refused as `read_file`
+ * refuses. Per entry it answers for:
+ *
+ *  - the path rules: inside the repository, never the git folder in any
+ *    spelling, never the checkout's own name at the repository root;
+ *  - the platform's rule files. A file the platform reads by its fixed name
+ *    at the root (`roles.yaml`, `groups.yaml`, `synced-groups.yaml`) never
+ *    comes from an archive: an archive carrying one is refused whole. A
+ *    folder's rules (`access.md` and `.bevelignore`, at any depth) land in
+ *    the same commit as the files beside them, when the person may write
+ *    them, and when one will not land, for any reason, nothing in the archive
+ *    lands: files never arrive without the restriction they came with. A
+ *    plugin's manifest (`plugin.json`) is content and lands like any file;
+ *  - the write rule and read-before-write. A file's are the lock's own: the
+ *    landing takes each file's lock, `acquireLock` asks them, and a refusal
+ *    there comes back through `refusedAtLock`, so a gate the lock asks is
+ *    never restated here. A directory entry takes no lock, so a folder's
+ *    gates are asked before anything is written: the write rule at HEAD on a
+ *    protected branch, then read-before-write for a folder.
+ *
+ * `also` is the caller's own checks of each entry (the agent's write hook and
+ * its run's write policy), asked after the path rules and the fixed-name rule;
+ * what it throws is passed on as it is. A gate that fails rather than refuses
+ * (anything but a 4xx), the archive's read, a folder's or a file's at its
+ * lock, is logged, and the caller is told only that it could not be checked.
+ */
+export function archiveEntryJudge(
+  gates: { accessControl: IAccessControl; kb: KbContext; changeGate?: IChangeReadGate },
+  branch: string,
+  email: string,
+  also?: (wsPath: string) => void | Promise<void>,
+): ArchiveEntryJudge {
+  const { accessControl, kb, changeGate } = gates;
+  /**
+   * Which rule file an entry is: `never` (refuses the archive), `rule` (lands
+   * with the files or none do), or null (content). An entry whose name gives
+   * it no place is judged by its last segment, which names a folder's rules
+   * at any depth.
+   */
+  const ruleFileOf = (wsPath: string | null, entryName: string): 'never' | 'rule' | null => {
+    if (wsPath === null) {
+      const name = entryName.replace(/\/+$/, '').split('/').pop() ?? '';
+      return platformFilesByDepth(kb.layout).anyDepth.includes(name) ? 'rule' : null;
+    }
+    const rel = toKbRelative(wsPath, kb.kbDirName);
+    if (rel === null) return null;
+    if ((FIXED_NAME_SOURCES as readonly string[]).includes(rel)) return 'never';
+    return isPlatformFile(rel, kb.layout) ? 'rule' : null;
+  };
+  const neverRefusal = (wsPath: string): ArchiveRefusedError =>
+    new ArchiveRefusedError(
+      wsPath,
+      `${displayPath(wsPath.slice(wsPath.lastIndexOf('/') + 1))} never comes from an archive: edit the file itself, ` +
+        'where the change is checked. Nothing in the archive was landed.',
+      422,
+    );
+  /** Asked when it fails rather than refuses: logged, and named to the caller as unchecked. */
+  const unchecked = (what: string, wsPath: string, err: unknown): ToolError => {
+    log.warn(`archive: checking ${printable(wsPath)} on ${printable(branch)} failed: ${printable(err instanceof Error ? err.message : String(err))}`);
+    return new ToolError(what, 503);
+  };
+  return {
+    archive: async (wsPath) => {
+      try {
+        await assertCanRead(
+          { accessControl, kbDirName: kb.kbDirName, workspaceId: workspaceIdForBranch(branch), userEmail: email },
+          wsPath,
+        );
+      } catch (err) {
+        if (isCallerRefusal(err)) throw err;
+        throw unchecked('Whether this archive may be read could not be checked, so nothing was extracted.', wsPath, err);
+      }
+    },
+    destination: async (wsPath) => {
+      // The folder the archive extracts into, as a folder: one inside a
+      // folder the caller cannot read is refused whole.
+      try {
+        await changeGate?.assertMayChange(workspaceIdForBranch(branch), email, wsPath, 'dir');
+      } catch (err) {
+        if (isCallerRefusal(err)) throw err;
+        throw unchecked('Whether this folder may be extracted into could not be checked, so nothing was extracted.', wsPath, err);
+      }
+    },
+    entry: async (wsPath, kind) => {
+      // An entry that would land beside the repository is skipped with the
+      // corrected-path reason, like any other refused entry.
+      assertInsideRepo(wsPath, kb.kbDirName);
+      assertNoGitInternalsSegment(wsPath);
+      assertRepoRootNameFree(wsPath, kb.kbDirName);
+      if (ruleFileOf(wsPath, wsPath) === 'never') throw neverRefusal(wsPath);
+      await also?.(wsPath);
+      if (kind === 'file') return;
+      try {
+        if ((await writeBlockedAtHead(accessControl, kb, branch, email, [wsPath])).length > 0) {
+          throw await writeRefusalAtHead(accessControl, kb.kbDirName, branch, wsPath, 'dir', { changeGate, email });
+        }
+        await changeGate?.assertMayChange(workspaceIdForBranch(branch), email, wsPath, 'dir');
+      } catch (err) {
+        if (isCallerRefusal(err)) throw err;
+        throw unchecked('Whether this folder may be created could not be checked, so it was not extracted.', wsPath, err);
+      }
+    },
+    refusedAtLock: (wsPath, err) => {
+      // The gate's refusal of this path: its own, and the entry's reason.
+      if (err instanceof AccessDeniedError) return;
+      // Any other refusal is the lock service's answer about the whole batch
+      // (the branch is being deleted, a race to retry).
+      if (isCallerRefusal(err)) throw err;
+      throw unchecked('Whether these files may be written could not be checked, so nothing was landed.', wsPath, err);
+    },
+    skipped: (wsPath, entryName, why) => {
+      const rule = ruleFileOf(wsPath, entryName);
+      if (rule === null) return null;
+      const at = wsPath ?? entryName;
+      if (rule === 'never') return neverRefusal(at);
+      const reason = (why instanceof Error ? why.message : String(why)).replace(/\.\s*$/, '');
+      return new ArchiveRefusedError(
+        at,
+        `"${displayPath(at)}" could not land: ${reason}. An archive's access rules land with its files or not at all, ` +
+          'so nothing in it was landed.',
+        isCallerRefusal(why) ? why.status : 422,
+      );
+    },
+  };
+}
+
+/**
  * Workspace domain tools: the file primitives (replacing Mastra's auto-injected
  * Workspace tools) + unzip. Most just re-expose the SAME `LocalFilesystem`
  * methods Mastra's tools call (via `ctx.getFilesystem(a.branch as string)`), so behaviour is
@@ -1114,7 +1355,6 @@ export function registerWorkspaceTools(
   router: Router,
   toolAuth: RequestHandler,
   toolHandler: ToolHandlerFactory,
-  spillStore: SpillStore,
   docExtract: DocExtractService,
   accessControl: IAccessControl,
   kb: KbContext,
@@ -1341,9 +1581,9 @@ export function registerWorkspaceTools(
   const assertToolPathsNotGitInternals = async (args: Record<string, unknown>, ctx: ToolContext): Promise<void> => {
     const paths = toolPathArgs(args);
     for (const p of paths) assertNoGitInternalsSegment(p);
-    // A spill ref belongs to no workspace, and a tmp ref to the folder beside
-    // the checkout: neither is judged against the checkout's git folder.
-    const onDisk = paths.filter((p) => !spillStore.isSpillRef(p) && !isTmpRef(p));
+    // A tmp ref belongs to the folder beside the checkout: it is not judged
+    // against the checkout's git folder.
+    const onDisk = paths.filter((p) => !isTmpRef(p));
     if (onDisk.length === 0) return;
     const root = await gitCheckRootFor(args, ctx);
     if (root === null) return;
@@ -1463,7 +1703,9 @@ export function registerWorkspaceTools(
    * preview answers `allowed: false` with the sentence and no `kind` or
    * `descendants`: those are the half of the impact the caller has to have
    * earned. The two `access` sides are the caller's own four verbs and tell
-   * them nothing they could not ask `file_stat` for.
+   * them nothing they could not ask `file_stat` for. Past the write verdict, a
+   * source the caller may not read is refused ({@link assertCopySourceReadable})
+   * before its kind or its files are looked at.
    */
   const copyImpact = async (branch: string, ctx: ToolContext, src: string, dest: string) => {
     const fromTmp = isTmpRef(src);
@@ -1491,6 +1733,7 @@ export function registerWorkspaceTools(
         copied: false,
       };
     }
+    await assertCopySourceReadable(branch, ctx, src);
     const fs = await ctx.getFilesystem(branch);
     // A tmp ref names one file by rule: resolving it is the whole look, and
     // a folder or nothing there is refused by the resolver itself.
@@ -1519,6 +1762,21 @@ export function registerWorkspaceTools(
       dryRun: true,
       copied: false,
     };
+  };
+
+  /**
+   * `copy_file`'s source must be readable to the caller, refused as
+   * `read_file` refuses it and as `move_file` refuses its own source: a copy
+   * carries the source's bytes to a place the caller may read. The read hook
+   * is asked first, as `read_file` asks it. A staged file (`__tmp__/`) is the
+   * caller's own, not a file of the knowledge base, and is not asked. Asked
+   * once the write verdict on the destination has let the copy go on, in the
+   * order `copy_file` keeps (see `copyImpact`).
+   */
+  const assertCopySourceReadable = async (branch: string, ctx: ToolContext, src: string): Promise<void> => {
+    if (isTmpRef(src)) return;
+    await notifyAgentRead(agentAccessGate, ctx, branch, src);
+    await assertCanRead(readGateFor(branch, ctx), src);
   };
 
   /**
@@ -1555,61 +1813,41 @@ export function registerWorkspaceTools(
     }
   };
 
-  /**
-   * The paths among `paths` the caller may NOT write, judged exactly as the
-   * lock gate judges them (`VersionControlService.acquireLock`): on a protected
-   * branch only, against the access tree at HEAD, with no rules at HEAD
-   * meaning allow. Empty on a draft branch — changes there reach a protected
-   * branch only through a change request.
-   */
-  const writeBlocked = async (branch: string, ctx: ToolContext, paths: string[]): Promise<string[]> => {
-    if (!kb.isProtectedBranch(branch)) return [];
-    const byRel = new Map<string, string>();
-    for (const p of paths) {
-      const rel = toKbRelative(p, kbDirName);
-      if (rel !== null) byRel.set(rel, p);
-    }
-    if (byRel.size === 0) return [];
-    const verdicts = await accessControl.canWriteBatchAtRef(
-      workspaceIdForBranch(branch),
-      'HEAD',
-      ctx.user.email,
-      [...byRel.keys()],
-    );
-    if (!verdicts) return [];
-    return [...byRel].filter(([rel]) => verdicts.get(rel) !== true).map(([, p]) => p);
-  };
+  /** {@link writeBlockedAtHead} for the caller. */
+  const writeBlocked = (branch: string, ctx: ToolContext, paths: string[]): Promise<string[]> =>
+    writeBlockedAtHead(accessControl, kb, branch, ctx.user.email, paths);
 
-  /**
-   * The refusal the lock gate itself would raise for a path this tool's own
-   * preflight already found unwritable — same `AccessDeniedError`, same
-   * "Eligible: …" reading, from the same `eligibleWritersAtRef`.
-   *
-   * Raised as that error rather than as a finished body on purpose: every
-   * proposable tool's handler is wrapped in ONE mapping
-   * (`rethrowAsWriteDenial`), which turns an access refusal into the
-   * `write-denied` answer with whether and how to propose instead. Going
-   * through it means a refusal the preflight found and a refusal the gate
-   * found are the same answer in the same shape, and there is one place that
-   * decides what that shape is.
-   */
-  const writeRefusal = async (
+  /** {@link writeRefusalAtHead} for the caller. */
+  const writeRefusal = (
     branch: string,
+    ctx: ToolContext,
     path: string,
     /** What `path` is — a folder the move or delete was judged on, or a file. See `AccessDeniedDetails.targetKind`. */
     targetKind: 'file' | 'dir' = 'file',
-  ): Promise<AccessDeniedError> => {
-    const rel = toKbRelative(path, kbDirName);
-    const eligible = rel === null
-      ? null
-      : await accessControl.eligibleWritersAtRef(workspaceIdForBranch(branch), 'HEAD', rel);
-    return new AccessDeniedError({
-      path,
-      eligibleRoles: eligible?.roles ?? [],
-      eligibleUsers: eligible?.users ?? [],
-      targetKind,
+  ): Promise<AccessDeniedError> =>
+    writeRefusalAtHead(accessControl, kbDirName, branch, path, targetKind, { changeGate, email: ctx.user.email });
+
+  /**
+   * The branch's filesystem as the batch it lands a set of files through:
+   * `LockingFilesystem.writeFiles`, every path's lock and then one commit. A
+   * write tool (`write: true`) is refused to a read-scoped caller before its
+   * handler runs, so the filesystem a write tool's handler gets is always the
+   * locking one; this is the one place that says so.
+   */
+  const batchLandingOf = async (ctx: ToolContext, branch: string): Promise<Pick<LockingFilesystem, 'writeFiles'>> =>
+    (await ctx.getFilesystem(branch)) as unknown as LockingFilesystem;
+
+  /**
+   * {@link archiveEntryJudge} for an agent's call: each entry is also judged
+   * as a write of its own by the run's write policy and the deployment's write
+   * hook, so an archive is no way around either (a restricted run cannot
+   * extract a `.md` into the graph).
+   */
+  const agentArchiveJudge = (ctx: ToolContext, branch: string): ArchiveEntryJudge =>
+    archiveEntryJudge({ accessControl, kb, changeGate }, branch, ctx.user.email, async (wsPath) => {
+      writePolicy.assertPathWritable(ctx.sessionId, wsPath);
+      await assertAgentWriteAllowed(agentAccessGate, ctx, branch, wsPath);
     });
-  };
 
   /** Whether a workspace-relative path is, or lies inside, a repository's `.git` metadata. */
   const isGitMetadata = (path: string): boolean => path.split('/').includes('.git');
@@ -1651,9 +1889,36 @@ export function registerWorkspaceTools(
     return name === 'access.md' ? undefined : `${name} is a platform file and cannot be deleted through the agent tools.`;
   };
 
-  /** The workspace root on disk for `branch`. */
-  const workspaceRoot = (branch: string, ctx: ToolContext): Promise<string> =>
-    ctx.workspaceService.getWorkspacePath(workspaceIdForBranch(branch));
+  /**
+   * Where `branch`'s workspace is looked at by the moves and deletes: its
+   * folder (`root`), and, for a draft with no checkout, its files (its commit
+   * with its saves), read in place of the disk, with no checkout made. A
+   * branch with a checkout is looked at on disk, the checkout made if it is
+   * missing, as before.
+   */
+  const workspaceRoot = async (branch: string, ctx: ToolContext): Promise<ToolPlace> => {
+    const place = await ctx.workspaceService.readPlaceOf(workspaceIdForBranch(branch));
+    return { root: pathDirname(place.repoDir), files: place.store?.files ?? null };
+  };
+
+  /** What is at `rel` (workspace-relative) of `place`, links not followed; null when nothing is. */
+  const lstatAt = async (place: ToolPlace, rel: string): Promise<EntryStat | null> => {
+    if (place.files) return place.files.lstatOrNull(join(place.root, rel));
+    try {
+      return await nodeFs.lstat(join(place.root, rel));
+    } catch (err) {
+      if (isAbsence(err)) return null;
+      throw err;
+    }
+  };
+
+  /**
+   * The filesystem a tool that only reads `branch` reads it through: a branch
+   * with no checkout from the repository, with none made (`getReadFilesystem`);
+   * any other through its checkout, as the writers do.
+   */
+  const readFilesystem = (ctx: ToolContext, branch: string): Promise<LocalFilesystem> =>
+    ctx.getReadFilesystem ? ctx.getReadFilesystem(branch) : ctx.getFilesystem(branch);
 
   /**
    * `path` spelled as it is on disk: each segment that is not there verbatim
@@ -1662,8 +1927,10 @@ export function registerWorkspaceTools(
    * case-insensitive one `knowledge-base/skills` comes back as the
    * `knowledge-base/Skills` it opens, so the platform checks see the real item.
    */
-  const onDiskSpelling = async (root: string, path: string): Promise<string> => {
+  const onDiskSpelling = async ({ root, files }: ToolPlace, path: string): Promise<string> => {
     const segments = path.replace(/^\.?\/+/, '').replace(/\/+$/, '').split('/').filter(Boolean);
+    // A draft's files are named as git names them: one spelling, as given.
+    if (files) return segments.join('/');
     const out: string[] = [];
     for (const segment of segments) {
       let names: string[];
@@ -1702,18 +1969,15 @@ export function registerWorkspaceTools(
    * The workspace root and the clone folder itself are the operator's and are
    * not judged.
    */
-  const symlinkOnPath = async (root: string, path: string, allowLast = false): Promise<string | undefined> => {
+  const symlinkOnPath = async (place: ToolPlace, path: string, allowLast = false): Promise<string | undefined> => {
     const segments = path.replace(/^\.?\/+/, '').replace(/\/+$/, '').split('/').filter(Boolean);
     if (segments[0] !== kbDirName) return undefined;
     const last = allowLast ? segments.length - 1 : segments.length;
     for (let i = 2; i <= last; i++) {
       const prefix = segments.slice(0, i).join('/');
-      try {
-        if ((await nodeFs.lstat(join(root, prefix))).isSymbolicLink()) return prefix;
-      } catch (err) {
-        if (isAbsence(err)) return undefined;
-        throw err;
-      }
+      const entry = await lstatAt(place, prefix);
+      if (entry === null) return undefined;
+      if (entry.isSymbolicLink()) return prefix;
     }
     return undefined;
   };
@@ -1726,9 +1990,9 @@ export function registerWorkspaceTools(
    * sees it, or into another folder whose rules were never consulted — so none
    * is followed.
    */
-  const assertNoSymlinkOnPath = async (root: string, path: string, allowLast = false): Promise<void> => {
+  const assertNoSymlinkOnPath = async (place: ToolPlace, path: string, allowLast = false): Promise<void> => {
     assertPlainPath(path);
-    const link = await symlinkOnPath(root, path, allowLast);
+    const link = await symlinkOnPath(place, path, allowLast);
     if (link !== undefined) {
       throw new ToolError(`"${path}" goes through the symbolic link "${link}"; moves and deletes never follow links.`, 400);
     }
@@ -1750,21 +2014,18 @@ export function registerWorkspaceTools(
    * own alternate spelling included.
    */
   const existingAt = async (
-    root: string,
+    place: ToolPlace,
     dest: string,
     src?: string,
   ): Promise<ExistingEntryKind | null> => {
-    if (src !== undefined) {
-      const verdict = await inspectDestination(join(root, src), join(root, dest));
+    // A draft's files have one spelling each: a destination that is the source is no clash only when it IS the source.
+    if (src !== undefined && place.files && dest === src) return null;
+    if (src !== undefined && !place.files) {
+      const verdict = await inspectDestination(join(place.root, src), join(place.root, dest));
       return verdict.state === 'taken' ? verdict.kind : null;
     }
-    let destStat: import('node:fs').Stats;
-    try {
-      destStat = await nodeFs.lstat(join(root, dest));
-    } catch (err) {
-      if (isAbsence(err)) return null;
-      throw err;
-    }
+    const destStat = await lstatAt(place, dest);
+    if (destStat === null) return null;
     return destStat.isDirectory() ? 'folder' : 'file';
   };
 
@@ -1838,14 +2099,8 @@ export function registerWorkspaceTools(
   };
 
   /** Whether `path` itself is a symbolic link (never followed). */
-  const isSymlinkAt = async (root: string, path: string): Promise<boolean> => {
-    try {
-      return (await nodeFs.lstat(join(root, path))).isSymbolicLink();
-    } catch (err) {
-      if (isAbsence(err)) return false;
-      throw err;
-    }
-  };
+  const isSymlinkAt = async (place: ToolPlace, path: string): Promise<boolean> =>
+    (await lstatAt(place, path))?.isSymbolicLink() ?? false;
 
   /** The refusal for a folder that holds symbolic links: named, with the way out. */
   const linksRefusal = (path: string, links: string[]): string =>
@@ -1964,16 +2219,9 @@ export function registerWorkspaceTools(
       // names the same workspace path, and a path with no prefix at all is
       // placed under `<kbDirName>/` instead of being refused.
       //
-      // The one exception is `read_file`'s `__tool_chain_spill__/…` ref, which
-      // belongs to no workspace and is left exactly as it came — and it is
-      // `read_file`'s ALONE. `read_file` is the only tool that consumes a
-      // spill ref; for any other, `__tool_chain_spill__/x` is an ordinary
-      // path, and exempting it there would be a workspace-relative path that
-      // never reached the repository — the whole bug, spelled with a prefix.
-      //
-      // The other is a tmp ref (`__tmp__/…`), left as written in exactly the
-      // inputs `TMP_REF_INPUTS` names and refused in every other one first,
-      // so no tool sees one it does not resolve itself.
+      // The one exception is a tmp ref (`__tmp__/…`), left as written in
+      // exactly the inputs `TMP_REF_INPUTS` names and refused in every other
+      // one first, so no tool sees one it does not resolve itself.
       toolHandler(
         async (args, ctx) => {
           // BEFORE the normaliser: see `assertToolPathsNotGitInternals`.
@@ -1983,7 +2231,6 @@ export function registerWorkspaceTools(
           const normalized = normalizePathArgs(args, kbDirName, {
             tool: spec.name,
             tmpRefInputs: TMP_REF_INPUTS[spec.name],
-            skip: spec.name === 'read_file' ? (v) => spillStore.isSpillRef(v) : undefined,
           });
           // The checkout's own name is reserved at the repository root on this
           // surface too. The routes meet that rule inside `WorkspaceService`;
@@ -2043,7 +2290,7 @@ export function registerWorkspaceTools(
   const startSessionDef = toolDef({
     name: 'start_session',
     description:
-      'Mint this conversation\'s id: the `sessionId` KnowledgeBase tools take. Call this ONCE, at the start of your work: a new id mid-run starts a second conversation. Pass the returned id as `sessionId` to every tool whose arguments list it, inside `call_tool_chain` too; the others refuse it. Where there is an `ask` tool, hand it the SAME id: reads and questions are then one conversation. RETRYING IS SAFE: a call that fails created nothing, so retry it. If a retry lands after a success you hold two ids, which is harmless: keep the one you already used. Returns `{ sessionId, defaultBranch, connectedAs }`: `connectedAs` is the agent this connection was made as (`{ path, name }`), null for Everything. Plus `firstRun` while the knowledge base is empty: a note to act on.',
+      'Mint this conversation\'s id: the `sessionId` KnowledgeBase tools take. Call this ONCE, at the start of your work: a new id mid-run starts a second conversation. Pass the returned id as `sessionId` to every tool whose arguments list it, inside `call_tool_chain` too; the others refuse it. Where there is an `ask` tool, hand it the SAME id: reads and questions are then one conversation. RETRYING IS SAFE: a call that fails created nothing, so retry it. If a retry lands after a success you hold two ids, which is harmless: keep the one you already used. Returns `{ sessionId, defaultBranch, connectedAs }`: `connectedAs` is the bot this connection acts as (`{ path, name }`), null for Myself. Plus `firstRun` while the knowledge base is empty: a note to act on.',
     path: '/api/agent/tools/start_session',
     inputs: { type: 'object', properties: {}, additionalProperties: false },
     outputs: {
@@ -2056,10 +2303,12 @@ export function registerWorkspaceTools(
         connectedAs: {
           type: ['object', 'null'],
           description:
-            'The agent configuration this connection was made as: its `path` and `name`. Null when the connection was made as Everything.',
+            'The bot this connection was made as, `{ path, name }`. Null when it was made as Myself.',
           properties: {
-            path: str('Repository-relative path of the agent configuration.'),
-            name: str('Its name, or the path when the file cannot be read.'),
+            path: str(
+              "The bot's address (`<id>@agent.hexis`). For a bot that cannot be used, the id or legacy path it was made with.",
+            ),
+            name: str("The bot's name; `unknown` when no bot answers to the connection any more."),
           },
           required: ['path', 'name'],
         },
@@ -2159,8 +2408,8 @@ export function registerWorkspaceTools(
 
   /**
    * What reading a workspace file ANSWERS, gate and all — `read_file`'s whole
-   * behaviour minus the spill ref and the `offset`/`limit` slice, which are
-   * that tool's own arguments.
+   * behaviour minus the `offset`/`limit` slice, which are that tool's own
+   * arguments.
    *
    * Factored out because a second tool has to answer the same way: `open_page`
    * (see `modules/embed`) promises the file's text "the way `read_file` does",
@@ -2253,7 +2502,7 @@ export function registerWorkspaceTools(
     }
     await notifyAgentRead(agentAccessGate, ctx, branch, p);
     await assertCanRead(readGateFor(branch, ctx), p);
-    const fs = await ctx.getFilesystem(branch);
+    const fs = await readFilesystem(ctx, branch);
     // Reading (extraction, image and binary handling included) happens AFTER
     // the access gate and the read hook above — a document read is still a
     // KB read. ONE registry dispatch picks the reader by extension.
@@ -2271,7 +2520,7 @@ export function registerWorkspaceTools(
    */
   const ownGuideOnDefault = async (ctx: ToolContext, p: string): Promise<boolean> => {
     try {
-      const fs = await ctx.getFilesystem(kb.defaultBranch);
+      const fs = await readFilesystem(ctx, kb.defaultBranch);
       if (!(await ownGuideReadable(fs, kb.defaultBranch, ctx, p))) return false;
       await notifyAgentRead(agentAccessGate, ctx, kb.defaultBranch, p);
       return await isOwnEntryStill(fs, p);
@@ -2286,18 +2535,18 @@ export function registerWorkspaceTools(
     description:
       'Read a workspace file as text. Returns `{ path, content, canWrite }`. Per the shared content rule: text as ' +
       'text, documents and email as extracted text, an image as the picture, anything else as a one-line ' +
-      'description. Also reads a `__tool_chain_spill__/…` ref back from a truncated `call_tool_chain`: it ' +
-      'belongs to no workspace: any existing `branch` will do, and no `canWrite` comes back. `offset`/`limit` slice the ' +
-      'content (characters; bytes for a spill ref; ignored for an image): page through large files and ' +
-      'spills, never read multi-MB whole. `canWrite`: may you change this file directly on the default branch. ' +
+      'description. Also reads a `__tmp__/…` ref: a file you staged, or a tool result that was too large to ' +
+      'answer and was saved for you (any existing `branch` reads that one). `offset`/`limit` slice the ' +
+      'content (characters; ignored for an image): page through large files and ' +
+      'saved results, never read multi-MB whole. `canWrite`: may you change this file directly on the default branch. ' +
       CAN_WRITE_CLAUSE,
     inputs: {
       type: 'object',
       properties: {
         branch: BRANCH_INPUT,
-        path: str(`Path to read, under \`${kbDirName}/\` (e.g. \`${kbDirName}/KnowledgeBase/Foo.md\`), with or without a leading slash — a path without that prefix is placed under \`${kbDirName}/\` — or a \`__tool_chain_spill__/…\` ref from a truncated \`call_tool_chain\`, or a \`__tmp__/…\` ref to a file you staged in the workspace's tmp folder.`),
-        offset: int('Start character index (bytes for a spill ref; default 0).'),
-        limit: int('Max characters to return from `offset` (bytes for a spill ref).'),
+        path: str(`Path to read, under \`${kbDirName}/\` (e.g. \`${kbDirName}/KnowledgeBase/Foo.md\`), with or without a leading slash — a path without that prefix is placed under \`${kbDirName}/\` — or a \`__tmp__/…\` ref to a file in your own tmp folder of the branch's workspace or, when it is not there, the default branch's: one you staged, or a saved tool result (those land on the default branch).`),
+        offset: int('Start character index (default 0).'),
+        limit: int('Max characters to return from `offset`.'),
         sessionId: SESSION_ID_INPUT,
       },
       required: ['branch', 'path'],
@@ -2307,12 +2556,12 @@ export function registerWorkspaceTools(
       type: 'object',
       properties: {
         path: str('The path that was read (echoes the input).'),
-        content: str('File (or spill) content, sliced if offset/limit were given.'),
+        content: str('File content, sliced if offset/limit were given.'),
         canWrite: {
           type: 'boolean',
           description:
             'Whether you may commit a change to this file directly on the default branch, under that branch\'s access ' +
-            'rules — the same answer whichever branch you read. Absent for a spill ref.',
+            'rules — the same answer whichever branch you read.',
         },
       },
       required: ['path', 'content'],
@@ -2322,9 +2571,6 @@ export function registerWorkspaceTools(
       const p = a.path as string;
       const offset = typeof a.offset === 'number' ? a.offset : undefined;
       const limit = typeof a.limit === 'number' ? a.limit : undefined;
-      if (spillStore.isSpillRef(p)) {
-        return { path: p, content: await spillStore.read(p, offset, limit) };
-      }
       const slice = (content: string): string => {
         const start = offset && offset > 0 ? offset : 0;
         return offset !== undefined || limit !== undefined
@@ -2400,7 +2646,7 @@ export function registerWorkspaceTools(
   };
 
   const ownGuideFile = async (branch: string, ctx: ToolContext, p: string): Promise<string | null> => {
-    const fs = await ctx.getFilesystem(branch);
+    const fs = await readFilesystem(ctx, branch);
     // Existence first, then the gate, then the hook and the bytes — nothing of
     // theirs is read, or noted as read, before they are allowed to read it.
     if (!(await ownGuideReadable(fs, branch, ctx, p))) return null;
@@ -2519,8 +2765,15 @@ export function registerWorkspaceTools(
     handler: async (a, ctx: ToolContext) => {
       const dir = (a.path as string) || '';
       await notifyAgentRead(agentAccessGate, ctx, a.branch as string, dir);
-      const fs = await ctx.getFilesystem(a.branch as string);
-      const entries = withoutPlaceholder((await fs.readdir(dir || '.')) as DirEntry[]);
+      const fs = await readFilesystem(ctx, a.branch as string);
+      // A missing folder (ENOENT) and a file named as one (ENOTDIR) are both
+      // the caller's path to correct: the one not_found answer, not a 500.
+      // No read gate stands in front: folders are never gated (a listing
+      // shows every subfolder), so the 404 tells nothing the parent's
+      // listing does not; only files are filtered, below.
+      const entries = withoutPlaceholder(
+        (await orNotFound(dir, () => fs.readdir(dir || '.'), 'Nothing to list')) as DirEntry[],
+      );
       const filtered = await filterReadableEntries(readGateFor(a.branch as string, ctx), dir, entries);
       // One batch for the listing. A folder is judged at its own path, whose
       // rules (its `access.md` and those above it) are what a file added
@@ -2640,7 +2893,7 @@ export function registerWorkspaceTools(
       // ordinary answer below describes it.
       let noted = false;
       if (agentGuide && isAgentGuidePath(toKbRelative(p, kbDirName) ?? '')) {
-        const fs = await ctx.getFilesystem(branch);
+        const fs = await readFilesystem(ctx, branch);
         const readable = await ownGuideReadable(fs, branch, ctx, p);
         // Telling the organisation's own file from a stale copy READS it, so
         // the read hook hears of it as it hears of a read_file there — after
@@ -2674,7 +2927,8 @@ export function registerWorkspaceTools(
       // Nothing there is a 404, and the placeholder — never content — gets
       // exactly that answer: the one every file tool gives (see not-found.ts).
       if (isFolderPlaceholder(p)) throw notFound(p);
-      const fs = await ctx.getFilesystem(branch);
+      const fs = await readFilesystem(ctx, branch);
+      // The checkout's folder, or for a branch read from the repository its files, read in place of the disk.
       const root = await workspaceRoot(branch, ctx);
       // Judged before `stat`, which follows links: a link anywhere on the path
       // (or a path move_file and delete_file would refuse as not plain) is
@@ -2827,7 +3081,7 @@ export function registerWorkspaceTools(
         // (see IPatternMatcher); one the engine refuses is answered here,
         // before anything is searched. A caller that goes away takes the
         // search's runs with it.
-        const search = await patterns.search(a.pattern as string, {
+        const ripgrep = await patterns.search(a.pattern as string, {
           ignoreCase: Boolean(a.ignore_case),
           signal: ctx.abortSignal,
         });
@@ -2842,7 +3096,19 @@ export function registerWorkspaceTools(
         // (an empty path is the handler's to explain), and here it would
         // otherwise name the workspace directory by another spelling.
         const searchRoot = typeof a.path === 'string' && a.path.length > 0 ? a.path : kbDirName;
-        const fs = await ctx.getFilesystem(a.branch as string);
+        // A draft with no checkout that is read over the default branch is
+        // searched with none made: ripgrep runs in the default branch's
+        // folder for the files the draft reads as the default branch has
+        // them, and over the draft's own files for the rest (`DraftSearch`),
+        // so a search and a read of the draft say the same. Any other branch
+        // is searched in its checkout, made if it is missing, as before.
+        const draft = ctx.getReadFilesystem ? await ctx.workspaceService.searchPlaceOf(workspaceIdForBranch(a.branch as string)) : null;
+        const read = draft ? await ctx.getReadFilesystem!(a.branch as string) : null;
+        // A checkout made since (a write of this very call) is what is read, and so what is searched.
+        const viaDraft = draft !== null && read instanceof StoreReadFilesystem;
+        const fs = viaDraft ? read : await ctx.getFilesystem(a.branch as string);
+        const search: IPatternSearch = viaDraft ? new DraftSearch(ripgrep, draft) : ripgrep;
+        const look = viaDraft ? draftLook(fs, draft) : diskLook(fs);
         const gate = readGateFor(a.branch as string, ctx);
         const out: GrepMatch[] = [];
         const max = typeof a.max_results === 'number' ? Math.min(a.max_results, 1000) : 200;
@@ -2900,13 +3166,13 @@ export function registerWorkspaceTools(
         const notifyRead = (p: string): Promise<void> => notifyAgentRead(agentAccessGate, ctx, a.branch as string, p);
         if (coversGuide) {
           if (kind === 'directory') {
-            out.push(...(await grepTree(fs, searchRoot, search, max, gate, notifyRead, docs, (p) => p === guidePath)));
+            out.push(...(await grepTree(fs, look, searchRoot, search, max, gate, notifyRead, docs, (p) => p === guidePath)));
           }
           const guide = await guideAt(a.branch as string, ctx, guidePath);
           const [hits] = await search.matchingLines([guide]);
           pushMatches(out, guidePath, guide, hits!);
         } else if (kind === 'directory') {
-          out.push(...(await grepTree(fs, searchRoot, search, max, gate, notifyRead, docs)));
+          out.push(...(await grepTree(fs, look, searchRoot, search, max, gate, notifyRead, docs)));
         } else {
           // Not a directory: the permission verdict comes BEFORE every other
           // one, and it is `read_file`'s own gate on the same path — so grep
@@ -2932,7 +3198,7 @@ export function registerWorkspaceTools(
             : fileBytes(fs);
           const found =
             (!tmp && readers.readerFor(searchRoot) instanceof TextReader
-              ? await grepTextFile(fs, searchRoot, search, max, out)
+              ? await grepTextFile(look, searchRoot, search, max, out)
               : null) ?? (await orNotFound(searchRoot, () => searchableText(bytesOf, searchRoot, docs), 'Nothing to search'));
           if (found.kind === 'text') {
             const [hits] = await search.matchingLines([found.text]);
@@ -2972,7 +3238,7 @@ export function registerWorkspaceTools(
     description:
       'Write a workspace TEXT file. The change is committed + pushed as you. Returns `{ path, bytes, outcome }`, where `outcome` is ' +
       '`created`, `replaced` or `updated`.' +
-      ASK_BEFORE_DEFAULT_BRANCH +
+      DEFAULT_BRANCH_IS_LIVE +
       UPLOAD_ROUTE_NOTE,
     inputs: {
       type: 'object',
@@ -3023,8 +3289,8 @@ export function registerWorkspaceTools(
       // before any lock so an ordinary refusal never contends for one — but it
       // is a verdict about a path anyone may still change. The one the answer
       // carries is taken again inside `writeFile`, with the path's lock HELD
-      // (`write: true` guarantees the locking filesystem, as the batch cast
-      // below does): only there can `create` be sure it is not about to
+      // (`write: true` guarantees the locking filesystem; see
+      // `batchLandingOf`): only there can `create` be sure it is not about to
       // replace a file a human editor saved a moment ago, and `update` sure it
       // is not recreating one somebody just deleted. A filesystem without the
       // hook runs no second verdict, so the preflight one stands.
@@ -3064,7 +3330,7 @@ export function registerWorkspaceTools(
       '`created` / `replaced` / `updated` for a path it wrote, or `refused` with `error` (the code) and `message` (why) for a ' +
       'path it could not. `count` is how many were written. A path it refuses — the mode said no, or the file is not text — ' +
       'does not stop the others; read `files` to see what landed.' +
-      ASK_BEFORE_DEFAULT_BRANCH +
+      DEFAULT_BRANCH_IS_LIVE +
       UPLOAD_ROUTE_NOTE,
     inputs: {
       type: 'object',
@@ -3128,18 +3394,8 @@ export function registerWorkspaceTools(
       // decided per path too.
       for (const f of files) writePolicy.assertPathWritable(ctx.sessionId, f.path);
       const fs = await ctx.getFilesystem(a.branch as string);
-      // `write: true` guarantees a LockingFilesystem here; `writeFiles` lands the
-      // batch as one commit. Structural cast avoids a version-control-internal import.
-      const batching = fs as unknown as {
-        writeFiles(
-          writes: { path: string; content: string }[],
-          summary: string,
-          deletes: string[],
-          check: (
-            pending: readonly { path: string; content: string }[],
-          ) => Promise<{ path: string; content: string }[]>,
-        ): Promise<void>;
-      };
+      // `writeFiles` lands the batch as one commit.
+      const batching = await batchLandingOf(ctx, a.branch as string);
       const writes: { path: string; content: string }[] = [];
       const outcomes: Record<string, unknown>[] = [];
       /** The `files` entry for `writes[i]`, so the re-judgement can revise it. */
@@ -3238,7 +3494,7 @@ export function registerWorkspaceTools(
     gated: true,
     description:
       'Replace an exact string in a workspace TEXT file. `old_string` must appear exactly once unless `replace_all`. Committed + pushed as you.' +
-      ASK_BEFORE_DEFAULT_BRANCH +
+      DEFAULT_BRANCH_IS_LIVE +
       UPLOAD_ROUTE_NOTE,
     inputs: {
       type: 'object',
@@ -3265,6 +3521,11 @@ export function registerWorkspaceTools(
       assertTextContent(a.path as string, a.new_string as string, 'new_string');
       writePolicy.assertPathWritable(ctx.sessionId, a.path as string);
       await assertAgentWriteAllowed(agentAccessGate, ctx, a.branch as string, a.path as string);
+      // Its answers ("not found", "appears N times") are read off the file's
+      // bytes, so a caller who may not read the file is refused before the
+      // first read, as `read_file` refuses it.
+      await notifyAgentRead(agentAccessGate, ctx, a.branch as string, a.path as string);
+      await assertCanRead(readGateFor(a.branch as string, ctx), a.path as string);
       const fs = await ctx.getFilesystem(a.branch as string);
       const path = a.path as string;
       const oldStr = a.old_string as string;
@@ -3292,8 +3553,8 @@ export function registerWorkspaceTools(
       // no lock cycle. It is a verdict about a file anyone may still change.
       let result = edit(await orNotFound(path, async () => asBytes(await fs.readFile(path))));
       // The one the answer carries is taken again with the path's lock HELD,
-      // over the bytes read there (`write: true` guarantees the locking
-      // filesystem): read, verdict and write are one step nobody can get
+      // over the bytes read there (the locking filesystem: see
+      // `batchLandingOf`): read, verdict and write are one step nobody can get
       // between. Taken before the lock only, two callers replacing the same
       // text — two runners claiming a work item by filling its empty owner
       // field — were BOTH told their edit landed, and the second silently
@@ -3320,7 +3581,7 @@ export function registerWorkspaceTools(
     gated: true,
     description:
       'Delete ONE workspace file. Committed + pushed as you. Its folder stays, even when this was its last file. Files only: a folder is refused with a pointer to `delete_folder`.' +
-      ASK_BEFORE_DEFAULT_BRANCH,
+      DEFAULT_BRANCH_IS_LIVE,
     inputs: {
       type: 'object',
       properties: {
@@ -3358,7 +3619,7 @@ export function registerWorkspaceTools(
       const refused = fileDeleteRefusal(onDisk);
       if (refused !== undefined) throw new ToolError(refused, 400);
       await assertNoSymlinkOnPath(root, path, true);
-      if ((await writeBlocked(branch, ctx, [path])).length > 0) throw await writeRefusal(branch, path);
+      if ((await writeBlocked(branch, ctx, [path])).length > 0) throw await writeRefusal(branch, ctx, path);
       await orNotFound(path, () => fs.deleteFile(path), 'Nothing to delete');
       // Deleting content is not deleting structure: an emptied folder stays.
       await keepFolderOf(fs, ctx, branch, path, kbDirName);
@@ -3461,7 +3722,7 @@ export function registerWorkspaceTools(
         const { files, content, managed, linked, blocked, impact } = await judge();
         if (managed !== undefined) throw new ToolError(managed, 400);
         if (linked !== undefined) throw new ToolError(linked, 400);
-        if (blocked.length > 0) throw await writeRefusal(branch, blocked[0], blocked[0] === path ? 'dir' : 'file');
+        if (blocked.length > 0) throw await writeRefusal(branch, ctx, blocked[0], blocked[0] === path ? 'dir' : 'file');
         if (content.length > 0 && a.confirm !== true) {
           return {
             ...impact,
@@ -3470,29 +3731,23 @@ export function registerWorkspaceTools(
             message: `Nothing was deleted: "${path}" holds ${content.length} ${content.length === 1 ? 'file' : 'files'}, so deleting it requires confirm: true.`,
           };
         }
-        // ONE commit for the whole folder. `write: true` guarantees a
-        // LockingFilesystem here, and its `writeFiles` takes every path's lock
-        // BEFORE touching disk, deletes inside those locks and commits the set
-        // as a single change (fail-closed: a refusal commits nothing). A folder
+        // ONE commit for the whole folder, through the branch's batch
+        // (`batchLandingOf`): `writeFiles` takes every path's lock BEFORE
+        // touching disk, deletes inside those locks and commits the set as a
+        // single change (fail-closed: a refusal commits nothing). A folder
         // therefore never half-disappears, and its own `access.md` needs no
         // ordering trick to keep the rest governed on the way — nothing lands
         // until all of it does. The placeholders go too: this is the one
-        // operation that removes a folder. Structural cast, as `write_files`
-        // does, to avoid importing the version-control-internal class here.
+        // operation that removes a folder.
         if (files.length > 0) {
-          const batch = fs as unknown as {
-            writeFiles(
-              writes: { path: string; content: string }[],
-              summary: string,
-              deletes: string[],
-            ): Promise<unknown>;
-          };
+          const batch = await batchLandingOf(ctx, branch);
           await batch.writeFiles([], `Delete ${path} and its ${content.length} file(s)`, files);
         }
         // Git tracks no folders: once the files are gone, the shells left on
         // disk are swept so the folder stops appearing in listings. Only empty
         // folders go, so a file a concurrent writer just dropped in survives.
-        await removeEmptyDirs(join(root, path));
+        // A draft with no checkout has no folders of its own to sweep: a folder goes with its last file.
+        if (!root.files) await removeEmptyDirs(join(root.root, path));
         return {
           ...impact,
           deleted: true,
@@ -3778,7 +4033,7 @@ export function registerWorkspaceTools(
       // directly under a root is proposable where a file there is not.
       if (blocked.length > 0) {
         const folderPath = kind === 'folder' && (blocked[0] === src || blocked[0] === dest);
-        throw await writeRefusal(branch, blocked[0], folderPath ? 'dir' : 'file');
+        throw await writeRefusal(branch, ctx, blocked[0], folderPath ? 'dir' : 'file');
       }
       if (collision) throw new ToolError(reason!, 409);
       if (linkPlan?.overCap !== undefined) throw new ToolError(linkPlan.overCap, 400);
@@ -3842,7 +4097,7 @@ export function registerWorkspaceTools(
     description:
       'Copy a workspace FILE to a new path. The destination must not exist — like a move, a copy never overwrites a file or a folder; to change what is in a file that already exists, write it. Committed + pushed as you. `src` may be a `__tmp__/<path>` ref to a file you staged in the workspace\'s tmp folder: the copy is how such a file is kept, as a normal repository file. ' +
       'Preflight first: `dryRun: true` changes nothing and answers `{ src, dest, kind, descendants, access: { before, after }, accessChanges, allowed, reason? }` — `access` is your own `{ read, write, download, owner }` at the source and at the destination AS IT WILL BE once the copy has landed, with the copy\'s own rules counted at its new place. ' +
-      'One exception to that shape: when the destination is one you may not write, the answer is the refusal (`allowed: false` with `reason`, and the access figures) with no `kind` and no `descendants`, because nothing about the source is read before that verdict.',
+      'Two exceptions to that shape: a destination you may not write gets the refusal (`allowed: false` with `reason`, and the access figures) with no `kind` and no `descendants`, because nothing about the source is read before that verdict; a source you may not read is refused as `read_file` refuses it.',
     inputs: {
       type: 'object',
       properties: {
@@ -3902,7 +4157,8 @@ export function registerWorkspaceTools(
       // refuses this copy anyway — but only after the copy had already
       // answered, which is exactly the oracle.
       const blockedDest = await writeBlocked(branch, ctx, [dest]);
-      if (blockedDest.length > 0) throw await writeRefusal(branch, blockedDest[0]);
+      if (blockedDest.length > 0) throw await writeRefusal(branch, ctx, blockedDest[0]);
+      await assertCopySourceReadable(branch, ctx, src);
       const occupiedBy = await existingAt(await workspaceRoot(branch, ctx), dest);
       if (occupiedBy !== null) throw new ToolError(entryExistsMessage(occupiedBy, dest), 409);
       // The copy itself lands exclusively (`COPYFILE_EXCL`, under the
@@ -3959,7 +4215,8 @@ export function registerWorkspaceTools(
     gated: true,
     description:
       'Extract a .zip already in the workspace (defaults to the zip\'s parent). Returns extracted files + skipped entries. Existing files are overwritten. ' +
-      'Each extracted file is committed and shared moments later, like any write; a file someone is editing is skipped, and `unsaved` lists any that may not be committed (save them with `save_file`; saving a committed file changes nothing).',
+      'The extracted files are committed and shared as one change, like any write; if someone is editing any of them, nothing is extracted. ' +
+      'An `access.md` or `.bevelignore` in it lands with its files or nothing lands; an archive that would land `roles.yaml` or a groups file at the root is refused whole.',
     inputs: {
       type: 'object',
       properties: {
@@ -3985,15 +4242,6 @@ export function registerWorkspaceTools(
             required: ['path', 'reason'],
           },
         },
-        unsaved: {
-          type: 'array',
-          description: 'Present only when some extracted files may not be committed (also beside `error` when the extraction stopped part-way): each is on disk; save it with `save_file` (saving a committed file changes nothing).',
-          items: {
-            type: 'object',
-            properties: { path: str('Workspace-relative path of the extracted file.'), reason: str('What to do about it.') },
-            required: ['path', 'reason'],
-          },
-        },
       },
       required: ['destination', 'extracted', 'skipped'],
     },
@@ -4001,171 +4249,31 @@ export function registerWorkspaceTools(
     handler: async (a, ctx: ToolContext) => {
       const zipPath = a.path as string;
       // Opening the archive is a read of the archive, so the read hook hears
-      // about it before a single entry is extracted out of it.
+      // about it before a single entry is extracted out of it. Whether the
+      // caller may read it is the judge's `archive`, which the extraction
+      // asks before it reads a byte.
       await notifyAgentRead(agentAccessGate, ctx, a.branch as string, zipPath);
+      const branch = a.branch as string;
+      // The landing is the filesystem's batch: every entry's lock, then one
+      // commit of them all as the person, so an `access.md` that came in the
+      // archive and the files beside it enter one commit together.
+      const landing = await batchLandingOf(ctx, branch);
       // A .zip that is not there is a missing PATH, not an unreadable archive:
       // the service now says so (PathNotFoundError) and the helper turns it
       // into the same 404 every other file tool answers. Only that declared
       // answer maps — a failure part-way through an extraction is not the
       // archive going missing.
-      const branch = a.branch as string;
-      const workspaceId = workspaceIdForBranch(branch);
-      const vcs = ctx.versionControlService;
-      // Every entry is written under its lock, and the lock's release commits
-      // and shares it as the person, as the app's own unzip route does. Left
-      // uncommitted, a file stayed outside every commit until someone saved
-      // it, and the access gate answers from the commit a checkout stands on:
-      // an `access.md` or a page's own restriction that came in an archive
-      // stopped applying once the gate's wait for a reported change ran out.
-      // Taking the lock BEFORE the write means an entry another person is
-      // editing is skipped, never written over their unsaved work.
-      const locked: string[] = [];
-      // The files whose bytes are on disk, as the extraction reports them:
-      // the only paths a release may commit. A directory entry is guarded
-      // (so locked) and then created, not written; committing its lock
-      // would stage everything under it, checked or not.
-      const written = new Set<string>();
-      const unsaved: { path: string; reason: string }[] = [];
-      const mayNotBeCommitted = 'It may not be committed; save it with save_file (saving a committed file changes nothing).';
-      // When this call took each lock. A lock is held from its entry's write
-      // to the end of the extraction, and a long archive can outlast its
-      // lease (60 s). A lapsed lock may be someone else's by then, the
-      // person's own editor's included, under this call's own user id, which
-      // a heartbeat or a release cannot tell apart. So before a lock is used
-      // again or handed back, its lease is renewed and checked to be the
-      // acquisition this call took. One that lapsed with nobody taking it is
-      // taken again when `retake` asks (so its file still commits); one held
-      // by anyone else is left alone.
-      const acquisitions = new Map<string, string>();
-      // A refusal the lock's own gates word for the caller (write access, the
-      // change gate) carries a 4xx status and is their answer. Any other
-      // failure to take a lock, a server fault with a 5xx status included, is
-      // infrastructure: its cause is logged here, and the entry is skipped
-      // with text that names none.
-      const acquire = async (file: string) => {
-        try {
-          return await vcs.acquireLock(workspaceId, branch, file, ctx.user);
-        } catch (err) {
-          if (hasHttpStatus(err) && err.status >= 400 && err.status < 500) throw err;
-          log.warn(`unzip: locking ${printable(file)} on ${printable(branch)} failed: ${printable(err instanceof Error ? err.message : String(err))}`);
-          throw new ToolError('This file could not be locked for writing, so it was not extracted.', 503);
-        }
-      };
-      type Hold = { held: true } | { held: false; holderName?: string };
-      const holdOwn = async (file: string, retake: boolean): Promise<Hold> => {
-        const renewed = await vcs.heartbeatLock(workspaceId, branch, file, ctx.user).catch(() => null);
-        if (renewed) {
-          return renewed.acquiredAt === acquisitions.get(file) ? { held: true } : { held: false, holderName: renewed.holderName };
-        }
-        if (!retake) return { held: false };
-        const again = await acquire(file);
-        if (!again.acquired) return { held: false, holderName: again.lock.holderName };
-        acquisitions.set(file, again.lock.acquiredAt);
-        return { held: true };
-      };
-      // `releaseLockUntouched` (never `releaseLockNoCommit`, which discards
-      // the path back to HEAD) wherever no commit is queued: the bytes on
-      // disk stay, whether this archive wrote them or a prior save did.
-      const release = async (file: string, commit: boolean): Promise<void> => {
-        const hold = await holdOwn(file, commit).catch((): Hold => ({ held: false }));
-        if (!hold.held) {
-          // Not this call's lock any more: it is neither committed nor handed
-          // back, and a file this call wrote under it is reported.
-          if (commit) unsaved.push({ path: file, reason: mayNotBeCommitted });
-          return;
-        }
-        if (!commit) {
-          await vcs.releaseLockUntouched(workspaceId, branch, file, ctx.user).catch(() => undefined);
-          return;
-        }
-        try {
-          await vcs.releaseLock(workspaceId, branch, file, ctx.user);
-        } catch (err) {
-          // The diagnostics stay here; the answer names no infrastructure.
-          log.warn(`unzip: releasing ${printable(file)} on ${printable(branch)} failed: ${printable(err instanceof Error ? err.message : String(err))}`);
-          // Hand the lock back with the extracted bytes kept, so `save_file` can take it and commit them.
-          await vcs.releaseLockUntouched(workspaceId, branch, file, ctx.user).catch(() => undefined);
-          // A release can fail AFTER it queued the commit (the lock row's drop
-          // is the step after the enqueue), so ask the queue. It can also have
-          // drained that commit already, so "nothing queued" is a maybe, and
-          // the answer says so: saving a committed file again changes nothing.
-          const queued = await vcs.hasQueuedCommit(workspaceId, branch, file).catch(() => false);
-          if (!queued) unsaved.push({ path: file, reason: mayNotBeCommitted });
-        }
-      };
-      let result: Awaited<ReturnType<typeof ctx.workspaceService.unzipFile>>;
-      try {
-        result = await orDeclaredNotFound(
-          () =>
-            ctx.workspaceService.unzipFile(
-              workspaceId,
-              zipPath,
-              typeof a.destination === 'string' ? a.destination : undefined,
-              // Each extracted file is a write of its own: an entry the write
-              // hook refuses is skipped (not extracted), so an archive can't be
-              // a way around it — the extension policy applies per entry too, so
-              // a restricted run can't unzip a `.md` into the graph.
-              async (wsRelPath) => {
-                // An entry that would land beside the repository is skipped with the
-                // corrected-path reason, like any other refused entry.
-                assertInsideRepo(wsRelPath, kbDirName);
-                // Extraction writes straight to disk, past the filesystem's roles.yaml
-                // gate — so an archive may not carry one at all.
-                if (isRolesYamlPath(wsRelPath, kbDirName)) {
-                  throw new ToolError(
-                    'roles.yaml is never extracted from an archive — change it with edit_file or write_file, where the change is checked.',
-                    422,
-                  );
-                }
-                writePolicy.assertPathWritable(ctx.sessionId, wsRelPath);
-                await assertAgentWriteAllowed(agentAccessGate, ctx, branch, wsRelPath);
-                const editedBy = (holderName?: string): ToolError =>
-                  new ToolError(`${holderName ?? 'Another person'} is editing this file, so it was not extracted over their work.`, 409);
-                // An archive may carry the same path twice: the later entry
-                // overwrites the earlier under the lock this call took for it,
-                // once that lock is checked to be still this call's (see
-                // `holdOwn`); one someone else holds now skips the entry.
-                // The earlier write no longer stands for what is on disk: only
-                // this rewrite, once complete, marks the path written again, so
-                // a rewrite that fails part-way is never committed.
-                if (locked.includes(wsRelPath)) {
-                  const hold = await holdOwn(wsRelPath, true);
-                  if (!hold.held) throw editedBy(hold.holderName);
-                  written.delete(wsRelPath);
-                  return;
-                }
-                const acquired = await acquire(wsRelPath);
-                if (!acquired.acquired) throw editedBy(acquired.lock.holderName);
-                acquisitions.set(wsRelPath, acquired.lock.acquiredAt);
-                locked.push(wsRelPath);
-              },
-              (wsRelPath) => written.add(wsRelPath),
-            ),
-          'Nothing to extract',
-        );
-      } catch (err) {
-        // A failure part-way through an archive: the files already written
-        // are committed rather than left on disk outside every commit; every
-        // other lock (a directory, the entry the failure stopped) goes back
-        // untouched.
-        for (const file of locked) await release(file, written.has(file));
-        // A file one of those releases could not commit is reported here too,
-        // beside the error, with the status and message the error would have
-        // answered alone: `unsaved` lists what to save whether or not the
-        // extraction finished.
-        if (unsaved.length > 0) {
-          throw new ToolError(err instanceof Error ? err.message : String(err), hasHttpStatus(err) ? err.status : 500, {
-            ...(err instanceof ToolError ? err.details : undefined),
-            unsaved,
-          });
-        }
-        throw err;
-      }
-      // A locked entry the extraction did not write as a file (a directory
-      // entry, which is guarded and then only created): its lock goes back
-      // untouched.
-      for (const file of locked) await release(file, written.has(file));
-      return unsaved.length > 0 ? { ...result, unsaved } : result;
+      return orDeclaredNotFound(
+        () =>
+          ctx.workspaceService.unzipFile(
+            workspaceIdForBranch(branch),
+            zipPath,
+            typeof a.destination === 'string' ? a.destination : undefined,
+            agentArchiveJudge(ctx, branch),
+            landing,
+          ),
+        'Nothing to extract',
+      );
     },
   });
 
@@ -4180,37 +4288,21 @@ export function registerWorkspaceTools(
   // the agent's disk to the server's and never enter a prompt.
   //
   /**
-   * Why one of an upload's paths may not be landed, judged on the path ALONE —
-   * or undefined when nothing about the name itself refuses it.
-   *
-   * The platform files are the whole of it. `access.md` governs who may read
-   * and write the folder it sits in, `roles.yaml` says which roles exist, and
-   * the agent guide is read as instructions: each is configuration the platform
-   * obeys, and each has a write path that CHECKS the change (the roles gate
-   * refuses an edit that would lock every admin out; a folder's access rules
-   * are judged against who is asking). Bytes arriving by upload meet none of
-   * those gates — they are a buffer the sender chose — so an upload never
-   * lands one, whatever else the caller may write. `unzip` has refused
-   * `roles.yaml` from an archive for the same reason; this is that rule, over
-   * all four names.
-   */
-  const platformFileReason = (wsPath: string): string | undefined => {
-    const rel = toKbRelative(wsPath, kbDirName);
-    return rel !== null && isPlatformFile(rel, kb.layout) ? platformFileUploadRefusal(rel) : undefined;
-  };
-
-  /**
    * `apply_file_upload`'s handler: resolve the stored bytes into one path per
-   * file, judge each path the way `write_files` judges its own, and land the
-   * survivors as ONE commit.
+   * file, judge each path, and land the survivors as ONE commit.
    *
-   * The judging is deliberately the same shape as `write_files`, down to the
-   * second verdict under the lock, because the promise the ticket makes is
-   * that an upload is judged "exactly as `write_file` would judge it". Three
-   * gates run per path and a path that fails one is that path's outcome and no
-   * more: the deployment's write hook, the platform-file rule above, and the
-   * `mode`. What is judged ONCE for the whole call is the destination — a
-   * caller who may not write the folder at all gets one refusal naming the
+   * Each path is put to the archive judge `unzip` uses too (`archiveEntryJudge`:
+   * the path rules, the platform's rule files, the run's write policy and the
+   * deployment's write hook, and — through each path's lock — the write rule
+   * and read-before-write). The link rule and the `mode` are asked only under
+   * the lock, after the lock's gates (unlike `write_files`, which also asks
+   * the mode before), so a path those gates refuse is never answered
+   * `symlink`, `exists` or `missing`. A path that fails one
+   * is that path's outcome and no more, with one exception the judge decides:
+   * when one of the upload's own access rules (`access.md`, `.bevelignore`)
+   * will not land, or the upload would land a `roles.yaml` or a groups file at
+   * the repository root, nothing lands. What is judged ONCE for the whole call is the destination —
+   * a caller who may not write the folder at all gets one refusal naming the
    * change-request route, rather than the same refusal repeated per entry.
    */
   const applyFileUpload = async (
@@ -4234,7 +4326,7 @@ export function registerWorkspaceTools(
     // an archive that will not open) leaves the token alive so the caller can
     // retry somewhere else rather than send the bytes again. The claim is what
     // keeps it single-use meanwhile — a second apply finds the token in use.
-    const upload = uploads.claim(token, ctx.user.id);
+    const upload = await uploads.claim(token, ctx.user.id);
     let spent = false;
     try {
       const fs = await ctx.getFilesystem(branch);
@@ -4244,7 +4336,7 @@ export function registerWorkspaceTools(
       // which `rethrowAsWriteDenial` turns into `write-denied` with the
       // change-request steps — and nothing lands.
       const blockedDest = await writeBlocked(branch, ctx, [destination]);
-      if (blockedDest.length > 0) throw await writeRefusal(branch, blockedDest[0], 'dir');
+      if (blockedDest.length > 0) throw await writeRefusal(branch, ctx, blockedDest[0], 'dir');
       if ((await kindOf(fs, destination)) === 'file') {
         throw new ToolError(
           `"${displayPath(destination)}" is a file, not a folder — \`destination\` names the folder the upload lands in.`,
@@ -4253,21 +4345,29 @@ export function registerWorkspaceTools(
         );
       }
 
-      const planned = await planUpload(upload, destination, kbDirName);
-      const paths = planned.filter((p) => p.content !== undefined).map((p) => p.path as string);
-      // One batched access read for every path, like `write_files` — empty on
-      // a draft branch, where changes reach a protected branch only through a
-      // change request.
-      const blocked = new Set(await writeBlocked(branch, ctx, paths));
+      const planned = await planUpload(upload, destination);
+      const judge = agentArchiveJudge(ctx, branch);
 
       const writes: { path: string; content: Buffer }[] = [];
       const outcomes: Record<string, unknown>[] = [];
-      /** The `files` entry for `writes[i]`, so the under-lock verdict can revise it. */
-      const entryOf: Record<string, unknown>[] = [];
+      /** The `files` entry of each write handed to the batch, so a verdict under the lock can revise it. */
+      const entryOf = new Map<{ path: string; content: Buffer }, Record<string, unknown>>();
+      /**
+       * Record on `entry` that its path will not land, as `refuseEntry` says it
+       * — an error that is no verdict about the path goes on, failing the whole
+       * apply — and then let the judge say whether that refuses the upload.
+       */
+      const refuse = (entry: Record<string, unknown>, wsPath: string | null, err: unknown): void => {
+        refuseEntry(entry, err);
+        const whole = judge.skipped(wsPath, entry.path as string, err);
+        if (whole) throw whole;
+      };
       for (const item of planned) {
         const entry: Record<string, unknown> = { path: item.path };
         outcomes.push(entry);
         if (item.content === undefined) {
+          const whole = judge.skipped(item.at ?? null, item.path, item.message);
+          if (whole) throw whole;
           entry.outcome = 'refused';
           entry.error = item.error;
           entry.message = item.message;
@@ -4275,82 +4375,75 @@ export function registerWorkspaceTools(
         }
         const wsPathOf = item.path;
         try {
-          if (blocked.has(wsPathOf)) throw await writeRefusal(branch, wsPathOf);
-          const platform = platformFileReason(wsPathOf);
-          if (platform !== undefined) throw new ToolError(platform, 422, { code: 'platform_file' });
-          // The git folder is never a workspace path, in any spelling. A ZIP
-          // entry's name has already met this rule in `zipEntryNameRefusal`; a
-          // SINGLE uploaded file's has not — `.git` is a name the upload
-          // route's `validateFilename` accepts — and the preflight that reads
-          // the caller's own arguments never sees it either, because the name
-          // came from the upload, not from the call. Asked here so that path
-          // is REFUSED like any other, with the rest of the upload landing,
-          // rather than failing the whole apply from inside `writeFiles`.
-          assertNoGitInternalsSegment(wsPathOf);
-          assertRepoRootNameFree(wsPathOf, kbDirName);
-          // A link already on disk under the destination must not redirect
-          // these bytes — the rule `unzip` applies per entry, applied here on
-          // the path the write will take.
-          const link = await symlinkOnPath(root, wsPathOf);
-          if (link !== undefined) {
-            throw new ToolError(
-              `"${wsPathOf}" goes through the symbolic link "${link}"; an upload never follows links.`,
-              400,
-              { code: 'symlink' },
-            );
-          }
-          writePolicy.assertPathWritable(ctx.sessionId, wsPathOf);
-          await assertAgentWriteAllowed(agentAccessGate, ctx, branch, wsPathOf);
-          // An earlier entry of this same upload counts as existing, as it
-          // does in `write_files`: two `create` entries for one path are a
-          // mistake the commit would otherwise hide.
-          const exists =
-            writes.some((w) => w.path === wsPathOf) || (await kindOf(fs, wsPathOf)) !== null;
-          entry.outcome = decideWrite(mode, wsPathOf, exists);
-          writes.push({ path: wsPathOf, content: item.content });
-          entryOf.push(entry);
+          // The path rules (the git folder in any spelling, which a SINGLE
+          // uploaded file's name has not met yet — `.git` is a name the upload
+          // route's `validateFilename` accepts), the platform's rule files,
+          // the write policy and the write hook.
+          await judge.entry(wsPathOf, 'file');
+          const write = { path: wsPathOf, content: item.content };
+          writes.push(write);
+          entryOf.set(write, entry);
         } catch (err) {
-          refuseEntry(entry, err);
+          if (err instanceof ArchiveRefusedError) throw err;
+          refuse(entry, wsPathOf, err);
         }
       }
 
-      // The mode gate again, with every path's lock held — the verdict the
-      // answer carries, for the reason `write_file` states at length. A path
-      // whose verdict changed under the lock is dropped from the batch and
-      // reported refused, leaving the rest to land.
+      // The link rule and the mode gate, asked only here: with every path's
+      // lock held (for the mode, the reason `write_file` states at length),
+      // and after the lock's own gates. A path the lock's gates refuse (the
+      // write rule, read-before-write) is refused there (`refusedAtLock`) and
+      // never reaches this, so a `symlink` or an `exists` answers only for a
+      // path those gates let the caller change.
+      // A path either refuses is dropped from the
+      // batch and reported refused, leaving the rest to land — unless the
+      // judge says it refuses the upload, which then refuses the batch
+      // untouched.
       const recheck = async (
         pending: readonly { path: string; content: Buffer }[],
       ): Promise<{ path: string; content: Buffer }[]> => {
         const kept: { path: string; content: Buffer }[] = [];
-        for (let i = 0; i < pending.length; i++) {
-          const entry = entryOf[i];
+        for (const write of pending) {
+          const entry = entryOf.get(write) as Record<string, unknown>;
           try {
+            // What is on disk at and above the target: a link already there
+            // must not redirect these bytes, and the git folder is no target.
+            // The one landing check `unzip` asks of each file under its lock.
+            const obstacle = await landingObstacle(root.root, kbDirName, write.path, root.files ?? undefined);
+            if (obstacle?.kind === 'link') {
+              throw new ToolError(
+                `"${write.path}" goes through the symbolic link "${obstacle.link}"; an upload never follows links.`,
+                400,
+                { code: 'symlink' },
+              );
+            }
+            if (obstacle?.kind === 'git-internals') throw new GitInternalsError();
+            // An earlier entry of this same upload counts as existing, as it
+            // does in `write_files`: two `create` entries for one path are a
+            // mistake the commit would otherwise hide.
             const exists =
-              kept.some((k) => k.path === pending[i].path) || (await kindOf(fs, pending[i].path)) !== null;
-            entry.outcome = decideWrite(mode, pending[i].path, exists);
-            kept.push(pending[i]);
+              kept.some((k) => k.path === write.path) || (await kindOf(fs, write.path)) !== null;
+            entry.outcome = decideWrite(mode, write.path, exists);
+            kept.push(write);
           } catch (err) {
-            refuseEntry(entry, err);
+            refuse(entry, write.path, err);
           }
         }
         return kept;
       };
+      // A path whose lock the lock's own gates refuse (the write rule, or
+      // read-before-write) is that path's outcome, or the upload's when the
+      // judge says so.
+      const refusedAtLock = (wsPath: string, err: unknown): void => {
+        judge.refusedAtLock(wsPath, err);
+        for (const [write, entry] of entryOf) if (write.path === wsPath) refuse(entry, wsPath, err);
+      };
       if (writes.length > 0) {
-        // `write: true` guarantees a LockingFilesystem here; `writeFiles` lands
-        // the whole set as ONE commit and takes a Buffer as content, so bytes
-        // reach disk exactly as they were sent — no text decode anywhere on
-        // the way, which is what makes a PNG and a backslash-heavy page land
-        // with the checksum they were uploaded with.
-        const batching = fs as unknown as {
-          writeFiles(
-            writes: { path: string; content: Buffer }[],
-            summary: string,
-            deletes: string[],
-            check: (
-              pending: readonly { path: string; content: Buffer }[],
-            ) => Promise<{ path: string; content: Buffer }[]>,
-          ): Promise<void>;
-        };
+        // `writeFiles` lands the whole set as ONE commit and takes a Buffer as
+        // content, so bytes reach disk exactly as they were sent — no text
+        // decode anywhere on the way, which is what makes a PNG and a
+        // backslash-heavy page land with the checksum they were uploaded with.
+        const batching = await batchLandingOf(ctx, branch);
         // In the DESTINATION folder's TURN, which `delete_folder` takes over the
         // same subtree (and `keepFolderOf` with it). `writeFiles` creates the
         // destination, and any folder above a zip entry on the way to it, as
@@ -4362,14 +4455,26 @@ export function registerWorkspaceTools(
         // recheck and the commit both, and in the same order the delete takes
         // its own (the folder's turn first, then each path's lock), which is
         // what keeps two callers from waiting on each other's half.
-        await ctx.workspaceService.withFolderTurn(workspaceIdForBranch(branch), destination, async () => {
-          await batching.writeFiles(writes, `Apply upload of ${writes.length} file(s)`, [], recheck);
-        });
+        try {
+          await ctx.workspaceService.withFolderTurn(workspaceIdForBranch(branch), destination, async () => {
+            await batching.writeFiles(writes, `Apply upload of ${writes.length} file(s)`, [], recheck, refusedAtLock);
+          });
+        } catch (err) {
+          // The commit landed and only its push needs resolution, as
+          // `unzipFile` treats it: the upload is landed, so its token is spent
+          // as a landed apply's is, and the caller is told why sharing waits.
+          if (err instanceof PushNeedsAgentResolutionError) {
+            spent = true;
+            await uploads.consume(token);
+          }
+          throw err;
+        }
       }
       // The token is spent once an ANSWER exists, even an answer in which
       // every path was refused: the apply ran and said what happened at each
       // path, and re-running it would say the same. Only a refusal that landed
-      // nothing AND answered nothing (thrown above) gives the token back.
+      // nothing AND answered nothing (thrown above) gives the token back; a
+      // commit that landed with its push pending spends it (above).
       spent = true;
       await uploads.consume(token);
       const listed = a.all === true ? outcomes : outcomes.slice(0, APPLY_ANSWER_CAP);
@@ -4381,7 +4486,16 @@ export function registerWorkspaceTools(
         ...(listed.length < outcomes.length ? { truncated: true } : {}),
       };
     } finally {
-      if (!spent) uploads.release(token);
+      // A release that cannot be stored must not replace the apply's own
+      // answer or refusal. The token then stays claimed: another apply of it
+      // is refused until the token itself expires (up to fifteen minutes),
+      // and the caller asks for a new one. Said in the log, so a token stuck
+      // that way can be traced to this.
+      if (!spent) {
+        await uploads.release(token).catch((err: unknown) => {
+          log.warn('could not release an upload after an apply that did not use it; it stays claimed until it expires:', { err });
+        });
+      }
     }
   };
 
@@ -4440,12 +4554,12 @@ export function registerWorkspaceTools(
         'Land a file you have already uploaded (see `request_file_upload`) in a folder on a branch, in ONE commit, as you. ' +
         'A single file lands under the name it was sent with; a zip lands as its entries, keeping their folder structure. ' +
         'Returns `{ destination, count, total, files }`: one entry per path, each `{ path, outcome }` — `created` / ' +
-        '`replaced` / `updated`, or `refused` with `error` (the code) and `message` (why). `count` is how many landed and ' +
-        '`total` how many paths there were; `files` is cut to the first 25 unless you pass `all: true`. ' +
-        'Every path is judged one by one — by your write access, the platform-file rules and what is already there — ' +
-        'as `write_file` judges it, except that platform files are refused and binary content is fine; a refused path does not stop the others. ' +
-        'The token is single-use: it is spent by the apply that lands it, and refused if you use it twice, let it ' +
-        'expire, or present one issued to somebody else. `mode` means what it means on `write_file`.',
+        '`replaced` / `updated`, or `refused` with `error` (the code) and `message` (why). `count` is how many of the ' +
+        '`total` paths landed; `files` is cut to the first 25 unless you pass `all: true`. ' +
+        'A refused path does not stop the others, except: an `access.md` or `.bevelignore` lands with its files or nothing lands; ' +
+        '`roles.yaml` or a groups file at the root refuses the whole upload; and if someone is editing any of the paths, nothing lands. ' +
+        'The token is single-use, spent by an apply that answers `files` (even with every path refused) or lands a commit, ' +
+        'and refused if used twice, expired, or issued to somebody else. `mode` means what it means on `write_file`.',
       inputs: {
         type: 'object',
         properties: {
@@ -4482,7 +4596,7 @@ export function registerWorkspaceTools(
                   enum: ['created', 'replaced', 'updated', 'refused'],
                   description: 'What happened at this path. `refused` means nothing was written there.',
                 },
-                error: str('Present when `outcome` is `refused`: the refusal code — e.g. `exists`, `missing`, `invalid_entry`, `platform_file`, `write-denied`.'),
+                error: str('Present when `outcome` is `refused`: the refusal code — e.g. `exists`, `missing`, `invalid_entry`, `write-denied`.'),
                 message: str('Present when `outcome` is `refused`: the full refusal, the same one `write_file` would have given.'),
               },
               required: ['path', 'outcome'],
@@ -4615,10 +4729,10 @@ export function registerWorkspaceTools(
       throw new ToolError('Name at least one path to download in `paths`: an array of file and folder paths.', 400);
     }
     // At the cap, say so before a branch is resolved; the slot below counts again.
-    store.assertCanIssue(ctx.user);
+    await store.assertCanIssue(ctx.user);
     // Resolves (clones, if need be) the branch's workspace, as a read does —
     // so an unknown branch is the call's refusal, not every path's.
-    await ctx.getFilesystem(branch);
+    await readFilesystem(ctx, branch);
     const workspaceId = workspaceIdForBranch(branch);
     const refusedSpelling: { path: string; reason: string }[] = [];
     const requested: string[] = [];

@@ -69,7 +69,10 @@ const KNOWN_AGENTS: Readonly<Record<string, string>> = {
 /** "Claude Code", "Cursor" — the agent as a person names it. */
 export function agentDisplayName(agent: AgentIdentity): string {
   const key = agent.name.trim().toLowerCase();
-  const known = KNOWN_AGENTS[key];
+  // Own properties only: a self-reported name like `__proto__` or
+  // `constructor` must fall through to the title case, never come back as
+  // inherited Object machinery.
+  const known = Object.hasOwn(KNOWN_AGENTS, key) ? KNOWN_AGENTS[key] : undefined;
   if (known) return known;
   const words = agent.name
     .trim()
@@ -119,6 +122,50 @@ export function identityLine(agent: AgentIdentity | null, host: string, version:
       ? `guessed from the parent process (${printable(agent.name)}) — the client named itself to nobody; a server started by hand from that program's terminal is named the same`
       : `named by the client's handshake (${printable(agent.name)}${agent.version ? ` ${printable(agent.version)}` : ''})`;
   return `[hexis-mcp ${version}] ${as} — ${from}`;
+}
+
+/**
+ * The longest name or version the `X-Bevel-Client` header carries, in UTF-16
+ * code units (JavaScript's `length`), so a reader with the same rule accepts
+ * every value the proxy sends. A name with emoji reaches it sooner.
+ */
+export const MAX_CLIENT_PART_LENGTH = 128;
+
+/** One part of the header, URI-encoded, or null when it is empty, too long, has a control character or cannot be encoded. */
+function encodeClientPart(part: string): string | null {
+  if (!part.trim() || part.length > MAX_CLIENT_PART_LENGTH) return null;
+  // eslint-disable-next-line no-control-regex -- the point is to refuse control characters
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(part)) return null;
+  try {
+    return encodeURIComponent(part);
+  } catch {
+    return null; // a lone surrogate
+  }
+}
+
+/**
+ * The `X-Bevel-Client` value for a client: `<name>[/<version>]`, each part
+ * URI-encoded. Null when the name is not usable; the name alone when the
+ * version is not usable.
+ */
+export function clientHeaderValue(client: { name: string; version?: string | null } | null | undefined): string | null {
+  if (!client) return null;
+  const name = encodeClientPart(client.name);
+  if (!name) return null;
+  const version = encodeClientPart(client.version ?? '');
+  return version ? `${name}/${version}` : name;
+}
+
+/**
+ * The `X-Bevel-Client` value that reports `agent` on upstream requests
+ * (`HexisMcpConfig.client`), or undefined when there is none to report. Only
+ * the client's own report counts: a guessed identity (the process-tree
+ * fallback that names the sign-in) gives none, since a guess is not the
+ * harness's word about itself. The value is self-reported usage data, not
+ * proof of identity.
+ */
+export function reportedClient(agent: AgentIdentity | null): string | undefined {
+  return (agent && !agent.guessed ? clientHeaderValue(agent) : null) ?? undefined;
 }
 
 /** The agent an `initialize` request names, or null for any other message or a nameless client. */

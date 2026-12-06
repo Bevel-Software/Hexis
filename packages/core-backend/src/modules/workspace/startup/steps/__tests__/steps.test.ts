@@ -591,7 +591,7 @@ describe('TemplateFilesStep', () => {
     expect(shipped.trimEnd().endsWith('-->')).toBe(true);
     // The first line says how to turn the text on; the caps are stated inside.
     expect(shipped.split('\n')[0]).toMatch(/Remove this comment wrapper/);
-    expect(shipped).toContain('1,800 characters');
+    expect(shipped).toContain('1,750 characters');
     expect(shipped).toContain('first paragraph under about 220');
     expect(shipped).not.toContain('{{');
     const composed = composeAgentInstructions(shipped);
