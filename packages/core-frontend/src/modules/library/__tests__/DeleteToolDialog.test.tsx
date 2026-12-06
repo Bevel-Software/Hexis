@@ -385,7 +385,7 @@ describe('confirming', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
-    expect(screen.getByText(/was deleted from/)).toHaveTextContent(/by Dana a moment ago\.$/);
+    expect(screen.getByRole('alert').closest('p')).toHaveTextContent(/by Dana a moment ago\.$/);
     expect(toolsMock.deleteTool).not.toHaveBeenCalled();
   });
 

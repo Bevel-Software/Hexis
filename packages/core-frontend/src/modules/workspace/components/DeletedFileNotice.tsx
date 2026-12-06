@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '../../../shared/components';
 import { copyToClipboard } from '../../../lib/clipboard';
 import { formatRelativeTime } from '../../../lib/utils';
@@ -29,6 +29,13 @@ export function DeletedFileNotice({
   onClose: () => void;
 }) {
   const [copied, setCopied] = useState<string | null>(null);
+  // Drawn again each minute, so a notice left open does not keep saying
+  // "a moment ago".
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => redraw((n) => n + 1), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
   const copyEdits = async (text: string) =>
     setCopied((await copyToClipboard(text)) ? 'Edits copied.' : "Couldn't copy: select the text above instead.");
   return (
@@ -38,11 +45,16 @@ export function DeletedFileNotice({
     <div className="h-full py-16">
       <ErrorScreen title="This file was deleted">
         {/* The notice can replace a page the person is reading: the sentence
-            is announced, the edits below it are not read out whole. */}
-        <p role="alert" className="text-ui text-ink-muted">
-          <span className="font-mono text-ink">{fileName}</span> was deleted from{' '}
-          <span className="font-mono text-ink">{branch}</span>
-          {deletedBy.name ? ` by ${deletedBy.name} ${ago(deletedBy.at)}.` : '.'}
+            is announced, the edits below it are not read out whole. The time
+            is outside the alert, so its redraw each minute is not announced
+            again. */}
+        <p className="text-ui text-ink-muted">
+          <span role="alert">
+            <span className="font-mono text-ink">{fileName}</span> was deleted from{' '}
+            <span className="font-mono text-ink">{branch}</span>
+            {deletedBy.name ? ` by ${deletedBy.name}` : '.'}
+          </span>
+          {deletedBy.name && ` ${ago(deletedBy.at)}.`}
         </p>
         {edits !== null && (
           <div className="space-y-2 text-left">

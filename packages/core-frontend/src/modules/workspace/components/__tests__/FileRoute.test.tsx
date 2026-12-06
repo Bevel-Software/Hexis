@@ -1201,7 +1201,8 @@ describe('FileRoute: a file deleted elsewhere', () => {
 
     expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
     // Announced: the notice can replace the page the person is reading.
-    expect(screen.getByRole('alert')).toHaveTextContent('Foo.md was deleted from alice/draft by Dana a moment ago.');
+    expect(screen.getByRole('alert')).toHaveTextContent(/^Foo\.md was deleted from alice\/draft by Dana$/);
+    expect(screen.getByRole('alert').closest('p')).toHaveTextContent('Foo.md was deleted from alice/draft by Dana a moment ago.');
     expect(screen.queryByText(`content:${FOO}`)).not.toBeInTheDocument();
     expect(screen.queryByText(/Copy edits/)).not.toBeInTheDocument();
   });

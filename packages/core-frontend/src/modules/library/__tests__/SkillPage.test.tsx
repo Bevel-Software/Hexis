@@ -1990,7 +1990,7 @@ describe('SkillPage: deleted elsewhere', () => {
     await act(async () => bus.emit(changed(`${SKILL_FOLDER}/SKILL.md`)));
 
     expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
-    expect(screen.getByText(/was deleted from/)).toHaveTextContent(
+    expect(screen.getByRole('alert').closest('p')).toHaveTextContent(
       'newsletter/SKILL.md was deleted from target-company-state by Dana a moment ago.',
     );
     expect(apiMock.readFile).toHaveBeenCalledWith('target-company-state', `${SKILL_FOLDER}/SKILL.md`);
