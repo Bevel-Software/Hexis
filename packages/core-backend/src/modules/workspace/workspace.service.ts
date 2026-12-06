@@ -3879,6 +3879,34 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   /**
+   * See `IWorkspaceService.workingCopyOf`. Absent means ENOENT or ENOTDIR
+   * (a file where one of the folders on the way should be); EACCES, EIO
+   * and the like throw. A workspace this server holds the branch folder of is
+   * answered live from that record, with no read of the disk. The folder asked about is the checkout's own
+   * (`<workspace>/<knowledge base>`), not the workspace's: a draft worked on
+   * with no checkout keeps a workspace folder for its staged files, and has
+   * no working copy all the same.
+   */
+  async workingCopyOf(workspaceId: string): Promise<'live' | 'gone'> {
+    if (!workspaceId) throw new Error('Invalid workspace ID');
+    const workspaceDir = this.workspaceDirWithinRoot(workspaceId);
+    if (this.branchDirs.has(branchForWorkspaceId(workspaceId))) return 'live';
+    const checkout = this.repoRoot(workspaceDir);
+    const there = await fs.stat(checkout).then(
+      () => true,
+      (err: unknown) => {
+        if (isAbsence(err)) return false;
+        throw err;
+      },
+    );
+    if (!there) return 'gone';
+    if (!(await this.hasWorkingCopy(checkout))) {
+      throw new Error(`Workspace "${workspaceId}" has a checkout folder that is not a working copy.`);
+    }
+    return 'live';
+  }
+
+  /**
    * True when the branch of `workspaceId` can be worked on here with no
    * checkout made for the asking: it has one ({@link hasBootstrappedWorkspace}),
    * or it is a branch of the remote read from the repository with none
