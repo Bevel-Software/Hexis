@@ -28,7 +28,10 @@ import { EXCLUDE_TOOLS_KEY, excludedTools, removeExcludedTools } from './exclude
  *
  * Never throws: a registration failure is a runtime problem (network, dead
  * credential), not a schema one — the templates were validated before they got
- * here — so it comes back as `{ ok: false }` for the caller to police. The one
+ * here — so it comes back as `{ ok: false }` for the caller to police. So does
+ * a client whose guards cannot be installed (one that substitutes templates in
+ * a way the redaction cannot record, `recordSubstitutions`): its tools would
+ * be called unguarded, so none of them is registered. The one
  * thing read from the template here is its `exclude_tools`, because here is
  * where it is applied; a list of the wrong shape comes back the same way.
  */
@@ -47,8 +50,13 @@ export async function registerManual(
   // route is checked in that route's own handler instead, so every caller gets
   // the same answer and the route's answer is what comes back
   // (`call-guards.ts`).
-  installGetHasNoBody();
-  installCallGuards(client);
+  try {
+    installGetHasNoBody();
+    installCallGuards(client);
+  } catch (err) {
+    // Nothing of the manual has been substituted yet, so there is nothing to redact.
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
   // The same one point is where the tools a manual leaves out (`excludeTools`)
   // come off the client: a session recovery or a catalog refresh registers
   // through here too, so none of them can bring one back. The list is read

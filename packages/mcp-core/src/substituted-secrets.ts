@@ -154,6 +154,9 @@ export function redactSubstitutedFailure(err: unknown, scope: SubstitutionScope)
  * no part of either, and one inside another leaves the outer one's marker.
  * The markers are put in once, never searched again, so a short value that
  * occurs inside `${NAME}` cannot garble it.
+ *
+ * A value echoed in part goes too (`maskedEchoes`): what a provider shows of
+ * a credential when it masks it, the start or the end of it beside the mask.
  */
 function redactorFor(scope: SubstitutionScope): (text: string) => string {
   const markers = new Map<string, string>();
@@ -202,11 +205,71 @@ function redactorFor(scope: SubstitutionScope): (text: string) => string {
           if (!replacement.endsWith(innerMarker)) replacement += innerMarker;
         }
       }
-      out += text.slice(copied, start) + replacement;
+      out += maskedEchoes(text.slice(copied, start), forms) + replacement;
       copied = end;
     }
-    return copied === 0 ? text : out + text.slice(copied);
+    return out + maskedEchoes(text.slice(copied), forms);
   };
+}
+
+/**
+ * What a provider writes in place of the part of a credential it hides: three
+ * or more of one masking character, an ellipsis, or three or more dots.
+ */
+const MASK = /\*{3,}|•{3,}|●{3,}|#{3,}|x{3,}|X{3,}|…+|\.{3,}/g;
+
+/** The fewest characters of a value, shown beside a mask, that are taken for an echo of it. */
+const SHOWN_AT_LEAST = 2;
+
+/**
+ * `text` with every MASKED echo of a value replaced by its marker: a provider
+ * that refuses a credential often quotes it back with the middle or the end
+ * hidden (`sk-abc1****`, `****wxyz`, `sk-a...wxyz`), and the part it shows is
+ * still part of the secret. The start of a value that stands right before a
+ * mask, and the end of one that stands right after it, go with the mask.
+ *
+ * Only beside a mask: the start of a value on its own is not taken for an
+ * echo, because a substituted value is as often an address as a secret, and
+ * the first characters of an address (`https://`) open every other address in
+ * the text. `text` holds no marker: the sweep hands over only what lies
+ * between the ones it put in.
+ */
+function maskedEchoes(text: string, forms: readonly (readonly [string, string])[]): string {
+  if (text.length === 0 || forms.length === 0) return text;
+  let out = '';
+  let copied = 0;
+  MASK.lastIndex = 0;
+  for (let mask = MASK.exec(text); mask !== null; mask = MASK.exec(text)) {
+    const maskStart = mask.index;
+    const maskEnd = maskStart + mask[0].length;
+    // The longest start of any spelling that ends where the mask begins, and
+    // the longest end of any spelling that begins where the mask ends. Never
+    // the whole spelling: the sweep has already taken every whole occurrence.
+    let before = 0;
+    let beforeMarker = '';
+    let after = 0;
+    let afterMarker = '';
+    for (const [form, marker] of forms) {
+      for (let n = Math.min(form.length - 1, maskStart - copied); n >= SHOWN_AT_LEAST && n > before; n--) {
+        if (text.startsWith(form.slice(0, n), maskStart - n)) {
+          before = n;
+          beforeMarker = marker;
+        }
+      }
+      for (let n = Math.min(form.length - 1, text.length - maskEnd); n >= SHOWN_AT_LEAST && n > after; n--) {
+        if (text.startsWith(form.slice(form.length - n), maskEnd)) {
+          after = n;
+          afterMarker = marker;
+        }
+      }
+    }
+    if (before === 0 && after === 0) continue;
+    const marker = before > 0 && after > 0 && beforeMarker !== afterMarker ? beforeMarker + afterMarker : beforeMarker || afterMarker;
+    out += text.slice(copied, maskStart - before) + marker;
+    copied = maskEnd + after;
+    MASK.lastIndex = copied;
+  }
+  return copied === 0 ? text : out + text.slice(copied);
 }
 
 function spellings(value: string): string[] {
@@ -264,10 +327,18 @@ function rewrite(target: object, redact: (text: string) => string, seen: Set<obj
  * spelling of every value is one of the forms replaced, and a `${NAME}`
  * marker is JSON-safe. The SAME object when nothing in it needed redacting;
  * text that no longer parses (a value matched JSON's own punctuation) is
- * withheld like data that cannot be serialised.
+ * withheld like data that cannot be serialised. A number, a boolean or a
+ * bigint is checked as the text it is served as, and answered as that text
+ * redacted when a value is in it: a key of digits echoed as a number is the
+ * key all the same.
  */
 function redactData(data: unknown, redact: (text: string) => string): unknown {
   if (typeof data === 'string') return redact(data);
+  if (typeof data === 'number' || typeof data === 'boolean' || typeof data === 'bigint') {
+    const shown = String(data);
+    const redacted = redact(shown);
+    return redacted === shown ? data : redacted;
+  }
   if (data === null || typeof data !== 'object') return data;
   try {
     const json = JSON.stringify(data);

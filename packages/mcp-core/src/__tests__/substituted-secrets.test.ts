@@ -345,8 +345,9 @@ describe('overlapping substituted values', () => {
     }
     let seed = 0x5eed;
     const random = (n: number) => {
-      seed = (seed * 1103515245 + 12345) % 2 ** 31;
-      return seed % n;
+      // A 32-bit multiply, and the high bits: a plain product passes 2^53 and loses the low ones.
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return (seed >>> 16) % n;
     };
     const word = (length: number) => Array.from({ length }, () => 'ab'[random(2)]).join('');
     for (let round = 0; round < 300; round++) {
@@ -402,5 +403,129 @@ describe('a streamed call that fails as it opens', () => {
     );
     expect(failure?.message).toBe('cannot open ${KEY}');
     expectNoSecret(`${failure?.message} ${failure?.stack}`);
+  });
+});
+
+/** A scope holding each of `values` as its `${NAME}` had substituted it. */
+async function scopeHolding(values: Record<string, string>) {
+  const substitutor = { _getVariable: async (key: string) => values[key] ?? '' };
+  recordSubstitutions({ substituteCallTemplateVariables: () => {}, variableSubstitutor: substitutor } as never);
+  const scope = openSubstitutionScope();
+  await inSubstitutionScope(scope, async () => {
+    for (const key of Object.keys(values)) await substitutor._getVariable(key);
+  });
+  return scope;
+}
+
+describe('a value echoed in part, beside a mask', () => {
+  const KEY = 'sk-live-4f9a2c71d0e8b6a3';
+  const said = async (message: string) => {
+    const err = new Error(message);
+    redactSubstitutedFailure(err, await scopeHolding({ KEY }));
+    return err.message;
+  };
+
+  it.each([
+    ['its start before asterisks', 'Incorrect API key provided: sk-live-4f9a****', 'Incorrect API key provided: ${KEY}'],
+    ['its end after asterisks', 'key ending ****b6a3 was refused', 'key ending ${KEY} was refused'],
+    ['its start and its end around dots', 'no such key sk-l...b6a3.', 'no such key ${KEY}.'],
+    ['its start before an ellipsis', 'key sk-live-4f9a2c… is revoked', 'key ${KEY} is revoked'],
+    ['its start before a run of x', 'key sk-liXXXXXXXX is revoked', 'key ${KEY} is revoked'],
+  ])('goes with the mask: %s', async (_what, message, redacted) => {
+    expect(await said(message)).toBe(redacted);
+  });
+
+  it('is left alone without a mask beside it: the start of an address opens every other address', async () => {
+    const err = new Error('GET https://other.example/v1 failed; see https://docs.example');
+    redactSubstitutedFailure(err, await scopeHolding({ BASE: 'https://api.example/v1' }));
+    expect(err.message).toBe('GET https://other.example/v1 failed; see https://docs.example');
+  });
+
+  it('leaves a mask alone that no value stands beside', async () => {
+    expect(await said('password: ******** (hidden)...')).toBe('password: ******** (hidden)...');
+  });
+
+  it('is found in the upstream answer as well, and never inside a marker already put in', async () => {
+    const err = Object.assign(new Error(`bad ${KEY}`), { data: { error: { message: 'Incorrect API key: sk-live-***' } } });
+    redactSubstitutedFailure(err, await scopeHolding({ KEY }));
+    expect(err.message).toBe('bad ${KEY}');
+    expect(err.data).toEqual({ error: { message: 'Incorrect API key: ${KEY}' } });
+  });
+});
+
+describe('a value echoed as something other than text', () => {
+  it('is redacted from a number a downstream failure keeps, and from numeric data', async () => {
+    const scope = await scopeHolding({ PIN: '1234' });
+    const err = new DownstreamToolError(1234);
+    redactSubstitutedFailure(err, scope);
+    expect(JSON.stringify(err.toCallToolResult())).not.toContain('1234');
+    expect(err.message).toBe('${PIN}');
+
+    const withData = Object.assign(new Error('refused'), { data: 1234, response: { data: 51234 } });
+    redactSubstitutedFailure(withData, scope);
+    expect(withData.data).toBe('${PIN}');
+    expect(withData.response.data).toBe('5${PIN}');
+  });
+
+  it('leaves a number alone that holds no value', async () => {
+    const withData = Object.assign(new Error('refused'), { data: 404 });
+    redactSubstitutedFailure(withData, await scopeHolding({ PIN: '1234' }));
+    expect(withData.data).toBe(404);
+  });
+});
+
+describe('what the upstream said in its status line', () => {
+  it('is redacted on the failure and on the response it carries', async () => {
+    const err = Object.assign(new Error('HTTP 401'), {
+      statusText: `Unauthorized for ${SECRET}`,
+      response: { status: 401, statusText: `Unauthorized for ${SECRET}` },
+    });
+    redactSubstitutedFailure(err, await scopeHolding({ KEY: SECRET }));
+    expect(err.statusText).toBe('Unauthorized for ${KEY}');
+    expect(err.response.statusText).toBe('Unauthorized for ${KEY}');
+    expect(err.response.status).toBe(401);
+  });
+});
+
+describe('a streamed call that fails between two chunks', () => {
+  it('hands over the chunks before it, then the failure redacted', async () => {
+    const substitutor = { _getVariable: async (key: string) => (key === 'KEY' ? SECRET : '') };
+    const double = {
+      config: { tool_repository: { getTool: async () => undefined } },
+      substituteCallTemplateVariables: () => {},
+      variableSubstitutor: substitutor,
+      async *callToolStreaming() {
+        await substitutor._getVariable('KEY');
+        yield 'first';
+        throw Object.assign(new Error(`the stream broke at ${SECRET}`), { data: { echoed: SECRET } });
+      },
+    };
+    installCallGuards(double as never);
+    const chunks: unknown[] = [];
+    const failure = await (async () => {
+      for await (const chunk of (double as unknown as Client).callToolStreaming('NS.query', {})) chunks.push(chunk);
+    })().then(
+      () => undefined,
+      (err: unknown) => err as Error & { data?: unknown },
+    );
+    expect(chunks).toEqual(['first']);
+    expect(failure?.message).toBe('the stream broke at ${KEY}');
+    expectNoSecret(`${failure?.message} ${failure?.stack} ${JSON.stringify(failure?.data)}`);
+  });
+});
+
+describe('registerManual on a client whose guards cannot be installed', () => {
+  it('answers a failed verdict and registers nothing, as it says it never throws', async () => {
+    const registered = vi.fn();
+    // Substitutes templates, with no substitutor the redaction can record through.
+    const unknownClient = {
+      callTool: async () => undefined,
+      substituteCallTemplateVariables: () => {},
+      registerManual: registered,
+    };
+    const result = await registerManual(unknownClient as never, { name: 'NS', call_template_type: 'http' } as never);
+    expect(result.ok).toBe(false);
+    expect((result as { error: string }).error).toMatch(/could not be redacted/);
+    expect(registered).not.toHaveBeenCalled();
   });
 });
