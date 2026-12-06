@@ -82,12 +82,26 @@ export class WorkspaceMutex {
  * keyed store (the file locks, the pending commits) already uses.
  */
 export class WorkspaceIdMutex extends WorkspaceMutex {
-  constructor(locks?: IKeyedLock) {
+  /**
+   * @param onGranted Run for each key, in its canonical spelling, once the exclusive hold on it is granted and
+   *   before the holder's work: the deployment clears what a dead git process left in that checkout there
+   *   (`leftoverIndexLockRemover`). Only for `run`/`runAll`: a shared holder is not alone in the checkout.
+   */
+  constructor(
+    locks?: IKeyedLock,
+    private readonly onGranted?: (key: string) => Promise<void>,
+  ) {
     super(LOCKS.checkout, locks);
   }
 
   override async runAll<T>(keys: string[], fn: () => Promise<T>, opts?: LockOptions): Promise<T> {
-    return super.runAll(keys.map(canonicalWorkspaceId), fn, opts);
+    const canonical = keys.map(canonicalWorkspaceId);
+    const onGranted = this.onGranted;
+    if (!onGranted) return super.runAll(canonical, fn, opts);
+    return super.runAll(canonical, async () => {
+      for (const key of new Set(canonical)) await onGranted(key);
+      return fn();
+    }, opts);
   }
 
   /** The same spelling as {@link runAll}, or a shared holder under one spelling would not be seen by a `run` under the other. */

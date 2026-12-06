@@ -10,7 +10,7 @@ import {
   type IGitRunner,
 } from '../../../shared/git.contract.js';
 import { logger } from '../../../shared/logging.js';
-import { credentialHelperValue } from '../../kb-fs/index.js';
+import { credentialHelperValue, sharedCheckoutFlock } from '../../kb-fs/index.js';
 
 const log = logger('git-runner');
 
@@ -86,6 +86,19 @@ const FIXED_ENV = {
   LANG: 'C',
   GIT_TERMINAL_PROMPT: '0',
 } as const;
+
+/**
+ * Git refusing because a checkout's index lock is there (`Unable to create
+ * '<git dir>/index.lock': File exists.`), followed by advice to remove the
+ * file by hand. Neither the path on the server nor the advice is anything the
+ * caller can act on, and trying again works: the file is either a live
+ * command's, gone when it ends, or a leftover the next holder of the
+ * checkout's lock removes once no git command is running in the checkout.
+ * Only the index lock: no other lock file git keeps is removed by anyone, so
+ * for those "try again" would not be true, and git's own words reach the
+ * caller as before.
+ */
+const INDEX_LOCK_EXISTS = /Unable to create '[^']*[/\\]index\.lock': File exists/;
 
 /**
  * Stop a git command and everything it spawned.
@@ -165,17 +178,22 @@ interface CommandFailure extends Error {
  * missing git — a string `code`, which is how callers tell "git never ran"
  * from "git said no"), and cuts off a child whose output passes `maxBuffer`.
  */
-/** `shown` is what a failure message names — the caller's arguments, without the runner's own `-c` pairs. */
+/**
+ * `shown` is what a failure message names — the caller's arguments, without the runner's own `-c` pairs. `under` is
+ * the program and arguments git is started through (the checkout's flock), or null for git itself.
+ */
 function spawnGit(
   args: string[],
   shown: string[],
   options: SpawnOptions & { maxBuffer: number; stdoutLimit?: number },
+  under: string[] | null = null,
 ): {
   promise: Promise<Captured>;
   child: ChildProcess;
 } {
   const { stdoutLimit, ...spawnOptions } = options;
-  const child = spawn('git', args, { ...spawnOptions, stdio: ['pipe', 'pipe', 'pipe'] });
+  const [file, ...argv] = under === null ? ['git', ...args] : [...under, 'git', ...args];
+  const child = spawn(file!, argv, { ...spawnOptions, stdio: ['pipe', 'pipe', 'pipe'] });
   const promise = new Promise<Captured>((resolve, reject) => {
     const out: Buffer[] = [];
     const errOut: Buffer[] = [];
@@ -353,6 +371,11 @@ export class NodeGitRunner implements IGitRunner {
     try {
       // The helper rides the invocation, not the error text: a failure
       // message names the command the caller asked for.
+      //
+      // In a checkout, git runs holding the checkout's flock, shared: for as
+      // long as it and anything it starts live, no other process removes
+      // the checkout's `index.lock` as a leftover (`leftoverIndexLockRemover`).
+      const under = await sharedCheckoutFlock(cwd);
       const { promise: pending, child } = spawnGit([...this.helperArgs(), ...args], args, {
         cwd,
         env: this.childEnv(opts.env),
@@ -364,7 +387,7 @@ export class NodeGitRunner implements IGitRunner {
         // group", and where `taskkill /T` walks the tree without it.
         detached: process.platform !== 'win32',
         windowsHide: true,
-      });
+      }, under);
 
       // Abandonment, as a promise that loses every race it is not needed for.
       // It is the backstop for a tree that outlived even a forced kill: at that
@@ -428,8 +451,18 @@ export class NodeGitRunner implements IGitRunner {
       // caller laid over it for the call: both can be echoed back by git.
       const secrets = [this.credentials.token(), opts.env?.[GIT_TOKEN_ENV]];
       const scrub = (text: string): string => secrets.reduce<string>((out, token) => redactGitToken(out, token), text);
+      const exitCode = typeof original.code === 'number' ? original.code : undefined;
+      if (INDEX_LOCK_EXISTS.test(`${stderr ?? ''}\n${message}`)) {
+        // The whole text, path included, stays in the server's log; the
+        // caller is told what happened and that it may try again.
+        log.warn(`git ${subcommand} found an index.lock in ${cwd}`, { detail: scrub(stderr ?? message) });
+        const busy =
+          `git ${subcommand} failed: another git operation was using this working copy, ` +
+          'so the change could not be made. It may be tried again.';
+        throw new GitRunError(busy, { exitCode, stderr: busy });
+      }
       throw new GitRunError(`git ${subcommand} failed: ${scrub(message)}`, {
-        exitCode: typeof original.code === 'number' ? original.code : undefined,
+        exitCode,
         stderr: stderr === undefined ? undefined : scrub(stderr),
         ...(written === undefined ? {} : { stdout: scrub(written) }),
       });
