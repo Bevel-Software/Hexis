@@ -112,6 +112,8 @@ describe('a file\'s history on a draft with no checkout', () => {
         at: await gitService.fileContentsAtCommit(WS, `${KB_DIR}/Page.md`, draftShas[0]!),
         patch: await gitService.diffFileAtCommit(WS, `${KB_DIR}/Page.md`, draftShas[1]!),
         offBranch: await settle(gitService.fileContentsAtCommit(WS, `${KB_DIR}/Page.md`, mainOnly)),
+        // Since where the file has held its content: what dates a personal tool's claim to a namespace.
+        held: await gitService.heldSince(WS, 'Page.md', (content) => content.startsWith('# v')),
       };
     };
     const fromStore = await history();
@@ -119,6 +121,7 @@ describe('a file\'s history on a draft with no checkout', () => {
     expect(fromStore.log.map((c) => c.sha)).toEqual(draftShas);
     expect(fromStore.at).toEqual({ baseline: '# v2\n', current: '# v3\n' });
     expect(fromStore.offBranch).toEqual({ err: 'VersionNotOnBranchError' });
+    expect(fromStore.held).toEqual(expect.any(Number));
 
     await ws.getOrCreateForBranch(DRAFT);
     expect(await exists(checkoutDir())).toBe(true);

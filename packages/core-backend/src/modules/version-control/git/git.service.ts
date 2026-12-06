@@ -5404,6 +5404,79 @@ export class GitService implements IGitService {
   }
 
   /**
+   * Since where on HEAD's first-parent chain `repoRelativePath` has held what
+   * `holds` asks of its content, without a break: the position (lower is
+   * earlier) of the oldest commit in the unbroken run of the file's committed
+   * versions, newest back, that satisfy `holds`. Null when the version on HEAD
+   * does not: absent, deleted, or not committed yet. What decides which of two
+   * people's personal tools keeps a secret namespace both claim: the one whose
+   * file has DECLARED it longest, so a server added to an old `mcp.json`, or an
+   * id edited into an old `.tool`, counts from that commit, not from the
+   * file's. A version that stopped holding starts the run over, and so does a
+   * move: renames are not followed, as in `pathHistory`. A position,
+   * not a commit date: two commits in the same second, or under a clock that
+   * went back, keep their order; one commit is one position.
+   *
+   * First-parent: a change made on a draft reached HEAD when the draft was
+   * merged (merges are `--no-ff`), not when the draft's own commit was made.
+   * The path is literal (`git()` sets `GIT_LITERAL_PATHSPECS`), never a glob.
+   *
+   * Lock-free, like `pathHistory`: a read of history that a concurrent commit
+   * can only extend, and a change committed a moment after this read is the
+   * newer claim either way, which is what null already says.
+   */
+  async heldSince(
+    workspaceId: string,
+    repoRelativePath: string,
+    holds: (content: string) => boolean,
+  ): Promise<number | null> {
+    // The checkout, or the repository at the branch's commit for a branch read
+    // with no checkout (`atRefPlace`), as `pathHistory` asks.
+    const { cwd, ref: head } = await this.atRefPlace(workspaceId, 'HEAD');
+    // Newest first: the newest commit that touched the file holds HEAD's
+    // version. `--raw` names each version's blob from the commit's own tree
+    // diff, so absence is git's TREE answer (a deletion's zero id), never the
+    // object store's: a version whose blob cannot be read is a broken history
+    // and throws, rather than reading as a claim that ended.
+    const { stdout } = await this.git(cwd, [
+      'log', '--first-parent', '--diff-merges=first-parent', '--no-renames', '--raw', '--no-abbrev',
+      '--format=%H', head, '--', repoRelativePath,
+    ]);
+    const touches: { sha: string; blobId: string | null }[] = [];
+    for (const line of stdout.split('\n')) {
+      if (line.startsWith(':')) {
+        // `:<old mode> <new mode> <old id> <new id> <status>\t<path>`: the path
+        // is the literal one asked for. Only a regular file or a link holds
+        // content; a deletion (mode 000000) and a submodule (160000) do not.
+        const [, mode, , blobId] = line.slice(1).split(' ');
+        const touch = touches.at(-1);
+        if (touch) touch.blobId = mode === '100644' || mode === '100755' || mode === '120000' ? blobId ?? null : null;
+      } else if (line.trim() !== '') {
+        touches.push({ sha: line.trim(), blobId: null });
+      }
+    }
+    // The versions back to the newest one where the file was not there.
+    const gap = touches.findIndex((t) => t.blobId === null);
+    const run = gap < 0 ? touches : touches.slice(0, gap);
+    if (run.length === 0) return null;
+    // Every version in one process: a long-edited file costs three git calls,
+    // not one per edit.
+    const versions = await catFileBatchBytes(this.gitRunner, cwd, run.map((t) => t.blobId as string));
+    let since: string | null = null;
+    for (const [k, { sha }] of run.entries()) {
+      const version = versions[k];
+      if (version?.kind !== 'blob') throw new Error(`git history of ${repoRelativePath} names a version at ${sha} that cannot be read`);
+      if (!holds(version.bytes.toString('utf-8'))) break;
+      since = sha;
+    }
+    if (since === null) return null;
+    // That commit is on HEAD's first-parent chain, so its own first-parent
+    // depth is its position on the chain.
+    const { stdout: depth } = await this.git(cwd, ['rev-list', '--first-parent', '--count', since]);
+    return Number(depth.trim());
+  }
+
+  /**
    * Every file under `folder` at `ref`, repo-root-relative and in tree order.
    * A folder that does not exist at that ref lists nothing. NUL-delimited, so
    * a non-ASCII name comes back as itself rather than C-quoted, and one with

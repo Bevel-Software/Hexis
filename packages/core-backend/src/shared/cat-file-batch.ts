@@ -21,6 +21,9 @@ export type CatFileBytes =
  * `<oid> <type> <size>\n<size bytes>\n`, or `<spec> missing\n` (the spec may
  * itself contain spaces, hence the endsWith checks).
  *
+ * The one reader of this protocol in the backend: the access resolver and
+ * the git service's history reads both go through it.
+ *
  * A blob's bytes are a view onto the one reply: a caller that keeps anything
  * of them past its own use copies what it keeps.
  */
