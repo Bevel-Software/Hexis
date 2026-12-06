@@ -1933,11 +1933,12 @@ describe('VersionControlService.openChangeRequest — refused while the reverse 
       db, git, prs, makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(),
       makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate(),
     );
-    svc.bundleDraftsWith({ bundle: async () => {}, pending: async () => false, writesToStore: async () => inStore });
-    return { svc, mergeFromOrigin, conflictsOfMergeInStore, push, values };
+    const bundle = vi.fn(async () => {});
+    svc.bundleDraftsWith({ bundle, pending: async () => false, writesToStore: async () => inStore });
+    return { svc, mergeFromOrigin, conflictsOfMergeInStore, push, values, bundle };
   }
 
-  it.each(MODES)('$mode: y → x is refused while x → y is open, naming it, and nothing is merged or stored', async ({ inStore }) => {
+  it.each(MODES)('$mode: y → x is refused while x → y is open, naming it; nothing is merged into y and no request is stored', async ({ inStore }) => {
     const h = makeReverseHarness([{ number: 5, branch: 'bob/x', base: 'ali/y' }], inStore);
     const err = await h.svc.openChangeRequest('ali%2Fy', makeUser(), INPUT).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(OpenChangeRequestBlocksMergeError);
@@ -1950,6 +1951,10 @@ describe('VersionControlService.openChangeRequest — refused while the reverse 
     expect(h.conflictsOfMergeInStore).not.toHaveBeenCalled();
     expect(h.push).not.toHaveBeenCalled();
     expect(h.values).not.toHaveBeenCalled();
+    // What a refused open does do, as every refused open does: y's own saves
+    // held in the database were made y's commits before the refusal.
+    expect(h.bundle).toHaveBeenCalledTimes(1);
+    expect(h.bundle).toHaveBeenCalledWith('ali%2Fy', 'ali/y');
   });
 
   it.each(MODES)('$mode: open requests that share only one of the two branches do not refuse it', async ({ inStore }) => {

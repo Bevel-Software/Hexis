@@ -507,9 +507,10 @@ export class VersionControlService implements IVersionControlService {
    * lock held for the whole sequence.
    *
    * Reserving the set in one step also removes the deadlock question that
-   * sequential acquisition raises: two requests may legally be open in
-   * opposite directions (`A -> B` and `B -> A`), and nothing is ever held
-   * while waiting for the other key.
+   * sequential acquisition raises: two requests can be asked for in opposite
+   * directions at once (`A -> B` and `B -> A`; the second is refused, and
+   * pairs opened before that rule may still be open both ways), and nothing
+   * is ever held while waiting for the other key.
    *
    * A PROTECTED branch's key is NOT reserved, at either end. No path in the
    * system can delete a protected branch (`git.deleteBranch` throws
@@ -2846,8 +2847,9 @@ export class VersionControlService implements IVersionControlService {
     // opening this one would merge that request's unreviewed changes into its
     // target (the refresh below, or this request's Update later), which is
     // the merge `mergeBranch` refuses while it is open. Refused with the same
-    // answer, before anything is merged or stored, whether or not the draft
-    // has a checkout.
+    // answer, whether or not the draft has a checkout: nothing is merged into
+    // the source and no request is stored. The source's own saves held in the
+    // database were made its commits above, as for any refused open.
     const reverse = openCrs.find(
       (cr) => cr.branch === input.targetBranch && cr.base === input.sourceBranch,
     );
@@ -3211,8 +3213,10 @@ export class VersionControlService implements IVersionControlService {
     // this update would merge that request's unreviewed changes into its
     // target, the merge `mergeBranch` refuses while it is open, and is
     // refused with the same answer. `openChangeRequest` refuses to open such
-    // a pair, so only pairs opened before it did can reach this, and none can
-    // appear while this request is open: asked once, with no lock.
+    // a pair, so only pairs opened before it did can reach this: asked once,
+    // with no lock. A request that is closed while its own update runs is not
+    // held open by this, as it was not before: the reverse one could then be
+    // opened before the merge below.
     const reverse = await this.openRequestBlockingMerge(detail.base, detail.branch);
     if (reverse !== null) throw new OpenChangeRequestBlocksMergeError(detail.base, detail.branch, reverse);
     // Taken BEFORE the head moves (the pull below can move it too): only a
