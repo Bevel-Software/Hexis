@@ -32,37 +32,42 @@ export function DeletedFileNotice({
   const copyEdits = async (text: string) =>
     setCopied((await copyToClipboard(text)) ? 'Edits copied.' : "Couldn't copy: select the text above instead.");
   return (
-    <ErrorScreen title="This file was deleted">
-      <p className="text-ui text-ink-muted">
-        <span className="font-mono text-ink">{fileName}</span> was deleted from{' '}
-        <span className="font-mono text-ink">{branch}</span>
-        {deletedBy.name ? ` by ${deletedBy.name} ${ago(deletedBy.at)}.` : '.'}
-      </p>
-      {edits !== null && (
-        <div className="space-y-2 text-left">
-          <p className="text-ui text-ink">Your unsaved edits exist only here. Copy them before you close.</p>
-          <pre
-            aria-label="Your unsaved edits"
-            className="max-h-48 select-text overflow-auto whitespace-pre-wrap rounded-md border border-line bg-sunken p-3 font-mono text-detail text-ink"
-          >
-            {edits}
-          </pre>
-        </div>
-      )}
-      <div className="flex justify-center gap-2">
-        {edits !== null && (
-          <Button variant="outline" onClick={() => copyEdits(edits)}>
-            Copy edits
-          </Button>
-        )}
-        <Button variant="primary" onClick={onClose}>Close</Button>
-      </div>
-      {copied !== null && (
-        <p role="status" className="text-meta text-ink-faint">
-          {copied}
+    // The padding is for the skill and tool pages, whose column is only as
+    // tall as its content: there the notice sits below the header instead of
+    // against it. On the file page it stays centred.
+    <div className="h-full py-16">
+      <ErrorScreen title="This file was deleted">
+        <p className="text-ui text-ink-muted">
+          <span className="font-mono text-ink">{fileName}</span> was deleted from{' '}
+          <span className="font-mono text-ink">{branch}</span>
+          {deletedBy.name ? ` by ${deletedBy.name} ${ago(deletedBy.at)}.` : '.'}
         </p>
-      )}
-    </ErrorScreen>
+        {edits !== null && (
+          <div className="space-y-2 text-left">
+            <p className="text-ui text-ink">Your unsaved edits exist only here. Copy them before you close.</p>
+            <pre
+              aria-label="Your unsaved edits"
+              className="max-h-48 select-text overflow-auto whitespace-pre-wrap rounded-md border border-line bg-sunken p-3 font-mono text-detail text-ink"
+            >
+              {edits}
+            </pre>
+          </div>
+        )}
+        <div className="flex justify-center gap-2">
+          {edits !== null && (
+            <Button variant="outline" onClick={() => copyEdits(edits)}>
+              Copy edits
+            </Button>
+          )}
+          <Button variant="primary" onClick={onClose}>Close</Button>
+        </div>
+        {copied !== null && (
+          <p role="status" className="text-meta text-ink-faint">
+            {copied}
+          </p>
+        )}
+      </ErrorScreen>
+    </div>
   );
 }
 
