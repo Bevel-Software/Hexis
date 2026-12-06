@@ -92,10 +92,12 @@ export {
 export {
   CHAIN_RUNTIME_PRELUDE,
   CHAIN_TIMEOUT_DEFAULT_MS,
+  CHAIN_TIMEOUT_DESCRIPTION,
   CHAIN_TIMEOUT_MAX_MS,
   CHAIN_TIMEOUT_MIN_MS,
   type ChainNamespaces,
   type ToolChainOutcome,
+  chainCallTimeoutMessage,
   chainNamespaces,
   chainOutOfMemoryMessage,
   chainTimeoutMessage,
