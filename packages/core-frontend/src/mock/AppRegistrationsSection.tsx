@@ -14,6 +14,7 @@ import { cn, formatRelativeTime } from '../lib/utils';
 
 export type AppRegScreen =
   | 'open'
+  | 'ok'
   | 'open-no-expiry'
   | 'long'
   | 'other'
@@ -231,13 +232,21 @@ export function AppRegistrationsSection({
               secret: 'ok' as const,
               lastUsedAt: r.id === 'a' ? now - 3600_000 : r.lastUsedAt,
             }))
-          : screen === 'long'
-            ? SAMPLE.map((r) => ({ ...r, name: LONG_NAMES[r.id] ?? r.name }))
-            : screen === 'reveal-other'
-              ? SAMPLE.map((r) => (r.id === 'c' ? { ...r, expiresAt: NEXT_YEAR } : r))
-              : screen === 'registered' || screen === 'reveal' || screen === 'reveal-values'
-                ? [NEW, ...SAMPLE]
-                : SAMPLE;
+          : screen === 'ok'
+            ? // All well: every secret has most of its year left.
+              SAMPLE.map((r) => ({
+                ...r,
+                secret: 'ok' as const,
+                expiresAt: r.id === 'a' ? now + 330 * DAY : r.id === 'b' ? now + 347 * DAY : r.expiresAt,
+                lastUsedAt: r.id === 'a' ? now - 3600_000 : r.lastUsedAt,
+              }))
+            : screen === 'long'
+              ? SAMPLE.map((r) => ({ ...r, name: LONG_NAMES[r.id] ?? r.name }))
+              : screen === 'reveal-other'
+                ? SAMPLE.map((r) => (r.id === 'c' ? { ...r, expiresAt: NEXT_YEAR } : r))
+                : screen === 'registered' || screen === 'reveal' || screen === 'reveal-values'
+                  ? [NEW, ...SAMPLE]
+                  : SAMPLE;
 
   const expired = rows.filter((r) => r.secret === 'expired').length;
   const soon = rows.filter((r) => r.secret === 'soon').length;
@@ -253,8 +262,11 @@ export function AppRegistrationsSection({
       {SOON_DOT}
       {soon} secret{soon > 1 ? 's' : ''} expire{soon > 1 ? '' : 's'} soon
     </span>
+  ) : rows.length > 0 ? (
+    `${rows.length} active`
   ) : (
-    rows.length > 0 && `${rows.length} active`
+    // A closed row always says something: with nothing registered, that.
+    lean && 'None yet'
   );
 
   const canExtend = !noExpiry && rows.some((r) => r.secret === 'expired' || r.secret === 'soon');

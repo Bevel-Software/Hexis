@@ -96,5 +96,16 @@ All unverified by a reviewer.
 
 **The confirming recheck in `recheck-7/`: Ready to show, 8 of 8** on build `11f89063`, the build in `UX-Mock.md`. F32, F41, F42 and F43 fixed and verified; no new findings; nothing needs the owner.
 
-**Next:** the owner reviews the pictures and approves or asks for changes.
+**The owner's review, 6 December 2026.** The pictures are better, but the Deployment page is very long, and the App registrations section has more small lines than other pages. Measured: 3.8 screens at 1440 by 900, 5.3 on a phone; half of it is the first two sections. The proposal and its measurements are in `../Shorter-Page.md`.
+
+**The owner's decision, 6 December 2026: the shorter page.** Every section of the Deployment page starts as a closed row, a title and one status, so the page fits one screen. App registrations is one of those rows, in its leaner form (one line under each name, "Register app" opens a dialog). This replaces two earlier decisions for this design:
+
+- The line at the top of the page is dropped: the closed row shows an expired or expiring secret on the first screen.
+- The add form is no longer always open under the list.
+
+Everything above this line is about the long page. The findings F01 to F43 and the "Ready to show" verdicts in `recheck-6/` and `recheck-7/` belong to that design, not to the shorter page.
+
+**The shorter page** is the mock's default now (`?v=short`), with pictures in `../shots-round-5/`. Built by the builder and checked by the builder only: no cut text, no sideways scroll and no console error in 35 states at 1440, 700 and 375; rows reached by Tab in page order, opened and closed by Enter and Space with focus staying on the row. Not yet judged by a reviewer.
+
+**Next:** a full audit of the shorter page by a fresh reviewer, findings numbered from F44.
 

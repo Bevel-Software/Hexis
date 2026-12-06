@@ -1,4 +1,5 @@
-// Screenshots of the mock. Start the mock first (see HANDOFF.md), then:
+// Screenshots of the FIRST audited design (the long page), kept for comparison: shots-round-3.
+// The chosen design, the shorter page, is shot by shoot-short.mjs. Start the mock first (see HANDOFF.md), then:
 //   node ux-mock/shoot.mjs [screens] [widths] [out dir]
 // Needs playwright (or playwright-core with CHROME_PATH set) resolvable by Node.
 import { createRequire } from 'node:module';
@@ -35,7 +36,8 @@ for (const w of widths) {
     const first = s.startsWith('first');
     const state = { page: 'open', first: 'open', 'first-soon': 'extended' }[s] ?? s;
     await page.setViewportSize({ width: w, height: 860 });
-    await page.goto(`http://127.0.0.1:5181/mock-app-reg.html?s=${state}`, { waitUntil: 'networkidle' });
+    // v=long: the first audited design, kept for comparison. The chosen design is shot by shoot-short.mjs.
+    await page.goto(`http://127.0.0.1:5181/mock-app-reg.html?v=long&s=${state}`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(600);
     await page.evaluate(() => { const a = document.activeElement; if (a instanceof HTMLTextAreaElement) a.setSelectionRange(0, 0); if (a instanceof HTMLElement) a.blur(); getSelection()?.removeAllRanges(); });
     await page.mouse.move(2, 2);

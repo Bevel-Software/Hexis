@@ -1,16 +1,22 @@
 // UX MOCK entry: the real Deployment page on canned data, with the proposed
-// "App registrations" section. ?s= picks the state (see AppRegScreen); ?s=today
-// is the page as it is. The section is mounted through the page's existing
+// "App registrations" section. The section is mounted through the page's existing
 // `deploymentPanel` slot, so no product file is changed for the mock.
+//
+//   ?s=       the section's state (see AppRegScreen); ?s=today is the page as it ships.
+//   ?v=short  the chosen design and the default: every section a closed row, the leaner section.
+//   ?o=       rows to open, comma separated: kb, sso, audit, marketplace, told, apps.
+//   ?u=       a row drawn with unsaved changes (same keys).
+//   ?d=fresh  a deployment where little is set yet; ?d=unverified  sign-on not verified yet.
+//   ?v=long   the first audited design (long page, line at the top); ?v=lean  the leaner section on it.
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import './index.css'
 
 const params = new URLSearchParams(location.search)
 const s = params.get('s') ?? 'open'
-// ?v=lean: the leaner section on the page as it is. ?v=short: also every section as a closed row
-// (?o=kb|sso|audit|marketplace|told|apps opens one). Without ?v it is the audited design.
-const v = params.get('v')
+const v = params.get('v') ?? 'short'
+const d = params.get('d')
+const fresh = d === 'fresh'
 
 const KB = 'knowledge-base'
 const setting = (key: string, section: string, value: string | undefined, extra: Record<string, unknown> = {}) => ({
@@ -34,30 +40,30 @@ const SETTINGS = [
   setting('defaultBranch', KB, 'main', { envVar: 'DEFAULT_BRANCH', restartToApply: true }),
   setting('protectedBranches', KB, 'main', { envVar: 'PROTECTED_BRANCHES', restartToApply: true }),
   setting('retireMergedBranches', KB, 'true', { envVar: 'RETIRE_MERGED_BRANCHES' }),
-  setting('oidcIssuerUrl', 'sign-in', 'https://login.microsoftonline.com/acme/v2.0', { envVar: 'OIDC_ISSUER_URL' }),
-  setting('oidcClientId', 'sign-in', '3c1f8e2a-acme-sso', { envVar: 'OIDC_CLIENT_ID' }),
-  setting('oidcClientSecret', 'sign-in', undefined, { envVar: 'OIDC_CLIENT_SECRET', secret: true, configured: true, source: 'stored' }),
+  setting('oidcIssuerUrl', 'sign-in', fresh ? '' : 'https://login.microsoftonline.com/acme/v2.0', { envVar: 'OIDC_ISSUER_URL' }),
+  setting('oidcClientId', 'sign-in', fresh ? '' : '3c1f8e2a-acme-sso', { envVar: 'OIDC_CLIENT_ID' }),
+  setting('oidcClientSecret', 'sign-in', undefined, { envVar: 'OIDC_CLIENT_SECRET', secret: true, configured: !fresh, source: fresh ? 'unset' : 'stored' }),
   setting('oidcScopes', 'sign-in', 'openid profile email', { envVar: 'OIDC_SCOPES' }),
-  setting('oidcProviderLabel', 'sign-in', 'Microsoft', { envVar: 'OIDC_PROVIDER_LABEL' }),
-  setting('allowedEmailDomains', 'sign-in', 'acme.com', { envVar: 'ALLOWED_EMAIL_DOMAINS', restartToApply: true }),
-  setting('auditRetentionDays', 'audit', '365', { envVar: 'AUDIT_RETENTION_DAYS' }),
+  setting('oidcProviderLabel', 'sign-in', fresh ? '' : 'Microsoft', { envVar: 'OIDC_PROVIDER_LABEL' }),
+  setting('allowedEmailDomains', 'sign-in', fresh ? '' : 'acme.com', { envVar: 'ALLOWED_EMAIL_DOMAINS', restartToApply: true }),
+  setting('auditRetentionDays', 'audit', fresh ? '' : '365', { envVar: 'AUDIT_RETENTION_DAYS' }),
 ]
 
 const answers: Record<string, unknown> = {
-  '/api/setup/status': { complete: true, awaitingRestart: false, isAdmin: true, settings: SETTINGS, oidcVerification: 'verified' },
+  '/api/setup/status': { complete: true, awaitingRestart: false, isAdmin: true, settings: SETTINGS, oidcVerification: fresh ? 'not-configured' : d === 'unverified' ? 'unverified' : 'verified' },
   '/api/agent/instructions': {
     header: 'This is the Acme knowledge base. Search it before answering from memory.',
-    preamble: 'Acme Engineering: processes, runbooks and customer playbooks. Look here first for anything about how Acme works.',
+    preamble: fresh ? '' : 'Acme Engineering: processes, runbooks and customer playbooks. Look here first for anything about how Acme works.',
     instructions: '',
     toolPrefixLine: '',
     toolPrefix: '',
     truncated: false,
-    preambleChars: 114,
+    preambleChars: fresh ? 0 : 114,
     toolPrefixTruncated: false,
     toolPrefixChars: 0,
     unterminatedComment: false,
   },
-  '/api/github-facade/registration': { registered: true },
+  '/api/github-facade/registration': { registered: !fresh },
 }
 const realFetch = window.fetch.bind(window)
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -69,7 +75,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   return realFetch(input, init)
 }
 
-const [{ DeploymentPage }, { ConfirmProvider }, { AdminContext }, { AuthContext }, { AppRegistryContext, EMPTY_REGISTRY }, { AppRegistrationsSection }] =
+const [{ DeploymentPage }, { ConfirmProvider }, { AdminContext }, { AuthContext }, { AppRegistryContext, EMPTY_REGISTRY }, { AppRegistrationsSection }, { WorkspaceContext }] =
   await Promise.all([
     import('../../../packages/core-frontend/src/modules/settings/components/DeploymentPage'),
     import('../../../packages/core-frontend/src/shared/components'),
@@ -77,6 +83,7 @@ const [{ DeploymentPage }, { ConfirmProvider }, { AdminContext }, { AuthContext 
     import('../../../packages/core-frontend/src/modules/auth'),
     import('../../../packages/core-frontend/src/core/registry'),
     import('../../../packages/core-frontend/src/mock/AppRegistrationsSection'),
+    import('../../../packages/core-frontend/src/modules/workspace'),
   ])
 
 const user = { id: 'u1', email: 'dana.admin@acme.com', name: 'Dana Admin' }
@@ -92,9 +99,13 @@ createRoot(document.getElementById('root')!).render(
       <AppRegistryContext.Provider value={registry}>
         <MemoryRouter>
           <ConfirmProvider>
-            <div className="h-screen">
-              <DeploymentPage />
-            </div>
+            {/* The workspace's folder name is what lets an admin edit the description, as in the product. */}
+            {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+            <WorkspaceContext.Provider value={{ workspaceId: 'main', kbDirName: 'knowledge', fileTree: null } as any}>
+              <div className="h-screen">
+                <DeploymentPage />
+              </div>
+            </WorkspaceContext.Provider>
           </ConfirmProvider>
         </MemoryRouter>
       </AppRegistryContext.Provider>
@@ -102,12 +113,21 @@ createRoot(document.getElementById('root')!).render(
   </AuthContext.Provider>,
 )
 
-if (v === 'short') {
+if (v === 'short' && s !== 'today') {
   const { shortDeploymentPage } = await import('../../../packages/core-frontend/src/mock/shortDeploymentPage')
+  // What each existing section says when closed: its value, or what needs the admin.
+  const statuses = {
+    kb: 'Connected, git.acme.com/acme/knowledge',
+    sso: fresh ? 'Not set up' : d === 'unverified' ? { text: 'Microsoft, unverified', tone: 'wait' as const } : 'Microsoft, verified',
+    audit: fresh ? 'Kept forever' : 'Kept 365 days',
+    marketplace: fresh ? 'Not registered' : 'Registered with Claude',
+    told: fresh ? 'Platform message only' : 'Platform message and your description',
+  }
+  const list = (name: string) => (params.get(name) ?? '').split(',').filter(Boolean)
   // Once the page's own sections are there.
   const wait = window.setInterval(() => {
     if (!document.querySelector('[data-testid=agent-instructions-section]') || !document.querySelector('#marketplace')) return
     window.clearInterval(wait)
-    shortDeploymentPage(params.get('o'))
+    shortDeploymentPage({ open: list('o'), unsaved: list('u'), statuses })
   }, 50)
 }
