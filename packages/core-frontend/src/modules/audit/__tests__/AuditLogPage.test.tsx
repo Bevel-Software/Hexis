@@ -45,7 +45,8 @@ const ALICE_CI: AuditPrincipal = {
   label: 'CI pipeline',
   keyKind: 'key',
   createdAt: NOW - 10 * DAY,
-  lastUsedAt: NOW - 2 * 60 * 60 * 1000,
+  // No event on record, so no last call: the server answers null.
+  lastUsedAt: null,
   revokedAt: null,
   revokedBy: null,
   eventCount: 0,
@@ -153,6 +154,12 @@ describe('AuditLogPage', () => {
     expect(screen.getByText(/Connected 1w ago/)).toBeInTheDocument();
     expect(screen.getByText(/3 events/)).toBeInTheDocument();
     expect(screen.getByText(/No events yet/)).toBeInTheDocument();
+    // Last used is the newest call on record. With none, the row says so,
+    // not "never": calls older than the retention window are pruned.
+    const rowOf = (label: string) => screen.getByText(label).closest('li') as HTMLElement;
+    expect(rowOf('Claude')).toHaveTextContent('Last used 4m ago');
+    expect(rowOf('CI pipeline')).toHaveTextContent('No calls on record');
+    expect(rowOf('CI pipeline')).not.toHaveTextContent(/never/i);
     // A member sees no per-account header: the page is theirs alone.
     expect(screen.queryByText('alice@example.com')).not.toBeInTheDocument();
     expect(screen.getByText(/2 live/)).toBeInTheDocument();
