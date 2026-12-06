@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import { realDisk } from '../../../__tests__/real-disk.js';
 import type { IGitRunner } from '../../../shared/git.contract.js';
+import { accessSourceOf } from '../../access-model/index.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import { AccessControlService, type AccessModel } from '../access-control.service.js';
@@ -48,7 +49,7 @@ export interface MeasureOptions {
   readonly files: number;
   /** Entries of the one folder the batch check is asked over. */
   readonly bulk: number;
-  /** `access.md` files, the root's included. */
+  /** `access.md` files outside the plugin folder, the root's included (the plugin folder has one more). */
   readonly accessFiles: number;
   /** Pages that declare access of their own in their frontmatter. */
   readonly ownEntries: number;
@@ -71,14 +72,18 @@ export const FULL_SIZE: MeasureOptions = {
   rounds: 200,
 };
 
-/** The places that declare access, by kind; `total` is R. */
+/**
+ * The places that declare access, by kind, counted from the files written;
+ * `total` is R. Every `access.md` counts, the plugin folder's included, and
+ * the plugin folder adds its manifest.
+ */
 export interface DeclaringPlaces {
   readonly total: number;
   readonly rolesFile: number;
   readonly groupsFile: number;
   readonly accessFiles: number;
   readonly ownEntryFiles: number;
-  readonly pluginFolders: number;
+  readonly pluginManifests: number;
 }
 
 export interface Timing {
@@ -143,6 +148,7 @@ const ROLES = ['Admin', 'Member', 'Viewer', 'Contractor'] as const;
 const pad = (n: number, w: number) => String(n).padStart(w, '0');
 const user = (n: number) => `user-${pad(n, 4)}@example.test`;
 const USERS = 300;
+const PLUGINS = 'Plugins';
 const GROUPS = 20;
 
 /** Which role a synthetic user holds. */
@@ -197,7 +203,7 @@ export function generateKb(opts: MeasureOptions): GeneratedKb {
   files.set('access.md', '---\nread:\n  - everyone\nwrite:\n  - Admin\n  - Member\n---\n# Knowledge base\n');
 
   // One plugin folder: its manifest, its rules and one skill.
-  const plugin = 'Plugins/Plugin-Alpha';
+  const plugin = `${PLUGINS}/Plugin-Alpha`;
   files.set(`${plugin}/plugin.json`, '{ "name": "Plugin-Alpha" }\n');
   files.set(`${plugin}/access.md`, '---\nread:\n  - Member\n  - deny Contractor\n---\n');
   files.set(`${plugin}/skills/skill-01/SKILL.md`, `# skill\n${sentence(12)}\n`);
@@ -250,13 +256,17 @@ export function generateKb(opts: MeasureOptions): GeneratedKb {
   // The read checks and the unchanged commits are asked of plain pages.
   if (plainPages.length === 0) throw new MeasureSetupError('these options leave no page that declares nothing, which the read checks are asked of.');
 
+  // R is counted from the files written, by the platform's own rule for what
+  // declares access, so it cannot disagree with the knowledge base it names.
+  const sources = [...files.keys()].map((p) => accessSourceOf(p, PLUGINS));
+  const count = (kind: ReturnType<typeof accessSourceOf>) => sources.filter((s) => s === kind).length;
   const places: DeclaringPlaces = {
-    rolesFile: 1,
-    groupsFile: 1,
-    accessFiles: 1 + nestedAccessFiles.length,
+    rolesFile: files.has('roles.yaml') ? 1 : 0,
+    groupsFile: files.has('groups.yaml') ? 1 : 0,
+    accessFiles: count('rules'),
     ownEntryFiles: own.size,
-    pluginFolders: 1,
-    total: 1 + 1 + 1 + nestedAccessFiles.length + own.size + 1,
+    pluginManifests: count('manifest'),
+    total: count('fixed-name') + count('rules') + count('manifest') + own.size,
   };
   return { files, places, plainPages, nestedAccessFiles, bulkFolder };
 }
@@ -530,7 +540,7 @@ export function formatReport(r: MeasureReport): string {
   return [
     `Access map measured on a synthetic knowledge base (seed ${r.options.seed})`,
     `  files                         ${r.files} (bulk folder of ${r.options.bulk}), head ${r.headCommit.slice(0, 12)}, built in ${r.generateMs} ms`,
-    `  R, places that declare access ${p.total} = ${p.rolesFile} roles file + ${p.groupsFile} groups file + ${p.accessFiles} access.md + ${p.ownEntryFiles} files with own entries + ${p.pluginFolders} plugin folder`,
+    `  R, places that declare access ${p.total} = ${p.rolesFile} roles file + ${p.groupsFile} groups file + ${p.accessFiles} access.md + ${p.ownEntryFiles} files with own entries + ${p.pluginManifests} plugin manifest`,
     `  head map in memory            ${mb(r.headMapBytes)}${r.gcForced ? '' : ' (no forced collection: run under node --expose-gc)'}`,
     `  stored seed row               ${kib(r.seedRowBytes)} (${r.seedDeclaring} declaring file versions)`,
     `  single read check             ${t(r.singleRead)}`,
@@ -540,4 +550,63 @@ export function formatReport(r: MeasureReport): string {
     `  gates at a ref, one access change  ${phase(r.atRefAccessChanged)}`,
     `  machine                       node ${r.machine.node}, ${r.machine.platform}, ${r.machine.cpus} × ${r.machine.cpu}`,
   ].join('\n');
+}
+
+// ── The command line ───────────────────────────────────────────────────────
+
+const FLAGS: Record<string, keyof MeasureOptions> = {
+  '--seed': 'seed',
+  '--files': 'files',
+  '--bulk': 'bulk',
+  '--access-files': 'accessFiles',
+  '--own-entries': 'ownEntries',
+  '--unchanged-commits': 'unchangedCommits',
+  '--access-commits': 'accessCommits',
+  '--rounds': 'rounds',
+};
+
+/** The command's flags over `FULL_SIZE`. A value the run cannot honour is refused by the generator's one check. */
+export function parseMeasureArgs(argv: readonly string[]): { options: MeasureOptions; json: boolean } {
+  const options: Record<keyof MeasureOptions, number> = { ...FULL_SIZE };
+  let json = false;
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i]!;
+    if (flag === '--') continue;
+    if (flag === '--json') {
+      json = true;
+      continue;
+    }
+    const key = Object.hasOwn(FLAGS, flag) ? FLAGS[flag] : undefined;
+    const value = argv[i + 1];
+    if (!key) throw new MeasureSetupError(`unknown flag ${flag}; the flags are --json and ${Object.keys(FLAGS).join(', ')}.`);
+    if (value === undefined || !/^\d+$/.test(value)) throw new MeasureSetupError(`${flag} takes a whole number.`);
+    options[key] = Number(value);
+    i++;
+  }
+  return { options, json };
+}
+
+/**
+ * The command `measure:access-map`, as the exit code it ends with: 0 when
+ * it reported, 2 when the command itself was wrong or git is missing (the
+ * sentence goes to `err`), 1 when the measurement failed.
+ */
+export async function runMeasureCli(
+  argv: readonly string[],
+  io: { out: (line: string) => void; err: (line: unknown) => void },
+  measure: (opts: MeasureOptions) => Promise<MeasureReport> = measureAccessMap,
+): Promise<number> {
+  try {
+    const { options, json } = parseMeasureArgs(argv);
+    const report = await measure(options);
+    io.out(json ? JSON.stringify(report, null, 2) : formatReport(report));
+    return 0;
+  } catch (err) {
+    if (err instanceof MeasureSetupError) {
+      io.err(`measure:access-map: ${err.message}`);
+      return 2;
+    }
+    io.err(err);
+    return 1;
+  }
 }

@@ -8,10 +8,14 @@ import { promisify } from 'node:util';
 import {
   buildKbRepository,
   formatReport,
+  FULL_SIZE,
   generateKb,
   measureAccessMap,
   MeasureSetupError,
+  parseMeasureArgs,
+  runMeasureCli,
   type MeasureOptions,
+  type MeasureReport,
 } from './access-map-measure.js';
 
 const execFileAsync = promisify(execFile);
@@ -38,7 +42,8 @@ describe('access-map measurement, at a small size', () => {
     const r = await measureAccessMap(SMALL);
 
     expect(r.files).toBe(300);
-    expect(r.places).toEqual({ total: 1 + 1 + 8 + 12 + 1, rolesFile: 1, groupsFile: 1, accessFiles: 8, ownEntryFiles: 12, pluginFolders: 1 });
+    // The 8 access.md the options ask for, plus the plugin folder's own, which R counts with its manifest.
+    expect(r.places).toEqual({ total: 1 + 1 + 9 + 12 + 1, rolesFile: 1, groupsFile: 1, accessFiles: 9, ownEntryFiles: 12, pluginManifests: 1 });
     // The seed lists every file version that declares something: the rules files and the pages with own entries.
     expect(r.seedDeclaring).toBeGreaterThanOrEqual(12);
     expect(r.seedRowBytes).toBeGreaterThan(0);
@@ -91,6 +96,66 @@ describe('access-map measurement, at a small size', () => {
     for (const change of refused) expect(() => generateKb({ ...SMALL, ...change }), JSON.stringify(change)).toThrow(MeasureSetupError);
     // At the limit the generator honours what it was asked, and reports it.
     expect(generateKb({ ...SMALL, ownEntries: outside }).places.ownEntryFiles).toBe(outside);
+  });
+
+  it('counts R from the files it wrote', () => {
+    const kb = generateKb(SMALL);
+    const paths = [...kb.files.keys()];
+    const declaresInFrontmatter = (p: string) => p.endsWith('.md') && !p.endsWith('access.md') && kb.files.get(p)!.startsWith('---\n');
+    expect(kb.places.accessFiles).toBe(paths.filter((p) => p === 'access.md' || p.endsWith('/access.md')).length);
+    expect(kb.places.pluginManifests).toBe(paths.filter((p) => p.endsWith('/plugin.json')).length);
+    expect(kb.places.ownEntryFiles).toBe(paths.filter(declaresInFrontmatter).length);
+    expect(kb.places.total).toBe(
+      ['roles.yaml', 'groups.yaml'].filter((p) => kb.files.has(p)).length + kb.places.accessFiles + kb.places.pluginManifests + kb.places.ownEntryFiles,
+    );
+  });
+
+  describe('the command line', () => {
+    const io = () => {
+      const out: string[] = [];
+      const err: unknown[] = [];
+      return { out, err, io: { out: (l: string) => out.push(l), err: (l: unknown) => err.push(l) } };
+    };
+    const asked: MeasureOptions[] = [];
+    const stub = async (o: MeasureOptions) => {
+      asked.push(o);
+      return { stub: true } as unknown as MeasureReport;
+    };
+
+    it('reads its flags over the full size, and prints the report as JSON with --json', async () => {
+      expect(parseMeasureArgs([])).toEqual({ options: FULL_SIZE, json: false });
+      expect(parseMeasureArgs(['--', '--files', '400', '--access-files', '3', '--json'])).toEqual({
+        options: { ...FULL_SIZE, files: 400, accessFiles: 3 },
+        json: true,
+      });
+      const run = io();
+      expect(await runMeasureCli(['--rounds', '5', '--json'], run.io, stub)).toBe(0);
+      expect(asked.at(-1)).toEqual({ ...FULL_SIZE, rounds: 5 });
+      expect(JSON.parse(run.out.join('\n'))).toEqual({ stub: true });
+      expect(run.err).toEqual([]);
+    });
+
+    it('ends with 2 and a sentence when the command is wrong, before anything is measured', async () => {
+      const before = asked.length;
+      for (const argv of [['--bogus', '1'], ['constructor', '1'], ['--files'], ['--files', '-3'], ['--files', '1e9'], ['--files', 'many']]) {
+        const run = io();
+        expect(await runMeasureCli(argv, run.io, stub), argv.join(' ')).toBe(2);
+        expect(run.err).toHaveLength(1);
+        expect(String(run.err[0])).toMatch(/^measure:access-map: (unknown flag|--files takes a whole number\.)/);
+        expect(run.out).toEqual([]);
+      }
+      expect(asked).toHaveLength(before);
+    });
+
+    it('ends with 2 for options the generator refuses, and 1 when the measurement fails', async () => {
+      const refused = io();
+      expect(await runMeasureCli(['--rounds', '0'], refused.io, (o) => Promise.resolve(generateKb(o) as unknown as MeasureReport))).toBe(2);
+      expect(String(refused.err[0])).toBe('measure:access-map: rounds takes at least 1.');
+      const failed = io();
+      const boom = new Error('disk full');
+      expect(await runMeasureCli([], failed.io, () => Promise.reject(boom))).toBe(1);
+      expect(failed.err).toEqual([boom]);
+    });
   });
 
   it('builds the same knowledge base on every run, and another one from another seed', async () => {
