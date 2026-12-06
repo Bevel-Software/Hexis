@@ -63,6 +63,9 @@ function stubWorkspace(workspaceDir: string): WorkspaceService {
     getWorkspacePath: async () => workspaceDir,
     withPathTurn: async (_id: string, _p: string, op: () => Promise<unknown>) => op(),
     getOrCreateForBranch: async () => ({}) as unknown,
+    // A draft with a checkout: opened as the stub opens it, the edit run as it is.
+    openForReading(branch: string) { return this.getOrCreateForBranch(branch); },
+    writingAs: async <T>(_author: unknown, op: () => Promise<T>) => op(),
     readFile: async (_id: string, wsRel: string) => fs.readFile(resolve(wsRel), 'utf-8'),
     readFileBinary: async (_id: string, wsRel: string) => fs.readFile(resolve(wsRel)),
     writeFile: async (_id: string, wsRel: string, content: string) => {

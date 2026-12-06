@@ -338,11 +338,10 @@ const PATH_ARG_KEYS = ['path', 'src', 'dest', 'destination'] as const;
  * reaches the handler as written — so no tool whose paths pass through here
  * can read the ref as the repository path `<kbDirName>/__tmp__/…`.
  *
- * `skip` is for the other input that is not a workspace path at all:
- * `read_file` also takes a `__tool_chain_spill__/…` ref, which belongs to no
- * workspace and must reach the handler as written. An absent or non-string
- * value is left alone too — the handler's own required-argument message is
- * better than a path refusal about `undefined`.
+ * `skip` is for an input that is not a workspace path at all and must reach
+ * the handler as written. An absent or non-string value is left alone too —
+ * the handler's own required-argument message is better than a path refusal
+ * about `undefined`.
  *
  * The earlier call form — a `skip` predicate (or nothing) as the third
  * argument — is still taken, for a distribution's own tool written against

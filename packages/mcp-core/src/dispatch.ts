@@ -2,9 +2,19 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { CodeModeUtcpClient } from '@utcp/code-mode';
 import type { CallTemplate } from '@utcp/sdk';
 import type { ProxiedTool } from './proxied-tool.js';
-import { toCallToolResult, toolError, describeToolFailure, renderProgress } from './results.js';
+import {
+  toCallToolResult,
+  toolError,
+  describeToolFailure,
+  isAccessFailure,
+  parkLargeResult,
+  renderProgress,
+  type ParkPort,
+} from './results.js';
 import { installCallGuards } from './call-guards.js';
 import { installGetHasNoBody } from './get-has-no-body.js';
+import { DownstreamToolError } from './downstream-tool-errors.js';
+import { EXCLUDE_TOOLS_KEY, excludedTools, removeExcludedTools } from './excluded-tools.js';
 
 /**
  * Register one manual on a client, reduced to a verdict.
@@ -17,7 +27,9 @@ import { installGetHasNoBody } from './get-has-no-body.js';
  *
  * Never throws: a registration failure is a runtime problem (network, dead
  * credential), not a schema one — the templates were validated before they got
- * here — so it comes back as `{ ok: false }` for the caller to police.
+ * here — so it comes back as `{ ok: false }` for the caller to police. The one
+ * thing read from the template here is its `exclude_tools`, because here is
+ * where it is applied; a list of the wrong shape comes back the same way.
  */
 export async function registerManual(
   client: CodeModeUtcpClient,
@@ -36,11 +48,35 @@ export async function registerManual(
   // (`call-guards.ts`).
   installGetHasNoBody();
   installCallGuards(client);
+  // The same one point is where the tools a manual leaves out (`excludeTools`)
+  // come off the client: a session recovery or a catalog refresh registers
+  // through here too, so none of them can bring one back. The list is read
+  // before anything registers: one that is not a list of tool names registers
+  // nothing, rather than every tool it was written to leave out.
+  const excluded = excludedTools(manual);
+  if (excluded === null) {
+    return {
+      ok: false,
+      error: `The \`${EXCLUDE_TOOLS_KEY}\` of a server of "${String(manual.name ?? '')}" must be a list of tool names, so the server is not registered.`,
+    };
+  }
   try {
     const result = await client.registerManual(manual);
     if (result && result.success === false) {
       const errors = Array.isArray(result.errors) ? result.errors.join('; ') : 'unknown error';
       return { ok: false, error: errors };
+    }
+    // UTCP wrote the name it registered the manual under onto the template,
+    // so the tools are taken off under that name and not one worked out here.
+    const registered = String(manual.name);
+    try {
+      await removeExcludedTools(client, registered, excluded);
+    } catch (err) {
+      // A manual whose left-out tools could not be taken off does not stay
+      // registered with every tool: it comes off whole, and the registration
+      // answers the failure.
+      await client.deregisterManual(registered).catch(() => undefined);
+      throw err;
     }
     return { ok: true };
   } catch (err) {
@@ -72,8 +108,25 @@ export async function dispatchToolCall(
   tool: ProxiedTool,
   args: Record<string, unknown>,
   onProgress?: (progress: number, message: string) => Promise<void>,
-  /** See {@link toCallToolResult}'s `structured`. */
-  options?: { structured?: boolean },
+  options?: {
+    /** See {@link toCallToolResult}'s `structured`. */
+    structured?: boolean;
+    /**
+     * A sentence the surface adds after the service's own words when the call
+     * fails with a status a credential could explain (see `isAccessFailure`).
+     * The service's answer is passed on unchanged; this follows it. Asked for
+     * only on such a failure, and answers nothing for a tool that does not
+     * call its service with the caller's own credential.
+     */
+    accessFailureNote?: () => Promise<string | undefined>;
+    /**
+     * Where a result too large to hand over whole is saved (see
+     * `parkLargeResult`). Given for a connected service's tool; the
+     * surface's own tools bound their answers themselves, and `read_file`
+     * must not park the slice of a parked result it was asked for.
+     */
+    park?: ParkPort & { limit?: number };
+  },
 ): Promise<CallToolResult> {
   let prev: unknown;
   let hasPrev = false;
@@ -91,7 +144,38 @@ export async function dispatchToolCall(
       hasPrev = true;
     }
   } catch (err) {
-    return toolError(`The "${tool.mcpName}" tool failed: ${describeToolFailure(err)}`);
+    // One rule for both kinds of failure: the surface's note follows a status a
+    // credential could explain, and is looked up only then.
+    // The note is an addition: a lookup that fails leaves the failure as it is.
+    const noteFor = async (said: string): Promise<string | undefined> => {
+      if (!options?.accessFailureNote || !isAccessFailure(err, said)) return undefined;
+      try {
+        return await options.accessFailureNote();
+      } catch {
+        return undefined;
+      }
+    };
+    // The downstream server answered and said the call failed: pass its own
+    // answer on as the success path below would, marked as the failure it is.
+    // The note is a block of its own after it, so the answer stays as sent.
+    if (err instanceof DownstreamToolError) {
+      // A failed answer can be as large as any other, and is parked the same way; the note follows either.
+      const whole = err.toCallToolResult(options);
+      const result = options?.park ? await parkLargeResult(tool.mcpName, whole, options.park) : whole;
+      const note = await noteFor(err.message);
+      return note ? { ...result, content: [...result.content, { type: 'text', text: note }] } : result;
+    }
+    const said = describeToolFailure(err);
+    const note = await noteFor(said);
+    // A failure a transport reports can carry the service's whole error body,
+    // so it is parked as any other answer. The note then follows as a block of
+    // its own: inside the saved text nobody would read it.
+    const whole = toolError(`The "${tool.mcpName}" tool failed: ${said}`);
+    const result = options?.park ? await parkLargeResult(tool.mcpName, whole, options.park) : whole;
+    if (!note) return result;
+    return result === whole
+      ? toolError(`The "${tool.mcpName}" tool failed: ${said} ${note}`)
+      : { ...result, content: [...result.content, { type: 'text', text: note }] };
   }
 
   // A stream that closes without ever yielding is a transport fault, not an
@@ -101,5 +185,6 @@ export async function dispatchToolCall(
     return toolError(`The "${tool.mcpName}" tool produced no output: its stream ended without a result.`);
   }
 
-  return toCallToolResult(prev, options);
+  const answer = toCallToolResult(prev, options);
+  return options?.park ? parkLargeResult(tool.mcpName, answer, options.park) : answer;
 }

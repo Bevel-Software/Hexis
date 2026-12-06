@@ -6,7 +6,7 @@ import type { IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath, toKbRelative, resolveReadableMap } from '../access-model/index.js';
 import { VersionControlDomainError, VersionControlValidationError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
-import { LockingFilesystem } from '../kb-fs/index.js';
+import { LockingFilesystem, PathHeldError, type LockingFilesystemContext } from '../kb-fs/index.js';
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 import '../auth/index.js';
 
@@ -26,7 +26,9 @@ function toHttpError(
  * (or delete an agent-added file), then commit + push the whole set as a single
  * change and release. Fail-closed: a contended lock or a failed write/commit
  * aborts the batch with nothing committed (`writeFiles` discards the
- * uncommitted bytes via `releaseLockNoCommit`).
+ * uncommitted bytes via `releaseLockNoCommit`). On a draft with no checkout
+ * (`draftWriter`) the same batch is the person's saves: nothing is written
+ * to disk, and no commit or push is made here (the bundler commits them).
  *
  * This replaced a per-path acquire → `DiffService.rejectOne` → `releaseLock`
  * loop, which was O(changes × workspace-size) — every `rejectOne` re-walked and
@@ -45,16 +47,20 @@ export async function rejectPathsLocked(
   user: AuthUser,
   kbDirName: string,
   paths: string[],
+  /**
+   * The lock-aware filesystem of a draft with no checkout, as the person
+   * (`CoreServices.draftWrites`): the revert is then that person's saves,
+   * and no checkout is made. Null, or absent, the checkout is written.
+   */
+  draftWriter?: (workspaceId: string, lock: LockingFilesystemContext) => Promise<LockingFilesystem | null>,
 ): Promise<void> {
   if (paths.length === 0) return;
   const branch = branchForWorkspaceId(workspaceId);
   const plan = await diffService.revertPlan(workspaceId, paths);
   const total = plan.writes.length + plan.deletes.length;
   if (total === 0) return;
-  const lockingFs = new LockingFilesystem(
-    { basePath: plan.workspaceDir, contained: true },
-    { versionControl: versionControlService, workspaceId, branch, user, kbDirName },
-  );
+  const lock: LockingFilesystemContext = { versionControl: versionControlService, workspaceId, branch, user, kbDirName };
+  const lockingFs = (await draftWriter?.(workspaceId, lock)) ?? new LockingFilesystem({ basePath: plan.workspaceDir, contained: true }, lock);
   try {
     await lockingFs.writeFiles(
       plan.writes,
@@ -63,14 +69,12 @@ export async function rejectPathsLocked(
     );
   } catch (err) {
     // Fail-closed: writeFiles committed nothing. Surface ONE clean 4xx
-    // sentence (the raw error is status-less → would 500). The contention
-    // case is rebuilt rather than nested: writeFiles' own text says
-    // "Continuing with other edits", which is wrong here — the batch aborted.
-    const raw = err instanceof Error ? err.message : 'unknown error';
-    const contended = /Skipped editing "(.+?)" — locked by (.+?)\./.exec(raw);
-    const reason = contended
-      ? `"${contended[1]}" is being edited by ${contended[2]}`
-      : raw.replace(/\.\s*$/, '');
+    // sentence. The contention case is rebuilt from the refusal's path and
+    // holder rather than nested, in this route's own words.
+    const reason =
+      err instanceof PathHeldError
+        ? `"${err.path}" is being edited by ${err.holderName ?? 'another user'}`
+        : (err instanceof Error ? err.message : 'unknown error').replace(/\.\s*$/, '');
     throw new VersionControlValidationError(
       `Couldn't revert: ${reason}. No changes were committed — try again when the files are free.`,
     );
@@ -91,6 +95,8 @@ export function createDiffRoutes(
   versionControlService: IVersionControlService,
   accessControl: IAccessControl,
   kbDirName: string,
+  /** See {@link rejectPathsLocked}. */
+  draftWriter?: (workspaceId: string, lock: LockingFilesystemContext) => Promise<LockingFilesystem | null>,
 ): express.Router {
   const router = express.Router({ mergeParams: true });
 
@@ -268,7 +274,7 @@ export function createDiffRoutes(
           current?.changes.map((c) => c.path) ?? [],
         );
       }
-      await rejectPathsLocked(versionControlService, diffService, req.params.id, user, kbDirName, paths);
+      await rejectPathsLocked(versionControlService, diffService, req.params.id, user, kbDirName, paths, draftWriter);
       res.json({ session: await diffService.currentSession(req.params.id) });
     } catch (err) {
       const { status, body } = toHttpError(err);

@@ -5,14 +5,16 @@ import { CodeModeUtcpClient } from '@utcp/code-mode';
 import {
   omitImagePayloads,
   CHAIN_TIMEOUT_DEFAULT_MS,
+  CHAIN_TIMEOUT_DESCRIPTION,
   CHAIN_TIMEOUT_MAX_MS,
   CHAIN_TIMEOUT_MIN_MS,
   chainExample,
   type ChainExampleTool,
   runToolChain,
   withCallExample,
+  howToReadParked,
+  type ParkPort,
 } from '@bevel-software/platform-mcp-core';
-import type { SpillStore } from '../workspace/index.js';
 import { utcpNameToTsInterfaceName, findToolByName, AmbiguousToolNameError } from './code-mode-names.js';
 
 /**
@@ -31,10 +33,14 @@ import { utcpNameToTsInterfaceName, findToolByName, AmbiguousToolNameError } fro
  * not say which of its arguments are required (see `chainExample`). Passing
  * nothing prints no concrete example, which is the honest default for a caller
  * that has not handed over its catalog.
+ *
+ * `park` is where a result too large to return is saved: the tmp folder of
+ * the account this agent runs as (`parkedResults(userId)` of the core
+ * services), so only that account reads it back.
  */
 export function createCallToolChainTool(
   client: CodeModeUtcpClient,
-  spillStore: SpillStore,
+  park: ParkPort,
   namespace: string,
   tools: readonly ChainExampleTool[] = [],
 ) {
@@ -50,7 +56,7 @@ export function createCallToolChainTool(
       `There is NO single calling shape: some tools take their arguments under a \`body\` object, others take them flat. Call each tool as the \`Call:\` line at the top of its own description shows — it is generated from that tool's input schema, and every tool in \`${ns}\` has one. Every argument a tool declares REQUIRED must be present; for the knowledge-base tools that includes \`branch\`. Arguments that do not match the schema are refused before anything is sent or run, and the refusal carries the tool's interface.`,
       'Error handling inside the chain: a failing tool call THROWS, and the thrown error\'s `.message` holds the server\'s actual reason (e.g. a 403 with the explanation, not just a status code). If you catch it, surface `err.message` (and `err.status` / `err.data` when present) — NEVER `return { error: err }` or otherwise return the raw Error object, because an Error serializes to `{}` (its `message` is non-enumerable) and the reason is lost. If you don\'t need to handle it, just let it throw — the runtime already reports `err.message` back to you.',
       `Failures are answered, never dropped: a chain that throws comes back with \`success: false\` and the reason, and one that outlives \`timeout\` (default ${CHAIN_TIMEOUT_DEFAULT_MS} ms, maximum ${CHAIN_TIMEOUT_MAX_MS} ms) comes back saying it timed out — raise \`timeout\` or split the work and run it again. Either way your next tool call works as usual.`,
-      'Large return values: if the returned value exceeds `max_output_size`, the full JSON is auto-spilled to a shared spill store (outside any workspace, never committed) and the response contains only a `__tool_chain_spill__/…` ref + a truncated marker. You can read the spill back with the regular `read_file` tool — pass that ref as `path` (any existing branch as `branch`; it is not used) plus `offset` / `limit` to slice it, never read a multi-MB file in full. Order of preference: (1) re-run `call_tool_chain` with a follow-up code chain that filters/maps the data inline and returns just what you need; (2) narrow the API call — shorter `fields`, tighter date window, lower `limit`; (3) last resort — `read_file` against the spill ref with `offset` / `limit`. The spill is read-only context only; do NOT use it as a way to persist KB content — for KB writes use the regular `write_file` / `edit_file` tools, which go through the lock/commit pipeline.',
+      'Large return values: if the returned value exceeds `max_output_size`, the full JSON is saved in your own tmp folder (outside the repository, never committed, kept up to seven days) and the response contains only a `__tmp__/…` ref and a truncated marker. You can read it back with the regular `read_file` tool — pass that ref as `path` (any existing branch as `branch`) plus `offset` / `limit` to slice it, never read a multi-MB file in full. Order of preference: (1) re-run `call_tool_chain` with a follow-up code chain that filters/maps the data inline and returns just what you need; (2) narrow the API call — shorter `fields`, tighter date window, lower `limit`; (3) last resort — `read_file` against the ref with `offset` / `limit`. The saved result is read-only context only; do NOT use it as a way to persist KB content — for KB writes use the regular `write_file` / `edit_file` tools, which go through the lock/commit pipeline.',
     ].join('\n\n'),
     inputSchema: z.object({
       code: z
@@ -64,7 +70,7 @@ export function createCallToolChainTool(
         .max(CHAIN_TIMEOUT_MAX_MS)
         .optional()
         .default(CHAIN_TIMEOUT_DEFAULT_MS)
-        .describe(`Timeout in milliseconds (default: ${CHAIN_TIMEOUT_DEFAULT_MS}, max: ${CHAIN_TIMEOUT_MAX_MS}).`),
+        .describe(CHAIN_TIMEOUT_DESCRIPTION),
       max_output_size: z
         .number()
         .int()
@@ -72,7 +78,7 @@ export function createCallToolChainTool(
         .max(1_000_000)
         .optional()
         .default(200_000)
-        .describe('Max size of the stringified result in characters (default: 200000, max: 1000000). If exceeded, the full result is spilled to the shared spill store and only a `__tool_chain_spill__/…` ref is returned.'),
+        .describe('Max size of the stringified result in characters (default: 200000, max: 1000000). If exceeded, the full result is saved in your own tmp folder and only a `__tmp__/…` ref is returned.'),
     }),
     execute: async (input) => {
       const timeout = input.timeout ?? CHAIN_TIMEOUT_DEFAULT_MS;
@@ -94,7 +100,7 @@ export function createCallToolChainTool(
       const { result: rawResult, logs } = outcome;
       // Everything past the outcome is still fallible — `omitImagePayloads`
       // walks a value the chain built, `JSON.stringify` can meet a cycle or a
-      // BigInt, and the spill store writes to disk. This tool promises a
+      // BigInt, and saving a large result writes to disk. This tool promises a
       // STRUCTURED failure for every outcome, so a disk or serialization error
       // must come back as `success: false` with its reason rather than as an
       // unhandled tool failure the agent sees as a dropped call.
@@ -109,13 +115,13 @@ export function createCallToolChainTool(
           return { success: true, result, logs };
         }
         const fullJson = JSON.stringify({ result, logs }, null, 2);
-        const { ref, bytes } = await spillStore.write(fullJson);
+        const saved = await park.write(fullJson);
         return {
           success: true,
           truncated: true,
-          result_ref: ref,
-          result_bytes: bytes,
-          message: `Combined result+logs payload was ${fullJson.length} characters (exceeded max_output_size of ${maxOutputSize}). Full JSON (both \`result\` and \`logs\`) saved to the shared spill store as \`${ref}\` (outside any workspace, uncommitted). Read it back with \`read_file\` — pass that ref as \`path\` (any existing branch as \`branch\`; it is not used) plus \`offset\` / \`limit\` for a slice — or, usually better, narrow the next \`call_tool_chain\` call (smaller fields list, tighter date window, lower limit) so the result fits inline.`,
+          result_ref: saved.ref,
+          result_bytes: saved.bytes,
+          message: `Combined result+logs payload was ${fullJson.length} characters (exceeded max_output_size of ${maxOutputSize}), so the full JSON (both \`result\` and \`logs\`) was saved. ${howToReadParked(saved)} Usually better: narrow the next \`call_tool_chain\` call (smaller fields list, tighter date window, lower limit) so the result fits inline.`,
         };
       } catch (err) {
         // The chain itself SUCCEEDED and only its delivery failed, so the logs

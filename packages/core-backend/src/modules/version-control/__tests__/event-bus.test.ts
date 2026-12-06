@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { VersionControlEvent } from '@bevel-software/platform-shared';
 import { VersionControlEventBus } from '../index.js';
+import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
 
 /**
  * Make a `Subscriber`-compatible spy. Returns the spy + a getter for
@@ -385,7 +386,7 @@ describe('VersionControlEventBus', () => {
     it('sees every event, unfiltered by SSE scope, and unsubscribes cleanly', () => {
       const bus = new VersionControlEventBus();
       const seen: string[] = [];
-      const off = bus.onEmit((e) => seen.push(e.kind));
+      const off = bus.onEmit((e) => seen.push(e.kind), 'every-worker');
       // A workspace-scoped event with NO matching SSE session still reaches
       // the tap — scope filtering exists for sessions, not in-process
       // consumers (write-time cache invalidation must never miss one).
@@ -401,9 +402,9 @@ describe('VersionControlEventBus', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       bus.onEmit(() => {
         throw new Error('bad listener');
-      });
+      }, 'every-worker');
       const after: string[] = [];
-      bus.onEmit((e) => after.push(e.kind));
+      bus.onEmit((e) => after.push(e.kind), 'every-worker');
       expect(() =>
         bus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws-1', branch: 'main' }),
       ).not.toThrow();
@@ -416,6 +417,74 @@ describe('VersionControlEventBus', () => {
         expect.objectContaining({ message: 'bad listener' }),
       );
       warn.mockRestore();
+    });
+
+    it('refuses a tap that does not say which server-workers hear it', () => {
+      const bus = new VersionControlEventBus();
+      expect(() => bus.onEmit(() => undefined, undefined as never)).toThrow(/audience/);
+    });
+  });
+
+  describe('with several server-workers', () => {
+    it('an event emitted on one worker reaches the sessions and every-worker taps of the others, numbered by each', async () => {
+      const hub = new MemorySignalHub();
+      const a = new VersionControlEventBus(hub.join('a'));
+      const b = new VersionControlEventBus(hub.join('b'));
+      const onB = makeSubscriber('s-b', 'u-2', 'ws-feat');
+      b.subscribe(onB);
+      const taps: string[] = [];
+      a.onEmit((e) => taps.push(`a:effect:${e.kind}`), 'origin-worker');
+      b.onEmit((e) => taps.push(`b:cache:${e.kind}`), 'every-worker');
+      b.onEmit((e) => taps.push(`b:effect:${e.kind}`), 'origin-worker');
+
+      // Worker b has delivered two events of its own, so its counter is ahead of a's.
+      b.emit({ kind: 'change-request-merged', number: 1 });
+      b.emit({ kind: 'change-request-merged', number: 2 });
+      taps.length = 0;
+      onB.push.mockClear();
+
+      const emitted = a.emit({ kind: 'fs-tree-changed', workspaceId: 'ws-feat', branch: 'feat' });
+      expect(emitted.id).toBe(1);
+      expect(taps).toEqual(['a:effect:fs-tree-changed']);
+      expect(onB.push).not.toHaveBeenCalled();
+      await hub.settled();
+
+      expect(taps).toEqual(['a:effect:fs-tree-changed', 'b:cache:fs-tree-changed']);
+      expect(onB.push).toHaveBeenCalledTimes(1);
+      const delivered = onB.push.mock.calls[0]![0] as VersionControlEvent;
+      // The same event and instant, under b's own number: b has delivered two before it.
+      expect(delivered).toMatchObject({ kind: 'fs-tree-changed', workspaceId: 'ws-feat', ts: emitted.ts });
+      expect(delivered.id).toBe(3);
+      // And it is replayed from b's buffer like any event b delivered.
+      expect(b.replayAfter(2, onB)?.map((e) => e.id)).toEqual([3]);
+    });
+
+    it('does not deliver a worker its own event twice', async () => {
+      const hub = new MemorySignalHub();
+      const a = new VersionControlEventBus(hub.join('a'));
+      new VersionControlEventBus(hub.join('b'));
+      const onA = makeSubscriber('s-a', 'u-1', 'ws-feat');
+      a.subscribe(onA);
+      a.emit({ kind: 'fs-tree-changed', workspaceId: 'ws-feat', branch: 'feat' });
+      await hub.settled();
+      expect(onA.push).toHaveBeenCalledTimes(1);
+    });
+
+    it('each worker has its own mark, and a worker that may have missed events tells its sessions to refetch', () => {
+      const hub = new MemorySignalHub();
+      const a = new VersionControlEventBus(hub.join('a'));
+      const b = new VersionControlEventBus(hub.join('b'));
+      expect(a.mark).not.toBe(b.mark);
+      const onB = makeSubscriber('s-b', 'u-2', 'ws-feat');
+      b.subscribe(onB);
+      b.emit({ kind: 'change-request-merged', number: 1 });
+      onB.push.mockClear();
+      hub.gapAll();
+      expect(onB.push).toHaveBeenCalledWith(expect.objectContaining({ kind: 'resync' }));
+      // A session that reconnects afterwards is told the same, whatever it had seen:
+      // what was buffered before the gap is not replayed as if it were complete.
+      expect(b.replayAfter(1, onB)?.map((e) => e.kind)).toEqual(['resync']);
+      expect(b.replayAfter(0, onB)).toBeNull();
     });
   });
 });
