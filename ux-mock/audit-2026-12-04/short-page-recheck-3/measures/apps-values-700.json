@@ -1,0 +1,221 @@
+{
+  "area": {
+    "readingWords": 55,
+    "sentences": [
+      "Client ID and URLs for Acme Copilot (test)",
+      "Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on",
+      "Token endpoint, also the Refresh endpoint"
+    ],
+    "choices": 0,
+    "toCopy": 5,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Done"
+      ],
+      "quiet": 7
+    },
+    "textSizes": {
+      "13": 46,
+      "12.5": 307,
+      "11.5": 98
+    },
+    "textStyles": 6,
+    "boxes": 6
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 62,
+  "controls": 8,
+  "filled": [],
+  "fontSizes": {
+    "13": 46,
+    "12.5": 307,
+    "11.5": 98
+  },
+  "fontWeights": {
+    "400": 405,
+    "500": 4,
+    "600": 42
+  },
+  "boxes": 7,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 79,
+      "count": 9
+    },
+    {
+      "x": 80,
+      "count": 5
+    },
+    {
+      "x": 589,
+      "count": 5
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "6": 1,
+    "12": 2,
+    "27": 1,
+    "58": 4
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Close",
+  "rects": {
+    "shell": [
+      0,
+      0,
+      700,
+      726
+    ],
+    "title": [
+      24,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      24,
+      72,
+      652,
+      46
+    ],
+    "rowSso": [
+      24,
+      130,
+      652,
+      46
+    ],
+    "rowAudit": [
+      24,
+      187,
+      652,
+      46
+    ],
+    "rowMarket": [
+      24,
+      245,
+      652,
+      46
+    ],
+    "rowTold": [
+      24,
+      302,
+      652,
+      46
+    ],
+    "rowApps": [
+      24,
+      360,
+      652,
+      334
+    ],
+    "headApps": [
+      25,
+      361,
+      650,
+      44
+    ],
+    "statusApps": null,
+    "statusMarket": [
+      621,
+      260,
+      16,
+      17
+    ],
+    "statusTold": [
+      372,
+      317,
+      265,
+      17
+    ],
+    "statusSso": [
+      538,
+      145,
+      99,
+      17
+    ],
+    "statusAudit": [
+      512,
+      202,
+      125,
+      17
+    ],
+    "openRow": [
+      24,
+      360,
+      652,
+      334
+    ],
+    "openHead": [
+      25,
+      361,
+      650,
+      44
+    ],
+    "save": null,
+    "saveHolder": null,
+    "dialog": [
+      62,
+      150,
+      576,
+      599
+    ],
+    "list": [
+      41,
+      460,
+      618,
+      173
+    ],
+    "extend": [
+      500,
+      475,
+      106,
+      28
+    ],
+    "register": [
+      41,
+      649,
+      101,
+      28
+    ],
+    "menu": null
+  },
+  "share": {
+    "shell": 80.7,
+    "title": 0.3,
+    "rowKb": 4.7,
+    "rowSso": 4.7,
+    "rowAudit": 4.7,
+    "rowMarket": 4.7,
+    "rowTold": 4.7,
+    "rowApps": 34.6,
+    "headApps": 4.5,
+    "statusMarket": 0,
+    "statusTold": 0.7,
+    "statusSso": 0.3,
+    "statusAudit": 0.3,
+    "openRow": 34.6,
+    "openHead": 4.5,
+    "dialog": 54.8,
+    "list": 16.9,
+    "extend": 0.5,
+    "register": 0.5
+  }
+}

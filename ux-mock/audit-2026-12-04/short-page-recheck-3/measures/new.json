@@ -1,0 +1,2714 @@
+{
+ "1440x900": {
+  "audit": {
+   "head": "Audit log",
+   "headBox": [
+    361,
+    188,
+    718,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    360,
+    187,
+    720,
+    274
+   ],
+   "bar": [
+    361,
+    400,
+    718,
+    61
+   ],
+   "position": "static",
+   "shadow": "none",
+   "overContent": false,
+   "barText": "Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      1001,
+      413,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    1001,
+    413,
+    62,
+    36
+   ]
+  },
+  "audit-unsaved": {
+   "head": "Audit log",
+   "headBox": [
+    361,
+    188,
+    718,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    360,
+    187,
+    720,
+    274
+   ],
+   "bar": [
+    361,
+    400,
+    718,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": false,
+   "barText": "Not saved: “Keep events for” Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      1001,
+      413,
+      62,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    1001,
+    413,
+    62,
+    36
+   ]
+  },
+  "audit-saving": {
+   "head": "Audit log",
+   "headBox": [
+    361,
+    188,
+    718,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    360,
+    187,
+    720,
+    274
+   ],
+   "bar": [
+    361,
+    400,
+    718,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": false,
+   "barText": "Saving…",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saving…",
+     "box": [
+      977,
+      413,
+      86,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    977,
+    413,
+    86,
+    36
+   ]
+  },
+  "audit-saved": {
+   "head": "Audit log",
+   "headBox": [
+    361,
+    188,
+    718,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    360,
+    187,
+    720,
+    274
+   ],
+   "bar": [
+    361,
+    400,
+    718,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": false,
+   "barText": "Saved Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saved",
+     "box": [
+      955,
+      422,
+      34,
+      17
+     ],
+     "colour": "rgb(51, 123, 88)",
+     "size": "11.5px",
+     "role": "status"
+    },
+    {
+     "t": "Save",
+     "box": [
+      1001,
+      413,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    1001,
+    413,
+    62,
+    36
+   ]
+  },
+  "audit-save-failed": {
+   "head": "Audit log",
+   "headBox": [
+    361,
+    188,
+    718,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    360,
+    187,
+    720,
+    274
+   ],
+   "bar": [
+    361,
+    400,
+    718,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": false,
+   "barText": "Could not save. Your change is still here. Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Could not save. Your change is still here.",
+     "box": [
+      377,
+      422,
+      612,
+      17
+     ],
+     "colour": "rgb(179, 38, 30)",
+     "size": "11.5px",
+     "role": "alert"
+    },
+    {
+     "t": "Save",
+     "box": [
+      1001,
+      413,
+      62,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    1001,
+    413,
+    62,
+    36
+   ]
+  },
+  "kb": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    361,
+    73,
+    718,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    360,
+    72,
+    720,
+    909
+   ],
+   "bar": [
+    361,
+    920,
+    718,
+    61
+   ],
+   "position": "static",
+   "shadow": "none",
+   "overContent": false,
+   "barText": "Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      1001,
+      933,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    1001,
+    933,
+    62,
+    36
+   ]
+  },
+  "kb-unsaved": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    361,
+    73,
+    718,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    360,
+    72,
+    720,
+    909
+   ],
+   "bar": [
+    361,
+    840,
+    718,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Not saved: “Access token” Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      1001,
+      853,
+      62,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    1001,
+    853,
+    62,
+    36
+   ]
+  },
+  "kb-saving": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    361,
+    73,
+    718,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    360,
+    72,
+    720,
+    909
+   ],
+   "bar": [
+    361,
+    840,
+    718,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Saving…",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saving…",
+     "box": [
+      977,
+      853,
+      86,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    977,
+    853,
+    86,
+    36
+   ]
+  },
+  "kb-saved": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    361,
+    73,
+    718,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    360,
+    72,
+    720,
+    909
+   ],
+   "bar": [
+    361,
+    840,
+    718,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Saved Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saved",
+     "box": [
+      955,
+      862,
+      34,
+      17
+     ],
+     "colour": "rgb(51, 123, 88)",
+     "size": "11.5px",
+     "role": "status"
+    },
+    {
+     "t": "Save",
+     "box": [
+      1001,
+      853,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    1001,
+    853,
+    62,
+    36
+   ]
+  },
+  "kb-saved-restart": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    361,
+    73,
+    718,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    360,
+    72,
+    720,
+    909
+   ],
+   "bar": [
+    361,
+    840,
+    718,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Saved. Restart this deployment to apply it. Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saved. Restart this deployment to apply it.",
+     "box": [
+      377,
+      862,
+      612,
+      17
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "11.5px",
+     "role": "status"
+    },
+    {
+     "t": "Save",
+     "box": [
+      1001,
+      853,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    1001,
+    853,
+    62,
+    36
+   ]
+  },
+  "kb-save-failed": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    361,
+    73,
+    718,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    360,
+    72,
+    720,
+    909
+   ],
+   "bar": [
+    361,
+    840,
+    718,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Could not save. Your change is still here. Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Could not save. Your change is still here.",
+     "box": [
+      377,
+      862,
+      612,
+      17
+     ],
+     "colour": "rgb(179, 38, 30)",
+     "size": "11.5px",
+     "role": "alert"
+    },
+    {
+     "t": "Save",
+     "box": [
+      1001,
+      853,
+      62,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    1001,
+    853,
+    62,
+    36
+   ]
+  },
+  "sso": {
+   "head": "Single sign-on",
+   "headBox": [
+    361,
+    131,
+    718,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    360,
+    130,
+    720,
+    747
+   ],
+   "bar": [
+    361,
+    815,
+    718,
+    61
+   ],
+   "position": "static",
+   "shadow": "none",
+   "overContent": false,
+   "barText": "Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      1001,
+      828,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    1001,
+    828,
+    62,
+    36
+   ]
+  },
+  "marketplace": {
+   "head": "Marketplace",
+   "headBox": [
+    361,
+    246,
+    718,
+    44
+   ],
+   "row": [
+    360,
+    245,
+    720,
+    233
+   ],
+   "bar": null
+  },
+  "told": {
+   "head": "What agents are told",
+   "headBox": [
+    361,
+    303,
+    718,
+    44
+   ],
+   "row": [
+    360,
+    302,
+    720,
+    263
+   ],
+   "bar": null
+  },
+  "apps": {
+   "head": "App registrations",
+   "headBox": [
+    361,
+    361,
+    718,
+    44
+   ],
+   "row": [
+    360,
+    360,
+    720,
+    334
+   ],
+   "bar": null
+  },
+  "closed-unsaved-kb": [
+   {
+    "text": "Knowledge, skills & tools Unsaved changes, still connected for now",
+    "status": [
+     799,
+     87,
+     242,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Single sign-on Microsoft, verified",
+    "status": [
+     942,
+     145,
+     99,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Audit log Records kept 365 days",
+    "status": [
+     916,
+     202,
+     125,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Marketplace On",
+    "status": [
+     1025,
+     260,
+     16,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "What agents are told Includes your description of the knowledge base",
+    "status": [
+     776,
+     317,
+     265,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "App registrations Acme Copilot and 2 more",
+    "status": [
+     903,
+     375,
+     138,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   }
+  ],
+  "closed-unsaved-kb-fits": true,
+  "closed-unsaved-both": [
+   {
+    "text": "Knowledge, skills & tools Unsaved changes, still connected for now",
+    "status": [
+     799,
+     87,
+     242,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Single sign-on Microsoft, verified",
+    "status": [
+     942,
+     145,
+     99,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Audit log Unsaved changes, records kept 365 days for now",
+    "status": [
+     756,
+     202,
+     285,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Marketplace On",
+    "status": [
+     1025,
+     260,
+     16,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "What agents are told Includes your description of the knowledge base",
+    "status": [
+     776,
+     317,
+     265,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "App registrations Acme Copilot and 2 more",
+    "status": [
+     903,
+     375,
+     138,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   }
+  ],
+  "closed-unsaved-both-fits": true,
+  "closed-unsaved": [
+   {
+    "text": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge",
+    "status": [
+     793,
+     87,
+     248,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Single sign-on Microsoft, verified",
+    "status": [
+     942,
+     145,
+     99,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Audit log Unsaved changes, records kept 365 days for now",
+    "status": [
+     756,
+     202,
+     285,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Marketplace On",
+    "status": [
+     1025,
+     260,
+     16,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "What agents are told Includes your description of the knowledge base",
+    "status": [
+     776,
+     317,
+     265,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "App registrations Acme Copilot and 2 more",
+    "status": [
+     903,
+     375,
+     138,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   }
+  ],
+  "closed-unsaved-fits": true,
+  "revealSummary": {
+   "text": "First setup needs these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+   "box": [
+    449,
+    486,
+    542,
+    36
+   ],
+   "lines": 3
+  },
+  "registerDialog": {
+   "text": "Register an app Name Redirect URL (optional) From the agent’s own setup page, if it shows one. Microsoft Copilot shows none. Cancel Register",
+   "labels": [
+    "Name",
+    "Redirect URL (optional) From the agent’s own setup page, if it shows one. Microsoft Copilot shows none."
+   ],
+   "box": [
+    496,
+    296,
+    448,
+    307
+   ]
+  }
+ },
+ "700x900": {
+  "audit": {
+   "head": "Audit log",
+   "headBox": [
+    25,
+    188,
+    650,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    24,
+    187,
+    652,
+    274
+   ],
+   "bar": [
+    25,
+    400,
+    650,
+    61
+   ],
+   "position": "static",
+   "shadow": "none",
+   "overContent": false,
+   "barText": "Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      597,
+      413,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    597,
+    413,
+    62,
+    36
+   ]
+  },
+  "audit-unsaved": {
+   "head": "Audit log",
+   "headBox": [
+    25,
+    188,
+    650,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    24,
+    187,
+    652,
+    274
+   ],
+   "bar": [
+    25,
+    400,
+    650,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": false,
+   "barText": "Not saved: “Keep events for” Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      597,
+      413,
+      62,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    597,
+    413,
+    62,
+    36
+   ]
+  },
+  "audit-saving": {
+   "head": "Audit log",
+   "headBox": [
+    25,
+    188,
+    650,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    24,
+    187,
+    652,
+    274
+   ],
+   "bar": [
+    25,
+    400,
+    650,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": false,
+   "barText": "Saving…",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saving…",
+     "box": [
+      573,
+      413,
+      86,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    573,
+    413,
+    86,
+    36
+   ]
+  },
+  "audit-saved": {
+   "head": "Audit log",
+   "headBox": [
+    25,
+    188,
+    650,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    24,
+    187,
+    652,
+    274
+   ],
+   "bar": [
+    25,
+    400,
+    650,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": false,
+   "barText": "Saved Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saved",
+     "box": [
+      551,
+      422,
+      34,
+      17
+     ],
+     "colour": "rgb(51, 123, 88)",
+     "size": "11.5px",
+     "role": "status"
+    },
+    {
+     "t": "Save",
+     "box": [
+      597,
+      413,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    597,
+    413,
+    62,
+    36
+   ]
+  },
+  "audit-save-failed": {
+   "head": "Audit log",
+   "headBox": [
+    25,
+    188,
+    650,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    24,
+    187,
+    652,
+    274
+   ],
+   "bar": [
+    25,
+    400,
+    650,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": false,
+   "barText": "Could not save. Your change is still here. Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Could not save. Your change is still here.",
+     "box": [
+      41,
+      422,
+      544,
+      17
+     ],
+     "colour": "rgb(179, 38, 30)",
+     "size": "11.5px",
+     "role": "alert"
+    },
+    {
+     "t": "Save",
+     "box": [
+      597,
+      413,
+      62,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    597,
+    413,
+    62,
+    36
+   ]
+  },
+  "kb": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    25,
+    73,
+    650,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    24,
+    72,
+    652,
+    942
+   ],
+   "bar": [
+    25,
+    953,
+    650,
+    61
+   ],
+   "position": "static",
+   "shadow": "none",
+   "overContent": false,
+   "barText": "Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      597,
+      966,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    597,
+    966,
+    62,
+    36
+   ]
+  },
+  "kb-unsaved": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    25,
+    73,
+    650,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    24,
+    72,
+    652,
+    942
+   ],
+   "bar": [
+    25,
+    840,
+    650,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Not saved: “Access token” Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      597,
+      853,
+      62,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    597,
+    853,
+    62,
+    36
+   ]
+  },
+  "kb-saving": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    25,
+    73,
+    650,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    24,
+    72,
+    652,
+    942
+   ],
+   "bar": [
+    25,
+    840,
+    650,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Saving…",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saving…",
+     "box": [
+      573,
+      853,
+      86,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    573,
+    853,
+    86,
+    36
+   ]
+  },
+  "kb-saved": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    25,
+    73,
+    650,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    24,
+    72,
+    652,
+    942
+   ],
+   "bar": [
+    25,
+    840,
+    650,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Saved Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saved",
+     "box": [
+      551,
+      862,
+      34,
+      17
+     ],
+     "colour": "rgb(51, 123, 88)",
+     "size": "11.5px",
+     "role": "status"
+    },
+    {
+     "t": "Save",
+     "box": [
+      597,
+      853,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    597,
+    853,
+    62,
+    36
+   ]
+  },
+  "kb-saved-restart": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    25,
+    73,
+    650,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    24,
+    72,
+    652,
+    942
+   ],
+   "bar": [
+    25,
+    840,
+    650,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Saved. Restart this deployment to apply it. Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saved. Restart this deployment to apply it.",
+     "box": [
+      41,
+      862,
+      544,
+      17
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "11.5px",
+     "role": "status"
+    },
+    {
+     "t": "Save",
+     "box": [
+      597,
+      853,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    597,
+    853,
+    62,
+    36
+   ]
+  },
+  "kb-save-failed": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    25,
+    73,
+    650,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    24,
+    72,
+    652,
+    942
+   ],
+   "bar": [
+    25,
+    840,
+    650,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Could not save. Your change is still here. Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Could not save. Your change is still here.",
+     "box": [
+      41,
+      862,
+      544,
+      17
+     ],
+     "colour": "rgb(179, 38, 30)",
+     "size": "11.5px",
+     "role": "alert"
+    },
+    {
+     "t": "Save",
+     "box": [
+      597,
+      853,
+      62,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    597,
+    853,
+    62,
+    36
+   ]
+  },
+  "sso": {
+   "head": "Single sign-on",
+   "headBox": [
+    25,
+    131,
+    650,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    24,
+    130,
+    652,
+    793
+   ],
+   "bar": [
+    25,
+    861,
+    650,
+    61
+   ],
+   "position": "static",
+   "shadow": "none",
+   "overContent": false,
+   "barText": "Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      597,
+      874,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    597,
+    874,
+    62,
+    36
+   ]
+  },
+  "marketplace": {
+   "head": "Marketplace",
+   "headBox": [
+    25,
+    246,
+    650,
+    44
+   ],
+   "row": [
+    24,
+    245,
+    652,
+    263
+   ],
+   "bar": null
+  },
+  "told": {
+   "head": "What agents are told",
+   "headBox": [
+    25,
+    303,
+    650,
+    44
+   ],
+   "row": [
+    24,
+    302,
+    652,
+    279
+   ],
+   "bar": null
+  },
+  "apps": {
+   "head": "App registrations",
+   "headBox": [
+    25,
+    361,
+    650,
+    44
+   ],
+   "row": [
+    24,
+    360,
+    652,
+    334
+   ],
+   "bar": null
+  },
+  "closed-unsaved-kb": [
+   {
+    "text": "Knowledge, skills & tools Unsaved changes, still connected for now",
+    "status": [
+     395,
+     87,
+     242,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Single sign-on Microsoft, verified",
+    "status": [
+     538,
+     145,
+     99,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Audit log Records kept 365 days",
+    "status": [
+     512,
+     202,
+     125,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Marketplace On",
+    "status": [
+     621,
+     260,
+     16,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "What agents are told Includes your description of the knowledge base",
+    "status": [
+     372,
+     317,
+     265,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "App registrations Acme Copilot and 2 more",
+    "status": [
+     499,
+     375,
+     138,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   }
+  ],
+  "closed-unsaved-kb-fits": true,
+  "closed-unsaved-both": [
+   {
+    "text": "Knowledge, skills & tools Unsaved changes, still connected for now",
+    "status": [
+     395,
+     87,
+     242,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Single sign-on Microsoft, verified",
+    "status": [
+     538,
+     145,
+     99,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Audit log Unsaved changes, records kept 365 days for now",
+    "status": [
+     352,
+     202,
+     285,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Marketplace On",
+    "status": [
+     621,
+     260,
+     16,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "What agents are told Includes your description of the knowledge base",
+    "status": [
+     372,
+     317,
+     265,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "App registrations Acme Copilot and 2 more",
+    "status": [
+     499,
+     375,
+     138,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   }
+  ],
+  "closed-unsaved-both-fits": true,
+  "closed-unsaved": [
+   {
+    "text": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge",
+    "status": [
+     389,
+     87,
+     248,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Single sign-on Microsoft, verified",
+    "status": [
+     538,
+     145,
+     99,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Audit log Unsaved changes, records kept 365 days for now",
+    "status": [
+     352,
+     202,
+     285,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "Marketplace On",
+    "status": [
+     621,
+     260,
+     16,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "What agents are told Includes your description of the knowledge base",
+    "status": [
+     372,
+     317,
+     265,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   },
+   {
+    "text": "App registrations Acme Copilot and 2 more",
+    "status": [
+     499,
+     375,
+     138,
+     17
+    ],
+    "lines": 1,
+    "headH": 44
+   }
+  ],
+  "closed-unsaved-fits": true,
+  "revealSummary": {
+   "text": "First setup needs these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+   "box": [
+    79,
+    486,
+    542,
+    36
+   ],
+   "lines": 3
+  },
+  "registerDialog": {
+   "text": "Register an app Name Redirect URL (optional) From the agent’s own setup page, if it shows one. Microsoft Copilot shows none. Cancel Register",
+   "labels": [
+    "Name",
+    "Redirect URL (optional) From the agent’s own setup page, if it shows one. Microsoft Copilot shows none."
+   ],
+   "box": [
+    126,
+    296,
+    448,
+    307
+   ]
+  }
+ },
+ "375x812": {
+  "audit": {
+   "head": "Audit log",
+   "headBox": [
+    17,
+    225,
+    341,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    16,
+    224,
+    343,
+    327
+   ],
+   "bar": [
+    17,
+    490,
+    341,
+    61
+   ],
+   "position": "static",
+   "shadow": "none",
+   "overContent": false,
+   "barText": "Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      280,
+      503,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    280,
+    503,
+    62,
+    36
+   ]
+  },
+  "audit-unsaved": {
+   "head": "Audit log",
+   "headBox": [
+    17,
+    225,
+    341,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    16,
+    224,
+    343,
+    327
+   ],
+   "bar": [
+    17,
+    490,
+    341,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": false,
+   "barText": "Not saved: “Keep events for” Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      280,
+      503,
+      62,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    280,
+    503,
+    62,
+    36
+   ]
+  },
+  "audit-saving": {
+   "head": "Audit log",
+   "headBox": [
+    17,
+    225,
+    341,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    16,
+    224,
+    343,
+    327
+   ],
+   "bar": [
+    17,
+    490,
+    341,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": false,
+   "barText": "Saving…",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saving…",
+     "box": [
+      256,
+      503,
+      86,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    256,
+    503,
+    86,
+    36
+   ]
+  },
+  "audit-saved": {
+   "head": "Audit log",
+   "headBox": [
+    17,
+    225,
+    341,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    16,
+    224,
+    343,
+    327
+   ],
+   "bar": [
+    17,
+    490,
+    341,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": false,
+   "barText": "Saved Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saved",
+     "box": [
+      234,
+      512,
+      34,
+      17
+     ],
+     "colour": "rgb(51, 123, 88)",
+     "size": "11.5px",
+     "role": "status"
+    },
+    {
+     "t": "Save",
+     "box": [
+      280,
+      503,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    280,
+    503,
+    62,
+    36
+   ]
+  },
+  "audit-save-failed": {
+   "head": "Audit log",
+   "headBox": [
+    17,
+    225,
+    341,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    16,
+    224,
+    343,
+    327
+   ],
+   "bar": [
+    17,
+    490,
+    341,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": false,
+   "barText": "Could not save. Your change is still here. Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Could not save. Your change is still here.",
+     "box": [
+      33,
+      512,
+      235,
+      17
+     ],
+     "colour": "rgb(179, 38, 30)",
+     "size": "11.5px",
+     "role": "alert"
+    },
+    {
+     "t": "Save",
+     "box": [
+      280,
+      503,
+      62,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    280,
+    503,
+    62,
+    36
+   ]
+  },
+  "kb": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    17,
+    73,
+    341,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    16,
+    72,
+    343,
+    1145
+   ],
+   "bar": [
+    17,
+    1156,
+    341,
+    61
+   ],
+   "position": "static",
+   "shadow": "none",
+   "overContent": false,
+   "barText": "Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      280,
+      1169,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    280,
+    1169,
+    62,
+    36
+   ]
+  },
+  "kb-unsaved": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    17,
+    73,
+    341,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    16,
+    72,
+    343,
+    1145
+   ],
+   "bar": [
+    17,
+    752,
+    341,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Not saved: “Access token” Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      280,
+      765,
+      62,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    280,
+    765,
+    62,
+    36
+   ]
+  },
+  "kb-saving": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    17,
+    73,
+    341,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    16,
+    72,
+    343,
+    1145
+   ],
+   "bar": [
+    17,
+    752,
+    341,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Saving…",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saving…",
+     "box": [
+      256,
+      765,
+      86,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    256,
+    765,
+    86,
+    36
+   ]
+  },
+  "kb-saved": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    17,
+    73,
+    341,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    16,
+    72,
+    343,
+    1145
+   ],
+   "bar": [
+    17,
+    752,
+    341,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Saved Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saved",
+     "box": [
+      234,
+      774,
+      34,
+      17
+     ],
+     "colour": "rgb(51, 123, 88)",
+     "size": "11.5px",
+     "role": "status"
+    },
+    {
+     "t": "Save",
+     "box": [
+      280,
+      765,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    280,
+    765,
+    62,
+    36
+   ]
+  },
+  "kb-saved-restart": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    17,
+    73,
+    341,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    16,
+    72,
+    343,
+    1145
+   ],
+   "bar": [
+    17,
+    752,
+    341,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Saved. Restart this deployment to apply it. Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Saved. Restart this deployment to apply it.",
+     "box": [
+      33,
+      774,
+      235,
+      17
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "11.5px",
+     "role": "status"
+    },
+    {
+     "t": "Save",
+     "box": [
+      280,
+      765,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    280,
+    765,
+    62,
+    36
+   ]
+  },
+  "kb-save-failed": {
+   "head": "Knowledge, skills & tools",
+   "headBox": [
+    17,
+    73,
+    341,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    16,
+    72,
+    343,
+    1145
+   ],
+   "bar": [
+    17,
+    752,
+    341,
+    61
+   ],
+   "position": "sticky",
+   "shadow": "rgba(0, 0, 0, 0.18) 0px -8px 12px -10px",
+   "overContent": true,
+   "barText": "Could not save. Your change is still here. Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Could not save. Your change is still here.",
+     "box": [
+      33,
+      774,
+      235,
+      17
+     ],
+     "colour": "rgb(179, 38, 30)",
+     "size": "11.5px",
+     "role": "alert"
+    },
+    {
+     "t": "Save",
+     "box": [
+      280,
+      765,
+      62,
+      36
+     ],
+     "colour": "rgb(255, 255, 255)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    280,
+    765,
+    62,
+    36
+   ]
+  },
+  "sso": {
+   "head": "Single sign-on",
+   "headBox": [
+    17,
+    149,
+    341,
+    44
+   ],
+   "headH": 44,
+   "row": [
+    16,
+    148,
+    343,
+    929
+   ],
+   "bar": [
+    17,
+    1015,
+    341,
+    61
+   ],
+   "position": "static",
+   "shadow": "none",
+   "overContent": false,
+   "barText": "Save",
+   "lines": 36,
+   "texts": [
+    {
+     "t": "Save",
+     "box": [
+      280,
+      1028,
+      62,
+      36
+     ],
+     "colour": "rgb(55, 53, 47)",
+     "size": "13px",
+     "role": null
+    }
+   ],
+   "save": [
+    280,
+    1028,
+    62,
+    36
+   ]
+  },
+  "marketplace": {
+   "head": "Marketplace",
+   "headBox": [
+    17,
+    302,
+    341,
+    44
+   ],
+   "row": [
+    16,
+    301,
+    343,
+    317
+   ],
+   "bar": null
+  },
+  "told": {
+   "head": "What agents are told",
+   "headBox": [
+    17,
+    378,
+    341,
+    44
+   ],
+   "row": [
+    16,
+    377,
+    343,
+    329
+   ],
+   "bar": null
+  },
+  "apps": {
+   "head": "App registrations",
+   "headBox": [
+    17,
+    454,
+    341,
+    44
+   ],
+   "row": [
+    16,
+    453,
+    343,
+    441
+   ],
+   "bar": null
+  },
+  "closed-unsaved-kb": [
+   {
+    "text": "Knowledge, skills & tools Unsaved changes, still connected for now",
+    "status": [
+     33,
+     107,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "Single sign-on Microsoft, verified",
+    "status": [
+     33,
+     183,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "Audit log Records kept 365 days",
+    "status": [
+     33,
+     259,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "Marketplace On",
+    "status": [
+     33,
+     335,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "What agents are told Includes your description of the knowledge base",
+    "status": [
+     33,
+     411,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "App registrations Acme Copilot and 2 more",
+    "status": [
+     33,
+     487,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   }
+  ],
+  "closed-unsaved-kb-fits": true,
+  "closed-unsaved-both": [
+   {
+    "text": "Knowledge, skills & tools Unsaved changes, still connected for now",
+    "status": [
+     33,
+     107,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "Single sign-on Microsoft, verified",
+    "status": [
+     33,
+     183,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "Audit log Unsaved changes, records kept 365 days for now",
+    "status": [
+     33,
+     259,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "Marketplace On",
+    "status": [
+     33,
+     335,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "What agents are told Includes your description of the knowledge base",
+    "status": [
+     33,
+     411,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "App registrations Acme Copilot and 2 more",
+    "status": [
+     33,
+     487,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   }
+  ],
+  "closed-unsaved-both-fits": true,
+  "closed-unsaved": [
+   {
+    "text": "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge",
+    "status": [
+     33,
+     107,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "Single sign-on Microsoft, verified",
+    "status": [
+     33,
+     183,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "Audit log Unsaved changes, records kept 365 days for now",
+    "status": [
+     33,
+     259,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "Marketplace On",
+    "status": [
+     33,
+     335,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "What agents are told Includes your description of the knowledge base",
+    "status": [
+     33,
+     411,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   },
+   {
+    "text": "App registrations Acme Copilot and 2 more",
+    "status": [
+     33,
+     487,
+     287,
+     17
+    ],
+    "lines": 1,
+    "headH": 62
+   }
+  ],
+  "closed-unsaved-fits": true,
+  "revealSummary": {
+   "text": "First setup needs these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+   "box": [
+    33,
+    470,
+    309,
+    36
+   ],
+   "lines": 3
+  },
+  "registerDialog": {
+   "text": "Register an app Name Redirect URL (optional) From the agent’s own setup page, if it shows one. Microsoft Copilot shows none. Cancel Register",
+   "labels": [
+    "Name",
+    "Redirect URL (optional) From the agent’s own setup page, if it shows one. Microsoft Copilot shows none."
+   ],
+   "box": [
+    16,
+    252,
+    343,
+    307
+   ]
+  }
+ }
+}

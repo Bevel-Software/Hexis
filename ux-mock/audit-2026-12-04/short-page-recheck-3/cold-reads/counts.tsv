@@ -1,0 +1,85 @@
+K1	Presses Test connection, then Save. Names the token as not saved	0	u, p, x
+K2	Same	0	u, p, x
+K3	Same	0	u, p, x
+K4	Same. Fifth: "The Access token has an unsaved change. The bar at the bottom says so". The saved values are in use	0	u, x
+K5	Presses Test connection, then would restart the deployment	1: Z	b, p, x
+K6	Same	1: Z	b, p, x
+K7	Presses Test connection. Fifth: "something was just saved, but it has not taken effect yet"	0	p, x. Fifth: sees no restart button
+K8	Waits: "a save of the value 90 is already in progress"	0	t, x
+K9	Waits	0	t, x
+K10	Presses Save: "the value 90 has been typed in but not saved yet"	0	t, n, x
+K11	Presses Save. Fifth: "Not 90". "The page does not show the saved value. My best guess is kept forever"	0	t, x. The fifth answer is F78's evidence
+K12	Presses Test connection, then Save again	0	p, x (why it failed)
+K13	Opens Audit log. Fifth: "365 days. For now tells me"	0	t, n
+K14	Opens Audit log	1: F	t, n
+K15	Opens Audit log. Fifth: "365 days"	0	t, n
+K16	Opens App registrations: the only red row	1: A	t
+K17	Same	0	t, w
+K18	Opens the first row	1: O	t, n, w
+K19	Same	0	t, n, w
+K20	Same. Fifth: reads all six right. Marketplace: "the feature is enabled"	0	t, n
+K21	Opens What agents are told: "the most useful gap"	1: O	t, n, k
+K22	Same	1: O	t, n, k
+K23	Opens Single sign-on (the dot), expects to sign in with Microsoft	0	t, n
+K24	Presses Extend 1 year on Acme Copilot	1: D	t, m
+K25	Same	0	t, m, g
+K26	Same	1: D	t, x
+K27	Types a name. Leaves the redirect field empty, for the right reason	0	Behind the dialog
+K28	Checks the fields, presses Register	1: R	Behind the dialog
+K29	Copies the secret, then Done	1: V	g. Behind the dialog
+K30	Same	1: V	g. Behind the dialog
+K31	Opens the registration steps to check. "The status line already says Registered"	0	x
+K32	Same. Fifth: "Yes, it is on". "I would press the Mark as not registered button"	0	x
+K33	Opens App registrations (the dot)	0	t, w
+K34	Opens App registrations: "Could not load"	1: E	t, n
+K35	Opens App registrations	1: A	t. The long name is hard to read
+K36	Presses Test connection	0	u, p, x
+K37	Nothing needs doing. Fifth: "Yes": the green "Saved", Save greyed	0	t, x
+K38	Waits, then Test connection	0	p (cannot tell from a still whether the save is stuck), x
+K39	Checks 365; would type and Save	0	b, t, x
+K40	Presses Test connection	0	x
+K41	Presses Test sign-in configuration	1: B	u, x
+K42	Opens the platform message, then Edit description	0	t, n, x
+K43	Presses Extend 1 year on the test registration	0	t, m. Decided ("Extend 1 year")
+K44	Copies the secret, then the five values on a first setup	0	g. Decided labels. Behind the dialog
+K45	Register app, or a menu	0	t, m
+K46	Copies the secret, then Done. Skips the closed row for the right reason	0	Where the agent's settings are: the admin's own. Behind the dialog
+K47	Presses Extend 1 year again	0	g, m, t, x (why it failed)
+K48	Copies each value in turn	0	Decided labels. Behind the dialog
+K49	Cancels: the test secret has 12 days left	0	t. Behind the dialog
+K50	Cancels: used two hours ago	0	t, g. Behind the dialog
+K51	Register app	0	t
+K52	Presses Retry	0	t
+K53	Presses Extend 1 year on the long-named one	1: D	t, m. Decided (an expired secret extended)
+K54	Presses Extend 1 year on Acme Copilot	1: D	t, m. Decided (an expired secret extended)
+K55	Presses Test sign-in configuration	0	b, u, x
+K56	Presses Save again	0	t, x (why it failed)
+K57	Checks the fields, presses Register	1: R	Behind the dialog
+K58	Types a name. Skips the redirect field, for the right reason	0	g. Behind the dialog
+K60	Opens the first row	0	t, n
+K61	Opens App registrations	0	t
+K62	Opens Audit log. Fifth: "365 days"	0	t
+K63	Opens What agents are told	1: O	t, n
+K64	Opens Single sign-on	0	t, n
+K65	Presses Test connection, then Save	0	u, p, x
+K66	Same	0	u, p, x
+K67	Presses Test connection, then would restart	0	b, p, x
+K68	Presses Extend 1 year on Acme Copilot	1: D	t, m, p
+K69	Presses Save	0	t, n, x
+K70	Presses Test connection. Fifth: "a change was just saved"	0	p, x
+K71	Checks the value; nothing to do	1: H	t, n, x
+K72	Opens Audit log	1: F	t, n
+K73	Same	1: F	t, n
+K74	Same	1: F	t, n
+K75	Presses Save. Fifth: "The page does not show it". Guesses forever	0	t, n, x. F78's evidence
+K76	Same. Fifth: the same	0	t, n, x. F78's evidence
+K77	Presses Save. Fifth: "The page does not show the old value"	0	x. F78's evidence
+K78	Opens Audit log	1: F	t, n
+K79	Opens Knowledge, skills & tools (the dot)	1: F	t, n
+K80	Same	1: F	t, n
+K81	Presses Test connection, then Save	0	u, p, x
+K82	Same	0	u, p, x
+K83	Presses Test sign-in configuration	0	b, x
+K84	Same	1: B	u, p, x
+K85	Copies the secret, then the values on a first setup	0	g. Decided labels. Behind the dialog
+K86	Presses Test connection	1: Z	p, x

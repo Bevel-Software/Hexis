@@ -132,7 +132,10 @@ if (v === 'short' && s !== 'today') {
     if (!document.querySelector('[data-testid=agent-instructions-section]') || !document.querySelector('#marketplace')) return
     window.clearInterval(wait)
     // An edit that is not saved: said first, then the value still in force.
-    const unsavedStatuses = { audit: 'Unsaved changes, records kept 365 days for now', kb: 'Unsaved changes, still connected for now' }
+    const unsavedStatuses = {
+      audit: 'Unsaved changes. Saved: records kept 365 days',
+      kb: 'Unsaved changes. Saved: connected',
+    }
     shortDeploymentPage({ open: list('o')[0], unsaved: list('u'), save, statuses, unsavedStatuses })
   }, 50)
 }

@@ -1,0 +1,274 @@
+{
+  "area": {
+    "readingWords": 45,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Could not extend the secret, sign‑ins still fail"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year"
+      ],
+      "quiet": 4
+    },
+    "textSizes": {
+      "13": 66,
+      "14": 3,
+      "12.5": 137,
+      "11.5": 99
+    },
+    "textStyles": 8,
+    "boxes": 3
+  },
+  "viewport": [
+    375,
+    812
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1.14,
+  "words": 89,
+  "controls": 11,
+  "filled": [],
+  "fontSizes": {
+    "13": 145,
+    "14": 3,
+    "15": 10,
+    "11.5": 228,
+    "12.5": 137
+  },
+  "fontWeights": {
+    "400": 269,
+    "500": 148,
+    "600": 106
+  },
+  "boxes": 9,
+  "shadows": 0,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        590,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        700,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        793,
+        14,
+        14
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 46,
+      "count": 8
+    },
+    {
+      "x": 17,
+      "count": 6
+    },
+    {
+      "x": 301,
+      "count": 3
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 6,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "Deployment",
+          "box": [
+            16,
+            32,
+            88,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "8": 2,
+    "21": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      375,
+      926
+    ],
+    "title": [
+      16,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      16,
+      72,
+      343,
+      64
+    ],
+    "rowSso": [
+      16,
+      148,
+      343,
+      64
+    ],
+    "rowAudit": [
+      16,
+      224,
+      343,
+      64
+    ],
+    "rowMarket": [
+      16,
+      301,
+      343,
+      64
+    ],
+    "rowTold": [
+      16,
+      377,
+      343,
+      64
+    ],
+    "rowApps": [
+      16,
+      453,
+      343,
+      441
+    ],
+    "headApps": [
+      17,
+      454,
+      341,
+      44
+    ],
+    "statusApps": null,
+    "statusMarket": [
+      33,
+      335,
+      287,
+      17
+    ],
+    "statusTold": [
+      33,
+      411,
+      287,
+      17
+    ],
+    "statusSso": [
+      33,
+      183,
+      287,
+      17
+    ],
+    "statusAudit": [
+      33,
+      259,
+      287,
+      17
+    ],
+    "openRow": [
+      16,
+      453,
+      343,
+      441
+    ],
+    "openHead": [
+      17,
+      454,
+      341,
+      44
+    ],
+    "save": null,
+    "saveHolder": null,
+    "dialog": null,
+    "list": [
+      33,
+      572,
+      309,
+      261
+    ],
+    "extend": [
+      46,
+      644,
+      106,
+      28
+    ],
+    "register": [
+      33,
+      849,
+      101,
+      28
+    ],
+    "menu": null
+  },
+  "share": {
+    "shell": 100,
+    "title": 0.7,
+    "rowKb": 7.2,
+    "rowSso": 7.2,
+    "rowAudit": 7.2,
+    "rowMarket": 7.2,
+    "rowTold": 7.2,
+    "rowApps": 40.5,
+    "headApps": 4.9,
+    "statusMarket": 1.6,
+    "statusTold": 1.6,
+    "statusSso": 1.6,
+    "statusAudit": 1.6,
+    "openRow": 40.5,
+    "openHead": 4.9,
+    "list": 24.4,
+    "extend": 1,
+    "register": 0
+  }
+}

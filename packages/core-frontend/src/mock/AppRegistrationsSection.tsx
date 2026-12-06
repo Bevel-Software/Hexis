@@ -423,7 +423,10 @@ export function AppRegistrationsSection({
           <p className="mt-1 max-w-[60ch] text-detail text-ink-muted">
             For agents that sign in with a client ID and secret, such as Microsoft Copilot.
             {/* Said before the click, where there is something to extend: the agent keeps what it has. */}
-            {canExtend && ' Extending keeps the same secret.'}
+            {canExtend &&
+              (lean
+                ? ' Extending adds a year from today and keeps the same secret.'
+                : ' Extending keeps the same secret.')}
           </p>
         </div>
 
@@ -639,7 +642,7 @@ export function AppRegistrationsSection({
             summary={
               screen === 'reveal-other'
                 ? 'Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row'
-                : 'First setup needs these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row'
+                : 'Needed too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row'
             }
             group="reg-values"
             open={screen === 'reveal-values'}

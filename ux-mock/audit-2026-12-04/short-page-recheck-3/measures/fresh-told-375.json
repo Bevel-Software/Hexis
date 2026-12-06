@@ -1,0 +1,243 @@
+{
+  "area": {
+    "readingWords": 63,
+    "sentences": [
+      "Every agent that connects gets this at the start of each session, whatever it may read in ",
+      "Nothing written yet, so agents get the platform message only. Describe what this knowledge"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Edit description"
+      ],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 20,
+      "12.5": 16,
+      "11.5": 399
+    },
+    "textStyles": 4,
+    "boxes": 3
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 103,
+  "controls": 8,
+  "filled": [],
+  "fontSizes": {
+    "13": 96,
+    "15": 10,
+    "11.5": 529,
+    "12.5": 16
+  },
+  "fontWeights": {
+    "400": 513,
+    "500": 32,
+    "600": 106
+  },
+  "boxes": 9,
+  "shadows": 0,
+  "prose": [
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        33,
+        421,
+        309,
+        69
+      ]
+    },
+    {
+      "words": 25,
+      "text": "Nothing written yet, so agents get the platform message only. Describe what this knowledge base holds, what is where, and when to look here first.",
+      "box": [
+        33,
+        572,
+        309,
+        65
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "Nothing written yet, so agents get the platform me",
+      "ratio": 4.45,
+      "size": 11.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        33,
+        572,
+        309,
+        65
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 17,
+      "count": 6
+    },
+    {
+      "x": 33,
+      "count": 3
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 6,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "Deployment",
+          "box": [
+            16,
+            32,
+            88,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "14": 4
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      375,
+      802
+    ],
+    "title": [
+      16,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      16,
+      72,
+      343,
+      64
+    ],
+    "rowSso": [
+      16,
+      148,
+      343,
+      64
+    ],
+    "rowAudit": [
+      16,
+      224,
+      343,
+      64
+    ],
+    "rowMarket": [
+      16,
+      301,
+      343,
+      64
+    ],
+    "rowTold": [
+      16,
+      377,
+      343,
+      317
+    ],
+    "rowApps": [
+      16,
+      706,
+      343,
+      64
+    ],
+    "headApps": [
+      17,
+      707,
+      341,
+      62
+    ],
+    "statusApps": [
+      33,
+      741,
+      287,
+      17
+    ],
+    "statusMarket": [
+      33,
+      335,
+      287,
+      17
+    ],
+    "statusTold": null,
+    "statusSso": [
+      33,
+      183,
+      287,
+      17
+    ],
+    "statusAudit": [
+      33,
+      259,
+      287,
+      17
+    ],
+    "openRow": [
+      16,
+      377,
+      343,
+      317
+    ],
+    "openHead": [
+      17,
+      378,
+      341,
+      44
+    ],
+    "save": null,
+    "saveHolder": null,
+    "dialog": null,
+    "list": null,
+    "extend": null,
+    "register": null,
+    "menu": null
+  },
+  "share": {
+    "shell": 89.1,
+    "title": 0.6,
+    "rowKb": 6.5,
+    "rowSso": 6.5,
+    "rowAudit": 6.5,
+    "rowMarket": 6.5,
+    "rowTold": 32.3,
+    "rowApps": 6.5,
+    "headApps": 6.3,
+    "statusApps": 1.4,
+    "statusMarket": 1.4,
+    "statusSso": 1.4,
+    "statusAudit": 1.4,
+    "openRow": 32.3,
+    "openHead": 4.4
+  }
+}

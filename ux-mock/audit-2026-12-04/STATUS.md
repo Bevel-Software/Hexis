@@ -96,7 +96,7 @@ All unverified by a reviewer.
 
 **The confirming recheck in `recheck-7/`: Ready to show, 8 of 8** on build `11f89063`, the build in `UX-Mock.md`. F32, F41, F42 and F43 fixed and verified; no new findings; nothing needs the owner.
 
-**The owner's review, 6 December 2026.** The pictures are better, but the Deployment page is very long, and the App registrations section has more small lines than other pages. Measured: 3.8 screens at 1440 by 900, 5.3 on a phone; half of it is the first two sections. The proposal and its measurements are in `../Shorter-Page.md`.
+**The owner's review, 6 December 2026.** The pictures are better, but the Deployment page is very long, and the App registrations section has more small lines than other pages. Measured: 3.8 screens at 1440 by 900, 5.3 on a phone; half of it is the first two sections. The measurements are in `../UX-Mock.md`, under "Why shorter".
 
 **The owner's decision, 6 December 2026: the shorter page.** Every section of the Deployment page starts as a closed row, a title and one status, so the page fits one screen. App registrations is one of those rows, in its leaner form (one line under each name, "Register app" opens a dialog). This replaces two earlier decisions for this design:
 
@@ -155,5 +155,15 @@ Everything above this line is about the long page. The findings F01 to F43 and t
 - F52: the field is "Redirect URL (optional)", with one line under it: "From the agent's own setup page, if it shows one. Microsoft Copilot shows none." Two fresh readers still list it (when is it needed); both leave it empty for the right reason.
 - Also: the Save bar casts a soft shadow while it sits over the row, so content under it does not read as cut.
 
-**Next:** a recheck by a fresh reviewer, findings numbered from F77.
+**The recheck in `short-page-recheck-3/`: Ready to show, 8 of 8** (build `f9e6fe66`). No row fails. Row 5 passes narrowly, counted per reader as every recheck counted it: none of 85 fresh readers lists more than one of the proposal's items. F64, F71, F72, F74, F76 fixed and verified. Left on purpose, and the reviewer agrees: F59 and F73. Five small findings open, none failing a row, none needing the owner: F77 to F81. The reviewer: a quick check will do for them, not another full recheck.
+
+**After it, the builder closed those five**, and checked them with twelve fresh readers: `short-page-quick-check.md`. Not judged by a reviewer.
+
+- F77: a closed row with an edit says "Unsaved changes. Saved: records kept 365 days" (Knowledge: "Unsaved changes. Saved: connected"). This last wording was written after the quick check and no reader has seen it.
+- F78: beside Save, the Audit log says "Not saved, still 365 days". Asked, a fresh reader answers 365.
+- F79: the secret dialog's closed row starts "Needed too:", one line at 1440 and 700.
+- F80: the Save bar has no shadow.
+- F81: "Extending adds a year from today and keeps the same secret." None of three fresh readers asks from when.
+
+**Next:** the owner reviews the pictures in `../UX-Mock.md` and approves or asks for changes.
 

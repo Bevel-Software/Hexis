@@ -1,0 +1,186 @@
+state | folds | words | reading | sentences(6+ words) | choices | toCopy | filled | outlined kinds | sizes | overflowX | clipped | console | unnamed | lowContrast | small
+apps-confirm-remove-1440 | 1 | 28 | 30 | 1 | 0 | 0 | 0 | Cancel/Remove | 12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-confirm-remove-375 | 1.03 | 28 | 30 | 1 | 0 | 0 | 0 | Cancel/Remove | 12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-confirm-remove-700 | 1 | 28 | 30 | 1 | 0 | 0 | 0 | Cancel/Remove | 12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-confirm-secret-1440 | 1 | 37 | 38 | 2 | 0 | 0 | 0 | Cancel/New secret | 12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-confirm-secret-375 | 1.03 | 37 | 38 | 2 | 0 | 0 | 0 | Cancel/New secret | 12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-confirm-secret-700 | 1 | 37 | 38 | 2 | 0 | 0 | 0 | Cancel/New secret | 12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-empty-1440 | 1 | 50 | 15 | 1 | 0 | 0 | 0 | Register app | 12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-empty-375 | 1 | 50 | 15 | 1 | 0 | 0 | 0 | Register app | 12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-empty-700 | 1 | 50 | 15 | 1 | 0 | 0 | 0 | Register app | 12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-error-1440 | 1 | 57 | 21 | 2 | 0 | 0 | 0 | Retry/Register app | 11.5,12.5,13,13.5 | false | 0 | 0 | 0 | 0 | 0
+apps-error-375 | 1 | 57 | 21 | 2 | 0 | 0 | 0 | Retry/Register app | 11.5,12.5,13,13.5 | false | 0 | 0 | 0 | 0 | 0
+apps-error-700 | 1 | 57 | 21 | 2 | 0 | 0 | 0 | Retry/Register app | 11.5,12.5,13,13.5 | false | 0 | 0 | 0 | 0 | 0
+apps-extend-failed-1440 | 1 | 89 | 45 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-extend-failed-375 | 1.03 | 89 | 45 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-extend-failed-700 | 1 | 89 | 45 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-extend-failed-h812-375 | 1.14 | 89 | 45 | 2 | 0 | 0 | 0 | Extend 1 year | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-extended-1440 | 1 | 89 | 48 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-extended-375 | 1 | 89 | 48 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-extended-700 | 1 | 89 | 48 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-extending-1440 | 1 | 92 | 50 | 2 | 0 | 0 | 0 | Extending…/Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-extending-375 | 1.03 | 92 | 50 | 2 | 0 | 0 | 0 | Extending…/Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-extending-700 | 1 | 92 | 50 | 2 | 0 | 0 | 0 | Extending…/Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-fresh-empty-1440 | 1 | 53 | 15 | 1 | 0 | 0 | 0 | Register app | 12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-fresh-empty-375 | 1 | 53 | 15 | 1 | 0 | 0 | 0 | Register app | 12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-fresh-empty-700 | 1 | 53 | 15 | 1 | 0 | 0 | 0 | Register app | 12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-long-1440 | 1 | 104 | 60 | 3 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-long-375 | 1.07 | 104 | 60 | 3 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-long-700 | 1 | 104 | 60 | 3 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-long-h812-375 | 1.19 | 104 | 55 | 3 | 0 | 0 | 0 | Extend 1 year | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 2 | 0
+apps-menu-1440 | 1 | 103 | 50 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 2 | 0
+apps-menu-375 | 1.03 | 103 | 50 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 2 | 0
+apps-menu-700 | 1 | 103 | 50 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 2 | 0
+apps-menu-h812-375 | 1.14 | 103 | 50 | 2 | 0 | 0 | 0 | Extend 1 year | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 2 | 0
+apps-ok-1440 | 1 | 75 | 37 | 1 | 0 | 0 | 0 | Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-ok-375 | 1 | 75 | 37 | 1 | 0 | 0 | 0 | Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-ok-700 | 1 | 75 | 37 | 1 | 0 | 0 | 0 | Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-open-1440 | 1 | 94 | 50 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-open-375 | 1.03 | 94 | 50 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-open-700 | 1 | 94 | 50 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-open-h812-375 | 1.14 | 94 | 50 | 2 | 0 | 0 | 0 | Extend 1 year | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+apps-other-1440 | 1 | 23 | 21 | 1 | 0 | 0 | Register | 0 | 11.5,13 | false | 0 | 0 | 0 | 1 | 0
+apps-other-375 | 1.03 | 23 | 21 | 1 | 0 | 0 | Register | 0 | 11.5,13 | false | 0 | 0 | 0 | 1 | 0
+apps-other-700 | 1 | 23 | 21 | 1 | 0 | 0 | Register | 0 | 11.5,13 | false | 0 | 0 | 0 | 1 | 0
+apps-register-failed-1440 | 1 | 31 | 30 | 1 | 0 | 0 | Register | 0 | 11.5,13,13.5 | false | 0 | 0 | 0 | 1 | 0
+apps-register-failed-375 | 1.03 | 31 | 30 | 1 | 0 | 0 | Register | 0 | 11.5,13,13.5 | false | 0 | 0 | 0 | 1 | 0
+apps-register-failed-700 | 1 | 31 | 30 | 1 | 0 | 0 | Register | 0 | 11.5,13,13.5 | false | 0 | 0 | 0 | 1 | 0
+apps-register-form-1440 | 1 | 23 | 21 | 1 | 0 | 0 | Register | 0 | 11.5,13 | false | 0 | 0 | 0 | 1 | 0
+apps-register-form-375 | 1.03 | 23 | 21 | 1 | 0 | 0 | Register | 0 | 11.5,13 | false | 0 | 0 | 0 | 1 | 0
+apps-register-form-700 | 1 | 23 | 21 | 1 | 0 | 0 | Register | 0 | 11.5,13 | false | 0 | 0 | 0 | 1 | 0
+apps-registered-1440 | 1 | 103 | 58 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 4 | 0
+apps-registered-375 | 1.09 | 103 | 58 | 2 | 0 | 0 | 0 | Extend 1 year | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 4 | 0
+apps-registered-700 | 1 | 103 | 58 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 4 | 0
+apps-registering-1440 | 1 | 23 | 21 | 1 | 0 | 0 | Registering… | 0 | 11.5,13 | false | 0 | 0 | 0 | 1 | 0
+apps-registering-375 | 1.03 | 23 | 21 | 1 | 0 | 0 | Registering… | 0 | 11.5,13 | false | 0 | 0 | 0 | 1 | 0
+apps-registering-700 | 1 | 23 | 21 | 1 | 0 | 0 | Registering… | 0 | 11.5,13 | false | 0 | 0 | 0 | 1 | 0
+apps-reveal-1440 | 1 | 55 | 34 | 3 | 0 | 1 | Done: I’ve saved it | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-reveal-375 | 1.09 | 55 | 34 | 3 | 0 | 1 | Done: I’ve saved it | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-reveal-700 | 1 | 55 | 34 | 3 | 0 | 1 | Done: I’ve saved it | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-reveal-other-1440 | 1 | 54 | 36 | 3 | 0 | 1 | Done: I’ve saved it | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 1
+apps-reveal-other-375 | 1.03 | 54 | 36 | 3 | 0 | 1 | Done: I’ve saved it | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-reveal-other-700 | 1 | 54 | 36 | 3 | 0 | 1 | Done: I’ve saved it | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 1
+apps-reveal-values-1440 | 1 | 73 | 47 | 4 | 0 | 6 | Done: I’ve saved it | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-reveal-values-375 | 1.09 | 73 | 47 | 4 | 0 | 6 | Done: I’ve saved it | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-reveal-values-700 | 1 | 73 | 47 | 4 | 0 | 6 | Done: I’ve saved it | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-values-1440 | 1 | 62 | 55 | 3 | 0 | 5 | 0 | Done | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-values-375 | 1.03 | 62 | 55 | 3 | 0 | 5 | 0 | Done | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+apps-values-700 | 1 | 62 | 55 | 3 | 0 | 5 | 0 | Done | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+audit-1440 | 1 | 93 | 58 | 2 | 0 | 0 | 0 | Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-375 | 1 | 93 | 58 | 2 | 0 | 0 | 0 | Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-700 | 1 | 93 | 58 | 2 | 0 | 0 | 0 | Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-save-failed-1440 | 1 | 101 | 66 | 3 | 0 | 0 | Save | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-save-failed-375 | 1 | 101 | 66 | 3 | 0 | 0 | Save | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-save-failed-700 | 1 | 101 | 66 | 3 | 0 | 0 | Save | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-save-failed-h812-375 | 1 | 101 | 66 | 3 | 0 | 0 | Save | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-saved-1440 | 1 | 94 | 59 | 2 | 0 | 0 | 0 | Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-saved-375 | 1 | 94 | 59 | 2 | 0 | 0 | 0 | Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-saved-700 | 1 | 94 | 59 | 2 | 0 | 0 | 0 | Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-saved-h812-375 | 1 | 94 | 59 | 2 | 0 | 0 | 0 | Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-saving-1440 | 1 | 93 | 58 | 2 | 0 | 0 | Saving… | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-saving-375 | 1 | 93 | 58 | 2 | 0 | 0 | Saving… | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-saving-700 | 1 | 93 | 58 | 2 | 0 | 0 | Saving… | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-unsaved-1440 | 1 | 98 | 65 | 2 | 0 | 0 | Save | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-unsaved-375 | 1 | 98 | 65 | 2 | 0 | 0 | Save | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-unsaved-700 | 1 | 98 | 65 | 2 | 0 | 0 | Save | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+audit-unsaved-h812-375 | 1 | 98 | 65 | 2 | 0 | 0 | Save | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+closed-1440 | 1 | 41 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-375 | 1 | 41 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-700 | 1 | 41 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-error-1440 | 1 | 36 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-error-375 | 1 | 36 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-error-700 | 1 | 36 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-error-h812-375 | 1 | 36 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-fresh-1440 | 1 | 40 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-fresh-375 | 1 | 40 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-fresh-700 | 1 | 40 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-fresh-h812-375 | 1 | 40 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-h812-375 | 1 | 41 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-long-1440 | 1 | 40 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-long-375 | 1 | 40 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-long-700 | 1 | 40 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-long-h812-375 | 1 | 40 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-ok-1440 | 1 | 38 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-ok-375 | 1 | 38 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-ok-700 | 1 | 38 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-ok-h812-375 | 1 | 38 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-soon-1440 | 1 | 41 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-soon-375 | 1 | 41 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-soon-700 | 1 | 41 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-soon-h812-375 | 1 | 41 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-unsaved-1440 | 1 | 42 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-unsaved-375 | 1 | 42 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-unsaved-700 | 1 | 42 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-unsaved-h812-375 | 1 | 42 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-unverified-1440 | 1 | 42 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-unverified-375 | 1 | 42 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-unverified-700 | 1 | 42 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+closed-unverified-h812-375 | 1 | 42 | 1 | 0 | 0 | 0 | 0 | 0 | 11.5,13,15 | false | 0 | 0 | 0 | 0 | 0
+fresh-audit-1440 | 1 | 95 | 58 | 2 | 0 | 0 | 0 | Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+fresh-audit-375 | 1 | 95 | 58 | 2 | 0 | 0 | 0 | Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+fresh-audit-700 | 1 | 95 | 58 | 2 | 0 | 0 | 0 | Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+fresh-marketplace-1440 | 1 | 107 | 61 | 2 | 0 | 0 | Mark as registered | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+fresh-marketplace-375 | 1 | 107 | 61 | 2 | 0 | 0 | Mark as registered | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+fresh-marketplace-700 | 1 | 107 | 61 | 2 | 0 | 0 | Mark as registered | 0 | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+fresh-sso-1440 | 1.27 | 171 | 120 | 6 | 0 | 0 | 0 | Test sign-in configuration/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 11 | 1
+fresh-sso-375 | 1.57 | 171 | 120 | 6 | 0 | 0 | 0 | Test sign-in configuration | 11.5,12.5,13 | false | 0 | 0 | 0 | 9 | 0
+fresh-sso-700 | 1.32 | 171 | 120 | 6 | 0 | 0 | 0 | Test sign-in configuration/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 11 | 1
+fresh-told-1440 | 1 | 103 | 63 | 2 | 0 | 0 | 0 | Edit description | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+fresh-told-375 | 1 | 103 | 63 | 2 | 0 | 0 | 0 | Edit description | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+fresh-told-700 | 1 | 103 | 63 | 2 | 0 | 0 | 0 | Edit description | 11.5,12.5,13 | false | 0 | 0 | 0 | 1 | 0
+hash-apps-1440 | 1 | 94 | 50 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+hash-apps-375 | 1.03 | 94 | 50 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+hash-apps-700 | 1 | 94 | 50 | 2 | 0 | 0 | 0 | Extend 1 year/Register app | 11.5,12.5,13,14 | false | 0 | 0 | 0 | 3 | 0
+hash-marketplace-1440 | 1 | 106 | 60 | 2 | 0 | 0 | 0 | Mark as not registered | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+hash-marketplace-375 | 1 | 106 | 60 | 2 | 0 | 0 | 0 | Mark as not registered | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+hash-marketplace-700 | 1 | 106 | 60 | 2 | 0 | 0 | 0 | Mark as not registered | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+kb-1440 | 1.45 | 260 | 212 | 9 | 0 | 0 | 0 | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 8 | 1
+kb-375 | 1.81 | 260 | 177 | 7 | 0 | 0 | 0 | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 4 | 0
+kb-700 | 1.48 | 260 | 212 | 9 | 0 | 0 | 0 | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 6 | 0
+kb-save-failed-1440 | 1.45 | 268 | 220 | 10 | 0 | 0 | Save | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 8 | 1
+kb-save-failed-375 | 1.81 | 268 | 185 | 8 | 0 | 0 | Save | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 4 | 0
+kb-save-failed-700 | 1.48 | 268 | 220 | 10 | 0 | 0 | Save | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 6 | 0
+kb-save-failed-h812-375 | 2.01 | 268 | 183 | 8 | 0 | 0 | Save | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 4 | 0
+kb-saved-1440 | 1.45 | 261 | 213 | 9 | 0 | 0 | 0 | Test connection/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 8 | 1
+kb-saved-375 | 1.81 | 261 | 178 | 7 | 0 | 0 | 0 | Test connection/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 4 | 0
+kb-saved-700 | 1.48 | 261 | 213 | 9 | 0 | 0 | 0 | Test connection/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 6 | 0
+kb-saved-h812-375 | 2.01 | 261 | 176 | 7 | 0 | 0 | 0 | Test connection/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 4 | 0
+kb-saved-restart-1440 | 1.45 | 267 | 219 | 10 | 0 | 0 | 0 | Test connection/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 8 | 1
+kb-saved-restart-375 | 1.81 | 267 | 184 | 8 | 0 | 0 | 0 | Test connection/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 4 | 0
+kb-saved-restart-700 | 1.48 | 267 | 219 | 10 | 0 | 0 | 0 | Test connection/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 6 | 0
+kb-saved-restart-h812-375 | 2.01 | 267 | 182 | 8 | 0 | 0 | 0 | Test connection/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 4 | 0
+kb-saving-1440 | 1.45 | 260 | 212 | 9 | 0 | 0 | Saving… | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 8 | 1
+kb-saving-375 | 1.81 | 260 | 177 | 7 | 0 | 0 | Saving… | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 4 | 0
+kb-saving-700 | 1.48 | 260 | 212 | 9 | 0 | 0 | Saving… | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 6 | 0
+kb-tall-1440 | 1.45 | 260 | 212 | 9 | 0 | 0 | 0 | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 8 | 1
+kb-tall-375 | 1.81 | 260 | 177 | 7 | 0 | 0 | 0 | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 4 | 0
+kb-tall-700 | 1.48 | 260 | 212 | 9 | 0 | 0 | 0 | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 6 | 0
+kb-unsaved-1440 | 1.45 | 264 | 218 | 9 | 0 | 0 | Save | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 8 | 1
+kb-unsaved-375 | 1.81 | 264 | 183 | 7 | 0 | 0 | Save | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 4 | 0
+kb-unsaved-700 | 1.48 | 264 | 218 | 9 | 0 | 0 | Save | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 6 | 0
+kb-unsaved-h812-375 | 2.01 | 264 | 181 | 7 | 0 | 0 | Save | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 4 | 0
+kb-unsaved-tall-1440 | 1.45 | 264 | 218 | 9 | 0 | 0 | Save | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 8 | 1
+kb-unsaved-tall-375 | 1.81 | 264 | 183 | 7 | 0 | 0 | Save | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 4 | 0
+kb-unsaved-tall-700 | 1.48 | 264 | 218 | 9 | 0 | 0 | Save | Test connection | 11.5,12.5,13 | false | 0 | 0 | 0 | 6 | 0
+marketplace-1440 | 1 | 106 | 60 | 2 | 0 | 0 | 0 | Mark as not registered | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+marketplace-375 | 1 | 106 | 60 | 2 | 0 | 0 | 0 | Mark as not registered | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+marketplace-700 | 1 | 106 | 60 | 2 | 0 | 0 | 0 | Mark as not registered | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+sso-1440 | 1.27 | 170 | 119 | 6 | 0 | 0 | 0 | Test sign-in configuration/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 10 | 1
+sso-375 | 1.57 | 170 | 119 | 6 | 0 | 0 | 0 | Test sign-in configuration | 11.5,12.5,13 | false | 0 | 0 | 0 | 8 | 0
+sso-700 | 1.32 | 170 | 119 | 6 | 0 | 0 | 0 | Test sign-in configuration/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 10 | 1
+sso-h812-375 | 1.74 | 170 | 80 | 5 | 0 | 0 | 0 | Test sign-in configuration | 11.5,12.5,13 | false | 0 | 0 | 0 | 7 | 0
+sso-tall-1440 | 1.27 | 170 | 119 | 6 | 0 | 0 | 0 | Test sign-in configuration/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 10 | 1
+sso-tall-375 | 1.57 | 170 | 119 | 6 | 0 | 0 | 0 | Test sign-in configuration | 11.5,12.5,13 | false | 0 | 0 | 0 | 8 | 0
+sso-tall-700 | 1.32 | 170 | 119 | 6 | 0 | 0 | 0 | Test sign-in configuration/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 10 | 1
+sso-unverified-1440 | 1.27 | 176 | 125 | 7 | 0 | 0 | 0 | Test sign-in configuration/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 11 | 1
+sso-unverified-375 | 1.57 | 176 | 125 | 7 | 0 | 0 | 0 | Test sign-in configuration | 11.5,12.5,13 | false | 0 | 0 | 0 | 9 | 0
+sso-unverified-700 | 1.32 | 176 | 125 | 7 | 0 | 0 | 0 | Test sign-in configuration/Save | 11.5,12.5,13 | false | 0 | 0 | 0 | 11 | 1
+today-1440 | 3.18 | 563 | 202 | 8 | 0 | 0 | 0 | Test connection | 11.5,12.5,15 | false | 0 | 0 | 0 | 5 | 0
+today-375 | 3.88 | 563 | 157 | 6 | 0 | 0 | 0 | Test connection | 11.5,12.5,15 | false | 0 | 0 | 0 | 3 | 0
+today-700 | 3.22 | 563 | 202 | 8 | 0 | 0 | 0 | Test connection | 11.5,12.5,15 | false | 0 | 0 | 0 | 5 | 0
+today-tall-1440 | 3.18 | 563 | 202 | 8 | 0 | 0 | 0 | Test connection | 11.5,12.5,15 | false | 0 | 0 | 0 | 5 | 0
+today-tall-375 | 3.88 | 563 | 157 | 6 | 0 | 0 | 0 | Test connection | 11.5,12.5,15 | false | 0 | 0 | 0 | 3 | 0
+today-tall-700 | 3.22 | 563 | 202 | 8 | 0 | 0 | 0 | Test connection | 11.5,12.5,15 | false | 0 | 0 | 0 | 5 | 0
+told-1440 | 1 | 92 | 54 | 2 | 0 | 0 | 0 | Edit description | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+told-375 | 1 | 92 | 54 | 2 | 0 | 0 | 0 | Edit description | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0
+told-700 | 1 | 92 | 54 | 2 | 0 | 0 | 0 | Edit description | 11.5,12.5,13 | false | 0 | 0 | 0 | 0 | 0

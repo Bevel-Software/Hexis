@@ -1,0 +1,232 @@
+{
+  "area": {
+    "readingWords": 30,
+    "sentences": [
+      "From the agent’s own setup page, if it shows one. Microsoft Copilot shows"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 2,
+    "actions": {
+      "filled": [
+        "Register"
+      ],
+      "outlined": [],
+      "quiet": 2
+    },
+    "textSizes": {
+      "13": 29,
+      "11.5": 105,
+      "13.5": 47
+    },
+    "textStyles": 6,
+    "boxes": 1
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 31,
+  "controls": 5,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Register"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 29,
+    "11.5": 105,
+    "13.5": 47
+  },
+  "fontWeights": {
+    "400": 152,
+    "500": 14,
+    "600": 15
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "From the agent’s own setup page, if it shows one. ",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        513,
+        469,
+        414,
+        33
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 513,
+      "count": 6
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "6": 3,
+    "12": 1,
+    "27": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Name",
+  "rects": {
+    "shell": [
+      336,
+      0,
+      768,
+      726
+    ],
+    "title": [
+      360,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      360,
+      72,
+      720,
+      46
+    ],
+    "rowSso": [
+      360,
+      130,
+      720,
+      46
+    ],
+    "rowAudit": [
+      360,
+      187,
+      720,
+      46
+    ],
+    "rowMarket": [
+      360,
+      245,
+      720,
+      46
+    ],
+    "rowTold": [
+      360,
+      302,
+      720,
+      46
+    ],
+    "rowApps": [
+      360,
+      360,
+      720,
+      334
+    ],
+    "headApps": [
+      361,
+      361,
+      718,
+      44
+    ],
+    "statusApps": null,
+    "statusMarket": [
+      1025,
+      260,
+      16,
+      17
+    ],
+    "statusTold": [
+      776,
+      317,
+      265,
+      17
+    ],
+    "statusSso": [
+      942,
+      145,
+      99,
+      17
+    ],
+    "statusAudit": [
+      916,
+      202,
+      125,
+      17
+    ],
+    "openRow": [
+      360,
+      360,
+      720,
+      334
+    ],
+    "openHead": [
+      361,
+      361,
+      718,
+      44
+    ],
+    "save": null,
+    "saveHolder": null,
+    "dialog": [
+      496,
+      269,
+      448,
+      362
+    ],
+    "list": [
+      377,
+      460,
+      686,
+      173
+    ],
+    "extend": [
+      904,
+      475,
+      106,
+      28
+    ],
+    "register": [
+      377,
+      649,
+      101,
+      28
+    ],
+    "menu": null
+  },
+  "share": {
+    "shell": 43,
+    "title": 0.2,
+    "rowKb": 2.5,
+    "rowSso": 2.5,
+    "rowAudit": 2.5,
+    "rowMarket": 2.5,
+    "rowTold": 2.5,
+    "rowApps": 18.6,
+    "headApps": 2.4,
+    "statusMarket": 0,
+    "statusTold": 0.3,
+    "statusSso": 0.1,
+    "statusAudit": 0.2,
+    "openRow": 18.6,
+    "openHead": 2.4,
+    "dialog": 12.5,
+    "list": 9.1,
+    "extend": 0.2,
+    "register": 0.2
+  }
+}
