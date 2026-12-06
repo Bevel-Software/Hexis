@@ -205,6 +205,7 @@ import {
   createManualAuthMiddleware,
   createManualTokenVerifier,
   internalOnlyRefusal,
+  answerOutageAsManualRoute,
 } from '../modules/tool-auth/tool-auth.middleware.js';
 import { ownCopyWithinLoopTime } from '../shared/loop-time-limit.js';
 import { unmeteredLlmUsage, type ILlmUsageMeter } from '../modules/tool-auth/llm-usage-meter.js';
@@ -524,17 +525,17 @@ export interface CoreServices {
    * resolved as the route's auth resolves it, when the read is made, and one
    * the route refuses is refused by throwing a `BearerRefusedError` with the
    * route's status and words. An outage behind that check, where the route
-   * answers 500, is no verdict on the bearer and is thrown on as it is. The
-   * answer is the caller's own copy, held to the in-process read limit
-   * (`shared/loop-time-limit.ts`); a read that passes it throws a
-   * `LoopTimeLimitError`.
+   * answers 500, is thrown the same way, with the route's 500 and words and
+   * the failure as its `cause`: it is no verdict on the bearer, which stays
+   * good for another try. The answer is the caller's own copy, held to the
+   * in-process read limit (`shared/loop-time-limit.ts`); a read that passes
+   * it throws a `LoopTimeLimitError`.
    */
   readInternalManualForBearer: (bearer: string) => Promise<Awaited<ReturnType<ReturnType<typeof createInternalManualReader>>>>;
   /**
    * The external manual for a bearer, read in process: what
    * `GET /agent/utcp` answers for that bearer, refused, copied and limited
-   * as {@link readInternalManualForBearer} is. The read the hosted MCP
-   * endpoint is handed as `readPlatformManual`.
+   * as {@link readInternalManualForBearer} is, an outage included.
    */
   readExternalManualForBearer: (bearer: string) => Promise<Awaited<ReturnType<ReturnType<typeof createExternalManualReader>>>>;
   /**
@@ -1892,13 +1893,6 @@ async function buildCoreServices(
   // `direct-call` protocol, by one function this graph registers, under a
   // name of its own: for the MCP endpoint, and for a deployment (core services).
   const manualInHand = new ManualInHand(registerCallable);
-  // The platform manual for a bearer, as `GET /agent/utcp` answers it: the
-  // bearer resolved as that route's auth resolves it, then the route's reader.
-  // (Both are made further down; this runs per request.)
-  const readPlatformManual = async (bearer: string) => {
-    const caller = await resolveManualCaller(bearer);
-    return readExternalManual({ userId: caller.userId, connection: caller.connection });
-  };
   const mcpService = new McpService(
     {
       // Loopback to our own REST tool surface — 127.0.0.1 (not localhost) to pin
@@ -1941,7 +1935,10 @@ async function buildCoreServices(
       },
       // The tools of the manuals this server hosts, discovered the same way:
       // the platform's own, and each inline `.tool`'s.
-      readPlatformManual,
+      readPlatformManual: async (bearer) => {
+        const caller = await resolveManualCaller(bearer);
+        return readExternalManual({ userId: caller.userId, connection: caller.connection });
+      },
       readInlineManual: async (bearer, slug) => {
         const caller = await resolveManualCaller(bearer);
         return readInlineManual({ userId: caller.userId, connection: caller.connection }, slug);
@@ -2124,18 +2121,26 @@ async function buildCoreServices(
   // The two manual routes' answers for a bearer, offered to a deployment as
   // functions so that it never sends this process a request to itself: the
   // bearer resolved as each route's auth resolves it (and, for the internal
-  // route, its source rule), then the route's reader; each answer a copy of
-  // the caller's own, within the in-process read limit.
+  // route, its source rule), an outage answered as that auth answers it, then
+  // the route's reader; each answer a copy of the caller's own, within the
+  // in-process read limit.
+  const resolveManualCallerAsRoute = answerOutageAsManualRoute(resolveManualCaller);
   const readInternalManualForBearer = (bearer: string) =>
     ownCopyWithinLoopTime(
       (async () => {
-        const caller = await resolveManualCaller(bearer);
+        const caller = await resolveManualCallerAsRoute(bearer);
         const refused = internalOnlyRefusal(caller);
         if (refused) throw refused;
         return readInternalManual({ userId: caller.userId, connection: caller.connection, scope: caller.scope });
       })(),
     );
-  const readExternalManualForBearer = (bearer: string) => ownCopyWithinLoopTime(readPlatformManual(bearer));
+  const readExternalManualForBearer = (bearer: string) =>
+    ownCopyWithinLoopTime(
+      (async () => {
+        const caller = await resolveManualCallerAsRoute(bearer);
+        return readExternalManual({ userId: caller.userId, connection: caller.connection });
+      })(),
+    );
 
   // Recovery-bot identity: a synthetic `recovery-bot@bevel.local` user
   // backing (a) the recovery agent's commit authorship and (b) the

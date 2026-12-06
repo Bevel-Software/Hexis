@@ -21,6 +21,8 @@ import {
   type TenantConfig,
 } from '../index.js';
 import { declaresWrite } from '../modules/tool-registry/index.js';
+import { AuthBackendError } from '../modules/auth/index.js';
+import { BearerRefusedError } from '../modules/tool-auth/index.js';
 import { externalApiKeys } from '../modules/database/index.js';
 import type { IBotDirectory } from '../modules/bots/index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from './pg-scratch.js';
@@ -281,6 +283,49 @@ describe.skipIf(!PG_ADMIN_URL)('in-process manual reads core services offer a de
       expect(route.status).toBe(401);
       expect(await refusalOf(read(bearer))).toEqual(route);
     }
+  });
+
+  // The route's auth answers 500 whatever the check behind the bearer throws:
+  // the account check behind an internal token, the key store behind a key,
+  // the account lookup behind an app session.
+  it('answers an outage behind the bearer check as the routes answer it, for both reads, with the failure as its cause', async () => {
+    const { core, baseUrl, adminId, session } = platform;
+    const key = (await core.externalApiKeyService.mint(adminId, 'outage')).plaintext;
+    const down = new Error('the database is down');
+    const fail = async (): Promise<never> => {
+      throw down;
+    };
+    const { authService, externalApiKeyService } = core;
+    const { isActive, resolveSession } = authService;
+    const { verifyAndLoadToken } = externalApiKeyService;
+    authService.isActive = fail;
+    authService.resolveSession = async () => {
+      throw new AuthBackendError(down);
+    };
+    externalApiKeyService.verifyAndLoadToken = fail;
+    try {
+      for (const [path, bearer, read] of [
+        [INTERNAL, person, core.readInternalManualForBearer],
+        [INTERNAL, session, core.readInternalManualForBearer],
+        [EXTERNAL, key, core.readExternalManualForBearer],
+        [EXTERNAL, session, core.readExternalManualForBearer],
+      ] as const) {
+        const route = await overHttp(baseUrl, path, bearer);
+        expect(route).toEqual({ status: 500, text: JSON.stringify({ error: 'Authentication backend unavailable' }) });
+        const thrown = read(bearer);
+        expect(await refusalOf(thrown)).toEqual(route);
+        await expect(thrown).rejects.toBeInstanceOf(BearerRefusedError);
+        const cause = await thrown.catch((e: Error) => e.cause);
+        expect(cause instanceof AuthBackendError ? cause.cause : cause).toBe(down);
+      }
+    } finally {
+      authService.isActive = isActive;
+      authService.resolveSession = resolveSession;
+      externalApiKeyService.verifyAndLoadToken = verifyAndLoadToken;
+    }
+    // The bearers were never the fault: each read answers again.
+    expect((await core.readInternalManualForBearer(person)).tools.length).toBeGreaterThan(0);
+    expect((await core.readExternalManualForBearer(key)).tools.length).toBeGreaterThan(0);
   });
 
   it('answers both reads once the thread is free, when it is held busy for 20 seconds while the lists are built', async () => {

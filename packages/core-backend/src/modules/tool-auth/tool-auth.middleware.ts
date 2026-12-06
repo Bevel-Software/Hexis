@@ -293,13 +293,19 @@ export function createTokenVerifier(
   };
 }
 
-/** A bearer the verifier refused, with the status the routes answer it. */
+/**
+ * A bearer a route's auth did not admit, with the status and words the route
+ * answers: a refusal of the bearer (401, 403), or, from
+ * {@link answerOutageAsManualRoute}, an outage (500), which is no verdict on
+ * the bearer.
+ */
 export class BearerRefusedError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = 'BearerRefusedError';
   }
 }
@@ -326,6 +332,34 @@ export function createCallerResolver(
     const result = await verify(bearer);
     if (!result.ok) throw new BearerRefusedError(result.message, result.status);
     return result.auth;
+  };
+}
+
+/**
+ * The words a manual route answers, with a 500, when the bearer could not be
+ * checked: the account lookup or the key store did not answer.
+ */
+const AUTH_BACKEND_UNAVAILABLE_MESSAGE = 'Authentication backend unavailable';
+
+/**
+ * `resolve`, for a read that stands in for a manual route (the reads core
+ * services offer a deployment for a bearer): an outage is answered as the
+ * route's auth answers it too. Whatever `resolve` throws that is not a refusal
+ * (the account lookup or the key store did not answer) is thrown as a
+ * {@link BearerRefusedError} with the route's 500 and words, the failure kept
+ * as its `cause`. The hosted MCP endpoint's reads do not go through this: they
+ * are handed an outage as it is thrown.
+ */
+export function answerOutageAsManualRoute(
+  resolve: (bearer: string) => Promise<ToolAuth>,
+): (bearer: string) => Promise<ToolAuth> {
+  return async (bearer) => {
+    try {
+      return await resolve(bearer);
+    } catch (err) {
+      if (err instanceof BearerRefusedError) throw err;
+      throw new BearerRefusedError(AUTH_BACKEND_UNAVAILABLE_MESSAGE, 500, { cause: err });
+    }
   };
 }
 
@@ -439,7 +473,7 @@ export function createManualAuthMiddleware(
       // caller out over it.
       if (err instanceof AuthBackendError) log.error('session account lookup failed:', { err: err.cause });
       else log.error('connection-key verification failed:', { err });
-      res.status(500).json({ error: 'Authentication backend unavailable' });
+      res.status(500).json({ error: AUTH_BACKEND_UNAVAILABLE_MESSAGE });
       return;
     }
     if (!result.ok) {
