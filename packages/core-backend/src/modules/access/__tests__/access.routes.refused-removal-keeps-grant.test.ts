@@ -80,6 +80,9 @@ describe('a refused removal keeps an earlier, still-queued grant on the same acc
     const workspaceService = {
       withPathTurn: async (_id: string, _p: string, op: () => Promise<unknown>) => op(),
       getOrCreateForBranch: async () => ({ id: WS, name: WS, kbDirName: KB }),
+      // A draft with a checkout: opened as the stub opens it, the edit run as it is.
+      openForReading(branch: string) { return this.getOrCreateForBranch(branch); },
+      writingAs: async <T>(_author: unknown, op: () => Promise<T>) => op(),
       readFile: async (_id: string, wsRel: string) => fs.readFile(path.join(repo, wsRel), 'utf-8'),
       readFileBinary,
       writeFile,
