@@ -145,6 +145,12 @@ function holdLoopOnce(core: CoreServices, which: 'listInternal' | 'listExternal'
   };
 }
 
+/** A key the admin mints as the reader bot. */
+async function botKeyOf({ core, adminId }: Platform): Promise<string> {
+  const bot = await core.botService.actAs('admin@example.com', READER_BOT);
+  return (await core.externalApiKeyService.mint(adminId, 'as-the-reader', { botUserId: bot!.id })).plaintext;
+}
+
 const INTERNAL = '/api/agent/internal/utcp';
 const EXTERNAL = '/api/agent/utcp';
 
@@ -152,7 +158,7 @@ describe.skipIf(!PG_ADMIN_URL)('in-process manual reads core services offer a de
   let platform: Platform;
   /** The admin's internal token, the in-app agent's credential. */
   let person: string;
-  /** An internal token for a run acting as the reader bot. */
+  /** An internal token that names the reader bot (the verifier gives it no connection). */
   let botToken: string;
 
   beforeAll(async () => {
@@ -168,17 +174,24 @@ describe.skipIf(!PG_ADMIN_URL)('in-process manual reads core services offer a de
   }, PG_TEST_TIMEOUT);
 
   describe('the internal manual for a bearer', () => {
-    it('answers what GET /api/agent/internal/utcp answers, as text, for a person and for a run acting as a bot', async () => {
+    it('answers what GET /api/agent/internal/utcp answers, as text, for a person and for an internal token that names a bot', async () => {
       const { core, baseUrl } = platform;
       for (const bearer of [person, botToken]) {
         const route = await overHttp(baseUrl, INTERNAL, bearer);
         expect(route.status).toBe(200);
         expect(JSON.stringify(await core.readInternalManualForBearer(bearer))).toBe(route.text);
       }
-      // The two callers are offered different tools: the bot only its own.
-      const asBot = (await core.readInternalManualForBearer(botToken)) as { tools: Array<{ name: string }> };
+    });
+
+    // An internal token never carries a connection (the verifier gives one
+    // only to an external caller), so a caller acting as a bot reaches the
+    // reader with the connection its key resolves to.
+    it('offers a connection made as a bot only the platform tools the bot is offered', async () => {
+      const { core, adminId } = platform;
+      const { userId, connection } = await core.resolveToolCaller(await botKeyOf(platform));
+      const asBot = await core.readInternalManual({ userId, connection });
       expect(asBot.tools.map((t) => t.name).sort()).toEqual([...READER_TOOLS].sort());
-      const asPerson = (await core.readInternalManualForBearer(person)) as { tools: unknown[] };
+      const asPerson = await core.readInternalManual({ userId: adminId });
       expect(asPerson.tools.length).toBeGreaterThan(READER_TOOLS.length);
     });
 
@@ -220,8 +233,7 @@ describe.skipIf(!PG_ADMIN_URL)('in-process manual reads core services offer a de
       const personKey = (await core.externalApiKeyService.mint(adminId, 'person')).plaintext;
       const scoped = await core.externalApiKeyService.mint(adminId, 'as-an-agent');
       await core.db.update(externalApiKeys).set({ agentPath: 'Agents/narrow.agent' }).where(eq(externalApiKeys.id, scoped.summary.id));
-      const bot = await core.botService.actAs('admin@example.com', READER_BOT);
-      const botKey = (await core.externalApiKeyService.mint(adminId, 'as-the-reader', { botUserId: bot!.id })).plaintext;
+      const botKey = await botKeyOf(platform);
       const texts = new Set<string>();
       for (const bearer of [personKey, scoped.plaintext, botKey]) {
         const route = await overHttp(baseUrl, EXTERNAL, bearer);
@@ -317,16 +329,22 @@ describe.skipIf(!PG_ADMIN_URL)('in-process manual reads core services offer a de
       );
     const clients: CodeModeUtcpClient[] = [];
     try {
-      // In process: read for each caller and register through the hand-over,
-      // two registrations at once, while nothing listens on the server's port.
-      const inHand = await platform.withoutServer(async () => {
+      // In process: two registrations at once, while nothing listens on the
+      // server's port: the person's manual read for their bearer, and the
+      // manual of a connection made as a bot, read for its caller.
+      const botCaller = await core.resolveToolCaller(await botKeyOf(platform));
+      const [inHand, botInHand] = await platform.withoutServer(async () => {
         const refused = await fetch(`${baseUrl}/api/health`).then(() => 'answered', () => 'refused');
         expect(refused).toBe('refused');
+        const reads = [
+          () => core.readInternalManualForBearer(person),
+          () => core.readInternalManual({ userId: botCaller.userId, connection: botCaller.connection }),
+        ];
         return Promise.all(
-          [person, botToken].map(async (bearer) => {
+          reads.map(async (read) => {
             const client = await CodeModeUtcpClient.create(process.cwd(), {} as never);
             clients.push(client);
-            const manual = await core.readInternalManualForBearer(bearer);
+            const manual = await read();
             const template = new CallTemplateSerializer().validateDict({
               name: 'bevel',
               call_template_type: 'direct-call',
@@ -340,28 +358,22 @@ describe.skipIf(!PG_ADMIN_URL)('in-process manual reads core services offer a de
         );
       });
       // Over HTTP: the route, discovered as the in-app agent's client does.
-      const overRoute = await Promise.all(
-        [person, botToken].map(async (bearer) => {
-          const client = await CodeModeUtcpClient.create(process.cwd(), { variables: { bevel_TOKEN: bearer } } as never);
-          clients.push(client);
-          const result = await client.registerManual(
-            new HttpCallTemplateSerializer().validateDict({
-              name: 'bevel',
-              call_template_type: 'http',
-              http_method: 'GET',
-              url: `${baseUrl}${INTERNAL}`,
-              content_type: 'application/json',
-              headers: { Authorization: 'Bearer ${TOKEN}' },
-            }),
-          );
-          expect(result.errors).toEqual([]);
-          return toolsOf(client);
+      const client = await CodeModeUtcpClient.create(process.cwd(), { variables: { bevel_TOKEN: person } } as never);
+      clients.push(client);
+      const result = await client.registerManual(
+        new HttpCallTemplateSerializer().validateDict({
+          name: 'bevel',
+          call_template_type: 'http',
+          http_method: 'GET',
+          url: `${baseUrl}${INTERNAL}`,
+          content_type: 'application/json',
+          headers: { Authorization: 'Bearer ${TOKEN}' },
         }),
       );
-      expect(inHand).toEqual(overRoute);
-      // Each registration held its own caller's tools.
-      expect(inHand[0]).not.toBe(inHand[1]);
-      expect(JSON.parse(inHand[1]!).map((t: { name: string }) => t.name)).toEqual(READER_TOOLS.map((n) => `bevel.${n}`).sort());
+      expect(result.errors).toEqual([]);
+      expect(inHand).toBe(await toolsOf(client));
+      // The registration under way beside it held its own caller's tools.
+      expect(JSON.parse(botInHand!).map((t: { name: string }) => t.name)).toEqual(READER_TOOLS.map((n) => `bevel.${n}`).sort());
     } finally {
       for (const client of clients) await client.close();
     }
