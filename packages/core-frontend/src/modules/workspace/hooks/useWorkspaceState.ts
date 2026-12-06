@@ -742,6 +742,9 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       const idx = prev.findIndex((t) => t.path === path);
       if (idx < 0) return prev;
       if (prev[idx].isDirty === dirty) return prev;
+      // A deleted file's editor goes when the notice comes and clears the
+      // flag on its way out; its edits stay, for the notice to offer.
+      if (prev[idx].deletedBy) return prev;
       const next = prev.slice();
       next[idx] = { ...next[idx], isDirty: dirty };
       return next;

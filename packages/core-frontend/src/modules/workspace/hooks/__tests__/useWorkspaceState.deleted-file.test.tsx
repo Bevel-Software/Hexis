@@ -269,6 +269,9 @@ describe('useWorkspaceState: an open file that is deleted', () => {
       });
       deletedElsewhere(bus, 'Draft.md');
       await waitFor(() => expect(result.current.activeTab?.deletedBy).toBeDefined());
+      // The editor goes when the notice comes, and clears the flag on its way
+      // out, as the file viewer does when it unmounts.
+      await act(async () => { result.current.setHasUnsavedFileChanges!(false); });
       expect(result.current.activeTab?.content).toBe('my unsaved paragraph');
       expect(result.current.activeTab?.isDirty).toBe(true);
     });
