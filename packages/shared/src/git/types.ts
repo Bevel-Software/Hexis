@@ -190,9 +190,12 @@ export interface IGitService {
    * Of `paths` (workspace-relative, as a save names them), the ones the
    * working copy of `branch` in `workspaceId` may still hold something of
    * that the shared repository lacks: the file differs from the branch's last
-   * commit there (both absent does not count), or that commit's version of it
-   * is not what the shared repository's branch holds. A path that is not a
-   * valid relative path counts as unpublished.
+   * commit there (both absent does not count), or that commit is not in the
+   * shared repository's branch and its version of the file is not the one
+   * that branch holds. Once the shared branch contains that commit, a newer
+   * version of the file there does not count: nothing of the commit is left
+   * to publish. A path that is not a valid relative path counts as
+   * unpublished.
    *
    * A proof for the caller, never a guess: the branch is fetched first, the
    * reads share one reservation of the working copy, and anything that
