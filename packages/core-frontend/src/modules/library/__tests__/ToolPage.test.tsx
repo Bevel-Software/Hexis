@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import {
@@ -10,6 +10,8 @@ import { AdminContext } from '../../admin/state/admin.context';
 import { AuthContext, type AuthContextValue } from '../../auth/state/auth.context';
 import type { ToolSecrets } from '../../secrets-vault/services/tool-secrets.api';
 import type { ToolManualDetail } from '../services/tools.api';
+import type { VersionControlEvent } from '@bevel-software/platform-shared';
+import { EventBusContext, type EventBusContextValue } from '../../version-control/state/event-bus.context';
 
 /**
  * The page as a whole: what each URL state renders, the three signals that gate
@@ -49,9 +51,18 @@ vi.mock('../services/library.api', () => ({
 // The page resolves the tool's plugin through `useLibrary()`. With an empty
 // catalog the folder name stands in as the label — which is what the frame
 // tests assert on — and the provider's own fetches stay out of the picture.
+const libraryReload = vi.hoisted(() => vi.fn());
 vi.mock('../state/library-data', () => ({
-  useLibrary: () => ({ pluginSummaries: [] }),
+  useLibrary: () => ({ pluginSummaries: [], reload: libraryReload }),
 }));
+
+// The re-read that tells an edit of the tool's file from its delete.
+const wsMock = vi.hoisted(() => ({ readFile: vi.fn() }));
+vi.mock('../../workspace/services/workspace.api', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  readFile: wsMock.readFile,
+}));
+import { WorkspaceApiError } from '../../workspace/services/workspace.api';
 
 const sourceMock = vi.hoisted(() => ({ readFileOnBranch: vi.fn() }));
 vi.mock('../../change-requests/services/change-requests.api', () => sourceMock);
@@ -155,16 +166,16 @@ function wrap(children: ReactNode, isAdmin: boolean) {
   );
 }
 
-function renderPage({ slug = 'heyreach', isAdmin = false } = {}) {
+function renderPage({ slug = 'heyreach', isAdmin = false, bus }: { slug?: string; isAdmin?: boolean; bus?: EventBusContextValue } = {}) {
+  const routes = (
+    <Routes>
+      <Route path="/skills-and-tools/tools/:slug" element={<ToolPage />} />
+      <Route path="/skills-and-tools" element={<div>Gallery</div>} />
+    </Routes>
+  );
   return render(
     <MemoryRouter initialEntries={[`/skills-and-tools/tools/${slug}`]}>
-      {wrap(
-        <Routes>
-          <Route path="/skills-and-tools/tools/:slug" element={<ToolPage />} />
-          <Route path="/skills-and-tools" element={<div>Gallery</div>} />
-        </Routes>,
-        isAdmin,
-      )}
+      {wrap(bus ? <EventBusContext.Provider value={bus}>{routes}</EventBusContext.Provider> : routes, isAdmin)}
       <LocationProbe />
     </MemoryRouter>,
   );
@@ -178,6 +189,8 @@ beforeEach(() => {
   libraryMock.listSkills.mockReset().mockResolvedValue([]);
   libraryMock.getSkill.mockReset().mockResolvedValue({ allowedTools: [] });
   sourceMock.readFileOnBranch.mockReset().mockResolvedValue(SOURCE);
+  wsMock.readFile.mockReset().mockResolvedValue(SOURCE);
+  libraryReload.mockClear();
 });
 
 describe('ToolPage: frame', () => {
@@ -708,5 +721,71 @@ describe('ToolPage: source', () => {
       'Plugins/GTM/mcp.json',
     );
     expect(document.querySelector('pre')!.textContent).toBe(MCP_JSON);
+  });
+});
+
+/**
+ * Someone else deleted the tool's file while its page is open: the page says
+ * so, with the same notice as a file deleted in Knowledge, instead of the old
+ * page until a reload.
+ */
+describe('ToolPage: deleted elsewhere', () => {
+  const TOOL_FILE = 'knowledge-base/Plugins/GTM/heyreach.tool';
+  function makeBus() {
+    const handlers: ((e: VersionControlEvent) => void)[] = [];
+    const bus: EventBusContextValue & { emit(e: VersionControlEvent): void } = {
+      subscribe(kind, handler) {
+        if (kind !== 'file-changed') return () => {};
+        const h = handler as (e: VersionControlEvent) => void;
+        handlers.push(h);
+        return () => handlers.splice(handlers.indexOf(h), 1);
+      },
+      setFocus() {},
+      watchWorkspace: () => () => {},
+      emit: (e) => [...handlers].forEach((h) => h(e)),
+    };
+    return bus;
+  }
+  const changed = (path: string): VersionControlEvent => ({
+    id: 1,
+    ts: '',
+    kind: 'file-changed',
+    workspaceId: 'target-company-state',
+    branch: 'target-company-state',
+    path,
+    newSha: 'abc',
+    byUserId: 'u2',
+    byUserName: 'Dana',
+  });
+
+  it('says the tool was deleted, by whom, and Close lands on Skills & Tools', async () => {
+    const bus = makeBus();
+    renderPage({ bus });
+    await screen.findByRole('heading', { name: 'heyreach', level: 1 });
+
+    wsMock.readFile.mockRejectedValue(new WorkspaceApiError(404));
+    await act(async () => bus.emit(changed(TOOL_FILE)));
+
+    expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
+    expect(screen.getByText(/was deleted from/)).toHaveTextContent(
+      'heyreach.tool was deleted from target-company-state by Dana a moment ago.',
+    );
+    expect(wsMock.readFile).toHaveBeenCalledWith('target-company-state', TOOL_FILE);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(libraryReload).toHaveBeenCalled();
+    expect(await screen.findByText('Gallery')).toBeInTheDocument();
+  });
+
+  it('stays on the tool when its file was changed, not deleted', async () => {
+    const bus = makeBus();
+    renderPage({ bus });
+    await screen.findByRole('heading', { name: 'heyreach', level: 1 });
+
+    await act(async () => bus.emit(changed(TOOL_FILE)));
+
+    await waitFor(() => expect(wsMock.readFile).toHaveBeenCalled());
+    expect(screen.queryByText('This file was deleted')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'heyreach', level: 1 })).toBeInTheDocument();
   });
 });

@@ -13,6 +13,7 @@ import type { PullRequestSummary, VersionControlEvent } from '@bevel-software/pl
 import { EventBusContext, type EventBusContextValue } from '../../version-control/state/event-bus.context';
 import type { ToolSecrets } from '../../secrets-vault/services/tool-secrets.api';
 import type { LibraryContextValue } from '../state/library-data';
+import { WorkspaceApiError } from '../../workspace/services/workspace.api';
 
 // The page's data loading goes through the module's api service (which wraps
 // authFetch), so the mocks sit there — same pattern as the other modules.
@@ -27,6 +28,7 @@ const apiMock = vi.hoisted(() => ({
   approvePrFile: vi.fn(),
   getOrCreateWorkspace: vi.fn(),
   writeFile: vi.fn(),
+  readFile: vi.fn(),
   listSkillAccessRequests: vi.fn(async (): Promise<unknown[]> => []),
 }));
 /**
@@ -69,6 +71,8 @@ vi.mock('../../workspace/services/workspace.api', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getOrCreateWorkspace: apiMock.getOrCreateWorkspace,
   writeFile: apiMock.writeFile,
+  // The re-read that tells an edit of the skill from its delete.
+  readFile: apiMock.readFile,
 }));
 // The change-request module's reads — the branch-file read feeds the editor
 // base and the per-request diffs.
@@ -440,6 +444,7 @@ function harness(
                 />
                 <Route path="/workspace/*" element={<NavigatedTo />} />
                 <Route path="/skills-and-tools/connect" element={<NavigatedTo />} />
+                <Route path="/skills-and-tools" element={<NavigatedTo />} />
               </Routes>
             </LibraryToastProvider>
           </EventBusContext.Provider>
@@ -513,6 +518,7 @@ beforeEach(() => {
     ],
   });
   apiMock.approvePrFile.mockReset().mockResolvedValue([]);
+  apiMock.readFile.mockReset().mockResolvedValue(RAW_MAIN);
   accessMock.result = {
     canWrite: false,
     eligible: { roles: [], users: [] },
@@ -1951,5 +1957,114 @@ describe('SkillPage: Share', () => {
     } as unknown as WorkspaceContextValue);
     await settled();
     expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+  });
+});
+
+/**
+ * Someone else deleted the skill while its page is open: the page says so,
+ * with the same notice as a file deleted in Knowledge, instead of the skill as
+ * it was until a reload. A change to the skill that leaves its SKILL.md is not
+ * a delete.
+ */
+describe('SkillPage: deleted elsewhere', () => {
+  const SKILL_FOLDER = 'knowledge-base/Skills/newsletter';
+  const changed = (path: string, byUserName = 'Dana', byUserId = 'u2'): VersionControlEvent => ({
+    id: 1,
+    ts: '',
+    kind: 'file-changed',
+    workspaceId: 'target-company-state',
+    branch: 'target-company-state',
+    path,
+    newSha: 'abc',
+    byUserId,
+    byUserName,
+  });
+  const gone = () => apiMock.readFile.mockRejectedValue(new WorkspaceApiError(404));
+
+  it('says the skill was deleted, and by whom, when its SKILL.md is gone', async () => {
+    const bus = makeFakeBus();
+    renderPage(true, [], [], bus);
+    await settled();
+
+    gone();
+    await act(async () => bus.emit(changed(`${SKILL_FOLDER}/SKILL.md`)));
+
+    expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
+    expect(screen.getByText(/was deleted from/)).toHaveTextContent(
+      'newsletter/SKILL.md was deleted from target-company-state by Dana a moment ago.',
+    );
+    expect(apiMock.readFile).toHaveBeenCalledWith('target-company-state', `${SKILL_FOLDER}/SKILL.md`);
+    expect(screen.queryByTestId('md-view')).toBeNull();
+  });
+
+  it('names nobody for a pull from the repository host', async () => {
+    const bus = makeFakeBus();
+    renderPage(true, [], [], bus);
+    await settled();
+
+    gone();
+    await act(async () => bus.emit(changed(SKILL_FOLDER, 'Git sync', 'system')));
+
+    expect(await screen.findByText(/was deleted from/)).toHaveTextContent(
+      'newsletter/SKILL.md was deleted from target-company-state.',
+    );
+  });
+
+  it('stays on the skill when the change left SKILL.md in place', async () => {
+    const bus = makeFakeBus();
+    renderPage(true, [], [], bus);
+    await settled();
+
+    await act(async () => bus.emit(changed(`${SKILL_FOLDER}/sources.yaml`)));
+
+    await waitFor(() => expect(apiMock.readFile).toHaveBeenCalled());
+    expect(screen.queryByText('This file was deleted')).toBeNull();
+    expect(screen.getByTestId('md-view')).toBeInTheDocument();
+  });
+
+  it('does not look at changes to other skills', async () => {
+    const bus = makeFakeBus();
+    renderPage(true, [], [], bus);
+    await settled();
+
+    gone();
+    await act(async () => bus.emit(changed('knowledge-base/Skills/newsletter-old/SKILL.md')));
+
+    expect(apiMock.readFile).not.toHaveBeenCalled();
+    expect(screen.queryByText('This file was deleted')).toBeNull();
+  });
+
+  it('keeps the unsaved edits of an open editor, to copy before closing', async () => {
+    accessMock.result = {
+      canWrite: true,
+      eligible: { roles: [], users: [] },
+      owners: { roles: [], users: [] },
+    };
+    const bus = makeFakeBus();
+    renderPage(true, [], [], bus);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Edit SKILL.md' }), {
+      target: { value: 'my rewrite' },
+    });
+
+    gone();
+    await act(async () => bus.emit(changed(`${SKILL_FOLDER}/SKILL.md`)));
+
+    expect(await screen.findByLabelText('Your unsaved edits')).toHaveTextContent('my rewrite');
+    expect(screen.getByRole('button', { name: 'Copy edits' })).toBeInTheDocument();
+  });
+
+  it('Close reloads the catalog and lands on Skills & Tools', async () => {
+    const bus = makeFakeBus();
+    const reload = vi.fn();
+    renderPage(true, [], [], bus, undefined, { reload });
+    await settled();
+
+    gone();
+    await act(async () => bus.emit(changed(`${SKILL_FOLDER}/SKILL.md`)));
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
+
+    expect(reload).toHaveBeenCalled();
+    expect(await screen.findByTestId('navigated-to')).toHaveTextContent('/skills-and-tools');
   });
 });

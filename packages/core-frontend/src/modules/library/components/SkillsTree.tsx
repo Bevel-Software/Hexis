@@ -11,6 +11,7 @@ import {
   type TreeMenuItem,
   type TreeNav,
 } from '../../workspace/components/FileExplorer';
+import { LIBRARY_ROOT } from '../routes/library-paths';
 
 /**
  * One of the Library's two reserved roots — `Skills/` or `Plugins/` — as a
@@ -94,6 +95,8 @@ export function RootFolderTree({
     () => ({
       activePath: activeWorkspacePath(location.pathname, kbDirName),
       open: (path) => navigate(kbFileUrl(DEFAULT_BRANCH, path)),
+      // The item on screen is gone: Skills & Tools, replacing its entry.
+      leave: () => navigate(LIBRARY_ROOT, { replace: true }),
       menuItems,
     }),
     [location.pathname, kbDirName, navigate, menuItems],

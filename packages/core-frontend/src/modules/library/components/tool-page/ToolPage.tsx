@@ -1,6 +1,7 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
+import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { HEADER_BAND, HEADER_BAND_LEAD, PAGE_HEADER_TESTID, TITLE_INK_ROOM } from '../../../../shared/theme/header';
 import { cn } from '../../../../lib/utils';
 import { Banner, Button, buttonClasses } from '../../../../shared/components';
@@ -21,6 +22,7 @@ import { DeleteToolDialog } from './DeleteToolDialog';
 import { copyToClipboard } from '../../utils/clipboard';
 import { useLibraryToast } from '../../state/toast.context';
 import { NameWithBadges } from '../NameWithBadges';
+import { DeletedFileNotice, WorkspaceContext, useDeletedElsewhere } from '../../../workspace';
 
 /**
  * One tool, as a page.
@@ -111,6 +113,36 @@ export function ToolPage({
   // only outcome is that refusal.
   const holder = toolPath ? pluginHoldingPath(toolPath, data.pluginSummaries) : null;
   const canDelete = (holder?.isOwner ?? false) && (holder?.linksAreManaged ?? false);
+
+  /**
+   * Someone else deleted the file this tool is read from (its `.tool`, or the
+   * plugin's `mcp.json`): the same notice as the Knowledge file page, instead
+   * of the old page until a reload. Not while this page's own delete runs:
+   * that dialog lands on the plugin.
+   */
+  const kbDirName = useContext(WorkspaceContext)?.kbDirName ?? null;
+  const toolFile = kbDirName && toolPath ? `${kbDirName}/${toolPath}` : null;
+  const deletedBy = useDeletedElsewhere({
+    workspaceId: encodeURIComponent(DEFAULT_BRANCH),
+    itemPath: toolFile,
+    keyFile: toolFile,
+    suppressed: deleteOpen,
+  });
+  if (deletedBy) {
+    return (
+      <DeletedFileNotice
+        fileName={toolPath.slice(toolPath.lastIndexOf('/') + 1)}
+        branch={DEFAULT_BRANCH}
+        deletedBy={deletedBy}
+        edits={null}
+        onClose={() => {
+          // No tab to close: Skills & Tools, without the tool it listed.
+          data.reload();
+          navigate(LIBRARY_ROOT, { replace: true });
+        }}
+      />
+    );
+  }
 
   if (page.loading) {
     return <div className="py-16 text-center text-ui text-ink-muted">Loading…</div>;

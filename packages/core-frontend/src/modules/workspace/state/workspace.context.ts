@@ -98,6 +98,21 @@ export interface OpenTab {
   savedContent: string | null;
   isDirty: boolean;
   pendingFileContent: string | null;
+  /**
+   * Set when someone else deleted this file while its tab was open: a re-read
+   * answered 404. The tab stays, with whatever it held, and the file page
+   * shows "This file was deleted" in its place until the person closes it.
+   * `name` is who the change event named (null when it named nobody); `at`
+   * is when this page learned of it. Never set by this page's own delete,
+   * which closes the tabs it takes.
+   */
+  deletedBy?: DeletedBy;
+}
+
+/** Who deleted an open file, and when this page learned of it. */
+export interface DeletedBy {
+  name: string | null;
+  at: number;
 }
 
 /** What a `hydrateTabs` call read, and whether its result reached the strip. */
@@ -329,10 +344,20 @@ export interface WorkspaceContextValue {
   ) => Promise<void>;
   clearUploadError: (target: UploadTarget) => void;
   /**
-   * Delete this branch's copy of a file or folder. Resolves `false` when
-   * nothing was deleted because the user kept their unsaved tabs.
+   * Delete this branch's copy of a file or folder, and close the tabs it
+   * held. Resolves `{ activePath }`, the tab active afterwards (null for
+   * none), once the server has confirmed; `false` when nothing was deleted
+   * because the user kept their unsaved tabs; nothing when there is no
+   * workspace or it moved to another branch meanwhile. Rejects when the
+   * delete failed.
    */
-  deleteEntry: (relativePath: string) => Promise<void | false>;
+  deleteEntry: (relativePath: string) => Promise<{ activePath: string | null } | false | void>;
+  /**
+   * Whether `path` is in, or under, a delete this page is running in
+   * `workspaceId`. A page that watches for files deleted by someone else
+   * skips these: its own delete is not news to it.
+   */
+  isBeingDeleted: (workspaceId: string, path: string) => boolean;
   moveEntry: (oldPath: string, newPath: string) => Promise<void>;
   saveFile: (relativePath: string, content: string) => Promise<void>;
   /**
