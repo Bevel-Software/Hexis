@@ -253,6 +253,145 @@ describe('FileChangeBoxes: what the whole-change dialog settled', () => {
   });
 });
 
+describe('FileChangeBoxes: Approve binds the file on screen', () => {
+  const OTHER = 'Locked/gamma.md';
+  const approval = (path: string, isApproved: boolean) => ({
+    path,
+    eligibleApprovers: { roles: ['Admin'], users: [] },
+    approvedBy: [],
+    isApproved,
+    inMergeGate: true,
+    viewerCanApprove: true,
+  });
+
+  beforeEach(() => {
+    api.fetchPrDetail.mockResolvedValue({
+      ...CR,
+      state: 'open',
+      approvals: [approval(PATH, false), approval(OTHER, false)],
+    });
+  });
+
+  it('approves only this file of a two-file request and leaves the request unapplied', async () => {
+    api.approvePrFile.mockResolvedValue([approval(PATH, true), approval(OTHER, false)]);
+    renderBoxes({ mine: true, canDecide: true, othersPending: 0 });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+
+    expect(await screen.findByText('Waiting on other files')).toBeInTheDocument();
+    expect(screen.getByText('When you last pressed, 1 other file still needed approval.')).toBeInTheDocument();
+    expect(api.approvePrFile).toHaveBeenCalledTimes(1);
+    expect(api.approvePrFile).toHaveBeenCalledWith(CR.number, PATH);
+    expect(api.approvePrFile).not.toHaveBeenCalledWith(CR.number, OTHER);
+    expect(api.mergePullRequest).not.toHaveBeenCalled();
+    expect(screen.queryByText('Published: the file now reads with that change.')).not.toBeInTheDocument();
+  });
+
+  /**
+   * The note records a press; it never withholds the button. Another viewer
+   * may approve the other file meanwhile and this tab hears nothing of it, so
+   * the next press reads the server again and applies.
+   */
+  it('applies on the next press once the other file was approved elsewhere', async () => {
+    api.approvePrFile.mockResolvedValue([approval(PATH, true), approval(OTHER, false)]);
+    renderBoxes({ mine: true, canDecide: true, othersPending: 0 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    await screen.findByText('Waiting on other files');
+
+    api.fetchPrDetail.mockResolvedValue({
+      ...CR,
+      state: 'open',
+      approvals: [approval(PATH, true), approval(OTHER, true)],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+
+    await waitFor(() => expect(api.mergePullRequest).toHaveBeenCalledWith(CR.number));
+    expect(api.approvePrFile).toHaveBeenCalledTimes(1);
+  });
+
+  /** The note belongs to the file it was pressed on, not to the request. */
+  it('keeps the note off another file of the same request', async () => {
+    api.approvePrFile.mockResolvedValue([approval(PATH, true), approval(OTHER, false)]);
+    const both = { ...CR, touchedNodePaths: [PATH, OTHER] } as PullRequestSummary;
+    around.bus = makeFakeBus();
+    around.mineNumbers = new Set();
+    const tree = (path: string) => (
+      <FileChangeBoxes
+        repoRelativePath={path}
+        requests={[both]}
+        canDecide
+        ownersLabel="Docs"
+        onApplied={() => {}}
+      />
+    );
+    const { rerender } = render(tree(PATH));
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    await screen.findByText('Waiting on other files');
+
+    rerender(tree(OTHER));
+
+    expect(await screen.findByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(screen.getByText('Pending approval')).toBeInTheDocument();
+    expect(screen.queryByText('Waiting on other files')).not.toBeInTheDocument();
+  });
+
+  /** A file the gate does not bind gets no approval record, as in the dialog. */
+  it('records no approval on a file outside the merge gate', async () => {
+    api.fetchPrDetail.mockResolvedValue({
+      ...CR,
+      state: 'open',
+      approvals: [{ ...approval(PATH, false), inMergeGate: false }, approval(OTHER, true)],
+    });
+    renderBoxes({ mine: true, canDecide: true, othersPending: 0 });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+
+    await waitFor(() => expect(api.mergePullRequest).toHaveBeenCalledWith(CR.number));
+    expect(api.approvePrFile).not.toHaveBeenCalled();
+  });
+
+  it('applies when this file was the last one the request waited on', async () => {
+    api.fetchPrDetail.mockResolvedValue({
+      ...CR,
+      state: 'open',
+      approvals: [approval(PATH, false), approval(OTHER, true)],
+    });
+    api.approvePrFile.mockResolvedValue([approval(PATH, true), approval(OTHER, true)]);
+    renderBoxes({ mine: true, canDecide: true, othersPending: 0 });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+
+    await waitFor(() => expect(api.mergePullRequest).toHaveBeenCalledWith(CR.number));
+    expect(api.approvePrFile).toHaveBeenCalledTimes(1);
+    expect(api.approvePrFile).toHaveBeenCalledWith(CR.number, PATH);
+  });
+
+  it('neither re-approves an approved file nor applies while another file waits', async () => {
+    api.fetchPrDetail.mockResolvedValue({
+      ...CR,
+      state: 'open',
+      approvals: [approval(PATH, true), approval(OTHER, false)],
+    });
+    renderBoxes({ mine: true, canDecide: true, othersPending: 0 });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+
+    expect(await screen.findByText('When you last pressed, 1 other file still needed approval.')).toBeInTheDocument();
+    expect(api.approvePrFile).not.toHaveBeenCalled();
+    expect(api.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it('reports a refused approval of this file instead of applying anyway', async () => {
+    api.approvePrFile.mockRejectedValue(new Error('You may not approve Docs/guide.md'));
+    renderBoxes({ mine: true, canDecide: true, othersPending: 0 });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('You may not approve');
+    expect(api.mergePullRequest).not.toHaveBeenCalled();
+  });
+});
+
 describe('FileChangeBoxes: the waiting label', () => {
   it('reads "Waiting on you" when the viewer is the only pending approver', async () => {
     renderBoxes({ mine: true, canDecide: true, othersPending: 0 });
