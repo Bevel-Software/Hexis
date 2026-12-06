@@ -22,7 +22,6 @@ import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { UuidSessionSink, type ISessionSink } from '../session-sink.js';
 import { FIRST_RUN_SECTION_ID, STARTER_GUIDE_FILE, firstRunNote, type FirstRunStarterSource } from '../first-run.js';
 import { SESSION_ID_DESCRIPTION, ToolDescriptionNotes } from '../agent-access.gate.js';
-import { SpillStore } from '../spill-store.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import { OCTET_STREAM_FALLBACK_NOTE } from '../file-readers/content-mode.js';
@@ -313,6 +312,12 @@ async function start(
         workspacePathCalls.push(id);
         return tempDir;
       },
+      // A branch with a checkout: the moves and deletes look at its folder.
+      readPlaceOf: async (id: string) => {
+        workspacePathCalls.push(id);
+        const repoDir = join(tempDir, KB_DIR);
+        return { repoDir, gitDir: repoDir, store: null };
+      },
       withFolderTurn: async <T>(id: string, dir: string, op: () => Promise<T>) => {
         folderTurns.push(`${id}:${dir}`);
         return op();
@@ -385,7 +390,7 @@ async function start(
   const app = express();
   app.use(express.json());
   const router = express.Router();
-  registerWorkspaceTools(registry, router, fakeAuth, toolHandler, new SpillStore(join(tmpdir(), 'bevel-test-spills')), new DocExtractService(docCacheDir, extractor), access, testKbContext({ kbDirName: KB_DIR }), {
+  registerWorkspaceTools(registry, router, fakeAuth, toolHandler, new DocExtractService(docCacheDir, extractor), access, testKbContext({ kbDirName: KB_DIR }), {
     // The hooks and the notes a test registers against; with neither
     // registered (the default, and every Hexis-only deployment) the gate
     // refuses nothing and the descriptions say nothing extra.
@@ -2591,7 +2596,7 @@ describe('start_session', () => {
     sessionExtractor = extractor;
     registerWorkspaceTools(
       registry, router, auth, toolHandler,
-      new SpillStore(join(tmpdir(), 'bevel-test-spills')), new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor), access, testKbContext({ kbDirName: KB_DIR }),
+      new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor), access, testKbContext({ kbDirName: KB_DIR }),
       { recoveryBotEmail: RECOVERY_BOT, hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() },
       new RoutineWritePolicyService(),
       sink ?? fakeSessionSink,
@@ -2616,8 +2621,8 @@ describe('start_session', () => {
     sessionExtractor = undefined;
   });
 
-  describe('connectedAs: what the connection was made as', () => {
-    const SHIP_IT = { path: 'Agents/ship-it-reviewer.agent', name: 'Ship It reviewer' };
+  describe('connectedAs: the bot the connection acts as', () => {
+    const SHIP_IT = { path: 'ship-it@agent.hexis', name: 'Ship It reviewer' };
     const startAs = async (connectionScope?: ConnectionScope) => {
       const base = await startSessionApp('external', undefined, undefined, undefined, allowAll, connectionScope);
       const res = await postRaw(`${base}/api/agent/tools/start_session`);
@@ -2625,24 +2630,24 @@ describe('start_session', () => {
       return (await res.json()) as { sessionId: string; connectedAs: unknown };
     };
 
-    it('is null for a connection made as Everything', async () => {
+    it('is null for a connection made as Myself', async () => {
       expect(await startAs()).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
-      expect(await startAs(ConnectionScope.everything())).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
+      expect(await startAs(ConnectionScope.myself())).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
     });
 
-    it('is the path and name of the agent configuration a narrowed connection was made as', async () => {
-      const scope = ConnectionScope.narrowed(SHIP_IT, { skills: [], connectors: [], platformTools: null }, 'fp');
+    it('is the address and name of the bot a connection was made as', async () => {
+      const scope = ConnectionScope.asBot(SHIP_IT, null, 'fp');
       expect(await startAs(scope)).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: SHIP_IT });
     });
 
-    it('is never answered to a connection whose configuration cannot be used: it is served nothing, start_session included', async () => {
-      // Connect-As-An-Agent's rule, not reopened for this field: the refusal
+    it('is never answered to a connection whose bot cannot be used: it is served nothing, start_session included', async () => {
+      // Bots-Are-Identities' rule, not reopened for this field: the refusal
       // carries why, and no session (so no `connectedAs`) is minted.
-      const unusable = ConnectionScope.unavailable(SHIP_IT, 'It cannot be read.', 'fp');
+      const unusable = ConnectionScope.unavailable(SHIP_IT, 'Its definition is gone.', 'fp');
       const base = await startSessionApp('external', undefined, undefined, undefined, allowAll, unusable);
       const res = await postRaw(`${base}/api/agent/tools/start_session`);
       expect(res.status).toBe(403);
-      expect(await res.json()).toEqual({ error: 'It cannot be read.', code: NOT_AVAILABLE_TO_CONNECTION });
+      expect(await res.json()).toEqual({ error: 'Its definition is gone.', code: NOT_AVAILABLE_TO_CONNECTION });
       expect(created).toHaveLength(0);
     });
 
@@ -2651,7 +2656,7 @@ describe('start_session', () => {
       const extractor = new WorkerDocumentExtractor();
       registerWorkspaceTools(
         registry, express.Router(), ((_req, _res, next) => next()) as express.RequestHandler, (() => () => {}) as never,
-        new SpillStore(join(tmpdir(), 'bevel-test-spills')), new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor), allowAll, testKbContext({ kbDirName: KB_DIR }),
+        new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor), allowAll, testKbContext({ kbDirName: KB_DIR }),
         { recoveryBotEmail: RECOVERY_BOT, hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() },
         new RoutineWritePolicyService(),
         {} as never,
@@ -2777,7 +2782,7 @@ describe('start_session', () => {
     const extractor = new WorkerDocumentExtractor();
     registerWorkspaceTools(
       registry, router, noopAuth, (() => () => {}) as never,
-      new SpillStore(join(tmpdir(), 'bevel-test-spills')), new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor), allowAll, testKbContext({ kbDirName: KB_DIR }),
+      new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor), allowAll, testKbContext({ kbDirName: KB_DIR }),
       { recoveryBotEmail: RECOVERY_BOT, hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() },
       new RoutineWritePolicyService(),
       {} as never,
@@ -2961,7 +2966,6 @@ describe('branch is a required parameter in the tool contract', () => {
       router,
       noopAuth,
       toolHandler,
-      new SpillStore(join(tmpdir(), 'bevel-test-spills')),
       new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), extractor),
       allowAll,
       testKbContext({ kbDirName: KB_DIR }),
@@ -3186,22 +3190,14 @@ describe('the tools place an unprefixed path inside the repository', () => {
     expect(await besideCheckout()).toEqual([]);
   });
 
-  it('leaves a spill ref alone — it belongs to no workspace', async () => {
-    const base = await start();
-    const res = await tool(base, 'read_file', { path: '__tool_chain_spill__/nope.json' });
-    // Absent, not refused as a path: the ref reached the spill store as written.
-    expect(res.status).not.toBe(400);
-  });
-
-  it('gives that exception to read_file alone — for every other tool the ref is a path', async () => {
-    // `read_file` is the only tool that consumes a spill ref. Anywhere else,
-    // `__tool_chain_spill__/…` is an ordinary string, and leaving it unnormalised
-    // would be a workspace-relative path that never reached the repository —
-    // beside the checkout, which is the whole bug. So it is placed under the
-    // checkout like any other prefix-less path, and names a file that is not there.
+  it('reads the retired `__tool_chain_spill__/…` ref as an ordinary path, for every tool', async () => {
+    // A saved result is a tmp ref now. The old prefix is an ordinary string:
+    // placed under the checkout like any other prefix-less path, where it
+    // names a file that is not there.
     const base = await start();
     const ref = '__tool_chain_spill__/nope.json';
     for (const [name, body] of [
+      ['read_file', { path: ref }],
       ['file_stat', { path: ref }],
       ['delete_file', { path: ref }],
       ['copy_file', { src: ref, dest: `${KB_DIR}/copied.md` }],
@@ -3212,7 +3208,7 @@ describe('the tools place an unprefixed path inside the repository', () => {
       // The answer names the path the tool actually looked at, and it is the
       // one under the checkout — the ref was normalised, not exempted.
       expect(answer, name).toContain(`${KB_DIR}/__tool_chain_spill__`);
-      expect(res.status, `${name}: ${answer}`).not.toBe(200);
+      expect(res.status, `${name}: ${answer}`).toBe(404);
     }
     // And nothing was written beside the checkout on the way.
     expect(await besideCheckout()).toEqual([]);

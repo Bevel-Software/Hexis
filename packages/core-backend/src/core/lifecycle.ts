@@ -4,14 +4,12 @@ import type { AdvisoryLease } from '../modules/database/advisory-lock.js';
 import { bootMaySurvive, type KbStartupRunner } from '../modules/workspace/startup/kb-startup-runner.js';
 import { noteBesideCheckout } from '../modules/workspace/startup/beside-checkout.js';
 import { unregisterBevelSecretsVariableLoader } from '../modules/secrets-vault/secrets-variable-loader.js';
-import type { VersionControlService } from '../modules/version-control/version-control.service.js';
 import type { PluginJoinRequestJobs } from '../modules/plugins/join-request-jobs.service.js';
-import type { TmpSweeper } from '../modules/workspace/workspace-tmp.js';
+import type { ILease, ISignal, SignalTopic } from '../contracts/state/index.js';
 import { printable } from '../shared/printable.js';
 import { logger } from '../shared/logging.js';
 
 const startupLog = logger('kb-startup');
-const crLog = logger('cr');
 
 /**
  * The process lifecycle: who may drain the commit queue, and how the process
@@ -46,13 +44,46 @@ export interface LeaseLoopOptions {
   /** Test seam — defaults to `setTimeout` wrapped as a promise. */
   sleep?: (ms: number) => Promise<void>;
   log?: (message: string) => void;
+  /** Test seam: the clock {@link LeaseLoopHandle.yieldFor} measures with. */
+  now?: () => number;
+  /** How often {@link LeaseLoopHandle.take} asks while it waits. Default 200ms. */
+  takeRetryMs?: number;
+  /**
+   * Resolves once nothing the followers ran under the lease is still running
+   * (the jobs declared `once`). The followers are TOLD the lease is going
+   * (`onLost`), which stops them starting anything and tells a run in flight
+   * to stop; this is what waits for that run to end. Awaited before every
+   * release this process makes on purpose, so the next holder never starts a
+   * job this one is still inside. Never rejects.
+   */
+  followersEnded?: () => Promise<void>;
 }
 
-export interface LeaseLoopHandle {
+/**
+ * The lease loop, as the rest of the graph sees it. It is also THE lease of
+ * the state contracts (`ILease`): the server-worker that drains the commit
+ * queue is the one that runs every job declared `once`.
+ */
+export interface LeaseLoopHandle extends ILease {
   /** Whether THIS process holds the lease, and so is the one draining. */
   readonly held: boolean;
   /** End the loop: stop the worker if it runs, release the lease. Idempotent. */
   stop(): Promise<void>;
+  /**
+   * Let another process have the lease: stop the worker (the commit in
+   * flight finishes first), release the lease, and do not ask for it again
+   * for `ms`. A process that does not hold it only stands back for `ms`, so
+   * that it does not take the lease from under the one it is meant for.
+   * Resolves once nothing of this process is draining.
+   */
+  yieldFor(ms: number): Promise<void>;
+  /**
+   * Ask for the lease now, and keep asking until it is held or `timeoutMs`
+   * has passed. True when this process holds it. The worker is started on
+   * acquisition as always; a caller that wants the lease WITHOUT the worker
+   * running takes it inside a hold (see {@link HoldableWorker.whileHeld}).
+   */
+  take(timeoutMs: number): Promise<boolean>;
 }
 
 const DEFAULT_RETRY_MS = 5_000;
@@ -104,10 +135,37 @@ export function holdCommitWorkerLease(
   const sleep = opts.sleep ?? defaultSleep;
   const log = opts.log ?? ((message: string) => logger('lifecycle').info(message));
 
+  const now = opts.now ?? Date.now;
+  const takeRetryMs = opts.takeRetryMs ?? 200;
+  const followersEnded = async (): Promise<void> => {
+    await opts.followersEnded?.().catch((err: unknown) => log(`waiting for the leased jobs to end failed: ${String(err)}`));
+  };
+
   let running = true;
   let workerRunning = false;
   let stopping: Promise<void> | null = null;
   let wake: (() => void) | null = null;
+  /** Until when this process leaves the lease to another (see `yieldFor`). */
+  let standingBackUntil = 0;
+  /** How many callers of `take` are waiting: they ask at once and often, standing back or not. */
+  let taking = 0;
+  /** A release in flight: the loop does not ask while this process is still letting go. */
+  let yielding: Promise<void> | null = null;
+  const gainedListeners = new Set<() => void>();
+  const lostListeners = new Set<() => void>();
+  /** Whether the followers were last told this process holds the lease: they hear each change once. */
+  let announcedHeld = false;
+  const announce = (holds: boolean): void => {
+    if (announcedHeld === holds) return;
+    announcedHeld = holds;
+    for (const listener of [...(holds ? gainedListeners : lostListeners)]) {
+      try {
+        listener();
+      } catch (err) {
+        log(`a lease listener failed: ${String(err)}`);
+      }
+    }
+  };
 
   const stopWorker = (): Promise<void> => {
     if (!workerRunning) return stopping ?? Promise.resolve();
@@ -122,6 +180,7 @@ export function holdCommitWorkerLease(
   };
 
   lease.onLost(() => {
+    announce(false);
     if (!running) return;
     log('the commit-worker lease was lost — stopping the worker until it is held again');
     void stopWorker();
@@ -131,7 +190,8 @@ export function holdCommitWorkerLease(
   const loop = (async () => {
     while (running) {
       if (stopping) await stopping;
-      if (running && !lease.held) {
+      if (yielding) await yielding;
+      if (running && !lease.held && (taking > 0 || now() >= standingBackUntil)) {
         let acquired = false;
         try {
           acquired = await lease.tryAcquire();
@@ -142,11 +202,12 @@ export function holdCommitWorkerLease(
           workerRunning = true;
           worker.start();
           log('this process holds the commit-worker lease and is draining the queue');
+          announce(true);
         }
       }
       if (!running) break;
       await Promise.race([
-        sleep(retryMs),
+        sleep(taking > 0 ? takeRetryMs : retryMs),
         new Promise<void>((resolve) => {
           wake = resolve;
         }),
@@ -157,12 +218,54 @@ export function holdCommitWorkerLease(
 
   let stopped: Promise<void> | null = null;
   return {
+    yieldFor(ms) {
+      standingBackUntil = Math.max(standingBackUntil, now() + ms);
+      if (!running || !lease.held) return yielding ?? Promise.resolve();
+      yielding ??= (async () => {
+        log('giving the commit-worker lease to another process that asked for it');
+        // The followers first, as on a stop: what they run under the lease
+        // is told to stop, and has ended, before another process is given it.
+        announce(false);
+        await stopWorker();
+        await followersEnded();
+        await lease.release();
+      })().finally(() => {
+        yielding = null;
+      });
+      return yielding;
+    },
+    async take(timeoutMs) {
+      if (lease.held && !yielding) return true;
+      const deadline = now() + timeoutMs;
+      taking++;
+      try {
+        while (running && now() < deadline) {
+          wake?.();
+          await sleep(Math.min(takeRetryMs, Math.max(1, deadline - now())));
+          if (lease.held && !yielding) return true;
+        }
+        return lease.held && !yielding;
+      } finally {
+        taking--;
+      }
+    },
     get held() {
       return lease.held;
+    },
+    onGained(listener) {
+      gainedListeners.add(listener);
+      return () => gainedListeners.delete(listener);
+    },
+    onLost(listener) {
+      lostListeners.add(listener);
+      return () => lostListeners.delete(listener);
     },
     stop() {
       stopped ??= (async () => {
         running = false;
+        // The followers first: what they run under the lease is told to stop
+        // before the lease is given to another process.
+        announce(false);
         wake?.();
         await loop;
         // The worker is asked to stop whether or not this process is running
@@ -172,6 +275,7 @@ export function holdCommitWorkerLease(
         const idle = !workerRunning && !stopping;
         await stopWorker();
         if (idle) await worker.stop().catch((err: unknown) => log(`commit worker stop failed: ${String(err)}`));
+        await followersEnded();
         await lease.release();
       })();
       return stopped;
@@ -283,25 +387,136 @@ export function holdable(worker: LeasedWorker): HoldableWorker {
   };
 }
 
+/** Published by a server-worker that needs every commit stopped: whoever holds the lease gives it up. */
+export const COMMIT_LEASE_WANTED: SignalTopic<Record<string, never>> = { name: 'commit-lease-wanted' };
+
+/** No commit could be held still: another process kept the commit-worker lease. The caller may try again. */
+export class CommitsNotHeldError extends Error {
+  /** Read by the HTTP error mapper: the caller may try again. */
+  readonly status = 503;
+  constructor(waitedMs: number) {
+    super(
+      `Could not stop the commit worker within ${Math.round(waitedMs / 1000)}s: another process is still writing ` +
+        'queued commits and did not hand over. Nothing was changed; try again in a moment.',
+    );
+    this.name = 'CommitsNotHeldError';
+  }
+}
+
+export interface CommitsHeldOptions {
+  /** The commit worker of THIS process, which a hold stops. */
+  worker: HoldableWorker;
+  /** The lease loop of this process. A function: the loop is made after the things that hold. */
+  lease: () => Pick<LeaseLoopHandle, 'held' | 'take' | 'yieldFor'>;
+  signal: ISignal;
+  /** How long to wait for the lease before refusing. Default 2 min: a commit in flight elsewhere finishes first. */
+  waitMs?: number;
+  /** How long the others leave the lease alone after each asking. Default 15s. */
+  standBackMs?: number;
+  /** How often the asking is repeated while waiting. Default 5s. */
+  askEveryMs?: number;
+  now?: () => number;
+}
+
+/**
+ * Run a piece of work with NO commit being written, on any server-worker.
+ *
+ * Stopping this process's own commit worker (`HoldableWorker.whileHeld`) is
+ * enough only when this process is the one draining. With several
+ * server-workers it usually is not: the worker that holds the commit-worker
+ * lease drains, and a move of the repository asked of another worker would
+ * set working copies aside under that one's commits.
+ *
+ * So the worker that needs the stillness BECOMES the one that drains, with
+ * its own commit worker held: it says so to the others, the holder finishes
+ * the commit in flight, stops and releases the lease, the others leave the
+ * lease alone for a while, and this worker takes it. From then on nobody
+ * else may commit, by the same rule that keeps two processes from draining
+ * at any other time, and this process does not because of the hold. When the
+ * work is over the hold ends and this worker drains: it holds the lease.
+ *
+ * Nothing new can be left behind. A worker that dies in the middle loses the
+ * lease with its database session, exactly as a draining worker does, and
+ * another takes the queue over.
+ *
+ * A process that does not hear the others (one worker, state in memory) has
+ * nobody to ask: its signal reaches only itself, and the wait below would be
+ * for a lease that, on a redeploy, the outgoing container holds until it
+ * exits. It is refused then rather than run under that container's commits.
+ */
+export function commitsHeldAcrossWorkers(opts: CommitsHeldOptions): <T>(work: () => Promise<T>) => Promise<T> {
+  const waitMs = opts.waitMs ?? 120_000;
+  const standBackMs = opts.standBackMs ?? 15_000;
+  const askEveryMs = opts.askEveryMs ?? 5_000;
+  const now = opts.now ?? Date.now;
+  opts.signal.on(COMMIT_LEASE_WANTED, 'every-worker', (_payload, origin) => {
+    if (origin.local) return;
+    return opts.lease().yieldFor(standBackMs);
+  });
+  return (work) =>
+    opts.worker.whileHeld(async () => {
+      const lease = opts.lease();
+      const startedAt = now();
+      while (!lease.held) {
+        const left = waitMs - (now() - startedAt);
+        if (left <= 0) throw new CommitsNotHeldError(now() - startedAt);
+        opts.signal.publish(COMMIT_LEASE_WANTED, {});
+        await lease.take(Math.min(askEveryMs, left));
+      }
+      return work();
+    });
+}
+
 /**
  * What one knowledge base's graph needs of itself to be STARTED: the boot
  * side effects that used to run inside `createCoreServer`, named so a host
  * can run them for a graph it builds on demand, and stop them again.
  */
 export interface BootableCore {
-  config: { workspacesRoot: string };
+  config: {
+    workspacesRoot: string;
+    /**
+     * Which start of the deployment this server-worker belongs to: the same
+     * for every worker the supervisor started, and for a worker it starts
+     * again later. Absent in a deployment of one worker.
+     */
+    bootId?: string;
+  };
   kbDirName: string;
   kbStartupRunner: Pick<KbStartupRunner, 'runAll' | 'retryUntilMaintained'>;
-  versionControlService: Pick<VersionControlService, 'closeChangeRequestsWithDeletedBranches' | 'tidyAfterSweep'>;
   pluginJoinRequestJobs: Pick<PluginJoinRequestJobs, 'startSweeping'>;
-  /** The periodic sweep of every workspace's `tmp/` folder, started here and stopped by {@link stopCore}. */
-  tmpSweeper: Pick<TmpSweeper, 'startSweeping'>;
   /**
    * The startup phase's retry, when the boot survived an unreachable remote
    * and is asking again on a timer; null otherwise. Set by {@link startCore},
    * stopped by {@link stopCore}.
    */
   startupRetry: { stop(): void } | null;
+  /**
+   * This server-worker's state services (see `core/worker-state.ts`): the
+   * jobs the modules declared, started once the graph is up. Optional: a
+   * harness's graph may have none, and then no job runs.
+   */
+  state?: { jobs: { start(): void } };
+}
+
+/**
+ * Run the knowledge-base startup phase, ONCE per start of the deployment.
+ *
+ * The phase maintains the protected branches' checkouts, which every
+ * server-worker shares. Several workers starting together would each run it
+ * over the same folders, so the runner takes them in turn: the first runs
+ * the phase and records what it came to for this start (its boot id); the
+ * others, and a worker the supervisor starts again later, take that over. A
+ * phase that FAILED is taken over too, so every worker of one start comes up
+ * gated, or every one stops, without each dialing an unreachable host in
+ * turn. How: `modules/workspace/startup/shared-startup-phase.ts`.
+ *
+ * A deployment of one worker has no boot id, and the phase simply runs at
+ * every start, as it always did.
+ */
+function runStartupPhaseOncePerStart(core: BootableCore): Promise<void> {
+  const bootId = core.config.bootId;
+  return core.kbStartupRunner.runAll(bootId ? { bootId } : {});
 }
 
 /**
@@ -339,13 +554,6 @@ export async function startCore<C extends BootableCore>(
     });
   }
 
-  // The seven-day sweep of every workspace's `tmp/` folder (see
-  // `workspace-tmp.ts`), now and hourly. Needs nothing the startup phase
-  // provides — it reads the workspaces root and nothing else — so it is not
-  // held behind it, and a remote that is down does not leave staged files to
-  // pile up. Stopped by `stopCore`.
-  core.tmpSweeper.startSweeping();
-
   // The KB startup phase — AFTER the distribution's onBoot, because a FATAL
   // template finding raised there must stop the boot before anything seeds
   // from that template; the runner then brings every branch up to this build
@@ -354,9 +562,10 @@ export async function startCore<C extends BootableCore>(
   //
   // Runs in the booting process whether or not it holds the commit-worker
   // lease, so on a redeploy it overlaps the outgoing holder's commits for the
-  // seconds it takes — the documented window at `holdCommitWorkerLease`.
+  // seconds it takes — the documented window at `holdCommitWorkerLease`. Of
+  // several server-workers started together, one runs it.
   try {
-    await core.kbStartupRunner.runAll();
+    await runStartupPhaseOncePerStart(core);
   } catch (err) {
     // The failures a boot survives: the host ANSWERED about the repository or
     // the credentials, or could not be reached at all. None of them says
@@ -381,30 +590,11 @@ export async function startCore<C extends BootableCore>(
     core.startupRetry = core.kbStartupRunner.retryUntilMaintained();
   }
 
-  // Close change requests whose source branch has been deleted. SEQUENCED
-  // AFTER the startup phase above, for two reasons: the sweep's fresh fetch
-  // lazily bootstraps and fetches the same default-branch clone the runner
-  // maintains (kicking it off earlier races the runner's clone/fetch of that
-  // very directory), and on a brand-new deployment it would run before the
-  // empty remote is seeded, fail its clone, swallow the error, and leave
-  // deleted-branch CRs open for the whole process. Still not awaited from
-  // here on: a slow or unreachable remote must not hold up the server —
-  // nothing downstream depends on the result, and the requests it closes
-  // have been unusable since the branch went away, so landing a few seconds
-  // into uptime is soon enough. Errors are swallowed inside the sweep, which
-  // fails safe by closing nothing.
-  void core.versionControlService
-    .closeChangeRequestsWithDeletedBranches()
-    .then((n) => {
-      if (n > 0) {
-        crLog.info(`closed ${n} change request${n === 1 ? '' : 's'} with a deleted branch`);
-      }
-    })
-    .catch((err) => crLog.warn('deleted-branch sweep failed:', { err }))
-    // Then the tidy-up: open requests that propose nothing are closed, and the
-    // branches merged requests left behind removed (behind its own setting).
-    // Fails safe on a failed fetch, and never throws.
-    .then(() => core.versionControlService.tidyAfterSweep());
+  // (Closing the change requests whose branch has been deleted, and the
+  // tidy-up after it, used to be kicked off here. They are a job the
+  // version-control service declares now, run once across the deployment by
+  // the jobs started at the end of this function: after the startup phase,
+  // as before, and not awaited, as before.)
 
   // Recorded join requests that are still owed, resumed — now, and then on a
   // timer. SEQUENCED AFTER the startup phase for the same reason as the sweep
@@ -424,6 +614,13 @@ export async function startCore<C extends BootableCore>(
   // at all: a first request from a person is a full clone, nothing else at
   // boot depends on it, and each row records its own outcome.
   core.pluginJoinRequestJobs.startSweeping();
+
+  // The jobs the modules declared: from here on each runs on its timer, the
+  // ones marked `once` only on the server-worker that holds the lease. Among
+  // them the sweep of the workspaces' `tmp/` folders, the sweeps of uploads
+  // and download links nobody used, and the closing of change requests whose
+  // branch has gone, each of which used to be started on its own.
+  core.state?.jobs.start();
 }
 
 /**
@@ -448,27 +645,6 @@ export interface CoreStopDeps {
    */
   pluginJoinRequestJobs?: { stopSweeping(): void; drain(): Promise<void> };
   /**
-   * The agent upload store, whose own sweep deletes staged bytes nobody
-   * applied. Stopped with this graph because the next graph for the same
-   * tenant stages into the SAME directory with an empty record map: a sweep
-   * left running from a store that is gone would read the replacement's files
-   * as orphans and delete them under an apply that is about to read them.
-   * Optional: a caller that has not built one passes nothing.
-   */
-  agentUploadStore?: { stopSweeping(): void; drainSweep(): Promise<void> };
-  /** The agent download store, whose sweep deletes captured bytes nobody fetched — stopped for the same reason. */
-  agentDownloadStore?: { stopSweeping(): void; drainSweep(): Promise<void> };
-  /**
-   * The sweep of the workspaces' `tmp/` folders: stopped with this graph, so
-   * an evicted tenant's graph leaves no timer behind, and its sweep in flight
-   * cancelled (it removes nothing more) and then awaited within the stop's
-   * deadline, so the next graph over the same root does not meet it still
-   * walking there — unless one filesystem call outlasts that deadline, after
-   * which the cancelled sweep still removes nothing. Optional: a caller that
-   * has not built one passes nothing.
-   */
-  tmpSweeper?: { stopSweeping(): void; drainSweep(): Promise<void> };
-  /**
    * The grep pattern matcher, whose worker threads are this graph's own: ended
    * here so a graph a tenant host evicts leaves no worker behind. Optional: a
    * caller that has not built one passes nothing.
@@ -489,6 +665,14 @@ export interface CoreStopDeps {
   versionControlService?: { stopTidying(): void; drainTidy(): Promise<void> };
   /** The startup phase's retry, if the boot left one asking — see {@link BootableCore.startupRetry}. */
   startupRetry?: { stop(): void } | null;
+  /**
+   * This server-worker's state services (see `core/worker-state.ts`). Its
+   * jobs are stopped with the other timed work, before the commit worker;
+   * the rest (the connection it hears the other workers on and holds its
+   * locks through) after it, since a commit in flight runs under a lock.
+   * Optional: a caller that has not built one passes nothing.
+   */
+  state?: { jobs: { stop(): Promise<void> }; stop(): Promise<void> };
   /** The database — its pool is ended last, once nothing above can still need it. */
   db: Pick<Database, '$client'>;
   /**
@@ -502,8 +686,8 @@ export interface CoreStopDeps {
 }
 
 export interface ShutdownDeps extends CoreStopDeps {
-  /** The listening server — stops accepting, then drops what is connected. */
-  server: Pick<Server, 'close' | 'closeAllConnections'>;
+  /** The listening server — stops accepting, lets requests in flight finish for a moment, then drops what is connected. */
+  server: Pick<Server, 'close' | 'closeAllConnections'> & Partial<Pick<Server, 'closeIdleConnections'>>;
 }
 
 export interface ShutdownOptions {
@@ -514,9 +698,18 @@ export interface ShutdownOptions {
    * a kill would not.
    */
   deadlineMs?: number;
+  /**
+   * How long requests already in flight are given to be answered before
+   * every remaining connection is dropped. Default 1.5 s: long enough for a
+   * call that was accepted a moment before the stop, short enough to leave
+   * most of the deadline to the commit in flight. Out of `deadlineMs`, not
+   * on top of it. Zero drops everything at once.
+   */
+  requestGraceMs?: number;
 }
 
 const DEFAULT_SHUTDOWN_DEADLINE_MS = 8_000;
+const DEFAULT_REQUEST_GRACE_MS = 1_500;
 
 /** Await `promise` for at most `ms`; on expiry log and move on rather than hang the exit. */
 async function bounded(promise: Promise<unknown>, ms: number, label: string, log: (m: string) => void): Promise<void> {
@@ -541,7 +734,9 @@ async function bounded(promise: Promise<unknown>, ms: number, label: string, log
  *
  * The order is the point:
  *
- *   1. Stop accepting, and drop every open connection. SSE streams end here;
+ *   1. Stop accepting, let the requests already in flight be answered (for
+ *      `requestGraceMs`), and drop every connection still open after that.
+ *      SSE streams end here;
  *      the browser's EventSource reconnects on its own, and the replacement
  *      process — whose replay buffer is empty — answers the reconnect with a
  *      resync, which is the behaviour the event bus already defines for it.
@@ -570,12 +765,6 @@ async function releaseCore(deps: CoreStopDeps, remaining: () => number, log: (m:
   // earliest point the interval is dead weight. Synchronous and unfailing
   // — it just clears an interval — so it needs no budget of its own.
   deps.pluginJoinRequestJobs?.stopSweeping();
-  // And the upload store's sweep, for the same reason and in the same breath:
-  // synchronous, and it only clears an interval and tells a sweep already
-  // running to stop deleting.
-  deps.agentUploadStore?.stopSweeping();
-  deps.agentDownloadStore?.stopSweeping();
-  deps.tmpSweeper?.stopSweeping();
   // A startup phase still asking for an unreachable remote stops asking:
   // synchronous, and nothing after it must be able to clone into a
   // workspaces folder that is about to belong to nobody.
@@ -599,18 +788,13 @@ async function releaseCore(deps: CoreStopDeps, remaining: () => number, log: (m:
   if (deps.pluginJoinRequestJobs) {
     await bounded(deps.pluginJoinRequestJobs.drain(), remaining(), 'finishing the join-request jobs', log);
   }
-  // The sweep in flight when the interval was cleared: awaited so the next
-  // graph for this tenant cannot start staging bytes while a store it has
-  // never heard of is still walking the same directory.
-  if (deps.agentUploadStore) {
-    await bounded(deps.agentUploadStore.drainSweep(), remaining(), 'finishing the upload sweep', log);
-  }
-  if (deps.agentDownloadStore) {
-    await bounded(deps.agentDownloadStore.drainSweep(), remaining(), 'finishing the download sweep', log);
-  }
-  if (deps.tmpSweeper) {
-    await bounded(deps.tmpSweeper.drainSweep(), remaining(), "finishing the workspaces' tmp sweep", log);
-  }
+  // The declared jobs (the sweeps of the workspaces' `tmp/` folders, of
+  // uploads and of download links among them): none is scheduled again, and
+  // each run in flight is told to stop (it removes nothing more) and waited
+  // for, so the next graph over the same folders does not meet a sweep still
+  // walking them. A run stuck inside one filesystem call can outlast the
+  // wait; it still removes nothing once that call returns.
+  if (deps.state) await bounded(deps.state.jobs.stop(), remaining(), 'stopping the jobs', log);
   // The tidy-up in flight fetches and deletes branches through the pool and
   // the default branch's checkout: awaited, so the next graph for this
   // tenant cannot find a branch deletion still running under it.
@@ -626,6 +810,9 @@ async function releaseCore(deps: CoreStopDeps, remaining: () => number, log: (m:
     await bounded(deps.documentExtractor.close(), remaining(), 'ending the extraction workers', log);
   }
   await bounded(deps.commitWorker.stop(), remaining(), 'stopping the commit worker', log);
+  // After the commit worker, whose commit in flight holds a lock through it,
+  // and before the pool, which it sends its last signals on.
+  if (deps.state) await bounded(deps.state.stop(), remaining(), 'closing the state connection', log);
   if (deps.secretsScope !== undefined) unregisterBevelSecretsVariableLoader(deps.secretsScope);
   await bounded(closeDb(deps.db), remaining(), 'ending the database pool', log);
 }
@@ -665,10 +852,26 @@ export function createShutdown(
       const remaining = () => Math.max(0, deadlineMs - (Date.now() - startedAt));
       log(`shutting down: ${reason}`);
 
+      // Stop accepting; let what was already accepted be answered; then drop
+      // what is left. A request this process took in the moment before it
+      // was told to stop is somebody's call in flight: dropped at once, it
+      // is a connection reset for a caller of a deployment that never went
+      // down (one worker of several being replaced). So connections with
+      // nothing in flight go now, the others get `requestGraceMs` to finish,
+      // and only what is still open then (a browser's event stream, a
+      // request that is slow) is dropped.
+      const graceMs = Math.min(opts.requestGraceMs ?? DEFAULT_REQUEST_GRACE_MS, remaining());
       await bounded(
         new Promise<void>((resolve) => {
-          deps.server.close(() => resolve());
-          deps.server.closeAllConnections();
+          // Set before `close` is called: a server with nothing open may
+          // answer `close` at once, and the timer must be there to clear.
+          const grace = graceMs > 0 ? setTimeout(() => deps.server.closeAllConnections(), graceMs) : undefined;
+          deps.server.close(() => {
+            clearTimeout(grace);
+            resolve();
+          });
+          deps.server.closeIdleConnections?.();
+          if (graceMs <= 0) deps.server.closeAllConnections();
         }),
         remaining(),
         'closing the server',

@@ -4,3 +4,4 @@
  * layout and free to move. Export what another module needs; nothing more.
  */
 export type { IDiffService } from './diff.interface.js';
+export type { ReviewContent } from './draft-review-ledger.js';

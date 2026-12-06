@@ -33,6 +33,44 @@ earlier release added for it — the Skills & Tools sidebar shows that root as
 a file tree now); write a `plugin.json` into every plugin folder that predates
 the manifest. Each is idempotent, so a second start writes nothing.
 
+### The `spills` volume is no longer used (0.44+)
+
+Until 0.43 a tool result too large to return was saved in a folder of its own
+(`tool-chain-spills`, the `spills` volume), where anyone holding its
+reference could read it. From 0.44 it is saved in the calling account's own
+folder of the workspace's `tmp/`, on the `workspaces` volume: only that
+account reads it back, and an hourly job removes it within seven days.
+
+Nothing reads the old folder any more, and nothing empties it. After
+upgrading, take the `spills` mount out of your compose file if you copied an
+older one, and delete the volume (`docker volume rm <project>_spills`) or the
+folder (`tool-chain-spills` beside the workspaces root, or wherever the
+retired `SPILL_ROOT` setting pointed before the upgrade). A reference handed
+out before the upgrade no longer resolves.
+
+### Several server-workers (0.43+)
+
+From 0.43 one container can run several server processes behind its one port
+(`SERVER_WORKERS`, see
+[docs/configuration.md](docs/configuration.md#several-server-workers)). The
+default is one, and a deployment that does not set the variable runs as
+before. Nothing in your `.env` has to change.
+
+What to expect at this upgrade:
+
+- **One new table.** The migration adds `shared_state`, where the workers
+  keep what they must agree on (sign-in attempts, upload and download links).
+  It holds nothing that needs a backup of its own.
+- **The container's main process is a supervisor** when `SERVER_WORKERS` is
+  above one. It starts the workers, restarts one that crashes, and exits if
+  they keep failing at start. `docker compose stop` works as before.
+- **If you copied a compose file**, add `SERVER_WORKERS` and `DB_POOL_MAX` to
+  the app's `environment:` list, or take the release's file: a variable that
+  is not listed there does not reach the container.
+- **Rolling back** is as for any release that ran a migration: restore the
+  database backup you took before upgrading, then start the older release.
+  Unset `SERVER_WORKERS` first; an older release does not know it.
+
 ### A change request's body is its description (0.32+)
 
 From 0.32 a change request's stored body is exactly its description. Until
@@ -240,10 +278,9 @@ The volumes, and what each holds:
   a worktree of. It holds commits that have not been pushed yet, so keep
   this volume with the workspaces volume: a redeploy that loses it while
   keeping the workspaces recreates the working copies from the remote.
-- **spills** — oversized tool results parked for re-reading; ephemeral.
 
 The database dump is the backup that matters. Everything that was pushed
-is in your git remote, so workspace copies re-clone and spills expire. What
+is in your git remote, so workspace copies re-clone. What
 was NOT pushed yet — every local commit not on the remote, whether its push
 failed or is still pending — lives only in
 the repository on the **backups** volume (with the change-review ledger), so

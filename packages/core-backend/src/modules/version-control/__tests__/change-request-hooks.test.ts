@@ -9,6 +9,8 @@ const EVENT: ChangeRequestOpenedEvent = {
   openedBy: { id: 'u-ali', email: 'ali@acme.test', name: 'Ali' },
   approvers: [{ id: 'u-dana', email: 'dana@acme.test', name: 'Dana' }],
   unresolvedApprovers: 0,
+  owners: [{ id: 'u-dana', email: 'dana@acme.test', name: 'Dana' }],
+  unresolvedOwners: 0,
   pushPending: false,
 };
 

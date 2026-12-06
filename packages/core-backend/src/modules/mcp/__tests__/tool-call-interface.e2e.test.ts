@@ -1,20 +1,16 @@
 import type { Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import express, { type RequestHandler } from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createMcpRoutes } from '../mcp.routes.js';
 import { McpService } from '../mcp.service.js';
-import { SpillStore } from '../../workspace/spill-store.js';
-import { createManualRoutes } from '../../tool-registry/manual.routes.js';
-import { ToolRegistry } from '../../tool-registry/tool-registry.js';
-import { toolDef, withBranchInput } from '../../tool-helpers/tool-def.js';
-import { createToolHandlerFactory } from '../../tool-helpers/tool-handler.js';
-import type { ToolContext } from '../../tool-helpers/tool.contract.js';
-import type { ToolAuth } from '../../tool-auth/tool-auth.middleware.js';
+import { fakeParkedResults } from '../../../__tests__/parked-results.js';
+import { createToolHandlerFactory } from '../../../__tests__/tool-wiring.js';
+import { createManualRoutes, ToolRegistry } from '../../tool-registry/index.js';
+import { toolDef, type ToolContext } from '../../tool-helpers/index.js';
+import type { ToolAuth } from '../../tool-auth/index.js';
 import { assertBranchProvided, BRANCH_REQUIRED_MESSAGE } from '../../../shared/domain-errors.js';
 import { PLATFORM_HEADER } from '../../agent-instructions/index.js';
 
@@ -92,12 +88,13 @@ async function startPlatform(): Promise<Platform> {
       name: 'read_file',
       description: 'Read a workspace file as text.',
       path: '/api/agent/tools/read_file',
-      inputs: withBranchInput({
+      inputs: {
         type: 'object',
         properties: { path: { type: 'string', description: 'Path to read.' } },
         required: ['path'],
         additionalProperties: false,
-      }),
+      },
+      branch: 'required',
     }),
   );
 
@@ -205,11 +202,11 @@ async function startPlatform(): Promise<Platform> {
   const service = new McpService({
     loopbackBaseUrl: baseUrl,
     manualName: 'KNOWLEDGE_BASE',
-    spillStore: new SpillStore(join(tmpdir(), 'bevel-test-spills')),
+    parkedResults: fakeParkedResults,
     publicFrontendUrl: 'http://localhost:5173',
   });
   const stub = {} as never;
-  app.use('/api', createMcpRoutes(service, stub, fakeAuth, fakeAuth, stub, stub, stub, ''));
+  app.use('/api', createMcpRoutes(service, stub, fakeAuth, fakeAuth, stub, stub, stub, '', stub));
   app.use('/api', createManualRoutes(registry, passthrough));
 
   let stopped = false;

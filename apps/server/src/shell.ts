@@ -16,13 +16,11 @@ export type ShellGraph = Pick<ShutdownDeps, 'commitWorker' | 'db'> &
     Pick<
       ShutdownDeps,
       | 'pluginJoinRequestJobs'
-      | 'agentUploadStore'
-      | 'agentDownloadStore'
-      | 'tmpSweeper'
       | 'patternMatcher'
       | 'documentExtractor'
       | 'versionControlService'
       | 'startupRetry'
+      | 'state'
     >
   >;
 

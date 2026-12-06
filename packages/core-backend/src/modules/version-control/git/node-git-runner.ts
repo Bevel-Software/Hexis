@@ -166,15 +166,23 @@ interface CommandFailure extends Error {
  * from "git said no"), and cuts off a child whose output passes `maxBuffer`.
  */
 /** `shown` is what a failure message names — the caller's arguments, without the runner's own `-c` pairs. */
-function spawnGit(args: string[], shown: string[], options: SpawnOptions & { maxBuffer: number }): {
+function spawnGit(
+  args: string[],
+  shown: string[],
+  options: SpawnOptions & { maxBuffer: number; stdoutLimit?: number },
+): {
   promise: Promise<Captured>;
   child: ChildProcess;
 } {
-  const child = spawn('git', args, { ...options, stdio: ['pipe', 'pipe', 'pipe'] });
+  const { stdoutLimit, ...spawnOptions } = options;
+  const child = spawn('git', args, { ...spawnOptions, stdio: ['pipe', 'pipe', 'pipe'] });
   const promise = new Promise<Captured>((resolve, reject) => {
     const out: Buffer[] = [];
     const errOut: Buffer[] = [];
     let failed: CommandFailure | null = null;
+    // Set once stdout holds `stdoutLimit` bytes: git is stopped, and the run
+    // answers with those bytes, however it ends.
+    let cut = false;
     const fail = (error: CommandFailure) => {
       failed ??= error;
     };
@@ -183,6 +191,14 @@ function spawnGit(args: string[], shown: string[], options: SpawnOptions & { max
     const collect = (into: Buffer[], stream: 'stdout' | 'stderr') => {
       let total = 0;
       return (chunk: Buffer) => {
+        if (cut) return;
+        if (stream === 'stdout' && stdoutLimit !== undefined && total + chunk.length >= stdoutLimit) {
+          into.push(chunk.subarray(0, stdoutLimit - total));
+          total = stdoutLimit;
+          cut = true;
+          killTree(child, 'SIGKILL');
+          return;
+        }
         total += chunk.length;
         if (total > options.maxBuffer) {
           const error: CommandFailure = new RangeError(`${stream} maxBuffer length exceeded`);
@@ -204,6 +220,11 @@ function spawnGit(args: string[], shown: string[], options: SpawnOptions & { max
     child.on('close', (code, signal) => {
       const stdout = Buffer.concat(out);
       const stderr = Buffer.concat(errOut);
+      if (cut && !failed) {
+        // Stopped on purpose, with what was asked for in hand: the exit is ours, not a failure.
+        resolve({ stdout, stderr });
+        return;
+      }
       if (failed) {
         failed.stdout = stdout;
         failed.stderr = stderr;
@@ -336,6 +357,7 @@ export class NodeGitRunner implements IGitRunner {
         cwd,
         env: this.childEnv(opts.env),
         maxBuffer: MAX_OUTPUT_BYTES,
+        stdoutLimit: opts.stdoutLimit,
         // Makes the child a process-group leader so that `killTree` can signal
         // the transport helpers it spawns, not just git itself. Not on Windows,
         // where `detached` means "new console window" rather than "new process
@@ -393,7 +415,8 @@ export class NodeGitRunner implements IGitRunner {
         );
       }
 
-      const original = err as { code?: unknown; stderr?: unknown };
+      const original = err as { code?: unknown; stderr?: unknown; stdout?: unknown };
+      const written = Buffer.isBuffer(original.stdout) && original.stdout.length > 0 ? original.stdout.toString('utf8') : undefined;
       const message = err instanceof Error ? err.message : String(err);
       const stderr =
         typeof original.stderr === 'string'
@@ -408,6 +431,7 @@ export class NodeGitRunner implements IGitRunner {
       throw new GitRunError(`git ${subcommand} failed: ${scrub(message)}`, {
         exitCode: typeof original.code === 'number' ? original.code : undefined,
         stderr: stderr === undefined ? undefined : scrub(stderr),
+        ...(written === undefined ? {} : { stdout: scrub(written) }),
       });
     } finally {
       // Every timer is cleared on every path. The later ones in particular

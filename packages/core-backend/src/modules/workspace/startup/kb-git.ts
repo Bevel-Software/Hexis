@@ -55,14 +55,26 @@ function withPersistedCloneConfig(runner: IGitRunner, args: string[]): string[] 
   return [args[0], ...cloneCredentialArgs(runner.credentials), ...args.slice(1)];
 }
 
-/** Run one git command of the phase, authenticated with the runner's own credentials. */
-export async function git(runner: IGitRunner, cwd: string, args: string[]): Promise<string> {
+/**
+ * Run one git command of the phase, authenticated with the runner's own
+ * credentials. `input` is fed on stdin and `env` laid over the runner's
+ * environment, for the plumbing that builds a commit without a checkout
+ * (a scratch index, a committer).
+ */
+export async function git(
+  runner: IGitRunner,
+  cwd: string,
+  args: string[],
+  opts: { input?: string; env?: NodeJS.ProcessEnv } = {},
+): Promise<string> {
   const argv = [...credArgs(runner), ...withPersistedCloneConfig(runner, args)];
   try {
     // A floor under the configured ceiling, not a replacement for it: an
     // operator who raised GIT_TIMEOUT_MS past ten minutes gets that here too.
     const { stdout } = await runner.run(cwd, argv, {
       timeoutMs: Math.max(runner.defaultTimeoutMs, STARTUP_GIT_TIMEOUT_MS),
+      ...(opts.input !== undefined ? { input: opts.input } : {}),
+      ...(opts.env ? { env: opts.env } : {}),
     });
     return stdout;
   } catch (err) {

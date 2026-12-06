@@ -50,7 +50,10 @@ describe('PUT /workspace/:id/file — what its events say about the tree', () =>
     heldBy = null;
     const workspaceService = {
       getWorkspacePath: async () => root,
+      // A draft with a checkout: its writes go to it.
+      writesToStore: async () => false,
       withPathTurn: async (_id: string, _p: string, op: () => Promise<unknown>) => op(),
+      withPathTurns: async (_id: string, _p: readonly string[], op: () => Promise<unknown>) => op(),
       writeFile: async (_id: string, p: string, content: string) => {
         await fs.mkdir(path.dirname(path.join(root, p)), { recursive: true });
         await fs.writeFile(path.join(root, p), content);

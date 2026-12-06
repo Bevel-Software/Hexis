@@ -1,14 +1,22 @@
 /**
- * In-process event bus that fans version-control state-change events out to
- * subscribed SSE sessions. The shape and scope rules live in
+ * Event bus that fans version-control state-change events out to subscribed
+ * SSE sessions. The shape and scope rules live in
  * `@bevel-software/platform-shared/version-control/events.ts` — this module is the runtime that
  * makes them deliverable.
  *
+ * **Several server-workers.** A session's stream is held by the worker that
+ * accepted it, while the change it must hear about can be made on any of
+ * them. So an event is delivered where it was emitted and then carried to
+ * the other workers by the deployment's signal (`contracts/state`); each
+ * worker delivers it to its own sessions, numbered by its own counter and
+ * kept in its own buffer. Everything below is per worker.
+ *
  * **What this owns**
  *
- *   1. **The monotonic event id.** Each `emit` stamps the next id; clients
- *      reconnecting with `Last-Event-ID: <n>` use it to replay everything
- *      they missed.
+ *   1. **The monotonic event id.** Each event delivered here is stamped with
+ *      the next id; clients reconnecting with `Last-Event-ID` use it to
+ *      replay everything they missed. The id is this worker's (see `mark`):
+ *      a reconnect that lands on another worker is answered with a resync.
  *
  *   2. **A per-process ring buffer** of the last `BUFFER_CAPACITY` events.
  *      Replay works if the gap is short. Long disconnects fall back to
@@ -42,6 +50,8 @@ import {
   type VersionControlEvent,
   type VersionControlEventPayload,
 } from '@bevel-software/platform-shared';
+import { randomBytes } from 'node:crypto';
+import type { ISignal, SignalAudience, SignalTopic } from '../../contracts/state/index.js';
 import { logger } from '../../shared/logging.js';
 
 const log = logger('event-bus');
@@ -96,11 +106,62 @@ function canonicalize(workspaceId: string): string {
   }
 }
 
+/**
+ * A version-control event on its way between server-workers: the payload and
+ * the instant it was emitted. Each worker numbers what it delivers itself.
+ */
+export const VERSION_CONTROL_EVENT: SignalTopic<{ ts: string; payload: VersionControlEventPayload }> = {
+  name: 'version-control-event',
+};
+
 export class VersionControlEventBus {
   private nextId = 1;
   private readonly buffer: VersionControlEvent[] = [];
   private readonly subscribers = new Map<string, Subscriber>();
-  private readonly emitListeners = new Set<(event: VersionControlEvent) => void>();
+  private readonly emitListeners = new Set<{ listener: (event: VersionControlEvent) => void; audience: SignalAudience }>();
+
+  /**
+   * Which run of which server-worker numbered an event. Event ids count from
+   * one in every process, so a number alone says nothing to another worker,
+   * or to this one after a restart: a stream's `Last-Event-ID` carries this
+   * mark beside the number, and a reconnect that brings another mark is
+   * answered with a resync.
+   */
+  readonly mark: string;
+
+  /**
+   * @param signal The deployment's signal. With it, an event emitted on any
+   *   server-worker reaches the sessions of every one. Absent (a harness),
+   *   events stay in this object, as they do in a deployment of one worker.
+   */
+  constructor(private readonly signal?: ISignal) {
+    this.mark = signal?.workerId ?? randomBytes(4).toString('hex');
+    signal?.on(VERSION_CONTROL_EVENT, 'every-worker', ({ ts, payload }, origin) => {
+      // This worker's own events were delivered by `emit` itself, in order,
+      // before the signal was published.
+      if (origin.local) return;
+      this.deliver({ id: this.nextId++, ts, ...payload } as VersionControlEvent, false);
+    });
+    // Events from the other workers may have been missed: every session
+    // here refetches rather than trust a stream with a hole in it.
+    signal?.onGap(() => {
+      const resync: VersionControlEvent = {
+        id: this.nextId++,
+        ts: new Date().toISOString(),
+        kind: 'resync',
+        reason: 'events from another server-worker may have been missed',
+      };
+      this.buffer.length = 0;
+      this.buffer.push(resync);
+      for (const sub of this.subscribers.values()) {
+        try {
+          sub.push(resync);
+        } catch (err) {
+          log.warn(`resync to session ${sub.sessionId} threw:`, { err });
+        }
+      }
+    });
+  }
 
   /**
    * Server-side tap: called for EVERY emitted event, before the per-session
@@ -110,17 +171,29 @@ export class VersionControlEventBus {
    * working tree, long before the async commit reaches `FileChangeNotifier`.
    * Best-effort like SSE dispatch: a throwing listener is logged, never
    * propagated to the emitter. Returns the unsubscribe.
+   *
+   * `audience` says which server-workers' taps hear an event (see
+   * `contracts/state/signal.contract.ts`): `every-worker` for a tap that
+   * keeps this worker's own memory right (dropping a cache), wherever the
+   * event was emitted; `origin-worker` for a tap with an effect of its own
+   * (a write, a mail, a run started), which must happen once and so runs
+   * only on the worker that emitted the event.
    */
-  onEmit(listener: (event: VersionControlEvent) => void): () => void {
-    this.emitListeners.add(listener);
-    return () => this.emitListeners.delete(listener);
+  onEmit(listener: (event: VersionControlEvent) => void, audience: SignalAudience): () => void {
+    if (audience !== 'every-worker' && audience !== 'origin-worker') {
+      throw new Error('onEmit needs its audience: "every-worker" (it keeps memory right) or "origin-worker" (it has an effect).');
+    }
+    const entry = { listener, audience };
+    this.emitListeners.add(entry);
+    return () => this.emitListeners.delete(entry);
   }
 
   /**
    * Stamp `payload` with `id` + `ts`, append to the ring buffer, then fan
    * out synchronously to every matching subscriber. Returns the stamped
    * event so callers (e.g. tests, debug logs) can see what was actually
-   * delivered.
+   * delivered. With a signal, the event then travels to the other
+   * server-workers, which deliver it to their own sessions and taps.
    */
   emit(payload: VersionControlEventPayload): VersionControlEvent {
     const event: VersionControlEvent = {
@@ -128,11 +201,19 @@ export class VersionControlEventBus {
       ts: new Date().toISOString(),
       ...payload,
     };
+    this.deliver(event, true);
+    this.signal?.publish(VERSION_CONTROL_EVENT, { ts: event.ts, payload });
+    return event;
+  }
+
+  /** Buffer one event and hand it to this worker's taps and sessions. `local`: it was emitted here. */
+  private deliver(event: VersionControlEvent, local: boolean): void {
     this.buffer.push(event);
     if (this.buffer.length > BUFFER_CAPACITY) {
       this.buffer.shift();
     }
-    for (const listener of this.emitListeners) {
+    for (const { listener, audience } of this.emitListeners) {
+      if (audience === 'origin-worker' && !local) continue;
       try {
         listener(event);
       } catch (err) {
@@ -182,7 +263,6 @@ export class VersionControlEventBus {
     // `pushed`, not delivered: the events route's delivery rule may still
     // withhold the event from a session it was pushed to.
     log.info(`EMIT id=${event.id} kind=${event.kind} → pushed=${matched} skipped=${skipped}`);
-    return event;
   }
 
   /**

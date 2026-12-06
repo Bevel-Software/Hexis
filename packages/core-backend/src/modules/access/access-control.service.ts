@@ -1,3 +1,4 @@
+import { refAtCommit } from '../../shared/ref-at-commit.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -11,7 +12,8 @@ import { catFileBatchBytes } from '../../shared/cat-file-batch.js';
 import { hashEmail } from '../../shared/email-identity.js';
 import { NodeGitRunner } from '../version-control/index.js';
 import { readRevSha } from '../kb-fs/index.js';
-import type { WorkspaceService } from '../workspace/index.js';
+import type { IBotAddresses } from '../bots/index.js';
+import type { StoreReadFiles, WorkspaceService } from '../workspace/index.js';
 import type {
   IAccessControl,
   AccessDecision,
@@ -28,6 +30,8 @@ import type {
   HolderChanges,
   ProspectiveHolders,
   ResolvedPrincipal,
+  EligibleHoldersAtRef,
+  EligibleHoldersOfPath,
 } from './access-control.interface.js';
 import {
   DEFAULT_KB_LAYOUT,
@@ -37,6 +41,8 @@ import {
   platformRestoreDestination,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
+import { InvalidationRelay } from '../../shared/invalidation-relay.js';
+import type { ISignal } from '../../contracts/state/index.js';
 import {
   AccessConfigError,
   AccessUnreadableError,
@@ -45,8 +51,10 @@ import {
   SYNCED_GROUPS_YAML,
   parseGroupsFile,
   ADMIN_CANONICAL,
+  AGENTS_CANONICAL,
   EVERYONE_CANONICAL,
   EVERYONE_DISPLAY,
+  isBuiltInPrincipal,
   KNOWN_VERBS,
   ROLE_TOKEN_PREFIX,
   FIXED_NAME_SOURCES,
@@ -78,7 +86,7 @@ import {
 import { OwnEntriesMemo, type IOwnEntriesMemo, type WorkspaceOwnEntries } from './own-entries-memo.js';
 import { TreeIndexer, type CommitPaths, type ITreeIndexer } from './tree-index.js';
 import { visitTreeListing, type ListedFile } from './commit-listing.js';
-import { frontmatterHead } from './frontmatter-head.js';
+import { frontmatterHead, frontmatterHeadByStarts } from './frontmatter-head.js';
 import { DISK_READS_AT_ONCE, HEAD_MAP_LIMITS, HeadMaps, type HeadMap, type HeadModelSource, type IHeadMaps } from './head-access-map.js';
 import { mapPooled } from '../../shared/map-pooled.js';
 
@@ -164,14 +172,22 @@ export interface AccessModel {
    * admits everywhere and the read gate admits nowhere.
    */
   deploymentOwners: ReadonlySet<string>;
+  /**
+   * Which addresses are bots'. A bot is part of `everyone` like any account
+   * and holds the built-in `Agents` principal on top; it holds no role and is
+   * no admin (see `modules/bots`).
+   */
+  bots: IBotAddresses;
 }
 
-function isBuiltInRole(canonicalRole: string): boolean {
-  return canonicalRole === EVERYONE_CANONICAL;
-}
+/** The address book of a deployment without bots: nobody is one. */
+const NO_BOTS: IBotAddresses = {
+  isBot: () => false,
+  domain: () => '',
+};
 
 function roleKnown(roles: RolesIndex, canonicalRole: string): boolean {
-  return roles.byCanonical.has(canonicalRole) || isBuiltInRole(canonicalRole);
+  return roles.byCanonical.has(canonicalRole) || isBuiltInPrincipal(canonicalRole);
 }
 
 
@@ -327,19 +343,20 @@ function accessFileListener(
   pluginsDir: string,
   out: Map<string, AccessFile>,
   pluginDirs: Map<string, string>,
+  readText: (file: string) => Promise<string>,
 ): WalkListener {
   return {
     async onFile(dir, name) {
       const rel = dir ? `${dir}/${name}` : name;
       const source = accessSourceOf(rel, pluginsDir);
       if (source === 'manifest') {
-        const text = await fs.readFile(path.join(repoDir, rel), 'utf-8').catch(() => null);
+        const text = await readText(path.join(repoDir, rel)).catch(() => null);
         pluginDirs.set(dir, pluginIdentityOf(parseManifestText(text), path.posix.basename(dir)));
         return;
       }
       // The fixed-name sources are read by name (`loadCheckoutModel`).
       if (source !== 'rules') return;
-      const text = await fs.readFile(path.join(repoDir, rel), 'utf-8');
+      const text = await readText(path.join(repoDir, rel));
       const parsed = parseAccessFile(text, rel);
       if (!parsed.ok) {
         // Treat as if the file didn't exist for resolution purposes.
@@ -354,6 +371,55 @@ function accessFileListener(
       }
       out.set(parsed.file.dir, parsed.file);
     },
+  };
+}
+
+/** How the access check reads the files of a workspace, at absolute paths under its repository folder. */
+interface PlaceFiles {
+  /** A file's text; throws as the disk does (`isAbsence` for a file that is not there). */
+  readText(file: string): Promise<string>;
+  /** As much of a file as its frontmatter takes (see {@link frontmatterHead}). */
+  frontmatterHead(file: string): Promise<string>;
+  /** What is at `file`, not following a link; null when nothing is. */
+  lstatOrNull(file: string): Promise<{ isSymbolicLink(): boolean; isDirectory(): boolean } | null>;
+  /** What is at `file`, following a link; null when nothing is. */
+  statOrNull(file: string): Promise<unknown>;
+  walkKb(root: string, listeners: readonly WalkListener[]): Promise<unknown>;
+}
+
+/** Where the access check reads a workspace (`AccessControlService.place`). */
+interface AccessPlace {
+  /** The repository folder: the checkout's path, whether or not a checkout is there. */
+  readonly repoDir: string;
+  /** Where git runs: the checkout, or the shared repository for a branch with no checkout. */
+  readonly gitDir: string;
+  /** For a branch with no checkout, the commit it is read at, which stands in for `HEAD`. Null for a checkout. */
+  readonly commit: string | null;
+  readonly files: PlaceFiles;
+  /**
+   * For a branch with no checkout, whether it holds a save not in a commit
+   * yet that changed its access rules: it is then answered from `files` (its
+   * commit with its saves), never from a map of the commit alone.
+   */
+  readonly fromFiles: boolean;
+  /** What a model read from `files` answers for: the commit, with the saves it holds. Null for a checkout. */
+  readonly snapshot: string | null;
+}
+
+/** Re-exported where the access check's callers and tests have always found it. */
+export { refAtCommit } from '../../shared/ref-at-commit.js';
+
+/** A branch with no checkout's files, as the repository holds them at its commit. */
+function storeFiles(files: StoreReadFiles): PlaceFiles {
+  return {
+    readText: (file) => files.readTextFile(file),
+    // By its start, never the whole file: a transcript beside the pages may be
+    // larger than git hands over in one read, and a read that failed must not
+    // be what decides a file has no rules of its own (`readOwnEntries`).
+    frontmatterHead: (file) => frontmatterHeadByStarts((n) => files.readHead(file, n)),
+    lstatOrNull: (file) => files.lstatOrNull(file),
+    statOrNull: (file) => files.statOrNull(file),
+    walkKb: (root, listeners) => files.walkKb(root, listeners),
   };
 }
 
@@ -510,6 +576,7 @@ function resolveAtPath(
  * matching the plain `byEmail.get` the tier-2 check used to read.
  */
 function principalKeysOf(model: AccessModel, email: string): Set<string> | undefined {
+  if (model.bots.isBot(email)) return botKeysOf(model, email);
   const own = model.roles.byEmail.get(email);
   const pub = model.roles.publicKeys;
   const asOwner = model.deploymentOwners.has(email) && !own?.has(ADMIN_ROLE_KEY);
@@ -519,6 +586,23 @@ function principalKeysOf(model: AccessModel, email: string): Set<string> | undef
     ...(pub ?? []),
     ...(asOwner ? principalKeysOfToken(model, ADMIN_ROLE_KEY) : []),
   ]);
+}
+
+/**
+ * A bot's principal keys: the built-in `Agents` principal every bot holds, the
+ * groups its address is a member of, the plugin principals whose own rules
+ * name its address or one of those groups, and the public keys every caller
+ * holds. Never a role's key, a role that folds one of its groups in
+ * included, nor a plugin principal it would hold only through a role; never
+ * the owner's Admin keys.
+ */
+function botKeysOf(model: AccessModel, email: string): Set<string> {
+  const keys = new Set<string>([AGENTS_CANONICAL]);
+  for (const key of model.roles.byEmail.get(email) ?? []) {
+    const record = model.roles.byCanonical.get(key);
+    if (record?.kind === 'group' || (record?.kind === 'plugin' && record.namedEmails?.has(email))) keys.add(key);
+  }
+  return addDerivedKeys(model, keys);
 }
 
 /** The explicit key of the Admin ROLE — never the bare token, which a same-named group may own. */
@@ -629,6 +713,8 @@ function isAdminFloorScope(scope: AccessScope, relativePath: string): boolean {
 }
 
 function isAdminEmail(model: AccessModel, email: string): boolean {
+  // A bot is never an admin, whatever roles.yaml or the environment says.
+  if (model.bots.isBot(email)) return false;
   if (model.deploymentOwners.has(email)) return true;
   const roles = model.roles.byEmail.get(email);
   // Check the explicit `role/admin` alias: it is the role's whatever the
@@ -758,7 +844,8 @@ function decidePermissionResolved(
     }
 
     // Tier 3 — the built-in `everyone` role (derived: a public plugin
-    // principal granted here counts, see `AccessScope.everyone`).
+    // principal granted here counts, see `AccessScope.everyone`). It binds a
+    // bot like any account: a nearer `deny everyone` excludes it too.
     if (scope.everyone) {
       return { allowed: scope.everyone === 'grant', scope, via: 'everyone', key: EVERYONE_CANONICAL };
     }
@@ -1143,7 +1230,14 @@ function canEveryoneReadResolved(
   for (const email of namedCandidateEmails(model, byEmail)) {
     if (!hasPermissionResolved(model, 'read', email, relativePath, fileOwn)) return false;
   }
-  return true;
+  // Bots are part of everyone and no list names them: a rule that keeps the
+  // built-in `Agents` principal out (`deny Agents`) carves every bot out, so
+  // the path is restricted, as it is when a role is denied. Asked with the
+  // keys of a bot no rule names, as `botKeysOf` builds them: `Agents` and
+  // every plugin principal a roster naming `Agents` gives it, so a deny of
+  // such a plugin carves every bot out too.
+  const unnamedBot = addDerivedKeys(model, new Set([AGENTS_CANONICAL]));
+  return hasPermissionForKeys(model, 'read', unnamedBot, relativePath, fileOwn);
 }
 
 /**
@@ -1548,7 +1642,7 @@ export class AccessControlService implements IAccessControl {
    * every commit so stale state surfaces quickly anyway, and the read cost
    * is small (a few small files).
    */
-  private readonly cache = new Map<string, { model: AccessModel; loadedAt: number }>();
+  private readonly cache = new Map<string, { model: AccessModel; loadedAt: number; commit: string | null }>();
   private static readonly CACHE_TTL_MS = 5_000;
 
   /**
@@ -1714,6 +1808,22 @@ export class AccessControlService implements IAccessControl {
       undefined,
       limits.now,
     ),
+    /**
+     * The deployment's signal (`contracts/state`). Every server-worker keeps
+     * its own copy of what this service remembers of a checkout, and a
+     * change reported to one of them ({@link invalidate}) makes all the
+     * copies wrong: with the signal, the others are told. Absent (a fixture,
+     * a single worker), a report stays in this object.
+     */
+    signal?: ISignal,
+    /**
+     * Which addresses are bots' (`modules/bots`), read on every decision.
+     * Defaulted for the same reason as `deploymentOwners`: the fixtures that
+     * construct this service directly run without bots. Without it every bot
+     * reads as a person, so the composition root must pass the real book;
+     * `core/__tests__/bot-check-wired.test.ts` checks that it does.
+     */
+    private readonly bots: IBotAddresses = NO_BOTS,
   ) {
     this.deploymentOwners = new Set(
       deploymentOwners.filter(Boolean).map((e) => canonicalEmail(e)),
@@ -1721,7 +1831,22 @@ export class AccessControlService implements IAccessControl {
     this.treeIndexMaxPaths = limits.treeIndexMaxPaths ?? AccessControlService.TREE_INDEX_MAX_PATHS;
     this.treeIndexBudget = limits.treeIndexBudget ?? AccessControlService.TREE_INDEX_BUDGET;
     this.now = limits.now ?? Date.now;
+    this.checkoutChanged = new InvalidationRelay<string>(
+      signal,
+      { name: 'access-checkout-changed' },
+      (workspaceId) => this.invalidateLocal(workspaceId),
+      // Reports from the other workers may have been missed: every checkout
+      // this worker remembers something of is treated as just changed.
+      () => {
+        for (const workspaceId of new Set([...this.cache.keys(), ...this.lastHead.keys()])) {
+          this.invalidateLocal(workspaceId);
+        }
+      },
+    );
   }
+
+  /** Tells the other server-workers when a checkout is reported changed to this one. */
+  private readonly checkoutChanged: InvalidationRelay<string>;
 
   /** How a head map reads its commit's model: through this service's own build. */
   private readonly headModels: HeadModelSource<AccessModel> = {
@@ -1754,8 +1879,14 @@ export class AccessControlService implements IAccessControl {
    * unborn branch), a commit no map can be made from (see `HeadMaps`), a
    * first map still being read, or a checkout just reported changed.
    */
-  private async headMapOf(workspaceId: string, repoDir: string): Promise<HeadMap<AccessModel> | null> {
-    const commit = await this.headMaps.headOf(repoDir);
+  private async headMapOf(workspaceId: string, place: AccessPlace): Promise<HeadMap<AccessModel> | null> {
+    // A save of a draft with no checkout that changed its rules and is not in
+    // a commit yet: its files (the commit with its saves) answer, as a
+    // checkout's do while its save waits for its commit.
+    if (place.fromFiles) return null;
+    // A branch with no checkout stands on its commit: the repository's own
+    // `HEAD` is the default branch's, and is never read for it.
+    const commit = place.commit ?? (await this.headMaps.headOf(place.repoDir));
     if (commit === null) return null;
     const suspect = this.suspects.get(workspaceId);
     if (suspect) {
@@ -1763,7 +1894,7 @@ export class AccessControlService implements IAccessControl {
       if (commit === suspect.commit && this.now() - suspect.at <= AccessControlService.SUSPECT_MS) return null;
       this.suspects.delete(workspaceId);
     }
-    const map = await this.headMaps.at(repoDir, commit, this.headModels);
+    const map = await this.headMaps.at(place.gitDir, commit, this.headModels, place.commit === null);
     if (map) {
       this.lastHead.delete(workspaceId);
       this.lastHead.set(workspaceId, commit);
@@ -1805,8 +1936,22 @@ export class AccessControlService implements IAccessControl {
    * that mutate the working tree — commit, push, pull, branch switch. The
    * at-ref cache is untouched on purpose: its entries are keyed by commit,
    * and nothing that happens in a working tree changes what a commit holds.
+   *
+   * The checkout is on the disk every server-worker shares, so the report is
+   * passed on: each of the others drops its own copy, as this one does.
    */
   invalidate(workspaceId: string): void {
+    this.invalidateLocal(workspaceId);
+    this.checkoutChanged.announce(workspaceId);
+  }
+
+  /**
+   * {@link invalidate} for THIS server-worker's copy only. For a listener
+   * that already runs on every worker (a tap on the event bus, a commit
+   * listener with the `every-worker` audience): each worker drops its own
+   * copy there, and none needs telling.
+   */
+  invalidateLocal(workspaceId: string): void {
     this.cache.delete(workspaceId);
     this.ownEntriesMemo.drop(workspaceId);
     this.generation++;
@@ -1868,19 +2013,21 @@ export class AccessControlService implements IAccessControl {
     needsPaths: (model: AccessModel) => boolean = () => true,
     /** Read the checkout's own entries fresh, past the memo (a single-file gate's reading: `rulesOf`). */
     fresh = false,
-  ): Promise<{ model: AccessModel; owns: (OwnEntries | null)[]; head: HeadMap<AccessModel> | null }> {
-    const repoDir = await this.repoDir(workspaceId);
-    const head = await this.headMapOf(workspaceId, repoDir);
-    const model = head ? head.model : await this.loadCheckoutModel(workspaceId, repoDir);
-    if (!needsPaths(model)) return { model, owns: [], head };
-    const memo = fresh ? null : this.ownEntriesMemo.open(workspaceId);
+  ): Promise<{ model: AccessModel; owns: (OwnEntries | null)[]; head: HeadMap<AccessModel> | null; place: AccessPlace }> {
+    const place = await this.place(workspaceId);
+    const head = await this.headMapOf(workspaceId, place);
+    const model = head ? head.model : await this.loadCheckoutModel(workspaceId, place);
+    if (!needsPaths(model)) return { model, owns: [], head, place };
+    // The memo is the checkout's, dropped with it (`invalidate`): a branch
+    // read with no checkout reads its commit each time no map answers.
+    const memo = fresh || place.commit !== null ? null : this.ownEntriesMemo.open(workspaceId);
     // A few files at a time: a batch may name thousands of paths, and each
     // path no map answers for may be a read of the checkout.
     const owns = await mapPooled(relativePaths, DISK_READS_AT_ONCE, async (p) => {
       const own = head?.ownEntries(p);
-      return own !== undefined ? own : this.cachedOwnEntries(memo, repoDir, p);
+      return own !== undefined ? own : this.cachedOwnEntries(memo, place, p);
     });
-    return { model, owns, head };
+    return { model, owns, head, place };
   }
 
   /**
@@ -1900,9 +2047,9 @@ export class AccessControlService implements IAccessControl {
     workspaceId: string,
     relativePath: string,
     needsOwn = true,
-  ): Promise<{ model: AccessModel; own: OwnEntries | null; fromCommit: boolean }> {
-    const { model, owns, head } = await this.batchRules(workspaceId, [relativePath], () => needsOwn, true);
-    return { model, own: owns[0] ?? null, fromCommit: needsOwn && head?.ownEntries(relativePath) !== undefined };
+  ): Promise<{ model: AccessModel; own: OwnEntries | null; fromCommit: boolean; place: AccessPlace }> {
+    const { model, owns, head, place } = await this.batchRules(workspaceId, [relativePath], () => needsOwn, true);
+    return { model, own: owns[0] ?? null, fromCommit: needsOwn && head?.ownEntries(relativePath) !== undefined, place };
   }
 
   /**
@@ -1930,9 +2077,9 @@ export class AccessControlService implements IAccessControl {
     workspaceId: string,
     relativePath: string,
   ): Promise<{ model: AccessModel; copies: [OwnEntries | null, ...(OwnEntries | null)[]] }> {
-    const { model, own, fromCommit } = await this.rulesOf(workspaceId, relativePath);
+    const { model, own, fromCommit, place } = await this.rulesOf(workspaceId, relativePath);
     if (!fromCommit) return { model, copies: [own] };
-    return { model, copies: [own, await this.readOwnEntries(await this.repoDir(workspaceId), relativePath)] };
+    return { model, copies: [own, await this.readOwnEntries(place, relativePath)] };
   }
 
   /** Whether a single-file gate allows what `allows` asks, under every copy `ownCopiesOf` reads. */
@@ -1948,7 +2095,7 @@ export class AccessControlService implements IAccessControl {
   private async cachedOwnEntries(
     /** Null reads fresh and keeps nothing (`batchRules`' `fresh`). */
     memo: WorkspaceOwnEntries | null,
-    repoDir: string,
+    place: AccessPlace,
     relativePath: string,
   ): Promise<OwnEntries | null> {
     // A path outside the access-frontmatter extension set is read on every
@@ -1956,10 +2103,10 @@ export class AccessControlService implements IAccessControl {
     // as before; only the memo leaves it out, because the file tree asks about
     // every file, screenshots and transcripts included, and the memo would
     // hold one entry for each.
-    if (memo === null || !hasAccessFrontmatterExtension(relativePath)) return this.readOwnEntries(repoDir, relativePath);
+    if (memo === null || !hasAccessFrontmatterExtension(relativePath)) return this.readOwnEntries(place, relativePath);
     const hit = memo.get(relativePath);
     if (hit !== undefined) return hit;
-    const own = await this.readOwnEntries(repoDir, relativePath);
+    const own = await this.readOwnEntries(place, relativePath);
     memo.set(relativePath, own);
     return own;
   }
@@ -2215,13 +2362,13 @@ export class AccessControlService implements IAccessControl {
     fromPath: string,
     toPath: string,
   ): Promise<ProspectiveHolders> {
-    const repoDir = await this.repoDir(workspaceId);
+    const place = await this.place(workspaceId);
     // The thing moved is read from the checkout (`relocationSubject`), parsed
     // under the name it lands under, which no head map holds: the model is
     // read from the checkout too, so both come from one reading.
-    const model = await this.loadCheckoutModel(workspaceId, repoDir);
+    const model = await this.loadCheckoutModel(workspaceId, place);
     const { isFolder, ownHere, ownThere, landing } =
-      await this.relocationSubject(repoDir, fromPath, toPath);
+      await this.relocationSubject(place, fromPath, toPath);
     const after = withRelocatedAccessFiles(model, fromPath, toPath, {
       sourceRemains: false,
       sourceIsFolder: isFolder,
@@ -2243,11 +2390,11 @@ export class AccessControlService implements IAccessControl {
     fromPath: string,
     toPath: string,
   ): Promise<HolderChanges> {
-    const repoDir = await this.repoDir(workspaceId);
+    const place = await this.place(workspaceId);
     // One reading, the checkout's, for the model and the thing moved (see `prospectiveHolders`).
-    const model = await this.loadCheckoutModel(workspaceId, repoDir);
+    const model = await this.loadCheckoutModel(workspaceId, place);
     const { isFolder, ownHere, ownThere, landing } =
-      await this.relocationSubject(repoDir, fromPath, toPath);
+      await this.relocationSubject(place, fromPath, toPath);
     const here: MoveSide = { model, path: fromPath, own: ownHere };
     const there: MoveSide = {
       model: withRelocatedAccessFiles(model, fromPath, toPath, { sourceRemains: false, sourceIsFolder: isFolder, landing }),
@@ -2289,13 +2436,13 @@ export class AccessControlService implements IAccessControl {
     toPath: string,
     opts?: { sourceRemains?: boolean; sourceContent?: string },
   ): Promise<PathVerbs> {
-    const repoDir = await this.repoDir(workspaceId);
+    const place = await this.place(workspaceId);
     const { isFolder, ownThere: own, landing } =
-      await this.relocationSubject(repoDir, fromPath, toPath, opts?.sourceContent);
+      await this.relocationSubject(place, fromPath, toPath, opts?.sourceContent);
     // The model from the same reading as the source's entries: the checkout
     // (see `prospectiveHolders`).
     const model = withRelocatedAccessFiles(
-      await this.loadCheckoutModel(workspaceId, repoDir),
+      await this.loadCheckoutModel(workspaceId, place),
       fromPath,
       toPath,
       { sourceRemains: opts?.sourceRemains === true, sourceIsFolder: isFolder, landing },
@@ -2605,7 +2752,7 @@ export class AccessControlService implements IAccessControl {
     if (machineOwned !== null) return machineOwned;
     const loaded = await this.loadModelAtRef(workspaceId, ref);
     if (!loaded) return null;
-    const repoDir = await this.repoDir(workspaceId);
+    const repoDir = (await this.place(workspaceId)).gitDir;
     const own = await this.readOwnEntriesAtRef(repoDir, loaded.resolvedRef, relativePath, loaded.tree);
     return hasPermissionResolved(loaded.model, 'write', userEmail, relativePath, own);
   }
@@ -2618,7 +2765,7 @@ export class AccessControlService implements IAccessControl {
   ): Promise<boolean | null> {
     const loaded = await this.loadModelAtRef(workspaceId, ref);
     if (!loaded) return null;
-    const repoDir = await this.repoDir(workspaceId);
+    const repoDir = (await this.place(workspaceId)).gitDir;
     const own = await this.readOwnEntriesAtRef(repoDir, loaded.resolvedRef, relativePath, loaded.tree);
     return canReadResolved(loaded.model, userEmail, relativePath, own);
   }
@@ -2639,7 +2786,7 @@ export class AccessControlService implements IAccessControl {
     if (machineAnswers.size === relativePaths.length) return machineAnswers;
     const loaded = await this.loadModelAtRef(workspaceId, ref);
     if (!loaded) return null;
-    const repoDir = await this.repoDir(workspaceId);
+    const repoDir = (await this.place(workspaceId)).gitDir;
     // One `git cat-file --batch` for the whole path set — a per-path `git
     // show` spawn made CR owner-routing take minutes on large change sets.
     const owns = await this.readOwnEntriesAtRefBatch(repoDir, loaded.resolvedRef, relativePaths, loaded.tree);
@@ -2665,7 +2812,7 @@ export class AccessControlService implements IAccessControl {
     // about. Returning an empty map early would tell a caller the ref resolved.
     const loaded = await this.loadModelAtRef(workspaceId, ref);
     if (!loaded) return null;
-    const repoDir = await this.repoDir(workspaceId);
+    const repoDir = (await this.place(workspaceId)).gitDir;
     // One `git cat-file --batch` for the whole set — see canWriteBatchAtRef.
     const owns = await this.readOwnEntriesAtRefBatch(repoDir, loaded.resolvedRef, relativePaths, loaded.tree);
     const result = new Map<string, boolean>();
@@ -2689,9 +2836,13 @@ export class AccessControlService implements IAccessControl {
     }
     const loaded = await this.loadModelAtRef(workspaceId, ref);
     if (!loaded) return null;
-    const repoDir = await this.repoDir(workspaceId);
+    const repoDir = (await this.place(workspaceId)).gitDir;
     const own = await this.readOwnEntriesAtRef(repoDir, loaded.resolvedRef, relativePath, loaded.tree);
     return eligibleHoldersResolved(loaded.model, 'write', relativePath, own);
+  }
+
+  isBot(email: string): boolean {
+    return this.bots.isBot(canonicalEmail(email));
   }
 
   async holdsAdminRootWrite(workspaceId: string, userEmail: string): Promise<boolean> {
@@ -2750,45 +2901,43 @@ export class AccessControlService implements IAccessControl {
     // was never missing that file to begin with.
     const destination =
       target.kind === 'root' ? target.name : path.join(target.dir, 'access.md');
-    const repoDir = await this.repoDir(workspaceId);
+    const place = await this.place(workspaceId);
     try {
-      await fs.stat(path.join(repoDir, destination));
-      return false;
-    } catch (err) {
-      if (isAbsence(err)) return true;
+      return (await place.files.statOrNull(path.join(place.repoDir, destination))) === null;
+    } catch {
       // Anything other than genuine absence is not an answer: fail closed.
       return false;
     }
   }
 
-  async eligibleWritersForPathsAtRef(
+  eligibleWritersForPathsAtRef(workspaceId: string, ref: string, relativePaths: string[]): Promise<EligibleHoldersAtRef> {
+    return this.eligibleHoldersForPathsAtRef(workspaceId, ref, relativePaths, 'write');
+  }
+
+  eligibleOwnersForPathsAtRef(workspaceId: string, ref: string, relativePaths: string[]): Promise<EligibleHoldersAtRef> {
+    return this.eligibleHoldersForPathsAtRef(workspaceId, ref, relativePaths, 'owner');
+  }
+
+  /**
+   * The holders of `verb` per path at `ref`, in one model load and one
+   * batched own-entries read: the one mechanism behind both the writers and
+   * the owners of a request's paths, so the two cannot resolve differently.
+   */
+  private async eligibleHoldersForPathsAtRef(
     workspaceId: string,
     ref: string,
     relativePaths: string[],
-  ): Promise<Map<
-    string,
-    {
-      roles: string[];
-      users: { name: string; email: string }[];
-      emails: Set<string>;
-      excludedEmails?: Set<string>;
-    }
-  > | null> {
-    const result = new Map<
-      string,
-      {
-        roles: string[];
-        users: { name: string; email: string }[];
-        emails: Set<string>;
-        excludedEmails?: Set<string>;
-      }
-    >();
-    // Machine-owned paths resolve without the model — same answer
-    // eligibleWritersAtRef gives (including at a ref with no usable
+    verb: 'write' | 'owner',
+  ): Promise<EligibleHoldersAtRef> {
+    const result = new Map<string, EligibleHoldersOfPath>();
+    // Machine-owned paths resolve their WRITERS without the model — same
+    // answer eligibleWritersAtRef gives (including at a ref with no usable
     // roles.yaml), so batched consumers (CR owner-routing, approval state)
-    // agree with the single-path surface.
+    // agree with the single-path surface. The rule is a write rule only (see
+    // machineOwnedWriteRule): their owners resolve through the model, as
+    // canOwner and eligibleOwners resolve them.
     for (const p of relativePaths) {
-      if (p === SYNCED_GROUPS_YAML) {
+      if (verb === 'write' && p === SYNCED_GROUPS_YAML) {
         result.set(p, {
           roles: [],
           users: [{ name: DIRECTORY_SYNC_BOT_NAME, email: DIRECTORY_SYNC_BOT_EMAIL }],
@@ -2802,15 +2951,15 @@ export class AccessControlService implements IAccessControl {
     if (relativePaths.length > 0 && result.size === relativePaths.length) return result;
     const loaded = await this.loadModelAtRef(workspaceId, ref);
     if (!loaded) return null;
-    const repoDir = await this.repoDir(workspaceId);
+    const repoDir = (await this.place(workspaceId)).gitDir;
     // One `git cat-file --batch` for the whole path set — see canWriteBatchAtRef.
     const owns = await this.readOwnEntriesAtRefBatch(repoDir, loaded.resolvedRef, relativePaths, loaded.tree);
     for (const p of relativePaths) {
       if (result.has(p)) continue;
       const own = owns.get(p) ?? null;
-      const display = eligibleHoldersResolved(loaded.model, 'write', p, own);
-      const emails = new Set(eligibleHolderEmailsResolved(loaded.model, 'write', p, own).keys());
-      const excludedEmails = ineligibleNamedEmailsResolved(loaded.model, 'write', p, own);
+      const display = eligibleHoldersResolved(loaded.model, verb, p, own);
+      const emails = new Set(eligibleHolderEmailsResolved(loaded.model, verb, p, own).keys());
+      const excludedEmails = ineligibleNamedEmailsResolved(loaded.model, verb, p, own);
       result.set(p, { roles: display.roles, users: display.users, emails, excludedEmails });
     }
     return result;
@@ -2821,20 +2970,26 @@ export class AccessControlService implements IAccessControl {
   // -------------------------------------------------------------------------
 
   private async loadModel(workspaceId: string): Promise<AccessModel> {
-    const repoDir = await this.repoDir(workspaceId);
+    const place = await this.place(workspaceId);
 
     // The rules of the commit the checkout stands on, where a map of it can
     // answer (`headMapOf`). Asked before the checkout's own cached model: a
     // model read from the checkout while no map could answer must not go on
     // answering once one can.
-    const head = await this.headMapOf(workspaceId, repoDir);
-    return head ? head.model : this.loadCheckoutModel(workspaceId, repoDir);
+    const head = await this.headMapOf(workspaceId, place);
+    return head ? head.model : this.loadCheckoutModel(workspaceId, place);
   }
 
-  /** The model read from the checkout itself: what answers where no head map can. */
-  private async loadCheckoutModel(workspaceId: string, repoDir: string): Promise<AccessModel> {
+  /**
+   * The model read from the checkout itself: what answers where no head map
+   * can. For a branch with no checkout, read the same way from its commit.
+   */
+  private async loadCheckoutModel(workspaceId: string, place: AccessPlace): Promise<AccessModel> {
+    const { repoDir, files } = place;
     const cached = this.cache.get(workspaceId);
-    if (cached && this.now() - cached.loadedAt < AccessControlService.CACHE_TTL_MS) {
+    // A model read at a commit answers only for that commit, and one read
+    // from the checkout only for the checkout.
+    if (cached && cached.commit === place.snapshot && this.now() - cached.loadedAt < AccessControlService.CACHE_TTL_MS) {
       return cached.model;
     }
     // Taken before the first read of the checkout; see `generation`.
@@ -2842,7 +2997,7 @@ export class AccessControlService implements IAccessControl {
 
     let rolesYaml: string;
     try {
-      rolesYaml = await fs.readFile(path.join(repoDir, 'roles.yaml'), 'utf-8');
+      rolesYaml = await files.readText(path.join(repoDir, 'roles.yaml'));
     } catch {
       throw new AccessConfigError([`roles.yaml not found in ${this.kbDirName}/`]);
     }
@@ -2859,7 +3014,7 @@ export class AccessControlService implements IAccessControl {
     // broken-groups marker instead of silently treating the file as missing.
     const activeGroups = await loadActiveGroups(async (filename) => {
       try {
-        return await fs.readFile(path.join(repoDir, filename), 'utf-8');
+        return await files.readText(path.join(repoDir, filename));
       } catch (err) {
         if (isAbsence(err)) return null;
         throw err;
@@ -2894,7 +3049,9 @@ export class AccessControlService implements IAccessControl {
     // / `roles.yaml` because `hasPermissionResolved` admin-rescues those
     // paths, so the bad config remains fixable from inside the app.
     const pluginDirs = new Map<string, string>();
-    await this.disk.walkKb(repoDir, [accessFileListener(repoDir, this.kb.layout.pluginsDir, accessFiles, pluginDirs)]);
+    await files.walkKb(repoDir, [
+      accessFileListener(repoDir, this.kb.layout.pluginsDir, accessFiles, pluginDirs, (file) => files.readText(file)),
+    ]);
 
     // Plugin principals (`plugin/<Name>/<verb>`), derived from each plugin
     // folder's own access.md — a plugin being a folder with a manifest, at
@@ -2924,19 +3081,69 @@ export class AccessControlService implements IAccessControl {
       accessFilesByDir: accessFiles,
       groupsHealth: activeGroups.health,
       deploymentOwners: this.deploymentOwners,
+      bots: this.bots,
     };
     // An invalidation landed mid-load: this model describes a tree that is
     // already gone, so it is returned to this caller but never stored.
     if (this.generation === generation) {
-      this.cache.set(workspaceId, { model, loadedAt: this.now() });
+      this.cache.set(workspaceId, { model, loadedAt: this.now(), commit: place.snapshot });
     }
     return model;
   }
 
-  private async repoDir(workspaceId: string): Promise<string> {
-    const wsDir = await this.workspaceService.getWorkspacePath(workspaceId);
-    return path.join(wsDir, this.kbDirName);
+  private readsFromStore = false;
+
+  /**
+   * From here on, a branch with no checkout is checked where the workspace
+   * service reads it (`WorkspaceService.readCheckoutlessFromStore`, which
+   * must be on too): at its commit, in the repository, with no checkout made
+   * for it. Off, every check reads the checkout, made if it is missing.
+   */
+  readCheckoutlessFromStore(): void {
+    this.readsFromStore = true;
   }
+
+  /**
+   * Where `workspaceId` is read (`WorkspaceService.readPlaceOf`): its
+   * checkout, or, for a branch with no checkout, the repository at the
+   * branch's commit. Every read of the workspace goes through it, the git
+   * ones in `gitDir`: for a branch with no checkout that is the repository,
+   * whose `HEAD` is the default branch's, so its commit (`commit`) stands in
+   * for `HEAD` wherever this service would read it.
+   */
+  private async place(workspaceId: string): Promise<AccessPlace> {
+    if (!this.readsFromStore) {
+      const repoDir = path.join(await this.workspaceService.getWorkspacePath(workspaceId), this.kbDirName);
+      return { repoDir, gitDir: repoDir, commit: null, files: this.checkoutFiles, fromFiles: false, snapshot: null };
+    }
+    const at = await this.workspaceService.readPlaceOf(workspaceId);
+    if (!at.store) return { repoDir: at.repoDir, gitDir: at.gitDir, commit: null, files: this.checkoutFiles, fromFiles: false, snapshot: null };
+    return {
+      repoDir: at.repoDir,
+      gitDir: at.gitDir,
+      commit: at.store.commit,
+      files: storeFiles(at.store.files),
+      fromFiles: at.store.accessSaved,
+      snapshot: at.store.savesKey ? `${at.store.commit}+${at.store.savesKey}` : at.store.commit,
+    };
+  }
+
+  /** The checkout's files, read from the disk as they always were. */
+  private readonly checkoutFiles: PlaceFiles = {
+    readText: (file) => fs.readFile(file, 'utf-8'),
+    frontmatterHead: (file) => frontmatterHead(file),
+    lstatOrNull: (file) =>
+      fs.lstat(file).catch((err: unknown) => {
+        if (isAbsence(err)) return null;
+        throw err;
+      }),
+    statOrNull: (file) =>
+      fs.stat(file).catch((err: unknown) => {
+        if (isAbsence(err)) return null;
+        throw err;
+      }),
+    walkKb: (root, listeners) => this.disk.walkKb(root, listeners),
+  };
 
   /**
    * Read the access verbs a file declares FOR ITSELF from the working tree.
@@ -2951,15 +3158,25 @@ export class AccessControlService implements IAccessControl {
    * over a tree of megabyte transcripts reads a line of each, not the tree.
    */
   private async readOwnEntries(
-    repoDir: string,
+    { repoDir, files, commit }: AccessPlace,
     relativePath: string,
   ): Promise<OwnEntries | null> {
     if (relativePath === 'roles.yaml') return null;
     const file = path.join(repoDir, relativePath);
     let text: string;
     try {
-      text = isAccessMdPath(relativePath) ? await fs.readFile(file, 'utf-8') : await frontmatterHead(file);
-    } catch {
+      text = isAccessMdPath(relativePath) ? await files.readText(file) : await files.frontmatterHead(file);
+    } catch (err) {
+      // A branch read from the repository: only "there is no such file to
+      // read" (nothing there, a folder, a link that leads nowhere or round)
+      // says the path has no rules of its own. Any other failure is git's,
+      // and a deny must not be dropped because git could not be asked: the
+      // check fails closed, the way every other git read of the rules does
+      // (`AccessUnreadableError`, a 503).
+      const code = (err as { code?: unknown } | null)?.code;
+      if (commit !== null && !isAbsence(err) && code !== 'EISDIR' && code !== 'ELOOP') {
+        throw new AccessUnreadableError(commit, relativePath);
+      }
       return null;
     }
     return ownEntriesFromText(text, relativePath);
@@ -2998,7 +3215,7 @@ export class AccessControlService implements IAccessControl {
    * so the copy previews the rules it carries in.
    */
   private async relocationSubject(
-    repoDir: string,
+    { repoDir, files }: AccessPlace,
     fromPath: string,
     toPath: string,
     sourceContent?: string,
@@ -3010,10 +3227,7 @@ export class AccessControlService implements IAccessControl {
   }> {
     const nothing = { isFolder: false, ownHere: null, ownThere: null, landing: null };
     if (sourceContent === undefined) {
-      const fromStat = await fs.lstat(path.join(repoDir, fromPath)).catch((err: unknown) => {
-        if (isAbsence(err)) return null;
-        throw err;
-      });
+      const fromStat = await files.lstatOrNull(path.join(repoDir, fromPath));
       if (fromStat?.isSymbolicLink() === true) return nothing;
       if (fromStat?.isDirectory() === true) return { ...nothing, isFolder: true };
     }
@@ -3023,7 +3237,7 @@ export class AccessControlService implements IAccessControl {
     if (fromPath === 'roles.yaml' || toPath === 'roles.yaml') return nothing;
     let text: string;
     try {
-      text = sourceContent ?? (await fs.readFile(path.join(repoDir, fromPath), 'utf-8'));
+      text = sourceContent ?? (await files.readText(path.join(repoDir, fromPath)));
     } catch {
       return nothing;
     }
@@ -3279,7 +3493,8 @@ export class AccessControlService implements IAccessControl {
    * straddle a push that lands between the two.
    */
   private async loadModelAtRef(workspaceId: string, ref: string): Promise<AtRefModel | null> {
-    const repoDir = await this.repoDir(workspaceId);
+    const place = await this.place(workspaceId);
+    const repoDir = place.gitDir;
 
     // Refresh remote-tracking refs so a PR branch we've never personally
     // checked out is resolvable. Best-effort — a fetch failure shouldn't
@@ -3290,7 +3505,10 @@ export class AccessControlService implements IAccessControl {
     // that carries a roles.yaml wins, so a local branch without one still
     // defers to `origin/<branch>`.
     for (const candidate of this.refCandidates(ref)) {
-      const commit = await this.revParseCommit(repoDir, candidate);
+      // A branch with no checkout: git runs in the repository, whose `HEAD`
+      // is the default branch's, so the branch's own commit stands for it.
+      const asked = place.commit === null ? candidate : refAtCommit(candidate, place.commit);
+      const commit = asked !== null && asked === place.commit ? asked : await this.revParseCommit(repoDir, asked);
       if (!commit) continue;
       const key = `${workspaceId}\0${commit}`;
       const hit = this.atRefCache.get(key);
@@ -3323,7 +3541,7 @@ export class AccessControlService implements IAccessControl {
   }
 
   /** The commit `ref` points at in this clone, or null when it doesn't resolve. */
-  private async revParseCommit(repoDir: string, ref: string): Promise<string | null> {
+  private async revParseCommit(repoDir: string, ref: string | null): Promise<string | null> {
     if (!ref || ref.startsWith('-')) return null;
     // The ref files first (`readRevSha`): the names git would try, in git's
     // order, read without a process. "Missing" from the files is what
@@ -3576,6 +3794,7 @@ export class AccessControlService implements IAccessControl {
         // a roles.yaml repair locally and then be refused when it tries to
         // land — the lockout moved one step later, not removed.
         deploymentOwners: this.deploymentOwners,
+        bots: this.bots,
       },
       resolvedRef: commit,
       // The listing already named every path; held so an own-entries read

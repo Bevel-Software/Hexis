@@ -68,7 +68,10 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
   // since it also says how a file goes as one part of a form: where that is
   // declared, what each part is sent as and what refuses the call (the review
   // asked for each, and a tool author learns it nowhere else); 2,700 before.
-  'tool-manuals': 2_750,
+  // 2,825 since it says how a service that signs in with two values is
+  // declared (Basic, the platform encodes): agents wrote such a tool with one
+  // token field, and the person's plain token was then refused by the service.
+  'tool-manuals': 2_825,
   // The page contract is long by nature (the frame, the bridge, the link
   // rules, pages that load live data), and an agent fetches it only to build
   // a page. 5,650 since `uploadFile` lists the refusal of a whole zip, what
@@ -81,7 +84,26 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
 });
 
 /**
- * Every core section at once: what `section: "all"` returns. 23,450 since
+ * Every core section at once: what `section: "all"` returns. 24,100 since
+ * `drafts-and-change-requests` said a refused sync names in `stuck` the files
+ * whose save never landed (about 25: without a screen for such saves, that
+ * answer is the one place a person learns which file to save again); 24,075 since
+ * `drafts-and-change-requests` says that proposing refuses a conflicting
+ * draft and only an older draft is merged by it, and that a sync answers
+ * `branch-busy` or saved-locally (about 25: an agent otherwise takes the one
+ * answer for the other, and reports a merge that did not happen); 24,050 since
+ * `drafts-and-change-requests` says that a new draft follows the default
+ * branch, that a write's commit follows its save and which save can wait (about 95: an agent
+ * otherwise takes a file the default branch changed for a stale read, and
+ * looks for a commit that is not there yet); 23,950 since
+ * `drafts-and-change-requests` says deleting a draft withdraws its change
+ * request, and what the preview and the answer say of it (about 45: it is
+ * the one way an agent takes a request back); 23,900 since
+ * the guide says the agent carries a setup for the person (about 420:
+ * `start-here` on building first and handing over a step as a link, `tools`
+ * on testing a credential and adding a missing service, `tool-manuals` on a
+ * two-value sign-in; a setup session of 30 Nov 2026 took seven rounds for
+ * want of them); 23,450 since
  * `access-control` says which writes to an unreadable path get `read_file`'s
  * refusal (about 15); 23,425 since
  * `html-views` lists the refusal of a whole zip to a page's `uploadFile`
@@ -96,7 +118,7 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
  * README); 23,000 since the `onboarding` section (about 1,200) was added;
  * 21,500 before.
  */
-export const WHOLE_GUIDE_TOKEN_BUDGET = 23_450;
+export const WHOLE_GUIDE_TOKEN_BUDGET = 24_100;
 
 /** One task: the start section plus the sections it routes the task to. */
 export const TASK_TOKEN_BUDGET = 6_000;

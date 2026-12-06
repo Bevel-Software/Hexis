@@ -9,6 +9,7 @@ import {
   SettingsValidationError,
   validateHttpsRemote,
   type OidcCredentials,
+  type SettingsBatch,
 } from './deployment-settings.service.js';
 import {
   checkOidcConfiguration,
@@ -111,6 +112,14 @@ export interface RepositoryChangeRequests {
    * move runs as it is.
    */
   whileCommitsHeld?<T>(work: () => Promise<T>): Promise<T>;
+  /**
+   * Run a save as the only one in the DEPLOYMENT. The routes already take
+   * saves one at a time in this process; with several server-workers two
+   * admins' saves may be served by two of them, and the reasons a save must
+   * not interleave with another (see `saveTurn`) hold across workers. Absent
+   * (one process), the turn taken in this process is all there is.
+   */
+  oneSaveAtATime?<T>(work: () => Promise<T>): Promise<T>;
 }
 
 /**
@@ -162,6 +171,11 @@ export function createSetupRoutes(
     lastFailure?(): string | null;
     /** That failure classified, for the setup screen; absent, the message is read instead. */
     lastFailureKind?(): GitFailure | null;
+    /**
+     * Whether another server-worker is running the phase right now. The app
+     * stays shut here too while it does. Absent (one process), never.
+     */
+    runningElsewhere?(): boolean;
   },
   /**
    * The knowledge base's context as the running graph holds it: the save
@@ -241,6 +255,18 @@ export function createSetupRoutes(
    */
   let kbInitInFlight: Promise<void> | null = null;
   /**
+   * `kbInit` as it STANDS. A setup-time run that failed here is a failure the
+   * runner holds too, and with several server-workers the save that retries
+   * it may be served by another one: its clean run clears the runner's
+   * failure on every worker, and the failure remembered in this closure has
+   * then been answered. Read through this, and let go of once it is stale, so
+   * a worker is never left gated on a failure another worker has fixed.
+   */
+  const standingKbInit = (): GitFailure | null => {
+    if (kbInit !== null && kbInitInFlight === null && kbStartupRunner.lastFailure && bootFailure() === null) kbInit = null;
+    return kbInit;
+  };
+  /**
    * Whether the folder names in effect were put there by a setup-time save
    * rather than by boot. While that run stands failed the app is still gated
    * shut, so a retrying save may apply names the admin corrected in between.
@@ -260,7 +286,12 @@ export function createSetupRoutes(
   };
   /** The app-gate answer: settings complete AND the KB phase settled clean, whoever ran it. */
   const kbReady = () =>
-    isComplete(settings, kb, source) && kbInit === null && kbInitInFlight === null && bootFailure() === null;
+    isComplete(settings, kb, source) &&
+    standingKbInit() === null &&
+    kbInitInFlight === null &&
+    bootFailure() === null &&
+    // Shut on every server-worker while one of them runs the phase.
+    kbStartupRunner.runningElsewhere?.() !== true;
 
   /**
    * Which ways of having a repository this deployment offers and which one
@@ -323,19 +354,23 @@ export function createSetupRoutes(
       settings: settings.describe(),
       ...repositoryStatus(),
       oidcVerification: await settings.oidcVerification(),
-      ...(kbInit ? { kbInit } : bootFailure() !== null ? { kbInit: bootFailureKind() } : {}),
+      ...(standingKbInit() ? { kbInit: standingKbInit() } : bootFailure() !== null ? { kbInit: bootFailureKind() } : {}),
       ...(sync ? { sync: { url: sync.url, last: sync.lastSync() } } : {}),
     });
   });
 
   /**
-   * Setup saves run strictly ONE AT A TIME, phase included: `settings.save`
-   * updates the live cache write by write, and the completing save runs the
-   * KB startup phase, which reads its configuration through live getters —
-   * a save interleaving with either would hand half-updated state to the
-   * other. A plain promise chain is enough: saves are a setup-screen rarity,
-   * not a hot path, and a save arriving mid-run simply waits the previous
-   * save (and its phase) out before proceeding.
+   * Setup saves run strictly ONE AT A TIME, phase included. `settings.save`
+   * writes a batch's settings in one transaction, but a save is more than
+   * that write: it first checks what it would put in effect against the
+   * settings in effect when it starts, and the completing save then runs the
+   * KB startup phase, which reads its configuration through live getters as
+   * it goes. Another save landing in between could leave that check about a
+   * configuration that never takes effect, or hand the phase part of one
+   * configuration and part of the next. A plain promise chain is enough:
+   * saves are a setup-screen rarity, not a hot path, and a save arriving
+   * mid-run simply waits the previous save (and its phase) out before
+   * proceeding.
    */
   let saveTurn: Promise<unknown> = Promise.resolve();
 
@@ -345,7 +380,11 @@ export function createSetupRoutes(
    * first clone, so a partial write is never better than none.
    */
   router.post('/setup/settings', requireAdmin, async (req, res) => {
-    const turn = saveTurn.then(() => handleSave(req, res));
+    // This process's turn first, then the deployment's: a save served by
+    // another server-worker is waited for as one served here is.
+    const turn = saveTurn.then(() =>
+      changeRequests.oneSaveAtATime ? changeRequests.oneSaveAtATime(() => handleSave(req, res)) : handleSave(req, res),
+    );
     saveTurn = turn.catch(() => {});
     await turn;
   });
@@ -360,10 +399,11 @@ export function createSetupRoutes(
     };
     /** Lets the commit worker go again, once a move has held it. */
     let releaseCommits: (() => void) | undefined;
-    const entries: Record<string, string> = {};
+    const entries: SettingsBatch = {};
     for (const [key, value] of Object.entries(body.settings ?? {})) {
-      if (typeof value !== 'string') {
-        res.status(400).json({ error: `"${key}" must be a string.` });
+      // `null` asks to remove the setting; the service decides whether it may be.
+      if (typeof value !== 'string' && value !== null) {
+        res.status(400).json({ error: `"${key}" must be a string, or null to remove it.` });
         return;
       }
       entries[key] = value;
@@ -392,7 +432,7 @@ export function createSetupRoutes(
       // everything and served nobody: correcting its address is finishing
       // setup, and a question about leaving a repository nobody ever worked
       // on would be a question with nothing behind it.
-      const hasServed = wasComplete && kbInit === null;
+      const hasServed = wasComplete && standingKbInit() === null;
       const repositoryChange = await repositoryChangeFor(
         entries,
         body.confirmRepositoryChange,
@@ -473,7 +513,10 @@ export function createSetupRoutes(
        * What is left pinned is a save that changes the mode WITHOUT moving
        * the repository, which no path produces today; it keeps the restart.
        */
-      if (source && (!wasServing || repositoryChange.changing)) source.takeEffect();
+      // Waited for: the mode's record for the other server-workers is written
+      // before the startup phase below runs for it. When that write fails it
+      // is logged, made again later, and the save goes on to the phase.
+      if (source && (!wasServing || repositoryChange.changing)) await source.takeEffect();
       /**
        * The restart the mode owes is read off the two modes themselves, not
        * off what this save wrote: it is owed for as long as the mode chosen
@@ -540,7 +583,7 @@ export function createSetupRoutes(
        */
       if (
         (!wasComplete ||
-          kbInit !== null ||
+          standingKbInit() !== null ||
           bootFailure() !== null ||
           repositoryChange.changing) &&
         isComplete(settings, kb, source)
@@ -555,7 +598,7 @@ export function createSetupRoutes(
          * the names an earlier setup save applied before a run that failed:
          * the gate never opened, so the retry initializes what is saved now.
          */
-        if (isDefaultKbLayout(kb.layout) || (kbInit !== null && layoutAppliedBySetup)) {
+        if (isDefaultKbLayout(kb.layout) || (standingKbInit() !== null && layoutAppliedBySetup)) {
           const layout = settings.resolveKbLayout();
           if (!validateKbLayout(layout)) {
             kb.applyLayout(layout);
@@ -682,7 +725,7 @@ export function createSetupRoutes(
    * Returns null when it has already answered the request.
    */
   async function repositoryChangeFor(
-    entries: Record<string, string>,
+    entries: SettingsBatch,
     confirmation: unknown,
     /** How many open change requests the screen showed when the answer was given, when it says. */
     seenOpenChangeRequests: unknown,
@@ -732,7 +775,7 @@ export function createSetupRoutes(
    * environment supplies, stands. Every other mode has a repository that
    * already exists, whose branches are asked for, never guessed.
    */
-  function nameBranchesOfManagedRepository(entries: Record<string, string>): void {
+  function nameBranchesOfManagedRepository(entries: SettingsBatch): void {
     if (!source) return;
     const after = settings.resolveAfter(entries);
     if (source.mode(after) !== 'managed') return;
@@ -756,7 +799,7 @@ export function createSetupRoutes(
    */
   async function githubConnectionHoldsFor(
     setup: RepositorySetup,
-    entries: Record<string, string>,
+    entries: SettingsBatch,
     after: (key: string) => string,
     wasComplete: boolean,
     res: express.Response,
@@ -840,7 +883,7 @@ export function createSetupRoutes(
    * {@link SettingsValidationError} before any probe, exactly as the save would.
    */
   async function connectionHoldsFor(
-    entries: Record<string, string>,
+    entries: SettingsBatch,
     wasComplete: boolean,
     res: express.Response,
   ): Promise<boolean> {
@@ -937,7 +980,7 @@ export function createSetupRoutes(
    * when nothing about the configuration was proven.
    */
   async function signInHoldsFor(
-    entries: Record<string, string>,
+    entries: SettingsBatch,
     res: express.Response,
   ): Promise<{
     record?: { state: 'verified' | 'unverified'; credentials: OidcCredentials };
@@ -964,6 +1007,10 @@ export function createSetupRoutes(
     // issuer is configured there is no provider it was set for — the save
     // that first names one (beside an OIDC_CLIENT_SECRET the form cannot
     // edit) pairs them.
+    //
+    // REMOVING the issuer is the same case: the secret left behind would be
+    // paired with whichever issuer is saved next, and sent there. So it goes
+    // with the provider, or a new one comes in the same save.
     const secretSupplied = Boolean(entries.oidcClientSecret?.trim());
     if (now.issuerUrl && next.issuerUrl !== now.issuerUrl && next.clientSecret && !secretSupplied) {
       return settings.sourceOf('oidcClientSecret') === 'env'
@@ -971,7 +1018,11 @@ export function createSetupRoutes(
             oidcIssuerUrl:
               'The application secret is set by the OIDC_CLIENT_SECRET environment variable and is only sent to the provider it was set for — change both there.',
           })
-        : refuse({ oidcClientSecret: SECRET_FOR_THAT_PROVIDER });
+        : refuse({
+            oidcClientSecret: next.issuerUrl
+              ? SECRET_FOR_THAT_PROVIDER
+              : 'Remove the application secret along with the provider address.',
+          });
     }
 
     // Nothing to prove until all three are there; the save that completes
