@@ -123,8 +123,10 @@ then `npx vite --port 5181 --host 127.0.0.1` in `apps/web`, and open
 2. Done: the pictures were approved on 6 December 2026.
 3. Done: the tickets are drafted in `ux-mock/TICKETS.md`, two of them (the
    rows first, App registrations as one more row). Posted nowhere.
-4. Next: the owner reads the draft, answers what it leaves open, and says
-   where the tickets go. No product code before that.
+4. Done: both tickets were filed on 6 December 2026 as delivery packages in
+   the team's knowledge base, as one change request that waits for approval.
+   The rows ticket is delivered first; App registrations waits for it.
+5. Next: approval of that change request. No product code before that.
 
 Standing rules for any further change: the create-ui-design skill, Hexis's
 `KnowledgeBase/Engineering/Knowledge/Hexis/UX-Principles.md` (Bevel KB) and

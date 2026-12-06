@@ -1,5 +1,15 @@
 # Tickets, drafted from the approved mock
 
+> **Superseded on 6 December 2026.** Both tickets were filed the same day as
+> delivery packages (ticket, specification, implementation plan and pictures)
+> in the team's knowledge base, where the delivery runner picks them up. Those
+> are the versions to build from. This draft is kept as the first sketch.
+> Decided at filing, and different from what is written below: the list shows
+> only clients with a secret; the warning starts 30 days before expiry; the
+> four actions go to the server log now and to the Audit log in a later
+> ticket; the section titles and the arrow stay as they are; the rows ticket
+> is delivered first.
+
 Two tickets, written from the pictures in [UX-Mock.md](UX-Mock.md), which were
 approved on 6 December 2026. This file is a draft on a throwaway branch. It is
 posted nowhere, and nothing here is product code.
