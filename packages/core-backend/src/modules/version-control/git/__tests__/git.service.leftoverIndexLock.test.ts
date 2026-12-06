@@ -305,6 +305,51 @@ describe('a leftover index.lock', () => {
     }
   });
 
+  it('a removal that outlives its deadline is ended whole: nothing it started keeps the checkout locked', async () => {
+    const { repo } = await cloneCheckout('main');
+    const lock = await indexLockOf(repo);
+    await fs.writeFile(lock, '');
+    // An `rm` that never ends, and starts a child of its own: the removal holds the checkout's flock
+    // exclusively while it runs, and so would anything it leaves behind.
+    const bin = path.join(root, 'bin');
+    const started = path.join(root, 'rm-started');
+    const which = (cmd: string) => execFileSync('sh', ['-c', `command -v ${cmd}`], { encoding: 'utf8' }).trim();
+    const flock = which('flock');
+    const sleepFor = '61.7071';
+    const hostPath = process.env.PATH;
+    await fs.mkdir(bin);
+    await fs.symlink(flock, path.join(bin, 'flock'));
+    await fs.writeFile(path.join(bin, 'rm'), `#!${which('sh')}\n: > '${started}'\n${which('sleep')} ${sleepFor}\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', bin);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const log = { info: vi.fn(), warn: vi.fn() };
+      const removal = leftoverIndexLockRemover({ checkoutOf: checkoutUnderRoot(root, KB), log })('main');
+      const since = Date.now();
+      while (!(await exists(started))) {
+        if (Date.now() - since > 10_000) throw new Error('the removal never ran rm');
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+
+      vi.advanceTimersByTime(60_000);
+      await removal;
+
+      expect(log.info).not.toHaveBeenCalled();
+      expect(log.warn).toHaveBeenCalledTimes(1);
+      expect(await exists(lock)).toBe(true);
+      // Free at once: a git command started now would not wait.
+      const probe = spawnSync(flock, ['-x', '-n', `${path.dirname(lock)}${path.sep}.`, 'true'], {
+        env: { ...process.env, PATH: hostPath },
+      });
+      expect(probe.status).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      spawnSync('pkill', ['-KILL', '-f', path.join(bin, 'rm')]);
+      spawnSync('pkill', ['-KILL', '-f', `sleep ${sleepFor}`]);
+    }
+  });
+
   it('a lock key that names no folder directly under the workspaces root touches nothing', async () => {
     const outside = path.join(root, KB);
     await fs.mkdir(outside, { recursive: true });

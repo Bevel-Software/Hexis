@@ -51,9 +51,10 @@ A git command was still at work in that checkout after a few seconds' wait (a
 large commit, a slow push), or the file could not be removed (it is a folder,
 or its permissions refuse it). A batch write that met the file was answered
 "may be tried again"; a queued save is tried again by the server. The next
-write removes the file once the command has ended.
-If the line keeps appearing, look for a git process in the container, and at
-the file itself.
+write looks again once the command has ended and removes a leftover then; a
+file that cannot be removed stays, and git refuses the write again. If the
+line keeps appearing, look for a git process in the container, and at the file
+itself.
 
 **The log says `left an index.lock in place: this host has no flock`**
 The server runs where util-linux's `flock` is not installed (macOS, Windows,

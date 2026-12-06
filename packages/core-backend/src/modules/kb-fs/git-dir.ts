@@ -200,12 +200,30 @@ export function leftoverIndexLockRemover(opts: {
   };
 }
 
-/** Run a program to its end with no input or output, and answer its exit code; null when it could not be started or was stopped. */
+/**
+ * Run a program to its end with no input or output, and answer its exit code;
+ * null when it could not be started or was stopped. Past the deadline its
+ * whole process group is killed, not the program alone: what `flock` runs
+ * holds the lock it inherited, and outliving `flock` it would keep it.
+ */
 function exitCodeOf(file: string, args: string[]): Promise<number | null> {
   return new Promise((resolve) => {
-    const child = spawn(file, args, { stdio: 'ignore', timeout: REMOVAL_DEADLINE_MS, windowsHide: true });
-    child.on('error', () => resolve(null));
-    child.on('close', (code) => resolve(code));
+    const child = spawn(file, args, { stdio: 'ignore', detached: true, windowsHide: true });
+    const deadline = setTimeout(() => {
+      try {
+        process.kill(-child.pid!, 'SIGKILL');
+      } catch {
+        // Already gone.
+      }
+    }, REMOVAL_DEADLINE_MS);
+    child.on('error', () => {
+      clearTimeout(deadline);
+      resolve(null);
+    });
+    child.on('close', (code) => {
+      clearTimeout(deadline);
+      resolve(code);
+    });
   });
 }
 
