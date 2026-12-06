@@ -54,11 +54,14 @@ async function exists(p: string): Promise<boolean> {
   return fs.access(p).then(() => true, () => false);
 }
 
-function wired(dirs: Record<string, string>) {
+function wired(
+  dirs: Record<string, string>,
+  whileNoOtherProcess?: (remove: () => Promise<void>) => Promise<boolean>,
+) {
   const log = { info: vi.fn(), warn: vi.fn() };
   const mutex = new WorkspaceIdMutex(
     undefined,
-    leftoverIndexLockRemover({ checkoutOf: checkoutUnderRoot(root, KB), log }),
+    leftoverIndexLockRemover({ checkoutOf: checkoutUnderRoot(root, KB), log, ...(whileNoOtherProcess ? { whileNoOtherProcess } : {}) }),
   );
   const svc = new GitService(stubWorkspaceService(dirs), stubVersionControlHooks(), testKbContext({ kbDirName: KB }), mutex);
   return { svc, mutex, log };
@@ -245,6 +248,64 @@ describe('a leftover index.lock', () => {
     expect(err?.message).not.toMatch(/remove the file/i);
   });
 
+  // A lock kept inside one process says nothing about the outgoing process of a redeploy, whose git may be
+  // writing that index now: the deployment then removes the file only while it is the one process running.
+  it('is left in place while another server process may be running, and git\'s refusal reaches the caller cleaned', async () => {
+    const { workspaceDir, repo } = await cloneCheckout('main');
+    const lock = await indexLockOf(repo);
+    await fs.writeFile(lock, 'the other process is writing this');
+    const asked = vi.fn(async (_remove: () => Promise<void>) => false);
+    const { svc, log } = wired({ main: workspaceDir }, asked);
+
+    await fs.writeFile(path.join(repo, 'A.md'), 'a\n');
+    const err = await svc.commitChanges('main', USER, 'A', [`${KB}/A.md`]).then(() => null, (e: unknown) => e as Error);
+
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(await fs.readFile(lock, 'utf8')).toBe('the other process is writing this');
+    expect(log.info).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(log.warn.mock.calls[0]![1]).toEqual({ checkout: 'main' });
+    expect(err?.message).toMatch(/may be tried again/);
+    expect(err?.message).not.toContain(root);
+  });
+
+  it('is removed inside the proof that this is the only server process, and nowhere else', async () => {
+    const { workspaceDir, repo } = await cloneCheckout('main');
+    const lock = await indexLockOf(repo);
+    await fs.writeFile(lock, '');
+    const seen: boolean[] = [];
+    const alone = async (remove: () => Promise<void>): Promise<boolean> => {
+      seen.push(await exists(lock));
+      await remove();
+      seen.push(await exists(lock));
+      return true;
+    };
+    const { svc, log } = wired({ main: workspaceDir }, alone);
+
+    await fs.writeFile(path.join(repo, 'A.md'), 'a\n');
+    const change = await svc.commitChanges('main', USER, 'A', [`${KB}/A.md`]);
+
+    expect(change?.sha).toBeTruthy();
+    // There when the proof was given, gone when it ended: the removal is the work done under it.
+    expect(seen).toEqual([true, false]);
+    expect(log.info).toHaveBeenCalledTimes(1);
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it('nobody is asked who else is running when there is no index.lock: the usual write costs nothing more', async () => {
+    const { workspaceDir, repo } = await cloneCheckout('main');
+    const asked = vi.fn(async (_remove: () => Promise<void>) => false);
+    const { svc, log } = wired({ main: workspaceDir }, asked);
+
+    await fs.writeFile(path.join(repo, 'A.md'), 'a\n');
+    const change = await svc.commitChanges('main', USER, 'A', [`${KB}/A.md`]);
+
+    expect(change?.sha).toBeTruthy();
+    expect(asked).not.toHaveBeenCalled();
+    expect(log.info).not.toHaveBeenCalled();
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
   it('a lock key that names no folder directly under the workspaces root touches nothing', async () => {
     const outside = path.join(root, KB);
     await fs.mkdir(outside, { recursive: true });
@@ -323,5 +384,8 @@ describe('one place clears it', () => {
     const composition = await fs.readFile(path.join(src, 'core/create-core-services.ts'), 'utf8');
     expect(composition.match(/leftoverIndexLockRemover\(/g)).toHaveLength(1);
     expect(composition).toMatch(/new WorkspaceIdMutex\(\s*state\.locks,\s*leftoverIndexLockRemover\(/);
+    // Where the lock is one process's own, the removal is tied to the proof that no other process runs.
+    expect(composition).toMatch(/state\.backend === 'memory' \? new ProcessPresence\(/);
+    expect(composition).toMatch(/whileNoOtherProcess: \(remove\) => serverPresence\.whileAlone\(remove,/);
   });
 });

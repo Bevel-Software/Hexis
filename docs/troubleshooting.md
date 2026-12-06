@@ -45,6 +45,17 @@ being made while it writes it, and the file there is left alone. So the
 platform never removes a file a running command of its own holds. Do not run
 git by hand in a live checkout.
 
+**The log says `left an index.lock in place: another server process may be running`**
+During a redeploy the replacement container runs beside the outgoing one for
+a while, over the same checkouts. With one server worker (the default) each
+of the two keeps its own locks, so neither can tell whether an `index.lock`
+is a leftover or the other one's git at work, and neither removes it. The
+write that met the file is answered "may be tried again". Once the outgoing
+container has exited, the next write to that branch removes the file. Nothing
+to do unless the line keeps appearing with only one container running: then
+something else holds a session on the database under the platform's own lock,
+which `pg_locks` shows (advisory lock, class `1212766281`, object `4`).
+
 ## Coding agents (the local MCP server)
 
 The `npx -y @bevel-software/hexis-mcp` command from **External agent access** →

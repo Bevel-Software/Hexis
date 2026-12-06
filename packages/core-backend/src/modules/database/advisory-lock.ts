@@ -81,6 +81,12 @@ export const AdvisoryLock = {
    * the same working tree on a shared volume, which is what this excludes.
    */
   CommitWorker: 3,
+  /**
+   * Held SHARED by every server process for as long as it runs — see
+   * {@link ProcessPresence}. A process that can also take it exclusively is
+   * the only one running over this knowledge base's database and volumes.
+   */
+  ServerPresence: 4,
 } as const;
 
 export type AdvisoryLockId = (typeof AdvisoryLock)[keyof typeof AdvisoryLock];
@@ -362,6 +368,151 @@ export class AdvisoryLease {
       // The same bound on each query: a connection that opened and then went
       // half-dead would otherwise hold `tryAcquire` open indefinitely, and
       // with it the loop that should be asking again in five seconds.
+      query_timeout: timeout,
+    });
+    await client.connect();
+    return client;
+  };
+}
+
+/**
+ * Whether this is the ONLY server process running over a knowledge base: the
+ * proof a process needs before it does something that is safe only when no
+ * other process is working on the shared volumes.
+ *
+ * WHY THIS EXISTS. A deployment of one server-worker keeps its locks inside
+ * the process (`STATE_BACKEND=memory`), so they say nothing about the other
+ * process every redeploy brings: the replacement container runs beside the
+ * outgoing one until that one exits, both serving requests over one set of
+ * checkouts. The commit-worker lease does not answer the question either. It
+ * names the one process that drains the queue, and the process that does not
+ * hold it still runs git for the requests it serves.
+ *
+ * HOW. Every process takes this lock SHARED on a session of its own when it
+ * starts and keeps it until it stops ({@link start}). Shared holders do not
+ * exclude each other, so any number of processes are present together. A
+ * session's own locks never conflict with what it asks for next, so the
+ * exclusive form of the same lock, asked for on that session without waiting,
+ * is granted exactly when no OTHER session holds the shared one: when this
+ * process is alone ({@link whileAlone}). While it is held, a process that is
+ * starting waits at its own {@link start}, before it has run anything, for
+ * the moment the work takes. A process that dies drops its session, and with
+ * it its presence: nothing is left to expire or to clean up.
+ *
+ * The commit-worker lease is checked as well: an outgoing process of a build
+ * from before this lock existed holds no presence, and it does hold that
+ * lease until it exits.
+ *
+ * THE WINDOW THIS LEAVES OPEN is the lease's own (see `core/lifecycle.ts`):
+ * a process whose session died while the process lives on is not seen by the
+ * others until it is present again, which it asks for at its next
+ * {@link whileAlone} and, failing that, the one after. It answers "not alone"
+ * itself for as long as it is not present.
+ */
+export class ProcessPresence {
+  private client: LeaseClient | null = null;
+  private stopped = false;
+
+  constructor(
+    private readonly db: Database,
+    private readonly opts: AdvisoryLeaseOptions = {},
+  ) {}
+
+  /**
+   * Be present: open the session and take the shared lock. Waits, for the
+   * moment it takes, while another process is inside {@link whileAlone}.
+   * Rejects when the database does not answer; nothing is held then.
+   */
+  async start(): Promise<void> {
+    if (this.client || this.stopped) return;
+    const client = await (this.opts.connect ?? this.defaultConnect)();
+    const lost = () => {
+      if (this.client === client) this.client = null;
+    };
+    client.on('error', lost);
+    client.on('end', lost);
+    try {
+      await client.query('select pg_advisory_lock_shared($1, $2)', [LOCK_NAMESPACE, this.key(AdvisoryLock.ServerPresence)]);
+    } catch (err) {
+      await client.end().catch(() => undefined);
+      throw err;
+    }
+    if (this.stopped) {
+      await client.end().catch(() => undefined);
+      return;
+    }
+    this.client = client;
+  }
+
+  /**
+   * Run `work` while this is shown to be the only server process, and answer
+   * true; answer false, with `work` not run, when another process is present,
+   * when one holds the commit-worker lease (`leaseHeldHere` says whether that
+   * one is this process), or when it could not be asked. Never rejects for
+   * the asking; what `work` throws propagates.
+   */
+  async whileAlone(work: () => Promise<void>, leaseHeldHere: () => boolean = () => false): Promise<boolean> {
+    let client: LeaseClient | null;
+    let alone = false;
+    try {
+      if (!this.client) await this.start();
+      client = this.client;
+      if (!client) return false;
+      const presence = [LOCK_NAMESPACE, this.key(AdvisoryLock.ServerPresence)];
+      const asked = await client.query('select pg_try_advisory_lock($1, $2) as held', presence);
+      alone = asked.rows[0]?.held === true;
+      if (!alone) return false;
+      if (!leaseHeldHere()) {
+        // Free, or held by a process this cannot see: one of a build that takes no presence.
+        const lease = [LOCK_NAMESPACE, this.key(AdvisoryLock.CommitWorker)];
+        const free = await client.query('select pg_try_advisory_lock($1, $2) as held', lease);
+        if (free.rows[0]?.held !== true) return false;
+        await client.query('select pg_advisory_unlock($1, $2)', lease);
+      }
+      // The session went while it was asked: the grant went with it.
+      if (this.client !== client) return false;
+    } catch {
+      return false;
+    } finally {
+      if (!alone) await this.letGo();
+    }
+    try {
+      await work();
+      return true;
+    } finally {
+      await this.letGo();
+    }
+  }
+
+  /** Stop being present and close the session. Idempotent. */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    const client = this.client;
+    this.client = null;
+    await client?.end().catch(() => undefined);
+  }
+
+  /**
+   * Give back one exclusive hold, if this session has one. Asked whether or
+   * not the grant was seen (an answer can be lost after the lock is given):
+   * unlocking what is not held is a warning from Postgres and nothing else,
+   * and the shared hold is a different lock mode that this does not touch.
+   */
+  private async letGo(): Promise<void> {
+    await this.client
+      ?.query('select pg_advisory_unlock($1, $2)', [LOCK_NAMESPACE, this.key(AdvisoryLock.ServerPresence)])
+      .catch(() => undefined);
+  }
+
+  private key(lock: AdvisoryLockId): number {
+    return advisoryLockKey(lock, this.opts.tenantKey);
+  }
+
+  private readonly defaultConnect = async (): Promise<LeaseClient> => {
+    const timeout = this.opts.connectTimeoutMs ?? 10_000;
+    const client = new pg.Client({
+      connectionString: this.db.$client.options.connectionString,
+      connectionTimeoutMillis: timeout,
       query_timeout: timeout,
     });
     await client.connect();

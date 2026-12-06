@@ -70,6 +70,16 @@ export async function gitDirOf(checkoutDir: string): Promise<string | null> {
  * commands do not take the file at all (`GIT_OPTIONAL_LOCKS=0`, set on every
  * command the runner starts). No age test: see the ticket's decision 4.
  *
+ * The checkout's lock says that only where it reaches. A lock kept inside
+ * one process (the deployment of one server-worker) says nothing about the
+ * other PROCESS a redeploy runs beside this one over the same checkouts, and
+ * that process's git may be writing the index now. So where the lock is not
+ * shared by every process, the deployment passes `whileNoOtherProcess`, and
+ * the file is removed only inside it: with this process shown to be the only
+ * one running. Otherwise the file stays, git refuses as it did, and the next
+ * holder asks again. Not passed, the lock itself is taken to reach every
+ * process (several server-workers on a shared lock; a suite).
+ *
  * `checkoutOf` names the checkout a lock key stands for, or null when the key
  * names none this can touch; a checkout with no `.git` holds nothing to
  * remove. Never throws: a file that could not be looked at or removed is left
@@ -78,6 +88,11 @@ export async function gitDirOf(checkoutDir: string): Promise<string | null> {
 export function leftoverIndexLockRemover(opts: {
   checkoutOf: (key: string) => string | null;
   log: Pick<ILogger, 'info' | 'warn'>;
+  /**
+   * Runs `remove` while no other server process is running over these
+   * checkouts and answers true, or answers false without running it.
+   */
+  whileNoOtherProcess?: (remove: () => Promise<void>) => Promise<boolean>;
 }): (key: string) => Promise<void> {
   return async (key) => {
     const checkout = opts.checkoutOf(key);
@@ -91,7 +106,22 @@ export function leftoverIndexLockRemover(opts: {
       // index.lock is live. Any other reason is a lock someone set with
       // `git worktree lock` on a finished checkout, and its leftover goes.
       if ((await readMarker(path.join(gitDir, 'locked'))) === WORKTREE_BEING_MADE) return;
-      await fs.unlink(path.join(gitDir, 'index.lock'));
+      const indexLock = path.join(gitDir, 'index.lock');
+      if (opts.whileNoOtherProcess) {
+        // Looked for first: the usual case is that there is none, and asking
+        // who else is running costs a round trip that case does not owe.
+        await fs.lstat(indexLock);
+        if (!(await opts.whileNoOtherProcess(() => fs.unlink(indexLock)))) {
+          opts.log.warn(
+            'left an index.lock in place: another server process may be running over this checkout, ' +
+              'and the file may be its own. Git will report it; it is removed once this process runs alone',
+            { checkout: key },
+          );
+          return;
+        }
+      } else {
+        await fs.unlink(indexLock);
+      }
     } catch (err) {
       if (isAbsence(err)) return;
       opts.log.warn('could not remove a leftover index.lock; git will report it', {
