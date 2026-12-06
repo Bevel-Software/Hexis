@@ -1,0 +1,155 @@
+{
+  "area": {
+    "readingWords": 1,
+    "sentences": [],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [],
+      "quiet": 6
+    },
+    "textSizes": {
+      "13": 96,
+      "15": 10,
+      "11.5": 191
+    },
+    "textStyles": 4,
+    "boxes": 6
+  },
+  "viewport": [
+    375,
+    812
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 42,
+  "controls": 6,
+  "filled": [],
+  "fontSizes": {
+    "13": 96,
+    "15": 10,
+    "11.5": 191
+  },
+  "fontWeights": {
+    "400": 155,
+    "500": 36,
+    "600": 106
+  },
+  "boxes": 6,
+  "shadows": 0,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 17,
+      "count": 6
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 6,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "Deployment",
+          "box": [
+            16,
+            32,
+            88,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "14": 5
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      375,
+      512
+    ],
+    "title": [
+      16,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      16,
+      72,
+      343,
+      64
+    ],
+    "rowSso": [
+      16,
+      148,
+      343,
+      46
+    ],
+    "rowAudit": [
+      16,
+      206,
+      343,
+      46
+    ],
+    "rowMarket": [
+      16,
+      263,
+      343,
+      64
+    ],
+    "rowTold": [
+      16,
+      339,
+      343,
+      64
+    ],
+    "rowApps": [
+      16,
+      416,
+      343,
+      64
+    ],
+    "headApps": [
+      17,
+      417,
+      341,
+      62
+    ],
+    "openRow": null,
+    "save": null,
+    "dialog": null,
+    "list": null,
+    "extend": null,
+    "register": null,
+    "menu": null
+  },
+  "share": {
+    "shell": 63,
+    "title": 0.7,
+    "rowKb": 7.2,
+    "rowSso": 5.1,
+    "rowAudit": 5.1,
+    "rowMarket": 7.2,
+    "rowTold": 7.2,
+    "rowApps": 7.2,
+    "headApps": 7
+  }
+}

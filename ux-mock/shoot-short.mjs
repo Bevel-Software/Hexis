@@ -14,7 +14,8 @@ try {
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
-// name -> query. s= the App registrations state, o= rows open, u= a row with unsaved changes, d= a data variant.
+// name -> query. s= the App registrations state, o= the row open, u= a row with an edit not saved (save= where its
+// Save stands), d= a data variant.
 export const SHOTS = {
   // The page, all rows closed.
   closed: 's=open',
@@ -24,15 +25,18 @@ export const SHOTS = {
   'closed-fresh': 'd=fresh&s=empty',
   'closed-unverified': 'd=unverified&s=ok',
   'closed-unsaved': 's=ok&u=audit',
+  'closed-long': 's=long',
   // The existing sections, open. Their content is the page's own.
   kb: 's=ok&o=kb',
   sso: 's=ok&o=sso',
   'sso-unverified': 'd=unverified&s=ok&o=sso',
   audit: 's=ok&o=audit',
   'audit-unsaved': 's=ok&o=audit&u=audit',
+  'audit-saving': 's=ok&o=audit&u=audit&save=saving',
+  'audit-saved': 's=ok&o=audit&u=audit&save=saved',
+  'audit-save-failed': 's=ok&o=audit&u=audit&save=failed',
   marketplace: 's=ok&o=marketplace',
   told: 's=ok&o=told',
-  'two-open': 's=open&o=audit,apps',
   // App registrations, open.
   apps: 's=open&o=apps',
   'apps-ok': 's=ok&o=apps',

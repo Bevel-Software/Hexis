@@ -1,0 +1,3 @@
+Open the picture screen.png in this folder. It is a screenshot. Answer one question about it, in plain short sentences:
+
+Besides the client secret, do you need to paste anything else into the agent now? Why or why not, going only by what this page says?

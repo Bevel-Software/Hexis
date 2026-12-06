@@ -1,0 +1,180 @@
+{
+  "area": {
+    "readingWords": 21,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Could not load the app registrations."
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Retry",
+        "Register app"
+      ],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 17,
+      "11.5": 19,
+      "12.5": 91,
+      "13.5": 37
+    },
+    "textStyles": 6,
+    "boxes": 2
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 63,
+  "controls": 8,
+  "filled": [],
+  "fontSizes": {
+    "13": 96,
+    "15": 10,
+    "11.5": 174,
+    "12.5": 91,
+    "13.5": 37
+  },
+  "fontWeights": {
+    "400": 285,
+    "500": 17,
+    "600": 106
+  },
+  "boxes": 8,
+  "shadows": 0,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 25,
+      "count": 6
+    },
+    {
+      "x": 41,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 25,
+      "onLine": 6,
+      "off": 24,
+      "by": -1,
+      "items": [
+        {
+          "text": "Deployment",
+          "box": [
+            24,
+            32,
+            88,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "14": 5
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      700,
+      584
+    ],
+    "title": [
+      24,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      24,
+      72,
+      652,
+      46
+    ],
+    "rowSso": [
+      24,
+      130,
+      652,
+      46
+    ],
+    "rowAudit": [
+      24,
+      187,
+      652,
+      46
+    ],
+    "rowMarket": [
+      24,
+      245,
+      652,
+      46
+    ],
+    "rowTold": [
+      24,
+      302,
+      652,
+      46
+    ],
+    "rowApps": [
+      24,
+      360,
+      652,
+      192
+    ],
+    "headApps": [
+      25,
+      361,
+      650,
+      44
+    ],
+    "openRow": [
+      24,
+      360,
+      652,
+      192
+    ],
+    "save": null,
+    "dialog": null,
+    "list": null,
+    "extend": null,
+    "register": [
+      41,
+      507,
+      101,
+      28
+    ],
+    "menu": null
+  },
+  "share": {
+    "shell": 64.9,
+    "title": 0.3,
+    "rowKb": 4.7,
+    "rowSso": 4.7,
+    "rowAudit": 4.7,
+    "rowMarket": 4.7,
+    "rowTold": 4.7,
+    "rowApps": 19.9,
+    "headApps": 4.5,
+    "openRow": 19.9,
+    "register": 0.5
+  }
+}

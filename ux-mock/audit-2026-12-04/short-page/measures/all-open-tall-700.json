@@ -1,0 +1,308 @@
+{
+  "area": {
+    "readingWords": 213,
+    "sentences": [
+      "Where everything lives, together in one git repository: knowledge, skills and tools. Conne",
+      "Where your knowledge, skills and tools are stored. Copy the address from your repository p",
+      "Only change this if the same repository was moved or renamed.",
+      "Pointing it at a different repository does not carry anything over: the knowledge, skills ",
+      "Lets this deployment read and write that repository. Create one in your git provider with ",
+      "Checks the address and token against the host, looks for the folders below, and fills in t",
+      "The top-level folder in the repository that holds the knowledge. Change it only to read a ",
+      "The top-level folder that holds shared skills. The three folder names must differ. Case ma",
+      "The top-level folder that holds plugins. The three folder names must differ."
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 5,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Test connection"
+      ],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 25,
+      "15": 10,
+      "11.5": 1050,
+      "12.5": 280
+    },
+    "textStyles": 7,
+    "boxes": 9
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.36,
+  "words": 650,
+  "controls": 7,
+  "filled": [],
+  "fontSizes": {
+    "13": 25,
+    "15": 10,
+    "11.5": 1050,
+    "12.5": 280
+  },
+  "fontWeights": {
+    "400": 1181,
+    "500": 88,
+    "600": 96
+  },
+  "boxes": 9,
+  "shadows": 1,
+  "prose": [
+    {
+      "words": 34,
+      "text": "Where everything lives, together in one git repository: knowledge, skills and tools. Connect one (an empty repository is fine, it will be set up for you) and te",
+      "box": [
+        41,
+        121,
+        473,
+        54
+      ]
+    },
+    {
+      "words": 29,
+      "text": "Where your knowledge, skills and tools are stored. Copy the address from your repository page: GitHub, GitLab, Bitbucket and Azure DevOps all work. A brand-new ",
+      "box": [
+        41,
+        254,
+        618,
+        33
+      ]
+    },
+    {
+      "words": 39,
+      "text": "Only change this if the same repository was moved or renamed. Pointing it at a different repository does not carry anything over: the knowledge, skills and tool",
+      "box": [
+        41,
+        293,
+        618,
+        50
+      ]
+    },
+    {
+      "words": 27,
+      "text": "Lets this deployment read and write that repository. Create one in your git provider with read and write access to it. Stored encrypted, and never shown again.",
+      "box": [
+        41,
+        421,
+        618,
+        33
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "Checks the address and token against the host, loo",
+      "ratio": 2.35,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#f4f3f0",
+      "box": [
+        58,
+        528,
+        540,
+        17
+      ]
+    },
+    {
+      "text": "Where your knowledge, skills and tools are stored.",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        254,
+        618,
+        33
+      ]
+    },
+    {
+      "text": "Lets this deployment read and write that repositor",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        421,
+        618,
+        33
+      ]
+    },
+    {
+      "text": "The top-level folder in the repository that holds ",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        640,
+        618,
+        33
+      ]
+    },
+    {
+      "text": "The top-level folder that holds shared skills. The",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        752,
+        618,
+        33
+      ]
+    },
+    {
+      "text": "The top-level folder that holds plugins. The three",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        864,
+        618,
+        17
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 41,
+      "count": 12
+    },
+    {
+      "x": 58,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 5,
+    "6": 1,
+    "37": 4,
+    "144": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      700,
+      3023
+    ],
+    "title": [
+      24,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      24,
+      72,
+      652,
+      933
+    ],
+    "rowSso": [
+      24,
+      1017,
+      652,
+      784
+    ],
+    "rowAudit": [
+      24,
+      1813,
+      652,
+      265
+    ],
+    "rowMarket": [
+      24,
+      2090,
+      652,
+      263
+    ],
+    "rowTold": [
+      24,
+      2365,
+      652,
+      279
+    ],
+    "rowApps": [
+      24,
+      2656,
+      652,
+      334
+    ],
+    "headApps": [
+      25,
+      2657,
+      650,
+      44
+    ],
+    "openRow": [
+      24,
+      72,
+      652,
+      933
+    ],
+    "save": [
+      597,
+      953,
+      62,
+      36
+    ],
+    "dialog": null,
+    "list": [
+      41,
+      2757,
+      618,
+      173
+    ],
+    "extend": [
+      500,
+      2772,
+      106,
+      28
+    ],
+    "register": [
+      41,
+      2945,
+      101,
+      28
+    ],
+    "menu": null
+  },
+  "share": {
+    "shell": 100,
+    "title": 0.1,
+    "rowKb": 28.8,
+    "rowSso": 24.1,
+    "rowAudit": 8.2,
+    "rowMarket": 8.1,
+    "rowTold": 8.6,
+    "rowApps": 10.3,
+    "headApps": 1.3,
+    "openRow": 28.8,
+    "save": 0.1,
+    "list": 5,
+    "extend": 0.1,
+    "register": 0.1
+  }
+}

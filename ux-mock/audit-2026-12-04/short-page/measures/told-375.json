@@ -1,0 +1,182 @@
+{
+  "area": {
+    "readingWords": 54,
+    "sentences": [
+      "Every agent that connects gets this at the start of each session, whatever it may read in ",
+      "Acme Engineering: processes, runbooks and customer playbooks. Look here first for anything"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Edit description"
+      ],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 20,
+      "11.5": 411,
+      "12.5": 16
+    },
+    "textStyles": 5,
+    "boxes": 3
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 99,
+  "controls": 8,
+  "filled": [],
+  "fontSizes": {
+    "13": 96,
+    "15": 10,
+    "11.5": 530,
+    "12.5": 16
+  },
+  "fontWeights": {
+    "400": 514,
+    "500": 32,
+    "600": 106
+  },
+  "boxes": 9,
+  "shadows": 0,
+  "prose": [
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        33,
+        403,
+        309,
+        69
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 17,
+      "count": 6
+    },
+    {
+      "x": 33,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 6,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "Deployment",
+          "box": [
+            16,
+            32,
+            88,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "14": 4
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      375,
+      777
+    ],
+    "title": [
+      16,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      16,
+      72,
+      343,
+      64
+    ],
+    "rowSso": [
+      16,
+      148,
+      343,
+      46
+    ],
+    "rowAudit": [
+      16,
+      206,
+      343,
+      46
+    ],
+    "rowMarket": [
+      16,
+      263,
+      343,
+      64
+    ],
+    "rowTold": [
+      16,
+      339,
+      343,
+      348
+    ],
+    "rowApps": [
+      16,
+      699,
+      343,
+      46
+    ],
+    "headApps": [
+      17,
+      700,
+      341,
+      44
+    ],
+    "openRow": [
+      16,
+      339,
+      343,
+      348
+    ],
+    "save": null,
+    "dialog": null,
+    "list": null,
+    "extend": null,
+    "register": null,
+    "menu": null
+  },
+  "share": {
+    "shell": 86.3,
+    "title": 0.6,
+    "rowKb": 6.5,
+    "rowSso": 4.6,
+    "rowAudit": 4.6,
+    "rowMarket": 6.5,
+    "rowTold": 35.4,
+    "rowApps": 4.6,
+    "headApps": 4.4,
+    "openRow": 35.4
+  }
+}

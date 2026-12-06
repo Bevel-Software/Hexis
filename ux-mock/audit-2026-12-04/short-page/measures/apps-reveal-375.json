@@ -1,0 +1,183 @@
+{
+  "area": {
+    "readingWords": 34,
+    "sentences": [
+      "Save the secret for Acme Copilot (EU) now",
+      "Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration",
+      "Lost it? Use New secret in the ⋯ menu on its row."
+    ],
+    "choices": 0,
+    "toCopy": 1,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 60,
+      "12.5": 247,
+      "11.5": 29
+    },
+    "textStyles": 5,
+    "boxes": 1
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1.07,
+  "words": 53,
+  "controls": 3,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 60,
+    "12.5": 247,
+    "11.5": 29
+  },
+  "fontWeights": {
+    "400": 276,
+    "500": 19,
+    "600": 41
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 33,
+      "count": 5
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 1,
+    "25": 1,
+    "76": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy client secret",
+  "rects": {
+    "shell": [
+      0,
+      0,
+      375,
+      965
+    ],
+    "title": [
+      16,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      16,
+      72,
+      343,
+      64
+    ],
+    "rowSso": [
+      16,
+      148,
+      343,
+      46
+    ],
+    "rowAudit": [
+      16,
+      206,
+      343,
+      46
+    ],
+    "rowMarket": [
+      16,
+      263,
+      343,
+      64
+    ],
+    "rowTold": [
+      16,
+      339,
+      343,
+      64
+    ],
+    "rowApps": [
+      16,
+      416,
+      343,
+      517
+    ],
+    "headApps": [
+      17,
+      417,
+      341,
+      62
+    ],
+    "openRow": [
+      16,
+      416,
+      343,
+      517
+    ],
+    "save": null,
+    "dialog": [
+      16,
+      276,
+      343,
+      347
+    ],
+    "list": [
+      33,
+      553,
+      309,
+      319
+    ],
+    "extend": [
+      46,
+      682,
+      106,
+      28
+    ],
+    "register": [
+      33,
+      888,
+      101,
+      28
+    ],
+    "menu": null
+  },
+  "share": {
+    "shell": 100,
+    "title": 0.6,
+    "rowKb": 6.5,
+    "rowSso": 4.6,
+    "rowAudit": 4.6,
+    "rowMarket": 6.5,
+    "rowTold": 6.5,
+    "rowApps": 49.2,
+    "headApps": 6.3,
+    "openRow": 49.2,
+    "dialog": 35.3,
+    "list": 29.2,
+    "extend": 0.9,
+    "register": 0.4
+  }
+}

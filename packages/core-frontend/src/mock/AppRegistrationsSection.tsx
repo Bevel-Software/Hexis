@@ -150,7 +150,10 @@ const SOON_DOT = <span aria-hidden className="mr-1.5 inline-block size-1.5 round
 /** What a row says about its secret, in words, with the page's own date formatter. */
 function secretLine(r: Registration, noExpiry: boolean, failed: boolean, lean = false): string {
   // A failure is said on the registration it was for, where its button is, with the next step.
-  if (failed) return 'Could not extend the secret, sign‑ins still fail. Try again';
+  if (failed)
+    return lean
+      ? 'Could not extend the secret, sign‑ins still fail'
+      : 'Could not extend the secret, sign‑ins still fail. Try again';
   if (noExpiry) return `Registered ${formatRelativeTime(r.registeredAt)}`;
   // One line per row in the lean variant: how many people it hits is said where it matters, on the broken one.
   if (r.secret === 'expired' && lean)
@@ -253,26 +256,57 @@ export function AppRegistrationsSection({
   const soon = rows.filter((r) => r.secret === 'soon').length;
   const hit = rows.filter((r) => r.secret === 'expired').reduce((n, r) => n + r.users, 0);
   // Beside the title, the worst state wins, so an admin scrolling past sees what needs them.
+  // A closed row is all the admin sees of the section, so it names the app: that says what kind of thing
+  // is registered here, and which one needs them. Open, the list below names them, and the head only counts.
+  const firstExpired = rows.find((r) => r.secret === 'expired');
+  const firstSoon = rows.find((r) => r.secret === 'soon');
+  const soonDays = firstSoon ? Math.round((firstSoon.expiresAt - now) / DAY) : 0;
   const status = failedToLoad ? (
-    'Could not load'
+    lean ? (
+      <span className="font-medium text-danger">Could not load</span>
+    ) : (
+      'Could not load'
+    )
   ) : expired > 0 ? (
     <span className="font-medium text-danger">
-      {expired} secret{expired > 1 ? 's' : ''} expired
-      {/* A closed row is all the admin sees of it: say how many people it hits. */}
-      {lean && `, ${hit}\u00a0people affected`}
+      <span data-mock-open-only>
+        {expired} secret{expired > 1 ? 's' : ''} expired
+      </span>
+      {lean && (
+        <span data-mock-closed-only>
+          {expired === 1
+            ? `Secret expired: ${firstExpired!.name} fails for ${hit}\u00a0people`
+            : `${expired} secrets expired: their apps fail for ${hit}\u00a0people`}
+        </span>
+      )}
     </span>
   ) : soon > 0 ? (
     <span className="font-medium text-ink">
       {SOON_DOT}
-      {lean && soon === 1
-        ? `1 secret expires in ${Math.round((rows.find((r) => r.secret === 'soon')!.expiresAt - now) / DAY)}\u00a0days`
-        : `${soon} secret${soon > 1 ? 's expire' : ' expires'} soon`}
+      <span data-mock-open-only>
+        {lean && soon === 1
+          ? `1 secret expires in ${soonDays}\u00a0days`
+          : `${soon} secret${soon > 1 ? 's expire' : ' expires'} soon`}
+      </span>
+      {lean && (
+        <span data-mock-closed-only>
+          {soon === 1 ? `${firstSoon!.name}: secret expires in ${soonDays}\u00a0days` : `${soon} secrets expire soon`}
+        </span>
+      )}
     </span>
   ) : rows.length > 0 ? (
-    `${rows.length} active`
+    lean ? (
+      rows.length === 1 ? (
+        rows[0]!.name
+      ) : (
+        `${rows[0]!.name} and ${rows.length - 1} more`
+      )
+    ) : (
+      `${rows.length} active`
+    )
   ) : (
-    // A closed row always says something: with nothing registered, that.
-    lean && 'None yet'
+    // A closed row always says something: with nothing registered, that, and that nothing is owed.
+    lean && 'Optional, no apps registered'
   );
 
   const canExtend = !noExpiry && rows.some((r) => r.secret === 'expired' || r.secret === 'soon');
@@ -332,7 +366,6 @@ export function AppRegistrationsSection({
     return () => node.remove();
   }, []);
   const needsAdmin = !noExpiry && (expired > 0 || soon > 0);
-  const firstSoon = rows.find((r) => r.secret === 'soon');
   const topLine =
     expired > 0
       ? `App registrations: the secret of ${rows
@@ -466,7 +499,7 @@ export function AppRegistrationsSection({
                           <MenuItem role="menuitem">
                             <span className="flex items-center gap-2">
                               <Eye size={14} />
-                              Show setup values
+                              Show client ID and URLs
                             </span>
                           </MenuItem>
                           <MenuItem role="menuitem" tone="danger">
@@ -561,16 +594,16 @@ export function AppRegistrationsSection({
             />
           </label>
           <label className="flex flex-col gap-1.5">
-            <span className="text-meta text-ink-muted">Redirect URL, not needed for Copilot</span>
+            <span className="text-meta text-ink-muted">Redirect URL, only if the agent’s setup shows one</span>
             <TextField
               value={redirect}
               onChange={(e) => setRedirect(e.target.value)}
-              placeholder="From the agent’s settings"
+              placeholder="Microsoft Copilot needs none"
             />
           </label>
           {screen === 'register-failed' && (
             <Banner tone="danger" role="alert">
-              Could not register {NEW.name}. Try again.
+              Could not register {NEW.name}. Try again.
             </Banner>
           )}
         </div>
@@ -617,11 +650,11 @@ export function AppRegistrationsSection({
         </div>
       </Dialog>
 
-      {/* "Show setup values" in the menu: the same values, any time, and where the secret went. */}
+      {/* "Show client ID and URLs" in the menu: the same values, any time, and where the secret went. */}
       <Dialog
         open={screen === 'values'}
         onClose={() => {}}
-        title={`Setup values for ${SAMPLE[1]!.name}`}
+        title={`Client ID and URLs for ${SAMPLE[1]!.name}`}
         size="xl"
         footer={<Button>Done</Button>}
       >

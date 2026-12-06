@@ -1,0 +1,301 @@
+{
+ "baseUrl": "http://127.0.0.1:5181",
+ "out": ".",
+ "height": 812,
+ "scale": 1,
+ "timeout": 8000,
+ "widths": [
+  375
+ ],
+ "area": ".mock-shell",
+ "states": [
+  {
+   "name": "closed-h812",
+   "goto": "/mock-app-reg.html?s=open",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "section.mock-row >> nth=5"
+    },
+    {
+     "wait": 500
+    }
+   ],
+   "area": ".mock-shell",
+   "rects": {
+    "shell": ".mock-shell",
+    "title": "h1",
+    "rowKb": "section.mock-row >> nth=0",
+    "rowSso": "section.mock-row >> nth=1",
+    "rowAudit": "section.mock-row >> nth=2",
+    "rowMarket": "section.mock-row >> nth=3",
+    "rowTold": "section.mock-row >> nth=4",
+    "rowApps": "[data-testid=\"app-registrations-row\"]",
+    "headApps": "[data-testid=\"app-registrations-row\"] > .mock-head",
+    "openRow": "section.mock-row[data-open]",
+    "save": ".mock-save button",
+    "dialog": "[role=\"dialog\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register app\"]",
+    "menu": "[role=\"menu\"]"
+   }
+  },
+  {
+   "name": "closed-soon-h812",
+   "goto": "/mock-app-reg.html?s=extended",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "section.mock-row >> nth=5"
+    },
+    {
+     "wait": 500
+    }
+   ],
+   "area": ".mock-shell",
+   "rects": {
+    "shell": ".mock-shell",
+    "title": "h1",
+    "rowKb": "section.mock-row >> nth=0",
+    "rowSso": "section.mock-row >> nth=1",
+    "rowAudit": "section.mock-row >> nth=2",
+    "rowMarket": "section.mock-row >> nth=3",
+    "rowTold": "section.mock-row >> nth=4",
+    "rowApps": "[data-testid=\"app-registrations-row\"]",
+    "headApps": "[data-testid=\"app-registrations-row\"] > .mock-head",
+    "openRow": "section.mock-row[data-open]",
+    "save": ".mock-save button",
+    "dialog": "[role=\"dialog\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register app\"]",
+    "menu": "[role=\"menu\"]"
+   }
+  },
+  {
+   "name": "closed-ok-h812",
+   "goto": "/mock-app-reg.html?s=ok",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "section.mock-row >> nth=5"
+    },
+    {
+     "wait": 500
+    }
+   ],
+   "area": ".mock-shell",
+   "rects": {
+    "shell": ".mock-shell",
+    "title": "h1",
+    "rowKb": "section.mock-row >> nth=0",
+    "rowSso": "section.mock-row >> nth=1",
+    "rowAudit": "section.mock-row >> nth=2",
+    "rowMarket": "section.mock-row >> nth=3",
+    "rowTold": "section.mock-row >> nth=4",
+    "rowApps": "[data-testid=\"app-registrations-row\"]",
+    "headApps": "[data-testid=\"app-registrations-row\"] > .mock-head",
+    "openRow": "section.mock-row[data-open]",
+    "save": ".mock-save button",
+    "dialog": "[role=\"dialog\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register app\"]",
+    "menu": "[role=\"menu\"]"
+   }
+  },
+  {
+   "name": "closed-error-h812",
+   "goto": "/mock-app-reg.html?s=error",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "section.mock-row >> nth=5"
+    },
+    {
+     "wait": 500
+    }
+   ],
+   "area": ".mock-shell",
+   "rects": {
+    "shell": ".mock-shell",
+    "title": "h1",
+    "rowKb": "section.mock-row >> nth=0",
+    "rowSso": "section.mock-row >> nth=1",
+    "rowAudit": "section.mock-row >> nth=2",
+    "rowMarket": "section.mock-row >> nth=3",
+    "rowTold": "section.mock-row >> nth=4",
+    "rowApps": "[data-testid=\"app-registrations-row\"]",
+    "headApps": "[data-testid=\"app-registrations-row\"] > .mock-head",
+    "openRow": "section.mock-row[data-open]",
+    "save": ".mock-save button",
+    "dialog": "[role=\"dialog\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register app\"]",
+    "menu": "[role=\"menu\"]"
+   }
+  },
+  {
+   "name": "closed-fresh-h812",
+   "goto": "/mock-app-reg.html?d=fresh&s=empty",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "section.mock-row >> nth=5"
+    },
+    {
+     "wait": 500
+    }
+   ],
+   "area": ".mock-shell",
+   "rects": {
+    "shell": ".mock-shell",
+    "title": "h1",
+    "rowKb": "section.mock-row >> nth=0",
+    "rowSso": "section.mock-row >> nth=1",
+    "rowAudit": "section.mock-row >> nth=2",
+    "rowMarket": "section.mock-row >> nth=3",
+    "rowTold": "section.mock-row >> nth=4",
+    "rowApps": "[data-testid=\"app-registrations-row\"]",
+    "headApps": "[data-testid=\"app-registrations-row\"] > .mock-head",
+    "openRow": "section.mock-row[data-open]",
+    "save": ".mock-save button",
+    "dialog": "[role=\"dialog\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register app\"]",
+    "menu": "[role=\"menu\"]"
+   }
+  },
+  {
+   "name": "closed-unverified-h812",
+   "goto": "/mock-app-reg.html?d=unverified&s=ok",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "section.mock-row >> nth=5"
+    },
+    {
+     "wait": 500
+    }
+   ],
+   "area": ".mock-shell",
+   "rects": {
+    "shell": ".mock-shell",
+    "title": "h1",
+    "rowKb": "section.mock-row >> nth=0",
+    "rowSso": "section.mock-row >> nth=1",
+    "rowAudit": "section.mock-row >> nth=2",
+    "rowMarket": "section.mock-row >> nth=3",
+    "rowTold": "section.mock-row >> nth=4",
+    "rowApps": "[data-testid=\"app-registrations-row\"]",
+    "headApps": "[data-testid=\"app-registrations-row\"] > .mock-head",
+    "openRow": "section.mock-row[data-open]",
+    "save": ".mock-save button",
+    "dialog": "[role=\"dialog\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register app\"]",
+    "menu": "[role=\"menu\"]"
+   }
+  },
+  {
+   "name": "closed-unsaved-h812",
+   "goto": "/mock-app-reg.html?s=ok&u=audit",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "section.mock-row >> nth=5"
+    },
+    {
+     "wait": 500
+    }
+   ],
+   "area": ".mock-shell",
+   "rects": {
+    "shell": ".mock-shell",
+    "title": "h1",
+    "rowKb": "section.mock-row >> nth=0",
+    "rowSso": "section.mock-row >> nth=1",
+    "rowAudit": "section.mock-row >> nth=2",
+    "rowMarket": "section.mock-row >> nth=3",
+    "rowTold": "section.mock-row >> nth=4",
+    "rowApps": "[data-testid=\"app-registrations-row\"]",
+    "headApps": "[data-testid=\"app-registrations-row\"] > .mock-head",
+    "openRow": "section.mock-row[data-open]",
+    "save": ".mock-save button",
+    "dialog": "[role=\"dialog\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register app\"]",
+    "menu": "[role=\"menu\"]"
+   }
+  },
+  {
+   "name": "apps-open-h812",
+   "goto": "/mock-app-reg.html?s=open&o=apps",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "section.mock-row >> nth=5"
+    },
+    {
+     "wait": 500
+    }
+   ],
+   "area": "[data-testid=\"app-registrations-row\"]",
+   "rects": {
+    "shell": ".mock-shell",
+    "title": "h1",
+    "rowKb": "section.mock-row >> nth=0",
+    "rowSso": "section.mock-row >> nth=1",
+    "rowAudit": "section.mock-row >> nth=2",
+    "rowMarket": "section.mock-row >> nth=3",
+    "rowTold": "section.mock-row >> nth=4",
+    "rowApps": "[data-testid=\"app-registrations-row\"]",
+    "headApps": "[data-testid=\"app-registrations-row\"] > .mock-head",
+    "openRow": "section.mock-row[data-open]",
+    "save": ".mock-save button",
+    "dialog": "[role=\"dialog\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register app\"]",
+    "menu": "[role=\"menu\"]"
+   }
+  },
+  {
+   "name": "apps-long-h812",
+   "goto": "/mock-app-reg.html?s=long&o=apps",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "section.mock-row >> nth=5"
+    },
+    {
+     "wait": 500
+    }
+   ],
+   "area": "[data-testid=\"app-registrations-row\"]",
+   "rects": {
+    "shell": ".mock-shell",
+    "title": "h1",
+    "rowKb": "section.mock-row >> nth=0",
+    "rowSso": "section.mock-row >> nth=1",
+    "rowAudit": "section.mock-row >> nth=2",
+    "rowMarket": "section.mock-row >> nth=3",
+    "rowTold": "section.mock-row >> nth=4",
+    "rowApps": "[data-testid=\"app-registrations-row\"]",
+    "headApps": "[data-testid=\"app-registrations-row\"] > .mock-head",
+    "openRow": "section.mock-row[data-open]",
+    "save": ".mock-save button",
+    "dialog": "[role=\"dialog\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register app\"]",
+    "menu": "[role=\"menu\"]"
+   }
+  }
+ ]
+}

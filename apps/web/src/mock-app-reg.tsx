@@ -4,10 +4,11 @@
 //
 //   ?s=       the section's state (see AppRegScreen); ?s=today is the page as it ships.
 //   ?v=short  the chosen design and the default: every section a closed row, the leaner section.
-//   ?o=       rows to open, comma separated: kb, sso, audit, marketplace, told, apps.
-//   ?u=       a row drawn with unsaved changes (same keys).
+//   ?o=       the row that starts open: kb, sso, audit, marketplace, told or apps. A link ending #marketplace or
+//             #app-registrations opens that row too.
+//   ?u=       a row drawn with an edit that is not saved: audit or kb. &save=saving|saved|failed is where its Save stands.
 //   ?d=fresh  a deployment where little is set yet; ?d=unverified  sign-on not verified yet.
-//   ?v=long   the first audited design (long page, line at the top); ?v=lean  the leaner section on it.
+//   ?v=long   the first audited design (long page, line at the top), kept for comparison.
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import './index.css'
@@ -89,7 +90,7 @@ const [{ DeploymentPage }, { ConfirmProvider }, { AdminContext }, { AuthContext 
 const user = { id: 'u1', email: 'dana.admin@acme.com', name: 'Dana Admin' }
 const admin = { isAdmin: true, isAdminLoading: false, unreadCount: 0, lastSeen: null, markSeen() {}, refresh() {}, rolesBroken: false }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const registry = s === 'today' ? EMPTY_REGISTRY : { ...EMPTY_REGISTRY, deploymentPanel: () => <AppRegistrationsSection screen={s as any} lean={v === 'lean' || v === 'short'} notice={v !== 'short'} /> }
+const registry = s === 'today' ? EMPTY_REGISTRY : { ...EMPTY_REGISTRY, deploymentPanel: () => <AppRegistrationsSection screen={s as any} lean={v === 'short'} notice={v !== 'short'} /> }
 
 createRoot(document.getElementById('root')!).render(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -116,21 +117,20 @@ createRoot(document.getElementById('root')!).render(
 if (v === 'short' && s !== 'today') {
   const { shortDeploymentPage } = await import('../../../packages/core-frontend/src/mock/shortDeploymentPage')
   // What each existing section says when closed: its value, or what needs the admin.
-  // The start of the organisation's own description, cut at a word: the row shows what agents are told.
-  const said = String((answers['/api/agent/instructions'] as { preamble: string }).preamble)
-  const quote = said.length > 44 ? `${said.slice(0, said.lastIndexOf(' ', 44))}…` : said
+  const save = (params.get('save') ?? undefined) as 'saving' | 'saved' | 'failed' | undefined
+  // Each status starts with its state. What can wait says so, on every row alike.
   const statuses = {
     kb: 'Connected to git.acme.com/acme/knowledge',
     sso: fresh ? 'Optional, not set up' : d === 'unverified' ? { text: 'Microsoft, unverified', tone: 'wait' as const } : 'Microsoft, verified',
-    audit: fresh ? 'Kept forever' : 'Kept 365 days',
-    marketplace: fresh ? 'Optional, not registered with Claude' : 'People can add skills as Claude plugins',
-    told: fresh ? 'No description yet' : `“${quote}”`,
+    audit: fresh ? 'Records kept forever' : save === 'saved' ? 'Records kept 90 days' : 'Records kept 365 days',
+    marketplace: fresh ? 'Optional, off' : 'On: your people can add skills as Claude plugins',
+    told: fresh ? 'Optional, no description of the knowledge base' : 'Includes your description of the knowledge base',
   }
   const list = (name: string) => (params.get(name) ?? '').split(',').filter(Boolean)
   // Once the page's own sections are there.
   const wait = window.setInterval(() => {
     if (!document.querySelector('[data-testid=agent-instructions-section]') || !document.querySelector('#marketplace')) return
     window.clearInterval(wait)
-    shortDeploymentPage({ open: list('o'), unsaved: list('u'), statuses })
+    shortDeploymentPage({ open: list('o')[0], unsaved: list('u'), save, statuses })
   }, 50)
 }

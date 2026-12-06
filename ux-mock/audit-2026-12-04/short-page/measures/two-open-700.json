@@ -1,0 +1,298 @@
+{
+  "area": {
+    "readingWords": 108,
+    "sentences": [
+      "The Audit log records which tools, skills and capabilities each connected agent uses. Choo",
+      "How many days an agent’s recorded calls stay in the Audit log before they are removed. Lea",
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, none of its 14 people can sign in"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [
+        "Save"
+      ],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register app"
+      ],
+      "quiet": 9
+    },
+    "textSizes": {
+      "13": 149,
+      "14": 3,
+      "15": 10,
+      "11.5": 461,
+      "12.5": 319
+    },
+    "textStyles": 11,
+    "boxes": 11
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1.05,
+  "words": 161,
+  "controls": 14,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 149,
+    "14": 3,
+    "15": 10,
+    "11.5": 461,
+    "12.5": 319
+  },
+  "fontWeights": {
+    "400": 613,
+    "500": 223,
+    "600": 106
+  },
+  "boxes": 11,
+  "shadows": 0,
+  "prose": [
+    {
+      "words": 25,
+      "text": "The Audit log records which tools, skills and capabilities each connected agent uses. Choose how long those records are kept; unset, they are kept forever.",
+      "box": [
+        41,
+        236,
+        473,
+        36
+      ]
+    },
+    {
+      "words": 30,
+      "text": "How many days an agent’s recorded calls stay in the Audit log before they are removed. Leave it blank, or enter 0, to keep them forever. Applies without a resta",
+      "box": [
+        41,
+        350,
+        618,
+        33
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "How many days an agent’s recorded calls stay in th",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        350,
+        618,
+        33
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        625,
+        702,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        625,
+        759,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        625,
+        816,
+        14,
+        14
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 25,
+      "count": 6
+    },
+    {
+      "x": 54,
+      "count": 6
+    },
+    {
+      "x": 41,
+      "count": 5
+    },
+    {
+      "x": 618,
+      "count": 3
+    },
+    {
+      "x": 500,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 25,
+      "onLine": 6,
+      "off": 24,
+      "by": -1,
+      "items": [
+        {
+          "text": "Deployment",
+          "box": [
+            24,
+            32,
+            88,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "14": 4
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      700,
+      946
+    ],
+    "title": [
+      24,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      24,
+      72,
+      652,
+      46
+    ],
+    "rowSso": [
+      24,
+      130,
+      652,
+      46
+    ],
+    "rowAudit": [
+      24,
+      187,
+      652,
+      265
+    ],
+    "rowMarket": [
+      24,
+      464,
+      652,
+      46
+    ],
+    "rowTold": [
+      24,
+      522,
+      652,
+      46
+    ],
+    "rowApps": [
+      24,
+      579,
+      652,
+      334
+    ],
+    "headApps": [
+      25,
+      580,
+      650,
+      44
+    ],
+    "openRow": [
+      24,
+      187,
+      652,
+      265
+    ],
+    "save": [
+      597,
+      400,
+      62,
+      36
+    ],
+    "dialog": null,
+    "list": [
+      41,
+      680,
+      618,
+      173
+    ],
+    "extend": [
+      500,
+      695,
+      106,
+      28
+    ],
+    "register": [
+      41,
+      868,
+      101,
+      28
+    ],
+    "menu": null
+  },
+  "share": {
+    "shell": 100,
+    "title": 0.3,
+    "rowKb": 4.7,
+    "rowSso": 4.7,
+    "rowAudit": 27.4,
+    "rowMarket": 4.7,
+    "rowTold": 4.7,
+    "rowApps": 33.2,
+    "headApps": 4.5,
+    "openRow": 27.4,
+    "save": 0.4,
+    "list": 16.9,
+    "extend": 0.5,
+    "register": 0.5
+  }
+}

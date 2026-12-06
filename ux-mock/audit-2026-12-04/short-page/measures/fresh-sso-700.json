@@ -1,0 +1,363 @@
+{
+  "area": {
+    "readingWords": 120,
+    "sentences": [
+      "Optional, and you can add it later. Lets people sign in with the account they already have",
+      "From your identity provider. Entra, Okta, Google Workspace, Auth0 and others all publish o",
+      "From the application you registered with the provider.",
+      "Issued alongside the application ID. Stored encrypted, and never shown again.",
+      "Checks the provider address, then the application ID and secret, with the provider.",
+      "Only people with an address at these domains can sign in through this provider. Separate s"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 4,
+    "actions": {
+      "filled": [
+        "Save"
+      ],
+      "outlined": [
+        "Test sign-in configuration"
+      ],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 18,
+      "11.5": 670,
+      "12.5": 237
+    },
+    "textStyles": 10,
+    "boxes": 7
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1.31,
+  "words": 170,
+  "controls": 9,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 43,
+    "15": 10,
+    "11.5": 710,
+    "12.5": 237
+  },
+  "fontWeights": {
+    "400": 774,
+    "500": 177,
+    "600": 49
+  },
+  "boxes": 9,
+  "shadows": 1,
+  "prose": [
+    {
+      "words": 39,
+      "text": "Only people with an address at these domains can sign in through this provider. Separate several with commas. Leave blank to allow any address: safe with a prov",
+      "box": [
+        41,
+        738,
+        618,
+        50
+      ]
+    }
+  ],
+  "smallTargets": [
+    {
+      "name": "Advanced(sensible defaults; open only if you need to change one)",
+      "box": [
+        56,
+        815,
+        588,
+        18
+      ]
+    }
+  ],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "Not configured",
+      "ratio": 2.35,
+      "size": 12.5,
+      "colour": "#a3a099",
+      "on": "#f4f3f0",
+      "box": [
+        102,
+        557,
+        90,
+        15
+      ]
+    },
+    {
+      "text": "Checks the provider address, then the application ",
+      "ratio": 2.35,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#f4f3f0",
+      "box": [
+        58,
+        626,
+        447,
+        17
+      ]
+    },
+    {
+      "text": "(sensible defaults; open only if you need to chang",
+      "ratio": 2.35,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#f4f3f0",
+      "box": [
+        123,
+        817,
+        308,
+        14
+      ]
+    },
+    {
+      "text": "Redirect URI: http://127.0.0.1:5181/api/auth/oidc/",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        220,
+        618,
+        17
+      ]
+    },
+    {
+      "text": "http://127.0.0.1:5181/api/auth/oidc/callback",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        115,
+        221,
+        305,
+        14
+      ]
+    },
+    {
+      "text": "From your identity provider. Entra, Okta, Google W",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        316,
+        618,
+        17
+      ]
+    },
+    {
+      "text": "From the application you registered with the provi",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        411,
+        618,
+        17
+      ]
+    },
+    {
+      "text": "Issued alongside the application ID. Stored encryp",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        506,
+        618,
+        17
+      ]
+    },
+    {
+      "text": "Only people with an address at these domains can s",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        738,
+        618,
+        50
+      ]
+    },
+    {
+      "text": "Status: Not configured",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        58,
+        556,
+        584,
+        18
+      ]
+    },
+    {
+      "text": "Advanced(sensible defaults; open only if you need ",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        56,
+        815,
+        588,
+        18
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 41,
+      "count": 10
+    },
+    {
+      "x": 58,
+      "count": 3
+    },
+    {
+      "x": 25,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 58,
+      "onLine": 3,
+      "off": 56,
+      "by": -2,
+      "items": [
+        {
+          "text": "Advanced(sensible defaults; open only if",
+          "box": [
+            56,
+            815,
+            588,
+            18
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "4": 4,
+    "6": 1,
+    "37": 3,
+    "174": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      700,
+      1175
+    ],
+    "title": [
+      24,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      24,
+      72,
+      652,
+      46
+    ],
+    "rowSso": [
+      24,
+      130,
+      652,
+      784
+    ],
+    "rowAudit": [
+      24,
+      925,
+      652,
+      46
+    ],
+    "rowMarket": [
+      24,
+      983,
+      652,
+      46
+    ],
+    "rowTold": [
+      24,
+      1040,
+      652,
+      46
+    ],
+    "rowApps": [
+      24,
+      1098,
+      652,
+      46
+    ],
+    "headApps": [
+      25,
+      1099,
+      650,
+      44
+    ],
+    "openRow": [
+      24,
+      130,
+      652,
+      784
+    ],
+    "save": [
+      597,
+      861,
+      62,
+      36
+    ],
+    "dialog": null,
+    "list": null,
+    "extend": null,
+    "register": null,
+    "menu": null
+  },
+  "share": {
+    "shell": 100,
+    "title": 0.3,
+    "rowKb": 4.7,
+    "rowSso": 79.7,
+    "rowAudit": 0,
+    "rowMarket": 0,
+    "rowTold": 0,
+    "rowApps": 0,
+    "headApps": 0,
+    "openRow": 79.7,
+    "save": 0.4
+  }
+}

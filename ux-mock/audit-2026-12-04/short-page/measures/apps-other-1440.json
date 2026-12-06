@@ -1,0 +1,179 @@
+{
+  "area": {
+    "readingWords": 10,
+    "sentences": [
+      "Redirect URL, not needed for Copilot"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 2,
+    "actions": {
+      "filled": [
+        "Register"
+      ],
+      "outlined": [],
+      "quiet": 2
+    },
+    "textSizes": {
+      "13": 29,
+      "11.5": 40
+    },
+    "textStyles": 4,
+    "boxes": 1
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 12,
+  "controls": 5,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Register"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 29,
+    "11.5": 40
+  },
+  "fontWeights": {
+    "400": 40,
+    "500": 14,
+    "600": 15
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 513,
+      "count": 5
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "6": 2,
+    "12": 1,
+    "27": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Name",
+  "rects": {
+    "shell": [
+      336,
+      0,
+      768,
+      726
+    ],
+    "title": [
+      360,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      360,
+      72,
+      720,
+      46
+    ],
+    "rowSso": [
+      360,
+      130,
+      720,
+      46
+    ],
+    "rowAudit": [
+      360,
+      187,
+      720,
+      46
+    ],
+    "rowMarket": [
+      360,
+      245,
+      720,
+      46
+    ],
+    "rowTold": [
+      360,
+      302,
+      720,
+      46
+    ],
+    "rowApps": [
+      360,
+      360,
+      720,
+      334
+    ],
+    "headApps": [
+      361,
+      361,
+      718,
+      44
+    ],
+    "openRow": [
+      360,
+      360,
+      720,
+      334
+    ],
+    "save": null,
+    "dialog": [
+      496,
+      316,
+      448,
+      268
+    ],
+    "list": [
+      377,
+      460,
+      686,
+      173
+    ],
+    "extend": [
+      904,
+      475,
+      106,
+      28
+    ],
+    "register": [
+      377,
+      649,
+      101,
+      28
+    ],
+    "menu": null
+  },
+  "share": {
+    "shell": 43,
+    "title": 0.2,
+    "rowKb": 2.5,
+    "rowSso": 2.5,
+    "rowAudit": 2.5,
+    "rowMarket": 2.5,
+    "rowTold": 2.5,
+    "rowApps": 18.6,
+    "headApps": 2.4,
+    "openRow": 18.6,
+    "dialog": 9.3,
+    "list": 9.1,
+    "extend": 0.2,
+    "register": 0.2
+  }
+}

@@ -1,0 +1,190 @@
+{
+  "area": {
+    "readingWords": 61,
+    "sentences": [
+      "Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register i",
+      "Not registered yet. People are told an admin has to set this up."
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Mark as registered"
+      ],
+      "outlined": [],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 11,
+      "11.5": 72,
+      "12.5": 361
+    },
+    "textStyles": 5,
+    "boxes": 1
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 104,
+  "controls": 8,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Mark as registered"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 96,
+    "15": 10,
+    "11.5": 170,
+    "12.5": 361
+  },
+  "fontWeights": {
+    "400": 477,
+    "500": 54,
+    "600": 106
+  },
+  "boxes": 7,
+  "shadows": 0,
+  "prose": [
+    {
+      "words": 48,
+      "text": "Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register it once with your Claude organization, then mark it registered below: u",
+      "box": [
+        377,
+        293,
+        473,
+        73
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 361,
+      "count": 6
+    },
+    {
+      "x": 377,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 361,
+      "onLine": 6,
+      "off": 360,
+      "by": -1,
+      "items": [
+        {
+          "text": "Deployment",
+          "box": [
+            360,
+            32,
+            88,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "14": 4
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      336,
+      0,
+      768,
+      624
+    ],
+    "title": [
+      360,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      360,
+      72,
+      720,
+      46
+    ],
+    "rowSso": [
+      360,
+      130,
+      720,
+      46
+    ],
+    "rowAudit": [
+      360,
+      187,
+      720,
+      46
+    ],
+    "rowMarket": [
+      360,
+      245,
+      720,
+      233
+    ],
+    "rowTold": [
+      360,
+      489,
+      720,
+      46
+    ],
+    "rowApps": [
+      360,
+      547,
+      720,
+      46
+    ],
+    "headApps": [
+      361,
+      548,
+      718,
+      44
+    ],
+    "openRow": [
+      360,
+      245,
+      720,
+      233
+    ],
+    "save": null,
+    "dialog": null,
+    "list": null,
+    "extend": null,
+    "register": null,
+    "menu": null
+  },
+  "share": {
+    "shell": 37,
+    "title": 0.2,
+    "rowKb": 2.5,
+    "rowSso": 2.5,
+    "rowAudit": 2.5,
+    "rowMarket": 12.9,
+    "rowTold": 2.5,
+    "rowApps": 2.5,
+    "headApps": 2.4,
+    "openRow": 12.9
+  }
+}

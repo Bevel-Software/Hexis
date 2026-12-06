@@ -1,0 +1,111 @@
+{
+ "baseUrl": "http://127.0.0.1:5181",
+ "out": ".",
+ "height": 900,
+ "scale": 1,
+ "timeout": 8000,
+ "widths": [
+  1440,
+  375
+ ],
+ "area": ".mock-shell",
+ "states": [
+  {
+   "name": "x-fresh-audit-marketplace",
+   "goto": "/mock-app-reg.html?d=fresh&s=empty&o=audit,marketplace",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "section.mock-row >> nth=5"
+    },
+    {
+     "wait": 500
+    }
+   ],
+   "area": ".mock-shell",
+   "rects": {
+    "shell": ".mock-shell",
+    "title": "h1",
+    "rowKb": "section.mock-row >> nth=0",
+    "rowSso": "section.mock-row >> nth=1",
+    "rowAudit": "section.mock-row >> nth=2",
+    "rowMarket": "section.mock-row >> nth=3",
+    "rowTold": "section.mock-row >> nth=4",
+    "rowApps": "[data-testid=\"app-registrations-row\"]",
+    "headApps": "[data-testid=\"app-registrations-row\"] > .mock-head",
+    "openRow": "section.mock-row[data-open]",
+    "save": ".mock-save button",
+    "dialog": "[role=\"dialog\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register app\"]",
+    "menu": "[role=\"menu\"]"
+   }
+  },
+  {
+   "name": "x-three-forms-open",
+   "goto": "/mock-app-reg.html?s=open&o=sso,audit,apps",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "section.mock-row >> nth=5"
+    },
+    {
+     "wait": 500
+    }
+   ],
+   "area": ".mock-shell",
+   "rects": {
+    "shell": ".mock-shell",
+    "title": "h1",
+    "rowKb": "section.mock-row >> nth=0",
+    "rowSso": "section.mock-row >> nth=1",
+    "rowAudit": "section.mock-row >> nth=2",
+    "rowMarket": "section.mock-row >> nth=3",
+    "rowTold": "section.mock-row >> nth=4",
+    "rowApps": "[data-testid=\"app-registrations-row\"]",
+    "headApps": "[data-testid=\"app-registrations-row\"] > .mock-head",
+    "openRow": "section.mock-row[data-open]",
+    "save": ".mock-save button",
+    "dialog": "[role=\"dialog\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register app\"]",
+    "menu": "[role=\"menu\"]"
+   }
+  },
+  {
+   "name": "x-three-forms-open-tall",
+   "goto": "/mock-app-reg.html?s=open&o=sso,audit,apps",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "section.mock-row >> nth=5"
+    },
+    {
+     "wait": 500
+    }
+   ],
+   "area": ".mock-shell",
+   "rects": {
+    "shell": ".mock-shell",
+    "title": "h1",
+    "rowKb": "section.mock-row >> nth=0",
+    "rowSso": "section.mock-row >> nth=1",
+    "rowAudit": "section.mock-row >> nth=2",
+    "rowMarket": "section.mock-row >> nth=3",
+    "rowTold": "section.mock-row >> nth=4",
+    "rowApps": "[data-testid=\"app-registrations-row\"]",
+    "headApps": "[data-testid=\"app-registrations-row\"] > .mock-head",
+    "openRow": "section.mock-row[data-open]",
+    "save": ".mock-save button",
+    "dialog": "[role=\"dialog\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register app\"]",
+    "menu": "[role=\"menu\"]"
+   },
+   "tall": true
+  }
+ ]
+}

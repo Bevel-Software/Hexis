@@ -1,0 +1,262 @@
+{
+  "area": {
+    "readingWords": 93,
+    "sentences": [
+      "The Audit log records which tools, skills and capabilities each connected agent uses. Choo",
+      "How many days an agent’s recorded calls stay in the Audit log before they are removed. Lea",
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, none of its 14 people can sign in"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [
+        "Save"
+      ],
+      "outlined": [
+        "Extend 1 year"
+      ],
+      "quiet": 7
+    },
+    "textSizes": {
+      "13": 112,
+      "14": 1,
+      "15": 10,
+      "11.5": 410,
+      "12.5": 294
+    },
+    "textStyles": 10,
+    "boxes": 9
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1.31,
+  "words": 161,
+  "controls": 10,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 112,
+    "14": 1,
+    "15": 10,
+    "11.5": 410,
+    "12.5": 294
+  },
+  "fontWeights": {
+    "400": 585,
+    "500": 136,
+    "600": 106
+  },
+  "boxes": 9,
+  "shadows": 0,
+  "prose": [
+    {
+      "words": 25,
+      "text": "The Audit log records which tools, skills and capabilities each connected agent uses. Choose how long those records are kept; unset, they are kept forever.",
+      "box": [
+        33,
+        254,
+        309,
+        73
+      ]
+    },
+    {
+      "words": 30,
+      "text": "How many days an agent’s recorded calls stay in the Audit log before they are removed. Leave it blank, or enter 0, to keep them forever. Applies without a resta",
+      "box": [
+        33,
+        405,
+        309,
+        50
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "How many days an agent’s recorded calls stay in th",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        33,
+        405,
+        309,
+        50
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        844,
+        14,
+        14
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 17,
+      "count": 6
+    },
+    {
+      "x": 33,
+      "count": 4
+    },
+    {
+      "x": 46,
+      "count": 3
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 6,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "Deployment",
+          "box": [
+            16,
+            32,
+            88,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "14": 4
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      375,
+      1180
+    ],
+    "title": [
+      16,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      16,
+      72,
+      343,
+      64
+    ],
+    "rowSso": [
+      16,
+      148,
+      343,
+      46
+    ],
+    "rowAudit": [
+      16,
+      206,
+      343,
+      318
+    ],
+    "rowMarket": [
+      16,
+      536,
+      343,
+      64
+    ],
+    "rowTold": [
+      16,
+      612,
+      343,
+      64
+    ],
+    "rowApps": [
+      16,
+      688,
+      343,
+      460
+    ],
+    "headApps": [
+      17,
+      689,
+      341,
+      62
+    ],
+    "openRow": [
+      16,
+      206,
+      343,
+      318
+    ],
+    "save": [
+      280,
+      471,
+      62,
+      36
+    ],
+    "dialog": null,
+    "list": [
+      33,
+      826,
+      309,
+      261
+    ],
+    "extend": [
+      46,
+      898,
+      106,
+      28
+    ],
+    "register": [
+      33,
+      1103,
+      101,
+      28
+    ],
+    "menu": null
+  },
+  "share": {
+    "shell": 100,
+    "title": 0.6,
+    "rowKb": 6.5,
+    "rowSso": 4.6,
+    "rowAudit": 32.3,
+    "rowMarket": 6.5,
+    "rowTold": 6.5,
+    "rowApps": 21.5,
+    "headApps": 6.3,
+    "openRow": 32.3,
+    "save": 0.7,
+    "list": 6.8,
+    "extend": 0.1,
+    "register": 0
+  }
+}

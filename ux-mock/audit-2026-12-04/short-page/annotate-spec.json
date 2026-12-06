@@ -1,0 +1,422 @@
+[
+ {
+  "image": "screenshots/x-fresh-audit-marketplace-1440.png",
+  "out": "annotated/f44-two-filled-1440.png",
+  "title": "F44. Two rows opened one after the other: two different filled actions on one screen",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     1001,
+     400,
+     62,
+     36
+    ],
+    "label": "Filled action 1",
+    "note": "Save, for Audit log. Nothing was changed."
+   },
+   {
+    "rect": [
+     756,
+     652,
+     138,
+     28
+    ],
+    "label": "Filled action 2",
+    "note": "Mark as registered, for Marketplace."
+   },
+   {
+    "rect": [
+     360,
+     187,
+     720,
+     510
+    ],
+    "label": "Two rows open at once",
+    "note": "Opening Marketplace did not close Audit log. 120 words of help in view."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/all-open-tall-1440.png",
+  "out": "annotated/f44-all-open-tall-1440.png",
+  "title": "F44. All six rows opened, none closed: 3.2 screens at 1440, as long as today's page",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     338,
+     2,
+     764,
+     896
+    ],
+    "label": "The first screen",
+    "note": "One row fills it. The page below is 2 more screens."
+   },
+   {
+    "rect": [
+     361,
+     2533,
+     718,
+     44
+    ],
+    "label": "The expired secret",
+    "note": "Its status is 2.8 screens down. No line at the top says so."
+   },
+   {
+    "rect": [
+     1001,
+     920,
+     62,
+     36
+    ],
+    "label": "Save 1 of 3",
+    "note": "Each open form row has its own filled Save."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/two-open-1440.png",
+  "out": "annotated/f44-two-open-1440.png",
+  "title": "F44. Audit log and App registrations open together: the blue Save leads, the red line is second",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     1001,
+     400,
+     62,
+     36
+    ],
+    "label": "Leads the eye",
+    "note": "A filled Save for a row nobody edited."
+   },
+   {
+    "rect": [
+     390,
+     711,
+     502,
+     17
+    ],
+    "label": "The task",
+    "note": "The expired secret, and its outlined Extend 1 year."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/closed-1440.png",
+  "out": "annotated/f45-f46-f47-closed-1440.png",
+  "title": "F45, F46, F47. Three statuses fresh readers could not read",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     827,
+     260,
+     214,
+     17
+    ],
+    "label": "F45",
+    "note": "Reads as a description. 10 readers could not tell if it is a setting that is on; 5 asked who the people are."
+   },
+   {
+    "rect": [
+     847,
+     375,
+     194,
+     17
+    ],
+    "label": "F46",
+    "note": "Affected how? 3 of 4 readers of this picture asked: locked out, or one feature lost?"
+   },
+   {
+    "rect": [
+     779,
+     317,
+     262,
+     17
+    ],
+    "label": "F47",
+    "note": "A quote cut at a word. 18 readers called it cut off; one opened it first for that reason."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/closed-fresh-1440.png",
+  "out": "annotated/f48-closed-fresh-1440.png",
+  "title": "F48. A fresh deployment: two rows say Optional, so the others read as required",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     935,
+     145,
+     106,
+     17
+    ],
+    "label": "Optional",
+    "note": "Readers skip it."
+   },
+   {
+    "rect": [
+     846,
+     260,
+     195,
+     17
+    ],
+    "label": "Optional",
+    "note": "Readers skip it, and ask what registering gives."
+   },
+   {
+    "rect": [
+     941,
+     317,
+     100,
+     17
+    ],
+    "label": "Read as the to-do",
+    "note": "5 of 5 readers open this first: the only unfinished row not marked optional."
+   },
+   {
+    "rect": [
+     992,
+     375,
+     49,
+     17
+    ],
+    "label": "Needed or not?",
+    "note": "4 readers could not tell whether they need one."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/kb-1440.png",
+  "out": "annotated/f49-kb-1440.png",
+  "title": "F49. Knowledge, skills & tools opened at 1440 by 900: its Save is below the screen",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     360,
+     872,
+     720,
+     26
+    ],
+    "label": "Bottom of the screen",
+    "note": "Save starts at y 920, 20px under this edge. At 375 by 812 it is at y 1175."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/audit-unsaved-1440.png",
+  "out": "annotated/f49-f50-audit-unsaved-1440.png",
+  "title": "F49, F50. An edit that is not saved",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     931,
+     202,
+     110,
+     17
+    ],
+    "label": "F50",
+    "note": "The saved value (Kept 365 days) is gone from the row. Nothing says what 90 replaces."
+   },
+   {
+    "rect": [
+     1001,
+     400,
+     62,
+     36
+    ],
+    "label": "F49",
+    "note": "The same filled Save as in the row with no edit. Its saving, saved and failed states are not drawn."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/x-hash-marketplace-1440.png",
+  "out": "annotated/f51-hash-marketplace-1440.png",
+  "title": "F51. The product's own link, /deployment#marketplace, lands on a closed row",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     360,
+     245,
+     720,
+     46
+    ],
+    "label": "The link's target",
+    "note": "Stays closed. Nothing marks it as the place the link meant."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/closed-h812-375.png",
+  "out": "annotated/f56-closed-375.png",
+  "title": "F56. At 375 the status sits in two places and the rows have two heights",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     33,
+     107,
+     248,
+     17
+    ],
+    "label": "Under the title",
+    "note": "Row 64px tall."
+   },
+   {
+    "rect": [
+     221,
+     163,
+     99,
+     17
+    ],
+    "label": "Beside the title",
+    "note": "Row 46px tall."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/apps-register-failed-375.png",
+  "out": "annotated/f57-register-failed-375.png",
+  "title": "F57. At 375 the failure line leaves one word alone",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     33,
+     486,
+     309,
+     61
+    ],
+    "label": "again.",
+    "note": "Try and again are split across two lines."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/apps-extend-failed-1440.png",
+  "out": "annotated/f54-extend-failed-1440.png",
+  "title": "F54. The line says Try again, the button says Extend 1 year",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     390,
+     491,
+     502,
+     17
+    ],
+    "label": "Try again",
+    "note": "Plain text. One reader could not tell if it is a link."
+   },
+   {
+    "rect": [
+     904,
+     475,
+     106,
+     28
+    ],
+    "label": "The way to try again",
+    "note": "Named differently from what the line asks for."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/apps-register-form-1440.png",
+  "out": "annotated/f52-register-form-1440.png",
+  "title": "F52. The Register dialog: when is a redirect URL needed?",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     513,
+     450,
+     414,
+     17
+    ],
+    "label": "Not needed for Copilot",
+    "note": "Says when not. Two readers could not tell when it is needed, or what Copilot means here."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/apps-menu-1440.png",
+  "out": "annotated/f53-menu-1440.png",
+  "title": "F53. Show setup values: which values, and is the secret one of them?",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     845,
+     608,
+     198,
+     36
+    ],
+    "label": "Show setup values",
+    "note": "Two readers of this build, and two of earlier builds, could not tell whether it shows the secret."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/closed-error-1440.png",
+  "out": "annotated/f55-closed-error-1440.png",
+  "title": "F55. A failure to load is the quietest status on the page",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     962,
+     375,
+     79,
+     17
+    ],
+    "label": "Could not load",
+    "note": "Same grey as Kept 365 days. An expired secret is red, an unverified sign-on has a dot."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/apps-open-1440.png",
+  "out": "annotated/f58-f59-apps-open-1440.png",
+  "title": "F58, F59. The open row",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     847,
+     375,
+     194,
+     17
+    ],
+    "label": "F58",
+    "note": "Said again in red four lines below."
+   },
+   {
+    "rect": [
+     390,
+     491,
+     502,
+     17
+    ],
+    "label": "F58",
+    "note": "The same fact, on the registration it belongs to."
+   },
+   {
+    "rect": [
+     1045,
+     371,
+     22,
+     22
+    ],
+    "label": "F59",
+    "note": "A closed row points right. 15 of 15 readers of the closed page expected a detail page or panel."
+   }
+  ]
+ }
+]

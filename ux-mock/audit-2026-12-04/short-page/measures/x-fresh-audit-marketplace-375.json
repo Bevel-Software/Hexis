@@ -1,0 +1,239 @@
+{
+  "area": {
+    "readingWords": 120,
+    "sentences": [
+      "The Audit log records which tools, skills and capabilities each connected agent uses. Choo",
+      "How many days an agent’s recorded calls stay in the Audit log before they are removed. Lea",
+      "Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register i",
+      "Not registered yet. People are told an admin has to set this up."
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [
+        "Save",
+        "Mark as registered"
+      ],
+      "outlined": [],
+      "quiet": 5
+    },
+    "textSizes": {
+      "13": 83,
+      "15": 10,
+      "11.5": 325,
+      "12.5": 531
+    },
+    "textStyles": 9,
+    "boxes": 7
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1.11,
+  "words": 163,
+  "controls": 9,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 2,
+      "labels": [
+        "Save",
+        "Mark as registered"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 83,
+    "15": 10,
+    "11.5": 325,
+    "12.5": 531
+  },
+  "fontWeights": {
+    "400": 787,
+    "500": 73,
+    "600": 89
+  },
+  "boxes": 7,
+  "shadows": 0,
+  "prose": [
+    {
+      "words": 25,
+      "text": "The Audit log records which tools, skills and capabilities each connected agent uses. Choose how long those records are kept; unset, they are kept forever.",
+      "box": [
+        33,
+        254,
+        309,
+        73
+      ]
+    },
+    {
+      "words": 30,
+      "text": "How many days an agent’s recorded calls stay in the Audit log before they are removed. Leave it blank, or enter 0, to keep them forever. Applies without a resta",
+      "box": [
+        33,
+        405,
+        309,
+        50
+      ]
+    },
+    {
+      "words": 48,
+      "text": "Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register it once with your Claude organization, then mark it registered below: u",
+      "box": [
+        33,
+        584,
+        309,
+        109
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "How many days an agent’s recorded calls stay in th",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        33,
+        405,
+        309,
+        50
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 33,
+      "count": 6
+    },
+    {
+      "x": 17,
+      "count": 5
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 5,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "Deployment",
+          "box": [
+            16,
+            32,
+            88,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "4": 1,
+    "12": 1,
+    "37": 1,
+    "67": 1,
+    "129": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      375,
+      1000
+    ],
+    "title": [
+      16,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      16,
+      72,
+      343,
+      64
+    ],
+    "rowSso": [
+      16,
+      148,
+      343,
+      46
+    ],
+    "rowAudit": [
+      16,
+      206,
+      343,
+      318
+    ],
+    "rowMarket": [
+      16,
+      536,
+      343,
+      317
+    ],
+    "rowTold": [
+      16,
+      865,
+      343,
+      46
+    ],
+    "rowApps": [
+      16,
+      923,
+      343,
+      46
+    ],
+    "headApps": [
+      17,
+      924,
+      341,
+      44
+    ],
+    "openRow": [
+      16,
+      206,
+      343,
+      318
+    ],
+    "save": [
+      280,
+      471,
+      62,
+      36
+    ],
+    "dialog": null,
+    "list": null,
+    "extend": null,
+    "register": null,
+    "menu": null
+  },
+  "share": {
+    "shell": 100,
+    "title": 0.6,
+    "rowKb": 6.5,
+    "rowSso": 4.6,
+    "rowAudit": 32.3,
+    "rowMarket": 32.2,
+    "rowTold": 3.5,
+    "rowApps": 0,
+    "headApps": 0,
+    "openRow": 32.3,
+    "save": 0.7
+  }
+}

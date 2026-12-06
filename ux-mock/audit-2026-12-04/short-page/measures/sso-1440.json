@@ -1,0 +1,350 @@
+{
+  "area": {
+    "readingWords": 119,
+    "sentences": [
+      "Optional, and you can add it later. Lets people sign in with the account they already have",
+      "From your identity provider. Entra, Okta, Google Workspace, Auth0 and others all publish o",
+      "From the application you registered with the provider.",
+      "Issued alongside the application ID. Stored encrypted, and never shown again.",
+      "Checks the provider address, then the application ID and secret, with the provider.",
+      "Only people with an address at these domains can sign in through this provider. Separate s"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 4,
+    "actions": {
+      "filled": [
+        "Save"
+      ],
+      "outlined": [
+        "Test sign-in configuration"
+      ],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 18,
+      "11.5": 669,
+      "12.5": 231
+    },
+    "textStyles": 10,
+    "boxes": 7
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1.26,
+  "words": 172,
+  "controls": 10,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 52,
+    "15": 10,
+    "11.5": 722,
+    "12.5": 231
+  },
+  "fontWeights": {
+    "400": 786,
+    "500": 171,
+    "600": 58
+  },
+  "boxes": 10,
+  "shadows": 1,
+  "prose": [
+    {
+      "words": 39,
+      "text": "Only people with an address at these domains can sign in through this provider. Separate several with commas. Leave blank to allow any address: safe with a prov",
+      "box": [
+        377,
+        710,
+        686,
+        33
+      ]
+    }
+  ],
+  "smallTargets": [
+    {
+      "name": "Advanced(sensible defaults; open only if you need to change one)",
+      "box": [
+        392,
+        770,
+        656,
+        18
+      ]
+    }
+  ],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "Checks the provider address, then the application ",
+      "ratio": 2.35,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#f4f3f0",
+      "box": [
+        586,
+        592,
+        447,
+        17
+      ]
+    },
+    {
+      "text": "(sensible defaults; open only if you need to chang",
+      "ratio": 2.35,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#f4f3f0",
+      "box": [
+        459,
+        772,
+        308,
+        14
+      ]
+    },
+    {
+      "text": "Redirect URI: http://127.0.0.1:5181/api/auth/oidc/",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        377,
+        220,
+        686,
+        17
+      ]
+    },
+    {
+      "text": "http://127.0.0.1:5181/api/auth/oidc/callback",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        451,
+        221,
+        305,
+        14
+      ]
+    },
+    {
+      "text": "From your identity provider. Entra, Okta, Google W",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        377,
+        316,
+        686,
+        17
+      ]
+    },
+    {
+      "text": "From the application you registered with the provi",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        377,
+        411,
+        686,
+        17
+      ]
+    },
+    {
+      "text": "Issued alongside the application ID. Stored encryp",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        377,
+        506,
+        686,
+        17
+      ]
+    },
+    {
+      "text": "Only people with an address at these domains can s",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        377,
+        710,
+        686,
+        33
+      ]
+    },
+    {
+      "text": "Status: Verified",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        394,
+        556,
+        652,
+        18
+      ]
+    },
+    {
+      "text": "Advanced(sensible defaults; open only if you need ",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        392,
+        770,
+        656,
+        18
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 377,
+      "count": 10
+    },
+    {
+      "x": 361,
+      "count": 3
+    },
+    {
+      "x": 394,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 361,
+      "onLine": 3,
+      "off": 360,
+      "by": -1,
+      "items": [
+        {
+          "text": "Deployment",
+          "box": [
+            360,
+            32,
+            88,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "4": 4,
+    "6": 1,
+    "37": 3,
+    "145": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      336,
+      0,
+      768,
+      1130
+    ],
+    "title": [
+      360,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      360,
+      72,
+      720,
+      46
+    ],
+    "rowSso": [
+      360,
+      130,
+      720,
+      738
+    ],
+    "rowAudit": [
+      360,
+      880,
+      720,
+      46
+    ],
+    "rowMarket": [
+      360,
+      937,
+      720,
+      46
+    ],
+    "rowTold": [
+      360,
+      995,
+      720,
+      46
+    ],
+    "rowApps": [
+      360,
+      1052,
+      720,
+      46
+    ],
+    "headApps": [
+      361,
+      1053,
+      718,
+      44
+    ],
+    "openRow": [
+      360,
+      130,
+      720,
+      738
+    ],
+    "save": [
+      1001,
+      815,
+      62,
+      36
+    ],
+    "dialog": null,
+    "list": null,
+    "extend": null,
+    "register": null,
+    "menu": null
+  },
+  "share": {
+    "shell": 53.3,
+    "title": 0.2,
+    "rowKb": 2.5,
+    "rowSso": 41,
+    "rowAudit": 1.1,
+    "rowMarket": 0,
+    "rowTold": 0,
+    "rowApps": 0,
+    "headApps": 0,
+    "openRow": 41,
+    "save": 0.2
+  }
+}

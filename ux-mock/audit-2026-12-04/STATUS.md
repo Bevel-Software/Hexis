@@ -107,5 +107,25 @@ Everything above this line is about the long page. The findings F01 to F43 and t
 
 **The shorter page** is the mock's default now (`?v=short`), with pictures in `../shots-round-5/`. Built by the builder and checked by the builder only: no cut text, no sideways scroll and no console error in 35 states at 1440, 700 and 375; rows reached by Tab in page order, opened and closed by Enter and Space with focus staying on the row. Not yet judged by a reviewer.
 
-**Next:** a full audit of the shorter page by a fresh reviewer, findings numbered from F44.
+**The full audit of the shorter page, in `short-page/`: Not done, 5 of 8** (build `bbe44716`). Rows 4, 5 and 6 fail. Nothing needs the owner. The App registrations section and its dialogs passed their checks and their reads; the earlier findings' checks on the carried-over dialogs hold (listed in that report).
+
+**After it, the builder's repairs.** All unverified by a reviewer.
+
+- F44 (rows pile up): one row open at a time. Opening a row closes the other, and the clicked row stays in view. Driven at 1440 and 375: clicking the six heads in order leaves one open each time.
+- F45, F46, F47, F48 (the row statuses): every status starts with its state. Marketplace "On: your people can add skills as Claude plugins"; What agents are told "Includes your description of the knowledge base"; Audit log "Records kept 365 days". The closed App registrations row names the app: "Secret expired: Acme Copilot fails for 14 people", "Acme Copilot (test): secret expires in 12 days", "Acme Copilot and 2 more". On a fresh deployment all four rows that can wait start with "Optional". Twelve fresh readers saw two steps of this wording; the last step has not been read.
+- F49 (Save): Save is filled only while its row has an edit, and stays in the window while its row runs past it. Three states are drawn by address: `save=saving`, `save=saved` (a "Saved" note, and the row's status shows the new value), `save=failed` ("Could not save. Your change is still here."). A fresh reader of the saved state said it worked and named the three signs.
+- F50: an edit that is not saved reads "Records kept 365 days, unsaved changes".
+- F51: a link ending `#marketplace` or `#app-registrations` opens that row.
+- F52: the field reads "Redirect URL, only if the agent's setup shows one", with the placeholder "Microsoft Copilot needs none".
+- F53: the menu item is "Show client ID and URLs", and the dialog's title follows.
+- F54: the failed line ends at what happened; the button is the next step.
+- F55: "Could not load" is red on the closed row.
+- F56: on a phone every status sits under its title; the six rows are one height in every closed state (a very long app name still takes more lines).
+- F57: "Try again." stays together.
+- F58: open, the row's head only counts ("1 secret expired"); the list below names the people once.
+- F59 (a closed row points right, readers expect a new page): left as it is. The arrow is the one the product's own closed rows use; changing it belongs to that shared part.
+- F60: existing product, report only.
+- From fresh reads after the audit: the row's menu holds actions only (who uses a registration is said in the two confirms); the broken registration's line reads "none of its 14 people can sign in".
+
+**Next:** a full recheck of the shorter page by a fresh reviewer, findings numbered from F61.
 
