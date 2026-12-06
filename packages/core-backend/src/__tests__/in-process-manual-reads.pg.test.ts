@@ -316,7 +316,14 @@ describe.skipIf(!PG_ADMIN_URL)('in-process manual reads core services offer a de
         expect(await refusalOf(thrown)).toEqual(route);
         await expect(thrown).rejects.toBeInstanceOf(BearerRefusedError);
         const cause = await thrown.catch((e: Error) => e.cause);
-        expect(cause instanceof AuthBackendError ? cause.cause : cause).toBe(down);
+        // A session's account lookup wraps the failure; the check behind a
+        // token or a key throws it as it is.
+        if (bearer === session) {
+          expect(cause).toBeInstanceOf(AuthBackendError);
+          expect((cause as AuthBackendError).cause).toBe(down);
+        } else {
+          expect(cause).toBe(down);
+        }
       }
     } finally {
       authService.isActive = isActive;
