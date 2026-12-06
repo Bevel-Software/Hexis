@@ -60,7 +60,9 @@ const PORTAL_URL = 'https://dev.teams.microsoft.com';
 /** Where the values go: Microsoft's portal is a link, so nobody has to look for it. */
 function Place({ r, link = true, short = false }: { r: Registration; link?: boolean; short?: boolean }) {
   if (r.place === COPILOT_PLACE && short) return <>Teams Developer Portal</>;
-  if (r.place !== COPILOT_PLACE || !link) return <>{r.place}</>;
+  if (r.place === COPILOT_PLACE && !link)
+    return <>Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration</>;
+  if (r.place !== COPILOT_PLACE) return <>{r.place}</>;
   return (
     <>
       <a href={PORTAL_URL} target="_blank" rel="noreferrer" className="text-ink underline underline-offset-2">
@@ -207,9 +209,11 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
             }))
           : screen === 'long'
             ? SAMPLE.map((r) => ({ ...r, name: LONG_NAMES[r.id] ?? r.name }))
-            : screen === 'registered' || screen === 'reveal' || screen === 'reveal-values'
-              ? [NEW, ...SAMPLE]
-              : SAMPLE;
+            : screen === 'reveal-other'
+              ? SAMPLE.map((r) => (r.id === 'c' ? { ...r, expiresAt: NEXT_YEAR } : r))
+              : screen === 'registered' || screen === 'reveal' || screen === 'reveal-values'
+                ? [NEW, ...SAMPLE]
+                : SAMPLE;
 
   const expired = rows.filter((r) => r.secret === 'expired').length;
   const soon = rows.filter((r) => r.secret === 'soon').length;
@@ -452,7 +456,7 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
               />
             </label>
             <label className="flex min-w-[216px] flex-1 flex-col gap-1">
-              <span className="text-meta text-ink-muted">Redirect URL, leave empty for Copilot</span>
+              <span className="text-meta text-ink-muted">Redirect URL, not needed for Copilot</span>
               <TextField
                 value={redirect}
                 onChange={(e) => setRedirect(e.target.value)}
@@ -491,7 +495,7 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
             <span className="block">
               For <Place r={made} link={false} />.
               {/* After New secret the old one has already stopped: say so, and what fixes it. */}
-              {screen === 'reveal-other' && ' Sign\u2011ins fail until it is there.'}
+              {screen === 'reveal-other' && ' Sign\u2011ins fail until it is\u00a0there.'}
             </span>
             <span className="block">Lost it? Use New secret in the ⋯ menu on its row.</span>
           </p>
@@ -502,7 +506,11 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
             wrap
           />
           <MoreRow
-            summary="Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+            summary={
+              screen === 'reveal-other'
+                ? 'Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row'
+                : 'Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row'
+            }
             group="reg-values"
             open={screen === 'reveal-values'}
           >

@@ -1,0 +1,172 @@
+{
+  "area": {
+    "readingWords": 46,
+    "sentences": [
+      "Save the secret for Acme Copilot (EU) now",
+      "Teams Developer Portal, OAuth client registration",
+      "Lost it? Use New secret in the ⋯ menu on its row.",
+      "Token endpoint, also the Refresh endpoint"
+    ],
+    "choices": 0,
+    "toCopy": 6,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 6
+    },
+    "textSizes": {
+      "13": 60,
+      "12.5": 357,
+      "11.5": 114
+    },
+    "textStyles": 5,
+    "boxes": 6
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 4.86,
+  "words": 70,
+  "controls": 8,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 60,
+    "12.5": 357,
+    "11.5": 114
+  },
+  "fontWeights": {
+    "400": 471,
+    "500": 19,
+    "600": 41
+  },
+  "boxes": 7,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 33,
+      "count": 10
+    },
+    {
+      "x": 34,
+      "count": 6
+    },
+    {
+      "x": 310,
+      "count": 6
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "8": 1,
+    "12": 1,
+    "25": 1,
+    "54": 2,
+    "72": 2,
+    "76": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy client secret",
+  "rects": {
+    "section": [
+      33,
+      78,
+      309,
+      773
+    ],
+    "notice": [
+      33,
+      -3386,
+      309,
+      80
+    ],
+    "extend": [
+      71,
+      364,
+      106,
+      28
+    ],
+    "register": [
+      58,
+      791,
+      118,
+      36
+    ],
+    "dialog": [
+      16,
+      91,
+      343,
+      719
+    ],
+    "nameField": [
+      58,
+      683,
+      259,
+      36
+    ],
+    "redirectField": [
+      58,
+      747,
+      259,
+      36
+    ],
+    "list": [
+      58,
+      202,
+      259,
+      419
+    ],
+    "save": [
+      195,
+      -296,
+      147,
+      36
+    ],
+    "agentsTold": [
+      33,
+      -212,
+      151,
+      15
+    ],
+    "title": [
+      58,
+      103,
+      122,
+      24
+    ]
+  },
+  "share": {
+    "section": 70.8,
+    "notice": 0,
+    "extend": 0.9,
+    "register": 1.2,
+    "dialog": 73,
+    "nameField": 2.7,
+    "redirectField": 2.7,
+    "list": 32.1,
+    "save": 0,
+    "agentsTold": 0,
+    "title": 0.9
+  }
+}

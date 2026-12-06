@@ -1,0 +1,196 @@
+{
+  "area": {
+    "readingWords": 87,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, sign‑ins fail",
+      "14 people sign in with it, last used 1w ago",
+      "2 people sign in with it, last used 2h ago",
+      "31 people sign in with it, last used 5m ago",
+      "Redirect URL, leave empty for Copilot"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 2,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Registering…"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 61,
+      "14": 3,
+      "15": 17,
+      "11.5": 270,
+      "12.5": 153
+    },
+    "textStyles": 8,
+    "boxes": 6
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 4.78,
+  "words": 672,
+  "controls": 8,
+  "filled": [],
+  "fontSizes": {
+    "13": 61,
+    "14": 3,
+    "15": 17,
+    "11.5": 420,
+    "12.5": 153
+  },
+  "fontWeights": {
+    "400": 443,
+    "500": 194,
+    "600": 17
+  },
+  "boxes": 9,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        293,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        419,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        283,
+        546,
+        14,
+        14
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 71,
+      "count": 11
+    },
+    {
+      "x": 58,
+      "count": 8
+    },
+    {
+      "x": 276,
+      "count": 3
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "8": 2,
+    "21": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "section": [
+      33,
+      151,
+      309,
+      699
+    ],
+    "notice": [
+      33,
+      -3313,
+      309,
+      80
+    ],
+    "extend": [
+      71,
+      363,
+      106,
+      28
+    ],
+    "register": null,
+    "dialog": null,
+    "nameField": [
+      58,
+      682,
+      259,
+      36
+    ],
+    "redirectField": [
+      58,
+      747,
+      259,
+      36
+    ],
+    "list": [
+      58,
+      275,
+      259,
+      345
+    ],
+    "save": [
+      195,
+      -223,
+      147,
+      36
+    ],
+    "agentsTold": [
+      33,
+      -139,
+      151,
+      15
+    ],
+    "title": [
+      58,
+      176,
+      122,
+      24
+    ]
+  },
+  "share": {
+    "section": 64,
+    "notice": 0,
+    "extend": 0.9,
+    "nameField": 2.7,
+    "redirectField": 2.7,
+    "list": 26.5,
+    "save": 0,
+    "agentsTold": 0,
+    "title": 0.9
+  }
+}

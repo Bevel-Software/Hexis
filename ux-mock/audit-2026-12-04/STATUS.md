@@ -85,5 +85,14 @@ The move makes the mock a new layout, so `recheck-2/` judged a page the section 
 
 All unverified by a reviewer.
 
-**Next:** a full recheck by a fresh reviewer.
+**The recheck in `recheck-6/`: Ready to show, 8 of 8** (build `3c59ae4b`). Four findings left open, none failing a row, none needing the owner.
+
+**After it, the builder closed those four:**
+
+- F41: after New secret the closed row reads "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row", and the row behind shows its new expiry. Two fresh readers asked the reviewer's question both answered "only the secret".
+- F42: "is there." stays together at 375 (the reviewer's `check-lines.mjs`: no word alone on a line anywhere).
+- F43: the secret dialog gives the portal's address as plain text, "Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration"; one line at 1440 and 700; focus still opens on "Copy client secret" at three widths.
+- F32: the redirect label reads "Redirect URL, not needed for Copilot", the placeholder "From the agent's settings".
+
+**Next:** a confirming recheck by a fresh reviewer, so the verdict stands on the build the owner sees.
 

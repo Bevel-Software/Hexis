@@ -1,0 +1,51 @@
+[
+  {
+    "image": "screenshots/reveal-other-1440.png",
+    "out": "annotated/f41-reveal-other-1440.png",
+    "title": "After New secret: the closed row still says to paste values that did not change (F41)",
+    "scale": 1,
+    "boxes": [
+      { "rect": [445, 492, 550, 24], "label": "Paste these too", "note": "After New secret only the secret is new. Base URL, Client ID, endpoints and Scope are already in the agent. Two readers could not tell if they must paste them again." },
+      { "rect": [445, 368, 550, 22], "label": "Says the old secret stopped", "note": "New in this build. True, and fits the confirm before it." }
+    ]
+  },
+  {
+    "image": "screenshots/reveal-other-375.png",
+    "out": "annotated/f42-reveal-other-375.png",
+    "title": "At 375 the new sentence leaves \"there.\" alone on its line (F42)",
+    "scale": 1,
+    "boxes": [
+      { "rect": [29, 360, 42, 21], "label": "One word alone", "note": "\"Sign-ins fail until it is / there.\" The team's rule: a phrase never leaves one word alone on its line." }
+    ]
+  },
+  {
+    "image": "screenshots/reveal-1440.png",
+    "out": "annotated/f36-f37-f43-reveal-1440.png",
+    "title": "The secret dialog after Register: F36 and F37 repaired; the place is named but not reachable (F43)",
+    "scale": 1,
+    "boxes": [
+      { "rect": [445, 368, 330, 22], "label": "F36 holds, F43", "note": "Names the page. Plain text (so focus opens on Copy): no link and no address. Two readers did not know where the portal is." },
+      { "rect": [445, 492, 500, 24], "label": "F37 holds", "note": "Says where the values are later. The targeted reader named the menu on the row." }
+    ]
+  },
+  {
+    "image": "screenshots/values-1440.png",
+    "out": "annotated/f38-values-1440.png",
+    "title": "Show setup values: the note names the menu on the row, and wraps with three words on its last line (F38 repaired)",
+    "scale": 1,
+    "boxes": [
+      { "rect": [445, 411, 550, 44], "label": "F38 holds", "note": "Both readers named the menu on the row." },
+      { "rect": [445, 212, 450, 22], "label": "The place is a link here", "note": "Compare with the secret dialog (F43)." }
+    ]
+  },
+  {
+    "image": "screenshots/open-1440.png",
+    "out": "annotated/f32-f39-form-1440.png",
+    "title": "The add form: two label levels now differ (F39 repaired); the redirect field still raises a question (F32)",
+    "scale": 1,
+    "boxes": [
+      { "rect": [334, 741, 120, 24], "label": "F39 holds", "note": "Group label 12.5 medium ink, 16px under the list and 8px over the field labels." },
+      { "rect": [586, 766, 252, 64], "label": "F32 open", "note": "Label says leave it empty for Copilot; the placeholder says take it from the agent's settings. One reader read the two as a contradiction, another did not know what to type." }
+    ]
+  }
+]
