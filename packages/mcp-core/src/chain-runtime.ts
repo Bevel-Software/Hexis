@@ -247,10 +247,12 @@ export function chainCallTimeoutMessage(call: string, allowedMs: number, timeout
  * back into the chain, so the whole explanation is in it.
  */
 function withCallDeadlines(client: CodeModeUtcpClient, timeoutMs: number): CodeModeUtcpClient {
-  const deadline = Date.now() + timeoutMs - CALL_DEADLINE_RESERVE_MS;
+  const callsMayRunMs = Math.max(0, timeoutMs - CALL_DEADLINE_RESERVE_MS);
+  const started = performance.now();
+  const deadline = AbortSignal.timeout(callsMayRunMs);
   const chain = Object.create(client) as CodeModeUtcpClient;
   chain.callTool = async (toolName: string, toolArgs: Record<string, unknown>) => {
-    const allowedMs = Math.max(0, deadline - Date.now());
+    const allowedMs = Math.max(0, callsMayRunMs - (performance.now() - started));
     try {
       return await withinChainDeadline(deadline, () => client.callTool(toolName, toolArgs));
     } catch (err) {

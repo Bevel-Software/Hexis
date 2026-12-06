@@ -5,19 +5,22 @@ import { CallTemplateSerializer, CommunicationProtocol } from '@utcp/sdk';
 import { CodeModeUtcpClient, type CodeModeUtcpClient as Client } from '@utcp/code-mode';
 import { registerManual } from '../dispatch.js';
 import { CHAIN_TIMEOUT_MAX_MS, chainTimeoutMessage, runToolChain } from '../chain-runtime.js';
-import { ranOutOfChainTime } from '../chain-deadline.js';
+import { installChainDeadline, ranOutOfChainTime, withinChainDeadline } from '../chain-deadline.js';
 
 /**
  * How long a tool call inside a chain may run: the time its chain has left,
  * not the http protocol's fixed 30 seconds, and a call cut at that limit says
  * which call it was.
  *
- * Over a real HTTP round-trip, through a real UTCP client and a real isolate,
- * with the request limit read from what the protocol's own request client
- * actually sent. The call over 30 seconds itself is core-backend's loopback
- * test (`mcp.service.test.ts`); here the limits are read rather than waited
- * out.
+ * Over a real HTTP round-trip, through a real UTCP client and a real isolate.
+ * The call over 30 seconds itself is core-backend's loopback test
+ * (`mcp.service.test.ts`); here the protocol's own limit is lowered to
+ * {@link LIBRARY_LIMIT_MS}, so that running past it takes a fraction of a
+ * second.
  */
+
+/** The http protocol's own request limit while a test runs, in place of its 30 seconds. */
+const LIBRARY_LIMIT_MS = 300;
 
 interface Seen {
   /** The request's connection closed before the server answered it. */
@@ -26,11 +29,11 @@ interface Seen {
 
 let server: Server | undefined;
 let client: Client | undefined;
-let ejectLimits: (() => void) | undefined;
+let restoreLibraryLimit: (() => void) | undefined;
 
 afterEach(async () => {
-  ejectLimits?.();
-  ejectLimits = undefined;
+  restoreLibraryLimit?.();
+  restoreLibraryLimit = undefined;
   await client?.close().catch(() => {});
   client = undefined;
   if (server) {
@@ -41,10 +44,11 @@ afterEach(async () => {
 });
 
 /**
- * A server with one tool, `NS.wait`, that answers after `body.ms`
- * milliseconds, and a client that has it registered.
+ * A server with two tools, and a client that has them registered: `NS.wait`
+ * answers after `body.ms` milliseconds, and `NS.trickle` answers at once and
+ * keeps sending its answer, a piece every 50 ms, for `body.ms` milliseconds.
  */
-async function serve(): Promise<{ seen: Seen[] }> {
+async function serve(): Promise<{ seen: Seen[]; base: string }> {
   const seen: Seen[] = [];
   let base = '';
   server = createServer((req, res) => {
@@ -58,24 +62,22 @@ async function serve(): Promise<{ seen: Seen[] }> {
           JSON.stringify({
             utcp_version: '1.1.0',
             manual_version: '1.0.0',
-            tools: [
-              {
-                name: 'wait',
-                description: 'Answers after `ms` milliseconds.',
-                inputs: {
-                  type: 'object',
-                  properties: { body: { type: 'object', properties: { ms: { type: 'number' } } } },
-                },
-                outputs: { type: 'object', properties: {} },
-                tags: [],
-                tool_call_template: {
-                  call_template_type: 'http',
-                  http_method: 'POST',
-                  url: `${base}/wait`,
-                  content_type: 'application/json',
-                },
+            tools: ['wait', 'trickle'].map((name) => ({
+              name,
+              description: `Takes \`ms\` milliseconds.`,
+              inputs: {
+                type: 'object',
+                properties: { body: { type: 'object', properties: { ms: { type: 'number' } } } },
               },
-            ],
+              outputs: { type: 'object', properties: {} },
+              tags: [],
+              tool_call_template: {
+                call_template_type: 'http',
+                http_method: 'POST',
+                url: `${base}/${name}`,
+                content_type: 'application/json',
+              },
+            })),
           }),
         );
         return;
@@ -88,6 +90,16 @@ async function serve(): Promise<{ seen: Seen[] }> {
           });
         }),
       });
+      if (url.pathname === '/trickle') {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        const piece = setInterval(() => res.write('.'), 50);
+        const end = setTimeout(() => res.end(), ms);
+        res.on('close', () => {
+          clearInterval(piece);
+          clearTimeout(end);
+        });
+        return;
+      }
       const timer = setTimeout(() => {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ waited: ms }));
@@ -106,49 +118,38 @@ async function serve(): Promise<{ seen: Seen[] }> {
     content_type: 'application/json',
   });
   expect(await registerManual(client, manual)).toEqual({ ok: true });
-  return { seen };
+  return { seen, base };
 }
 
-/** The request limit (`timeout`, ms) of every request the http protocol completes from here on. */
-function recordLimits(): number[] {
-  const limits: number[] = [];
-  const axios = (CommunicationProtocol.communicationProtocols['http'] as unknown as {
-    _axiosInstance: {
-      interceptors: { response: { use(f: (r: { config: { timeout?: number } }) => unknown): number; eject(id: number): void } };
-    };
-  })._axiosInstance;
-  const id = axios.interceptors.response.use((response) => {
-    limits.push(response.config.timeout ?? 0);
-    return response;
-  });
-  ejectLimits = () => axios.interceptors.response.eject(id);
-  return limits;
+/** Lower the http protocol's own request limit to {@link LIBRARY_LIMIT_MS} until the test ends. */
+function lowerLibraryLimit(): void {
+  const defaults = (CommunicationProtocol.communicationProtocols['http'] as unknown as {
+    _axiosInstance: { defaults: { timeout?: number } };
+  })._axiosInstance.defaults;
+  const was = defaults.timeout;
+  defaults.timeout = LIBRARY_LIMIT_MS;
+  restoreLibraryLimit = () => {
+    defaults.timeout = was;
+  };
 }
 
 describe('a tool call inside a chain', () => {
-  it('may run for the time the chain has left, not for the protocol\'s fixed 30 seconds', async () => {
+  it('may run for the time the chain has left, past the protocol\'s own limit', async () => {
     await serve();
-    const limits = recordLimits();
-    const outcome = await runToolChain(client!, 'return NS.wait({ body: { ms: 0 } });', 90_000);
-    expect(outcome).toMatchObject({ ok: true, result: { waited: 0 } });
-    expect(limits).toHaveLength(1);
-    expect(limits[0]).toBeGreaterThan(85_000);
-    expect(limits[0]).toBeLessThan(90_000);
+    lowerLibraryLimit();
+    const outcome = await runToolChain(client!, 'return NS.wait({ body: { ms: 600 } });', 5_000);
+    expect(outcome).toMatchObject({ ok: true, result: { waited: 600 } });
   });
 
   it('gets its own chain\'s time when two chains run on one client at once', async () => {
     await serve();
-    const limits = recordLimits();
-    const [long, short] = await Promise.all([
-      runToolChain(client!, 'return NS.wait({ body: { ms: 200 } });', 90_000),
-      runToolChain(client!, 'return NS.wait({ body: { ms: 200 } });', 20_000),
+    const [short, long] = await Promise.all([
+      runToolChain(client!, 'return NS.wait({ body: { ms: 2500 } });', 1_500),
+      runToolChain(client!, 'return NS.wait({ body: { ms: 2500 } });', 20_000),
     ]);
-    expect(long.ok && short.ok).toBe(true);
-    const [first, second] = [...limits].sort((a, b) => a - b);
-    expect(first).toBeGreaterThan(15_000);
-    expect(first).toBeLessThan(20_000);
-    expect(second).toBeGreaterThan(85_000);
-    expect(second).toBeLessThan(90_000);
+    expect(short.ok).toBe(false);
+    expect((short as { error: string }).error).toMatch(/`NS\.wait` did not answer within about 1\.\d s, the time left in this chain \(timeout 1500 ms\)/);
+    expect(long).toMatchObject({ ok: true, result: { waited: 2500 } });
   });
 
   it('that runs out of that time is stopped, names itself, and is let go by the server', async () => {
@@ -164,6 +165,16 @@ describe('a tool call inside a chain', () => {
     expect(error).toContain(`raise \`timeout\` (milliseconds, up to a maximum of ${CHAIN_TIMEOUT_MAX_MS})`);
     // The request's connection was closed, so the server can stop working on
     // it, as it does when any caller goes away.
+    expect(seen).toHaveLength(1);
+    await expect(Promise.race([seen[0]!.cutOff.then(() => 'cut off'), delay(500, 'still open')])).resolves.toBe('cut off');
+  });
+
+  it('is stopped at that time also while its answer keeps arriving', async () => {
+    const { seen } = await serve();
+    const started = Date.now();
+    const outcome = await runToolChain(client!, 'return NS.trickle({ body: { ms: 10000 } });', 1_500);
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect((outcome as { error?: string }).error).toMatch(/`NS\.trickle` did not answer within about 1\.\d s, the time left in this chain \(timeout 1500 ms\)/);
     expect(seen).toHaveLength(1);
     await expect(Promise.race([seen[0]!.cutOff.then(() => 'cut off'), delay(500, 'still open')])).resolves.toBe('cut off');
   });
@@ -188,21 +199,41 @@ describe('a chain that runs out of time between calls', () => {
 });
 
 describe('a tool call outside a chain', () => {
-  it('keeps the protocol\'s 30-second limit, also after a chain ran', async () => {
+  it('keeps the protocol\'s own limit and message, also after a chain ran', async () => {
     await serve();
-    const limits = recordLimits();
-    await runToolChain(client!, 'return NS.wait({ body: { ms: 0 } });', 90_000);
-    await client!.callTool('NS.wait', { body: { ms: 0 } });
-    expect(limits).toHaveLength(2);
-    expect(limits[1]).toBe(30_000);
+    lowerLibraryLimit();
+    await runToolChain(client!, 'return NS.wait({ body: { ms: 0 } });', 5_000);
+    await expect(client!.callTool('NS.wait', { body: { ms: 600 } })).rejects.toThrow(
+      `timeout of ${LIBRARY_LIMIT_MS}ms exceeded`,
+    );
+  });
+});
+
+describe('a request a chain bounds', () => {
+  it('still stops for a signal of its own, and that stop is not the chain\'s', async () => {
+    const { base } = await serve();
+    installChainDeadline();
+    const requests = (CommunicationProtocol.communicationProtocols['http'] as unknown as {
+      _axiosInstance: { request(config: object): Promise<unknown> };
+    })._axiosInstance;
+    const own = new AbortController();
+    const started = Date.now();
+    const request = withinChainDeadline(AbortSignal.timeout(5_000), () =>
+      requests.request({ method: 'POST', url: `${base}/wait`, data: { ms: 5_000 }, signal: own.signal }),
+    );
+    setTimeout(() => own.abort(), 100);
+    const err = await request.catch((e: unknown) => e);
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(err).toMatchObject({ code: 'ERR_CANCELED' });
+    expect(ranOutOfChainTime(err)).toBe(false);
   });
 });
 
 describe('ranOutOfChainTime', () => {
-  it('does not claim a timeout of a request no chain bounded', () => {
+  it('does not claim a stop of a request no chain bounded', () => {
+    expect(ranOutOfChainTime({ code: 'ERR_CANCELED', config: { signal: AbortSignal.abort() } })).toBe(false);
     expect(ranOutOfChainTime({ code: 'ECONNABORTED', config: { timeout: 10_000 } })).toBe(false);
-    expect(ranOutOfChainTime({ code: 'ETIMEDOUT' })).toBe(false);
-    expect(ranOutOfChainTime(new Error('timeout of 1000ms exceeded'))).toBe(false);
+    expect(ranOutOfChainTime(new Error('canceled'))).toBe(false);
     expect(ranOutOfChainTime(null)).toBe(false);
   });
 });
