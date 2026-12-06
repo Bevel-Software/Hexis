@@ -85,6 +85,16 @@ function detailOf(files: Record<string, unknown>[]): Record<string, unknown> {
 const BIG = () => detailOf(Array.from({ length: 27 }, (_, i) => addedFile(i)));
 
 let calls: unknown[][] = [];
+/** A merge refused over a save the repository is not known to hold, as the service answers it. */
+const STUCK_REFUSAL = {
+  kind: 'pending-commits',
+  branch: 'me/stuck',
+  pending: 3,
+  needsAttention: '422 the repository host refused the push',
+  stuck: { files: ['knowledge-base/Notes/A.md'], more: 2 },
+  message: 'A save on "me/stuck" failed and the shared repository is not known to hold it.',
+};
+
 /** The name the stub service answers for an asked draft name; a test sets the one it needs. */
 const draftNames = new Map<string, string>();
 /** What the service answers `openChangeRequest` with; a test replaces it. */
@@ -146,6 +156,9 @@ const versionControlService = {
   },
   // Request #9 does not exist. An approval recorded by `approveFile` shows on
   // the next read, as the real detail does.
+  bundleChangeRequestSource: async (number: number) => {
+    calls.push(['bundleChangeRequestSource', number]);
+  },
   getChangeRequestDetail: async (number: number, opts: { fresh?: boolean }) => {
     calls.push(['getChangeRequestDetail', number, opts.fresh]);
     if (number === 9) return null;
@@ -189,6 +202,7 @@ const versionControlService = {
   mergeBranch: async (user: { id: string }, source: string, target: string) => {
     calls.push(['mergeBranch', user.id, source, target]);
     if (source === 'me/conflicting') return { kind: 'conflicts-need-resolution', conflictedPaths: ['A.md'] };
+    if (source === 'me/stuck') return STUCK_REFUSAL;
     if (source === 'me/proposed') {
       throw new OpenChangeRequestBlocksMergeError(source, target, 12);
     }
@@ -275,6 +289,7 @@ const versionControlService = {
     opts: { from?: string; resolutions?: { path: string; content?: string }[]; validateWrite?: (wsPath: string, content: string) => Promise<void> },
   ) => {
     calls.push(['updateBranch', ws, user.id, opts]);
+    if (opts.from === 'me/stuck') return STUCK_REFUSAL;
     // As the service: the caller's write gate is asked for every resolution that brings content.
     for (const r of opts.resolutions ?? []) if (r.content !== undefined && opts.validateWrite) await opts.validateWrite(`knowledge-base/${r.path}`, r.content);
     if (opts.from === 'me/conflicting' && opts.resolutions?.length) {
@@ -430,9 +445,11 @@ describe('registerVersionControlTools', () => {
         expect(Object.keys(inputs.properties).sort()).toEqual(['discardUnmerged', 'dryRun', 'name']);
         expect(inputs.required).toEqual(['name']);
         expect(tool!.tags).toContain('write');
-        // An empty request is closed by the delete; a live one refuses it, linked.
+        // Deleting a draft is how its change request is withdrawn; an empty request
+        // into it is closed too, and a live one into it refuses the delete, linked.
+        expect(tool!.description).toContain('how a change request is WITHDRAWN');
         expect(tool!.description).toContain('proposes nothing is closed');
-        expect(tool!.description).toContain('its author withdraws it or an Admin declines it');
+        expect(tool!.description).toContain('refuses the delete, naming and linking it');
       }
     });
 
@@ -526,7 +543,17 @@ describe('registerVersionControlTools', () => {
       expect(calls.filter((c) => c[0] === 'getChangeRequestDetail')).toEqual([
         ['getChangeRequestDetail', 4, true],
         ['getChangeRequestDetail', 4, true],
+        ['getChangeRequestDetail', 4, true],
       ]);
+      // The caller's own view of the request comes first (one they are not shown has nothing done to its draft);
+      // then what is applied is what was saved: the source draft's saves held in the database are made commits,
+      // and the request is read again at them before anything is approved or merged.
+      const names = calls.map((c) => c[0]);
+      const bundled = names.indexOf('bundleChangeRequestSource');
+      expect(calls[bundled]).toEqual(['bundleChangeRequestSource', 4]);
+      expect(names.indexOf('getChangeRequestDetail')).toBeLessThan(bundled);
+      expect(names.indexOf('getChangeRequestDetail', bundled)).toBeGreaterThan(bundled);
+      expect(names.indexOf('getChangeRequestDetail', bundled)).toBeLessThan(names.indexOf('approveFile'));
     });
 
     it("merge_change_request answers the gate's refusal, and keeps the approval it recorded", async () => {
@@ -622,6 +649,8 @@ describe('registerVersionControlTools', () => {
         expect(res.status, String(number)).toBe(404);
       }
       expect(calls.filter((c) => c[0] === 'getChangeRequestDetail').map((c) => c[1])).toEqual([9]);
+      // Nothing is bundled for a request the caller may not see, nor for one that does not exist.
+      expect(calls.filter((c) => c[0] === 'bundleChangeRequestSource').map((c) => c[1])).toEqual([]);
       expect(approveCalls()).toEqual([]);
       expect(mergeCalls()).toEqual([]);
     });
@@ -649,6 +678,27 @@ describe('registerVersionControlTools', () => {
       const body = JSON.stringify(await res.json());
       expect(body).toContain('#12');
       expect(body).toMatch(/Apply #12 with `merge_change_request`/);
+    });
+
+    it('merge_branch and update_branch hand the caller the stuck files the service named, and document the field', async () => {
+      const base = await start();
+      const merged = await post(`${base}/api/agent/tools/merge_branch`, writeTok(), { source: 'me/stuck', target: 'me/draft' });
+      expect(merged.status).toBe(200);
+      expect(await merged.json()).toEqual({ outcome: STUCK_REFUSAL });
+      const updated = await post(`${base}/api/agent/tools/update_branch`, writeTok(), { branch: 'me/draft', from: 'me/stuck' });
+      expect(updated.status).toBe(200);
+      expect(await updated.json()).toEqual(STUCK_REFUSAL);
+      for (const tools of [await registryRef!.listInternal(), await registryRef!.listExternal()]) {
+        const mergeTool = tools.find((t) => t.name === 'merge_branch')!;
+        const updateTool = tools.find((t) => t.name === 'update_branch')!;
+        const mergeOut = (mergeTool.outputs as { properties: { outcome: { properties: Record<string, unknown> } } }).properties.outcome.properties;
+        const updateOut = (updateTool.outputs as { properties: Record<string, unknown> }).properties;
+        for (const stuck of [mergeOut.stuck, updateOut.stuck] as Array<{ description: string; properties: Record<string, unknown> }>) {
+          expect(Object.keys(stuck.properties)).toEqual(['files', 'more']);
+          expect(stuck.description).toMatch(/at most ten you may read/);
+        }
+        for (const t of [mergeTool, updateTool]) expect(t.description, t.name).toMatch(/`stuck` names the files to save again/);
+      }
     });
 
     it('merge_branch requires both branches', async () => {
@@ -805,6 +855,24 @@ describe('registerVersionControlTools', () => {
       expect(await open(base)).toMatchObject({ number: 7, notified: ['email'] });
       opened = { ...BIG(), notified: [] };
       expect((await open(base)).notified).toEqual([]);
+    });
+
+    it('relays the unowned paths and the owners sentence of an open, and nothing of them when the service has none', async () => {
+      const base = await start();
+      const quiet = await open(base);
+      expect(quiet).not.toHaveProperty('unownedPaths');
+      expect(quiet).not.toHaveProperty('unownedPathsTotal');
+      expect(quiet).not.toHaveProperty('ownersNote');
+      opened = { ...BIG(), notified: [], unownedPaths: ['KnowledgeBase/Pilot/Plan.md'], unownedPathsTotal: 1, ownersNote: 'No owner was notified about 1 changed file because it has no owner.' };
+      expect(await open(base)).toMatchObject({
+        unownedPaths: ['KnowledgeBase/Pilot/Plan.md'],
+        unownedPathsTotal: 1,
+        ownersNote: 'No owner was notified about 1 changed file because it has no owner.',
+      });
+      opened = { ...BIG(), notified: [], ownersNote: 'The owners of the changed files could not be resolved.' };
+      const unresolved = await open(base);
+      expect(unresolved).not.toHaveProperty('unownedPaths');
+      expect(unresolved.ownersNote).toBe('The owners of the changed files could not be resolved.');
     });
 
     it('keeps the 27-file answer under 10,000 characters', async () => {

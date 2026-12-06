@@ -500,10 +500,7 @@ describe('LockingFilesystem — the caller judges under the lock', () => {
     // The dropped path stays OUT of the commit's scope — an unscoped commit
     // there would sweep in whatever another save left dirty on it — and
     // releases untouched, because this batch never wrote a byte to it.
-    expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'batch', [
-      'knowledge-base/a.md',
-      'knowledge-base/c.md',
-    ]);
+    expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'batch', ['knowledge-base/a.md', 'knowledge-base/c.md']);
     expect(versionControl.releaseLockUntouched).toHaveBeenCalledWith('ws-feat', 'feat', 'knowledge-base/b.md', USER);
   });
 
@@ -586,6 +583,16 @@ describe('LockingFilesystem — the caller judges under the lock', () => {
     expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'batch', ['knowledge-base/a.md', 'knowledge-base/c.md']);
     await expect(fs.access(path.join(root, 'knowledge-base/b.md'))).rejects.toThrow();
     expect(await fs.readFile(path.join(root, 'knowledge-base/c.md'), 'utf-8')).toBe('C');
+  });
+
+  it('leaves a batch\'s push to the commit queue only when its context says so (the agent\'s file tools)', async () => {
+    const versionControl = makeVersionControl();
+    const queued = new LockingFilesystem(
+      { basePath: root, contained: true },
+      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, queueBatchPush: true },
+    );
+    await queued.writeFiles([{ path: 'knowledge-base/a.md', content: 'A' }], 'batch');
+    expect(versionControl.commitChanges).toHaveBeenCalledWith('ws-feat', USER, 'batch', ['knowledge-base/a.md'], { push: 'queued' });
   });
 
   it('a `refused` that throws refuses the whole batch with what it threw, untouched', async () => {

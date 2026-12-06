@@ -71,6 +71,9 @@ export {
   omitImagePayloads,
   NOT_JSON_KIND,
   pageInsteadOfJson,
+  type ParkPort,
+  type ParkedResult,
+  howToReadParked,
 } from './results.js';
 
 export {
@@ -83,13 +86,13 @@ export {
   CHAIN_FAILURES_RULE,
   CHAIN_LARGE_RESULTS_RULE,
   type CodeModeMetaToolsOptions,
-  type SpillPort,
   dispatchMetaTool,
 } from './meta-tools.js';
 
 export {
   CHAIN_RUNTIME_PRELUDE,
   CHAIN_TIMEOUT_DEFAULT_MS,
+  CHAIN_TIMEOUT_DESCRIPTION,
   CHAIN_TIMEOUT_MAX_MS,
   CHAIN_TIMEOUT_MIN_MS,
   type ChainNamespaces,
@@ -187,6 +190,7 @@ export {
   NOT_AVAILABLE_TO_CONNECTION,
   connectionRefusal,
   connectionWireOf,
+  unlistedToolAnswer,
   describeConnection,
   type ConnectionScopeWire,
   type ScopeAgent,

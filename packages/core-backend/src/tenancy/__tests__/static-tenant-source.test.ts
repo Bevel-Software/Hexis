@@ -27,7 +27,6 @@ describe('tenantConfigFrom', () => {
     expect(config.externalApiKeyPrefix).toBe('acme2_');
     expect(config.workspacesRoot).toBe(path.resolve('/srv/hexis/workspaces/acme-2'));
     expect(config.backupsRoot).toBe(path.resolve('/srv/hexis/backups/acme-2'));
-    expect(config.spillRoot).toBe(path.resolve('/srv/hexis/tool-chain-spills/acme-2'));
     // Per tenant like the rest: a shared staging root would let one tenant's
     // upload sweep delete another's bytes, and both would be writing ids into
     // one directory.
@@ -71,6 +70,23 @@ describe('tenantConfigFrom', () => {
     // A record naming nothing pins nothing: the setup screen collects it,
     // and the defaults stay defaults rather than becoming "set outside the app".
     expect(tenantConfigFrom(acme, settings).settingsEnv).toEqual({});
+  });
+
+  it('reads an allowed-domain entry the way ALLOWED_EMAIL_DOMAINS is read: one entry may name several domains', () => {
+    // Commas and whitespace inside an entry separate domains, so `["a.com, b.com"]`
+    // means the same two domains here as in the environment variable the record
+    // is handed on as, rather than one domain no email could ever match.
+    const config = tenantConfigFrom(
+      { ...acme, allowedEmailDomains: ['Acme.com, @eu.acme.com', ' globex.test\tinitech.test ', '', ' , '] },
+      settings,
+    );
+    const domains = ['acme.com', 'eu.acme.com', 'globex.test', 'initech.test'];
+    expect(config.allowedEmailDomains).toEqual(domains);
+    expect(config.settingsEnv.ALLOWED_EMAIL_DOMAINS).toBe(domains.join(','));
+    // Entries that name nothing pin nothing.
+    const blank = tenantConfigFrom({ ...acme, allowedEmailDomains: ['', ' , '] }, settings);
+    expect(blank.allowedEmailDomains).toEqual([]);
+    expect(blank.settingsEnv).toEqual({});
   });
 
   it('derives the three secrets from the master key, differently per tenant', () => {

@@ -33,6 +33,44 @@ earlier release added for it — the Skills & Tools sidebar shows that root as
 a file tree now); write a `plugin.json` into every plugin folder that predates
 the manifest. Each is idempotent, so a second start writes nothing.
 
+### A git lock file left by a stopped server is removed (0.46+)
+
+From 0.46 a lock file git left in a branch's working copy when the server
+was stopped mid-write (`index.lock`) is removed by the next write to that
+branch, instead of making every write to it fail until someone deletes it.
+Each git command the server runs there now holds a lock on the working copy
+(`flock`, part of util-linux, which the image ships) for as long as it runs,
+and the file is removed only while none does.
+
+- **Stop the old version before the new one starts.** A version before 0.46
+  runs git without that lock. Left running beside 0.46 — a deployer that
+  starts the new container, waits for it to be healthy and only then stops
+  the old one (a rolling update) — its git can be writing a lock file that
+  0.46 takes for a leftover and removes, which can damage that branch's
+  working copy. The normal `docker compose pull app && up -d` flow already
+  replaces the container. Turn rolling updates off for this one release, or
+  stop the app first. The same holds for rolling back to a version before
+  0.46. Later upgrades need nothing of the kind.
+- **Every container that mounts the volumes runs on one host**, as the
+  shipped compose files have it. The lock does not reach a container on
+  another machine that shares the volume over a file system that does not
+  pass locks between machines.
+
+### The `spills` volume is no longer used (0.44+)
+
+Until 0.43 a tool result too large to return was saved in a folder of its own
+(`tool-chain-spills`, the `spills` volume), where anyone holding its
+reference could read it. From 0.44 it is saved in the calling account's own
+folder of the workspace's `tmp/`, on the `workspaces` volume: only that
+account reads it back, and an hourly job removes it within seven days.
+
+Nothing reads the old folder any more, and nothing empties it. After
+upgrading, take the `spills` mount out of your compose file if you copied an
+older one, and delete the volume (`docker volume rm <project>_spills`) or the
+folder (`tool-chain-spills` beside the workspaces root, or wherever the
+retired `SPILL_ROOT` setting pointed before the upgrade). A reference handed
+out before the upgrade no longer resolves.
+
 ### Several server-workers (0.43+)
 
 From 0.43 one container can run several server processes behind its one port
@@ -263,10 +301,9 @@ The volumes, and what each holds:
   a worktree of. It holds commits that have not been pushed yet, so keep
   this volume with the workspaces volume: a redeploy that loses it while
   keeping the workspaces recreates the working copies from the remote.
-- **spills** — oversized tool results parked for re-reading; ephemeral.
 
 The database dump is the backup that matters. Everything that was pushed
-is in your git remote, so workspace copies re-clone and spills expire. What
+is in your git remote, so workspace copies re-clone. What
 was NOT pushed yet — every local commit not on the remote, whether its push
 failed or is still pending — lives only in
 the repository on the **backups** volume (with the change-review ledger), so

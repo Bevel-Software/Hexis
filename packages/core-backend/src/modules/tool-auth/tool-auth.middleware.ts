@@ -6,6 +6,8 @@ import type { IExternalApiKeyService } from './external-api-key.interface.js';
 import type { AuthService } from '../auth/index.js';
 import { ACCOUNT_DEACTIVATED_MESSAGE, AuthBackendError } from '../auth/index.js';
 import type { InternalTokenService } from './internal-token.service.js';
+import type { ConnectionChoice, IBots, Principal } from '../bots/index.js';
+import { resolveConnectionIdentity, type ConnectionScope } from '../agent-scope/index.js';
 import {
   INVALID_CONNECTION_KEY_CHALLENGE,
   INVALID_CONNECTION_KEY_MESSAGE,
@@ -27,6 +29,11 @@ import {
  */
 export interface ToolAuth {
   source: 'internal' | 'external' | 'session';
+  /**
+   * Whom the call acts as: the person who holds the credential, or — for a
+   * connection made as a bot — the bot's own users row, so every check
+   * downstream is judged for the bot (see `connection`, `madeBy`).
+   */
   userId: string;
   tokenId?: string;
   /** The agent run id carried by a per-run internal token (in-process agent). The external path supplies `sessionId` on the tool body instead. */
@@ -48,12 +55,24 @@ export interface ToolAuth {
    */
   connectionId?: string;
   /**
-   * The agent configuration an EXTERNAL caller's connection was made as — a
-   * connection key's `api_tokens.agent_path`, or the one an `externalProxy`
-   * token carries for an agent connection. Absent is Everything. Every agent
-   * surface resolves it to the connection's scope (`modules/agent-scope`).
+   * What the connection may load, resolved by the verifier on THIS call from
+   * whom it was made as (`modules/agent-scope`). Absent is Myself: an
+   * internal caller, a session, or a connection made as the person. Every
+   * agent surface asks it; none resolves a connection itself.
    */
-  agentPath?: string;
+  connection?: ConnectionScope;
+  /**
+   * The person who made the connection, when it acts as a bot (`userId` is
+   * then the bot's row): recorded beside the bot on what the call does.
+   */
+  madeBy?: Principal;
+  /**
+   * The bot a connection made as a bot names, on a call where it could not
+   * act as it (the bot cannot be used, or the person may no longer act as
+   * it): `userId` is then the person and the connection loads nothing. Kept
+   * so the audit of the refused call still names the bot.
+   */
+  stoppedBotUserId?: string;
   /** Always `'write'` now (the middleware sets it for both internal + external — neither credential carries scope). The read path is dormant until consumer agents are removed. */
   scope: 'read' | 'write';
 }
@@ -81,12 +100,22 @@ const WWW_AUTH = 'Bearer realm="bevel-tools"';
  * route. 403 (authenticated, but not authorized for this surface).
  */
 export const requireInternalSource: RequestHandler = (req, res, next) => {
-  if (req.toolAuth?.source !== 'internal') {
-    res.status(403).json({ error: 'This tool is internal-only.' });
+  const refused = internalOnlyRefusal(req.toolAuth);
+  if (refused) {
+    res.status(refused.status).json({ error: refused.message });
     return;
   }
   next();
 };
+
+/**
+ * The refusal of {@link requireInternalSource}, for a caller resolved in
+ * process: null for the in-app agent's own token, the route's 403 and words
+ * for anyone else. The one place that rule and its words are written.
+ */
+export function internalOnlyRefusal(auth: Pick<ToolAuth, 'source'> | undefined): BearerRefusedError | null {
+  return auth?.source === 'internal' ? null : new BearerRefusedError('This tool is internal-only.', 403);
+}
 
 /**
  * Mirror of `requireInternalSource` for surfaces that must admit ONLY external
@@ -126,7 +155,47 @@ export type VerifyResult =
  * gone or revoked — what `BevelOAuthProvider.liveConnectionChoice` answers.
  */
 export interface ConnectionChoices {
-  liveConnectionChoice(connectionId: string): Promise<{ agentPath: string | null } | null>;
+  liveConnectionChoice(connectionId: string): Promise<ConnectionChoice | null>;
+}
+
+/**
+ * What the verifier resolves a connection made as a bot through: the bots
+ * mechanism, and the person behind a credential that carries only their id.
+ */
+export interface ConnectionIdentities {
+  bots?: Pick<IBots, 'resolveConnection'>;
+  userOf(userId: string): Promise<Principal | null>;
+}
+
+/**
+ * The verified credential's identity, turned into whom its call acts as:
+ * unchanged for Myself; for a bot, the bot's row with the person kept as
+ * `madeBy` — or, when the bot cannot be used or the person may no longer act
+ * as it, the person with a connection that loads nothing. Asked on every call.
+ */
+async function withConnection(
+  auth: ToolAuth,
+  choice: ConnectionChoice,
+  identities: ConnectionIdentities | undefined,
+  knownEmail?: string,
+): Promise<VerifyResult> {
+  if (!choice.botUserId && !choice.agentPath) return { ok: true, auth };
+  // Without the bots mechanism the connection loads nothing whoever made it,
+  // so the person is not looked up: their account being gone is not what
+  // this call is told.
+  const email = identities ? (knownEmail ?? (await identities.userOf(auth.userId))?.email) : (knownEmail ?? '');
+  if (email === undefined) return { ok: false, status: 401, message: 'Your account is no longer available.' };
+  const resolved = await resolveConnectionIdentity(identities?.bots, { id: auth.userId, email }, choice);
+  return {
+    ok: true,
+    auth: {
+      ...auth,
+      userId: resolved.actor.id,
+      connection: resolved.scope,
+      ...(resolved.madeBy ? { madeBy: resolved.madeBy } : {}),
+      ...(!resolved.madeBy && choice.botUserId ? { stoppedBotUserId: choice.botUserId } : {}),
+    },
+  };
 }
 
 /**
@@ -158,6 +227,11 @@ export function createTokenVerifier(
    * the token's own choice stands.
    */
   connections?: ConnectionChoices,
+  /**
+   * How a connection made as a bot is resolved (see {@link withConnection}).
+   * Absent, a credential made as a bot loads nothing.
+   */
+  identities?: ConnectionIdentities,
 ): (token: string | undefined) => Promise<VerifyResult> {
   const missing = { ok: false as const, status: 401, message: 'A connection key or internal token is required' };
   return async (token) => {
@@ -175,41 +249,38 @@ export function createTokenVerifier(
       if (accounts && !(await accounts.isActive(claim.userId))) {
         return { ok: false, status: 401, message: ACCOUNT_DEACTIVATED_MESSAGE };
       }
-      let agentPath = claim.agentPath;
-      if (claim.externalProxy && claim.connectionId && connections) {
+      if (!claim.externalProxy) {
+        return { ok: true, auth: { source: 'internal', userId: claim.userId, sessionId: claim.sessionId, focusedBranch: claim.focusedBranch, scope: 'write' } };
+      }
+      let choice: ConnectionChoice = { botUserId: claim.botUserId ?? null, agentPath: claim.agentPath ?? null };
+      if (claim.connectionId && connections) {
         const live = await connections.liveConnectionChoice(claim.connectionId);
         // A revoked connection's token is dead here too, as it is at the MCP endpoint.
         if (!live) return { ok: false, status: 401, message: 'Access for this agent was revoked' };
-        agentPath = live.agentPath ?? undefined;
+        choice = live;
       }
-      return claim.externalProxy
-        ? {
-            ok: true,
-            auth: {
-              source: 'external',
-              userId: claim.userId,
-              ...(claim.connectionId ? { connectionId: claim.connectionId } : {}),
-              ...(agentPath ? { agentPath } : {}),
-              scope: 'write',
-            },
-          }
-        : { ok: true, auth: { source: 'internal', userId: claim.userId, sessionId: claim.sessionId, focusedBranch: claim.focusedBranch, scope: 'write' } };
+      return withConnection(
+        {
+          source: 'external',
+          userId: claim.userId,
+          ...(claim.connectionId ? { connectionId: claim.connectionId } : {}),
+          scope: 'write',
+        },
+        choice,
+        identities,
+      );
     }
 
     // External API key → external caller. (verifyAndLoadToken may throw → propagates → caller maps to 500.)
     if (externalApiKeyService.looksLikeExternalApiKey(token)) {
       const resolved = await externalApiKeyService.verifyAndLoadToken(token);
       if (resolved) {
-        return {
-          ok: true,
-          auth: {
-            source: 'external',
-            userId: resolved.user.id,
-            tokenId: resolved.tokenId,
-            ...(resolved.agentPath ? { agentPath: resolved.agentPath } : {}),
-            scope: 'write',
-          },
-        };
+        return withConnection(
+          { source: 'external', userId: resolved.user.id, tokenId: resolved.tokenId, scope: 'write' },
+          { botUserId: resolved.botUserId, agentPath: resolved.agentPath },
+          identities,
+          resolved.user.email,
+        );
       }
       // A live key of a switched-off account is told so, not sent to mint another.
       if (await externalApiKeyService.isKeyOfSwitchedOffAccount?.(token)) {
@@ -222,13 +293,19 @@ export function createTokenVerifier(
   };
 }
 
-/** A bearer the verifier refused, with the status the routes answer it. */
+/**
+ * A bearer a route's auth did not admit, with the status and words the route
+ * answers: a refusal of the bearer (401, 403), or, from
+ * {@link answerOutageAsManualRoute}, an outage (500), which is no verdict on
+ * the bearer.
+ */
 export class BearerRefusedError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = 'BearerRefusedError';
   }
 }
@@ -259,6 +336,34 @@ export function createCallerResolver(
 }
 
 /**
+ * The words a manual route answers, with a 500, when the bearer could not be
+ * checked: the account lookup or the key store did not answer.
+ */
+const AUTH_BACKEND_UNAVAILABLE_MESSAGE = 'Authentication backend unavailable';
+
+/**
+ * `resolve`, for a read that stands in for a manual route (the reads core
+ * services offer a deployment for a bearer): an outage is answered as the
+ * route's auth answers it too. Whatever `resolve` throws that is not a refusal
+ * (the account lookup or the key store did not answer) is thrown as a
+ * {@link BearerRefusedError} with the route's 500 and words, the failure kept
+ * as its `cause`. The hosted MCP endpoint's reads do not go through this: they
+ * are handed an outage as it is thrown.
+ */
+export function answerOutageAsManualRoute(
+  resolve: (bearer: string) => Promise<ToolAuth>,
+): (bearer: string) => Promise<ToolAuth> {
+  return async (bearer) => {
+    try {
+      return await resolve(bearer);
+    } catch (err) {
+      if (err instanceof BearerRefusedError) throw err;
+      throw new BearerRefusedError(AUTH_BACKEND_UNAVAILABLE_MESSAGE, 500, { cause: err });
+    }
+  };
+}
+
+/**
  * The one auth gate every tool endpoint applies — a THIN Express adapter over
  * `createTokenVerifier`: parse the bearer header, run the shared verify core,
  * normalize the result to `req.toolAuth` (or the matching status). All auth logic
@@ -269,8 +374,9 @@ export function createToolAuthMiddleware(
   internalTokenService: InternalTokenService,
   accounts?: Pick<AuthService, 'isActive'>,
   connections?: ConnectionChoices,
+  identities?: ConnectionIdentities,
 ): RequestHandler {
-  const verify = createTokenVerifier(externalApiKeyService, internalTokenService, accounts, connections);
+  const verify = createTokenVerifier(externalApiKeyService, internalTokenService, accounts, connections, identities);
   return async (req: Request, res: Response, next: NextFunction) => {
     const header = req.headers.authorization;
     if (!header || !header.toLowerCase().startsWith('bearer ')) {
@@ -311,8 +417,9 @@ export function createManualTokenVerifier(
   internalTokenService: InternalTokenService,
   authService: Pick<AuthService, 'isActive' | 'resolveSession'>,
   connections?: ConnectionChoices,
+  identities?: ConnectionIdentities,
 ): (token: string) => Promise<VerifyResult> {
-  const verify = createTokenVerifier(externalApiKeyService, internalTokenService, authService, connections);
+  const verify = createTokenVerifier(externalApiKeyService, internalTokenService, authService, connections, identities);
   return async (token) => {
     if (internalTokenService.looksLikeInternalToken(token) || externalApiKeyService.looksLikeExternalApiKey(token)) {
       return verify(token);
@@ -346,8 +453,9 @@ export function createManualAuthMiddleware(
   internalTokenService: InternalTokenService,
   authService: Pick<AuthService, 'isActive' | 'resolveSession'>,
   connections?: ConnectionChoices,
+  identities?: ConnectionIdentities,
 ): RequestHandler {
-  const verify = createManualTokenVerifier(externalApiKeyService, internalTokenService, authService, connections);
+  const verify = createManualTokenVerifier(externalApiKeyService, internalTokenService, authService, connections, identities);
   return async (req: Request, res: Response, next: NextFunction) => {
     const header = req.headers.authorization;
     if (!header || !header.toLowerCase().startsWith('bearer ')) {
@@ -365,7 +473,7 @@ export function createManualAuthMiddleware(
       // caller out over it.
       if (err instanceof AuthBackendError) log.error('session account lookup failed:', { err: err.cause });
       else log.error('connection-key verification failed:', { err });
-      res.status(500).json({ error: 'Authentication backend unavailable' });
+      res.status(500).json({ error: AUTH_BACKEND_UNAVAILABLE_MESSAGE });
       return;
     }
     if (!result.ok) {

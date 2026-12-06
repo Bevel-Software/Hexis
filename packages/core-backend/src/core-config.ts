@@ -8,6 +8,7 @@ import { DEFAULT_DB_SCHEMA, assertSchemaName } from './modules/database/connecti
 import { logger } from './shared/logging.js';
 import { hasControlCharacter } from './modules/kb-fs/repo-path.js';
 import { sanitizedPath } from './shared/printable.js';
+import { parseEmailDomainList } from './shared/email-domains.js';
 import { workerSizingFromEnv, workersFromEnv, type StateBackend, type WorkerSizing } from './supervisor/workers-env.js';
 
 const log = logger('config');
@@ -88,7 +89,6 @@ export interface TenantConfig {
   readonly mcpOAuthTokenPrefix: string;
   readonly workspacesRoot: string;
   readonly backupsRoot: string;
-  readonly spillRoot: string;
   readonly agentUploadsRoot: string;
   readonly docExtractCacheRoot: string;
   readonly jwtSecret: string;
@@ -204,13 +204,6 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
    * the two move together when ops point them at a different volume.
    */
   readonly backupsRoot: string;
-  /**
-   * Sibling-to-`workspacesRoot` location for `call_tool_chain` spill files —
-   * oversized tool-chain results parked outside any workspace so any agent (in-
-   * process or external over MCP) can read them back via `read_file`. Ephemeral,
-   * never committed, best-effort GC'd on write.
-   */
-  readonly spillRoot: string;
   /**
    * Sibling-to-`workspacesRoot` location for the bytes an agent uploads with
    * `request_file_upload`, held until `apply_file_upload` lands them (or their
@@ -453,7 +446,6 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
     }
     this.workspacesRoot = process.env.WORKSPACES_ROOT || path.resolve(process.cwd(), 'workspaces');
     this.backupsRoot = process.env.BACKUPS_ROOT || path.resolve(this.workspacesRoot, '..', 'backups');
-    this.spillRoot = process.env.SPILL_ROOT || path.resolve(this.workspacesRoot, '..', 'tool-chain-spills');
     this.agentUploadsRoot =
       process.env.AGENT_UPLOADS_ROOT || path.resolve(this.workspacesRoot, '..', 'agent-uploads');
     this.docExtractCacheRoot =
@@ -538,10 +530,7 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
     this.starterPacksDir = process.env.STARTER_PACKS_DIR || defaultStarterPacksDir();
     this.updateCheckEnabled =
       (process.env.UPDATE_CHECK ?? 'true').trim().toLowerCase() !== 'false';
-    this.allowedEmailDomains = (process.env.ALLOWED_EMAIL_DOMAINS || '')
-      .split(/[\s,]+/)
-      .map((d) => d.trim().toLowerCase().replace(/^[@.]+/, ''))
-      .filter((d) => d.length > 0);
+    this.allowedEmailDomains = parseEmailDomainList(process.env.ALLOWED_EMAIL_DOMAINS || '');
     // Which variable actually supplied the key decides whose name a bad key
     // is reported under: a legacy deploy still on the fallback chain must be
     // told to fix the variable it set, not one it never heard of.

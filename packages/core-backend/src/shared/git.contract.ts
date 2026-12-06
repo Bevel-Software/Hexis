@@ -26,11 +26,16 @@
  * that can never be abandoned cannot satisfy it. Every call made through this
  * port carries one, and the implementation kills the child when it expires.
  *
- * WHAT THIS PORT DOES NOT DO. It does not lock. Serializing git against a
- * clone is the `WorkspaceMutex`'s job, under the canonical workspace id, and
+ * WHAT THIS PORT DOES NOT DO. It does not serialize. Serializing git against
+ * a clone is the `WorkspaceMutex`'s job, under the canonical workspace id, and
  * moving that responsibility here would give the codebase two answers to
  * "which operations exclude each other". A runner is told what to run and
  * where; whether it was safe to run it there was decided before the call.
+ * What it does do in a checkout's folder, on a host with `flock`, is MARK
+ * the command as running there: git runs holding the checkout's flock,
+ * shared, so no two commands wait for each other, and so that the one thing
+ * that must know no git is running there (removing a leftover `index.lock`)
+ * can tell, from any process. That is the flock's only use.
  *
  * It also does not stream. A long-lived child whose output is piped somewhere
  * as it arrives — `git http-backend` serving a clone, `git archive` piped into
@@ -150,7 +155,7 @@ export interface GitRunOptions {
    * batch never has to ride the argv (Windows caps a command line at ~32K
    * characters), and by `cat-file --batch` to name the objects it wants.
    */
-  input?: string;
+  input?: string | Buffer;
   /**
    * Override the runner's default deadline for this one call. For an operation
    * whose legitimate duration is unlike the rest — a first clone of a large
@@ -208,6 +213,14 @@ export class GitRunError extends Error {
   readonly exitCode?: number;
   /** Captured stderr, with any configured git token redacted. */
   readonly stderr?: string;
+  /**
+   * What the command wrote to stdout before it exited non-zero, redacted as
+   * stderr is. For the commands whose non-zero exit IS an answer with a body:
+   * `merge-tree --write-tree` exits 1 for "merged, with conflicts" and
+   * prints the merged tree and the conflicted paths. Absent for a deadline,
+   * and when nothing was written.
+   */
+  readonly stdout?: string;
   /** True when the deadline expired and the child was killed. */
   readonly timedOut: boolean;
 
@@ -217,11 +230,12 @@ export class GitRunError extends Error {
    * walks the cause chain. Everything a caller can act on is on the fields
    * above, redacted.
    */
-  constructor(message: string, opts: { exitCode?: number; stderr?: string; timedOut?: boolean } = {}) {
+  constructor(message: string, opts: { exitCode?: number; stderr?: string; stdout?: string; timedOut?: boolean } = {}) {
     super(message);
     this.name = 'GitRunError';
     this.exitCode = opts.exitCode;
     this.stderr = opts.stderr;
+    this.stdout = opts.stdout;
     this.timedOut = opts.timedOut ?? false;
   }
 }

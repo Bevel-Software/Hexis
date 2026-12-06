@@ -3,6 +3,8 @@ import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InternalTokenService } from '../internal-token.service.js';
 import {
+  BearerRefusedError,
+  answerOutageAsManualRoute,
   createCallerResolver,
   createManualAuthMiddleware,
   createManualTokenVerifier,
@@ -21,6 +23,7 @@ import { AuthBackendError, type AuthService } from '../../auth/index.js';
  * that a test can change: a tool route (`toolAuth`) and a manual route
  * (`manualAuth`, which also accepts an app session).
  */
+/** A path a key was recorded with "as an agent" before bots: with no bots mechanism, its connection loads nothing. */
 const AGENT = 'Agents/narrow.agent';
 
 let server: HttpServer | undefined;
@@ -108,14 +111,18 @@ async function start() {
 }
 
 describe('createCallerResolver', () => {
-  it('resolves a connection key to the caller its route resolves it to, with the key\'s agent', async () => {
-    const { atTheRoute, inProcess } = await start();
+  it('resolves a connection key to the caller its route resolves it to, with the key\'s connection', async () => {
+    const { atTheRoute, inProcess, resolve } = await start();
     for (const key of ['bevel_plain', 'bevel_as_agent']) {
       const route = await atTheRoute(key);
       expect(route.status).toBe(200);
       expect(await inProcess(key)).toEqual(route);
     }
-    expect((await inProcess('bevel_as_agent')).body).toMatchObject({ userId: 'ada', tokenId: 'tok-agent', agentPath: AGENT });
+    expect((await inProcess('bevel_as_agent')).body).toMatchObject({ userId: 'ada', tokenId: 'tok-agent' });
+    expect((await inProcess('bevel_as_agent')).body).not.toHaveProperty('agentPath');
+    // Never the person's access: the connection it resolves to loads nothing.
+    expect((await resolve('bevel_as_agent')).connection?.loadsAnything()).toBe(false);
+    expect((await resolve('bevel_plain')).connection).toBeUndefined();
   });
 
   // A caller with no key (OAuth, or a session): the hosted MCP endpoint mints
@@ -223,5 +230,29 @@ describe('createCallerResolver, handed the verifier the manual routes run', () =
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect((await atTheManualRoute('session_ada')).status).toBe(500);
     await expect(resolveManual('session_ada')).rejects.toBe(lookupDown);
+  });
+});
+
+describe('answerOutageAsManualRoute', () => {
+  // For a read that stands in for a manual route: an outage is thrown with
+  // the route's 500 and words, the failure as its cause; a refusal as it was.
+  it('answers an account lookup and a key store that did not answer as the manual route answers them', async () => {
+    const { atTheManualRoute, resolveManual, storeDown, lookupDown, takeTheAccountsDown, takeTheKeyStoreDown } = await start();
+    const asRoute = answerOutageAsManualRoute(resolveManual);
+    const refused = await atTheManualRoute('session_nobody');
+    expect(refused.status).toBe(401);
+    await expect(asRoute('session_nobody')).rejects.toMatchObject({ status: 401, message: refused.body.error });
+
+    takeTheAccountsDown();
+    takeTheKeyStoreDown();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const [bearer, failure] of [['session_ada', lookupDown], ['bevel_plain', storeDown]] as const) {
+      const route = await atTheManualRoute(bearer);
+      expect(route).toEqual({ status: 500, body: { error: 'Authentication backend unavailable' } });
+      const err = (await asRoute(bearer).catch((e: unknown) => e)) as BearerRefusedError;
+      expect(err).toBeInstanceOf(BearerRefusedError);
+      expect({ status: err.status, body: { error: err.message } }).toEqual(route);
+      expect(err.cause).toBe(failure);
+    }
   });
 });

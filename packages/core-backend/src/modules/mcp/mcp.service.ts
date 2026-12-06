@@ -3,6 +3,7 @@ import { logger } from '../../shared/logging.js';
 
 const log = logger('mcp');
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import type { ConnectionChoice } from '../bots/index.js';
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -57,7 +58,7 @@ import type { KbLayout } from '@bevel-software/platform-shared';
 import { bevelSecretsLoaderConfig, type ForcedRefreshOutcome, type ISecretsVaultService, scopesCovered, userSecretGap } from '../secrets-vault/index.js';
 import { EXTERNAL_KB_MANUAL_NAME } from '../tool-manuals/index.js';
 import type { IToolManualService } from '../tool-manuals/index.js';
-import type { SpillStore } from '../workspace/index.js';
+import type { ParkedResults } from '../workspace/index.js';
 import { installDocumentResponses, installFileBodies, type DocumentResponseRead } from '../code-mode/index.js';
 import type { HiddenToolSource } from '../../shared/hidden-tools.js';
 import { seedBevelHostedManualVars } from '../../shared/utcp-namespace.js';
@@ -73,7 +74,7 @@ import { SharedDefinitions } from './shared-definitions.js';
 import type { ManualInHand } from './manual-in-hand.js';
 import { currentRequest, runInRequest, type McpRequestContext } from './request-context.js';
 import { printable } from '../../shared/printable.js';
-import { withinLoopTime } from '../../shared/loop-time-limit.js';
+import { IN_PROCESS_READ_LIMIT_MS, ownCopyWithinLoopTime } from '../../shared/loop-time-limit.js';
 import {
   composeAgentInstructions,
   prefixToolDescription,
@@ -84,7 +85,7 @@ import {
 import { guideFirstDescription } from '../tool-registry/index.js';
 import {
   CONNECTION_META_KEY,
-  connectionRefusal,
+  unlistedToolAnswer,
   connectionWireOf,
   describeConnection,
   type ConnectionScopeWire,
@@ -108,8 +109,8 @@ export { CONNECTION_META_KEY };
 export interface McpProxyOptions {
   loopbackBaseUrl: string;
   manualName: string;
-  /** Shared spill store for oversized `call_tool_chain` results (parity with the in-process agent). */
-  spillStore: SpillStore;
+  /** Where a caller's oversized results are saved: that caller's own tmp folder (parity with the in-process agent). */
+  parkedResults: ParkedResults;
   /** Public web address of the frontend, for the needs-authorization setup link. */
   publicFrontendUrl: string;
   /**
@@ -255,7 +256,18 @@ export interface McpProxyOptions {
 
 /** Who a request is from — everything the proxy needs, resolved from that request's own bearer. */
 export interface McpCaller {
+  /**
+   * Whom the request acts as: the person, or the bot its connection was made
+   * as — every downstream connector is dialled with THIS identity's secrets
+   * and sign-ins.
+   */
   userId: string;
+  /**
+   * The person the credential belongs to, when `userId` is a bot's: the
+   * loopback credential is minted for them, with the choice, so the loopback
+   * verifier checks again that they may act as the bot. Absent: `userId`.
+   */
+  credentialUserId?: string;
   /** The connection-key id (per-key metering rides on it), or null for an OAuth/JWT bearer. */
   tokenId: string | null;
   /**
@@ -265,13 +277,13 @@ export interface McpCaller {
    */
   connectionId?: string | null;
   /**
-   * The agent configuration the caller's credential connects as (a connection
-   * key's, or an agent connection's), or null for Everything. It rides the
-   * request's loopback identity, so every agent surface behind the loopback
-   * narrows to that agent's scope (`modules/agent-scope`); here it only keys
-   * the surface and words the handshake.
+   * Whom the caller's credential connects as (a connection key's choice, or
+   * an agent connection's): a bot's row or a legacy agent path; absent for
+   * Myself. It rides the request's loopback identity, so every agent surface
+   * behind the loopback acts as the same bot (`modules/bots`); here it only
+   * keys the surface and words the handshake.
    */
-  agentPath?: string | null;
+  connectionChoice?: ConnectionChoice | null;
   /** The raw bearer the request carried. */
   bearer: string;
   /**
@@ -314,19 +326,6 @@ export interface McpSkillReads {
  * milliseconds; only a wedged process ever comes near it.
  */
 const LOOPBACK_TIMEOUT_MS = 15_000;
-
-/**
- * Upper bound on a read made in process (the catalog revision, the manual
- * list, a skill read), as long as the loopback request it replaces was given.
- * The loopback's limit ran on the
- * clock, so a server whose loop was held passed it on a read that needed
- * milliseconds. This one is spent only while the event loop turns: a stretch
- * the loop is held for spends one tick of it, however long the stretch. Under
- * steady load that lets the loop turn it runs on the clock, and the read gets
- * every turn the limit gets. A read that waits on something that never answers
- * still ends, so the request falls back as it did before and does not hang.
- */
-const IN_PROCESS_READ_LIMIT_MS = 15_000;
 
 /**
  * Lifetime of the internal token minted as an OAuth/JWT request's loopback
@@ -401,11 +400,10 @@ interface RequestSurface {
    */
   catalogUnread: boolean;
   /**
-   * The agent the catalog was narrowed to, as `all-tools` reported it —
-   * absent for Everything. A call to a tool not on a narrowed surface is
-   * refused by name and agent rather than as unknown, and a connection whose
-   * agent configuration cannot be used is served nothing, with the sentence that says
-   * why.
+   * The bot the connection acts as, as `all-tools` reported it — absent
+   * for Myself. A call to a platform tool the bot is not offered is refused
+   * by name and bot rather than as unknown, and a connection whose bot cannot
+   * be used is served nothing, with the sentence that says why.
    */
   connection?: ConnectionScopeWire;
 }
@@ -413,7 +411,7 @@ interface RequestSurface {
 /**
  * The `connection` a loopback answer (`all-tools`, `catalog-revision`)
  * carries, as a field to spread: validated at the boundary by the MCP
- * core's reader (HTTP loses the type), and absent for Everything.
+ * core's reader (HTTP loses the type), and absent for Myself.
  */
 function connectionOf(body: unknown): { connection?: ConnectionScopeWire } {
   const connection = connectionWireOf(body);
@@ -718,23 +716,29 @@ export class McpService {
     // The agent the connection was made as rides that token too, so the
     // surfaces behind the loopback narrow to its scope; a connection key
     // carries its own.
-    const agentPath = caller.agentPath || null;
+    const choice = caller.connectionChoice ?? null;
+    const madeAsBot = choice !== null && (choice.botUserId !== null || choice.agentPath !== null);
     const loopbackBearer =
       tokenId == null && this.internalTokens
         ? this.internalTokens.mint(
-            { userId, externalProxy: true, ...(agentPath ? { agentPath } : {}) },
+            {
+              userId: caller.credentialUserId ?? userId,
+              externalProxy: true,
+              ...(choice?.botUserId ? { botUserId: choice.botUserId } : {}),
+              ...(choice?.agentPath ? { agentPath: choice.agentPath } : {}),
+            },
             MCP_LOOPBACK_TOKEN_TTL_MS,
           )
         : bearer;
 
     let instructions: Promise<ComposedAgentInstructions> | undefined;
     const agentInstructions = () => (instructions ??= this.composeAgentInstructions());
-    // What a narrowed connection is told about itself at the handshake: the
-    // agent it is connected as, or why it loads nothing. Read off the catalog
-    // revision (cheap), not the surface (a full discovery). Everything is
-    // told nothing new, so its handshake is exactly what it was.
+    // What a connection made as a bot is told about itself at the handshake:
+    // the bot it acts as, or why it loads nothing. Read off the catalog
+    // revision (cheap), not the surface (a full discovery). Myself is told
+    // nothing new, so its handshake is exactly what it was.
     const connectionLine = async (): Promise<string | null> =>
-      agentPath ? describeConnection((await this.catalogRevisionOf(loopbackBearer)).connection) : null;
+      madeAsBot ? describeConnection((await this.catalogRevisionOf(loopbackBearer)).connection) : null;
     // The Audit log's view of this request — only when the request can be
     // attributed to a key, an agent connection or a page. The catalog names
     // it classifies pooled tools by are the surface's, which is looked up
@@ -750,8 +754,15 @@ export class McpService {
             : null;
     const audit =
       this.auditRecorder && principal
-        ? new RequestAudit(this.auditRecorder, userId, principal, {
+        ? new RequestAudit(this.auditRecorder, caller.credentialUserId ?? userId, principal, {
             kbManualName: EXTERNAL_KB_MANUAL_NAME,
+            // A bot's request names both: the person (above) and the bot —
+            // the bot it was made as, too, when it could not act as it.
+            ...(caller.credentialUserId
+              ? { botUserId: userId }
+              : choice?.botUserId
+                ? { botUserId: choice.botUserId }
+                : {}),
             catalogNames: () => catalogNamesHolder.current,
             loadSkills: () =>
               this.skillListOf(loopbackBearer).then((skills) =>
@@ -810,9 +821,9 @@ export class McpService {
           return undefined;
         }),
       ]);
-      // A connection whose agent configuration cannot be used is served NOTHING — not
-      // Everything — and the one sentence saying why rides the listing's
-      // `_meta` (the handshake carries it too).
+      // A connection whose bot cannot be used is served NOTHING — never the
+      // person's surface — and the one sentence saying why rides the
+      // listing's `_meta` (the handshake carries it too).
       if (connection?.unavailable) {
         return { tools: [], _meta: { [CONNECTION_META_KEY]: connection.unavailable } };
       }
@@ -955,7 +966,7 @@ export class McpService {
       if (META_TOOL_NAMES.has(toolName)) {
         // A meta-tool is the platform's own; its inner tool calls (a chain's)
         // are recorded one by one through the instrumented client.
-        const run = () => this.dispatchMetaTool(client, toolName, args);
+        const run = () => this.dispatchMetaTool(client, toolName, args, userId);
         return audit ? audit.call(toolName, args, run, isErrorResult) : run();
       }
       /**
@@ -1025,7 +1036,7 @@ export class McpService {
         // may well exist, for this person, on another connection.
         return (
           answer ??
-          toolError(connection ? connectionRefusal(toolName, connection) : `Unknown tool "${toolName}".`)
+          toolError(unlistedToolAnswer(toolName, connection))
         );
       }
       const needsAuth = await needsAuthorization(proxied.manualName);
@@ -1036,7 +1047,8 @@ export class McpService {
       // A tool with an MCP App view answers structured content too — the
       // view reads its fields from there.
       const structured = apps !== null && Object.hasOwn(apps.tools, proxied.mcpName);
-      const run = () => this.dispatch(client, proxied, request, extra, structured);
+      const run = () =>
+        this.dispatch(client, proxied, request, extra, catalogNames.get(proxied.manualName) ?? proxied.manualName, userId, structured);
       return audit ? audit.call(proxied.utcpName, args, run, isErrorResult) : run();
     }));
 
@@ -1046,9 +1058,9 @@ export class McpService {
     // progressive disclosure all live ONCE, in those reads, never duplicated
     // here. Neither handler needs the tool catalog.
     // The one prompt that is not a skill is the platform's `onboard`, offered
-    // only on a connection not narrowed to an agent, and only while no skill
-    // takes its name (see `promptsForSkills`).
-    const offerOnboard = agentPath === null;
+    // only on a connection made as the person themselves, and only while no
+    // skill takes its name (see `promptsForSkills`).
+    const offerOnboard = !madeAsBot;
     server.setRequestHandler(ListPromptsRequestSchema, async () => {
       const skills = await this.skillListOf(loopbackBearer);
       const prompts: Prompt[] = promptsForSkills(skills, offerOnboard);
@@ -1154,17 +1166,20 @@ export class McpService {
     const { userId, tokenId } = caller;
     const { revision } = await this.catalogRevisionOf(loopbackBearer);
     if (revision === null) return this.buildSurface(caller, loopbackBearer, 'uncached');
-    // The agent the connection was made as is part of the key: two
-    // connections of one person made as different agents are two surfaces.
-    // (The revision already moves when the agent's FILE changes — it carries
-    // the file's digest — so an edit is a new build at the next request.)
-    // Everything adds nothing, and keeps the key it always had.
+    // Whom the connection was made as is part of the key: `userId` is
+    // already the bot's for a bot's connection, and the person who made it
+    // keys it too, so two people acting as one bot never share a surface
+    // built under the other's check. Myself adds nothing, and keeps the key
+    // it always had.
+    const choice = caller.connectionChoice;
     const key = [
       userId,
       tokenId != null ? 'key' : 'person',
       caller.scope ?? 'write',
       revision,
-      ...(caller.agentPath ? [caller.agentPath] : []),
+      ...(choice && (choice.botUserId || choice.agentPath)
+        ? [caller.credentialUserId ?? userId, choice.botUserId ?? '', choice.agentPath ?? '']
+        : []),
     ].join(POOL_KEY_SEPARATOR);
     const { value } = await this.surfaces.get(
       key,
@@ -1199,7 +1214,9 @@ export class McpService {
    * {@link IN_PROCESS_READ_LIMIT_MS}: a limit a held event loop cannot use
    * up), and its answer passed through JSON, as the route's answer was on its
    * way here, so the code that reads it is handed what it was always handed,
-   * and a copy of its own: nothing it changes is the reader's.
+   * and a copy of its own: nothing it changes is the reader's. The limit and
+   * the copy are `ownCopyWithinLoopTime`'s, as for the reads core services
+   * offer a deployment.
    *
    * The ONE policy for the four reads that replaced a loopback request (the
    * catalog revision, the manual list, a skill read, a hosted manual). A read
@@ -1214,8 +1231,7 @@ export class McpService {
     read: () => Promise<unknown>,
   ): Promise<{ ok: true; value: unknown } | { ok: false; status?: number; message: string }> {
     try {
-      const value = await withinLoopTime(read(), this.opts.inProcessReadLimitMs ?? IN_PROCESS_READ_LIMIT_MS);
-      return { ok: true, value: JSON.parse(JSON.stringify(value ?? null)) as unknown };
+      return { ok: true, value: await ownCopyWithinLoopTime(read(), this.opts.inProcessReadLimitMs ?? IN_PROCESS_READ_LIMIT_MS) };
     } catch (err) {
       const status = (err as { status?: unknown } | null)?.status;
       if (typeof status === 'number' && err instanceof Error) {
@@ -1230,7 +1246,7 @@ export class McpService {
   /**
    * The caller's catalog revision (`GET /api/agent/catalog-revision`, the one
    * `hexis-mcp` polls), read with their bearer; null when it cannot be read.
-   * With it, the agent the caller's connection is narrowed to, when it is.
+   * With it, the bot the caller's connection acts as, when it is one.
    * A deployment or a test that does not serve the route answers 404, which
    * is not worth a line in the log; anything else is.
    */
@@ -1265,7 +1281,7 @@ export class McpService {
    * one line for two requests shows the second was served warm.
    */
   private async buildSurface(
-    caller: Pick<McpCaller, 'userId' | 'tokenId' | 'agentPath'>,
+    caller: Pick<McpCaller, 'userId' | 'tokenId'>,
     loopbackBearer: string,
     cache: 'miss' | 'uncached',
   ): Promise<RequestSurface> {
@@ -2127,6 +2143,10 @@ export class McpService {
     // payload without a `progressToken` is accepted — same approach the prior
     // handler used; the strict ServerNotification type requires the token.
     extra: { sendNotification: (n: any) => Promise<void> },
+    /** The tool's manual by its CATALOG name, which is what the credential catalog keys by. */
+    catalogName: string,
+    /** The caller, whose own tmp folder a result too large to answer is saved in. */
+    userId: string,
     structured = false,
   ): Promise<CallToolResult> {
     const progressToken = request.params._meta?.progressToken;
@@ -2143,7 +2163,34 @@ export class McpService {
             message,
           },
         }),
-      { structured },
+      {
+        structured,
+        accessFailureNote: () => this.accessFailureNote(catalogName),
+        // A connected service's tool only: the platform's own tools bound what they answer themselves,
+        // and `read_file` is how a parked result is read back. Nor a tool with an app view: the view
+        // reads the result's fields, and a reference has none.
+        ...(tool.manualName !== EXTERNAL_KB_MANUAL_NAME && !structured ? { park: this.opts.parkedResults(userId) } : {}),
+      },
+    );
+  }
+
+  /**
+   * What follows a service's own answer when a call fails with 401, 403 or
+   * 404, for a tool that calls its service with the caller's OWN credential.
+   * An agent reads a bare "Not Found" as "the item does not exist" and tells
+   * the person so (a private GitHub repository their token was not given,
+   * 2026-11-30); the service says the same words for "this credential may not
+   * see it". Undefined for a tool with no personal credential, the platform's
+   * own tools among them, so their refusals stay as they are.
+   */
+  private async accessFailureNote(catalogName: string): Promise<string | undefined> {
+    if (!this.toolManuals || !catalogName) return undefined;
+    const userVars = await this.toolManuals.userScopedKeysForManual(catalogName);
+    if (userVars.length === 0) return undefined;
+    return (
+      'This tool calls the service with your own credential, and a service answers 401, 403 or 404 when that ' +
+      'credential is expired or may not reach the item, not only when the item is missing. Before telling the ' +
+      `person it does not exist, check what the credential may reach; it is set on ${this.opts.publicFrontendUrl}/connect.`
     );
   }
 
@@ -2151,16 +2198,17 @@ export class McpService {
    * Handle a code-mode meta-tool. The shared implementation reflects on this
    * request's client, so `list_tools`/`tools_info` describe exactly the catalog
    * this request discovered and `call_tool_chain` runs in that client's
-   * isolated-vm — resolving over loopback with the caller's key. The workspace
-   * spill store is passed in so an oversized chain result comes back as a
+   * isolated-vm — resolving over loopback with the caller's key. An oversized
+   * chain result is saved in the caller's own tmp folder and comes back as a
    * `read_file`-able ref rather than a wall of JSON.
    */
   private async dispatchMetaTool(
     client: CodeModeUtcpClient,
     name: string,
     args: Record<string, unknown>,
+    userId: string,
   ): Promise<CallToolResult> {
-    return dispatchMetaTool(client, name, args, this.opts.spillStore);
+    return dispatchMetaTool(client, name, args, this.opts.parkedResults(userId));
   }
 }
 

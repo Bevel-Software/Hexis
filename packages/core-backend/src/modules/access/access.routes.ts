@@ -8,10 +8,7 @@ import { printable } from '../../shared/printable.js';
 const grantLog = logger('access.grant');
 const revokeLog = logger('access.revoke');
 import type { AuthUser } from '@bevel-software/platform-shared';
-import {
-  pluginManifestName,
-  FOLDER_GOVERNS_ACCESS_KIND,
-} from '@bevel-software/platform-shared';
+import { pluginManifestName } from '@bevel-software/platform-shared';
 import type {
   IAccessControl,
   GrantPrincipal,
@@ -19,7 +16,7 @@ import type {
 } from './access-control.interface.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
-import type { ITreeWalker } from '../../shared/fs.contract.js';
+import { isAbsence, type ITreeWalker } from '../../shared/fs.contract.js';
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 import type { AuthService, IAccountSwitchGuard } from '../auth/index.js';
 import type { VersionControlService, VersionControlEventBus } from '../version-control/index.js';
@@ -37,6 +34,7 @@ import {
 import {
   canonicalRoleName,
   EVERYONE_CANONICAL,
+  isBuiltInPrincipal,
   PLUGIN_TOKEN_PREFIX,
   PLUGIN_TOKEN_VERBS,
   ROLE_TOKEN_PREFIX,
@@ -73,16 +71,18 @@ function requireNonEmptyString(value: unknown, field: string): string {
 }
 
 /**
- * Is this the "the folder governs this file" refusal? It is the one mutation
- * failure that is guaranteed to have written nothing — it is thrown as the
- * file is read — so the lock it holds must be released without discarding the
- * path (see `withEditLock`).
+ * A path's bytes for the unchanged-after-failure test in `lockAndRun`: the
+ * content, `null` when nothing is there, `undefined` when the read failed —
+ * an unknown state, which {@link sameBytes} never calls unchanged, so an
+ * unreadable path keeps the discarding release (the fail-closed side).
  */
-function isFolderGovernsRefusal(err: unknown): boolean {
-  return (
-    err instanceof AccessMutationError &&
-    err.payload?.kind === FOLDER_GOVERNS_ACCESS_KIND
-  );
+type Snapshot = Buffer | null | undefined;
+
+/** Whether two snapshots are known to be the same bytes (absent counts as a state). */
+function sameBytes(a: Snapshot, b: Snapshot): boolean {
+  if (a === undefined || b === undefined) return false;
+  if (a === null || b === null) return a === b;
+  return a.equals(b);
 }
 
 export function createAccessRoutes(
@@ -201,12 +201,12 @@ export function createAccessRoutes(
       const bare = canonical.startsWith(ROLE_TOKEN_PREFIX)
         ? canonical.slice(ROLE_TOKEN_PREFIX.length)
         : canonical;
-      // The built-in `everyone` has NO `role/` alias in the principal index
-      // (it is not a roles.yaml role), so `role/everyone` would be a DEAD
-      // token — granted but resolving to nothing. Normalize either spelling
-      // to the bare built-in (keeping the caller's casing, e.g. `Everyone`),
-      // on grant and revoke symmetrically.
-      if (bare === EVERYONE_CANONICAL) {
+      // A built-in (`everyone`, `Agents`) has NO `role/` alias in the principal
+      // index (it is not a roles.yaml role), so `role/everyone` would be a
+      // DEAD token — granted but resolving to nothing. Normalize either
+      // spelling to the bare built-in (keeping the caller's casing, e.g.
+      // `Everyone`), on grant and revoke symmetrically.
+      if (isBuiltInPrincipal(bare)) {
         const raw = p.role.trim();
         return {
           kind: 'role',
@@ -616,6 +616,9 @@ export function createAccessRoutes(
         // dialog labels the chip it makes of them.
         const accountEmails = new Set(userRows.map((u) => u.email.trim().toLowerCase()));
         people = [...byEmail.values()]
+          // A bot is not a person: it is left out of the people suggested, and
+          // is granted by typing its address, with the control that exists.
+          .filter((p) => !(accessControl.isBot?.(p.email) ?? false))
           .filter((p) => p.email.toLowerCase().includes(q) || p.name.toLowerCase().includes(q))
           // The address actually TYPED is never hidden by the cap. A chip made
           // from a free-typed email labels itself by ABSENCE from this list, so
@@ -647,7 +650,12 @@ export function createAccessRoutes(
         // older server (no such field) and a failed lookup (no response) are
         // the other two ways to say nothing — all three leave the address
         // unjudged rather than labelled on a guess.
-        accountsKnown: !peopleWithheld,
+        //
+        // And false for a bot's address typed in full: a bot has a row but is
+        // left out of `people`, so its absence there is no evidence of a
+        // missing account, and the chip made of it must not be labelled
+        // "hasn't signed in yet" with invite advice the server would refuse.
+        accountsKnown: !peopleWithheld && !(accessControl.isBot?.(q) ?? false),
         // DEPRECATED alias of `roles` — the shipped share dialog still reads
         // `plugins`. Kept populated for ONE release; remove in 0.2.0 together
         // with the dialog's rename to `roles`.
@@ -873,6 +881,15 @@ export function createAccessRoutes(
     );
   }
 
+  /** See {@link Snapshot}: the bytes at `wsPath`, `null` when absent, `undefined` when unreadable. */
+  async function snapshotOf(workspaceId: string, wsPath: string): Promise<Snapshot> {
+    try {
+      return await workspaceService.readFileBinary(workspaceId, wsPath);
+    } catch (err) {
+      return isAbsence(err) ? null : undefined;
+    }
+  }
+
   /** The acquire → op → release half of {@link withEditLock}, inside the turn. */
   async function lockAndRun(
     workspaceId: string,
@@ -883,9 +900,11 @@ export function createAccessRoutes(
     op: () => Promise<void>,
   ): Promise<void> {
     const existing = await versionControlService.getLock(workspaceId, branch, wsEditPath);
+    // The edit is the person's: on a draft with no checkout, their save.
+    const asUser = () => workspaceService.writingAs(user, op);
     if (existing && existing.holderUserId === user.id) {
       // Caller already holds the lock (mid-edit) — write without touching it.
-      await op();
+      await asUser();
       eventBus.emit({
         kind: 'file-changed',
         workspaceId,
@@ -907,16 +926,21 @@ export function createAccessRoutes(
       err.status = 409;
       throw err;
     }
+    // The path's bytes as the op finds them, read under the lock and the turn
+    // so no other writer moves them in between: they may hold an earlier
+    // change whose commit is still queued (a grant, an upload).
+    const before = await snapshotOf(workspaceId, wsEditPath);
     try {
-      await op();
+      await asUser();
     } catch (err) {
       try {
-        // A refusal wrote NOTHING, so the release must leave the disk alone:
-        // `releaseLockNoCommit` discards the path's working-tree changes, and
-        // right after an upload whose commit is still queued that deletes the
-        // upload. Every other failure may have left partial bytes, so it keeps
-        // the discarding release.
-        if (isFolderGovernsRefusal(err)) {
+        // `releaseLockNoCommit` resets the PATH to HEAD, not "this op's
+        // bytes", so it would also destroy that queued change. A failed op
+        // that left the bytes exactly as it found them — every refusal does —
+        // releases without touching disk or queue. Anything else (partial
+        // bytes, or bytes that cannot be re-read) keeps the discarding release
+        // so partial state never commits under the user's name.
+        if (sameBytes(before, await snapshotOf(workspaceId, wsEditPath))) {
           await versionControlService.releaseLockUntouched(workspaceId, branch, wsEditPath, user);
         } else {
           await versionControlService.releaseLockNoCommit(workspaceId, branch, wsEditPath, user);
@@ -1020,8 +1044,9 @@ export function createAccessRoutes(
       const splicePrincipal = asSplicePrincipal(principal);
 
       const { gatePath } = gateAndEditPaths(kind, repoRelTarget);
-      // Ensure the branch workspace exists before locking.
-      await workspaceService.getOrCreateForBranch(branch);
+      // Ensure the branch workspace exists before locking (a draft with no
+      // checkout is read, and its edits saved, where its files are: none is made).
+      await workspaceService.openForReading(branch);
       // Fail-closed gate (BEFORE acquiring the lock).
       await assertCanMutate(workspaceId, branch, user.email, gatePath);
       // Binary content refuses BEFORE the lock (see assertTargetHoldsText).
@@ -1067,8 +1092,8 @@ export function createAccessRoutes(
    *     `verb` (optional) narrows a direct revoke to one verb.
    *
    *   `mode: 'remove-from-parent'` — cascade up. Body adds `ancestor` (the
-   *     repo-relative ancestor folder, echoed opaquely from the 409 sources).
-   *     Gates + locks on the ANCESTOR's access.md, re-validates under the lock
+   *     repo-relative ancestor folder, echoed opaquely from the 409 sources;
+   *     `''` is the workspace root). Gates + locks on the ANCESTOR's access.md, re-validates under the lock
    *     that the principal is still inherited from it, then revokes there.
    *
    *   `mode: 'deny-here'` — per-item override. Adds a `deny <principal>` at the
@@ -1103,17 +1128,22 @@ export function createAccessRoutes(
         }
         verb = rawVerb as Verb;
       }
-      await workspaceService.getOrCreateForBranch(branch);
+      await workspaceService.openForReading(branch);
 
       // ---- mode: remove-from-parent (cascade up the ancestor) --------------
       if (mode === 'remove-from-parent') {
         const rawAncestor = (req.body as { ancestor?: unknown }).ancestor;
-        if (typeof rawAncestor !== 'string' || !rawAncestor) {
-          throw new AccessMutationError("'ancestor' is required for remove-from-parent");
+        // An ABSENT ancestor is refused rather than read as the root: a body
+        // that forgot the field must never strip the whole workspace's grant.
+        if (typeof rawAncestor !== 'string') {
+          throw new AccessMutationError('Choose the folder to remove this access from, then try again.');
         }
         // The ancestor is the repo-relative FOLDER whose access.md grants the
-        // principal — we revoke against it as a folder target. Strip the kbDir
-        // prefix if the client (defensively) sent a prefixed path.
+        // principal — we revoke against it as a folder target. The workspace
+        // root is the empty folder, which a client may spell `''` (the root
+        // `access.md` with its file name stripped) or as the kbDir name;
+        // `toRepoRelative` turns both into `''`, and strips the kbDir prefix
+        // from a defensively prefixed folder path.
         const ancestorDir = toRepoRelative(rawAncestor);
         assertRepoRelativeTarget(ancestorDir, 'folder');
         const { gatePath: ancestorGate } = gateAndEditPaths('folder', ancestorDir);

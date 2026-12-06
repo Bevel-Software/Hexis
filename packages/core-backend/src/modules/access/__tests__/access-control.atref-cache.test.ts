@@ -106,13 +106,15 @@ vi.mock('node:child_process', async (importOriginal) => {
     return child as unknown as Child;
   };
   const spawn = ((file: string, args: string[], options: unknown) => {
-    if (file === 'git') {
-      spawnLog.push(args ?? []);
-      if (injected.failNext?.(args)) {
+    // In a checkout git is started under the checkout's flock: `flock -s <git dir>/. git …`.
+    const gitArgs = file === 'git' ? args : file === 'flock' ? args.slice(args.indexOf('git') + 1) : null;
+    if (gitArgs) {
+      spawnLog.push(gitArgs);
+      if (injected.failNext?.(gitArgs)) {
         injected.failNext = null;
         return failing();
       }
-      const rewrite = injected.rewriteNext?.(args);
+      const rewrite = injected.rewriteNext?.(gitArgs);
       if (rewrite) {
         injected.rewriteNext = null;
         return rewriting(file, args, options, rewrite);

@@ -25,7 +25,9 @@ const log = logger('workspace-tmp');
  * normaliser's rule is what keeps every other path in it.
  *
  * The ref is scoped twice. To the WORKSPACE: it is resolved against the
- * workspace of the branch the call names, exactly like a repository path. And
+ * workspace of the branch the call names, exactly like a repository path,
+ * and then against the default branch's, where what is staged without a
+ * branch lands (`WorkspaceService.readTmpFile`, `parked-results.ts`). And
  * to the CALLER: what a person stages lands under their own folder,
  * `tmp/<owner id>/` ({@link stageTmpRef}, the one way in), and a ref resolves
  * inside the caller's own folder and nowhere else ({@link resolveTmpRef}). A

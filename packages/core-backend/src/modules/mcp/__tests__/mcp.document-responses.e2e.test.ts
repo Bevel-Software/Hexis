@@ -11,7 +11,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createMcpRoutes } from '../mcp.routes.js';
 import { McpService } from '../mcp.service.js';
-import { SpillStore } from '../../workspace/index.js';
+import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 import { createManualRoutes, ToolRegistry } from '../../tool-registry/index.js';
 import { DocExtractService } from '../../workspace/file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../../workspace/file-readers/extract-in-worker.js';
@@ -251,12 +251,12 @@ async function startPlatform(): Promise<Platform> {
   const service = new McpService({
     loopbackBaseUrl: baseUrl,
     manualName: 'KNOWLEDGE_BASE',
-    spillStore: new SpillStore(join(tmpdir(), 'bevel-test-spills')),
+    parkedResults: fakeParkedResults,
     publicFrontendUrl: 'http://localhost:5173',
     readDocumentResponse: (bytes, name) => readers.readerFor(name).read(bytes, name),
   });
   const stub = {} as never;
-  app.use('/api', createMcpRoutes(service, stub, fakeAuth, fakeAuth, stub, stub, stub, ''));
+  app.use('/api', createMcpRoutes(service, stub, fakeAuth, fakeAuth, stub, stub, stub, '', stub));
   app.use('/api', createManualRoutes(new ToolRegistry(), passthrough));
 
   let stopped = false;

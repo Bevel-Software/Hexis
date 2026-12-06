@@ -96,6 +96,7 @@ function makeSvc(
 
   const workspaceService = {
     getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
+    openForReading: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
     getWorkspacePath: vi.fn(async (id: string) => `/tmp/${id}`),
   } as unknown as WorkspaceService;
 

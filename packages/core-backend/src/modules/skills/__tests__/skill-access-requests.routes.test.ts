@@ -38,6 +38,8 @@ async function makeHarness(listBranches: IVersionControlService['listBranches'])
   } as unknown as IVersionControlService;
   const workspaceService = {
     getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: workspaceIdForBranch(branch) })),
+    // A request branch is opened to be read and saved to: no checkout is asked for.
+    openForReading: vi.fn(async (branch: string) => ({ id: workspaceIdForBranch(branch) })),
     readFile: vi.fn(async () => '---\n---\nwrite:\n  - Eve <eve@x.io>\n'),
     readFileAtRef: vi.fn(async () => null),
     ensureRemotesFetched: vi.fn(async () => undefined),

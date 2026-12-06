@@ -12,6 +12,7 @@ import { catFileBatchBytes } from '../../shared/cat-file-batch.js';
 import { hashEmail } from '../../shared/email-identity.js';
 import { NodeGitRunner } from '../version-control/index.js';
 import { readRevSha } from '../kb-fs/index.js';
+import type { IBotAddresses } from '../bots/index.js';
 import type { StoreReadFiles, WorkspaceService } from '../workspace/index.js';
 import type {
   IAccessControl,
@@ -29,6 +30,8 @@ import type {
   HolderChanges,
   ProspectiveHolders,
   ResolvedPrincipal,
+  EligibleHoldersAtRef,
+  EligibleHoldersOfPath,
 } from './access-control.interface.js';
 import {
   DEFAULT_KB_LAYOUT,
@@ -48,8 +51,10 @@ import {
   SYNCED_GROUPS_YAML,
   parseGroupsFile,
   ADMIN_CANONICAL,
+  AGENTS_CANONICAL,
   EVERYONE_CANONICAL,
   EVERYONE_DISPLAY,
+  isBuiltInPrincipal,
   KNOWN_VERBS,
   ROLE_TOKEN_PREFIX,
   FIXED_NAME_SOURCES,
@@ -167,14 +172,22 @@ export interface AccessModel {
    * admits everywhere and the read gate admits nowhere.
    */
   deploymentOwners: ReadonlySet<string>;
+  /**
+   * Which addresses are bots'. A bot is part of `everyone` like any account
+   * and holds the built-in `Agents` principal on top; it holds no role and is
+   * no admin (see `modules/bots`).
+   */
+  bots: IBotAddresses;
 }
 
-function isBuiltInRole(canonicalRole: string): boolean {
-  return canonicalRole === EVERYONE_CANONICAL;
-}
+/** The address book of a deployment without bots: nobody is one. */
+const NO_BOTS: IBotAddresses = {
+  isBot: () => false,
+  domain: () => '',
+};
 
 function roleKnown(roles: RolesIndex, canonicalRole: string): boolean {
-  return roles.byCanonical.has(canonicalRole) || isBuiltInRole(canonicalRole);
+  return roles.byCanonical.has(canonicalRole) || isBuiltInPrincipal(canonicalRole);
 }
 
 
@@ -383,6 +396,14 @@ interface AccessPlace {
   /** For a branch with no checkout, the commit it is read at, which stands in for `HEAD`. Null for a checkout. */
   readonly commit: string | null;
   readonly files: PlaceFiles;
+  /**
+   * For a branch with no checkout, whether it holds a save not in a commit
+   * yet that changed its access rules: it is then answered from `files` (its
+   * commit with its saves), never from a map of the commit alone.
+   */
+  readonly fromFiles: boolean;
+  /** What a model read from `files` answers for: the commit, with the saves it holds. Null for a checkout. */
+  readonly snapshot: string | null;
 }
 
 /** Re-exported where the access check's callers and tests have always found it. */
@@ -555,6 +576,7 @@ function resolveAtPath(
  * matching the plain `byEmail.get` the tier-2 check used to read.
  */
 function principalKeysOf(model: AccessModel, email: string): Set<string> | undefined {
+  if (model.bots.isBot(email)) return botKeysOf(model, email);
   const own = model.roles.byEmail.get(email);
   const pub = model.roles.publicKeys;
   const asOwner = model.deploymentOwners.has(email) && !own?.has(ADMIN_ROLE_KEY);
@@ -564,6 +586,23 @@ function principalKeysOf(model: AccessModel, email: string): Set<string> | undef
     ...(pub ?? []),
     ...(asOwner ? principalKeysOfToken(model, ADMIN_ROLE_KEY) : []),
   ]);
+}
+
+/**
+ * A bot's principal keys: the built-in `Agents` principal every bot holds, the
+ * groups its address is a member of, the plugin principals whose own rules
+ * name its address or one of those groups, and the public keys every caller
+ * holds. Never a role's key, a role that folds one of its groups in
+ * included, nor a plugin principal it would hold only through a role; never
+ * the owner's Admin keys.
+ */
+function botKeysOf(model: AccessModel, email: string): Set<string> {
+  const keys = new Set<string>([AGENTS_CANONICAL]);
+  for (const key of model.roles.byEmail.get(email) ?? []) {
+    const record = model.roles.byCanonical.get(key);
+    if (record?.kind === 'group' || (record?.kind === 'plugin' && record.namedEmails?.has(email))) keys.add(key);
+  }
+  return addDerivedKeys(model, keys);
 }
 
 /** The explicit key of the Admin ROLE — never the bare token, which a same-named group may own. */
@@ -674,6 +713,8 @@ function isAdminFloorScope(scope: AccessScope, relativePath: string): boolean {
 }
 
 function isAdminEmail(model: AccessModel, email: string): boolean {
+  // A bot is never an admin, whatever roles.yaml or the environment says.
+  if (model.bots.isBot(email)) return false;
   if (model.deploymentOwners.has(email)) return true;
   const roles = model.roles.byEmail.get(email);
   // Check the explicit `role/admin` alias: it is the role's whatever the
@@ -803,7 +844,8 @@ function decidePermissionResolved(
     }
 
     // Tier 3 — the built-in `everyone` role (derived: a public plugin
-    // principal granted here counts, see `AccessScope.everyone`).
+    // principal granted here counts, see `AccessScope.everyone`). It binds a
+    // bot like any account: a nearer `deny everyone` excludes it too.
     if (scope.everyone) {
       return { allowed: scope.everyone === 'grant', scope, via: 'everyone', key: EVERYONE_CANONICAL };
     }
@@ -1188,7 +1230,14 @@ function canEveryoneReadResolved(
   for (const email of namedCandidateEmails(model, byEmail)) {
     if (!hasPermissionResolved(model, 'read', email, relativePath, fileOwn)) return false;
   }
-  return true;
+  // Bots are part of everyone and no list names them: a rule that keeps the
+  // built-in `Agents` principal out (`deny Agents`) carves every bot out, so
+  // the path is restricted, as it is when a role is denied. Asked with the
+  // keys of a bot no rule names, as `botKeysOf` builds them: `Agents` and
+  // every plugin principal a roster naming `Agents` gives it, so a deny of
+  // such a plugin carves every bot out too.
+  const unnamedBot = addDerivedKeys(model, new Set([AGENTS_CANONICAL]));
+  return hasPermissionForKeys(model, 'read', unnamedBot, relativePath, fileOwn);
 }
 
 /**
@@ -1767,6 +1816,14 @@ export class AccessControlService implements IAccessControl {
      * a single worker), a report stays in this object.
      */
     signal?: ISignal,
+    /**
+     * Which addresses are bots' (`modules/bots`), read on every decision.
+     * Defaulted for the same reason as `deploymentOwners`: the fixtures that
+     * construct this service directly run without bots. Without it every bot
+     * reads as a person, so the composition root must pass the real book;
+     * `core/__tests__/bot-check-wired.test.ts` checks that it does.
+     */
+    private readonly bots: IBotAddresses = NO_BOTS,
   ) {
     this.deploymentOwners = new Set(
       deploymentOwners.filter(Boolean).map((e) => canonicalEmail(e)),
@@ -1823,6 +1880,10 @@ export class AccessControlService implements IAccessControl {
    * first map still being read, or a checkout just reported changed.
    */
   private async headMapOf(workspaceId: string, place: AccessPlace): Promise<HeadMap<AccessModel> | null> {
+    // A save of a draft with no checkout that changed its rules and is not in
+    // a commit yet: its files (the commit with its saves) answer, as a
+    // checkout's do while its save waits for its commit.
+    if (place.fromFiles) return null;
     // A branch with no checkout stands on its commit: the repository's own
     // `HEAD` is the default branch's, and is never read for it.
     const commit = place.commit ?? (await this.headMaps.headOf(place.repoDir));
@@ -2780,6 +2841,10 @@ export class AccessControlService implements IAccessControl {
     return eligibleHoldersResolved(loaded.model, 'write', relativePath, own);
   }
 
+  isBot(email: string): boolean {
+    return this.bots.isBot(canonicalEmail(email));
+  }
+
   async holdsAdminRootWrite(workspaceId: string, userEmail: string): Promise<boolean> {
     const model = await this.loadModel(workspaceId);
     return isAdminEmail(model, canonicalEmail(userEmail));
@@ -2845,34 +2910,34 @@ export class AccessControlService implements IAccessControl {
     }
   }
 
-  async eligibleWritersForPathsAtRef(
+  eligibleWritersForPathsAtRef(workspaceId: string, ref: string, relativePaths: string[]): Promise<EligibleHoldersAtRef> {
+    return this.eligibleHoldersForPathsAtRef(workspaceId, ref, relativePaths, 'write');
+  }
+
+  eligibleOwnersForPathsAtRef(workspaceId: string, ref: string, relativePaths: string[]): Promise<EligibleHoldersAtRef> {
+    return this.eligibleHoldersForPathsAtRef(workspaceId, ref, relativePaths, 'owner');
+  }
+
+  /**
+   * The holders of `verb` per path at `ref`, in one model load and one
+   * batched own-entries read: the one mechanism behind both the writers and
+   * the owners of a request's paths, so the two cannot resolve differently.
+   */
+  private async eligibleHoldersForPathsAtRef(
     workspaceId: string,
     ref: string,
     relativePaths: string[],
-  ): Promise<Map<
-    string,
-    {
-      roles: string[];
-      users: { name: string; email: string }[];
-      emails: Set<string>;
-      excludedEmails?: Set<string>;
-    }
-  > | null> {
-    const result = new Map<
-      string,
-      {
-        roles: string[];
-        users: { name: string; email: string }[];
-        emails: Set<string>;
-        excludedEmails?: Set<string>;
-      }
-    >();
-    // Machine-owned paths resolve without the model — same answer
-    // eligibleWritersAtRef gives (including at a ref with no usable
+    verb: 'write' | 'owner',
+  ): Promise<EligibleHoldersAtRef> {
+    const result = new Map<string, EligibleHoldersOfPath>();
+    // Machine-owned paths resolve their WRITERS without the model — same
+    // answer eligibleWritersAtRef gives (including at a ref with no usable
     // roles.yaml), so batched consumers (CR owner-routing, approval state)
-    // agree with the single-path surface.
+    // agree with the single-path surface. The rule is a write rule only (see
+    // machineOwnedWriteRule): their owners resolve through the model, as
+    // canOwner and eligibleOwners resolve them.
     for (const p of relativePaths) {
-      if (p === SYNCED_GROUPS_YAML) {
+      if (verb === 'write' && p === SYNCED_GROUPS_YAML) {
         result.set(p, {
           roles: [],
           users: [{ name: DIRECTORY_SYNC_BOT_NAME, email: DIRECTORY_SYNC_BOT_EMAIL }],
@@ -2892,9 +2957,9 @@ export class AccessControlService implements IAccessControl {
     for (const p of relativePaths) {
       if (result.has(p)) continue;
       const own = owns.get(p) ?? null;
-      const display = eligibleHoldersResolved(loaded.model, 'write', p, own);
-      const emails = new Set(eligibleHolderEmailsResolved(loaded.model, 'write', p, own).keys());
-      const excludedEmails = ineligibleNamedEmailsResolved(loaded.model, 'write', p, own);
+      const display = eligibleHoldersResolved(loaded.model, verb, p, own);
+      const emails = new Set(eligibleHolderEmailsResolved(loaded.model, verb, p, own).keys());
+      const excludedEmails = ineligibleNamedEmailsResolved(loaded.model, verb, p, own);
       result.set(p, { roles: display.roles, users: display.users, emails, excludedEmails });
     }
     return result;
@@ -2924,7 +2989,7 @@ export class AccessControlService implements IAccessControl {
     const cached = this.cache.get(workspaceId);
     // A model read at a commit answers only for that commit, and one read
     // from the checkout only for the checkout.
-    if (cached && cached.commit === place.commit && this.now() - cached.loadedAt < AccessControlService.CACHE_TTL_MS) {
+    if (cached && cached.commit === place.snapshot && this.now() - cached.loadedAt < AccessControlService.CACHE_TTL_MS) {
       return cached.model;
     }
     // Taken before the first read of the checkout; see `generation`.
@@ -3016,11 +3081,12 @@ export class AccessControlService implements IAccessControl {
       accessFilesByDir: accessFiles,
       groupsHealth: activeGroups.health,
       deploymentOwners: this.deploymentOwners,
+      bots: this.bots,
     };
     // An invalidation landed mid-load: this model describes a tree that is
     // already gone, so it is returned to this caller but never stored.
     if (this.generation === generation) {
-      this.cache.set(workspaceId, { model, loadedAt: this.now(), commit: place.commit });
+      this.cache.set(workspaceId, { model, loadedAt: this.now(), commit: place.snapshot });
     }
     return model;
   }
@@ -3048,11 +3114,18 @@ export class AccessControlService implements IAccessControl {
   private async place(workspaceId: string): Promise<AccessPlace> {
     if (!this.readsFromStore) {
       const repoDir = path.join(await this.workspaceService.getWorkspacePath(workspaceId), this.kbDirName);
-      return { repoDir, gitDir: repoDir, commit: null, files: this.checkoutFiles };
+      return { repoDir, gitDir: repoDir, commit: null, files: this.checkoutFiles, fromFiles: false, snapshot: null };
     }
     const at = await this.workspaceService.readPlaceOf(workspaceId);
-    if (!at.store) return { repoDir: at.repoDir, gitDir: at.gitDir, commit: null, files: this.checkoutFiles };
-    return { repoDir: at.repoDir, gitDir: at.gitDir, commit: at.store.commit, files: storeFiles(at.store.files) };
+    if (!at.store) return { repoDir: at.repoDir, gitDir: at.gitDir, commit: null, files: this.checkoutFiles, fromFiles: false, snapshot: null };
+    return {
+      repoDir: at.repoDir,
+      gitDir: at.gitDir,
+      commit: at.store.commit,
+      files: storeFiles(at.store.files),
+      fromFiles: at.store.accessSaved,
+      snapshot: at.store.savesKey ? `${at.store.commit}+${at.store.savesKey}` : at.store.commit,
+    };
   }
 
   /** The checkout's files, read from the disk as they always were. */
@@ -3721,6 +3794,7 @@ export class AccessControlService implements IAccessControl {
         // a roles.yaml repair locally and then be refused when it tries to
         // land — the lockout moved one step later, not removed.
         deploymentOwners: this.deploymentOwners,
+        bots: this.bots,
       },
       resolvedRef: commit,
       // The listing already named every path; held so an own-entries read

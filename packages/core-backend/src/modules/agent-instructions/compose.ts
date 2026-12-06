@@ -67,9 +67,13 @@ export const PLATFORM_HEADER =
   // handshake stays the text an agent gets before it reads the guide, not a
   // second copy of the guide's routing.
   // Said here as well as on the write tools: agents wrote to the default
-  // branch without asking (the agent-guide benchmark, 2026-10-26), and this
-  // text reaches an agent that never fetches the guide.
-  'A write to the default branch is live for everyone: unless the person said where, ask first whether to write there or on a draft. ' +
+  // branch what nobody had asked for (the agent-guide benchmark, 2026-10-26),
+  // and this text reaches an agent that never fetches the guide. It no longer
+  // has the agent ask where a change should go (30 Nov 2026): the person's
+  // access decides that, and a refused write says whether it can be proposed
+  // and how. The guide's own rule for doubt stands (`access-control`), so it
+  // is named here: unsure, the agent proposes, it does not ask.
+  'A write to the default branch is live for everyone: write only what the person asked for, never ask where it should go, and when unsure propose a draft. ' +
   // There is no one calling shape to state: the knowledge-base tools take
   // their arguments under `body`, a tool that calls another service takes them
   // flat, and an agent told one rule for all of them sends a GET with a body.
@@ -89,15 +93,15 @@ export const TOOL_PREFIX_LINE = "This organisation's knowledge base. Search it b
  * The first line of the handshake text, ahead of everything else. Clients cut
  * the instructions they show the model, so the line that must survive the cut
  * comes first: it sends the agent to the guide, the one text that says in full
- * what this deployment is and, for a connection made as an agent, what that
+ * what this deployment is and, for a connection made as a bot, what that
  * connection loads.
  *
  * The same line on every handshake, unconditionally — also on a connection
- * whose `.agent` leaves `get_agent_guide` out of its platform tools. That
+ * whose bot the distribution offers without `get_agent_guide`. That
  * connection is already told the same thing by the sentence its platform
  * tools' descriptions open with (`GUIDE_FIRST_SENTENCE` in tool-registry), so
- * the line adds no case; which tools a narrowed connection loads is the
- * agent configuration's rule, not this text's, and is left as it is.
+ * the line adds no case; which tools a bot's connection loads is the
+ * distribution's rule, not this text's, and is left as it is.
  */
 export const GUIDE_FIRST_LINE =
   `Before anything else, call \`${GET_AGENT_GUIDE_TOOL}\` and read the guide: it says what this deployment is and what this connection loads.`;

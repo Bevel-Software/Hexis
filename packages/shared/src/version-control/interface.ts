@@ -223,12 +223,20 @@ export interface IVersionControlService {
    * concurrent save whose commit is still queued, and an unscoped commit
    * would sweep them in under this caller's author/summary. Omitted → the
    * whole dirty set (legacy behavior for flows that own the workspace).
+   *
+   * `push: 'queued'` (with `onlyPaths`): the commit is made before this
+   * answers, and its push is left to the commit queue, as a single file's
+   * save is. A push the host refuses is then told by the sync banner, not by
+   * this call. One exception: when the queue cannot take the push (its
+   * database is away), the push is made before this answers after all, and a
+   * refusal is this call's, as without the option.
    */
   commitChanges(
     workspaceId: string,
     user: AuthUser,
     summary: string,
     onlyPaths?: string[],
+    opts?: { push?: 'queued' },
   ): Promise<Change | null>;
   /** Per-file history. Newest first; clamps to ≤ 100 entries. */
   listChangesForFile(workspaceId: string, path: string, limit?: number): Promise<Change[]>;
@@ -535,6 +543,8 @@ export interface IVersionControlService {
    * Open a new change request. Auto-merges `targetBranch` into
    * `sourceBranch` and surfaces the resulting diff as the changes to review.
    * A conflicting merge surfaces as `ChangeRequestConflictsError` (409).
+   * Refused with `OpenChangeRequestBlocksMergeError` (409, naming the open
+   * request) while a request from `targetBranch` into `sourceBranch` is open.
    */
   openChangeRequest(
     workspaceId: string,
@@ -548,7 +558,10 @@ export interface IVersionControlService {
    * advanced since the request was opened. Only the request's author or
    * someone who may apply it (`viewerCanUpdate`) may run it (403 otherwise).
    * A conflicting merge is aborted, leaving the branch exactly as it was, and
-   * surfaces as `ChangeRequestConflictsError` (409).
+   * surfaces as `ChangeRequestConflictsError` (409). Refused with
+   * `OpenChangeRequestBlocksMergeError` (409) when a request from the target
+   * into the source is open as the update starts (checked once, with no
+   * lock).
    *
    * Answers the refreshed detail plus `updatedPaths`: which files the merge
    * changed on the branch, so a caller showing the pre-update files can
@@ -664,6 +677,14 @@ export interface IVersionControlService {
     baseBranch: string,
     workspaceId: string,
   ): Promise<CancelChangeRequestResult>;
+
+  /**
+   * Make the saves of a change request's source draft that are held in the
+   * database (a draft with no checkout) its commits now, before the request
+   * is read to be applied: what is applied is what was saved. Absent where
+   * no draft holds such saves.
+   */
+  bundleChangeRequestSource?(number: number): Promise<void>;
 
   /**
    * Merge a change request. The version-control service tries a direct merge first; on

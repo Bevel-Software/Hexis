@@ -14,7 +14,9 @@ import { promptsForSkills, skillPromptText, type LoadedSkill, type SkillSummary 
 import { createCoreServices, createCoreServer, stopCore, defaultKbTemplateDir, defaultStarterPacksDir, type TenantConfig } from '../../../index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../../__tests__/pg-scratch.js';
 import { startFakeDownstreamMcpServer, type FakeDownstreamMcpServer } from './fake-downstream-mcp-server.js';
-import { ConnectionScope, type IAgentScopeResolver } from '../../agent-scope/index.js';
+import type { IBotDirectory } from '../../bots/index.js';
+import { eq } from 'drizzle-orm';
+import { externalApiKeys } from '../../database/index.js';
 
 /**
  * A client of the public server composition, over real Streamable HTTP and a
@@ -57,7 +59,8 @@ async function startPlatform(opts: PlatformOptions = {}) {
       join(repository, 'Skills', name, 'SKILL.md'),
       `---\nname: ${name}\ndescription: The ${name} skill of the test knowledge base.\n---\n\n# ${name}\n\nFollow the ${name} steps.\n`,
     );
-    if (open) await writeFile(join(repository, 'Skills', name, 'access.md'), '---\nowner:\n  - Admin\n---\nread:\n  - everyone\n');
+    // A bot is not part of everyone: the reader bot is granted it by its address.
+    if (open) await writeFile(join(repository, 'Skills', name, 'access.md'), `---\nowner:\n  - Admin\n---\nread:\n  - everyone\n  - Reader <${READER_ADDRESS}>\n`);
   }
   // An inline `.tool`: a manual this server hosts, whose one tool calls another
   // service. Only an admin reads it (read is default-deny).
@@ -88,7 +91,7 @@ async function startPlatform(opts: PlatformOptions = {}) {
     tenantId: 'bevel', externalApiKeyPrefix: 'bevel_', internalTokenPrefix: 'bevel-internal_',
     uploadTokenPrefix: 'bevel-upload_', mcpOAuthTokenPrefix: 'bevel-mcp_',
     workspacesRoot: join(root, 'workspaces'), backupsRoot: join(root, 'backups'),
-    spillRoot: join(root, 'spills'), agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
+    agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
     jwtSecret: 'hosted-hints-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
     kbRepoUrl: repository, kbDirName: 'knowledge-base', gitUsername: '', gitToken: '',
@@ -99,7 +102,7 @@ async function startPlatform(opts: PlatformOptions = {}) {
     publicBackendUrl: baseUrl, publicFrontendUrl: baseUrl, configuredPublicFrontendUrl: baseUrl,
     settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main', PROTECTED_BRANCHES: 'main' },
   };
-  const core = await createCoreServices(config, { mirrorSharedBindings: false, agentScope: () => agentConfigurations });
+  const core = await createCoreServices(config, { mirrorSharedBindings: false, bots: () => readerBots });
   stops.push(() => stopCore(core));
   if (opts.holdLoopDuringDiscoveryMs) {
     const registry = core.toolRegistry;
@@ -189,31 +192,50 @@ tools:
 const OPEN_SKILL = 'open-skill';
 const ADMIN_SKILL = 'admin-skill';
 
-/** A path a key is recorded with. No configuration is there, so the connection loads nothing. */
+/**
+ * A path a key was recorded with "as an agent", before bots. No bot stands
+ * for it, so the connection loads nothing.
+ */
 const AGENT_PATH = 'Agents/narrow.agent';
 
-/** A configuration that IS there: it loads two platform tools and one skill. */
-const READER_AGENT = 'Agents/reader.agent';
+/** A bot that IS there: it is offered two platform tools, and granted one skill by its address. */
+const READER_BOT = 'reader';
+const READER_ADDRESS = 'reader@agent.hexis';
 const READER_TOOLS = ['list_skills', 'read_file'];
 
 /**
- * The distribution's part: open core owns no agent configurations, a
- * distribution supplies them (`CorePorts.agentScope`). This one knows
- * {@link READER_AGENT} and nothing else.
+ * The distribution's part: open core owns no bot, a distribution supplies
+ * them (`CorePorts.bots`). This one defines {@link READER_BOT}, which the
+ * admin may act as, and nothing else.
  */
-const agentConfigurations: IAgentScopeResolver = {
-  async resolve(_userEmail, agentPath) {
-    if (!agentPath) return ConnectionScope.everything();
-    if (agentPath !== READER_AGENT) return ConnectionScope.gone(agentPath);
-    return ConnectionScope.narrowed(
-      { path: READER_AGENT, name: 'reader' },
-      { skills: [`Skills/${OPEN_SKILL}`], connectors: [], platformTools: READER_TOOLS },
-      'reader-agent-v1',
-    );
-  },
-  listChoices: async () => [],
-  choosable: async () => null,
+const readerBots: IBotDirectory = {
+  definitions: async () => [
+    { id: READER_BOT, name: 'reader', description: 'Reads.', source: 'Agents/reader.agent', problem: null, platformTools: READER_TOOLS },
+  ],
+  mayActAs: async (email) => email === 'admin@example.com',
 };
+
+/** A key the admin mints as the reader bot. */
+async function readerKeyOf(core: Awaited<ReturnType<typeof startPlatform>>['core'], userId: string): Promise<string> {
+  const bot = await core.botService.actAs('admin@example.com', READER_BOT);
+  return (await core.externalApiKeyService.mint(userId, 'as-the-reader', { botUserId: bot!.id })).plaintext;
+}
+
+/**
+ * A key made "as an agent" before bots, as the upgrade finds it: a key row
+ * that names the path and no bot. (A key is no longer minted that way.)
+ */
+async function legacyAgentKey(core: Awaited<ReturnType<typeof startPlatform>>['core'], userId: string): Promise<string> {
+  const minted = await core.externalApiKeyService.mint(userId, 'as-an-agent');
+  await core.db.update(externalApiKeys).set({ agentPath: AGENT_PATH }).where(eq(externalApiKeys.id, minted.summary.id));
+  return minted.plaintext;
+}
+
+/** The caller a key resolves to, as the routes' auth resolves it. */
+async function callerOf(core: Awaited<ReturnType<typeof startPlatform>>['core'], key: string) {
+  const auth = await core.resolveToolCaller(key);
+  return { userId: auth.userId, connection: auth.connection };
+}
 
 const revisionOverHttp = async (baseUrl: string, key: string) =>
   (await (await fetch(`${baseUrl}/api/agent/catalog-revision`, { headers: { Authorization: `Bearer ${key}` } })).json()) as {
@@ -329,34 +351,30 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint reads the catalog revisi
     const overHttp = await revisionOverHttp(baseUrl, key);
     expect(hits.revisionRoute).toBe(1);
     expect(overHttp.revision).toMatch(/^[0-9a-f]{32}$/);
-    expect(overHttp).toEqual(await core.readCatalogRevision({ userId, agentPath: null }));
+    expect(overHttp).toEqual(await core.readCatalogRevision({ userId }));
     expect(overHttp.connection).toBeUndefined();
   });
 
-  // Open core has no agent configurations of its own: a distribution supplies
-  // them (`CorePorts.agentScope`). So a key recorded as an agent is told here
-  // that its agent cannot be read. The sentence names the key's agent, and the
-  // reader answers it only when it is asked with that agent.
+  // No bot stands for a path a key was recorded with "as an agent" before
+  // bots, so that key is told here that it loads nothing. The reader answers
+  // it only when it is asked for the caller that key resolves to.
   it('asks for the caller its key resolves to: a key recorded as an agent is told about that agent at the handshake', async () => {
     const { baseUrl, core, userId, hits } = await startPlatform();
-    const { plaintext: agentKey } = await core.externalApiKeyService.mint(userId, 'as-an-agent', { agentPath: AGENT_PATH });
-    const told = `This connection was made as the agent \`${AGENT_PATH}\`, which no longer exists or which you can no longer read`;
+    const agentKey = await legacyAgentKey(core, userId);
+    const told = 'made as a bot';
     const client = await connect(baseUrl, agentKey);
     expect(client.getInstructions()).toContain(told);
     expect(hits.revisionRoute).toBe(0);
 
     // The route resolves the same key to the same caller, and so to the same answer.
     const overHttp = await revisionOverHttp(baseUrl, agentKey);
-    expect(overHttp.connection).toEqual({
-      agent: { path: AGENT_PATH, name: AGENT_PATH },
-      unavailable: expect.stringContaining(told),
-    });
-    expect(overHttp).toEqual(await core.readCatalogRevision({ userId, agentPath: AGENT_PATH }));
-    expect(overHttp.revision).not.toBe((await core.readCatalogRevision({ userId, agentPath: null })).revision);
+    expect((overHttp.connection as { unavailable?: string }).unavailable).toContain(told);
+    expect(overHttp).toEqual(await core.readCatalogRevision(await callerOf(core, agentKey)));
+    expect(overHttp.revision).not.toBe((await core.readCatalogRevision({ userId })).revision);
 
     // A key with no agent, for the same person, is told nothing of the kind.
     const { plaintext: plainKey } = await core.externalApiKeyService.mint(userId, 'everything');
-    expect((await connect(baseUrl, plainKey)).getInstructions()).not.toContain('made as the agent');
+    expect((await connect(baseUrl, plainKey)).getInstructions()).not.toContain(told);
   });
 });
 
@@ -396,7 +414,7 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint reads the manual list an
 
   it('lists each caller the prompts the skill route lists them: an admin, a person in no role, and a key made as an agent', async () => {
     const { baseUrl, key: adminKey, core, userId } = await startPlatform();
-    const { plaintext: agentKey } = await core.externalApiKeyService.mint(userId, 'as-an-agent', { agentPath: AGENT_PATH });
+    const agentKey = await legacyAgentKey(core, userId);
     const callers = [
       { who: 'admin', key: adminKey, narrowed: false, reads: [ADMIN_SKILL, OPEN_SKILL] },
       { who: 'member', key: await memberKey(core), narrowed: false, reads: [OPEN_SKILL] },
@@ -443,14 +461,16 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint reads the manual list an
 
   it('reads the manual list for the caller the route reads it for, and answers what the route answers', async () => {
     const { baseUrl, key: adminKey, core, userId, manualLists } = await startPlatform();
-    const { plaintext: agentKey } = await core.externalApiKeyService.mint(userId, 'as-an-agent', { agentPath: AGENT_PATH });
+    const agentKey = await legacyAgentKey(core, userId);
     const member = await core.authService.getOrCreateByEmail(MEMBER);
     const callers = [
-      { who: 'admin', key: adminKey, caller: { userId, agentPath: null } },
-      { who: 'member', key: await memberKey(core), caller: { userId: member!.id, agentPath: null } },
-      { who: 'agent', key: agentKey, caller: { userId, agentPath: AGENT_PATH } },
+      { who: 'admin', key: adminKey },
+      { who: 'member', key: await memberKey(core) },
+      { who: 'agent', key: agentKey },
     ];
-    for (const { who, key, caller } of callers) {
+    expect(member).toBeTruthy();
+    for (const { who, key } of callers) {
+      const caller = await callerOf(core, key);
       // The endpoint's build asks the catalog once, as this caller.
       manualLists.length = 0;
       await (await connect(baseUrl, key)).listTools();
@@ -607,10 +627,10 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint discovers the tools it h
     const { baseUrl, key: adminKey, core, userId } = await startPlatform();
     const member = await core.authService.getOrCreateByEmail('member@example.com');
     const { plaintext: memberKey } = await core.externalApiKeyService.mint(member!.id, 'member');
-    const { plaintext: agentKey } = await core.externalApiKeyService.mint(userId, 'as-an-agent', { agentPath: AGENT_PATH });
-    const { plaintext: readerKey } = await core.externalApiKeyService.mint(userId, 'as-the-reader', { agentPath: READER_AGENT });
+    const agentKey = await legacyAgentKey(core, userId);
+    const readerKey = await readerKeyOf(core, userId);
     const META_TOOLS = ['call_tool_chain', 'list_tools', 'tools_info'];
-    for (const [who, key] of [['admin', adminKey], ['member', memberKey], ['gone agent', agentKey], ['reader agent', readerKey]] as const) {
+    for (const [who, key] of [['admin', adminKey], ['member', memberKey], ['gone agent', agentKey], ['reader bot', readerKey]] as const) {
       const overHttp = await toolNamesOverHttp(baseUrl, key);
       const listed = (await (await connect(baseUrl, key)).listTools()).tools.map((t) => t.name);
       // The platform tools on the surface are the ones the route lists, by the
@@ -623,9 +643,9 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint discovers the tools it h
     expect((await toolNamesOverHttp(baseUrl, adminKey)).length).toBeGreaterThan(30);
   });
 
-  it('lists a narrowed connection the prompts of the skills its agent loads, as the skill route lists them', async () => {
+  it('lists a connection made as a bot the prompts of the skills the bot may read, as the skill route lists them', async () => {
     const { baseUrl, core, userId } = await startPlatform();
-    const { plaintext: readerKey } = await core.externalApiKeyService.mint(userId, 'as-the-reader', { agentPath: READER_AGENT });
+    const readerKey = await readerKeyOf(core, userId);
     const answer = await fetch(`${baseUrl}/api/agent/tools/list_skills`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${readerKey}`, 'Content-Type': 'application/json' },

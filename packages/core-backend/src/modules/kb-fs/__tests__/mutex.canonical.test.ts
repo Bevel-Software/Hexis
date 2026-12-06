@@ -67,6 +67,23 @@ describe('WorkspaceIdMutex', () => {
     await a;
   });
 
+  // Where the deployment removes what a dead git process left in a checkout: once per checkout, inside the hold, first.
+  it('runs what the grant runs first once per checkout, in its canonical spelling, before the work; not for a shared holder', async () => {
+    const seen: string[] = [];
+    const mutex = new WorkspaceIdMutex(undefined, async (key) => { seen.push(`granted ${key}`); });
+    await mutex.runAll(['alice/feature', 'alice%2Ffeature', 'main'], async () => { seen.push('work'); });
+    expect(seen).toEqual(['granted alice%2Ffeature', 'granted main', 'work']);
+
+    seen.length = 0;
+    expect(await mutex.tryShared('main', async () => 'read')).toBe('read');
+    expect(seen).toEqual([]);
+
+    const refusing = new WorkspaceIdMutex(undefined, async () => { throw new Error('refused'); });
+    let ran = false;
+    await expect(refusing.run('main', async () => { ran = true; })).rejects.toThrow('refused');
+    expect(ran).toBe(false);
+  });
+
   it('leaves a protected branch (no slash, one spelling) and a malformed id as they are', async () => {
     const mutex = new WorkspaceIdMutex();
     const seen: string[] = [];

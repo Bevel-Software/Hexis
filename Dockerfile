@@ -75,8 +75,10 @@ RUN corepack enable && corepack prepare pnpm@10.33.3 --activate
 # own init takes PID 1 and this tini runs under it — the `-s` on the
 # ENTRYPOINT registers it as a child subreaper for exactly that case, so it
 # still reaps its subtree instead of warning on every boot.)
+# util-linux is in the base image already; it is named for its `flock`, which
+# every git command in a checkout runs under (see `kb-fs/git-dir.ts`).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      git ca-certificates tini ripgrep \
+      git ca-certificates tini ripgrep util-linux \
     && rm -rf /var/lib/apt/lists/*
 
 # tsx runs the TypeScript server shell at runtime. It lives in apps/server's
