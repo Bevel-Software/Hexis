@@ -111,6 +111,14 @@ function failedWriteOutcome(err: unknown): Exclude<WriteOutcome, 'landed'> {
   return err instanceof WorkspaceApiError && err.status >= 400 && err.status < 500 ? 'refused' : 'unanswered';
 }
 
+/** What an opening read answers (`readToOpen`): the bytes, and the read's number, send time and place in `orderRef`. */
+interface OpeningRead {
+  content: string;
+  seq: number;
+  issuedAt: number;
+  sentOrder: number;
+}
+
 /**
  * What the existence reads in flight for a file answered: the number of the
  * newest that found it gone, and the newest that found it, with its bytes.
@@ -412,6 +420,11 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
   const lastWriteSentRef = useRef<Map<string, number>>(new Map());
   const lastWriteSettledRef = useRef<Map<string, OwnWrite>>(new Map());
   /**
+   * Opening reads waiting for the last write of ours on a path to settle, by
+   * workspace and path (`readToOpen`); released by `endWrite`.
+   */
+  const writesSettledWaitersRef = useRef<Map<string, Array<() => void>>>(new Map());
+  /**
    * By workspace and path, the read number up to which no tracked read
    * lands (`holdIfUnordered`): one answered while a write of ours was on its
    * way, or answered after one that was on its way at any moment since the
@@ -625,6 +638,11 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       return undefined;
     }
     writesInFlightRef.current.delete(key);
+    const waiting = writesSettledWaitersRef.current.get(key);
+    if (waiting) {
+      writesSettledWaitersRef.current.delete(key);
+      waiting.forEach((release) => release());
+    }
     if (!heldWhileWritingRef.current.delete(key)) return undefined;
     // Numbered after every read and write sent so far (`beginWrite` numbered
     // this write), so no earlier re-read stands in for this one.
@@ -651,6 +669,44 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       (goneAtSeqRef.current.get(existenceKey(readFrom, path)) ?? -1) > seq,
     [],
   );
+  /**
+   * Read a file to OPEN a tab on it (`addTab`, a path `hydrateTabs` restores
+   * that has no tab), ordered against our writes as a tracked read is
+   * (`holdIfUnordered`). A tab can close while its save is on its way, and
+   * the file be opened again before that save answers: a read answered then
+   * may hold the bytes from before the save, and a tab opened on them would
+   * show the old text and base its next save on it. So an answer is used only
+   * when no write of ours was on its way at any moment between the read's
+   * sending and its answer; otherwise the read waits for the last of them to
+   * settle and is sent again, and that read says what the disk holds.
+   *
+   * Answers the bytes with the read's own number, send time and place in
+   * `orderRef`: those of the read that was used, which is what a delete of
+   * ours or a later landing is judged against. A read that fails rejects as
+   * it failed, a 404 included: no tab is open for a write of ours to keep.
+   */
+  const readToOpen = useCallback(async (readFrom: string, path: string): Promise<OpeningRead> => {
+    const key = existenceKey(readFrom, path);
+    for (;;) {
+      const seq = ++existenceReadSeqRef.current;
+      const issuedAt = Date.now();
+      const sentOrder = ++orderRef.current;
+      const writingAtSend = writesInFlightRef.current.has(key);
+      const content = await readFile(readFrom, path);
+      const writing = writesInFlightRef.current.has(key);
+      if (!writingAtSend && !writing && (lastWriteSentRef.current.get(key) ?? -1) < seq) {
+        return { content, seq, issuedAt, sentOrder };
+      }
+      traceFiles('open:read-again-after-own-write', { path, readFrom });
+      if (writing) {
+        await new Promise<void>((release) => {
+          const waiting = writesSettledWaitersRef.current.get(key) ?? [];
+          waiting.push(release);
+          writesSettledWaitersRef.current.set(key, waiting);
+        });
+      }
+    }
+  }, []);
   const trackExistenceCheck = useCallback((readFrom: string, path: string, read: Promise<string>): number => {
     const seq = ++existenceReadSeqRef.current;
     const key = existenceKey(readFrom, path);
@@ -1107,13 +1163,12 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       return true;
     }
     const requestId = ++addRequestIdRef.current;
-    // Numbered like a refresh read: once its bytes open the tab, a refresh
-    // read issued before it (for a tab since closed) lands on nothing.
-    const seq = ++existenceReadSeqRef.current;
-    const issuedAt = Date.now();
-    const sentOrder = ++orderRef.current;
     try {
-      const content = await readFile(workspaceId, relativePath);
+      // Numbered like a refresh read: once its bytes open the tab, a refresh
+      // read issued before it (for a tab since closed) lands on nothing. And
+      // ordered against our own writes: a save still on its way from a tab of
+      // this file closed a moment ago is waited for and read after.
+      const { content, seq, issuedAt, sentOrder } = await readToOpen(workspaceId, relativePath);
       // A read that outlived its workspace belongs to another branch's tab
       // strip; drop it rather than splicing those bytes into this one.
       if (workspaceIdRef.current !== workspaceId) {
@@ -1169,7 +1224,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       console.error('Failed to read file:', err);
       throw err;
     }
-  }, [workspaceId, activateTab, markLanded, forgetOwnDelete, isOvertakenByOwnDelete]);
+  }, [workspaceId, activateTab, markLanded, forgetOwnDelete, isOvertakenByOwnDelete, readToOpen]);
 
   const closeTab = useCallback(async (
     tab: OpenTab,
@@ -1304,15 +1359,30 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     // every read, not when its own read settles: the tabs are marked deleted
     // after the slowest read, and a save starting in between would find no
     // check to wait on and nothing marked yet.
+    //
+    // A path with no tab is read to open one, under the order every opening
+    // read obeys (`readToOpen`): a save of ours still on its way from a tab
+    // of it closed a moment ago is waited for and read after, so the tab does
+    // not open on the bytes from before it. Such a read carries its own
+    // number, send time and place in `orderRef` (`opened`), those of the
+    // read that was used.
     const issuedAt = Date.now();
     const sentOrder = ++orderRef.current;
     const openAtStart = new Set(openTabsRef.current.map((t) => t.path));
-    const reads = readPaths.map((p) => readFile(workspaceId, p));
+    const opened = new Map<number, OpeningRead>();
+    const reads = readPaths.map((p, i) => (openAtStart.has(p)
+      ? readFile(workspaceId, p)
+      : readToOpen(workspaceId, p).then((read) => {
+        opened.set(i, read);
+        return read.content;
+      })));
     let releaseChecks!: () => void;
     const applied = new Promise<void>((resolve) => { releaseChecks = resolve; });
-    const seqs = readPaths.map((p, i) => (openAtStart.has(p)
+    const trackedSeqs = readPaths.map((p, i) => (openAtStart.has(p)
       ? trackExistenceCheck(workspaceId, p, applied.then(() => reads[i]))
       : ++existenceReadSeqRef.current));
+    // An opening read that failed keeps the number taken here, as it was sent.
+    const seqOf = (i: number) => opened.get(i)?.seq ?? trackedSeqs[i];
     try {
       const results = await Promise.allSettled(reads);
       // The strip is no longer this hydration's to write: the workspace moved to
@@ -1353,15 +1423,16 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
           survivors.push(live);
           surviving.push(path);
           if (res.status === 'rejected' && res.reason instanceof WorkspaceApiError && res.reason.status === 404) {
-            goneLive.push({ path, seq: seqs[i] });
+            goneLive.push({ path, seq: seqOf(i) });
           }
         } else if (res.status === 'fulfilled' && !openNow.has(path)
-          && workspaceIdRef.current === workspaceId && isOvertakenByOwnDelete(workspaceId, path, sentOrder)) {
+          && workspaceIdRef.current === workspaceId
+          && isOvertakenByOwnDelete(workspaceId, path, opened.get(i)?.sentOrder ?? sentOrder)) {
           // Found before a delete of ours that has since closed its tab (or
           // that it never had): the file is gone, as for a 404 read.
           dropped.push(path);
         } else if (res.status === 'fulfilled' && openNow.has(path)
-          && (isStaleLanding(workspaceId, path, seqs[i]) || isStaleFind(workspaceId, path, seqs[i]))) {
+          && (isStaleLanding(workspaceId, path, seqOf(i)) || isStaleFind(workspaceId, path, seqOf(i)))) {
           survivors.push(openNow.get(path)!);
           surviving.push(path);
         } else if (res.status === 'fulfilled') {
@@ -1373,9 +1444,9 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
             pendingFileContent: null,
           });
           surviving.push(path);
-          landed.push({ path, seq: seqs[i] });
+          landed.push({ path, seq: seqOf(i) });
           // Found on this branch: an own delete it outlived is over, as in addTab.
-          if (workspaceIdRef.current === workspaceId) forgetOwnDelete(path, issuedAt);
+          if (workspaceIdRef.current === workspaceId) forgetOwnDelete(path, opened.get(i)?.issuedAt ?? issuedAt);
         } else {
           const err = res.reason;
           if (err instanceof WorkspaceApiError && err.status === 404 && openNow.has(path)) {
@@ -1383,7 +1454,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
             // so; dropping the tab would show "File not found" instead.
             survivors.push(openNow.get(path)!);
             surviving.push(path);
-            goneLive.push({ path, seq: seqs[i] });
+            goneLive.push({ path, seq: seqOf(i) });
           } else if (err instanceof WorkspaceApiError && err.status === 404) {
             dropped.push(path);
           } else if (err instanceof WorkspaceApiError && err.status === 403) {
@@ -1443,7 +1514,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     } finally {
       releaseChecks();
     }
-  }, [workspaceId, workspaceBranch, markLanded, forgetOwnDelete, isOvertakenByOwnDelete, trackExistenceCheck, applyReadGone, isStaleLanding, isStaleFind, isSavingDone]);
+  }, [workspaceId, workspaceBranch, markLanded, forgetOwnDelete, isOvertakenByOwnDelete, trackExistenceCheck, applyReadGone, isStaleLanding, isStaleFind, isSavingDone, readToOpen]);
 
   // ── Renderer value bridge → active tab.content ────────────────────────────
 
