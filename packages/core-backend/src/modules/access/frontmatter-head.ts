@@ -107,19 +107,58 @@ export async function frontmatterHeadOfWholeFile(file: string, eachChunk: (chunk
 }
 
 /**
+ * The frontmatter head of a file from its START alone (see
+ * {@link HeadScanner}), or null when the start does not decide it: an
+ * opening fence whose block is still open where `start` ends. `whole` says
+ * that `start` is all of the file, which always decides. For a reader that
+ * holds only the first bytes of a file that may be large: it reads the rest
+ * only when this answers null, and so by the one fence rule every other
+ * reader of a head goes by.
+ */
+export function frontmatterHeadOfStart(start: Buffer, whole: boolean): string | null {
+  const scanner = new HeadScanner();
+  const head = scanner.feed(start);
+  if (head !== null) return head;
+  return whole ? scanner.end() : null;
+}
+
+/**
  * The frontmatter head of a file whose bytes are `bytes` (a git object):
  * what {@link frontmatterHead} answers for a file holding them, decoding no
  * more of them than it reads.
  */
 export function frontmatterHeadOfBytes(bytes: Buffer): string {
+  const { head, scanner } = scanBytes(bytes);
+  return head ?? scanner.end();
+}
+
+/** `bytes` fed to a scanner in order: the head once they decide it, else null with the scanner still open. */
+function scanBytes(bytes: Buffer): { head: string | null; scanner: HeadScanner } {
   const scanner = new HeadScanner();
   let position = 0;
   for (let size = HEAD_FIRST_READ; position < bytes.length; size = Math.min(size * 2, HEAD_LAST_READ)) {
     const head = scanner.feed(bytes.subarray(position, position + size));
-    if (head !== null) return head;
+    if (head !== null) return { head, scanner };
     position += size;
   }
-  return scanner.end();
+  return { head: null, scanner };
+}
+
+/**
+ * The frontmatter head of a file that is read by its start (a git object,
+ * through `readHead(n)`: at most its first `n` bytes): what
+ * {@link frontmatterHead} answers for a file holding the same bytes, without
+ * ever holding the whole of a file whose head is short. A larger start is
+ * asked for only while the frontmatter is still open at the end of the last.
+ */
+export async function frontmatterHeadByStarts(readHead: (n: number) => Promise<Buffer>): Promise<string> {
+  for (let n = HEAD_LAST_READ; ; n *= 4) {
+    const bytes = await readHead(n);
+    const { head, scanner } = scanBytes(bytes);
+    if (head !== null) return head;
+    // Fewer bytes than asked for: that was the whole file.
+    if (bytes.length < n) return scanner.end();
+  }
 }
 
 /**

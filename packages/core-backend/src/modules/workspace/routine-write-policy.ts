@@ -36,7 +36,18 @@ export interface IRoutineWritePolicy {
 }
 
 export class RoutineWritePolicyService implements IRoutineWritePolicy {
-  /** sessionId → allowed lowercased extensions. Absent = unrestricted. */
+  /**
+   * sessionId → allowed lowercased extensions. Absent = unrestricted.
+   *
+   * ONE SERVER-WORKER'S MEMORY, and that is a limit: a restriction set here
+   * is enforced only for the tool calls that land on this worker. Nothing
+   * sets one today (the routine that did was retired with the workflows
+   * refactor), so every call is unrestricted on every worker and the limit
+   * has no effect. Whoever restricts a run again must carry the restriction
+   * with the run instead, in its token or in a shared store
+   * (`contracts/state`), before relying on it with several workers.
+   */
+  // eslint-disable-next-line bevel/no-worker-local-state -- nothing sets a restriction today; see the note above for what a new caller must do first
   private readonly restrictions = new Map<string, Set<string>>();
 
   restrictToExtensions(sessionId: string, extensions: readonly string[]): void {

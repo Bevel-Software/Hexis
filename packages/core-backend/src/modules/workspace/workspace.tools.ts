@@ -1,5 +1,5 @@
 import nodeFs from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { dirname as pathDirname, isAbsolute, join, relative, sep } from 'node:path';
 import AdmZip from 'adm-zip';
 import type { Router, RequestHandler } from 'express';
 import type { LocalFilesystem } from '@mastra/core/workspace';
@@ -32,10 +32,12 @@ import { GitGuardedFilesystem, MoveLockedError, MoveRacedError, type LockingFile
 import { assertNoGitInternalsSegment, assertNotGitInternals, hasGitInternalsSegment } from '../../shared/git-internals.js';
 import { FIXED_NAME_SOURCES, toKbRelative, resolveReadableMap, AccessDeniedError, unwritableRefusal } from '../access-model/index.js';
 import type { ISessionSink } from './session-sink.js';
-import { isAbsence, type ITreeWalker } from '../../shared/fs.contract.js';
+import { isAbsence, type EntryStat, type ITreeWalker } from '../../shared/fs.contract.js';
+import { StoreLockingFilesystem } from './store-locking-filesystem.js';
+import { StoreReadFilesystem } from './store-read-filesystem.js';
+import { DraftSearch, type DraftSearchPlace } from './draft-search.js';
 import type { AccessDecisionSource, AccessTargetKind, IAccessControl } from '../access/index.js';
 import { accessRoster, resolveAccessView, accessMdPathForFolder, fileCarriesAccessRules, governingFolderOf } from '../access/index.js';
-import type { SpillStore } from './spill-store.js';
 import type { DocExtractService } from './file-readers/doc-extract.service.js';
 import { displayPath, type FileKind, type FileReader, type FileReaderRegistry, type ReadOrigin, type ReadResult } from './file-readers/file-reader.js';
 import { fileTypeOf, needsContent } from './file-readers/content-mode.js';
@@ -92,7 +94,18 @@ import {
   ONE_COMMIT_LIMITS,
   ZIP_DOWNLOAD_MAX_BYTES,
   type ArchiveEntryJudge,
+  type StoreReadFiles,
 } from './workspace.service.js';
+
+/**
+ * Where the moves and deletes look at a branch: its workspace folder, and,
+ * for a draft with no checkout, its files (its commit with its saves), read
+ * in place of the disk.
+ */
+interface ToolPlace {
+  readonly root: string;
+  readonly files: StoreReadFiles | null;
+}
 import { planZipEntries, type ZipPlanSkip } from './zip-entry-rules.js';
 
 const log = logger('workspace-tools');
@@ -227,8 +240,14 @@ async function keepFolderOf(
       try {
         entries = await fs.readdir(dir);
       } catch (err) {
-        if (isAbsence(err)) return;
-        throw err;
+        // A draft with no checkout has a folder while a file is in it: the
+        // removal that emptied the folder took it away, and the placeholder
+        // brings it back. A checkout keeps the emptied folder on disk.
+        if (!isAbsence(err) || !(fs instanceof StoreLockingFilesystem)) {
+          if (isAbsence(err)) return;
+          throw err;
+        }
+        entries = [];
       }
       if (entries.length > 0) return;
       await fs.writeFile(folderPlaceholderPath(dir), '');
@@ -249,12 +268,14 @@ const int = (description: string): JsonSchema => ({ type: 'integer', description
 const str = (description: string): JsonSchema => ({ type: 'string', description });
 
 /**
- * A write to the default branch is live at once, so the agent asks first. Said on the four
- * tools behind 87 of the 91 writes there in the agent-guide benchmark (2026-10-26); `start-here`
- * says it for the other write tools.
+ * A write to the default branch is live at once, so it is only what the person asked for. Said
+ * on the four tools behind 87 of the 91 writes there in the agent-guide benchmark (2026-10-26).
+ * Until 30 Nov 2026 the sentence had the agent ask where the change should go. A person who does
+ * not know the platform cannot answer that, and where their access allows the write the answer
+ * changes nothing; where it does not, the refusal says how to propose it.
  */
-const ASK_BEFORE_DEFAULT_BRANCH =
-  ' On the default branch a write is live for everyone at once: unless the person already said where, ask them first whether to write there or propose it on a draft.';
+const DEFAULT_BRANCH_IS_LIVE =
+  ' On the default branch a write is live for everyone at once: write only what the person asked for, without asking them where it should go.';
 
 /**
  * The upload route, named on every tool that takes content as a JSON string.
@@ -783,25 +804,79 @@ async function searchableText(
  * {@link holdsNul} looks for in the very file that was judged.
  */
 async function grepTextFile(
-  fs: LocalFilesystem,
+  look: GrepLook,
   path: string,
   search: IPatternSearch,
   max: number,
   out: GrepMatch[],
 ): Promise<{ kind: 'searched' } | { kind: 'no-text' } | null> {
   const slash = path.lastIndexOf('/');
-  const scope = await treeScope(fs, slash < 0 ? '' : path.slice(0, slash));
+  const scope = await look.scope(slash < 0 ? '' : path.slice(0, slash));
   const name = path.slice(slash + 1);
-  const absolute = join(scope.cwd, scope.root, name);
-  const judged = await nodeFs.lstat(absolute).catch(() => null);
-  if (judged === null || !judged.isFile()) return null;
+  const judged = await look.regularFile(scope, name);
+  if (judged === null) return null;
   const from = out.length;
   for await (const file of search.files(scope, { only: [name], maxLinesPerFile: max })) {
     for (const l of file.lines) out.push({ path, line: l.line, text: l.text.slice(0, GREP_LINE_CHARS) });
   }
   if (out.length > from) return { kind: 'searched' };
-  const binary = await orNotFound(path, () => holdsNul(absolute, judged, search), 'Nothing to search');
+  const binary = await orNotFound(path, () => judged.holdsNul(search), 'Nothing to search');
   return binary ? { kind: 'no-text' } : { kind: 'searched' };
+}
+
+/**
+ * How grep looks at the files ripgrep searches: on the disk, in the
+ * checkout, or, for a draft with no checkout, in the repository
+ * (`WorkspaceService.searchPlaceOf`), where no folder of the draft is.
+ */
+interface GrepLook {
+  /** Where ripgrep searches the directory `root` (see {@link treeScope}). */
+  scope(root: string): Promise<TreeScope>;
+  /**
+   * The regular file `name` in the scope's directory, links not followed,
+   * with the read that looks for a NUL in that very file; null when no
+   * regular file is there.
+   */
+  regularFile(scope: TreeScope, name: string): Promise<{ holdsNul(search: IPatternSearch): Promise<boolean> } | null>;
+}
+
+/** {@link GrepLook} at a checkout. */
+function diskLook(fs: LocalFilesystem): GrepLook {
+  return {
+    scope: (root) => treeScope(fs, root),
+    regularFile: async (scope, name) => {
+      const absolute = join(scope.cwd, scope.root, name);
+      const judged = await nodeFs.lstat(absolute).catch(() => null);
+      if (judged === null || !judged.isFile()) return null;
+      return { holdsNul: (search) => holdsNul(absolute, judged, search) };
+    },
+  };
+}
+
+/**
+ * {@link GrepLook} at a draft with no checkout: a scope is a folder under the
+ * draft's workspace folder by path (the search maps it onto the folders that
+ * are on disk, `DraftSearch`), held inside the workspace with the links
+ * the repository holds followed, as the disk's are for a checkout.
+ */
+function draftLook(fs: LocalFilesystem, place: DraftSearchPlace): GrepLook {
+  return {
+    scope: async (root) => {
+      const absolute = fs.resolveAbsolutePath(root);
+      const landed = absolute === undefined ? undefined : ((await place.read.realPath(absolute)) ?? absolute);
+      const rel = landed === undefined ? '..' : relative(place.workspaceDir, landed);
+      if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+        throw new ToolError(`"${displayPath(root)}" is outside the workspace.`, 403);
+      }
+      return { cwd: place.workspaceDir, root: rel === '' ? '.' : rel.split(sep).join('/') };
+    },
+    regularFile: async (scope, name) => {
+      const absolute = join(scope.cwd, scope.root, name);
+      const judged = await place.read.lstatOrNull(absolute);
+      if (judged === null || !judged.isFile()) return null;
+      return { holdsNul: (search) => search.charged(async () => (await place.read.readBytes(absolute)).includes(0)) };
+    },
+  };
 }
 
 /** Append the lines `hits` names (0-based indices into `text`'s lines) to `out`, as matches in `path`. */
@@ -893,6 +968,7 @@ async function treeScope(fs: LocalFilesystem, root: string): Promise<TreeScope> 
  */
 async function grepTree(
   fs: LocalFilesystem,
+  look: GrepLook,
   root: string,
   search: IPatternSearch,
   max: number,
@@ -902,7 +978,7 @@ async function grepTree(
   /** A file the search leaves to its caller: never answered, never counted against `max`. */
   skip: (path: string) => boolean = () => false,
 ): Promise<GrepMatch[]> {
-  const scope = await treeScope(fs, root);
+  const scope = await look.scope(root);
   // A folder named with a trailing slash answers the paths it is spelled
   // with everywhere else (`a/b.md`, never `a//b.md`), so the guide's own
   // path and every verdict meet the one spelling.
@@ -1047,9 +1123,8 @@ export function sessionIdInputOf(def: { inputs?: unknown }): { description?: str
  * hook, the access gate, the not-found refusal and the per-extension reader,
  * in that order. Rejects with the same `ToolError`s `read_file` rejects with.
  *
- * `offset`/`limit` and the `__tool_chain_spill__/…` ref are deliberately NOT
- * here: they are `read_file`'s own arguments, not part of what reading a file
- * means.
+ * `offset`/`limit` are deliberately NOT here: they are `read_file`'s own
+ * arguments, not part of what reading a file means.
  */
 export type ReadForTool = (
   branch: string,
@@ -1280,7 +1355,6 @@ export function registerWorkspaceTools(
   router: Router,
   toolAuth: RequestHandler,
   toolHandler: ToolHandlerFactory,
-  spillStore: SpillStore,
   docExtract: DocExtractService,
   accessControl: IAccessControl,
   kb: KbContext,
@@ -1507,9 +1581,9 @@ export function registerWorkspaceTools(
   const assertToolPathsNotGitInternals = async (args: Record<string, unknown>, ctx: ToolContext): Promise<void> => {
     const paths = toolPathArgs(args);
     for (const p of paths) assertNoGitInternalsSegment(p);
-    // A spill ref belongs to no workspace, and a tmp ref to the folder beside
-    // the checkout: neither is judged against the checkout's git folder.
-    const onDisk = paths.filter((p) => !spillStore.isSpillRef(p) && !isTmpRef(p));
+    // A tmp ref belongs to the folder beside the checkout: it is not judged
+    // against the checkout's git folder.
+    const onDisk = paths.filter((p) => !isTmpRef(p));
     if (onDisk.length === 0) return;
     const root = await gitCheckRootFor(args, ctx);
     if (root === null) return;
@@ -1815,9 +1889,36 @@ export function registerWorkspaceTools(
     return name === 'access.md' ? undefined : `${name} is a platform file and cannot be deleted through the agent tools.`;
   };
 
-  /** The workspace root on disk for `branch`. */
-  const workspaceRoot = (branch: string, ctx: ToolContext): Promise<string> =>
-    ctx.workspaceService.getWorkspacePath(workspaceIdForBranch(branch));
+  /**
+   * Where `branch`'s workspace is looked at by the moves and deletes: its
+   * folder (`root`), and, for a draft with no checkout, its files (its commit
+   * with its saves), read in place of the disk, with no checkout made. A
+   * branch with a checkout is looked at on disk, the checkout made if it is
+   * missing, as before.
+   */
+  const workspaceRoot = async (branch: string, ctx: ToolContext): Promise<ToolPlace> => {
+    const place = await ctx.workspaceService.readPlaceOf(workspaceIdForBranch(branch));
+    return { root: pathDirname(place.repoDir), files: place.store?.files ?? null };
+  };
+
+  /** What is at `rel` (workspace-relative) of `place`, links not followed; null when nothing is. */
+  const lstatAt = async (place: ToolPlace, rel: string): Promise<EntryStat | null> => {
+    if (place.files) return place.files.lstatOrNull(join(place.root, rel));
+    try {
+      return await nodeFs.lstat(join(place.root, rel));
+    } catch (err) {
+      if (isAbsence(err)) return null;
+      throw err;
+    }
+  };
+
+  /**
+   * The filesystem a tool that only reads `branch` reads it through: a branch
+   * with no checkout from the repository, with none made (`getReadFilesystem`);
+   * any other through its checkout, as the writers do.
+   */
+  const readFilesystem = (ctx: ToolContext, branch: string): Promise<LocalFilesystem> =>
+    ctx.getReadFilesystem ? ctx.getReadFilesystem(branch) : ctx.getFilesystem(branch);
 
   /**
    * `path` spelled as it is on disk: each segment that is not there verbatim
@@ -1826,8 +1927,10 @@ export function registerWorkspaceTools(
    * case-insensitive one `knowledge-base/skills` comes back as the
    * `knowledge-base/Skills` it opens, so the platform checks see the real item.
    */
-  const onDiskSpelling = async (root: string, path: string): Promise<string> => {
+  const onDiskSpelling = async ({ root, files }: ToolPlace, path: string): Promise<string> => {
     const segments = path.replace(/^\.?\/+/, '').replace(/\/+$/, '').split('/').filter(Boolean);
+    // A draft's files are named as git names them: one spelling, as given.
+    if (files) return segments.join('/');
     const out: string[] = [];
     for (const segment of segments) {
       let names: string[];
@@ -1866,18 +1969,15 @@ export function registerWorkspaceTools(
    * The workspace root and the clone folder itself are the operator's and are
    * not judged.
    */
-  const symlinkOnPath = async (root: string, path: string, allowLast = false): Promise<string | undefined> => {
+  const symlinkOnPath = async (place: ToolPlace, path: string, allowLast = false): Promise<string | undefined> => {
     const segments = path.replace(/^\.?\/+/, '').replace(/\/+$/, '').split('/').filter(Boolean);
     if (segments[0] !== kbDirName) return undefined;
     const last = allowLast ? segments.length - 1 : segments.length;
     for (let i = 2; i <= last; i++) {
       const prefix = segments.slice(0, i).join('/');
-      try {
-        if ((await nodeFs.lstat(join(root, prefix))).isSymbolicLink()) return prefix;
-      } catch (err) {
-        if (isAbsence(err)) return undefined;
-        throw err;
-      }
+      const entry = await lstatAt(place, prefix);
+      if (entry === null) return undefined;
+      if (entry.isSymbolicLink()) return prefix;
     }
     return undefined;
   };
@@ -1890,9 +1990,9 @@ export function registerWorkspaceTools(
    * sees it, or into another folder whose rules were never consulted — so none
    * is followed.
    */
-  const assertNoSymlinkOnPath = async (root: string, path: string, allowLast = false): Promise<void> => {
+  const assertNoSymlinkOnPath = async (place: ToolPlace, path: string, allowLast = false): Promise<void> => {
     assertPlainPath(path);
-    const link = await symlinkOnPath(root, path, allowLast);
+    const link = await symlinkOnPath(place, path, allowLast);
     if (link !== undefined) {
       throw new ToolError(`"${path}" goes through the symbolic link "${link}"; moves and deletes never follow links.`, 400);
     }
@@ -1914,21 +2014,18 @@ export function registerWorkspaceTools(
    * own alternate spelling included.
    */
   const existingAt = async (
-    root: string,
+    place: ToolPlace,
     dest: string,
     src?: string,
   ): Promise<ExistingEntryKind | null> => {
-    if (src !== undefined) {
-      const verdict = await inspectDestination(join(root, src), join(root, dest));
+    // A draft's files have one spelling each: a destination that is the source is no clash only when it IS the source.
+    if (src !== undefined && place.files && dest === src) return null;
+    if (src !== undefined && !place.files) {
+      const verdict = await inspectDestination(join(place.root, src), join(place.root, dest));
       return verdict.state === 'taken' ? verdict.kind : null;
     }
-    let destStat: import('node:fs').Stats;
-    try {
-      destStat = await nodeFs.lstat(join(root, dest));
-    } catch (err) {
-      if (isAbsence(err)) return null;
-      throw err;
-    }
+    const destStat = await lstatAt(place, dest);
+    if (destStat === null) return null;
     return destStat.isDirectory() ? 'folder' : 'file';
   };
 
@@ -2002,14 +2099,8 @@ export function registerWorkspaceTools(
   };
 
   /** Whether `path` itself is a symbolic link (never followed). */
-  const isSymlinkAt = async (root: string, path: string): Promise<boolean> => {
-    try {
-      return (await nodeFs.lstat(join(root, path))).isSymbolicLink();
-    } catch (err) {
-      if (isAbsence(err)) return false;
-      throw err;
-    }
-  };
+  const isSymlinkAt = async (place: ToolPlace, path: string): Promise<boolean> =>
+    (await lstatAt(place, path))?.isSymbolicLink() ?? false;
 
   /** The refusal for a folder that holds symbolic links: named, with the way out. */
   const linksRefusal = (path: string, links: string[]): string =>
@@ -2128,16 +2219,9 @@ export function registerWorkspaceTools(
       // names the same workspace path, and a path with no prefix at all is
       // placed under `<kbDirName>/` instead of being refused.
       //
-      // The one exception is `read_file`'s `__tool_chain_spill__/…` ref, which
-      // belongs to no workspace and is left exactly as it came — and it is
-      // `read_file`'s ALONE. `read_file` is the only tool that consumes a
-      // spill ref; for any other, `__tool_chain_spill__/x` is an ordinary
-      // path, and exempting it there would be a workspace-relative path that
-      // never reached the repository — the whole bug, spelled with a prefix.
-      //
-      // The other is a tmp ref (`__tmp__/…`), left as written in exactly the
-      // inputs `TMP_REF_INPUTS` names and refused in every other one first,
-      // so no tool sees one it does not resolve itself.
+      // The one exception is a tmp ref (`__tmp__/…`), left as written in
+      // exactly the inputs `TMP_REF_INPUTS` names and refused in every other
+      // one first, so no tool sees one it does not resolve itself.
       toolHandler(
         async (args, ctx) => {
           // BEFORE the normaliser: see `assertToolPathsNotGitInternals`.
@@ -2147,7 +2231,6 @@ export function registerWorkspaceTools(
           const normalized = normalizePathArgs(args, kbDirName, {
             tool: spec.name,
             tmpRefInputs: TMP_REF_INPUTS[spec.name],
-            skip: spec.name === 'read_file' ? (v) => spillStore.isSpillRef(v) : undefined,
           });
           // The checkout's own name is reserved at the repository root on this
           // surface too. The routes meet that rule inside `WorkspaceService`;
@@ -2207,7 +2290,7 @@ export function registerWorkspaceTools(
   const startSessionDef = toolDef({
     name: 'start_session',
     description:
-      'Mint this conversation\'s id: the `sessionId` KnowledgeBase tools take. Call this ONCE, at the start of your work: a new id mid-run starts a second conversation. Pass the returned id as `sessionId` to every tool whose arguments list it, inside `call_tool_chain` too; the others refuse it. Where there is an `ask` tool, hand it the SAME id: reads and questions are then one conversation. RETRYING IS SAFE: a call that fails created nothing, so retry it. If a retry lands after a success you hold two ids, which is harmless: keep the one you already used. Returns `{ sessionId, defaultBranch, connectedAs }`: `connectedAs` is the agent this connection was made as (`{ path, name }`), null for Everything. Plus `firstRun` while the knowledge base is empty: a note to act on.',
+      'Mint this conversation\'s id: the `sessionId` KnowledgeBase tools take. Call this ONCE, at the start of your work: a new id mid-run starts a second conversation. Pass the returned id as `sessionId` to every tool whose arguments list it, inside `call_tool_chain` too; the others refuse it. Where there is an `ask` tool, hand it the SAME id: reads and questions are then one conversation. RETRYING IS SAFE: a call that fails created nothing, so retry it. If a retry lands after a success you hold two ids, which is harmless: keep the one you already used. Returns `{ sessionId, defaultBranch, connectedAs }`: `connectedAs` is the bot this connection acts as (`{ path, name }`), null for Myself. Plus `firstRun` while the knowledge base is empty: a note to act on.',
     path: '/api/agent/tools/start_session',
     inputs: { type: 'object', properties: {}, additionalProperties: false },
     outputs: {
@@ -2220,10 +2303,12 @@ export function registerWorkspaceTools(
         connectedAs: {
           type: ['object', 'null'],
           description:
-            'The agent configuration this connection was made as: its `path` and `name`. Null when the connection was made as Everything.',
+            'The bot this connection was made as, `{ path, name }`. Null when it was made as Myself.',
           properties: {
-            path: str('Repository-relative path of the agent configuration.'),
-            name: str('Its name, or the path when the file cannot be read.'),
+            path: str(
+              "The bot's address (`<id>@agent.hexis`). For a bot that cannot be used, the id or legacy path it was made with.",
+            ),
+            name: str("The bot's name; `unknown` when no bot answers to the connection any more."),
           },
           required: ['path', 'name'],
         },
@@ -2323,8 +2408,8 @@ export function registerWorkspaceTools(
 
   /**
    * What reading a workspace file ANSWERS, gate and all — `read_file`'s whole
-   * behaviour minus the spill ref and the `offset`/`limit` slice, which are
-   * that tool's own arguments.
+   * behaviour minus the `offset`/`limit` slice, which are that tool's own
+   * arguments.
    *
    * Factored out because a second tool has to answer the same way: `open_page`
    * (see `modules/embed`) promises the file's text "the way `read_file` does",
@@ -2417,7 +2502,7 @@ export function registerWorkspaceTools(
     }
     await notifyAgentRead(agentAccessGate, ctx, branch, p);
     await assertCanRead(readGateFor(branch, ctx), p);
-    const fs = await ctx.getFilesystem(branch);
+    const fs = await readFilesystem(ctx, branch);
     // Reading (extraction, image and binary handling included) happens AFTER
     // the access gate and the read hook above — a document read is still a
     // KB read. ONE registry dispatch picks the reader by extension.
@@ -2435,7 +2520,7 @@ export function registerWorkspaceTools(
    */
   const ownGuideOnDefault = async (ctx: ToolContext, p: string): Promise<boolean> => {
     try {
-      const fs = await ctx.getFilesystem(kb.defaultBranch);
+      const fs = await readFilesystem(ctx, kb.defaultBranch);
       if (!(await ownGuideReadable(fs, kb.defaultBranch, ctx, p))) return false;
       await notifyAgentRead(agentAccessGate, ctx, kb.defaultBranch, p);
       return await isOwnEntryStill(fs, p);
@@ -2450,18 +2535,18 @@ export function registerWorkspaceTools(
     description:
       'Read a workspace file as text. Returns `{ path, content, canWrite }`. Per the shared content rule: text as ' +
       'text, documents and email as extracted text, an image as the picture, anything else as a one-line ' +
-      'description. Also reads a `__tool_chain_spill__/…` ref back from a truncated `call_tool_chain`: it ' +
-      'belongs to no workspace: any existing `branch` will do, and no `canWrite` comes back. `offset`/`limit` slice the ' +
-      'content (characters; bytes for a spill ref; ignored for an image): page through large files and ' +
-      'spills, never read multi-MB whole. `canWrite`: may you change this file directly on the default branch. ' +
+      'description. Also reads a `__tmp__/…` ref: a file you staged, or a tool result that was too large to ' +
+      'answer and was saved for you (any existing `branch` reads that one). `offset`/`limit` slice the ' +
+      'content (characters; ignored for an image): page through large files and ' +
+      'saved results, never read multi-MB whole. `canWrite`: may you change this file directly on the default branch. ' +
       CAN_WRITE_CLAUSE,
     inputs: {
       type: 'object',
       properties: {
         branch: BRANCH_INPUT,
-        path: str(`Path to read, under \`${kbDirName}/\` (e.g. \`${kbDirName}/KnowledgeBase/Foo.md\`), with or without a leading slash — a path without that prefix is placed under \`${kbDirName}/\` — or a \`__tool_chain_spill__/…\` ref from a truncated \`call_tool_chain\`, or a \`__tmp__/…\` ref to a file you staged in the workspace's tmp folder.`),
-        offset: int('Start character index (bytes for a spill ref; default 0).'),
-        limit: int('Max characters to return from `offset` (bytes for a spill ref).'),
+        path: str(`Path to read, under \`${kbDirName}/\` (e.g. \`${kbDirName}/KnowledgeBase/Foo.md\`), with or without a leading slash — a path without that prefix is placed under \`${kbDirName}/\` — or a \`__tmp__/…\` ref to a file in your own tmp folder of the branch's workspace or, when it is not there, the default branch's: one you staged, or a saved tool result (those land on the default branch).`),
+        offset: int('Start character index (default 0).'),
+        limit: int('Max characters to return from `offset`.'),
         sessionId: SESSION_ID_INPUT,
       },
       required: ['branch', 'path'],
@@ -2471,12 +2556,12 @@ export function registerWorkspaceTools(
       type: 'object',
       properties: {
         path: str('The path that was read (echoes the input).'),
-        content: str('File (or spill) content, sliced if offset/limit were given.'),
+        content: str('File content, sliced if offset/limit were given.'),
         canWrite: {
           type: 'boolean',
           description:
             'Whether you may commit a change to this file directly on the default branch, under that branch\'s access ' +
-            'rules — the same answer whichever branch you read. Absent for a spill ref.',
+            'rules — the same answer whichever branch you read.',
         },
       },
       required: ['path', 'content'],
@@ -2486,9 +2571,6 @@ export function registerWorkspaceTools(
       const p = a.path as string;
       const offset = typeof a.offset === 'number' ? a.offset : undefined;
       const limit = typeof a.limit === 'number' ? a.limit : undefined;
-      if (spillStore.isSpillRef(p)) {
-        return { path: p, content: await spillStore.read(p, offset, limit) };
-      }
       const slice = (content: string): string => {
         const start = offset && offset > 0 ? offset : 0;
         return offset !== undefined || limit !== undefined
@@ -2564,7 +2646,7 @@ export function registerWorkspaceTools(
   };
 
   const ownGuideFile = async (branch: string, ctx: ToolContext, p: string): Promise<string | null> => {
-    const fs = await ctx.getFilesystem(branch);
+    const fs = await readFilesystem(ctx, branch);
     // Existence first, then the gate, then the hook and the bytes — nothing of
     // theirs is read, or noted as read, before they are allowed to read it.
     if (!(await ownGuideReadable(fs, branch, ctx, p))) return null;
@@ -2683,7 +2765,7 @@ export function registerWorkspaceTools(
     handler: async (a, ctx: ToolContext) => {
       const dir = (a.path as string) || '';
       await notifyAgentRead(agentAccessGate, ctx, a.branch as string, dir);
-      const fs = await ctx.getFilesystem(a.branch as string);
+      const fs = await readFilesystem(ctx, a.branch as string);
       // A missing folder (ENOENT) and a file named as one (ENOTDIR) are both
       // the caller's path to correct: the one not_found answer, not a 500.
       // No read gate stands in front: folders are never gated (a listing
@@ -2811,7 +2893,7 @@ export function registerWorkspaceTools(
       // ordinary answer below describes it.
       let noted = false;
       if (agentGuide && isAgentGuidePath(toKbRelative(p, kbDirName) ?? '')) {
-        const fs = await ctx.getFilesystem(branch);
+        const fs = await readFilesystem(ctx, branch);
         const readable = await ownGuideReadable(fs, branch, ctx, p);
         // Telling the organisation's own file from a stale copy READS it, so
         // the read hook hears of it as it hears of a read_file there — after
@@ -2845,7 +2927,8 @@ export function registerWorkspaceTools(
       // Nothing there is a 404, and the placeholder — never content — gets
       // exactly that answer: the one every file tool gives (see not-found.ts).
       if (isFolderPlaceholder(p)) throw notFound(p);
-      const fs = await ctx.getFilesystem(branch);
+      const fs = await readFilesystem(ctx, branch);
+      // The checkout's folder, or for a branch read from the repository its files, read in place of the disk.
       const root = await workspaceRoot(branch, ctx);
       // Judged before `stat`, which follows links: a link anywhere on the path
       // (or a path move_file and delete_file would refuse as not plain) is
@@ -2998,7 +3081,7 @@ export function registerWorkspaceTools(
         // (see IPatternMatcher); one the engine refuses is answered here,
         // before anything is searched. A caller that goes away takes the
         // search's runs with it.
-        const search = await patterns.search(a.pattern as string, {
+        const ripgrep = await patterns.search(a.pattern as string, {
           ignoreCase: Boolean(a.ignore_case),
           signal: ctx.abortSignal,
         });
@@ -3013,7 +3096,19 @@ export function registerWorkspaceTools(
         // (an empty path is the handler's to explain), and here it would
         // otherwise name the workspace directory by another spelling.
         const searchRoot = typeof a.path === 'string' && a.path.length > 0 ? a.path : kbDirName;
-        const fs = await ctx.getFilesystem(a.branch as string);
+        // A draft with no checkout that is read over the default branch is
+        // searched with none made: ripgrep runs in the default branch's
+        // folder for the files the draft reads as the default branch has
+        // them, and over the draft's own files for the rest (`DraftSearch`),
+        // so a search and a read of the draft say the same. Any other branch
+        // is searched in its checkout, made if it is missing, as before.
+        const draft = ctx.getReadFilesystem ? await ctx.workspaceService.searchPlaceOf(workspaceIdForBranch(a.branch as string)) : null;
+        const read = draft ? await ctx.getReadFilesystem!(a.branch as string) : null;
+        // A checkout made since (a write of this very call) is what is read, and so what is searched.
+        const viaDraft = draft !== null && read instanceof StoreReadFilesystem;
+        const fs = viaDraft ? read : await ctx.getFilesystem(a.branch as string);
+        const search: IPatternSearch = viaDraft ? new DraftSearch(ripgrep, draft) : ripgrep;
+        const look = viaDraft ? draftLook(fs, draft) : diskLook(fs);
         const gate = readGateFor(a.branch as string, ctx);
         const out: GrepMatch[] = [];
         const max = typeof a.max_results === 'number' ? Math.min(a.max_results, 1000) : 200;
@@ -3071,13 +3166,13 @@ export function registerWorkspaceTools(
         const notifyRead = (p: string): Promise<void> => notifyAgentRead(agentAccessGate, ctx, a.branch as string, p);
         if (coversGuide) {
           if (kind === 'directory') {
-            out.push(...(await grepTree(fs, searchRoot, search, max, gate, notifyRead, docs, (p) => p === guidePath)));
+            out.push(...(await grepTree(fs, look, searchRoot, search, max, gate, notifyRead, docs, (p) => p === guidePath)));
           }
           const guide = await guideAt(a.branch as string, ctx, guidePath);
           const [hits] = await search.matchingLines([guide]);
           pushMatches(out, guidePath, guide, hits!);
         } else if (kind === 'directory') {
-          out.push(...(await grepTree(fs, searchRoot, search, max, gate, notifyRead, docs)));
+          out.push(...(await grepTree(fs, look, searchRoot, search, max, gate, notifyRead, docs)));
         } else {
           // Not a directory: the permission verdict comes BEFORE every other
           // one, and it is `read_file`'s own gate on the same path — so grep
@@ -3103,7 +3198,7 @@ export function registerWorkspaceTools(
             : fileBytes(fs);
           const found =
             (!tmp && readers.readerFor(searchRoot) instanceof TextReader
-              ? await grepTextFile(fs, searchRoot, search, max, out)
+              ? await grepTextFile(look, searchRoot, search, max, out)
               : null) ?? (await orNotFound(searchRoot, () => searchableText(bytesOf, searchRoot, docs), 'Nothing to search'));
           if (found.kind === 'text') {
             const [hits] = await search.matchingLines([found.text]);
@@ -3143,7 +3238,7 @@ export function registerWorkspaceTools(
     description:
       'Write a workspace TEXT file. The change is committed + pushed as you. Returns `{ path, bytes, outcome }`, where `outcome` is ' +
       '`created`, `replaced` or `updated`.' +
-      ASK_BEFORE_DEFAULT_BRANCH +
+      DEFAULT_BRANCH_IS_LIVE +
       UPLOAD_ROUTE_NOTE,
     inputs: {
       type: 'object',
@@ -3235,7 +3330,7 @@ export function registerWorkspaceTools(
       '`created` / `replaced` / `updated` for a path it wrote, or `refused` with `error` (the code) and `message` (why) for a ' +
       'path it could not. `count` is how many were written. A path it refuses — the mode said no, or the file is not text — ' +
       'does not stop the others; read `files` to see what landed.' +
-      ASK_BEFORE_DEFAULT_BRANCH +
+      DEFAULT_BRANCH_IS_LIVE +
       UPLOAD_ROUTE_NOTE,
     inputs: {
       type: 'object',
@@ -3399,7 +3494,7 @@ export function registerWorkspaceTools(
     gated: true,
     description:
       'Replace an exact string in a workspace TEXT file. `old_string` must appear exactly once unless `replace_all`. Committed + pushed as you.' +
-      ASK_BEFORE_DEFAULT_BRANCH +
+      DEFAULT_BRANCH_IS_LIVE +
       UPLOAD_ROUTE_NOTE,
     inputs: {
       type: 'object',
@@ -3486,7 +3581,7 @@ export function registerWorkspaceTools(
     gated: true,
     description:
       'Delete ONE workspace file. Committed + pushed as you. Its folder stays, even when this was its last file. Files only: a folder is refused with a pointer to `delete_folder`.' +
-      ASK_BEFORE_DEFAULT_BRANCH,
+      DEFAULT_BRANCH_IS_LIVE,
     inputs: {
       type: 'object',
       properties: {
@@ -3651,7 +3746,8 @@ export function registerWorkspaceTools(
         // Git tracks no folders: once the files are gone, the shells left on
         // disk are swept so the folder stops appearing in listings. Only empty
         // folders go, so a file a concurrent writer just dropped in survives.
-        await removeEmptyDirs(join(root, path));
+        // A draft with no checkout has no folders of its own to sweep: a folder goes with its last file.
+        if (!root.files) await removeEmptyDirs(join(root.root, path));
         return {
           ...impact,
           deleted: true,
@@ -4230,7 +4326,7 @@ export function registerWorkspaceTools(
     // an archive that will not open) leaves the token alive so the caller can
     // retry somewhere else rather than send the bytes again. The claim is what
     // keeps it single-use meanwhile — a second apply finds the token in use.
-    const upload = uploads.claim(token, ctx.user.id);
+    const upload = await uploads.claim(token, ctx.user.id);
     let spent = false;
     try {
       const fs = await ctx.getFilesystem(branch);
@@ -4313,7 +4409,7 @@ export function registerWorkspaceTools(
             // What is on disk at and above the target: a link already there
             // must not redirect these bytes, and the git folder is no target.
             // The one landing check `unzip` asks of each file under its lock.
-            const obstacle = await landingObstacle(root, kbDirName, write.path);
+            const obstacle = await landingObstacle(root.root, kbDirName, write.path, root.files ?? undefined);
             if (obstacle?.kind === 'link') {
               throw new ToolError(
                 `"${write.path}" goes through the symbolic link "${obstacle.link}"; an upload never follows links.`,
@@ -4390,7 +4486,16 @@ export function registerWorkspaceTools(
         ...(listed.length < outcomes.length ? { truncated: true } : {}),
       };
     } finally {
-      if (!spent) uploads.release(token);
+      // A release that cannot be stored must not replace the apply's own
+      // answer or refusal. The token then stays claimed: another apply of it
+      // is refused until the token itself expires (up to fifteen minutes),
+      // and the caller asks for a new one. Said in the log, so a token stuck
+      // that way can be traced to this.
+      if (!spent) {
+        await uploads.release(token).catch((err: unknown) => {
+          log.warn('could not release an upload after an apply that did not use it; it stays claimed until it expires:', { err });
+        });
+      }
     }
   };
 
@@ -4624,10 +4729,10 @@ export function registerWorkspaceTools(
       throw new ToolError('Name at least one path to download in `paths`: an array of file and folder paths.', 400);
     }
     // At the cap, say so before a branch is resolved; the slot below counts again.
-    store.assertCanIssue(ctx.user);
+    await store.assertCanIssue(ctx.user);
     // Resolves (clones, if need be) the branch's workspace, as a read does —
     // so an unknown branch is the call's refusal, not every path's.
-    await ctx.getFilesystem(branch);
+    await readFilesystem(ctx, branch);
     const workspaceId = workspaceIdForBranch(branch);
     const refusedSpelling: { path: string; reason: string }[] = [];
     const requested: string[] = [];

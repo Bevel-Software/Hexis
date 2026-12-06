@@ -1,15 +1,13 @@
 import type { Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import express, { type RequestHandler } from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createMcpRoutes } from '../mcp.routes.js';
 import { McpService } from '../mcp.service.js';
+import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 import { FileBodyError } from '../../code-mode/index.js';
-import { SpillStore } from '../../workspace/index.js';
 import { createManualRoutes, ToolRegistry } from '../../tool-registry/index.js';
 
 /**
@@ -168,12 +166,12 @@ async function startPlatform(readFileBody?: (userId: string, ref: string) => Pro
   const service = new McpService({
     loopbackBaseUrl: baseUrl,
     manualName: 'KNOWLEDGE_BASE',
-    spillStore: new SpillStore(join(tmpdir(), 'bevel-test-spills')),
+    parkedResults: fakeParkedResults,
     publicFrontendUrl: 'http://localhost:5173',
     ...(readFileBody ? { readFileBody } : {}),
   });
   const stub = {} as never;
-  app.use('/api', createMcpRoutes(service, stub, fakeAuth, fakeAuth, stub, stub, stub, ''));
+  app.use('/api', createMcpRoutes(service, stub, fakeAuth, fakeAuth, stub, stub, stub, '', stub));
   app.use('/api', createManualRoutes(new ToolRegistry(), passthrough));
 
   let stopped = false;
