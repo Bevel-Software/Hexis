@@ -97,7 +97,6 @@ export {
   CHAIN_TIMEOUT_MIN_MS,
   type ChainNamespaces,
   type ToolChainOutcome,
-  chainCallTimeoutMessage,
   chainNamespaces,
   chainOutOfMemoryMessage,
   chainTimeoutMessage,
