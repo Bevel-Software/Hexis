@@ -1,0 +1,192 @@
+[
+ {
+  "image": "screenshots/first-open-1440.png",
+  "out": "annotated/line-first-open-1440.png",
+  "title": "The first screen at 1440, a secret expired: the owner's line leads",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": "rects.notice",
+    "from": "measures/first-open-1440.json",
+    "label": "The line",
+    "note": "Names the section, the registration and what fails. One action."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/x-goto-click-open-1440.png",
+  "out": "annotated/landing-open-1440.png",
+  "title": "After \"Go to it\" at 1440: the section in view, the form's filled button above it",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     313,
+     424,
+     672,
+     427
+    ],
+    "label": "Section in view",
+    "note": "The page ends here, so the scroll stops with the section in the lower half."
+   },
+   {
+    "rect": [
+     838,
+     116,
+     147,
+     36
+    ],
+    "label": "Form's filled button",
+    "note": "Outside the task area. The place, decided by the owner."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/open-1440.png",
+  "out": "annotated/f32-redirect-open-1440.png",
+  "title": "F32: the redirect URL field, empty",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": "rects.redirectField",
+    "from": "measures/open-1440.json",
+    "label": "Redirect URL, empty for Copilot",
+    "note": "Readers R3, R6 and Z2: what is it, when is it needed, where does it come from?"
+   }
+  ]
+ },
+ {
+  "image": "screenshots/other-1440.png",
+  "out": "annotated/f32-redirect-other-1440.png",
+  "title": "F32: the same field filled, for another agent",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": "rects.redirectField",
+    "from": "measures/other-1440.json",
+    "label": "Filled: no label left",
+    "note": "Reader Z5: nothing says what the URL field is for."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/x-goto-keys-enter-1440.png",
+  "out": "annotated/f31-after-enter-1440.png",
+  "title": "F31, step 1: Enter on \"Go to it\". The section comes into view; focus stays on the button, out of view above",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     313,
+     424,
+     672,
+     427
+    ],
+    "label": "In view",
+    "note": "Nothing here has focus."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/x-goto-keys-tab-1440.png",
+  "out": "annotated/f31-after-tab-1440.png",
+  "title": "F31, step 2: the next Tab. Focus and view jump back to the top of the page",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     338,
+     322,
+     622,
+     38
+    ],
+    "label": "Focus after one Tab",
+    "note": "The first Extend is 19 Tabs away from here."
+   },
+   {
+    "rect": [
+     910,
+     101,
+     61,
+     25
+    ],
+    "label": "Go to it",
+    "note": "Where focus stayed."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/first-extended-375.png",
+  "out": "annotated/f35-amber-375.png",
+  "title": "F35: at 375 the amber line leaves \"days.\" alone on its last line",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     45,
+     136,
+     60,
+     22
+    ],
+    "label": "\"days.\" alone",
+    "note": "Keep \"12 days\" together."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/reveal-1440.png",
+  "out": "annotated/f34-reveal-1440.png",
+  "title": "F34: shorthand instructions in the secret dialog",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     449,
+     378,
+     510,
+     22
+    ],
+    "label": "Lost? \u22ef on its row, New secret.",
+    "note": "Reader R5 had to read it twice."
+   },
+   {
+    "rect": [
+     449,
+     485,
+     360,
+     20
+    ],
+    "label": "also under \u22ef on its row",
+    "note": "Same shorthand on the closed row."
+   }
+  ]
+ },
+ {
+  "image": "screenshots/reveal-other-1440.png",
+  "out": "annotated/f33-reveal-other-1440.png",
+  "title": "F33: the secret dialog for an agent that is not Copilot",
+  "scale": 1,
+  "boxes": [
+   {
+    "rect": [
+     449,
+     378,
+     330,
+     22
+    ],
+    "label": "For the agent's OAuth settings",
+    "note": "The right place for this agent."
+   },
+   {
+    "rect": [
+     449,
+     485,
+     360,
+     20
+    ],
+    "label": "for the portal",
+    "note": "No portal applies to this agent. Teams Developer Portal is Copilot's."
+   }
+  ]
+ }
+]

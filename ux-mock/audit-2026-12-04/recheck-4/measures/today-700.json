@@ -1,0 +1,157 @@
+{
+  "area": null,
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.2,
+  "words": 561,
+  "controls": 5,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save and continue"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 17,
+    "15": 20,
+    "12.5": 553,
+    "11.5": 566,
+    "10.5": 20
+  },
+  "fontWeights": {
+    "400": 1030,
+    "500": 106,
+    "600": 40
+  },
+  "boxes": 8,
+  "shadows": 2,
+  "prose": [
+    {
+      "words": 25,
+      "text": "The Audit log records which tools, skills and capabilities each connected agent uses. Choose how long those records are kept; unset, they are kept forever.",
+      "box": [
+        66,
+        31,
+        473,
+        36
+      ]
+    },
+    {
+      "words": 30,
+      "text": "How many days an agent’s recorded calls stay in the Audit log before they are removed. Leave it blank, or enter 0, to keep them forever. Applies without a resta",
+      "box": [
+        66,
+        154,
+        568,
+        33
+      ]
+    },
+    {
+      "words": 48,
+      "text": "Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register it once with your Claude organization, then mark it registered below: u",
+      "box": [
+        66,
+        305,
+        473,
+        73
+      ]
+    },
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        41,
+        677,
+        618,
+        35
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "How many days an agent’s recorded calls stay in th",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        66,
+        154,
+        568,
+        33
+      ]
+    },
+    {
+      "text": "WHAT AGENTS ARE TOLD",
+      "ratio": 2.61,
+      "size": 10.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        651,
+        151,
+        15
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 66,
+      "count": 8
+    },
+    {
+      "x": 41,
+      "count": 3
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 3,
+    "12": 1,
+    "45": 1,
+    "67": 1,
+    "90": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "section": null,
+    "notice": null,
+    "extend": null,
+    "register": null,
+    "dialog": null,
+    "nameField": null,
+    "redirectField": null,
+    "list": null,
+    "save": [
+      512,
+      567,
+      147,
+      36
+    ],
+    "agentsTold": [
+      41,
+      651,
+      151,
+      15
+    ]
+  },
+  "share": {
+    "save": 0.8,
+    "agentsTold": 0.4
+  }
+}

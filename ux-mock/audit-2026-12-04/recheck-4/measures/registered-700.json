@@ -1,0 +1,247 @@
+{
+  "area": {
+    "readingWords": 91,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, sign‑ins fail",
+      "14 people sign in with it, last used 1w ago",
+      "2 people sign in with it, last used 2h ago",
+      "31 people sign in with it, last used 5m ago"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 2,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 4
+    },
+    "textSizes": {
+      "13": 74,
+      "14": 4,
+      "15": 17,
+      "11.5": 283,
+      "12.5": 137
+    },
+    "textStyles": 8,
+    "boxes": 6
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.86,
+  "words": 677,
+  "controls": 11,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save and continue"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 91,
+    "14": 4,
+    "15": 17,
+    "10.5": 20,
+    "11.5": 650,
+    "12.5": 137
+  },
+  "fontWeights": {
+    "400": 674,
+    "500": 208,
+    "600": 37
+  },
+  "boxes": 10,
+  "shadows": 1,
+  "prose": [
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        41,
+        137,
+        618,
+        35
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "WHAT AGENTS ARE TOLD",
+      "ratio": 2.61,
+      "size": 10.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        110,
+        151,
+        15
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        600,
+        486,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        600,
+        560,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        600,
+        634,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        600,
+        708,
+        14,
+        14
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 79,
+      "count": 12
+    },
+    {
+      "x": 66,
+      "count": 4
+    },
+    {
+      "x": 593,
+      "count": 4
+    },
+    {
+      "x": 41,
+      "count": 3
+    },
+    {
+      "x": 475,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "21": 3
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "section": [
+      41,
+      351,
+      618,
+      501
+    ],
+    "notice": [
+      41,
+      -2483,
+      618,
+      49
+    ],
+    "extend": [
+      475,
+      553,
+      106,
+      28
+    ],
+    "register": [
+      516,
+      791,
+      118,
+      36
+    ],
+    "dialog": null,
+    "nameField": [
+      66,
+      791,
+      217,
+      36
+    ],
+    "redirectField": [
+      291,
+      791,
+      217,
+      36
+    ],
+    "list": [
+      66,
+      456,
+      568,
+      296
+    ],
+    "save": [
+      512,
+      27,
+      147,
+      36
+    ],
+    "agentsTold": [
+      41,
+      110,
+      151,
+      15
+    ]
+  },
+  "share": {
+    "section": 49.1,
+    "notice": 0,
+    "extend": 0.5,
+    "register": 0.7,
+    "nameField": 1.2,
+    "redirectField": 1.2,
+    "list": 26.7,
+    "save": 0.8,
+    "agentsTold": 0.4
+  }
+}

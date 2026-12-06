@@ -66,5 +66,12 @@ The move makes the mock a new layout, so `recheck-2/` judged a page the section 
 - The owner, 6 December 2026, on row 4 (the section sits about 3.3 screens down the Deployment page and nothing on the first screen said a secret expired): one line at the top of the Deployment page, only while a secret has expired or expires soon, with one action that goes to the section. Nothing shows when all is well. Drawn in `first` and `first-soon`.
 - The builder repaired F27 (the agent switch is gone: the redirect URL is one optional field, "Redirect URL, empty for Copilot"), F28 (the count reads "14 people sign in with it", the words of the remove confirm), F29 (the place is plain text in the secret dialog, so focus opens on "Copy client secret"; measured at three widths), F30 (each registration is two lines below its name: the secret's state, then a plain sentence of facts with no "·"), and words that later fresh readers stumbled on (the top line names the registration; the dialogs say "⋯ on its row"; the closed row says the values are for the portal). Unverified by a reviewer.
 
+**After the recheck in `recheck-4/` (7 of 8, row 7 only):**
+
+- F31 fixed: "Go to it" moves focus to the section's title (no scroll animation under reduced motion). The reviewer's own check (`recheck-4/check-behaviour.mjs`, with the name field found by its new visible label) gives Tab, Enter, Tab on "Extend 1 year" at 1440, 700 and 375, with the page staying where the jump left it. Measured by the builder; unverified by a reviewer.
+- F32: visible labels above both fields ("Name"; "Redirect URL, not for Copilot", with the placeholder "From the agent's settings").
+- F33, F34: no "portal" in the dialog for another agent; verbs back in the dialogs ("Lost it? Use New secret in the ⋯ menu on its row."); the closed row names its values ("Paste these too: Base URL, Client ID, endpoints, Scope. Shown again later").
+- F35: "12 days" never splits.
+
 **Next:** a full recheck by a fresh reviewer.
 

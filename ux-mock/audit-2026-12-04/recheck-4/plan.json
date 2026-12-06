@@ -1,0 +1,575 @@
+{
+ "baseUrl": "http://127.0.0.1:5181",
+ "out": ".",
+ "widths": [
+  1440,
+  700,
+  375
+ ],
+ "height": 900,
+ "scale": 1,
+ "area": "[data-testid=\"app-registrations-row\"]",
+ "timeout": 8000,
+ "states": [
+  {
+   "name": "today",
+   "goto": "/mock-app-reg.html?s=today",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "open",
+   "goto": "/mock-app-reg.html?s=open",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "open-no-expiry",
+   "goto": "/mock-app-reg.html?s=open-no-expiry",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "long",
+   "goto": "/mock-app-reg.html?s=long",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "other",
+   "goto": "/mock-app-reg.html?s=other",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "menu",
+   "goto": "/mock-app-reg.html?s=menu",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "extending",
+   "goto": "/mock-app-reg.html?s=extending",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "extend-failed",
+   "goto": "/mock-app-reg.html?s=extend-failed",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "extended",
+   "goto": "/mock-app-reg.html?s=extended",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "confirm-secret",
+   "goto": "/mock-app-reg.html?s=confirm-secret",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "confirm-remove",
+   "goto": "/mock-app-reg.html?s=confirm-remove",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "values",
+   "goto": "/mock-app-reg.html?s=values",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "registering",
+   "goto": "/mock-app-reg.html?s=registering",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "register-failed",
+   "goto": "/mock-app-reg.html?s=register-failed",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "reveal",
+   "goto": "/mock-app-reg.html?s=reveal",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "reveal-values",
+   "goto": "/mock-app-reg.html?s=reveal-values",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "reveal-other",
+   "goto": "/mock-app-reg.html?s=reveal-other",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "registered",
+   "goto": "/mock-app-reg.html?s=registered",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "empty",
+   "goto": "/mock-app-reg.html?s=empty",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  },
+  {
+   "name": "error",
+   "goto": "/mock-app-reg.html?s=error",
+   "settle": 900,
+   "steps": [
+    {
+     "waitFor": "text=What agents are told"
+    },
+    {
+     "eval": "(()=>{const c=document.querySelector('.overflow-y-auto'); if(c) c.scrollTop=c.scrollHeight})()"
+    },
+    {
+     "wait": 300
+    }
+   ],
+   "rects": {
+    "section": "[data-testid=\"app-registrations-row\"]",
+    "notice": "[data-testid=\"app-registrations-notice\"]",
+    "extend": "role=button[name=\"Extend 1 year\"]",
+    "register": "role=button[name=\"Register\"]",
+    "dialog": "[role=\"dialog\"]",
+    "nameField": "[aria-label=\"Name of the new registration\"]",
+    "redirectField": "[aria-label=\"Redirect URL, for agents other than Microsoft Copilot\"]",
+    "list": "ul[aria-label=\"App registrations\"]",
+    "save": "role=button[name=\"Save and continue\"]",
+    "agentsTold": "text=What agents are told"
+   }
+  }
+ ]
+}

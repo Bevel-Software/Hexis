@@ -1,0 +1,140 @@
+{
+  "area": {
+    "readingWords": 25,
+    "sentences": [
+      "people who sign in with it lose access, and it cannot be brought back."
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Cancel",
+        "Remove"
+      ],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 19,
+      "12.5": 115
+    },
+    "textStyles": 4,
+    "boxes": 2
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 4.73,
+  "words": 24,
+  "controls": 3,
+  "filled": [],
+  "fontSizes": {
+    "13": 19,
+    "12.5": 115
+  },
+  "fontWeights": {
+    "400": 82,
+    "500": 33,
+    "600": 19
+  },
+  "boxes": 3,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 33,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "27": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Close",
+  "rects": {
+    "section": [
+      33,
+      196,
+      309,
+      654
+    ],
+    "notice": [
+      33,
+      -3268,
+      309,
+      80
+    ],
+    "extend": [
+      71,
+      408,
+      106,
+      28
+    ],
+    "register": [
+      58,
+      790,
+      118,
+      36
+    ],
+    "dialog": [
+      16,
+      360,
+      343,
+      180
+    ],
+    "nameField": [
+      58,
+      703,
+      259,
+      36
+    ],
+    "redirectField": [
+      58,
+      747,
+      259,
+      36
+    ],
+    "list": [
+      58,
+      320,
+      259,
+      345
+    ],
+    "save": [
+      195,
+      -178,
+      147,
+      36
+    ],
+    "agentsTold": [
+      33,
+      -94,
+      151,
+      15
+    ]
+  },
+  "share": {
+    "section": 59.9,
+    "notice": 0,
+    "extend": 0.9,
+    "register": 1.2,
+    "dialog": 18.3,
+    "nameField": 2.7,
+    "redirectField": 2.7,
+    "list": 26.5,
+    "save": 0,
+    "agentsTold": 0
+  }
+}

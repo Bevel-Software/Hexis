@@ -1,0 +1,1155 @@
+{
+ "375": {
+  "goClick-open": {
+   "section": [
+    33,
+    196,
+    309,
+    654
+   ],
+   "extends": [
+    [
+     71,
+     408
+    ],
+    [
+     71,
+     535
+    ]
+   ],
+   "saveBottom": -142,
+   "innerHeight": 900,
+   "focus": {
+    "name": "Go to it",
+    "box": [
+     267,
+     -3240,
+     61,
+     25
+    ],
+    "scrollTop": 3357,
+    "sectionTop": 196
+   }
+  },
+  "goClick-extended": {
+   "section": [
+    33,
+    195,
+    309,
+    656
+   ],
+   "extends": [
+    [
+     71,
+     535
+    ]
+   ],
+   "saveBottom": -143,
+   "innerHeight": 900,
+   "focus": {
+    "name": "Go to it",
+    "box": [
+     267,
+     -3241,
+     61,
+     25
+    ],
+    "scrollTop": 3358,
+    "sectionTop": 195
+   }
+  },
+  "tabFromTop": [
+   {
+    "name": "Go to it",
+    "box": [
+     267,
+     117,
+     61,
+     25
+    ],
+    "scrollTop": 0,
+    "sectionTop": 3553
+   },
+   {
+    "name": "https://github.com/acme/knowledge-base.git",
+    "box": [
+     58,
+     389,
+     259,
+     38
+    ],
+    "scrollTop": 0,
+    "sectionTop": 3553
+   },
+   {
+    "name": "Saved. Type to replace",
+    "box": [
+     58,
+     649,
+     259,
+     38
+    ],
+    "scrollTop": 0,
+    "sectionTop": 3553
+   }
+  ],
+  "keyboardGo": {
+   "onGo": {
+    "name": "Go to it",
+    "box": [
+     267,
+     117,
+     61,
+     25
+    ],
+    "scrollTop": 0,
+    "sectionTop": 3553
+   },
+   "afterEnter": {
+    "name": "Go to it",
+    "box": [
+     267,
+     -3240,
+     61,
+     25
+    ],
+    "scrollTop": 3357,
+    "sectionTop": 196
+   },
+   "afterTab": {
+    "name": "https://github.com/acme/knowledge-base.git",
+    "box": [
+     58,
+     389,
+     259,
+     38
+    ],
+    "scrollTop": 0,
+    "sectionTop": 3553
+   },
+   "tabsFromGoToFirstExtend": 19
+  },
+  "register": {
+   "disabledEmpty": true,
+   "disabledAfterName": false
+  },
+  "escape-confirm-secret": {
+   "dialogStillOpen": false
+  },
+  "escape-confirm-remove": {
+   "dialogStillOpen": false
+  },
+  "escape-values": {
+   "dialogStillOpen": true
+  },
+  "escape-reveal": {
+   "dialogStillOpen": true
+  },
+  "rows-open": {
+   "items": [
+    {
+     "top": 124,
+     "height": 127,
+     "extendTop": 212,
+     "lines": [
+      {
+       "text": "Secret expired 5d ago, sign‑ins fail",
+       "lines": 1
+      },
+      {
+       "text": "14 people sign in with it, last used 1w ago",
+       "lines": 2
+      }
+     ]
+    },
+    {
+     "top": 251,
+     "height": 127,
+     "extendTop": 339,
+     "lines": [
+      {
+       "text": "Secret expires in 12 days",
+       "lines": 1
+      },
+      {
+       "text": "2 people sign in with it, last used 2h ago",
+       "lines": 2
+      }
+     ]
+    },
+    {
+     "top": 378,
+     "height": 90,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Secret expires Sep 2, 2027",
+       "lines": 1
+      },
+      {
+       "text": "31 people sign in with it, last used 5m ago",
+       "lines": 2
+      }
+     ]
+    }
+   ],
+   "anyDot": false
+  },
+  "rows-extending": {
+   "items": [
+    {
+     "top": 124,
+     "height": 127,
+     "extendTop": 212,
+     "lines": [
+      {
+       "text": "Secret expired 5d ago, sign‑ins fail",
+       "lines": 1
+      },
+      {
+       "text": "14 people sign in with it, last used 1w ago",
+       "lines": 2
+      }
+     ]
+    },
+    {
+     "top": 251,
+     "height": 127,
+     "extendTop": 339,
+     "lines": [
+      {
+       "text": "Secret expires in 12 days",
+       "lines": 1
+      },
+      {
+       "text": "2 people sign in with it, last used 2h ago",
+       "lines": 2
+      }
+     ]
+    },
+    {
+     "top": 378,
+     "height": 90,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Secret expires Sep 2, 2027",
+       "lines": 1
+      },
+      {
+       "text": "31 people sign in with it, last used 5m ago",
+       "lines": 2
+      }
+     ]
+    }
+   ],
+   "anyDot": false
+  },
+  "rows-extended": {
+   "items": [
+    {
+     "top": 145,
+     "height": 107,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Extended to Dec 6, 2027, nothing to change in the agent",
+       "lines": 2
+      },
+      {
+       "text": "14 people sign in with it, last used 1w ago",
+       "lines": 2
+      }
+     ]
+    },
+    {
+     "top": 252,
+     "height": 127,
+     "extendTop": 340,
+     "lines": [
+      {
+       "text": "Secret expires in 12 days",
+       "lines": 1
+      },
+      {
+       "text": "2 people sign in with it, last used 2h ago",
+       "lines": 2
+      }
+     ]
+    },
+    {
+     "top": 379,
+     "height": 90,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Secret expires Sep 2, 2027",
+       "lines": 1
+      },
+      {
+       "text": "31 people sign in with it, last used 5m ago",
+       "lines": 2
+      }
+     ]
+    }
+   ],
+   "anyDot": false
+  },
+  "rows-extend-failed": {
+   "items": [
+    {
+     "top": 124,
+     "height": 143,
+     "extendTop": 229,
+     "lines": [
+      {
+       "text": "Could not extend the secret, sign‑ins still fail. Try again",
+       "lines": 2
+      },
+      {
+       "text": "14 people sign in with it, last used 1w ago",
+       "lines": 2
+      }
+     ]
+    },
+    {
+     "top": 268,
+     "height": 127,
+     "extendTop": 355,
+     "lines": [
+      {
+       "text": "Secret expires in 12 days",
+       "lines": 1
+      },
+      {
+       "text": "2 people sign in with it, last used 2h ago",
+       "lines": 2
+      }
+     ]
+    },
+    {
+     "top": 394,
+     "height": 90,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Secret expires Sep 2, 2027",
+       "lines": 1
+      },
+      {
+       "text": "31 people sign in with it, last used 5m ago",
+       "lines": 2
+      }
+     ]
+    }
+   ],
+   "anyDot": false
+  },
+  "notice-open": {
+   "lines": 3,
+   "lastLine": "sign‑ins fail.",
+   "box": [
+    33,
+    89,
+    309,
+    80
+   ],
+   "role": "status",
+   "overflow": false
+  },
+  "notice-extended": {
+   "lines": 3,
+   "lastLine": "days.",
+   "box": [
+    33,
+    89,
+    309,
+    80
+   ],
+   "role": "status",
+   "overflow": false
+  },
+  "notice-long": {
+   "lines": 5,
+   "lastLine": "expired, so sign‑ins fail.",
+   "box": [
+    33,
+    89,
+    309,
+    117
+   ],
+   "role": "status",
+   "overflow": false
+  }
+ },
+ "700": {
+  "goClick-open": {
+   "section": [
+    41,
+    424,
+    618,
+    427
+   ],
+   "extends": [
+    [
+     475,
+     552
+    ],
+    [
+     475,
+     626
+    ]
+   ],
+   "saveBottom": 135,
+   "innerHeight": 900,
+   "focus": {
+    "name": "Go to it",
+    "box": [
+     584,
+     -2398,
+     61,
+     25
+    ],
+    "scrollTop": 2499,
+    "sectionTop": 424
+   }
+  },
+  "goClick-extended": {
+   "section": [
+    41,
+    424,
+    618,
+    427
+   ],
+   "extends": [
+    [
+     475,
+     626
+    ]
+   ],
+   "saveBottom": 135,
+   "innerHeight": 900,
+   "focus": {
+    "name": "Go to it",
+    "box": [
+     584,
+     -2398,
+     61,
+     25
+    ],
+    "scrollTop": 2499,
+    "sectionTop": 424
+   }
+  },
+  "tabFromTop": [
+   {
+    "name": "Go to it",
+    "box": [
+     584,
+     101,
+     61,
+     25
+    ],
+    "scrollTop": 0,
+    "sectionTop": 2923
+   },
+   {
+    "name": "https://github.com/acme/knowledge-base.git",
+    "box": [
+     66,
+     322,
+     568,
+     38
+    ],
+    "scrollTop": 0,
+    "sectionTop": 2923
+   },
+   {
+    "name": "Saved. Type to replace",
+    "box": [
+     66,
+     498,
+     568,
+     38
+    ],
+    "scrollTop": 0,
+    "sectionTop": 2923
+   }
+  ],
+  "keyboardGo": {
+   "onGo": {
+    "name": "Go to it",
+    "box": [
+     584,
+     101,
+     61,
+     25
+    ],
+    "scrollTop": 0,
+    "sectionTop": 2923
+   },
+   "afterEnter": {
+    "name": "Go to it",
+    "box": [
+     584,
+     -2398,
+     61,
+     25
+    ],
+    "scrollTop": 2499,
+    "sectionTop": 424
+   },
+   "afterTab": {
+    "name": "https://github.com/acme/knowledge-base.git",
+    "box": [
+     66,
+     322,
+     568,
+     38
+    ],
+    "scrollTop": 0,
+    "sectionTop": 2923
+   },
+   "tabsFromGoToFirstExtend": 19
+  },
+  "register": {
+   "disabledEmpty": true,
+   "disabledAfterName": false
+  },
+  "escape-confirm-secret": {
+   "dialogStillOpen": false
+  },
+  "escape-confirm-remove": {
+   "dialogStillOpen": false
+  },
+  "escape-values": {
+   "dialogStillOpen": true
+  },
+  "escape-reveal": {
+   "dialogStillOpen": true
+  },
+  "rows-open": {
+   "items": [
+    {
+     "top": 106,
+     "height": 74,
+     "extendTop": 129,
+     "lines": [
+      {
+       "text": "Secret expired 5d ago, sign‑ins fail",
+       "lines": 1
+      },
+      {
+       "text": "14 people sign in with it, last used 1w ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 180,
+     "height": 74,
+     "extendTop": 202,
+     "lines": [
+      {
+       "text": "Secret expires in 12 days",
+       "lines": 1
+      },
+      {
+       "text": "2 people sign in with it, last used 2h ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 254,
+     "height": 73,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Secret expires Sep 2, 2027",
+       "lines": 1
+      },
+      {
+       "text": "31 people sign in with it, last used 5m ago",
+       "lines": 1
+      }
+     ]
+    }
+   ],
+   "anyDot": false
+  },
+  "rows-extending": {
+   "items": [
+    {
+     "top": 106,
+     "height": 74,
+     "extendTop": 129,
+     "lines": [
+      {
+       "text": "Secret expired 5d ago, sign‑ins fail",
+       "lines": 1
+      },
+      {
+       "text": "14 people sign in with it, last used 1w ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 180,
+     "height": 74,
+     "extendTop": 202,
+     "lines": [
+      {
+       "text": "Secret expires in 12 days",
+       "lines": 1
+      },
+      {
+       "text": "2 people sign in with it, last used 2h ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 254,
+     "height": 73,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Secret expires Sep 2, 2027",
+       "lines": 1
+      },
+      {
+       "text": "31 people sign in with it, last used 5m ago",
+       "lines": 1
+      }
+     ]
+    }
+   ],
+   "anyDot": false
+  },
+  "rows-extended": {
+   "items": [
+    {
+     "top": 106,
+     "height": 74,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Extended to Dec 6, 2027, nothing to change in the agent",
+       "lines": 1
+      },
+      {
+       "text": "14 people sign in with it, last used 1w ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 180,
+     "height": 74,
+     "extendTop": 202,
+     "lines": [
+      {
+       "text": "Secret expires in 12 days",
+       "lines": 1
+      },
+      {
+       "text": "2 people sign in with it, last used 2h ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 254,
+     "height": 73,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Secret expires Sep 2, 2027",
+       "lines": 1
+      },
+      {
+       "text": "31 people sign in with it, last used 5m ago",
+       "lines": 1
+      }
+     ]
+    }
+   ],
+   "anyDot": false
+  },
+  "rows-extend-failed": {
+   "items": [
+    {
+     "top": 106,
+     "height": 74,
+     "extendTop": 129,
+     "lines": [
+      {
+       "text": "Could not extend the secret, sign‑ins still fail. Try again",
+       "lines": 1
+      },
+      {
+       "text": "14 people sign in with it, last used 1w ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 180,
+     "height": 74,
+     "extendTop": 202,
+     "lines": [
+      {
+       "text": "Secret expires in 12 days",
+       "lines": 1
+      },
+      {
+       "text": "2 people sign in with it, last used 2h ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 254,
+     "height": 73,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Secret expires Sep 2, 2027",
+       "lines": 1
+      },
+      {
+       "text": "31 people sign in with it, last used 5m ago",
+       "lines": 1
+      }
+     ]
+    }
+   ],
+   "anyDot": false
+  },
+  "notice-open": {
+   "lines": 1,
+   "lastLine": "App registrations: the secret of Acme Copilot expired, so sign‑ins fail.",
+   "box": [
+    41,
+    89,
+    618,
+    49
+   ],
+   "role": "status",
+   "overflow": false
+  },
+  "notice-extended": {
+   "lines": 1,
+   "lastLine": "App registrations: the secret of Acme Copilot (test) expires in 12 days.",
+   "box": [
+    41,
+    89,
+    618,
+    49
+   ],
+   "role": "status",
+   "overflow": false
+  },
+  "notice-long": {
+   "lines": 2,
+   "lastLine": "expired, so sign‑ins fail.",
+   "box": [
+    41,
+    89,
+    618,
+    61
+   ],
+   "role": "status",
+   "overflow": false
+  }
+ },
+ "1440": {
+  "goClick-open": {
+   "section": [
+    313,
+    424,
+    672,
+    427
+   ],
+   "extends": [
+    [
+     801,
+     553
+    ],
+    [
+     801,
+     627
+    ]
+   ],
+   "saveBottom": 152,
+   "innerHeight": 900,
+   "focus": {
+    "name": "Go to it",
+    "box": [
+     910,
+     -2365,
+     61,
+     25
+    ],
+    "scrollTop": 2466,
+    "sectionTop": 424
+   }
+  },
+  "goClick-extended": {
+   "section": [
+    313,
+    424,
+    672,
+    427
+   ],
+   "extends": [
+    [
+     801,
+     627
+    ]
+   ],
+   "saveBottom": 152,
+   "innerHeight": 900,
+   "focus": {
+    "name": "Go to it",
+    "box": [
+     910,
+     -2365,
+     61,
+     25
+    ],
+    "scrollTop": 2466,
+    "sectionTop": 424
+   }
+  },
+  "tabFromTop": [
+   {
+    "name": "Go to it",
+    "box": [
+     910,
+     101,
+     61,
+     25
+    ],
+    "scrollTop": 0,
+    "sectionTop": 2890
+   },
+   {
+    "name": "https://github.com/acme/knowledge-base.git",
+    "box": [
+     338,
+     322,
+     622,
+     38
+    ],
+    "scrollTop": 0,
+    "sectionTop": 2890
+   },
+   {
+    "name": "Saved. Type to replace",
+    "box": [
+     338,
+     498,
+     622,
+     38
+    ],
+    "scrollTop": 0,
+    "sectionTop": 2890
+   }
+  ],
+  "keyboardGo": {
+   "onGo": {
+    "name": "Go to it",
+    "box": [
+     910,
+     101,
+     61,
+     25
+    ],
+    "scrollTop": 0,
+    "sectionTop": 2890
+   },
+   "afterEnter": {
+    "name": "Go to it",
+    "box": [
+     910,
+     -2365,
+     61,
+     25
+    ],
+    "scrollTop": 2466,
+    "sectionTop": 424
+   },
+   "afterTab": {
+    "name": "https://github.com/acme/knowledge-base.git",
+    "box": [
+     338,
+     322,
+     622,
+     38
+    ],
+    "scrollTop": 0,
+    "sectionTop": 2890
+   },
+   "tabsFromGoToFirstExtend": 19
+  },
+  "register": {
+   "disabledEmpty": true,
+   "disabledAfterName": false
+  },
+  "escape-confirm-secret": {
+   "dialogStillOpen": false
+  },
+  "escape-confirm-remove": {
+   "dialogStillOpen": false
+  },
+  "escape-values": {
+   "dialogStillOpen": true
+  },
+  "escape-reveal": {
+   "dialogStillOpen": true
+  },
+  "rows-open": {
+   "items": [
+    {
+     "top": 106,
+     "height": 74,
+     "extendTop": 129,
+     "lines": [
+      {
+       "text": "Secret expired 5d ago, sign‑ins fail",
+       "lines": 1
+      },
+      {
+       "text": "14 people sign in with it, last used 1w ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 180,
+     "height": 74,
+     "extendTop": 202,
+     "lines": [
+      {
+       "text": "Secret expires in 12 days",
+       "lines": 1
+      },
+      {
+       "text": "2 people sign in with it, last used 2h ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 254,
+     "height": 73,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Secret expires Sep 2, 2027",
+       "lines": 1
+      },
+      {
+       "text": "31 people sign in with it, last used 5m ago",
+       "lines": 1
+      }
+     ]
+    }
+   ],
+   "anyDot": false
+  },
+  "rows-extending": {
+   "items": [
+    {
+     "top": 106,
+     "height": 74,
+     "extendTop": 129,
+     "lines": [
+      {
+       "text": "Secret expired 5d ago, sign‑ins fail",
+       "lines": 1
+      },
+      {
+       "text": "14 people sign in with it, last used 1w ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 180,
+     "height": 74,
+     "extendTop": 202,
+     "lines": [
+      {
+       "text": "Secret expires in 12 days",
+       "lines": 1
+      },
+      {
+       "text": "2 people sign in with it, last used 2h ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 254,
+     "height": 73,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Secret expires Sep 2, 2027",
+       "lines": 1
+      },
+      {
+       "text": "31 people sign in with it, last used 5m ago",
+       "lines": 1
+      }
+     ]
+    }
+   ],
+   "anyDot": false
+  },
+  "rows-extended": {
+   "items": [
+    {
+     "top": 106,
+     "height": 74,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Extended to Dec 6, 2027, nothing to change in the agent",
+       "lines": 1
+      },
+      {
+       "text": "14 people sign in with it, last used 1w ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 180,
+     "height": 74,
+     "extendTop": 202,
+     "lines": [
+      {
+       "text": "Secret expires in 12 days",
+       "lines": 1
+      },
+      {
+       "text": "2 people sign in with it, last used 2h ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 254,
+     "height": 73,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Secret expires Sep 2, 2027",
+       "lines": 1
+      },
+      {
+       "text": "31 people sign in with it, last used 5m ago",
+       "lines": 1
+      }
+     ]
+    }
+   ],
+   "anyDot": false
+  },
+  "rows-extend-failed": {
+   "items": [
+    {
+     "top": 106,
+     "height": 74,
+     "extendTop": 129,
+     "lines": [
+      {
+       "text": "Could not extend the secret, sign‑ins still fail. Try again",
+       "lines": 1
+      },
+      {
+       "text": "14 people sign in with it, last used 1w ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 180,
+     "height": 74,
+     "extendTop": 202,
+     "lines": [
+      {
+       "text": "Secret expires in 12 days",
+       "lines": 1
+      },
+      {
+       "text": "2 people sign in with it, last used 2h ago",
+       "lines": 1
+      }
+     ]
+    },
+    {
+     "top": 254,
+     "height": 73,
+     "extendTop": null,
+     "lines": [
+      {
+       "text": "Secret expires Sep 2, 2027",
+       "lines": 1
+      },
+      {
+       "text": "31 people sign in with it, last used 5m ago",
+       "lines": 1
+      }
+     ]
+    }
+   ],
+   "anyDot": false
+  },
+  "notice-open": {
+   "lines": 1,
+   "lastLine": "App registrations: the secret of Acme Copilot expired, so sign‑ins fail.",
+   "box": [
+    313,
+    89,
+    672,
+    49
+   ],
+   "role": "status",
+   "overflow": false
+  },
+  "notice-extended": {
+   "lines": 1,
+   "lastLine": "App registrations: the secret of Acme Copilot (test) expires in 12 days.",
+   "box": [
+    313,
+    89,
+    672,
+    49
+   ],
+   "role": "status",
+   "overflow": false
+  },
+  "notice-long": {
+   "lines": 2,
+   "lastLine": "expired, so sign‑ins fail.",
+   "box": [
+    313,
+    89,
+    672,
+    61
+   ],
+   "role": "status",
+   "overflow": false
+  }
+ },
+ "copyRefused": {
+  "text": "Save the secret for Acme Copilot (EU) now\n\nFor Teams Developer Portal, OAuth client registration. Lost? ⋯ on its row, New secret.\n\nClient secret, shown only now\nhxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi\nCopy failed\n\nYour browser did not allow copying. The text is selected: press ⌘C or Ctrl+C.\n\nThe other 5 values for the portal, also under ⋯ on its row\nDone: I’ve saved it",
+  "selection": "hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi"
+ }
+}
