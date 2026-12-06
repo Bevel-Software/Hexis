@@ -1,0 +1,31 @@
+[
+ { "image": "screenshots/kb-saved-restart-1440.png", "out": "annotated/f71-kb-saved-restart-1440.png", "title": "F71. A save that needs a restart: saved is read, who restarts is not", "scale": 1, "boxes": [
+  { "rect": [640, 858, 353, 25], "label": "F71", "note": "Four of four readers: it does not say how to restart, or whether it happens on its own." } ] },
+ { "image": "screenshots/audit-saving-1440.png", "out": "annotated/f72-audit-saving-1440.png", "title": "F72. While saving, the head still says \"Unsaved changes\"", "scale": 1, "boxes": [
+  { "rect": [775, 198, 270, 25], "label": "Head", "note": "\"Unsaved changes, records still kept 365 days\"" },
+  { "rect": [973, 409, 94, 44], "label": "Button", "note": "\"Saving...\". Three of three readers: the two disagree, is the save stuck?" } ] },
+ { "image": "screenshots/kb-unsaved-1440.png", "out": "annotated/f76-kb-unsaved-1440.png", "title": "F76. The Knowledge row with an edit: the status and the arrow beside it", "scale": 1, "boxes": [
+  { "rect": [840, 83, 205, 25], "label": "F76", "note": "\"still connected\": three of eight readers cannot tell whether the old or the new values are in use." },
+  { "rect": [1045, 84, 22, 22], "label": "Arrow", "note": "Five of six readers at this width cannot tell what this arrow does." },
+  { "rect": [373, 359, 694, 46], "label": "F64", "note": "The edited field. Nothing marks it. Every reader of this row with an edit says so (nine of nine)." } ] },
+ { "image": "screenshots/marketplace-1440.png", "out": "annotated/f73-marketplace-1440.png", "title": "F73. One state, two names: \"On\" in the head, \"Registered\" inside", "scale": 1, "boxes": [
+  { "rect": [1021, 256, 24, 25], "label": "Head", "note": "\"On\"" },
+  { "rect": [373, 433, 686, 26], "label": "Inside", "note": "\"Registered.\" and \"Mark as not registered\". No switch." } ] },
+ { "image": "screenshots/apps-open-1440.png", "out": "annotated/f74-apps-open-1440.png", "title": "F74. The broken registration's line ends on \"cannot\"", "scale": 1, "boxes": [
+  { "rect": [386, 487, 360, 25], "label": "F74", "note": "Four readers read it twice or as cut off. All four still read it right." } ] },
+ { "image": "screenshots/apps-reveal-1440.png", "out": "annotated/f75-apps-reveal-1440.png", "title": "F75. The secret dialog's closed row: needed now, or only later?", "scale": 1, "boxes": [
+  { "rect": [445, 491, 550, 26], "label": "F75", "note": "Three of three readers cannot tell whether these values are needed now." } ] },
+ { "image": "screenshots/apps-other-1440.png", "out": "annotated/f52-apps-other-1440.png", "title": "F52, still open. The redirect field, filled", "scale": 1, "boxes": [
+  { "rect": [509, 446, 422, 68], "label": "F52", "note": "Five of five readers of the Register dialog list it." } ] },
+ { "image": "screenshots/closed-fresh-1440.png", "out": "annotated/f48-closed-fresh-1440.png", "title": "F48, F67. A fresh deployment", "scale": 1, "boxes": [
+  { "rect": [881, 198, 164, 25], "label": "F67", "note": "\"Default, records kept forever\": read right by four of four." },
+  { "rect": [360, 72, 720, 334], "label": "F48", "note": "Three of four still write that nothing says whether setup is finished. What is left belongs to the decision: a title and one status, no line above." } ] },
+ { "image": "screenshots/closed-ok-1440.png", "out": "annotated/f45-closed-ok-1440.png", "title": "F45. All well: \"On\" is read as the state", "scale": 1, "boxes": [
+  { "rect": [1021, 256, 24, 25], "label": "F45", "note": "Asked, a reader says \"switched on\". What readers still list is what a marketplace is: the existing title." },
+  { "rect": [772, 313, 273, 25], "label": "Hint", "note": "Read right. Readers ask what else is included." },
+  { "rect": [899, 371, 146, 25], "label": "The name", "note": "Read as three apps. What an app registration is: the name, decided by the owner." } ] },
+ { "image": "screenshots/closed-unsaved-1440.png", "out": "annotated/f61-closed-unsaved-1440.png", "title": "F61. An edit not saved, closed: 365 days is read as the value in force", "scale": 1, "boxes": [
+  { "rect": [775, 198, 270, 25], "label": "F61", "note": "Three of three asked readers answer 365 days, from the word \"still\"." } ] },
+ { "image": "screenshots/closed-unverified-1440.png", "out": "annotated/f69-closed-unverified-1440.png", "title": "F69. Sign-on not verified: the status says the next step", "scale": 1, "boxes": [
+  { "rect": [852, 141, 193, 25], "label": "F69", "note": "Three of three readers open this row and expect to sign in once. None lists the status." } ] }
+]

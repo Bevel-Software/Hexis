@@ -1,0 +1,236 @@
+{
+  "area": {
+    "readingWords": 34,
+    "sentences": [
+      "Save the secret for Acme Copilot (EU) now",
+      "Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration",
+      "Lost it? Use New secret in the ⋯ menu on its row."
+    ],
+    "choices": 0,
+    "toCopy": 1,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 60,
+      "12.5": 247,
+      "11.5": 29
+    },
+    "textStyles": 5,
+    "boxes": 1
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 53,
+  "controls": 3,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 60,
+    "12.5": 247,
+    "11.5": 29
+  },
+  "fontWeights": {
+    "400": 276,
+    "500": 19,
+    "600": 41
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [
+    {
+      "name": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ o",
+      "box": [
+        449,
+        495,
+        542,
+        18
+      ]
+    }
+  ],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 449,
+      "count": 5
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 1,
+    "25": 1,
+    "58": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy client secret",
+  "rects": {
+    "shell": [
+      336,
+      0,
+      768,
+      783
+    ],
+    "title": [
+      360,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      360,
+      72,
+      720,
+      46
+    ],
+    "rowSso": [
+      360,
+      130,
+      720,
+      46
+    ],
+    "rowAudit": [
+      360,
+      187,
+      720,
+      46
+    ],
+    "rowMarket": [
+      360,
+      245,
+      720,
+      46
+    ],
+    "rowTold": [
+      360,
+      302,
+      720,
+      46
+    ],
+    "rowApps": [
+      360,
+      360,
+      720,
+      392
+    ],
+    "headApps": [
+      361,
+      361,
+      718,
+      44
+    ],
+    "statusApps": [
+      955,
+      375,
+      86,
+      17
+    ],
+    "statusMarket": [
+      1025,
+      260,
+      16,
+      17
+    ],
+    "statusTold": [
+      776,
+      317,
+      265,
+      17
+    ],
+    "statusSso": [
+      942,
+      145,
+      99,
+      17
+    ],
+    "statusAudit": [
+      916,
+      202,
+      125,
+      17
+    ],
+    "openRow": [
+      360,
+      360,
+      720,
+      392
+    ],
+    "openHead": [
+      361,
+      361,
+      718,
+      44
+    ],
+    "save": null,
+    "saveHolder": null,
+    "dialog": [
+      432,
+      313,
+      576,
+      273
+    ],
+    "list": [
+      377,
+      460,
+      686,
+      230
+    ],
+    "extend": [
+      904,
+      532,
+      106,
+      28
+    ],
+    "register": [
+      377,
+      706,
+      101,
+      28
+    ],
+    "menu": null
+  },
+  "share": {
+    "shell": 46.4,
+    "title": 0.2,
+    "rowKb": 2.5,
+    "rowSso": 2.5,
+    "rowAudit": 2.5,
+    "rowMarket": 2.5,
+    "rowTold": 2.5,
+    "rowApps": 21.8,
+    "headApps": 2.4,
+    "statusApps": 0.1,
+    "statusMarket": 0,
+    "statusTold": 0.3,
+    "statusSso": 0.1,
+    "statusAudit": 0.2,
+    "openRow": 21.8,
+    "openHead": 2.4,
+    "dialog": 12.2,
+    "list": 12.2,
+    "extend": 0.2,
+    "register": 0.2
+  }
+}

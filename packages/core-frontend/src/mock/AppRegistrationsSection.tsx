@@ -157,7 +157,7 @@ function secretLine(r: Registration, noExpiry: boolean, failed: boolean, lean = 
   if (noExpiry) return `Registered ${formatRelativeTime(r.registeredAt)}`;
   // One line per row in the lean variant: how many people it hits is said where it matters, on the broken one.
   if (r.secret === 'expired' && lean)
-    return `Secret expired ${formatRelativeTime(r.expiresAt)}, the ${r.users}\u00a0people who sign in with it cannot`;
+    return `Secret expired ${formatRelativeTime(r.expiresAt)}, the ${r.users}\u00a0people who use it cannot sign\u00a0in`;
   if (r.secret === 'expired') return `Secret expired ${formatRelativeTime(r.expiresAt)}, sign‑ins fail`;
   if (r.secret === 'soon') return `Secret expires in ${Math.round((r.expiresAt - now) / DAY)}\u00a0days`;
   // The same secret goes on working: say so, or the admin goes looking in the agent's settings.
@@ -594,12 +594,11 @@ export function AppRegistrationsSection({
             />
           </label>
           <label className="flex flex-col gap-1.5">
-            <span className="text-meta text-ink-muted">Redirect URL, only if the agent’s setup shows one</span>
-            <TextField
-              value={redirect}
-              onChange={(e) => setRedirect(e.target.value)}
-              placeholder="Microsoft Copilot needs none"
-            />
+            <span className="text-meta text-ink-muted">Redirect URL (optional)</span>
+            <TextField value={redirect} onChange={(e) => setRedirect(e.target.value)} />
+            <span className="text-meta text-ink-faint">
+              From the agent’s own setup page, if it shows one. Microsoft Copilot shows{'\u00a0'}none.
+            </span>
           </label>
           {screen === 'register-failed' && (
             <Banner tone="danger" role="alert">
@@ -640,7 +639,7 @@ export function AppRegistrationsSection({
             summary={
               screen === 'reveal-other'
                 ? 'Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row'
-                : 'Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row'
+                : 'First setup needs these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row'
             }
             group="reg-values"
             open={screen === 'reveal-values'}

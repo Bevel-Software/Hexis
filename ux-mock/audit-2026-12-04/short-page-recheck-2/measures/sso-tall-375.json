@@ -1,0 +1,335 @@
+{
+  "area": {
+    "readingWords": 119,
+    "sentences": [
+      "Optional, and you can add it later. Lets people sign in with the account they already have",
+      "From your identity provider. Entra, Okta, Google Workspace, Auth0 and others all publish o",
+      "From the application you registered with the provider.",
+      "Issued alongside the application ID. Stored encrypted, and never shown again.",
+      "Checks the provider address, then the application ID and secret, with the provider.",
+      "Only people with an address at these domains can sign in through this provider. Separate s"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 4,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Test sign-in configuration"
+      ],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 14,
+      "11.5": 613,
+      "12.5": 223
+    },
+    "textStyles": 7,
+    "boxes": 6
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1.59,
+  "words": 172,
+  "controls": 7,
+  "filled": [],
+  "fontSizes": {
+    "13": 39,
+    "15": 10,
+    "11.5": 653,
+    "12.5": 223
+  },
+  "fontWeights": {
+    "400": 773,
+    "500": 103,
+    "600": 49
+  },
+  "boxes": 8,
+  "shadows": 1,
+  "prose": [
+    {
+      "words": 39,
+      "text": "Only people with an address at these domains can sign in through this provider. Separate several with commas. Leave blank to allow any address: safe with a prov",
+      "box": [
+        33,
+        861,
+        309,
+        83
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "Checks the provider address, then the application ",
+      "ratio": 2.35,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#f4f3f0",
+      "box": [
+        50,
+        732,
+        275,
+        33
+      ]
+    },
+    {
+      "text": "Redirect URI: http://127.0.0.1:5181/api/auth/oidc/",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        33,
+        276,
+        309,
+        33
+      ]
+    },
+    {
+      "text": "http://127.0.0.1:5181/api/auth/oidc/callback",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        33,
+        293,
+        305,
+        14
+      ]
+    },
+    {
+      "text": "From your identity provider. Entra, Okta, Google W",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        33,
+        388,
+        309,
+        33
+      ]
+    },
+    {
+      "text": "From the application you registered with the provi",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        33,
+        500,
+        309,
+        17
+      ]
+    },
+    {
+      "text": "Issued alongside the application ID. Stored encryp",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        33,
+        595,
+        309,
+        33
+      ]
+    },
+    {
+      "text": "Only people with an address at these domains can s",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        33,
+        861,
+        309,
+        83
+      ]
+    },
+    {
+      "text": "Status: Verified",
+      "ratio": 4.45,
+      "size": 12.5,
+      "colour": "#73706a",
+      "on": "#f4f3f0",
+      "box": [
+        50,
+        661,
+        275,
+        18
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 33,
+      "count": 10
+    },
+    {
+      "x": 50,
+      "count": 3
+    },
+    {
+      "x": 17,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 4,
+    "6": 1,
+    "37": 3,
+    "191": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      375,
+      1432
+    ],
+    "title": [
+      16,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      16,
+      72,
+      343,
+      64
+    ],
+    "rowSso": [
+      16,
+      148,
+      343,
+      947
+    ],
+    "rowAudit": [
+      16,
+      1108,
+      343,
+      64
+    ],
+    "rowMarket": [
+      16,
+      1184,
+      343,
+      64
+    ],
+    "rowTold": [
+      16,
+      1260,
+      343,
+      64
+    ],
+    "rowApps": [
+      16,
+      1336,
+      343,
+      64
+    ],
+    "headApps": [
+      17,
+      1337,
+      341,
+      62
+    ],
+    "statusApps": [
+      33,
+      1371,
+      287,
+      17
+    ],
+    "statusMarket": [
+      33,
+      1218,
+      287,
+      17
+    ],
+    "statusTold": [
+      33,
+      1294,
+      287,
+      17
+    ],
+    "statusSso": [
+      33,
+      183,
+      287,
+      17
+    ],
+    "statusAudit": [
+      33,
+      1142,
+      287,
+      17
+    ],
+    "openRow": [
+      16,
+      148,
+      343,
+      947
+    ],
+    "openHead": [
+      17,
+      149,
+      341,
+      62
+    ],
+    "save": [
+      280,
+      1047,
+      62,
+      36
+    ],
+    "saveHolder": [
+      17,
+      1034,
+      341,
+      61
+    ],
+    "dialog": null,
+    "list": null,
+    "extend": null,
+    "register": null,
+    "menu": null
+  },
+  "share": {
+    "shell": 100,
+    "title": 0.4,
+    "rowKb": 4.1,
+    "rowSso": 60.5,
+    "rowAudit": 4.1,
+    "rowMarket": 4.1,
+    "rowTold": 4.1,
+    "rowApps": 4.1,
+    "headApps": 3.9,
+    "statusApps": 0.9,
+    "statusMarket": 0.9,
+    "statusTold": 0.9,
+    "statusSso": 0.9,
+    "statusAudit": 0.9,
+    "openRow": 60.5,
+    "openHead": 3.9,
+    "save": 0.4,
+    "saveHolder": 3.8
+  }
+}

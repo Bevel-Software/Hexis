@@ -1,0 +1,178 @@
+{
+ "kb-unsaved 1440x900": {
+  "stops": 9,
+  "under": [],
+  "note": null
+ },
+ "kb-saved 1440x900": {
+  "stops": 8,
+  "under": [],
+  "note": {
+   "text": "Saved",
+   "lines": 1
+  },
+  "noteInView": {
+   "y": 862,
+   "bottom": 879,
+   "inView": true
+  }
+ },
+ "kb-saved-restart 1440x900": {
+  "stops": 8,
+  "under": [],
+  "note": {
+   "text": "Saved. It applies after this deployment restarts.",
+   "lines": 1
+  },
+  "noteInView": {
+   "y": 862,
+   "bottom": 879,
+   "inView": true
+  }
+ },
+ "kb-save-failed 1440x900": {
+  "stops": 9,
+  "under": [],
+  "note": {
+   "text": "Could not save. Your change is still here.",
+   "lines": 1
+  },
+  "noteInView": {
+   "y": 862,
+   "bottom": 879,
+   "inView": true
+  }
+ },
+ "kb-unsaved 700x900": {
+  "stops": 9,
+  "under": [],
+  "note": null
+ },
+ "kb-saved 700x900": {
+  "stops": 8,
+  "under": [],
+  "note": {
+   "text": "Saved",
+   "lines": 1
+  },
+  "noteInView": {
+   "y": 862,
+   "bottom": 879,
+   "inView": true
+  }
+ },
+ "kb-saved-restart 700x900": {
+  "stops": 8,
+  "under": [],
+  "note": {
+   "text": "Saved. It applies after this deployment restarts.",
+   "lines": 1
+  },
+  "noteInView": {
+   "y": 862,
+   "bottom": 879,
+   "inView": true
+  }
+ },
+ "kb-save-failed 700x900": {
+  "stops": 9,
+  "under": [],
+  "note": {
+   "text": "Could not save. Your change is still here.",
+   "lines": 1
+  },
+  "noteInView": {
+   "y": 862,
+   "bottom": 879,
+   "inView": true
+  }
+ },
+ "kb-unsaved 375x812": {
+  "stops": 9,
+  "under": [],
+  "note": null
+ },
+ "kb-saved 375x812": {
+  "stops": 8,
+  "under": [],
+  "note": {
+   "text": "Saved",
+   "lines": 1
+  },
+  "noteInView": {
+   "y": 774,
+   "bottom": 791,
+   "inView": true
+  }
+ },
+ "kb-saved-restart 375x812": {
+  "stops": 8,
+  "under": [],
+  "note": {
+   "text": "Saved. It applies after this deployment restarts.",
+   "lines": 2
+  },
+  "noteInView": {
+   "y": 766,
+   "bottom": 799,
+   "inView": true
+  }
+ },
+ "kb-save-failed 375x812": {
+  "stops": 9,
+  "under": [],
+  "note": {
+   "text": "Could not save. Your change is still here.",
+   "lines": 1
+  },
+  "noteInView": {
+   "y": 774,
+   "bottom": 791,
+   "inView": true
+  }
+ },
+ "kb-unsaved 375x667": {
+  "stops": 9,
+  "under": [],
+  "note": null
+ },
+ "kb-saved 375x667": {
+  "stops": 8,
+  "under": [],
+  "note": {
+   "text": "Saved",
+   "lines": 1
+  },
+  "noteInView": {
+   "y": 629,
+   "bottom": 646,
+   "inView": true
+  }
+ },
+ "kb-saved-restart 375x667": {
+  "stops": 8,
+  "under": [],
+  "note": {
+   "text": "Saved. It applies after this deployment restarts.",
+   "lines": 2
+  },
+  "noteInView": {
+   "y": 621,
+   "bottom": 654,
+   "inView": true
+  }
+ },
+ "kb-save-failed 375x667": {
+  "stops": 9,
+  "under": [],
+  "note": {
+   "text": "Could not save. Your change is still here.",
+   "lines": 1
+  },
+  "noteInView": {
+   "y": 629,
+   "bottom": 646,
+   "inView": true
+  }
+ }
+}

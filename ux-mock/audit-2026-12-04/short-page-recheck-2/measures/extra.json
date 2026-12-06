@@ -1,0 +1,46 @@
+{
+ "1440x900": {
+  "kbSavedSameAsClean": false,
+  "kbUnsavedTab": [
+   "https://github.com/acme/knowledge-base.g [212-250, bar 840]",
+   "Saved. Type to replace [363-401, bar 840]",
+   "Test connection [471-499, bar 840]",
+   "KnowledgeBase [582-620, bar 840]",
+   "Skills [677-715, bar 840]",
+   "Plugins [786-824, bar 840]",
+   "Advanced(sensible defaults; open only if [474-492, bar 519]",
+   "Save [532-567, bar 519] (in bar)",
+   "Single sign-on\nMicrosoft, verified [593-637, bar 519]"
+  ],
+  "twoUnsaved": [
+   "Knowledge, skills & tools Unsaved changes, still connected",
+   "Single sign-on Microsoft, verified",
+   "Audit log Unsaved changes, records still kept 365 days",
+   "Marketplace On",
+   "What agents are told Includes your description of the knowledge base",
+   "App registrations Acme Copilot and 2 more"
+  ]
+ },
+ "375x812": {
+  "kbSavedSameAsClean": false,
+  "kbUnsavedTab": [
+   "https://github.com/acme/knowledge-base.g [249-286, bar 752]",
+   "Saved. Type to replace [483-521, bar 752]",
+   "Test connection [608-636, bar 752]",
+   "KnowledgeBase [349-387, bar 752]",
+   "Skills [478-515, bar 752]",
+   "Plugins [607-644, bar 752]",
+   "Advanced(sensible defaults; open only if [699-736, bar 752]",
+   "Save [362-397, bar 349] (in bar)",
+   "Single sign-on\nMicrosoft, verified [423-485, bar 349]"
+  ],
+  "twoUnsaved": [
+   "Knowledge, skills & tools Unsaved changes, still connected",
+   "Single sign-on Microsoft, verified",
+   "Audit log Unsaved changes, records still kept 365 days",
+   "Marketplace On",
+   "What agents are told Includes your description of the knowledge base",
+   "App registrations Acme Copilot and 2 more"
+  ]
+ }
+}

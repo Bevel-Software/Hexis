@@ -1,0 +1,269 @@
+{
+  "area": {
+    "readingWords": 58,
+    "sentences": [
+      "The Audit log records which tools, skills and capabilities each connected agent uses. Choo",
+      "How many days an agent’s recorded calls stay in the Audit log before they are removed. Lea"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 1,
+    "actions": {
+      "filled": [
+        "Save"
+      ],
+      "outlined": [],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 13,
+      "11.5": 207,
+      "12.5": 170
+    },
+    "textStyles": 6,
+    "boxes": 1
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1,
+  "words": 100,
+  "controls": 8,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 100,
+    "15": 10,
+    "11.5": 338,
+    "12.5": 170
+  },
+  "fontWeights": {
+    "400": 449,
+    "500": 63,
+    "600": 106
+  },
+  "boxes": 7,
+  "shadows": 0,
+  "prose": [
+    {
+      "words": 25,
+      "text": "The Audit log records which tools, skills and capabilities each connected agent uses. Choose how long those records are kept; unset, they are kept forever.",
+      "box": [
+        33,
+        292,
+        309,
+        73
+      ]
+    },
+    {
+      "words": 30,
+      "text": "How many days an agent’s recorded calls stay in the Audit log before they are removed. Leave it blank, or enter 0, to keep them forever. Applies without a resta",
+      "box": [
+        33,
+        443,
+        309,
+        50
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "How many days an agent’s recorded calls stay in th",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        33,
+        443,
+        309,
+        50
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 17,
+      "count": 6
+    },
+    {
+      "x": 33,
+      "count": 3
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 6,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "Deployment",
+          "box": [
+            16,
+            32,
+            88,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "14": 4
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      375,
+      831
+    ],
+    "title": [
+      16,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      16,
+      72,
+      343,
+      64
+    ],
+    "rowSso": [
+      16,
+      148,
+      343,
+      64
+    ],
+    "rowAudit": [
+      16,
+      224,
+      343,
+      346
+    ],
+    "rowMarket": [
+      16,
+      582,
+      343,
+      64
+    ],
+    "rowTold": [
+      16,
+      658,
+      343,
+      64
+    ],
+    "rowApps": [
+      16,
+      735,
+      343,
+      64
+    ],
+    "headApps": [
+      17,
+      736,
+      341,
+      62
+    ],
+    "statusApps": [
+      33,
+      769,
+      287,
+      17
+    ],
+    "statusMarket": [
+      33,
+      617,
+      287,
+      17
+    ],
+    "statusTold": [
+      33,
+      693,
+      287,
+      17
+    ],
+    "statusSso": [
+      33,
+      183,
+      287,
+      17
+    ],
+    "statusAudit": [
+      33,
+      259,
+      287,
+      17
+    ],
+    "openRow": [
+      16,
+      224,
+      343,
+      346
+    ],
+    "openHead": [
+      17,
+      225,
+      341,
+      62
+    ],
+    "save": [
+      280,
+      522,
+      62,
+      36
+    ],
+    "saveHolder": [
+      17,
+      509,
+      341,
+      61
+    ],
+    "dialog": null,
+    "list": null,
+    "extend": null,
+    "register": null,
+    "menu": null
+  },
+  "share": {
+    "shell": 92.3,
+    "title": 0.6,
+    "rowKb": 6.5,
+    "rowSso": 6.5,
+    "rowAudit": 35.1,
+    "rowMarket": 6.5,
+    "rowTold": 6.5,
+    "rowApps": 6.5,
+    "headApps": 6.3,
+    "statusApps": 1.4,
+    "statusMarket": 1.4,
+    "statusTold": 1.4,
+    "statusSso": 1.4,
+    "statusAudit": 1.4,
+    "openRow": 35.1,
+    "openHead": 6.3,
+    "save": 0.7,
+    "saveHolder": 6.1
+  }
+}

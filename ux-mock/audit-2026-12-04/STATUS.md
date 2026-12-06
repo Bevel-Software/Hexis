@@ -143,5 +143,17 @@ Everything above this line is about the long page. The findings F01 to F43 and t
 - F70: the broken registration's line reads "the 14 people who sign in with it cannot", the confirms' words.
 - F64 (which field holds the edit): left as it is.
 
-**Next:** a confirming recheck by a fresh reviewer, findings numbered from F71.
+**The recheck in `short-page-recheck-2/`: Not done, 7 of 8** (build `a6764969`). Only row 5 fails, narrowly, in a new place: the open Knowledge row with an edit, whose head said "Unsaved changes, still connected" beside the arrow (F76). F45 is fixed and verified, on the reviewer's judgment that what readers cannot place in "Marketplace: On" is the existing title. F62, F63, F65, F66, F68, F69, F70 fixed and verified. Nothing needs the owner.
+
+**After it, the builder's repairs.** All unverified by a reviewer.
+
+- F76, F72, F64: while a row is open its head is the title and the arrow, with no status beside it. What is not saved is said in the Save bar, with the field's name: Not saved: "Access token". Closed, a row with an edit still says so: "Unsaved changes, records kept 365 days for now". Three fresh readers of the open Knowledge row with an edit: none asks which values are in use; one says the arrow "probably collapses the section".
+- F71: "Saved. Restart this deployment to apply it."
+- F73 ("On" outside, "Registered" inside): tried "Registered" on the closed row, as the finding asked. Every fresh reader of it asked what is registered and where, so the row says "On" again. Left open: the two words still differ, and matching them means changing the section's own words, which is the existing product.
+- F74: "the 14 people who use it cannot sign in".
+- F75: "First setup needs these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row".
+- F52: the field is "Redirect URL (optional)", with one line under it: "From the agent's own setup page, if it shows one. Microsoft Copilot shows none." Two fresh readers still list it (when is it needed); both leave it empty for the right reason.
+- Also: the Save bar casts a soft shadow while it sits over the row, so content under it does not read as cut.
+
+**Next:** a recheck by a fresh reviewer, findings numbered from F77.
 

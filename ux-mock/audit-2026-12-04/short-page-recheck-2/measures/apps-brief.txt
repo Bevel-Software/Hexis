@@ -1,0 +1,191 @@
+===== 1440
+open | head: App registrations 1 secret expired | hint lines 2 last: Extending keeps the same secret. | rowH 334 | reg [377, 289, 101, 28] | dot False
+     Acme Copilot top 102 h 57 ext [904, 116, 106, 28, 'on'] more [1022, 116, 28, 28] | line: Secret expired 5d ago, the 14 people who sign in with it cannot | lines 1 last: Secret expired 5d ago, the 14 people who sign in with it cannot
+     Acme Copilot (test) top 159 h 57 ext [904, 173, 106, 28, 'on'] more [1022, 173, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 216 h 56 ext None more [1022, 230, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+extending | head: App registrations 1 secret expired | hint lines 2 last: Extending keeps the same secret. | rowH 334 | reg [377, 289, 101, 28] | dot False
+     Acme Copilot top 102 h 57 ext [913, 116, 97, 28, 'disabled'] more [1022, 116, 28, 28] | line: Secret expired 5d ago, the 14 people who sign in with it cannot | lines 1 last: Secret expired 5d ago, the 14 people who sign in with it cannot
+     Acme Copilot (test) top 159 h 57 ext [904, 173, 106, 28, 'on'] more [1022, 173, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 216 h 56 ext None more [1022, 230, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+extended | head: App registrations 1 secret expires in 12 days | hint lines 2 last: Extending keeps the same secret. | rowH 334 | reg [377, 289, 101, 28] | dot False
+     Acme Copilot top 102 h 57 ext None more [1022, 116, 28, 28] | line: Extended to Dec 6, 2027, nothing to change in the agent | lines 1 last: Extended to Dec 6, 2027, nothing to change in the agent
+     Acme Copilot (test) top 159 h 57 ext [904, 173, 106, 28, 'on'] more [1022, 173, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 216 h 56 ext None more [1022, 230, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+extend-failed | head: App registrations 1 secret expired | hint lines 2 last: Extending keeps the same secret. | rowH 334 | reg [377, 289, 101, 28] | dot False
+     Acme Copilot top 102 h 57 ext [904, 116, 106, 28, 'on'] more [1022, 116, 28, 28] | line: Could not extend the secret, sign‑ins still fail | lines 1 last: Could not extend the secret, sign‑ins still fail
+     Acme Copilot (test) top 159 h 57 ext [904, 173, 106, 28, 'on'] more [1022, 173, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 216 h 56 ext None more [1022, 230, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+ok | head: App registrations Acme Copilot and 2 more | hint lines 1 last: For agents that sign in with a client ID and secret, such as Microsoft Copilot. | rowH 316 | reg [377, 271, 101, 28] | dot False
+     Acme Copilot top 84 h 57 ext None more [1022, 98, 28, 28] | line: Secret expires Nov 1, 2027 | lines 1 last: Secret expires Nov 1, 2027
+     Acme Copilot (test) top 141 h 57 ext None more [1022, 155, 28, 28] | line: Secret expires Nov 18, 2027 | lines 1 last: Secret expires Nov 18, 2027
+     Helpdesk assistant top 198 h 56 ext None more [1022, 212, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+registered | head: App registrations 1 secret expired | hint lines 2 last: Extending keeps the same secret. | rowH 392 | reg [377, 346, 101, 28] | dot False
+     Acme Copilot (EU) top 102 h 57 ext None more [1022, 116, 28, 28] | line: Secret expires Dec 6, 2027 | lines 1 last: Secret expires Dec 6, 2027
+     Acme Copilot top 159 h 57 ext [904, 173, 106, 28, 'on'] more [1022, 173, 28, 28] | line: Secret expired 5d ago, the 14 people who sign in with it cannot | lines 1 last: Secret expired 5d ago, the 14 people who sign in with it cannot
+     Acme Copilot (test) top 216 h 57 ext [904, 230, 106, 28, 'on'] more [1022, 230, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 273 h 56 ext None more [1022, 287, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+long {"overflowX": false, "items": [{"nameRight": 892, "extendLeft": 904, "nameLines": 2, "cut": false, "title": true}, {"nameRight": 892, "extendLeft": 904, "nameLines": 1, "cut": false, "title": true}, {"nameRight": 1010, "extendLeft": null, "nameLines": 1, "cut": false, "title": true}]}
+menu [('New secret…', True, 855, 36), ('Show client ID and URLs', True, 855, 36), ('Remove registration…', True, 855, 36)] 5 [1050, 1050] True
+register True e.g. Copilot for the sales team False [{'label': 'Name', 'value': 'Acme Copilot (EU)', 'labelVisible': True}, {'label': 'Redirect URL, only if the agent’s setup shows one', 'value': 'https://helpdesk.acme.com/callback', 'labelVisible': True}] ['Cancel', 'Register', 'Close', 'e.g. Copilot for the sales tea', 'Microsoft Copilot needs none', 'Cancel'] True
+ dlg reveal box [432, 313, 576, 273] inView True title Save the secret for Acme Copilot (EU) now | focus Copy client secret True | bad '' | modal true | esc open True | outside []
+        1 | For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration. | last: For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration .
+        1 | Lost it? Use New secret in the ⋯ menu on its row. | last: Lost it? Use New secret in the ⋯ menu on its row.
+        1 | Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row | last: Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row
+       buttons ['Copy client secret 24x24', 'Copy base URL 24x24', 'Copy client ID 24x24', 'Copy authorization endpoint 24x24', 'Copy token endpoint 24x24', 'Copy scope 24x24', 'Done: I’ve saved it 146x36']
+ dlg reveal-values box [432, 136, 576, 627] inView True title Save the secret for Acme Copilot (EU) now | focus Copy client secret True | bad '' | modal true | esc open True | outside []
+        1 | For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration. | last: For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration .
+        1 | Lost it? Use New secret in the ⋯ menu on its row. | last: Lost it? Use New secret in the ⋯ menu on its row.
+        1 | Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row | last: Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row
+       buttons ['Copy client secret 24x24', 'Copy base URL 24x24', 'Copy client ID 24x24', 'Copy authorization endpoint 24x24', 'Copy token endpoint 24x24', 'Copy scope 24x24', 'Done: I’ve saved it 146x36']
+ dlg reveal-other box [432, 313, 576, 273] inView True title Save the secret for Helpdesk assistant now | focus Copy client secret True | bad '' | modal true | esc open True | outside []
+        1 | For the agent’s OAuth settings. Sign‑ins fail until it is there. | last: For the agent’s OAuth settings . Sign‑ins fail until it is there.
+        1 | Lost it? Use New secret in the ⋯ menu on its row. | last: Lost it? Use New secret in the ⋯ menu on its row.
+        1 | Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row | last: Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row
+       buttons ['Copy client secret 24x24', 'Copy base URL 24x24', 'Copy client ID 24x24', 'Copy authorization endpoint 24x24', 'Copy token endpoint 24x24', 'Copy scope 24x24', 'Done: I’ve saved it 146x36']
+ dlg values box [432, 150, 576, 599] inView True title Client ID and URLs for Acme Copilot (test) | focus Close True | bad '' | modal true | esc open True | outside []
+        1 | Same field names as in Teams Developer Portal, OAuth client registration. | last: Same field names as in Teams Developer Portal , OAuth client registration .
+        2 | Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row. | last: on its row.
+       buttons ['Close 24x24', 'Copy base URL 24x24', 'Copy client ID 24x24', 'Copy authorization endpoint 24x24', 'Copy token endpoint 24x24', 'Copy scope 24x24', 'Done 65x36']
+ dlg confirm-secret box [496, 360, 448, 180] inView True title New secret | focus Close True | bad '' | modal true | esc open False | outside []
+        3 | Issue a new secret for “Acme Copilot (test)”? The current one stops working now, and the 2 people who sign in with it cannot until the new one is in M | last: new one is in Microsoft Copilot .
+       buttons ['Close 24x24', 'Cancel 68x28', 'New secret 94x28']
+ dlg confirm-remove box [496, 369, 448, 163] inView True title Remove registration | focus Close True | bad '' | modal true | esc open False | outside []
+        2 | Remove “Acme Copilot (test)”? The 2 people who sign in with it lose access, and it cannot be brought back. Last used 2h ago. | last: access, and it cannot be brought back. Last used 2h ago .
+       buttons ['Close 24x24', 'Cancel 68x28', 'Remove 74x28']
+ dlg register-failed box [496, 289, 448, 322] inView True title Register an app | focus e.g. Copilot for the sales team True | bad '' | modal true | esc open True | outside []
+        1 | Could not register Acme Copilot (EU). Try again. | last: Could not register Acme Copilot (EU) . Try again.
+       buttons ['Close 24x24', 'Cancel 63x36', 'Register 83x36']
+ dlg registering box [496, 316, 448, 268] inView True title Register an app | focus e.g. Copilot for the sales team True | bad '' | modal true | esc open True | outside []
+       buttons ['Close 24x24', 'Cancel 63x36', 'Registering… 114x36 off']
+ dlg other box [496, 316, 448, 268] inView True title Register an app | focus e.g. Copilot for the sales team True | bad '' | modal true | esc open True | outside []
+       buttons ['Close 24x24', 'Cancel 63x36', 'Register 83x36']
+revealOtherOpened {"behind": ["Acme Copilot Secret expired 5d ago, the 14 people who sign in with it cannot Ext", "Acme Copilot (test) Secret expires in 12 days Extend 1 year \u22ef", "Helpdesk assistant Secret expires Dec 6, 2027 \u22ef"], "copyButtons": 6, "dialogInView": true, "doneInView": true}
+scan {"open": {"bad": "", "people": "people"}, "ok": {"bad": "", "people": ""}, "long": {"bad": "", "people": "people"}, "empty": {"bad": "", "people": ""}, "error": {"bad": "", "people": ""}, "menu": {"bad": "", "people": "people"}, "extending": {"bad": "", "people": "people"}, "extend-failed": {"bad": "", "people": ""}, "extended": {"bad": "", "people": ""}, "registered": {"bad": "", "people": "people"}}
+===== 700
+open | head: App registrations 1 secret expired | hint lines 2 last: Extending keeps the same secret. | rowH 334 | reg [41, 289, 101, 28] | dot False
+     Acme Copilot top 102 h 57 ext [500, 116, 106, 28, 'on'] more [618, 116, 28, 28] | line: Secret expired 5d ago, the 14 people who sign in with it cannot | lines 1 last: Secret expired 5d ago, the 14 people who sign in with it cannot
+     Acme Copilot (test) top 159 h 57 ext [500, 173, 106, 28, 'on'] more [618, 173, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 216 h 56 ext None more [618, 230, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+extending | head: App registrations 1 secret expired | hint lines 2 last: Extending keeps the same secret. | rowH 334 | reg [41, 289, 101, 28] | dot False
+     Acme Copilot top 102 h 57 ext [509, 116, 97, 28, 'disabled'] more [618, 116, 28, 28] | line: Secret expired 5d ago, the 14 people who sign in with it cannot | lines 1 last: Secret expired 5d ago, the 14 people who sign in with it cannot
+     Acme Copilot (test) top 159 h 57 ext [500, 173, 106, 28, 'on'] more [618, 173, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 216 h 56 ext None more [618, 230, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+extended | head: App registrations 1 secret expires in 12 days | hint lines 2 last: Extending keeps the same secret. | rowH 334 | reg [41, 289, 101, 28] | dot False
+     Acme Copilot top 102 h 57 ext None more [618, 116, 28, 28] | line: Extended to Dec 6, 2027, nothing to change in the agent | lines 1 last: Extended to Dec 6, 2027, nothing to change in the agent
+     Acme Copilot (test) top 159 h 57 ext [500, 173, 106, 28, 'on'] more [618, 173, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 216 h 56 ext None more [618, 230, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+extend-failed | head: App registrations 1 secret expired | hint lines 2 last: Extending keeps the same secret. | rowH 334 | reg [41, 289, 101, 28] | dot False
+     Acme Copilot top 102 h 57 ext [500, 116, 106, 28, 'on'] more [618, 116, 28, 28] | line: Could not extend the secret, sign‑ins still fail | lines 1 last: Could not extend the secret, sign‑ins still fail
+     Acme Copilot (test) top 159 h 57 ext [500, 173, 106, 28, 'on'] more [618, 173, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 216 h 56 ext None more [618, 230, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+ok | head: App registrations Acme Copilot and 2 more | hint lines 1 last: For agents that sign in with a client ID and secret, such as Microsoft Copilot. | rowH 316 | reg [41, 271, 101, 28] | dot False
+     Acme Copilot top 84 h 57 ext None more [618, 98, 28, 28] | line: Secret expires Nov 1, 2027 | lines 1 last: Secret expires Nov 1, 2027
+     Acme Copilot (test) top 141 h 57 ext None more [618, 155, 28, 28] | line: Secret expires Nov 18, 2027 | lines 1 last: Secret expires Nov 18, 2027
+     Helpdesk assistant top 198 h 56 ext None more [618, 212, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+registered | head: App registrations 1 secret expired | hint lines 2 last: Extending keeps the same secret. | rowH 392 | reg [41, 346, 101, 28] | dot False
+     Acme Copilot (EU) top 102 h 57 ext None more [618, 116, 28, 28] | line: Secret expires Dec 6, 2027 | lines 1 last: Secret expires Dec 6, 2027
+     Acme Copilot top 159 h 57 ext [500, 173, 106, 28, 'on'] more [618, 173, 28, 28] | line: Secret expired 5d ago, the 14 people who sign in with it cannot | lines 1 last: Secret expired 5d ago, the 14 people who sign in with it cannot
+     Acme Copilot (test) top 216 h 57 ext [500, 230, 106, 28, 'on'] more [618, 230, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 273 h 56 ext None more [618, 287, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+long {"overflowX": false, "items": [{"nameRight": 488, "extendLeft": 500, "nameLines": 2, "cut": false, "title": true}, {"nameRight": 488, "extendLeft": 500, "nameLines": 1, "cut": false, "title": true}, {"nameRight": 606, "extendLeft": null, "nameLines": 1, "cut": false, "title": true}]}
+menu [('New secret…', True, 451, 36), ('Show client ID and URLs', True, 451, 36), ('Remove registration…', True, 451, 36)] 5 [646, 646] True
+register True e.g. Copilot for the sales team False [{'label': 'Name', 'value': 'Acme Copilot (EU)', 'labelVisible': True}, {'label': 'Redirect URL, only if the agent’s setup shows one', 'value': 'https://helpdesk.acme.com/callback', 'labelVisible': True}] ['Cancel', 'Register', 'Close', 'e.g. Copilot for the sales tea', 'Microsoft Copilot needs none', 'Cancel'] True
+ dlg reveal box [62, 313, 576, 273] inView True title Save the secret for Acme Copilot (EU) now | focus Copy client secret True | bad '' | modal true | esc open True | outside []
+        1 | For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration. | last: For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration .
+        1 | Lost it? Use New secret in the ⋯ menu on its row. | last: Lost it? Use New secret in the ⋯ menu on its row.
+        1 | Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row | last: Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row
+       buttons ['Copy client secret 24x24', 'Copy base URL 24x24', 'Copy client ID 24x24', 'Copy authorization endpoint 24x24', 'Copy token endpoint 24x24', 'Copy scope 24x24', 'Done: I’ve saved it 146x36']
+ dlg reveal-values box [62, 136, 576, 627] inView True title Save the secret for Acme Copilot (EU) now | focus Copy client secret True | bad '' | modal true | esc open True | outside []
+        1 | For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration. | last: For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration .
+        1 | Lost it? Use New secret in the ⋯ menu on its row. | last: Lost it? Use New secret in the ⋯ menu on its row.
+        1 | Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row | last: Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row
+       buttons ['Copy client secret 24x24', 'Copy base URL 24x24', 'Copy client ID 24x24', 'Copy authorization endpoint 24x24', 'Copy token endpoint 24x24', 'Copy scope 24x24', 'Done: I’ve saved it 146x36']
+ dlg reveal-other box [62, 313, 576, 273] inView True title Save the secret for Helpdesk assistant now | focus Copy client secret True | bad '' | modal true | esc open True | outside []
+        1 | For the agent’s OAuth settings. Sign‑ins fail until it is there. | last: For the agent’s OAuth settings . Sign‑ins fail until it is there.
+        1 | Lost it? Use New secret in the ⋯ menu on its row. | last: Lost it? Use New secret in the ⋯ menu on its row.
+        1 | Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row | last: Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row
+       buttons ['Copy client secret 24x24', 'Copy base URL 24x24', 'Copy client ID 24x24', 'Copy authorization endpoint 24x24', 'Copy token endpoint 24x24', 'Copy scope 24x24', 'Done: I’ve saved it 146x36']
+ dlg values box [62, 150, 576, 599] inView True title Client ID and URLs for Acme Copilot (test) | focus Close True | bad '' | modal true | esc open True | outside []
+        1 | Same field names as in Teams Developer Portal, OAuth client registration. | last: Same field names as in Teams Developer Portal , OAuth client registration .
+        2 | Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row. | last: on its row.
+       buttons ['Close 24x24', 'Copy base URL 24x24', 'Copy client ID 24x24', 'Copy authorization endpoint 24x24', 'Copy token endpoint 24x24', 'Copy scope 24x24', 'Done 65x36']
+ dlg confirm-secret box [126, 360, 448, 180] inView True title New secret | focus Close True | bad '' | modal true | esc open False | outside []
+        3 | Issue a new secret for “Acme Copilot (test)”? The current one stops working now, and the 2 people who sign in with it cannot until the new one is in M | last: new one is in Microsoft Copilot .
+       buttons ['Close 24x24', 'Cancel 68x28', 'New secret 94x28']
+ dlg confirm-remove box [126, 369, 448, 163] inView True title Remove registration | focus Close True | bad '' | modal true | esc open False | outside []
+        2 | Remove “Acme Copilot (test)”? The 2 people who sign in with it lose access, and it cannot be brought back. Last used 2h ago. | last: access, and it cannot be brought back. Last used 2h ago .
+       buttons ['Close 24x24', 'Cancel 68x28', 'Remove 74x28']
+ dlg register-failed box [126, 289, 448, 322] inView True title Register an app | focus e.g. Copilot for the sales team True | bad '' | modal true | esc open True | outside []
+        1 | Could not register Acme Copilot (EU). Try again. | last: Could not register Acme Copilot (EU) . Try again.
+       buttons ['Close 24x24', 'Cancel 63x36', 'Register 83x36']
+ dlg registering box [126, 316, 448, 268] inView True title Register an app | focus e.g. Copilot for the sales team True | bad '' | modal true | esc open True | outside []
+       buttons ['Close 24x24', 'Cancel 63x36', 'Registering… 114x36 off']
+ dlg other box [126, 316, 448, 268] inView True title Register an app | focus e.g. Copilot for the sales team True | bad '' | modal true | esc open True | outside []
+       buttons ['Close 24x24', 'Cancel 63x36', 'Register 83x36']
+revealOtherOpened {"behind": ["Acme Copilot Secret expired 5d ago, the 14 people who sign in with it cannot Ext", "Acme Copilot (test) Secret expires in 12 days Extend 1 year \u22ef", "Helpdesk assistant Secret expires Dec 6, 2027 \u22ef"], "copyButtons": 6, "dialogInView": true, "doneInView": true}
+scan {"open": {"bad": "", "people": "people"}, "ok": {"bad": "", "people": ""}, "long": {"bad": "", "people": "people"}, "empty": {"bad": "", "people": ""}, "error": {"bad": "", "people": ""}, "menu": {"bad": "", "people": "people"}, "extending": {"bad": "", "people": "people"}, "extend-failed": {"bad": "", "people": ""}, "extended": {"bad": "", "people": ""}, "registered": {"bad": "", "people": "people"}}
+===== 375
+open | head: App registrations 1 secret expired | hint lines 3 last: same secret. | rowH 460 | reg [33, 415, 101, 28] | dot False
+     Acme Copilot top 139 h 110 ext [46, 209, 106, 28, 'on'] more [301, 149, 28, 28] | line: Secret expired 5d ago, the 14 people who sign in with it cannot | lines 2 last: sign in with it cannot
+     Acme Copilot (test) top 249 h 93 ext [46, 303, 106, 28, 'on'] more [301, 259, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 342 h 56 ext None more [301, 352, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+extending | head: App registrations 1 secret expired | hint lines 3 last: same secret. | rowH 460 | reg [33, 415, 101, 28] | dot False
+     Acme Copilot top 139 h 110 ext [46, 209, 97, 28, 'disabled'] more [301, 149, 28, 28] | line: Secret expired 5d ago, the 14 people who sign in with it cannot | lines 2 last: sign in with it cannot
+     Acme Copilot (test) top 249 h 93 ext [46, 303, 106, 28, 'on'] more [301, 259, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 342 h 56 ext None more [301, 352, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+extended | head: App registrations 1 secret expires in 12 days | hint lines 3 last: same secret. | rowH 424 | reg [33, 379, 101, 28] | dot False
+     Acme Copilot top 139 h 74 ext None more [301, 149, 28, 28] | line: Extended to Dec 6, 2027, nothing to change in the agent | lines 2 last: in the agent
+     Acme Copilot (test) top 212 h 93 ext [46, 267, 106, 28, 'on'] more [301, 222, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 306 h 56 ext None more [301, 316, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+extend-failed | head: App registrations 1 secret expired | hint lines 3 last: same secret. | rowH 460 | reg [33, 415, 101, 28] | dot False
+     Acme Copilot top 139 h 110 ext [46, 209, 106, 28, 'on'] more [301, 149, 28, 28] | line: Could not extend the secret, sign‑ins still fail | lines 2 last: still fail
+     Acme Copilot (test) top 249 h 93 ext [46, 303, 106, 28, 'on'] more [301, 259, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 342 h 56 ext None more [301, 352, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+ok | head: App registrations Acme Copilot and 2 more | hint lines 2 last: such as Microsoft Copilot. | rowH 353 | reg [33, 308, 101, 28] | dot False
+     Acme Copilot top 120 h 57 ext None more [301, 130, 28, 28] | line: Secret expires Nov 1, 2027 | lines 1 last: Secret expires Nov 1, 2027
+     Acme Copilot (test) top 178 h 57 ext None more [301, 188, 28, 28] | line: Secret expires Nov 18, 2027 | lines 1 last: Secret expires Nov 18, 2027
+     Helpdesk assistant top 235 h 56 ext None more [301, 245, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+registered | head: App registrations 1 secret expired | hint lines 3 last: same secret. | rowH 517 | reg [33, 472, 101, 28] | dot False
+     Acme Copilot (EU) top 139 h 57 ext None more [301, 149, 28, 28] | line: Secret expires Dec 6, 2027 | lines 1 last: Secret expires Dec 6, 2027
+     Acme Copilot top 196 h 110 ext [46, 267, 106, 28, 'on'] more [301, 206, 28, 28] | line: Secret expired 5d ago, the 14 people who sign in with it cannot | lines 2 last: sign in with it cannot
+     Acme Copilot (test) top 306 h 93 ext [46, 360, 106, 28, 'on'] more [301, 316, 28, 28] | line: Secret expires in 12 days | lines 1 last: Secret expires in 12 days
+     Helpdesk assistant top 399 h 56 ext None more [301, 409, 28, 28] | line: Secret expires Sep 2, 2027 | lines 1 last: Secret expires Sep 2, 2027
+long {"overflowX": false, "items": [{"nameRight": 289, "extendLeft": 46, "nameLines": 2, "cut": true, "title": true}, {"nameRight": 289, "extendLeft": 46, "nameLines": 1, "cut": false, "title": true}, {"nameRight": 289, "extendLeft": null, "nameLines": 2, "cut": true, "title": true}]}
+menu [('New secret…', True, 134, 36), ('Show client ID and URLs', True, 134, 36), ('Remove registration…', True, 134, 36)] 5 [329, 329] True
+register True e.g. Copilot for the sales team False [{'label': 'Name', 'value': 'Acme Copilot (EU)', 'labelVisible': True}, {'label': 'Redirect URL, only if the agent’s setup shows one', 'value': 'https://helpdesk.acme.com/callback', 'labelVisible': True}] ['Cancel', 'Register', 'Close', 'e.g. Copilot for the sales tea', 'Microsoft Copilot needs none', 'Cancel'] True
+ dlg reveal box [16, 276, 343, 347] inView True title Save the secret for Acme Copilot (EU) now | focus Copy client secret True | bad '' | modal true | esc open True | outside []
+        3 | For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration. | last: OAuth client registration .
+        1 | Lost it? Use New secret in the ⋯ menu on its row. | last: Lost it? Use New secret in the ⋯ menu on its row.
+        2 | Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row | last: Scope. Also under ⋯ on its row
+       buttons ['Copy client secret 24x24', 'Copy base URL 24x24', 'Copy client ID 24x24', 'Copy authorization endpoint 24x24', 'Copy token endpoint 24x24', 'Copy scope 24x24', 'Done: I’ve saved it 146x36']
+ dlg reveal-values box [16, 81, 343, 737] inView True title Save the secret for Acme Copilot (EU) now | focus Copy client secret True | bad '' | modal true | esc open True | outside []
+        3 | For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration. | last: OAuth client registration .
+        1 | Lost it? Use New secret in the ⋯ menu on its row. | last: Lost it? Use New secret in the ⋯ menu on its row.
+        2 | Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row | last: Scope. Also under ⋯ on its row
+       buttons ['Copy client secret 24x24', 'Copy base URL 24x24', 'Copy client ID 24x24', 'Copy authorization endpoint 24x24', 'Copy token endpoint 24x24', 'Copy scope 24x24', 'Done: I’ve saved it 146x36']
+ dlg reveal-other box [16, 286, 343, 328] inView True title Save the secret for Helpdesk assistant now | focus Copy client secret True | bad '' | modal true | esc open True | outside []
+        2 | For the agent’s OAuth settings. Sign‑ins fail until it is there. | last: is there.
+        1 | Lost it? Use New secret in the ⋯ menu on its row. | last: Lost it? Use New secret in the ⋯ menu on its row.
+        2 | Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row | last: Scope. Also under ⋯ on its row
+       buttons ['Copy client secret 24x24', 'Copy base URL 24x24', 'Copy client ID 24x24', 'Copy authorization endpoint 24x24', 'Copy token endpoint 24x24', 'Copy scope 24x24', 'Done: I’ve saved it 146x36']
+ dlg values box [16, 123, 343, 654] inView True title Client ID and URLs for Acme Copilot (test) | focus Close True | bad '' | modal true | esc open True | outside []
+        2 | Same field names as in Teams Developer Portal, OAuth client registration. | last: OAuth client registration .
+        2 | Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row. | last: this and use New secret in the ⋯ menu on its row.
+       buttons ['Close 24x24', 'Copy base URL 24x24', 'Copy client ID 24x24', 'Copy authorization endpoint 24x24', 'Copy token endpoint 24x24', 'Copy scope 24x24', 'Done 65x36']
+ dlg confirm-secret box [16, 352, 343, 197] inView True title New secret | focus Close True | bad '' | modal true | esc open False | outside []
+        4 | Issue a new secret for “Acme Copilot (test)”? The current one stops working now, and the 2 people who sign in with it cannot until the new one is in M | last: Microsoft Copilot .
+       buttons ['Close 24x24', 'Cancel 68x28', 'New secret 94x28']
+ dlg confirm-remove box [16, 360, 343, 180] inView True title Remove registration | focus Close True | bad '' | modal true | esc open False | outside []
+        3 | Remove “Acme Copilot (test)”? The 2 people who sign in with it lose access, and it cannot be brought back. Last used 2h ago. | last: back. Last used 2h ago .
+       buttons ['Close 24x24', 'Cancel 68x28', 'Remove 74x28']
+ dlg register-failed box [16, 280, 343, 341] inView True title Register an app | focus e.g. Copilot for the sales team True | bad '' | modal true | esc open True | outside []
+        2 | Could not register Acme Copilot (EU). Try again. | last: Try again.
+       buttons ['Close 24x24', 'Cancel 63x36', 'Register 83x36']
+ dlg registering box [16, 316, 343, 268] inView True title Register an app | focus e.g. Copilot for the sales team True | bad '' | modal true | esc open True | outside []
+       buttons ['Close 24x24', 'Cancel 63x36', 'Registering… 114x36 off']
+ dlg other box [16, 316, 343, 268] inView True title Register an app | focus e.g. Copilot for the sales team True | bad '' | modal true | esc open True | outside []
+       buttons ['Close 24x24', 'Cancel 63x36', 'Register 83x36']
+revealOtherOpened {"behind": ["Acme Copilot Secret expired 5d ago, the 14 people who sign in with it cannot Ext", "Acme Copilot (test) Secret expires in 12 days Extend 1 year \u22ef", "Helpdesk assistant Secret expires Dec 6, 2027 \u22ef"], "copyButtons": 6, "dialogInView": true, "doneInView": true}
+scan {"open": {"bad": "", "people": "people"}, "ok": {"bad": "", "people": ""}, "long": {"bad": "", "people": "people"}, "empty": {"bad": "", "people": ""}, "error": {"bad": "", "people": ""}, "menu": {"bad": "", "people": "people"}, "extending": {"bad": "", "people": "people"}, "extend-failed": {"bad": "", "people": ""}, "extended": {"bad": "", "people": ""}, "registered": {"bad": "", "people": "people"}}
+copyRefused {"text": "Save the secret for Acme Copilot (EU) now For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration. Lost it? Use New secret in the \u22ef menu on its row. Client secret, shown only now hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi Copy failed Your browser did not allow copying. The text is selected: press \u2318C or Ctrl+C. Paste these too: Base URL, Client ID, endpoints, Scope. Also under \u22ef on its row Done: I\u2019ve saved it", "selection": "hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi"}
+copyAllowed {"clipboard": "hxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi", "buttons": ["Copy client secret", "Copy base URL", "Copy client ID", "Copy authorization endpoint", "Copy token endpoint", "Copy scope", "Done: I\u2019ve saved it"], "status": ["Copied", "", "", "", "", ""]}

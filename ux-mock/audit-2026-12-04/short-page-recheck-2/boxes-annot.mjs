@@ -1,0 +1,24 @@
+// Second recheck: boxes for the marked pictures. Writes measures/annot-boxes.json.
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+const require = createRequire('/opt/node-tools/node_modules/noop.js');
+const { chromium } = require('playwright');
+const BASE = 'http://127.0.0.1:5181/mock-app-reg.html?';
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const res = {};
+const box = async (sel) => { const b = await page.locator(sel).first().boundingBox({ timeout: 1500 }).catch(() => null); return b ? [Math.round(b.x) - 4, Math.round(b.y) - 4, Math.round(b.width) + 8, Math.round(b.height) + 8] : null; };
+const go = async (q) => { await page.goto(BASE + q); await page.waitForSelector('section.mock-row >> nth=5'); await page.waitForTimeout(700); };
+await go('s=ok&o=kb&u=kb&save=restart'); res.restartNote = await box('section.mock-row[data-open] > .mock-save [role=status]');
+await go('s=ok&o=audit&u=audit&save=saving'); res.savingStatus = await box('section.mock-row[data-open] .mock-status'); res.savingButton = await box('section.mock-row[data-open] .mock-save button');
+await go('s=ok&o=kb&u=kb'); res.kbStatus = await box('section.mock-row[data-open] .mock-status'); res.kbArrow = await box('section.mock-row[data-open] > .mock-head svg'); res.kbToken = await box('section.mock-row[data-open] input >> nth=1');
+await go('s=ok&o=marketplace'); res.mpStatus = await box('section.mock-row[data-open] .mock-status'); res.mpLine = await box('text=Registered. Everyone sees');
+await go('s=open&o=apps'); res.cannot = await box('ul[aria-label="App registrations"] > li >> nth=0 >> .text-meta');
+await go('s=reveal&o=apps'); await page.waitForSelector('[role=dialog]'); res.pasteRow = await box('[role=dialog] summary'); res.portalLine = await box('[role=dialog] p >> nth=0');
+await go('s=other&o=apps'); await page.waitForSelector('[role=dialog]'); res.redirect = await box('[role=dialog] label >> nth=1');
+await go('d=fresh&s=empty'); res.freshRows = await box('.mock-shell'); res.freshAudit = await box('section.mock-row >> nth=2 >> .mock-status');
+await go('s=ok'); res.okMarket = await box('section.mock-row >> nth=3 >> .mock-status'); res.okTold = await box('section.mock-row >> nth=4 >> .mock-status'); res.okApps = await box('section.mock-row >> nth=5 >> .mock-status');
+await go('d=unverified&s=ok'); res.unverified = await box('section.mock-row >> nth=1 >> .mock-status');
+await go('s=ok&u=audit'); res.unsaved = await box('section.mock-row >> nth=2 >> .mock-status');
+await browser.close();
+fs.writeFileSync('measures/annot-boxes.json', JSON.stringify(res, null, 1)); console.log(JSON.stringify(res));

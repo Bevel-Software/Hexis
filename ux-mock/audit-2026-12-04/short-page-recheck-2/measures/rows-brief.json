@@ -1,0 +1,1040 @@
+{
+ "1440x900": {
+  "fits": {
+   "closed": "fits (last row ends 405)",
+   "closed-soon": "fits (last row ends 405)",
+   "closed-ok": "fits (last row ends 405)",
+   "closed-error": "fits (last row ends 405)",
+   "closed-fresh": "fits (last row ends 405)",
+   "closed-unverified": "fits (last row ends 405)",
+   "closed-unsaved": "fits (last row ends 405)",
+   "closed-long": "fits (last row ends 424)"
+  },
+  "stackOpen": "1,1,1,1,1,1",
+  "stackHeadInView": "true,true,true,true,true,true",
+  "stackHeadMoved": "0,-978,-587,-228,-187,-217",
+  "stackScreens": "1.45,1.27,1,1,1,1",
+  "backUpOpen": "1,1,1,1,1",
+  "backUpInView": "true,true,true,true,true",
+  "backUpMoved": "0,0,0,0,0",
+  "closedAgain": 0,
+  "fromBottomOfKbClickApps": {
+   "pre": {
+    "page": {
+     "scrollHeight": 1301,
+     "clientHeight": 900,
+     "scrollTop": 401,
+     "lastRowBottom": 868,
+     "fits": false,
+     "overflowX": false
+    },
+    "sso": {
+     "top": 593,
+     "bottom": 637,
+     "inView": true
+    },
+    "apps": {
+     "top": 823,
+     "bottom": 867,
+     "inView": true
+    }
+   },
+   "post": {
+    "page": {
+     "scrollHeight": 900,
+     "clientHeight": 900,
+     "scrollTop": 0,
+     "lastRowBottom": 694,
+     "fits": true,
+     "overflowX": false
+    },
+    "apps": {
+     "top": 361,
+     "bottom": 404,
+     "inView": true
+    },
+    "open": 1,
+    "extendInView": true
+   }
+  },
+  "tabClosed": [
+   "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge [ring]",
+   "Single sign-on Microsoft, verified [ring]",
+   "Audit log Records kept 365 days [ring]",
+   "Marketplace On [ring]",
+   "What agents are told Includes your description of the knowledge base [ring]",
+   "App registrations Secret expired: Acme Copilot fails for 14 people [ring]",
+   "null [no ring]"
+  ],
+  "keyboard": {
+   "onApps": {
+    "name": "App registrations Secret expired: Acme Copilot fails for 14 people",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     361,
+     361,
+     718,
+     44
+    ],
+    "inView": true
+   },
+   "afterEnter": {
+    "focus": {
+     "name": "App registrations 1 secret expired",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      361,
+      361,
+      718,
+      44
+     ],
+     "inView": true
+    },
+    "open": true
+   },
+   "tabIntoRow": [
+    "Extend 1 year",
+    "More actions for Acme Copilot",
+    "Extend 1 year",
+    "More actions for Acme Copilot (test)",
+    "More actions for Helpdesk assistant",
+    "Register app",
+    null
+   ],
+   "backOnHead": {
+    "name": "App registrations 1 secret expired",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     361,
+     361,
+     718,
+     44
+    ],
+    "inView": true
+   },
+   "afterSpace": {
+    "focus": {
+     "name": "App registrations Secret expired: Acme Copilot fails for 14 people",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      361,
+      361,
+      718,
+      44
+     ],
+     "inView": true
+    },
+    "open": false
+   },
+   "onSso": {
+    "name": "Single sign-on Microsoft, verified",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     361,
+     131,
+     718,
+     44
+    ],
+    "inView": true
+   },
+   "trailThroughSso": [
+    "https://login.microsoftonline.com/<tenant>/v2.0",
+    "3c1f8e2a-acme-sso",
+    "Saved. Type to replace",
+    "Test sign-in configuration",
+    "example.com",
+    "Advanced(sensible defaults; open only if you need to change one)",
+    "Audit log Records kept 365 days"
+   ],
+   "kbSwitch": {
+    "focus": {
+     "name": "Audit log Records kept 365 days",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      361,
+      188,
+      718,
+      44
+     ],
+     "inView": true
+    },
+    "open": 1,
+    "openTitle": "Audit log"
+   }
+  },
+  "auditTyping": {
+   "before": {
+    "value": "365",
+    "head": "Audit log Records kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 1001,
+     "y": 413,
+     "right": 1063,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": true,
+     "bg": "rgba(0, 0, 0, 0)",
+     "colour": "rgb(55, 53, 47)",
+     "opacity": "0.5",
+     "sticky": "static",
+     "dirty": false,
+     "belowLastField": 67,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "typed": {
+    "value": "90",
+    "head": "Audit log Records kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 1001,
+     "y": 413,
+     "right": 1063,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": true,
+     "bg": "rgba(0, 0, 0, 0)",
+     "colour": "rgb(55, 53, 47)",
+     "opacity": "0.5",
+     "sticky": "static",
+     "dirty": false,
+     "belowLastField": 67,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "closedHead": "Audit log Records kept 365 days",
+   "reopened": {
+    "value": "90"
+   },
+   "reloaded": {
+    "value": "365"
+   }
+  },
+  "unsavedClickSave": {
+   "before": {
+    "head": "Audit log Unsaved changes, records still kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 1001,
+     "y": 413,
+     "right": 1063,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": false,
+     "bg": "rgb(27, 118, 208)",
+     "colour": "rgb(255, 255, 255)",
+     "opacity": "1",
+     "sticky": "sticky",
+     "dirty": false,
+     "belowLastField": 67,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "afterClick": {
+    "head": "Audit log Unsaved changes, records still kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 1001,
+     "y": 413,
+     "right": 1063,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": false,
+     "bg": "rgb(24, 103, 180)",
+     "colour": "rgb(255, 255, 255)",
+     "opacity": "1",
+     "sticky": "sticky",
+     "dirty": false,
+     "belowLastField": 67,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "auditHeadAfterOpeningSso": "Audit log Unsaved changes, records still kept 365 days",
+   "open": 1
+  },
+  "save": {
+   "open-kb": "Save y933 OUT OF VIEW off rgba(0, 0, 0, 0) static | head: Knowledge, skills & tools Connected to git.acme.com/acme/knowledge | open 1 | screens 1.45",
+   "open-kb-unsaved": "Save y853 in view on rgb(27, 118, 208) sticky | head: Knowledge, skills & tools Unsaved changes, still connected | open 1 | screens 1.45",
+   "open-sso": "Save y828 in view off rgba(0, 0, 0, 0) static | head: Single sign-on Microsoft, verified | open 1 | screens 1.27",
+   "open-sso-unverified": "Save y828 in view off rgba(0, 0, 0, 0) static | head: Single sign-on Microsoft, sign in once to verify | open 1 | screens 1.27",
+   "open-audit": "Save y413 in view off rgba(0, 0, 0, 0) static | head: Audit log Records kept 365 days | open 1 | screens 1",
+   "open-audit-unsaved": "Save y413 in view on rgb(27, 118, 208) sticky | head: Audit log Unsaved changes, records still kept 365 days | open 1 | screens 1",
+   "open-audit-saving": "Saving… y413 in view off rgb(27, 118, 208) sticky | head: Audit log Unsaved changes, records still kept 365 days | open 1 | screens 1",
+   "open-audit-saved": "Save y413 in view off rgba(0, 0, 0, 0) sticky note:Saved | head: Audit log Records kept 90 days | open 1 | screens 1",
+   "open-audit-save-failed": "Save y413 in view on rgb(27, 118, 208) sticky alert:Could not save. Your change is still here. | head: Audit log Unsaved changes, records still kept 365 days | open 1 | screens 1",
+   "open-kb-saving": "Saving… y853 in view off rgb(27, 118, 208) sticky | head: Knowledge, skills & tools Unsaved changes, still connected | open 1 | screens 1.45",
+   "open-kb-saved": "Save y853 in view off rgba(0, 0, 0, 0) sticky note:Saved | head: Knowledge, skills & tools Connected to git.acme.com/acme/knowledge | open 1 | screens 1.45",
+   "open-kb-save-failed": "Save y853 in view on rgb(27, 118, 208) sticky alert:Could not save. Your change is still here. | head: Knowledge, skills & tools Unsaved changes, still connected | open 1 | screens 1.45",
+   "open-kb-saved-restart": "Save y853 in view off rgba(0, 0, 0, 0) sticky note:Saved. It applies after this deployment restarts. | head: Knowledge, skills & tools Connected to git.acme.com/acme/knowledge | open 1 | screens 1.45",
+   "open-sso-unsaved-none": "Save y828 in view off rgba(0, 0, 0, 0) static | head: Single sign-on Microsoft, verified | open 1 | screens 1.27",
+   "open-marketplace": "no save | head: Marketplace On | open 1 | screens 1",
+   "open-told": "no save | head: What agents are told Includes your description of the knowledge base | open 1 | screens 1",
+   "open-apps": "no save | head: App registrations 1 secret expired | open 1 | screens 1",
+   "open-two-asked": "Save y413 in view off rgba(0, 0, 0, 0) static | head: Audit log Records kept 365 days | open 1 | screens 1",
+   "open-fresh-marketplace": "no save | head: Marketplace Optional, off | open 1 | screens 1",
+   "open-fresh-told": "no save | head: What agents are told Optional, no description of the knowledge base | open 1 | screens 1"
+  },
+  "kbUnsavedAtEnd": [
+   {
+    "label": "Save",
+    "x": 1001,
+    "y": 532,
+    "right": 1063,
+    "w": 62,
+    "h": 36,
+    "inView": true,
+    "disabled": false,
+    "bg": "rgb(27, 118, 208)",
+    "colour": "rgb(255, 255, 255)",
+    "opacity": "1",
+    "sticky": "sticky",
+    "dirty": false,
+    "belowLastField": -439,
+    "gapToRowBottom": 13,
+    "note": null,
+    "alert": null
+   }
+  ],
+  "hashMarketplace": {
+   "hash": "#marketplace",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 246,
+   "headInView": true,
+   "scrollTop": 0
+  },
+  "hashApps": {
+   "hash": "#app-registrations",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 361,
+   "headInView": true,
+   "scrollTop": 0
+  },
+  "hashAppsFromAudit": {
+   "hash": "#app-registrations",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 361,
+   "headInView": true,
+   "scrollTop": 0
+  },
+  "hover": {
+   "before": "rgba(0, 0, 0, 0)",
+   "after": "rgba(55, 53, 47, 0.05)",
+   "cursor": "pointer"
+  },
+  "consoleErrors": []
+ },
+ "700x900": {
+  "fits": {
+   "closed": "fits (last row ends 405)",
+   "closed-soon": "fits (last row ends 405)",
+   "closed-ok": "fits (last row ends 405)",
+   "closed-error": "fits (last row ends 405)",
+   "closed-fresh": "fits (last row ends 405)",
+   "closed-unverified": "fits (last row ends 405)",
+   "closed-unsaved": "fits (last row ends 405)",
+   "closed-long": "fits (last row ends 440)"
+  },
+  "stackOpen": "1,1,1,1,1,1",
+  "stackHeadInView": "true,true,true,true,true,true",
+  "stackHeadMoved": "0,-1011,-632,-228,-217,-233",
+  "stackScreens": "1.48,1.32,1,1,1,1",
+  "backUpOpen": "1,1,1,1,1",
+  "backUpInView": "true,true,true,true,true",
+  "backUpMoved": "0,0,0,0,0",
+  "closedAgain": 0,
+  "fromBottomOfKbClickApps": {
+   "pre": {
+    "page": {
+     "scrollHeight": 1334,
+     "clientHeight": 900,
+     "scrollTop": 434,
+     "lastRowBottom": 868,
+     "fits": false,
+     "overflowX": false
+    },
+    "sso": {
+     "top": 593,
+     "bottom": 637,
+     "inView": true
+    },
+    "apps": {
+     "top": 823,
+     "bottom": 867,
+     "inView": true
+    }
+   },
+   "post": {
+    "page": {
+     "scrollHeight": 900,
+     "clientHeight": 900,
+     "scrollTop": 0,
+     "lastRowBottom": 694,
+     "fits": true,
+     "overflowX": false
+    },
+    "apps": {
+     "top": 361,
+     "bottom": 404,
+     "inView": true
+    },
+    "open": 1,
+    "extendInView": true
+   }
+  },
+  "tabClosed": [
+   "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge [ring]",
+   "Single sign-on Microsoft, verified [ring]",
+   "Audit log Records kept 365 days [ring]",
+   "Marketplace On [ring]",
+   "What agents are told Includes your description of the knowledge base [ring]",
+   "App registrations Secret expired: Acme Copilot fails for 14 people [ring]",
+   "null [no ring]"
+  ],
+  "keyboard": {
+   "onApps": {
+    "name": "App registrations Secret expired: Acme Copilot fails for 14 people",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     25,
+     361,
+     650,
+     44
+    ],
+    "inView": true
+   },
+   "afterEnter": {
+    "focus": {
+     "name": "App registrations 1 secret expired",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      25,
+      361,
+      650,
+      44
+     ],
+     "inView": true
+    },
+    "open": true
+   },
+   "tabIntoRow": [
+    "Extend 1 year",
+    "More actions for Acme Copilot",
+    "Extend 1 year",
+    "More actions for Acme Copilot (test)",
+    "More actions for Helpdesk assistant",
+    "Register app",
+    null
+   ],
+   "backOnHead": {
+    "name": "App registrations 1 secret expired",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     25,
+     361,
+     650,
+     44
+    ],
+    "inView": true
+   },
+   "afterSpace": {
+    "focus": {
+     "name": "App registrations Secret expired: Acme Copilot fails for 14 people",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      25,
+      361,
+      650,
+      44
+     ],
+     "inView": true
+    },
+    "open": false
+   },
+   "onSso": {
+    "name": "Single sign-on Microsoft, verified",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     25,
+     131,
+     650,
+     44
+    ],
+    "inView": true
+   },
+   "trailThroughSso": [
+    "https://login.microsoftonline.com/<tenant>/v2.0",
+    "3c1f8e2a-acme-sso",
+    "Saved. Type to replace",
+    "Test sign-in configuration",
+    "example.com",
+    "Advanced(sensible defaults; open only if you need to change one)",
+    "Audit log Records kept 365 days"
+   ],
+   "kbSwitch": {
+    "focus": {
+     "name": "Audit log Records kept 365 days",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      25,
+      188,
+      650,
+      44
+     ],
+     "inView": true
+    },
+    "open": 1,
+    "openTitle": "Audit log"
+   }
+  },
+  "auditTyping": {
+   "before": {
+    "value": "365",
+    "head": "Audit log Records kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 597,
+     "y": 413,
+     "right": 659,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": true,
+     "bg": "rgba(0, 0, 0, 0)",
+     "colour": "rgb(55, 53, 47)",
+     "opacity": "0.5",
+     "sticky": "static",
+     "dirty": false,
+     "belowLastField": 67,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "typed": {
+    "value": "90",
+    "head": "Audit log Records kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 597,
+     "y": 413,
+     "right": 659,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": true,
+     "bg": "rgba(0, 0, 0, 0)",
+     "colour": "rgb(55, 53, 47)",
+     "opacity": "0.5",
+     "sticky": "static",
+     "dirty": false,
+     "belowLastField": 67,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "closedHead": "Audit log Records kept 365 days",
+   "reopened": {
+    "value": "90"
+   },
+   "reloaded": {
+    "value": "365"
+   }
+  },
+  "unsavedClickSave": {
+   "before": {
+    "head": "Audit log Unsaved changes, records still kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 597,
+     "y": 413,
+     "right": 659,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": false,
+     "bg": "rgb(27, 118, 208)",
+     "colour": "rgb(255, 255, 255)",
+     "opacity": "1",
+     "sticky": "sticky",
+     "dirty": false,
+     "belowLastField": 67,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "afterClick": {
+    "head": "Audit log Unsaved changes, records still kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 597,
+     "y": 413,
+     "right": 659,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": false,
+     "bg": "rgb(24, 103, 180)",
+     "colour": "rgb(255, 255, 255)",
+     "opacity": "1",
+     "sticky": "sticky",
+     "dirty": false,
+     "belowLastField": 67,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "auditHeadAfterOpeningSso": "Audit log Unsaved changes, records still kept 365 days",
+   "open": 1
+  },
+  "save": {
+   "open-kb": "Save y966 OUT OF VIEW off rgba(0, 0, 0, 0) static | head: Knowledge, skills & tools Connected to git.acme.com/acme/knowledge | open 1 | screens 1.48",
+   "open-kb-unsaved": "Save y853 in view on rgb(27, 118, 208) sticky | head: Knowledge, skills & tools Unsaved changes, still connected | open 1 | screens 1.48",
+   "open-sso": "Save y874 OUT OF VIEW off rgba(0, 0, 0, 0) static | head: Single sign-on Microsoft, verified | open 1 | screens 1.32",
+   "open-sso-unverified": "Save y874 OUT OF VIEW off rgba(0, 0, 0, 0) static | head: Single sign-on Microsoft, sign in once to verify | open 1 | screens 1.32",
+   "open-audit": "Save y413 in view off rgba(0, 0, 0, 0) static | head: Audit log Records kept 365 days | open 1 | screens 1",
+   "open-audit-unsaved": "Save y413 in view on rgb(27, 118, 208) sticky | head: Audit log Unsaved changes, records still kept 365 days | open 1 | screens 1",
+   "open-audit-saving": "Saving… y413 in view off rgb(27, 118, 208) sticky | head: Audit log Unsaved changes, records still kept 365 days | open 1 | screens 1",
+   "open-audit-saved": "Save y413 in view off rgba(0, 0, 0, 0) sticky note:Saved | head: Audit log Records kept 90 days | open 1 | screens 1",
+   "open-audit-save-failed": "Save y413 in view on rgb(27, 118, 208) sticky alert:Could not save. Your change is still here. | head: Audit log Unsaved changes, records still kept 365 days | open 1 | screens 1",
+   "open-kb-saving": "Saving… y853 in view off rgb(27, 118, 208) sticky | head: Knowledge, skills & tools Unsaved changes, still connected | open 1 | screens 1.48",
+   "open-kb-saved": "Save y853 in view off rgba(0, 0, 0, 0) sticky note:Saved | head: Knowledge, skills & tools Connected to git.acme.com/acme/knowledge | open 1 | screens 1.48",
+   "open-kb-save-failed": "Save y853 in view on rgb(27, 118, 208) sticky alert:Could not save. Your change is still here. | head: Knowledge, skills & tools Unsaved changes, still connected | open 1 | screens 1.48",
+   "open-kb-saved-restart": "Save y853 in view off rgba(0, 0, 0, 0) sticky note:Saved. It applies after this deployment restarts. | head: Knowledge, skills & tools Connected to git.acme.com/acme/knowledge | open 1 | screens 1.48",
+   "open-sso-unsaved-none": "Save y874 OUT OF VIEW off rgba(0, 0, 0, 0) static | head: Single sign-on Microsoft, verified | open 1 | screens 1.32",
+   "open-marketplace": "no save | head: Marketplace On | open 1 | screens 1",
+   "open-told": "no save | head: What agents are told Includes your description of the knowledge base | open 1 | screens 1",
+   "open-apps": "no save | head: App registrations 1 secret expired | open 1 | screens 1",
+   "open-two-asked": "Save y413 in view off rgba(0, 0, 0, 0) static | head: Audit log Records kept 365 days | open 1 | screens 1",
+   "open-fresh-marketplace": "no save | head: Marketplace Optional, off | open 1 | screens 1",
+   "open-fresh-told": "no save | head: What agents are told Optional, no description of the knowledge base | open 1 | screens 1"
+  },
+  "kbUnsavedAtEnd": [
+   {
+    "label": "Save",
+    "x": 597,
+    "y": 532,
+    "right": 659,
+    "w": 62,
+    "h": 36,
+    "inView": true,
+    "disabled": false,
+    "bg": "rgb(27, 118, 208)",
+    "colour": "rgb(255, 255, 255)",
+    "opacity": "1",
+    "sticky": "sticky",
+    "dirty": false,
+    "belowLastField": -440,
+    "gapToRowBottom": 13,
+    "note": null,
+    "alert": null
+   }
+  ],
+  "hashMarketplace": {
+   "hash": "#marketplace",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 246,
+   "headInView": true,
+   "scrollTop": 0
+  },
+  "hashApps": {
+   "hash": "#app-registrations",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 361,
+   "headInView": true,
+   "scrollTop": 0
+  },
+  "hashAppsFromAudit": {
+   "hash": "#app-registrations",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 361,
+   "headInView": true,
+   "scrollTop": 0
+  },
+  "hover": {
+   "before": "rgba(0, 0, 0, 0)",
+   "after": "rgba(55, 53, 47, 0.05)",
+   "cursor": "pointer"
+  },
+  "consoleErrors": []
+ },
+ "375x812": {
+  "fits": {
+   "closed": "fits (last row ends 517)",
+   "closed-soon": "fits (last row ends 517)",
+   "closed-ok": "fits (last row ends 517)",
+   "closed-error": "fits (last row ends 517)",
+   "closed-fresh": "fits (last row ends 517)",
+   "closed-unverified": "fits (last row ends 517)",
+   "closed-unsaved": "fits (last row ends 517)",
+   "closed-long": "fits (last row ends 550)"
+  },
+  "stackOpen": "1,1,1,1,1,1",
+  "stackHeadInView": "true,true,true,true,true,true",
+  "stackHeadMoved": "0,-1233,-770,-271,-271,-284",
+  "stackScreens": "2.03,1.76,1.02,1.01,1.03,1.16",
+  "backUpOpen": "1,1,1,1,1",
+  "backUpInView": "true,true,true,true,true",
+  "backUpMoved": "0,0,0,0,0",
+  "closedAgain": 0,
+  "fromBottomOfKbClickApps": {
+   "pre": {
+    "page": {
+     "scrollHeight": 1649,
+     "clientHeight": 812,
+     "scrollTop": 837,
+     "lastRowBottom": 780,
+     "fits": false,
+     "overflowX": false
+    },
+    "sso": {
+     "top": 412,
+     "bottom": 474,
+     "inView": true
+    },
+    "apps": {
+     "top": 717,
+     "bottom": 779,
+     "inView": true
+    }
+   },
+   "post": {
+    "page": {
+     "scrollHeight": 945,
+     "clientHeight": 812,
+     "scrollTop": 0,
+     "lastRowBottom": 913,
+     "fits": false,
+     "overflowX": false
+    },
+    "apps": {
+     "top": 454,
+     "bottom": 516,
+     "inView": true
+    },
+    "open": 1,
+    "extendInView": true
+   }
+  },
+  "tabClosed": [
+   "Knowledge, skills & tools Connected to git.acme.com/acme/knowledge [ring]",
+   "Single sign-on Microsoft, verified [ring]",
+   "Audit log Records kept 365 days [ring]",
+   "Marketplace On [ring]",
+   "What agents are told Includes your description of the knowledge base [ring]",
+   "App registrations Secret expired: Acme Copilot fails for 14 people [ring]",
+   "null [no ring]"
+  ],
+  "keyboard": {
+   "onApps": {
+    "name": "App registrations Secret expired: Acme Copilot fails for 14 people",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     17,
+     454,
+     341,
+     62
+    ],
+    "inView": true
+   },
+   "afterEnter": {
+    "focus": {
+     "name": "App registrations 1 secret expired",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      17,
+      454,
+      341,
+      62
+     ],
+     "inView": true
+    },
+    "open": true
+   },
+   "tabIntoRow": [
+    "Extend 1 year",
+    "More actions for Acme Copilot",
+    "Extend 1 year",
+    "More actions for Acme Copilot (test)",
+    "More actions for Helpdesk assistant",
+    "Register app",
+    null
+   ],
+   "backOnHead": {
+    "name": "App registrations 1 secret expired",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     17,
+     321,
+     341,
+     62
+    ],
+    "inView": true
+   },
+   "afterSpace": {
+    "focus": {
+     "name": "App registrations Secret expired: Acme Copilot fails for 14 people",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      17,
+      454,
+      341,
+      62
+     ],
+     "inView": true
+    },
+    "open": false
+   },
+   "onSso": {
+    "name": "Single sign-on Microsoft, verified",
+    "tag": "button",
+    "ring": true,
+    "box": [
+     17,
+     149,
+     341,
+     62
+    ],
+    "inView": true
+   },
+   "trailThroughSso": [
+    "https://login.microsoftonline.com/<tenant>/v2.0",
+    "3c1f8e2a-acme-sso",
+    "Saved. Type to replace",
+    "Test sign-in configuration",
+    "example.com",
+    "Advanced(sensible defaults; open only if you need to change one)",
+    "Audit log Records kept 365 days"
+   ],
+   "kbSwitch": {
+    "focus": {
+     "name": "Audit log Records kept 365 days",
+     "tag": "button",
+     "ring": true,
+     "box": [
+      17,
+      206,
+      341,
+      62
+     ],
+     "inView": true
+    },
+    "open": 1,
+    "openTitle": "Audit log"
+   }
+  },
+  "auditTyping": {
+   "before": {
+    "value": "365",
+    "head": "Audit log Records kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 280,
+     "y": 522,
+     "right": 342,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": true,
+     "bg": "rgba(0, 0, 0, 0)",
+     "colour": "rgb(55, 53, 47)",
+     "opacity": "0.5",
+     "sticky": "static",
+     "dirty": false,
+     "belowLastField": 83,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "typed": {
+    "value": "90",
+    "head": "Audit log Records kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 280,
+     "y": 522,
+     "right": 342,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": true,
+     "bg": "rgba(0, 0, 0, 0)",
+     "colour": "rgb(55, 53, 47)",
+     "opacity": "0.5",
+     "sticky": "static",
+     "dirty": false,
+     "belowLastField": 83,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "closedHead": "Audit log Records kept 365 days",
+   "reopened": {
+    "value": "90"
+   },
+   "reloaded": {
+    "value": "365"
+   }
+  },
+  "unsavedClickSave": {
+   "before": {
+    "head": "Audit log Unsaved changes, records still kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 280,
+     "y": 522,
+     "right": 342,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": false,
+     "bg": "rgb(27, 118, 208)",
+     "colour": "rgb(255, 255, 255)",
+     "opacity": "1",
+     "sticky": "sticky",
+     "dirty": false,
+     "belowLastField": 83,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "afterClick": {
+    "head": "Audit log Unsaved changes, records still kept 365 days",
+    "save": {
+     "label": "Save",
+     "x": 280,
+     "y": 522,
+     "right": 342,
+     "w": 62,
+     "h": 36,
+     "inView": true,
+     "disabled": false,
+     "bg": "rgb(24, 103, 180)",
+     "colour": "rgb(255, 255, 255)",
+     "opacity": "1",
+     "sticky": "sticky",
+     "dirty": false,
+     "belowLastField": 83,
+     "gapToRowBottom": 13,
+     "note": null,
+     "alert": null
+    }
+   },
+   "auditHeadAfterOpeningSso": "Audit log Unsaved changes, records still kept 365 days",
+   "open": 1
+  },
+  "save": {
+   "open-kb": "Save y1188 OUT OF VIEW off rgba(0, 0, 0, 0) static | head: Knowledge, skills & tools Connected to git.acme.com/acme/knowledge | open 1 | screens 2.03",
+   "open-kb-unsaved": "Save y765 in view on rgb(27, 118, 208) sticky | head: Knowledge, skills & tools Unsaved changes, still connected | open 1 | screens 2.03",
+   "open-sso": "Save y1047 OUT OF VIEW off rgba(0, 0, 0, 0) static | head: Single sign-on Microsoft, verified | open 1 | screens 1.76",
+   "open-sso-unverified": "Save y1047 OUT OF VIEW off rgba(0, 0, 0, 0) static | head: Single sign-on Microsoft, sign in once to verify | open 1 | screens 1.76",
+   "open-audit": "Save y522 in view off rgba(0, 0, 0, 0) static | head: Audit log Records kept 365 days | open 1 | screens 1.02",
+   "open-audit-unsaved": "Save y522 in view on rgb(27, 118, 208) sticky | head: Audit log Unsaved changes, records still kept 365 days | open 1 | screens 1.02",
+   "open-audit-saving": "Saving… y522 in view off rgb(27, 118, 208) sticky | head: Audit log Unsaved changes, records still kept 365 days | open 1 | screens 1.02",
+   "open-audit-saved": "Save y522 in view off rgba(0, 0, 0, 0) sticky note:Saved | head: Audit log Records kept 90 days | open 1 | screens 1.02",
+   "open-audit-save-failed": "Save y522 in view on rgb(27, 118, 208) sticky alert:Could not save. Your change is still here. | head: Audit log Unsaved changes, records still kept 365 days | open 1 | screens 1.02",
+   "open-kb-saving": "Saving… y765 in view off rgb(27, 118, 208) sticky | head: Knowledge, skills & tools Unsaved changes, still connected | open 1 | screens 2.03",
+   "open-kb-saved": "Save y765 in view off rgba(0, 0, 0, 0) sticky note:Saved | head: Knowledge, skills & tools Connected to git.acme.com/acme/knowledge | open 1 | screens 2.03",
+   "open-kb-save-failed": "Save y765 in view on rgb(27, 118, 208) sticky alert:Could not save. Your change is still here. | head: Knowledge, skills & tools Unsaved changes, still connected | open 1 | screens 2.03",
+   "open-kb-saved-restart": "Save y765 in view off rgba(0, 0, 0, 0) sticky note:Saved. It applies after this deployment restarts. | head: Knowledge, skills & tools Connected to git.acme.com/acme/knowledge | open 1 | screens 2.03",
+   "open-sso-unsaved-none": "Save y1047 OUT OF VIEW off rgba(0, 0, 0, 0) static | head: Single sign-on Microsoft, verified | open 1 | screens 1.76",
+   "open-marketplace": "no save | head: Marketplace On | open 1 | screens 1.01",
+   "open-told": "no save | head: What agents are told Includes your description of the knowledge base | open 1 | screens 1.03",
+   "open-apps": "no save | head: App registrations 1 secret expired | open 1 | screens 1.16",
+   "open-two-asked": "Save y522 in view off rgba(0, 0, 0, 0) static | head: Audit log Records kept 365 days | open 1 | screens 1.02",
+   "open-fresh-marketplace": "no save | head: Marketplace Optional, off | open 1 | screens 1.01",
+   "open-fresh-told": "no save | head: What agents are told Optional, no description of the knowledge base | open 1 | screens 1.01"
+  },
+  "kbUnsavedAtEnd": [
+   {
+    "label": "Save",
+    "x": 280,
+    "y": 351,
+    "right": 342,
+    "w": 62,
+    "h": 36,
+    "inView": true,
+    "disabled": false,
+    "bg": "rgb(27, 118, 208)",
+    "colour": "rgb(255, 255, 255)",
+    "opacity": "1",
+    "sticky": "sticky",
+    "dirty": false,
+    "belowLastField": -539,
+    "gapToRowBottom": 13,
+    "note": null,
+    "alert": null
+   }
+  ],
+  "hashMarketplace": {
+   "hash": "#marketplace",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 293,
+   "headInView": true,
+   "scrollTop": 9
+  },
+  "hashApps": {
+   "hash": "#app-registrations",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 321,
+   "headInView": true,
+   "scrollTop": 133
+  },
+  "hashAppsFromAudit": {
+   "hash": "#app-registrations",
+   "rowOpen": true,
+   "anyOpen": 1,
+   "headTop": 321,
+   "headInView": true,
+   "scrollTop": 133
+  },
+  "hover": {
+   "before": "rgba(0, 0, 0, 0)",
+   "after": "rgba(55, 53, 47, 0.05)",
+   "cursor": "pointer"
+  },
+  "consoleErrors": []
+ }
+}

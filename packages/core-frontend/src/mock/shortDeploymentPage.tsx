@@ -26,7 +26,7 @@ const KEYS: Record<string, string> = {
 const ANCHORS: Record<string, string> = { '#marketplace': 'marketplace', '#app-registrations': 'apps' };
 /** The edit a row is drawn with: typed into the page's own field, so the form holds it. */
 const EDITS: Record<string, { title: string; label?: string; value: string }> = {
-  audit: { title: 'Audit log', value: '90' },
+  audit: { title: 'Audit log', label: 'Keep events for', value: '90' },
   kb: { title: 'Knowledge, skills & tools', label: 'Access token', value: 'glpat-2f9c7a41d0e8b356' },
   // A folder name is a setting the running deployment picks up only after a restart.
   'kb-restart': { title: 'Knowledge, skills & tools', label: 'Skills folder', value: 'TeamSkills' },
@@ -54,6 +54,9 @@ section.mock-row[data-open] > * + * { margin-top: 16px !important; }
 section.mock-row[data-open] > .mock-head + * { margin-top: 0 !important; }
 /* A row brought back into view keeps a little air above it. */
 .mock-head { scroll-margin: 16px; }
+/* A status is what a closed row says. Open, the content says it, and the head is a title with the arrow
+   that closes it: nothing beside the arrow for it to be mistaken for a menu of. */
+section.mock-row[data-open] > .mock-head .mock-status { display: none; }
 /* What only a closed row needs to say: once the row is open, the content below says it. */
 section.mock-row[data-open] > .mock-head [data-mock-closed-only] { display: none; }
 section.mock-row:not([data-open]) > .mock-head [data-mock-open-only] { display: none; }
@@ -72,19 +75,25 @@ section.mock-row > .mock-save {
   margin: 16px -16px -16px !important; padding: 12px 16px; background: var(--color-surface, #fff);
   border-top: 1px solid var(--color-line, #e7e5e0); border-radius: 0 0 8px 8px;
 }
-section.mock-row[data-open] > .mock-save[data-stuck] { position: sticky; bottom: 0; z-index: 1; }
+section.mock-row[data-open] > .mock-save[data-stuck] {
+  position: sticky; bottom: 0; z-index: 1; box-shadow: 0 -8px 12px -10px rgba(0, 0, 0, 0.18);
+}
 /* A field reached by keyboard is never left under that bar. */
 .overflow-y-auto:has(.mock-save[data-stuck]) { scroll-padding-bottom: 76px; }
 `;
 
 function statusHtml(status: RowStatus | undefined, unsaved: string | undefined): string {
   const text = !status ? '' : typeof status === 'string' ? status : status.text;
-  // An edit that is not saved comes first, then the value that is still in force.
-  if (unsaved) return `<span class="font-medium text-ink">${DOT}${unsaved}</span>`;
-  if (!status || typeof status === 'string') return text;
-  return status.tone === 'danger'
-    ? `<span class="font-medium text-danger">${text}</span>`
-    : `<span class="font-medium text-ink">${DOT}${text}</span>`;
+  const saved =
+    !status || typeof status === 'string'
+      ? text
+      : status.tone === 'danger'
+        ? `<span class="font-medium text-danger">${text}</span>`
+        : `<span class="font-medium text-ink">${DOT}${text}</span>`;
+  if (!unsaved) return saved;
+  // Closed, a row with an edit says so, then what still holds. Open, its head keeps the saved status:
+  // the edit is in front of the admin, and the Save bar says what is not saved.
+  return `<span data-mock-open-only>${saved}</span><span data-mock-closed-only class="font-medium text-ink">${DOT}${unsaved}</span>`;
 }
 
 export function shortDeploymentPage({
@@ -219,7 +228,13 @@ export function shortDeploymentPage({
               )}
               {edited && save === 'restart' && (
                 <span role="status" className="min-w-0 flex-1 text-right text-meta font-medium text-ink">
-                  Saved. It applies after this deployment restarts.
+                  Saved. Restart this deployment to apply{'\u00a0'}it.
+                </span>
+              )}
+              {dirty && !save && (
+                <span className="min-w-0 flex-1 text-right text-meta font-medium text-ink">
+                  <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full bg-wait-dot align-middle" />
+                  Not saved: “{EDITS[key]?.label}”
                 </span>
               )}
               <Button variant={dirty ? 'primary' : 'outline'} disabled={!dirty || save === 'saving'}>

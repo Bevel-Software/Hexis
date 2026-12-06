@@ -1,0 +1,266 @@
+{
+  "area": {
+    "readingWords": 42,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, the 14 people who sign in with it cannot"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 113,
+      "14": 2,
+      "11.5": 104,
+      "12.5": 137
+    },
+    "textStyles": 7,
+    "boxes": 3
+  },
+  "viewport": [
+    375,
+    812
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 1.21,
+  "words": 107,
+  "controls": 10,
+  "filled": [],
+  "fontSizes": {
+    "13": 192,
+    "14": 2,
+    "15": 10,
+    "11.5": 233,
+    "12.5": 137
+  },
+  "fontWeights": {
+    "400": 242,
+    "500": 226,
+    "600": 106
+  },
+  "boxes": 9,
+  "shadows": 0,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        608,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        308,
+        738,
+        14,
+        14
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 17,
+      "count": 6
+    },
+    {
+      "x": 46,
+      "count": 6
+    },
+    {
+      "x": 301,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 17,
+      "onLine": 6,
+      "off": 16,
+      "by": -1,
+      "items": [
+        {
+          "text": "Deployment",
+          "box": [
+            16,
+            32,
+            88,
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "14": 5
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "shell": [
+      0,
+      0,
+      375,
+      984
+    ],
+    "title": [
+      16,
+      32,
+      88,
+      24
+    ],
+    "rowKb": [
+      16,
+      72,
+      343,
+      64
+    ],
+    "rowSso": [
+      16,
+      148,
+      343,
+      64
+    ],
+    "rowAudit": [
+      16,
+      224,
+      343,
+      64
+    ],
+    "rowMarket": [
+      16,
+      301,
+      343,
+      64
+    ],
+    "rowTold": [
+      16,
+      377,
+      343,
+      64
+    ],
+    "rowApps": [
+      16,
+      453,
+      343,
+      499
+    ],
+    "headApps": [
+      17,
+      454,
+      341,
+      62
+    ],
+    "statusApps": [
+      33,
+      487,
+      287,
+      17
+    ],
+    "statusMarket": [
+      33,
+      335,
+      287,
+      17
+    ],
+    "statusTold": [
+      33,
+      411,
+      287,
+      17
+    ],
+    "statusSso": [
+      33,
+      183,
+      287,
+      17
+    ],
+    "statusAudit": [
+      33,
+      259,
+      287,
+      17
+    ],
+    "openRow": [
+      16,
+      453,
+      343,
+      499
+    ],
+    "openHead": [
+      17,
+      454,
+      341,
+      62
+    ],
+    "save": null,
+    "saveHolder": null,
+    "dialog": null,
+    "list": [
+      33,
+      590,
+      309,
+      300
+    ],
+    "extend": [
+      46,
+      682,
+      106,
+      28
+    ],
+    "register": [
+      33,
+      907,
+      101,
+      28
+    ],
+    "menu": null
+  },
+  "share": {
+    "shell": 100,
+    "title": 0.7,
+    "rowKb": 7.2,
+    "rowSso": 7.2,
+    "rowAudit": 7.2,
+    "rowMarket": 7.2,
+    "rowTold": 7.2,
+    "rowApps": 40.5,
+    "headApps": 7,
+    "statusApps": 1.6,
+    "statusMarket": 1.6,
+    "statusTold": 1.6,
+    "statusSso": 1.6,
+    "statusAudit": 1.6,
+    "openRow": 40.5,
+    "openHead": 7,
+    "list": 22.5,
+    "extend": 1,
+    "register": 0
+  }
+}
