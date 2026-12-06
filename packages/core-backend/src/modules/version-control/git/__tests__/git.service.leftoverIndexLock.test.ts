@@ -254,7 +254,7 @@ describe('a leftover index.lock', () => {
     const { workspaceDir, repo } = await cloneCheckout('main');
     const lock = await indexLockOf(repo);
     await fs.writeFile(lock, 'the other process is writing this');
-    const asked = vi.fn(async (_remove: () => Promise<void>) => false);
+    const asked = vi.fn<(remove: () => Promise<void>) => Promise<boolean>>(async () => false);
     const { svc, log } = wired({ main: workspaceDir }, asked);
 
     await fs.writeFile(path.join(repo, 'A.md'), 'a\n');
@@ -294,7 +294,7 @@ describe('a leftover index.lock', () => {
 
   it('nobody is asked who else is running when there is no index.lock: the usual write costs nothing more', async () => {
     const { workspaceDir, repo } = await cloneCheckout('main');
-    const asked = vi.fn(async (_remove: () => Promise<void>) => false);
+    const asked = vi.fn<(remove: () => Promise<void>) => Promise<boolean>>(async () => false);
     const { svc, log } = wired({ main: workspaceDir }, asked);
 
     await fs.writeFile(path.join(repo, 'A.md'), 'a\n');
