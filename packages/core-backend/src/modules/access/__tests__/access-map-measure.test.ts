@@ -74,6 +74,25 @@ describe('access-map measurement, at a small size', () => {
     }
   });
 
+  it('refuses options it cannot honour, rather than capping them or crashing', () => {
+    // Every pages-outside-the-bulk-folder count at SMALL, so ownEntries can take them all.
+    const outside = SMALL.files - SMALL.bulk - (3 + 3 + SMALL.accessFiles - 1);
+    const refused: Array<Partial<MeasureOptions>> = [
+      { accessFiles: 1_002 }, // one more than the root plus one per folder
+      { accessFiles: 0 },
+      { ownEntries: outside + 1 },
+      { ownEntries: outside + SMALL.bulk, bulk: 0 }, // every page declares: no plain page for the read checks
+      { files: Number.POSITIVE_INFINITY },
+      { unchangedCommits: Number.MAX_SAFE_INTEGER + 1 },
+      { rounds: 0 },
+      { rounds: 1.5 },
+      { seed: 2 ** 32 },
+    ];
+    for (const change of refused) expect(() => generateKb({ ...SMALL, ...change }), JSON.stringify(change)).toThrow(MeasureSetupError);
+    // At the limit the generator honours what it was asked, and reports it.
+    expect(generateKb({ ...SMALL, ownEntries: outside }).places.ownEntryFiles).toBe(outside);
+  });
+
   it('builds the same knowledge base on every run, and another one from another seed', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'hexis-access-measure-test-'));
     try {

@@ -168,6 +168,15 @@ export interface GeneratedKb {
 
 /** The knowledge base the options describe, as path → content. Pure: the same options, the same files. */
 export function generateKb(opts: MeasureOptions): GeneratedKb {
+  // Every option is checked here, where every run passes: a value the
+  // generator cannot honour is refused, never silently capped, so a report
+  // always measured the options it names.
+  for (const [name, value] of Object.entries(opts)) {
+    if (!Number.isSafeInteger(value) || value < 0) throw new MeasureSetupError(`${name} takes a whole number from 0 to ${Number.MAX_SAFE_INTEGER}, not ${value}.`);
+  }
+  if (opts.seed > 0xffffffff) throw new MeasureSetupError(`seed takes at most ${0xffffffff}: a larger one builds the same knowledge base as a smaller one.`);
+  if (opts.rounds < 1) throw new MeasureSetupError('rounds takes at least 1.');
+  if (opts.accessFiles < 1) throw new MeasureSetupError("accessFiles takes at least 1: the root's access.md is one of them.");
   const rand = prng(opts.seed);
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!;
   const sentence = (n: number) => Array.from({ length: n }, () => pick(WORDS)).join(' ');
@@ -203,7 +212,13 @@ export function generateKb(opts: MeasureOptions): GeneratedKb {
   const bulkFolder = 'Area-00/Bulk';
 
   // Nested rules, each in a distinct folder (the root's is one of `accessFiles`).
-  const nested = Math.max(0, Math.min(opts.accessFiles - 1, folders.length));
+  const nested = opts.accessFiles - 1;
+  if (nested > folders.length) {
+    throw new MeasureSetupError(`accessFiles takes at most ${folders.length + 1}: the root's and one in each of ${folders.length} folders.`);
+  }
+  if (opts.accessCommits > 0 && nested === 0) {
+    throw new MeasureSetupError('access commits need at least one nested access.md (accessFiles of 2 or more).');
+  }
   const ruled = new Set<string>();
   while (ruled.size < nested) ruled.add(pick(folders));
   const nestedAccessFiles = [...ruled].sort().map((f) => `${f}/access.md`);
@@ -218,8 +233,10 @@ export function generateKb(opts: MeasureOptions): GeneratedKb {
   // Pages with entries of their own, chosen outside the bulk folder when there is room.
   const ownCandidates = pagePaths.length > opts.bulk ? pagePaths.slice(opts.bulk) : pagePaths;
   const own = new Set<string>();
-  const ownCount = Math.min(opts.ownEntries, ownCandidates.length);
-  while (own.size < ownCount) own.add(pick(ownCandidates));
+  if (opts.ownEntries > ownCandidates.length) {
+    throw new MeasureSetupError(`ownEntries takes at most ${ownCandidates.length}: the pages outside the bulk folder.`);
+  }
+  while (own.size < opts.ownEntries) own.add(pick(ownCandidates));
   const plainPages: string[] = [];
   for (const p of pagePaths) {
     const body = `# ${sentence(3)}\n\n${sentence(20 + Math.floor(rand() * 60))}\n`;
@@ -230,6 +247,8 @@ export function generateKb(opts: MeasureOptions): GeneratedKb {
       plainPages.push(p);
     }
   }
+  // The read checks and the unchanged commits are asked of plain pages.
+  if (plainPages.length === 0) throw new MeasureSetupError('these options leave no page that declares nothing, which the read checks are asked of.');
 
   const places: DeclaringPlaces = {
     rolesFile: 1,
@@ -305,9 +324,6 @@ export async function buildKbRepository(repo: string, opts: MeasureOptions): Pro
   for (let i = 0; i < opts.unchangedCommits; i++) {
     const p = kb.plainPages[Math.floor(rand() * kb.plainPages.length)]!;
     changes.push({ path: p, text: `${kb.files.get(p)}\nRevision ${i + 1}.\n`, access: false });
-  }
-  if (opts.accessCommits > 0 && kb.nestedAccessFiles.length === 0) {
-    throw new MeasureSetupError('access commits need at least one nested access.md (accessFiles of 2 or more).');
   }
   for (let i = 0; i < opts.accessCommits; i++) {
     const p = kb.nestedAccessFiles[Math.floor(rand() * kb.nestedAccessFiles.length)]!;

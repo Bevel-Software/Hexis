@@ -35,14 +35,14 @@ function parse(argv: string[]): { options: MeasureOptions; json: boolean } {
       json = true;
       continue;
     }
-    const key = FLAGS[flag];
+    const key = Object.hasOwn(FLAGS, flag) ? FLAGS[flag] : undefined;
     const value = argv[i + 1];
     if (!key) throw new MeasureSetupError(`unknown flag ${flag}; the flags are --json and ${Object.keys(FLAGS).join(', ')}.`);
     if (value === undefined || !/^\d+$/.test(value)) throw new MeasureSetupError(`${flag} takes a whole number.`);
+    // A value the run cannot honour (too large, no rounds) is refused by the generator's one check.
     options[key] = Number(value);
     i++;
   }
-  if (options.rounds < 1) throw new MeasureSetupError('--rounds takes at least 1.');
   return { options, json };
 }
 
