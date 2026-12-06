@@ -1,6 +1,7 @@
 import { CommunicationProtocol } from '@utcp/sdk';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { toCallToolResult } from './results.js';
+import { REDACTS_OWN_ANSWER } from './substituted-secrets.js';
 
 /**
  * A downstream MCP server said its own call failed: it answered a
@@ -18,12 +19,21 @@ export class DownstreamToolError extends Error {
    * of the error: a logger or a serialiser that copies an error's own fields
    * does not copy a provider's whole answer with it.
    */
-  readonly #answer: unknown;
+  #answer: unknown;
 
   constructor(answer: unknown) {
     super(textOf(answer));
     this.name = 'DownstreamToolError';
     this.#answer = answer;
+  }
+
+  /**
+   * The answer is served to a direct call as it is kept, so a value the
+   * client substituted into the call (a vault secret the server quotes back)
+   * is redacted from it where it is kept, as it is from the message.
+   */
+  [REDACTS_OWN_ANSWER](redactAnswer: (answer: unknown) => unknown): void {
+    this.#answer = redactAnswer(this.#answer);
   }
 
   /**
