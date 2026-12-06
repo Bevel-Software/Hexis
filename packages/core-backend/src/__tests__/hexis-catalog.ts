@@ -85,7 +85,6 @@ export async function hexisCatalog(
     toolHandler,
     unused(),
     unused(),
-    unused(),
     kb,
     gate,
     new RoutineWritePolicyService(),

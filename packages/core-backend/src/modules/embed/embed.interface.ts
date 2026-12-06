@@ -123,9 +123,16 @@ export interface EmbedViewer {
  */
 export interface EmbedWorkspacePort {
   getOrCreateForBranch(branch: string): Promise<{ id: string }>;
+  /**
+   * The workspace of a branch opened to be read and saved to, with no clone
+   * made for a draft that needs none. A port without it answers with
+   * `getOrCreateForBranch`.
+   */
+  openForReading?(branch: string): Promise<{ id: string }>;
   isFile(workspaceId: string, wsPath: string): Promise<boolean>;
   readFileBinary(workspaceId: string, wsPath: string): Promise<Buffer>;
-  writeFile(workspaceId: string, wsPath: string, content: string): Promise<void>;
+  /** `author`: whose write it is, for a draft whose writes are held as its author's saves. */
+  writeFile(workspaceId: string, wsPath: string, content: string, options?: { author?: { email: string; name: string } }): Promise<void>;
   /** One mutation at a time per resolved path, in this process: `op` runs after every turn already taken for `wsPath`. */
   withPathTurn<T>(workspaceId: string, wsPath: string, op: () => Promise<T>): Promise<T>;
 }

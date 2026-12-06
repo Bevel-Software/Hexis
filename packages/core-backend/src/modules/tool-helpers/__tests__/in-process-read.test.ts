@@ -43,11 +43,14 @@ afterEach(async () => {
   server = undefined;
 });
 
-const AGENT = 'Agents/narrow.agent';
+const BOT = 'narrow@agent.hexis';
 
-/** A connection whose agent loads `platformTools`, and nothing else. */
+/** A connection made as a bot that is offered `platformTools`, and nothing else. */
 const narrowedTo = (platformTools: string[]) =>
-  ConnectionScope.narrowed({ path: AGENT, name: 'narrow' }, { skills: [], connectors: [], platformTools }, 'fingerprint');
+  ConnectionScope.asBot({ path: BOT, name: 'narrow' }, platformTools, 'fingerprint');
+
+/** A connection made as a bot that cannot be used: it loads nothing. */
+const GONE = ConnectionScope.unavailable({ path: 'u-gone', name: 'a bot' }, 'It loads nothing.', 'gone');
 
 interface Seen {
   args: Record<string, unknown>;
@@ -57,8 +60,8 @@ interface Seen {
 
 /**
  * The read `list_things`, hosted on a route and callable in process. `scopeOf`
- * is what the context resolver answers for a credential: a scope, or none (a
- * resolver that knows nothing of agents).
+ * is what the context resolver answers for a credential: a scope, or none (the
+ * handler then reads the connection the verifier resolved).
  */
 async function start(opts: { scopeOf?: (auth: ToolAuth) => ConnectionScope | undefined; discovery?: boolean } = {}) {
   const seen: Seen[] = [];
@@ -139,55 +142,55 @@ describe('a hosted read called in process', () => {
     expect(seen[0]!.args).toEqual({});
   });
 
-  it('hands the handler the scope the caller connects with: Everything for a credential with no agent', async () => {
+  it('hands the handler the scope the caller connects with: Myself for a credential with no bot', async () => {
     const { seen, inProcess } = await start();
     await inProcess(caller());
     expect(seen[0]!.scope?.toWire()).toBeUndefined();
     expect(seen[0]!.scope?.allowsPlatformTool('anything')).toBe(true);
   });
 
-  // A resolver that knows nothing of agents answers no scope. A credential
-  // that names an agent is then refused, never served Everything.
-  it('refuses a credential that names an agent when the context carries no scope, as its route does', async () => {
+  // A context with no scope reads the connection the verifier resolved. One
+  // that loads nothing is then refused, never served as the person.
+  it('refuses a connection the verifier resolved to nothing when the context carries no scope, as its route does', async () => {
     const { seen, overHttp, inProcess } = await start();
-    const route = await overHttp(caller({ agentPath: AGENT }));
+    const route = await overHttp(caller({ connection: GONE }));
     expect(route.status).toBe(403);
     expect(route.body.code).toBe(NOT_AVAILABLE_TO_CONNECTION);
-    expect(await refusalOf(inProcess(caller({ agentPath: AGENT })))).toEqual(route);
+    expect(await refusalOf(inProcess(caller({ connection: GONE })))).toEqual(route);
     expect(seen).toEqual([]);
   });
 
   it('refuses a read the connection does not list, by the route\'s own words, and does not run it', async () => {
     const { seen, overHttp, inProcess } = await start({ scopeOf: () => narrowedTo(['read_file']) });
-    const route = await overHttp(caller({ agentPath: AGENT }));
+    const route = await overHttp(caller({ connection: narrowedTo([]) }));
     expect(route.status).toBe(403);
     expect(String(route.body.error)).toContain('list_things');
-    expect(await refusalOf(inProcess(caller({ agentPath: AGENT })))).toEqual(route);
+    expect(await refusalOf(inProcess(caller({ connection: narrowedTo([]) })))).toEqual(route);
     expect(seen).toEqual([]);
   });
 
   it('runs a read the connection lists, narrowed to that connection', async () => {
     const { seen, overHttp, inProcess } = await start({ scopeOf: () => narrowedTo(['list_things']) });
-    const route = await overHttp(caller({ agentPath: AGENT }));
+    const route = await overHttp(caller({ connection: narrowedTo([]) }));
     expect(route.status).toBe(200);
-    expect(await inProcess(caller({ agentPath: AGENT }))).toEqual(route.body);
-    expect(seen.map((s) => s.scope?.toWire()?.agent.path)).toEqual([AGENT, AGENT]);
+    expect(await inProcess(caller({ connection: narrowedTo([]) }))).toEqual(route.body);
+    expect(seen.map((s) => s.scope?.toWire()?.agent.path)).toEqual([BOT, BOT]);
   });
 
   // A discovery read is how the connection's own surface is read (its skills,
-  // its connectors), so it is answered a connection that does not list it as a
+  // its connectors), so it is answered a connection that is not offered it as a
   // tool. A connection that loads nothing is refused it like every other read.
   it('runs a discovery read for a connection that does not list it, and refuses one that loads nothing', async () => {
     const listsOther = await start({ scopeOf: () => narrowedTo(['read_file']), discovery: true });
-    const route = await listsOther.overHttp(caller({ agentPath: AGENT }));
+    const route = await listsOther.overHttp(caller({ connection: narrowedTo([]) }));
     expect(route.status).toBe(200);
-    expect(await listsOther.inProcess(caller({ agentPath: AGENT }))).toEqual(route.body);
+    expect(await listsOther.inProcess(caller({ connection: narrowedTo([]) }))).toEqual(route.body);
     await new Promise<void>((r) => server!.close(() => r()));
 
-    const loadsNothing = await start({ scopeOf: () => ConnectionScope.gone(AGENT), discovery: true });
-    const refused = await loadsNothing.overHttp(caller({ agentPath: AGENT }));
+    const loadsNothing = await start({ scopeOf: () => GONE, discovery: true });
+    const refused = await loadsNothing.overHttp(caller({ connection: narrowedTo([]) }));
     expect(refused.status).toBe(403);
-    expect(await refusalOf(loadsNothing.inProcess(caller({ agentPath: AGENT })))).toEqual(refused);
+    expect(await refusalOf(loadsNothing.inProcess(caller({ connection: narrowedTo([]) })))).toEqual(refused);
     expect(loadsNothing.seen).toEqual([]);
   });
 

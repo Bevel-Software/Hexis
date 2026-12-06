@@ -50,7 +50,6 @@ services:
     volumes:
       - workspaces:/app/apps/server/workspaces
       - backups:/app/apps/server/backups
-      - spills:/app/apps/server/tool-chain-spills
     depends_on:
       db:
         condition: service_healthy
@@ -79,4 +78,3 @@ volumes:
   pgdata:
   workspaces:
   backups:
-  spills:

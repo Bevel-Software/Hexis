@@ -2,7 +2,15 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { CodeModeUtcpClient } from '@utcp/code-mode';
 import type { CallTemplate } from '@utcp/sdk';
 import type { ProxiedTool } from './proxied-tool.js';
-import { toCallToolResult, toolError, describeToolFailure, isAccessFailure, parkLargeResult, renderProgress } from './results.js';
+import {
+  toCallToolResult,
+  toolError,
+  describeToolFailure,
+  isAccessFailure,
+  parkLargeResult,
+  renderProgress,
+  type ParkPort,
+} from './results.js';
 import { installCallGuards } from './call-guards.js';
 import { installGetHasNoBody } from './get-has-no-body.js';
 import { DownstreamToolError } from './downstream-tool-errors.js';
@@ -117,7 +125,7 @@ export async function dispatchToolCall(
      * surface's own tools bound their answers themselves, and `read_file`
      * must not park the slice of a parked result it was asked for.
      */
-    park?: { limit?: number; write(text: string): Promise<{ ref: string; bytes: number }> };
+    park?: ParkPort & { limit?: number };
   },
 ): Promise<CallToolResult> {
   let prev: unknown;

@@ -29,7 +29,9 @@ import { SourceHeadMovedError } from '../source-head-moved-error.js';
 import { frontmatterHead, frontmatterHeadOfBytes, type IAccessControl } from '../../access/index.js';
 import { AccessDeniedError, PushAccessRefusedError, fencedHead } from '../../access-model/index.js';
 import { canonicalEmail } from '../../../shared/email-identity.js';
-import { WorkspaceIdMutex, type WorkspaceMutex, assertInsideRepo, cloneTrackingConfigArgs, SAFE_IMPLICIT_FETCH_ARGS, readRefSha } from '../../kb-fs/index.js';
+import { madeByTrailer, withMadeBy } from '../made-by.js';
+import { MirrorDoesNotHoldError, type DraftMirror } from '../draft-mirror.js';
+import { ORIGIN_FETCH_REFSPEC, WorkspaceIdMutex, type WorkspaceMutex, assertInsideRepo, cloneTrackingConfigArgs, fetchEveryBranchArgs, readRefSha } from '../../kb-fs/index.js';
 import { isAbsence } from '../../../shared/fs.contract.js';
 import { utf8Text } from '../../../shared/utf8-text.js';
 import { lstatOrNull } from '../../../shared/rename-no-replace.js';
@@ -60,6 +62,7 @@ import {
   type IGitRunner,
 } from '../../../shared/git.contract.js';
 import { NodeGitRunner } from './node-git-runner.js';
+import { commitInStore, entryInTree, mergeInStore, settleInTree, type StoreConflict, type StoreSettlement } from './store-merge.js';
 import { catFileBatchBytes } from '../../../shared/cat-file-batch.js';
 import { printable } from '../../../shared/printable.js';
 import { branchForWorkspaceId } from '../../../shared/workspace-id.js';
@@ -284,6 +287,16 @@ async function existsForCommitCheck(absolutePath: string): Promise<boolean> {
 }
 
 /**
+ * The trailer paragraph a BOT's commit carries (`Made-by: <person>`), so
+ * the change names the person behind the bot beside the bot as its author;
+ * nothing for a person's own commit.
+ */
+function madeByArgs(madeBy: { name: string; email: string } | undefined): string[] {
+  const trailer = madeByTrailer(madeBy);
+  return trailer ? ['-m', trailer] : [];
+}
+
+/**
  * The deployment's live accounts, as the protected-branch push gate asks for
  * them. The gate asks first whether the user who authored an unpushed commit
  * may write what it changed; an author who is not a live account — an address
@@ -425,6 +438,15 @@ export class GitService implements IGitService {
    * commit is announced from — a new way of committing reports here or it is
    * not announced at all, which a test pins.
    */
+  /**
+   * A commit landed elsewhere in the git layer, announced as this service
+   * announces its own (`landed`): a draft's bundle of saves held in the
+   * database (`DraftBundler`), one commit per person, as that person.
+   */
+  reportBundleLanded(workspaceId: string, branch: string, user: AuthUser, repoRelativePaths: readonly string[]): void {
+    this.landed(workspaceId, branch, user, repoRelativePaths);
+  }
+
   private landed(workspaceId: string, branch: string, user: AuthUser, repoRelativePaths: readonly string[]): void {
     this.hooks.commitLanded({
       workspaceId,
@@ -805,14 +827,18 @@ export class GitService implements IGitService {
         // http.lowSpeedLimit/Time abort the fetch if the transfer stalls below
         // 1KB/s for 10 seconds — prevents a hung origin from parking us
         // forever and starving the TTL refresh.
-        await this.git(cwd, [
-          '-c', 'http.lowSpeedLimit=1000',
-          '-c', 'http.lowSpeedTime=10',
-          // This driver runs OUTSIDE the workspace mutex (see the caller), so
-          // it may only run the safe implicit-fetch shape — see
-          // `SAFE_IMPLICIT_FETCH_ARGS` in `clone-config.ts` for the rationale.
-          ...SAFE_IMPLICIT_FETCH_ARGS,
-        ]);
+        const fetchNow = async () =>
+          this.git(cwd, [
+            '-c', 'http.lowSpeedLimit=1000',
+            '-c', 'http.lowSpeedTime=10',
+            // This driver runs OUTSIDE the workspace mutex (see the caller), so
+            // it may only run the safe implicit-fetch shape — see
+            // `SAFE_IMPLICIT_FETCH_ARGS` in `clone-config.ts` for the rationale.
+            // Drafts ahead of the remote in the shared repository are left alone.
+            ...fetchEveryBranchArgs((await this.mirror?.exclusions()) ?? []),
+          ]);
+        // Beside the mirror: never while a draft is being marked ahead.
+        await (this.mirror ? this.mirror.aroundFetch(fetchNow) : fetchNow()).finally(() => this.mirror?.heal().catch(() => undefined));
         this.lastImplicitFetchAt.set(workspaceId, Date.now());
         this.lastImplicitFetchOk.set(workspaceId, true);
       } catch (err) {
@@ -852,7 +878,54 @@ export class GitService implements IGitService {
     if (fromBase) assertValidBranchName(fromBase);
 
     return this.mutex.run(workspaceId, async () => {
+      // A workspace with no checkout is branched from in the repository, at
+      // its published tip (or `fromBase`'s), with no checkout made of it.
+      const { cwd: repoCwd, own } = await this.refsPlace(workspaceId);
+      if (own) {
+        const tip = fromBase
+          ? (
+              await this.git(repoCwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${fromBase}^{commit}`]).catch((err: unknown) => {
+                // Not published (exit 1, nothing said): the name is read as the repository has it.
+                // A deadline or a repository failure is said, never branched past from an older ref.
+                if (err instanceof GitRunError && !err.timedOut && err.exitCode === 1 && (err.stderr ?? '').trim() === '') {
+                  return this.git(repoCwd, ['rev-parse', '--verify', `${fromBase}^{commit}`]);
+                }
+                throw err;
+              })
+            ).stdout.trim()
+          : own.commit;
+        if (this.mirror) {
+          // Made here, and pushed by the mirror: a name already taken is refused as the remote refuses it.
+          await this.refuseNameTakenOnRemote(repoCwd, name);
+          if (!(await this.mirror.advance(name, null, tip))) {
+            throw new VersionControlValidationError(`A branch named "${name}" already exists.`, { kind: 'branch-exists', branch: name });
+          }
+          return { name, isProtected: false, hasRemote: true };
+        }
+        await this.git(repoCwd, ['push', 'origin', `${tip}:refs/heads/${name}`]);
+        await this.git(repoCwd, ['update-ref', `refs/remotes/origin/${name}`, tip]);
+        return { name, isProtected: false, hasRemote: true };
+      }
       const cwd = await this.repoDir(workspaceId);
+      if (this.mirror) {
+        // Made in the shared repository at the commit git would branch from,
+        // and pushed by the mirror: no local head is made here to drop again,
+        // and nothing waits on the remote. A working copy that is a clone of
+        // its own (its commits are not in the shared repository) pushes below.
+        const from = fromBase
+          ? await this.revParseOrNull(cwd, `refs/heads/${fromBase}^{commit}`).then((local) => local ?? this.revParseOrNull(cwd, `refs/remotes/origin/${fromBase}^{commit}`))
+          : await this.revParseOrNull(cwd, 'HEAD^{commit}');
+        if (from === null) throw new VersionControlValidationError(`unknown branch: ${fromBase ?? 'HEAD'}`);
+        try {
+          await this.refuseNameTakenOnRemote(cwd, name);
+          if (!(await this.mirror.advance(name, null, from))) {
+            throw new VersionControlValidationError(`A branch named "${name}" already exists.`, { kind: 'branch-exists', branch: name });
+          }
+          return { name, isProtected: false, hasRemote: true };
+        } catch (err) {
+          if (!(err instanceof MirrorDoesNotHoldError)) throw err;
+        }
+      }
       // With no fromBase, git branches from HEAD — i.e. whichever branch the
       // user has currently checked out.
       const args = fromBase ? ['branch', name, fromBase] : ['branch', name];
@@ -970,10 +1043,21 @@ export class GitService implements IGitService {
       let remoteTip: string | null = null;
       if (!opts.onlyIfNoRemote) {
         try {
+          // A draft ahead of the remote here: what the remote holds of it is
+          // older than the tip the caller read, so the delete there is held
+          // to the remote's own tip. Its marks go only once the remote's
+          // branch is gone (or was never there): a delete that fails leaves
+          // the draft ahead, and still pushed later.
+          const ahead = this.mirror !== null && (await this.mirror.isAhead(name));
           remoteTip = await this.originBranchTip(cwd, name);
           if (remoteTip !== null) {
-            const lease = opts.expectTip ? [`--force-with-lease=refs/heads/${name}:${opts.expectTip}`] : [];
+            const expect = ahead ? remoteTip : opts.expectTip;
+            const lease = expect ? [`--force-with-lease=refs/heads/${name}:${expect}`] : [];
             await this.git(cwd, ['push', ...lease, 'origin', '--delete', name]);
+          }
+          if (ahead) {
+            await this.mirror!.forget(name);
+            await this.git(cwd, ['update-ref', '-d', `refs/remotes/origin/${name}`]).catch(() => undefined);
           }
         } catch (err) {
           const detail = sanitizeError(err);
@@ -1204,6 +1288,7 @@ export class GitService implements IGitService {
       if (req.description && req.description.trim()) {
         args.push('-m', req.description.trim());
       }
+      args.push(...madeByArgs(user.madeBy));
       await this.git(cwd, args);
       // The commit exists from here on: reported now, before the attribution
       // read, which can fail without unmaking it — with the files the commit
@@ -1378,6 +1463,7 @@ export class GitService implements IGitService {
         'commit',
         `--author=${user.name} <${user.email}>`,
         '-m', subject,
+        ...madeByArgs(user.madeBy),
         '--', repoRelativePath,
       ]);
       // The commit exists from here on: reported now, before the attribution
@@ -1545,12 +1631,12 @@ export class GitService implements IGitService {
         }
         await this.git(
           cwd,
-          ['commit', `--author=${user.name} <${user.email}>`, '-m', subject, ...pathspecArgs],
+          ['commit', `--author=${user.name} <${user.email}>`, '-m', subject, ...madeByArgs(user.madeBy), ...pathspecArgs],
           { input: pathspecInput },
         );
       } else {
         await this.git(cwd, ['add', '-A']);
-        await this.git(cwd, ['commit', `--author=${user.name} <${user.email}>`, '-m', subject]);
+        await this.git(cwd, ['commit', `--author=${user.name} <${user.email}>`, '-m', subject, ...madeByArgs(user.madeBy)]);
       }
 
       // CONTRACT: past this point the commit EXISTS, so this method must not
@@ -1701,17 +1787,21 @@ export class GitService implements IGitService {
     // dirty-tree one — save=share keeps the tree clean before an auto-merge,
     // and a dirty one is an upstream bug `statusInternal` already logs.
     return this.mutex.run(workspaceId, async () => {
-      const outcome = await this.mergeRefIntoCheckout(workspaceId, await this.repoDir(workspaceId), sourceBranch, targetBranch, user, {
+      const merge = {
         subject: `Refresh ${sourceBranch} from ${targetBranch}`,
         body:
           `Workflow auto-merge: incorporates the latest ${targetBranch} into ${sourceBranch} ` +
           `as part of opening or refreshing a change request. ` +
           `Conflicts (if any) would have been surfaced to the caller before this commit landed; ` +
           `none were detected, so the merge applied cleanly.`,
-        resolutions: new Map(),
-        guardCheckout: false,
+        resolutions: new Map<string, MergeResolution>(),
         describeConflicts: false,
-      });
+      };
+      // A draft with no checkout is merged in the repository, and published by the merge itself.
+      const place = await this.refsPlace(workspaceId);
+      const outcome = place.own
+        ? await this.mergeRefInStore(workspaceId, place.cwd, place.own.commit, sourceBranch, targetBranch, user, merge)
+        : await this.mergeRefIntoCheckout(workspaceId, await this.repoDir(workspaceId), sourceBranch, targetBranch, user, { ...merge, guardCheckout: false });
       if (outcome.kind === 'conflicts') return { kind: 'conflicts' as const, paths: outcome.unresolved };
       return { kind: 'clean' as const, alreadyUpToDate: outcome.kind === 'nothing-to-merge' };
     });
@@ -1760,8 +1850,21 @@ export class GitService implements IGitService {
       if (resolutions.has(p)) throw new VersionControlValidationError(`"${p}" is resolved twice`);
       resolutions.set(p, { ...r, path: p });
     }
-    return this.mutex.run(workspaceId, async () =>
-      this.mergeRefIntoCheckout(workspaceId, await this.repoDir(workspaceId), branch, fromBranch, user, {
+    return this.mutex.run(workspaceId, async () => {
+      // A draft with no checkout is merged in the repository. Its merge is
+      // published by the merge itself (there is no local commit for a push
+      // policy to carry), so `publish` is the checkout's alone.
+      const place = await this.refsPlace(workspaceId);
+      if (place.own) {
+        return this.mergeRefInStore(workspaceId, place.cwd, place.own.commit, branch, fromBranch, user, {
+          subject: opts.subject,
+          body: opts.body,
+          resolutions,
+          describeConflicts: true,
+          authorizeResolutions: opts.authorizeResolutions,
+        });
+      }
+      return this.mergeRefIntoCheckout(workspaceId, await this.repoDir(workspaceId), branch, fromBranch, user, {
         subject: opts.subject,
         body: opts.body,
         resolutions,
@@ -1769,8 +1872,8 @@ export class GitService implements IGitService {
         describeConflicts: true,
         publish: opts.publish,
         authorizeResolutions: opts.authorizeResolutions,
-      }),
-    );
+      });
+    });
   }
 
   /**
@@ -1846,7 +1949,7 @@ export class GitService implements IGitService {
     // The published tip, explicitly: a bare `fetch origin <branch>` updates
     // the tracking ref only as far as `remote.origin.fetch` allows, and a
     // stale ref would hide exactly the conflicts this merge exists to surface.
-    await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin', `+refs/heads/${fromBranch}:${theirsRef}`]);
+    await this.fetchPublishedTip(cwd, fromBranch, theirsRef);
     const ours = (await this.git(cwd, ['rev-parse', 'HEAD'])).stdout.trim();
     // The COMMIT the merge is of, from here on — never the ref it was read
     // from: the repository's refs are shared by every worktree and moved by
@@ -1932,6 +2035,274 @@ export class GitService implements IGitService {
 
 
   /**
+   * THE merge of `origin/<fromBranch>` into a draft that has NO checkout,
+   * made in the repository (`store-merge.ts`): the protocol of
+   * {@link mergeRefIntoCheckout}, step for step, with nothing on a disk.
+   * `ours` is the draft's published tip, which is all of it: its saves are
+   * made its commits before any merge (the caller waits for them, as it waits
+   * for a checkout's queued commits).
+   *
+   * A conflict is described from what git says each side holds; nothing is
+   * left to undo, since nothing was started. Resolutions are laid into the
+   * merged tree. The commit is published at once, to the draft's branch and
+   * only if the branch still stands where the merge was made: a draft that
+   * moved meanwhile is answered `branch-busy`, with nothing merged, and the
+   * caller asks again. There is no commit left "saved locally": a draft with
+   * no checkout has no local.
+   */
+  private async mergeRefInStore(
+    workspaceId: string,
+    cwd: string,
+    ours: string,
+    branch: string,
+    fromBranch: string,
+    user: AuthUser,
+    opts: {
+      subject: string;
+      body: string;
+      resolutions: Map<string, MergeResolution>;
+      describeConflicts: boolean;
+      authorizeResolutions?: (merge: { ours: string; theirs: string }) => Promise<void>;
+    },
+  ): Promise<MergeIntoBranchOutcome> {
+    const theirsRef = `refs/remotes/origin/${fromBranch}`;
+    // The published tip, explicitly, as the checkout's merge fetches it.
+    await this.fetchPublishedTip(cwd, fromBranch, theirsRef);
+    const theirs = (await this.git(cwd, ['rev-parse', theirsRef])).stdout.trim();
+    if (opts.resolutions.size > 0 && opts.authorizeResolutions) await opts.authorizeResolutions({ ours, theirs });
+    const noConflictsFor = (): VersionControlValidationError =>
+      new VersionControlValidationError(
+        `nothing conflicted, so nothing is resolved here: ${[...opts.resolutions.keys()].join(', ')}.`,
+        { kind: 'not-conflicted', paths: [...opts.resolutions.keys()] },
+      );
+    if (await this.isAncestorUnlocked(cwd, theirs, ours)) {
+      if (opts.resolutions.size > 0) throw noConflictsFor();
+      return { kind: 'nothing-to-merge', sha: ours, from: fromBranch };
+    }
+    const merged = await mergeInStore(this.gitRunner, cwd, ours, theirs);
+    const conflicted = merged.conflicts.map((c) => c.path);
+    let tree = merged.tree;
+    if (conflicted.length === 0) {
+      if (opts.resolutions.size > 0) throw noConflictsFor();
+    } else {
+      const stray = [...opts.resolutions.keys()].filter((p) => !conflicted.includes(p));
+      if (stray.length > 0) {
+        throw new VersionControlValidationError(`not conflicted, so not resolved here: ${stray.join(', ')}.`, { kind: 'not-conflicted', paths: stray });
+      }
+      const unresolved = conflicted.filter((p) => !opts.resolutions.has(p));
+      if (unresolved.length > 0) {
+        const mergeBase = await this.git(cwd, ['merge-base', ours, theirs])
+          .then((r) => r.stdout.trim() || null)
+          .catch(() => null);
+        const files: ConflictedFile[] = [];
+        if (opts.describeConflicts) for (const c of merged.conflicts) files.push(await this.describeStoreConflict(cwd, merged.tree, ours, c));
+        return { kind: 'conflicts', from: fromBranch, mergeBase, ours, theirs, files, unresolved };
+      }
+      const settlements: StoreSettlement[] = [];
+      for (const c of merged.conflicts) settlements.push(await this.storeSettlementOf(cwd, c, opts.resolutions.get(c.path)!));
+      tree = await settleInTree(this.gitRunner, cwd, merged.tree, settlements);
+    }
+    const sha = await commitInStore(
+      this.gitRunner,
+      cwd,
+      tree,
+      [ours, theirs],
+      { author: { name: user.name, email: user.email }, committer: { name: BOT_NAME, email: BOT_EMAIL } },
+      withMadeBy(`${opts.subject}\n\n${opts.body}\n`, user.madeBy),
+    );
+    // Published only onto the tip the merge was made on: the remote refuses
+    // it when the draft moved meanwhile, and nothing is merged.
+    const busy = (): VersionControlDomainError =>
+      new VersionControlDomainError(`"${branch}" changed while it was being merged. Nothing was merged; try again.`, 409, { kind: 'branch-busy', branch });
+    if (this.mirror) {
+      // Moved here, only from the tip the merge was made on, and pushed by the mirror.
+      if (!(await this.mirror.advance(branch, ours, sha))) throw busy();
+    } else {
+      try {
+        await this.git(cwd, ['push', `--force-with-lease=refs/heads/${branch}:${ours}`, 'origin', `${sha}:refs/heads/${branch}`]);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!GitService.MOVED_TIP_REFUSAL.test(msg)) throw err;
+        throw busy();
+      }
+      // What the remote now holds, so every read of the draft is at it; the next fetch says the same.
+      await this.noteDraftTip(cwd, branch, sha, ours);
+    }
+    const { stdout: changed } = await this.git(cwd, ['diff-tree', '-r', '--name-only', '--no-renames', '-z', ours, sha]);
+    this.accessControl?.invalidate(workspaceId);
+    this.landed(workspaceId, branch, user, changed.split('\0').filter(Boolean));
+    return { kind: 'merged', sha, from: fromBranch, resolvedPaths: conflicted };
+  }
+
+  /**
+   * A push refused because the branch is no longer at the commit the push was
+   * made on: the lease's own refusal, or a plain non-fast-forward. Git names
+   * each in brackets after the ref. A refusal of the host's own (a protected
+   * branch, a hook that declined) is not one, and is passed on as it is.
+   */
+  private static readonly MOVED_TIP_REFUSAL = /\((?:stale info|non-fast-forward|fetch first)\)/i;
+
+  /**
+   * After a publish made in the repository: the draft's remote-tracking ref
+   * says what the remote now holds, so every read and the next merge are at
+   * it. When it is no longer at the old tip (a fetch moved it meanwhile), the
+   * branch is fetched instead of written over. A failure of that too is
+   * logged: the ref then trails the remote until the next fetch, and a commit
+   * made on the old tip meanwhile is refused by the lease, never published.
+   */
+  private async noteDraftTip(cwd: string, branch: string, sha: string, from: string): Promise<void> {
+    const ref = `refs/remotes/origin/${branch}`;
+    try {
+      await this.git(cwd, ['update-ref', ref, sha, from]);
+    } catch {
+      await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin', `+refs/heads/${branch}:${ref}`]).catch((err: unknown) => {
+        log.warn(`the published tip of "${branch}" could not be noted here; the next fetch notes it:`, { err });
+      });
+    }
+  }
+
+  /** One conflicted path of a merge in the repository, as {@link describeConflict} answers one of a merge on disk. */
+  private async describeStoreConflict(cwd: string, mergedTree: string, oursCommit: string, c: StoreConflict): Promise<ConflictedFile> {
+    const truncated: NonNullable<ConflictedFile['truncated']> = [];
+    const text = async (name: 'base' | 'ours' | 'theirs' | 'merged', side: { mode: string; id: string } | null): Promise<string | null> => {
+      if (side === null) return null;
+      // A link is not followed, on either side or in the merged file: it is read at the commit instead.
+      if (side.mode === '120000') {
+        truncated.push(name);
+        return null;
+      }
+      const bytes = (await this.gitRunner.run(cwd, ['cat-file', 'blob', side.id], { encoding: 'buffer' })).stdout;
+      return this.carriedText(bytes, () => truncated.push(name));
+    };
+    const base = await text('base', c.base);
+    const ours = await text('ours', c.ours);
+    const theirs = await text('theirs', c.theirs);
+    // What a checkout would hold of the file mid-merge: git's markers, or one
+    // side whole. A checkout names the draft's side `HEAD` in its markers; the
+    // repository's merge names it by its commit, so it is named as a checkout names it.
+    const marked = await text('merged', await entryInTree(this.gitRunner, cwd, mergedTree, c.path));
+    const merged = marked === null ? null : marked.split(`<<<<<<< ${oursCommit}\n`).join('<<<<<<< HEAD\n');
+    return { path: c.path, base, ours, theirs, merged, ...(truncated.length > 0 ? { truncated } : {}) };
+  }
+
+  /** How one conflicted path is settled in the merged tree, as {@link applyResolution} settles one on disk. */
+  private async storeSettlementOf(cwd: string, c: StoreConflict, r: MergeResolution): Promise<StoreSettlement> {
+    if (r.content !== undefined) {
+      const { stdout } = await this.gitRunner.run(cwd, ['hash-object', '-w', '--stdin'], { input: r.content });
+      // A path that was a link on a side is written as a file, never through the link.
+      const mode = [c.ours?.mode, c.theirs?.mode].find((m) => m !== undefined && m !== '120000') ?? '100644';
+      return { path: c.path, mode, id: stdout.trim() };
+    }
+    if (r.choose === 'delete') return { path: c.path, remove: true };
+    // `ours`/`theirs`: that side's file as it is, byte for byte; a side with no file there removes it.
+    const side = r.choose === 'ours' ? c.ours : c.theirs;
+    return side === null ? { path: c.path, remove: true } : { path: c.path, mode: side.mode, id: side.id };
+  }
+
+  /**
+   * Whether the workspace's branch has no checkout: what it holds is its
+   * published tip, and a change to it is made in the repository
+   * ({@link restorePathsInStore}, the store merges).
+   */
+  async hasNoCheckout(workspaceId: string): Promise<boolean> {
+    return (await this.refsPlace(workspaceId)).own !== null;
+  }
+
+  /**
+   * On a draft with NO checkout: make each of `paths` what the commit
+   * `fromRef` holds there (a file it does not hold is removed), as ONE
+   * commit by `user` on the draft's published tip, published at once.
+   * `fromRef` is one commit for every path, or says the commit of each
+   * (files of one draft that go back to different commits, still in one
+   * commit: published whole or not at all). What
+   * a checkout does with `restorePathFromRef`, a commit and a push: taking
+   * a file out of a change request, putting the target's `roles.yaml` back.
+   *
+   * Answers the commit, or null when the draft already holds every path as
+   * `fromRef` does (nothing to commit). Published only onto the tip it was
+   * made on: a draft that moved meanwhile is answered `branch-busy`, with
+   * nothing changed.
+   */
+  async restorePathsInStore(
+    workspaceId: string,
+    fromRef: string | ((repoRelativePath: string) => string),
+    repoRelativePaths: readonly string[],
+    user: AuthUser,
+    message: string,
+  ): Promise<string | null> {
+    assertValidAuthor(user);
+    for (const p of repoRelativePaths) assertValidRelativePath(p);
+    return this.mutex.run(workspaceId, async () => {
+      const { cwd, own } = await this.refsPlace(workspaceId);
+      if (!own) throw new Error(`restorePathsInStore: ${workspaceId} has a checkout; its files are restored there`);
+      const ours = own.commit;
+      const refOf = typeof fromRef === 'string' ? () => fromRef : fromRef;
+      const commits = new Map<string, string>();
+      const commitOf = async (ref: string): Promise<string> => {
+        let commit = commits.get(ref);
+        if (commit === undefined) {
+          commit = (await this.git(cwd, ['rev-parse', '--verify', `${ref}^{commit}`])).stdout.trim();
+          commits.set(ref, commit);
+        }
+        return commit;
+      };
+      const settlements: StoreSettlement[] = [];
+      for (const p of repoRelativePaths) {
+        const there = await entryInTree(this.gitRunner, cwd, await commitOf(refOf(p)), p);
+        settlements.push(there === null ? { path: p, remove: true } : { path: p, mode: there.mode, id: there.id });
+      }
+      const before = (await this.git(cwd, ['rev-parse', `${ours}^{tree}`])).stdout.trim();
+      const tree = await settleInTree(this.gitRunner, cwd, before, settlements);
+      if (tree === before) return null;
+      const sha = await commitInStore(
+        this.gitRunner,
+        cwd,
+        tree,
+        [ours],
+        { author: { name: user.name, email: user.email }, committer: { name: BOT_NAME, email: BOT_EMAIL } },
+        withMadeBy(message, user.madeBy),
+      );
+      const busy = (): VersionControlDomainError =>
+        new VersionControlDomainError(`"${own.branch}" changed while this was being saved. Nothing was changed; try again.`, 409, { kind: 'branch-busy', branch: own.branch });
+      if (this.mirror) {
+        if (!(await this.mirror.advance(own.branch, ours, sha))) throw busy();
+      } else {
+        try {
+          await this.git(cwd, ['push', `--force-with-lease=refs/heads/${own.branch}:${ours}`, 'origin', `${sha}:refs/heads/${own.branch}`]);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!GitService.MOVED_TIP_REFUSAL.test(msg)) throw err;
+          throw busy();
+        }
+        await this.noteDraftTip(cwd, own.branch, sha, ours);
+      }
+      this.accessControl?.invalidate(workspaceId);
+      this.landed(workspaceId, own.branch, user, [...repoRelativePaths]);
+      return sha;
+    });
+  }
+
+  /**
+   * Whether `origin/<fromBranch>` would merge into the draft `branch`
+   * without a conflict, asked with nothing merged: the conflicted paths
+   * (none for a clean merge). For a draft with no checkout only, whose
+   * published tip is all of it. What opening a change request asks, so the
+   * draft does not move for it.
+   */
+  async conflictsOfMergeInStore(workspaceId: string, fromBranch: string): Promise<string[]> {
+    assertValidBranchName(fromBranch);
+    return this.mutex.run(workspaceId, async () => {
+      const { cwd, own: store } = await this.refsPlace(workspaceId);
+      if (!store) throw new Error(`conflictsOfMergeInStore: ${workspaceId} has a checkout; its merge is made there`);
+      const theirsRef = `refs/remotes/origin/${fromBranch}`;
+      await this.fetchPublishedTip(cwd, fromBranch, theirsRef);
+      const theirs = (await this.git(cwd, ['rev-parse', theirsRef])).stdout.trim();
+      if (await this.isAncestorUnlocked(cwd, theirs, store.commit)) return [];
+      return (await mergeInStore(this.gitRunner, cwd, store.commit, theirs)).conflicts.map((c) => c.path);
+    });
+  }
+
+  /**
    * Run `work` while a merge may be on disk, and leave none: an answer with
    * `done: false` (a conflict described, nothing to merge) is aborted before
    * it is returned, and a failure anywhere in `work` is aborted before it is
@@ -1988,7 +2359,7 @@ export class GitService implements IGitService {
     // NUL-delimited and with renames as a delete plus an add, so every path is
     // named verbatim, both ends of a rename included.
     const { stdout: merged } = await this.git(cwd, ['diff', '--cached', '--name-only', '--no-renames', '-z']);
-    await this.git(cwd, ['commit', `--author=${user.name} <${user.email}>`, '-m', opts.subject, '-m', opts.body]);
+    await this.git(cwd, ['commit', `--author=${user.name} <${user.email}>`, '-m', opts.subject, '-m', opts.body, ...madeByArgs(user.madeBy)]);
     this.accessControl?.invalidate(workspaceId);
     this.landed(workspaceId, branch, user, merged.split('\0').filter(Boolean));
     // The publish runs here, inside the reservation the merge was made in,
@@ -2171,7 +2542,8 @@ export class GitService implements IGitService {
       requireCleanTarget?: boolean;
       /**
        * Decide whether `user` may land this merge, given the target commit it
-       * is actually built on and every path it writes. Throwing refuses, and
+       * is actually built on (`sha`), the source commit it merges
+       * (`sourceSha`) and every path it writes. Throwing refuses, and
        * refuses before anything is committed or pushed.
        *
        * Also here rather than in the caller, and for the same reason: the
@@ -2181,7 +2553,7 @@ export class GitService implements IGitService {
        * below is what makes the ref current, and a fetch that fails throws
        * instead of falling back to the stale one.
        */
-      authorize?: (target: { sha: string; changedPaths: string[] }) => Promise<void>;
+      authorize?: (target: { sha: string; sourceSha: string; changedPaths: string[] }) => Promise<void>;
       /**
        * The change request this merge applies, when it is one (the agent
        * `merge_branch` path merges no request and leaves it unset).
@@ -2258,11 +2630,12 @@ export class GitService implements IGitService {
         // FETCH_HEAD entry PER ref — the exact shape that kills a concurrent
         // `git pull` in this clone (see `pull`). Only the `origin/<branch>`
         // refs below are read.
-        await this.git(cwd, [
-          'fetch', '--no-write-fetch-head', 'origin',
-          `+refs/heads/${targetBranch}:refs/remotes/origin/${targetBranch}`,
-          `+refs/heads/${sourceBranch}:refs/remotes/origin/${sourceBranch}`,
-        ]);
+        // A source that is ahead of the remote here (a draft the mirror has
+        // not pushed yet) is pushed first: this merge lands on the remote at
+        // once, and must be of the source's newest commit, which the fetch
+        // below would otherwise write the remote's older one over.
+        if (this.mirror && (await this.mirror.isAhead(sourceBranch))) await this.mirror.flush(sourceBranch);
+        await this.fetchPublished(cwd, [targetBranch, sourceBranch]);
         // Match the published base tip exactly. Protected base branches never
         // carry local commits (save=share + no direct commits), so this only
         // discards a prior attempt's state, never real work.
@@ -2289,13 +2662,16 @@ export class GitService implements IGitService {
           // that tip. Re-read every attempt: a retry happens BECAUSE the
           // target moved, which can move its roles and its file set too.
           const { stdout: targetSha } = await this.git(cwd, ['rev-parse', `origin/${targetBranch}`]);
+          // And the source commit this attempt merges, so a caller that read
+          // the request at one head can refuse when the source moved since.
+          const { stdout: sourceSha } = await this.git(cwd, ['rev-parse', `origin/${sourceBranch}`]);
           const changedPaths = await this.prChangedPathsAt(
             cwd,
             `origin/${targetBranch}`,
             sourceTip,
             { forAccessCheck: true },
           );
-          await opts.authorize({ sha: targetSha.trim(), changedPaths });
+          await opts.authorize({ sha: targetSha.trim(), sourceSha: sourceSha.trim(), changedPaths });
         }
 
         // `--no-commit --no-ff` so we author the merge commit as the human and
@@ -2348,6 +2724,7 @@ export class GitService implements IGitService {
           `--author=${user.name} <${user.email}>`,
           '-m', commit.subject,
           '-m', commit.body,
+          ...madeByArgs(user.madeBy),
         ]);
         const { stdout: sha } = await this.git(cwd, ['rev-parse', 'HEAD']);
 
@@ -2416,10 +2793,7 @@ export class GitService implements IGitService {
     // merge whose working tree must not move between the fetch and the push.)
     // The read that follows is a local one, and takes the mutex like
     // `appliedChangeShas` does.
-    const refreshed = await this.git(cwd, [
-      'fetch', '--no-write-fetch-head', 'origin',
-      `+refs/heads/${targetBranch}:refs/remotes/origin/${targetBranch}`,
-    ]).then(() => true, () => false);
+    const refreshed = await this.fetchPublished(cwd, [targetBranch]).then(() => true, () => false);
     if (!refreshed) {
       log.warn(
         `could not refresh "${targetBranch}" to look for change request #${number}'s merge commit, ` +
@@ -2611,11 +2985,27 @@ export class GitService implements IGitService {
 
   async fetch(workspaceId: string): Promise<void> {
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
+      // The remote-tracking refs are the repository's: fetched there for a branch with no checkout.
+      const cwd = await this.refsCwd(workspaceId);
       // `--no-write-fetch-head`: callers want the remote-tracking refs, not
       // FETCH_HEAD, and leaving that shared file alone keeps this fetch from
       // steering a concurrent refresh in the same clone (see `pull`).
-      await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin']);
+      if (!this.mirror) {
+        await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin']);
+        return;
+      }
+      // With drafts mirrored, a fetch of every branch leaves alone the ones
+      // that are ahead here, and never runs while one is being marked ahead:
+      // a worktree's fetch writes the same remote-tracking refs the shared
+      // repository reads its drafts at, and the remote's older tip would be
+      // written over a draft's commits that are not pushed yet.
+      const exclusions = this.mirror.exclusions.bind(this.mirror);
+      await this.mirror
+        .aroundFetch(async () => {
+          const leave = await exclusions();
+          await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin', ...(leave.length > 0 ? [ORIGIN_FETCH_REFSPEC, ...leave] : [])]);
+        })
+        .finally(() => this.mirror?.heal().catch(() => undefined));
     });
   }
 
@@ -2664,10 +3054,7 @@ export class GitService implements IGitService {
     for (const args of cloneTrackingConfigArgs(branch)) {
       await this.git(cwd, args).catch(() => undefined);
     }
-    await this.git(cwd, [
-      'fetch', '--no-write-fetch-head', 'origin',
-      `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
-    ]);
+    await this.fetchPublished(cwd, [branch]);
     return `refs/remotes/origin/${branch}`;
   }
 
@@ -2691,7 +3078,55 @@ export class GitService implements IGitService {
    */
   async remoteBranchExists(workspaceId: string, branch: string): Promise<boolean> {
     assertValidBranchName(branch);
-    return this.originHasBranch(await this.repoDir(workspaceId), branch);
+    // A draft ahead of the remote here exists, whatever the remote has heard of it yet.
+    if (this.mirror && (await this.mirror.isAhead(branch))) return true;
+    // Asked of the remote, from wherever the workspace's refs are: no checkout is made to ask.
+    return this.originHasBranch(await this.refsCwd(workspaceId), branch);
+  }
+
+  /**
+   * Before a draft is made here to be pushed later: refuse a name the remote
+   * already has a branch of that this repository has not fetched yet. Without
+   * it the later push would find that branch and merge the new draft into
+   * it. The remote is asked for the one name. A remote that cannot be asked
+   * does not stop the draft being made (the mirror is what lets drafts go on
+   * while it is away): a clash found later is merged, as any commit pushed
+   * to a draft elsewhere is.
+   */
+  private async refuseNameTakenOnRemote(cwd: string, name: string): Promise<void> {
+    const taken = await this.originHasBranch(cwd, name).catch((err: unknown) => {
+      log.warn(`the remote could not be asked whether it has a branch "${name}"; the draft is made all the same:`, { detail: sanitizeError(err) });
+      return false;
+    });
+    if (taken) throw new VersionControlValidationError(`A branch named "${name}" already exists.`, { kind: 'branch-exists', branch: name });
+  }
+
+  /**
+   * Bring `refs/remotes/origin/<branch>` to what the remote holds of
+   * `branch`, for a merge that must be of its published tip. Not for a draft
+   * that is ahead of the remote here (see `DraftMirror`): its tip in this
+   * repository IS its newest, and the fetch would write the remote's older
+   * one over it.
+   */
+  private async fetchPublishedTip(cwd: string, branch: string, ref: string): Promise<void> {
+    if (this.mirror && (await this.mirror.isAhead(branch))) return;
+    await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin', `+refs/heads/${branch}:${ref}`]);
+  }
+
+  /**
+   * One fetch that brings `refs/remotes/origin/<branch>` to the remote's tip
+   * for each of `branches`, written explicitly (see `mergeChangeRequest` for
+   * why). A draft that is ahead of the remote here is left out, as in
+   * {@link fetchPublishedTip}; with every branch left out nothing is fetched.
+   */
+  private async fetchPublished(cwd: string, branches: readonly string[]): Promise<void> {
+    const refspecs: string[] = [];
+    for (const branch of branches) {
+      if (this.mirror && (await this.mirror.isAhead(branch))) continue;
+      refspecs.push(`+refs/heads/${branch}:refs/remotes/origin/${branch}`);
+    }
+    if (refspecs.length === 0) return;
+    await this.git(cwd, ['fetch', '--no-write-fetch-head', 'origin', ...refspecs]);
   }
 
   /** Origin's tip of `branch`, asked of origin itself; null when it has no such branch. */
@@ -3564,7 +3999,7 @@ export class GitService implements IGitService {
     // Fetch (a network round-trip) BEFORE taking the mutex so a slow origin can't
     // block unrelated local git ops on this workspace; the lock guards only the
     // local ref resolution + rev-parse below.
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     await this.fetchPrRefs(cwd, baseBranch, headBranch);
     return this.mutex.run(workspaceId, async () => {
       const baseRef = await this.resolvePublishedBranchRef(cwd, baseBranch);
@@ -3614,7 +4049,7 @@ export class GitService implements IGitService {
     const patchCap = opts.patchCap ?? 400;
     // Fetch outside the mutex (network round-trip) so origin latency can't hold
     // the workspace lock; the lock guards only the local diff work below.
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     if (!opts.at) await this.fetchPrRefs(cwd, baseBranch, headBranch);
     return this.mutex.run(workspaceId, async () => {
       const baseRef = opts.at ? opts.at.baseSha : await this.resolvePublishedBranchRef(cwd, baseBranch);
@@ -3830,7 +4265,7 @@ export class GitService implements IGitService {
     workspaceId: string,
     applied: AppliedChangeRef,
   ): Promise<{ baseSha: string; headSha: string }> {
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     return this.mutex.run(workspaceId, async () => this.appliedEnds(cwd, applied));
   }
 
@@ -3853,7 +4288,7 @@ export class GitService implements IGitService {
     applied: AppliedChangeRef,
     opts: { patchCap?: number } = {},
   ): Promise<PullRequestFile[]> {
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     return this.mutex.run(workspaceId, async () => {
       const { baseSha } = await this.appliedEnds(cwd, applied);
       return this.prFilesForRange(cwd, `${baseSha}..${applied.mergeSha}`, opts.patchCap ?? 400);
@@ -3946,6 +4381,31 @@ export class GitService implements IGitService {
   }
 
   /**
+   * Every path a change request's merge WRITES, between the two commits a
+   * caller already holds (a detail's `baseSha` and `headSha`): the
+   * authorizing set (`forAccessCheck`) — `roles.yaml` kept, both sides of
+   * every rename — so a reader judging "may this be applied" asks about
+   * exactly the paths the merge's own check will. Read through
+   * `prChangedEntriesBetweenCommits`, which memoizes per pair of commits: a
+   * second reading of the same pair runs no second `git diff`, while the
+   * detail's displayed file list (`changedFilesForPr`) runs a diff of its own.
+   * Both ends must be FULL object names (40 hex characters, or 64 in a
+   * SHA-256 repository): they are the memo's key, and an abbreviation would
+   * key one pair of commits two ways.
+   */
+  async writtenPathsBetweenCommits(workspaceId: string, baseSha: string, headSha: string): Promise<string[]> {
+    for (const sha of [baseSha, headSha]) {
+      if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) {
+        throw new VersionControlValidationError(`invalid commit sha: ${sha}`);
+      }
+    }
+    const cwd = await this.repoDir(workspaceId);
+    return this.mutex.run(workspaceId, async () =>
+      flattenChangedPaths(await this.prChangedEntriesBetweenCommits(cwd, baseSha, headSha), { forAccessCheck: true }),
+    );
+  }
+
+  /**
    * The shaping behind `changedPathsForPr`, without its workspace
    * reservation: the caller must already hold one. `mergeChangeRequest` reads
    * the same set inside its OWN reservation, where re-entering this one would
@@ -4007,7 +4467,7 @@ export class GitService implements IGitService {
   ): Promise<{ paths: string[]; pairs: ChangedPathPair[] }> {
     assertValidBranchName(baseBranch);
     assertValidBranchName(headBranch);
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     // Same ref pinning and the same fetch skip as `changedPathsForPr`, for the
     // same reasons spelled out there.
     const pinned =
@@ -4074,7 +4534,7 @@ export class GitService implements IGitService {
   ): Promise<string | null> {
     assertValidBranchName(baseBranch);
     assertValidBranchName(headBranch);
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     await this.fetchPrRefs(cwd, baseBranch, headBranch);
     return this.mutex.run(workspaceId, async () => {
       const baseRef = await this.resolvePublishedBranchRef(cwd, baseBranch);
@@ -4113,7 +4573,7 @@ export class GitService implements IGitService {
         throw new VersionControlValidationError(`invalid commit sha: ${sha}`);
       }
     }
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     return this.mutex.run(workspaceId, async () => {
       let mergeBaseSha: string | null = null;
       try {
@@ -4156,7 +4616,7 @@ export class GitService implements IGitService {
         throw new VersionControlValidationError(`invalid commit sha: ${sha}`);
       }
     }
-    const cwd = await this.repoDir(workspaceId);
+    const cwd = await this.refsCwd(workspaceId);
     return this.mutex.run(workspaceId, async () => {
       const { stdout } = await this.git(cwd, [
         'diff', '--no-renames', '-z', '--name-only', fromSha, toSha,
@@ -4215,7 +4675,8 @@ export class GitService implements IGitService {
   async pathExistsAtRef(workspaceId: string, ref: string, repoRelativePath: string): Promise<boolean> {
     assertValidRelativePath(repoRelativePath);
     return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
+      // A commit or a published ref, asked of wherever the workspace's refs are.
+      const cwd = await this.refsCwd(workspaceId);
       try {
         await this.git(cwd, ['cat-file', '-e', `${ref}:${repoRelativePath}`]);
         return true;
@@ -4286,11 +4747,7 @@ export class GitService implements IGitService {
     // "reflect the latest push" is exactly what a drifted `remote.origin.fetch`
     // silently stops delivering, and the CR diff would then be computed against
     // a stale head. Every caller `assertValidBranchName`s both branches.
-    await this.git(cwd, [
-      'fetch', '--no-write-fetch-head', 'origin',
-      `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`,
-      `+refs/heads/${headBranch}:refs/remotes/origin/${headBranch}`,
-    ]).then(
+    await this.fetchPublished(cwd, [baseBranch, headBranch]).then(
       () => void this.prFetchFailureLoggedAt.delete(cwd),
       (err: unknown) => this.notePrFetchFailure(cwd, err),
     );
@@ -4524,6 +4981,18 @@ export class GitService implements IGitService {
     this.readsFromStore = true;
   }
 
+  private mirror: Pick<DraftMirror, 'advance' | 'isAhead' | 'exclusions' | 'heal' | 'forget' | 'flush' | 'aroundFetch'> | null = null;
+
+  /**
+   * A draft with no checkout is moved in the shared repository and pushed to
+   * the remote after, by `mirror`, where it was pushed inside each operation
+   * (a merge, a file put back, its making, its deleting). Off, each pushes
+   * as before.
+   */
+  mirrorDraftsWith(mirror: Pick<DraftMirror, 'advance' | 'isAhead' | 'exclusions' | 'heal' | 'forget' | 'flush' | 'aroundFetch'>): void {
+    this.mirror = mirror;
+  }
+
   /**
    * For a branch read from the repository with no checkout: its name, where
    * git runs for it (the repository, whose `HEAD` is never read for it) and
@@ -4545,7 +5014,7 @@ export class GitService implements IGitService {
   private async historyPlace(workspaceId: string): Promise<{ cwd: string; head: string }> {
     if (this.readsFromStore) {
       const place = await this.workspaceService.readPlaceOf(workspaceId);
-      if (place.store) return { cwd: place.gitDir, head: place.store.commit };
+      if (place.store) return { cwd: place.gitDir, head: place.store.tip };
     }
     return { cwd: await this.repoDir(workspaceId), head: 'HEAD' };
   }
@@ -4562,9 +5031,19 @@ export class GitService implements IGitService {
   private async refsPlace(workspaceId: string): Promise<{ cwd: string; own: OwnBranch | null }> {
     if (this.readsFromStore) {
       const place = await this.workspaceService.readPlaceOf(workspaceId);
-      if (place.store) return { cwd: place.gitDir, own: { branch: branchForWorkspaceId(workspaceId), commit: place.store.commit } };
+      if (place.store) return { cwd: place.gitDir, own: { branch: branchForWorkspaceId(workspaceId), commit: place.store.tip } };
     }
     return { cwd: await this.repoDir(workspaceId), own: null };
+  }
+
+  /**
+   * Where a read of PUBLISHED refs alone runs (a change request's commits,
+   * its files, its fork point): the workspace's checkout, or, for a branch
+   * with no checkout, the repository, whose remote-tracking refs are the same
+   * ones every checkout reads. No checkout is made for it.
+   */
+  private async refsCwd(workspaceId: string): Promise<string> {
+    return (await this.refsPlace(workspaceId)).cwd;
   }
 
   /**
@@ -4578,7 +5057,7 @@ export class GitService implements IGitService {
     if (this.readsFromStore) {
       const place = await this.workspaceService.readPlaceOf(workspaceId);
       if (place.store) {
-        const anchored = refAtCommit(ref, place.store.commit);
+        const anchored = refAtCommit(ref, place.store.tip);
         if (anchored !== null) return { cwd: place.gitDir, ref: anchored };
       }
     }

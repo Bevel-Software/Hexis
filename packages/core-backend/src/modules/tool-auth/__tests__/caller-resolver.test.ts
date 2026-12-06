@@ -21,6 +21,7 @@ import { AuthBackendError, type AuthService } from '../../auth/index.js';
  * that a test can change: a tool route (`toolAuth`) and a manual route
  * (`manualAuth`, which also accepts an app session).
  */
+/** A path a key was recorded with "as an agent" before bots: with no bots mechanism, its connection loads nothing. */
 const AGENT = 'Agents/narrow.agent';
 
 let server: HttpServer | undefined;
@@ -108,14 +109,18 @@ async function start() {
 }
 
 describe('createCallerResolver', () => {
-  it('resolves a connection key to the caller its route resolves it to, with the key\'s agent', async () => {
-    const { atTheRoute, inProcess } = await start();
+  it('resolves a connection key to the caller its route resolves it to, with the key\'s connection', async () => {
+    const { atTheRoute, inProcess, resolve } = await start();
     for (const key of ['bevel_plain', 'bevel_as_agent']) {
       const route = await atTheRoute(key);
       expect(route.status).toBe(200);
       expect(await inProcess(key)).toEqual(route);
     }
-    expect((await inProcess('bevel_as_agent')).body).toMatchObject({ userId: 'ada', tokenId: 'tok-agent', agentPath: AGENT });
+    expect((await inProcess('bevel_as_agent')).body).toMatchObject({ userId: 'ada', tokenId: 'tok-agent' });
+    expect((await inProcess('bevel_as_agent')).body).not.toHaveProperty('agentPath');
+    // Never the person's access: the connection it resolves to loads nothing.
+    expect((await resolve('bevel_as_agent')).connection?.loadsAnything()).toBe(false);
+    expect((await resolve('bevel_plain')).connection).toBeUndefined();
   });
 
   // A caller with no key (OAuth, or a session): the hosted MCP endpoint mints

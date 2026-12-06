@@ -19,7 +19,6 @@ import { READ_ONLY_CODE, type IWriteAccess } from '../../write-access/index.js';
 import { registerWorkspaceTools } from '../workspace.tools.js';
 import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { ToolDescriptionNotes } from '../agent-access.gate.js';
-import { SpillStore } from '../spill-store.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
@@ -186,7 +185,6 @@ async function start(options: StartOptions = {}): Promise<Started> {
     router,
     fakeAuth,
     toolHandler,
-    new SpillStore(join(tmpdir(), 'bevel-test-spills')),
     new DocExtractService(docCache, new WorkerDocumentExtractor()),
     accessControl,
     testKbContext({ kbDirName: KB }),
@@ -1301,7 +1299,6 @@ describe('what agents are told', () => {
       express.Router(),
       (_q, _s, n) => n(),
       createToolHandlerFactory(async () => ({}) as never),
-      {} as never,
       {} as never,
       {} as never,
       testKbContext({ kbDirName: KB }),
