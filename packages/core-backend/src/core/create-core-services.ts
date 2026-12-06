@@ -523,9 +523,11 @@ export interface CoreServices {
    * answers for that bearer, without a request to itself. The bearer is
    * resolved as the route's auth resolves it, when the read is made, and one
    * the route refuses is refused by throwing a `BearerRefusedError` with the
-   * route's status and words. The answer is the caller's own copy, held to
-   * the in-process read limit (`shared/loop-time-limit.ts`); a read that
-   * passes it throws a `LoopTimeLimitError`.
+   * route's status and words. An outage behind that check, where the route
+   * answers 500, is no verdict on the bearer and is thrown on as it is. The
+   * answer is the caller's own copy, held to the in-process read limit
+   * (`shared/loop-time-limit.ts`); a read that passes it throws a
+   * `LoopTimeLimitError`.
    */
   readInternalManualForBearer: (bearer: string) => Promise<Awaited<ReturnType<ReturnType<typeof createInternalManualReader>>>>;
   /**

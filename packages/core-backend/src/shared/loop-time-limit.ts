@@ -34,7 +34,9 @@ export class LoopTimeLimitError extends Error {
  * The limit of every read this process makes of itself as a function, where
  * it used to send itself a request: as long as that request was given. Named
  * once, for the hosted MCP endpoint's reads and for the reads core services
- * offer a deployment.
+ * offer a deployment. It is spent in ticks (see the top of this file): a
+ * stretch the event loop is held for spends one tick, however long the
+ * stretch, while a loop that keeps turning spends it on the clock.
  */
 export const IN_PROCESS_READ_LIMIT_MS = 15_000;
 
