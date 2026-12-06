@@ -4,9 +4,9 @@ import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { AgentAuditService, retentionDaysFrom } from '../agent-audit.service.js';
 import { AuditPrincipalNotFoundError, InvalidCursorError, pagePrincipalId, parsePagePrincipalId } from '../audit.contract.js';
-import type { Database } from '../../database/connection.js';
-import { agentConnections, oauthTokens } from '../../database/schema.js';
-import type { IExternalApiKeyService } from '../../tool-auth/external-api-key.interface.js';
+import type { Database } from '../../database/index.js';
+import { agentConnections, oauthTokens } from '../../database/index.js';
+import type { IExternalApiKeyService } from '../../tool-auth/index.js';
 
 /**
  * The fake drizzle chain the other service tests use: every chainable method
@@ -94,7 +94,12 @@ const connection = (over: object) => ({
   ...over,
 });
 
-function makeService(queue: unknown[], keys: Partial<IExternalApiKeyService> = {}, retention: number | null = 90) {
+function makeService(
+  queue: unknown[],
+  keys: Partial<IExternalApiKeyService> = {},
+  retention: number | null = 90,
+  bots?: ConstructorParameters<typeof AgentAuditService>[4],
+) {
   const fake = makeFakeDb(queue);
   const keyService = {
     listForUser: vi.fn(async () => []),
@@ -102,7 +107,7 @@ function makeService(queue: unknown[], keys: Partial<IExternalApiKeyService> = {
     ownerOf: vi.fn(async () => null),
     ...keys,
   } as unknown as IExternalApiKeyService;
-  const service = new AgentAuditService(fake.db, keyService, () => retention, () => NOW);
+  const service = new AgentAuditService(fake.db, keyService, () => retention, () => NOW, bots);
   return { service, ...fake, keyService };
 }
 
@@ -247,6 +252,130 @@ describe('AgentAuditService.listPrincipals', () => {
     expect(rows.map((r) => r.user.email)).toEqual(['alice@example.com', 'bob@example.com']);
     expect((keyService.listForDeployment as any)).toHaveBeenCalled();
     expect((keyService.listForUser as any)).not.toHaveBeenCalled();
+  });
+
+  it('gives each key and agent the connectedAs of its own choice, judged in one look at the bots, in a mixed list', async () => {
+    const resolveConnections = vi.fn(async (items: readonly { choice: { botUserId: string | null; agentPath: string | null } }[]) =>
+      items.map(({ choice }) =>
+        choice.botUserId === 'u-ops'
+          ? ({ kind: 'bot', actor: { id: 'u-ops', email: 'ops@agent.hexis' }, madeBy: ALICE, bot: { id: 'ops', name: 'Ops' }, platformTools: null } as const)
+          : choice.agentPath
+            ? ({ kind: 'unavailable', bot: { id: choice.agentPath, name: choice.agentPath }, sentence: 's', reason: 'you may no longer edit this bot' } as const)
+            : ({ kind: 'myself' } as const),
+      ),
+    );
+    const { service } = makeService(
+      [
+        [ALICE],
+        [
+          { connection: connection({ id: 'c-1' }), user: ALICE },
+          { connection: connection({ id: 'c-legacy', agentPath: 'Agents/ops.md', lastUsedAt: new Date(NOW - 120_000) }), user: ALICE },
+        ],
+        [],
+        [],
+      ],
+      { listForUser: vi.fn(async () => [key({ id: 'k-bot', botUserId: 'u-ops' }), key({ id: 'k-me', lastUsedAt: NOW - 3 * DAY })]) },
+      90,
+      { resolveConnections },
+    );
+
+    const rows = await service.listPrincipals({ userId: ALICE.id });
+
+    expect(resolveConnections).toHaveBeenCalledTimes(1);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    expect(byId.get('k-bot')).toMatchObject({ connectedAs: { kind: 'bot', name: 'Ops', stopped: null } });
+    expect(byId.get('k-me')).toMatchObject({ connectedAs: { kind: 'myself' } });
+    expect(byId.get('c-1')).toMatchObject({ connectedAs: { kind: 'myself' } });
+    expect(byId.get('c-legacy')).toMatchObject({
+      connectedAs: { kind: 'bot', name: 'Agents/ops.md', stopped: 'you may no longer edit this bot' },
+    });
+  });
+});
+
+describe('AgentAuditService: last used is the last recorded call', () => {
+  // The stamps move on every signed-in request and token refresh, which a
+  // client sends whenever a chat opens even when it calls nothing. Only a
+  // recorded event says the agent was used.
+  const FOUR_DAYS_AGO = NOW - 4 * DAY;
+
+  function listWith(over: { connections?: unknown[]; keys?: unknown[]; events?: unknown[] }) {
+    return makeService(
+      [[ALICE], over.connections ?? [], over.events ?? [], []],
+      { listForUser: vi.fn(async () => over.keys ?? []) },
+    ).service.listPrincipals({ userId: ALICE.id });
+  }
+
+  it("an agent connection whose stamp is newer than its newest event lists the event's instant", async () => {
+    const [row] = await listWith({
+      connections: [{ connection: connection({ id: 'c-1', lastUsedAt: new Date(NOW - 60 * 60_000) }), user: ALICE }],
+      events: [{ keyId: null, connectionId: 'c-1', n: 21, last: new Date(FOUR_DAYS_AGO) }],
+    });
+    expect(row).toMatchObject({ kind: 'agent', id: 'c-1', eventCount: 21, lastUsedAt: FOUR_DAYS_AGO });
+  });
+
+  it('an agent connection with a stamp but no events lists null', async () => {
+    const [row] = await listWith({
+      connections: [{ connection: connection({ id: 'c-1', lastUsedAt: new Date(NOW - 60_000) }), user: ALICE }],
+    });
+    expect(row).toMatchObject({ kind: 'agent', id: 'c-1', eventCount: 0, lastUsedAt: null });
+  });
+
+  it("a key whose stamp is newer than its newest event lists the event's instant", async () => {
+    const [row] = await listWith({
+      keys: [key({ id: 'k-1', lastUsedAt: NOW - 60_000 })],
+      events: [{ keyId: 'k-1', connectionId: null, n: 2, last: new Date(FOUR_DAYS_AGO) }],
+    });
+    expect(row).toMatchObject({ kind: 'key', id: 'k-1', eventCount: 2, lastUsedAt: FOUR_DAYS_AGO });
+  });
+
+  it('a key with a stamp but no events lists null', async () => {
+    const [row] = await listWith({ keys: [key({ id: 'k-1', lastUsedAt: NOW - 60_000 })] });
+    expect(row).toMatchObject({ kind: 'key', id: 'k-1', eventCount: 0, lastUsedAt: null });
+  });
+
+  it('orders by the newest event, not by the stamp', async () => {
+    const rows = await listWith({
+      connections: [
+        // Stamped a minute ago, last called four days ago.
+        { connection: connection({ id: 'c-chatty', lastUsedAt: new Date(NOW - 60_000) }), user: ALICE },
+        // Stamped two days ago, last called two days ago.
+        { connection: connection({ id: 'c-busy', lastUsedAt: new Date(NOW - 2 * DAY) }), user: ALICE },
+      ],
+      keys: [key({ id: 'k-1', lastUsedAt: NOW - 30_000 })],
+      events: [
+        { keyId: null, connectionId: 'c-chatty', n: 5, last: new Date(FOUR_DAYS_AGO) },
+        { keyId: null, connectionId: 'c-busy', n: 9, last: new Date(NOW - 2 * DAY) },
+        { keyId: 'k-1', connectionId: null, n: 1, last: new Date(NOW - 3 * DAY) },
+      ],
+    });
+    expect(rows.map((r) => r.id)).toEqual(['c-busy', 'k-1', 'c-chatty']);
+  });
+
+  it("lastCalls answers each key's and connection's newest event, the instant the list shows", async () => {
+    const events = [
+      { keyId: 'k-1', connectionId: null, n: 2, last: new Date(FOUR_DAYS_AGO) },
+      { keyId: null, connectionId: 'c-1', n: 3, last: new Date(NOW - DAY) },
+      // A page's events carry neither id.
+      { keyId: null, connectionId: null, n: 4, last: new Date(NOW) },
+    ];
+    const { service, captured } = makeService([events]);
+    const last = await service.lastCalls(ALICE.id);
+    // A Map compares by its entries, whatever order the database grouped them in.
+    expect(last).toEqual(
+      new Map([
+        ['c-1', NOW - DAY],
+        ['k-1', FOUR_DAYS_AGO],
+      ]),
+    );
+    // Only the asking person's events are read.
+    expect(render(captured.where[0])).toEqual({ sql: '"agent_events"."user_id" = $1', params: [ALICE.id] });
+
+    const rows = await listWith({
+      connections: [{ connection: connection({ id: 'c-1' }), user: ALICE }],
+      keys: [key({ id: 'k-1' })],
+      events,
+    });
+    for (const row of rows) expect(row.lastUsedAt).toBe(last.get(row.id));
   });
 });
 

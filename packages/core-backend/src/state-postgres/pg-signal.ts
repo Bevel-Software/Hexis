@@ -1,0 +1,264 @@
+import { randomBytes } from 'node:crypto';
+import type { ISharedStore, ISignal } from '../contracts/state/index.js';
+import { logger } from '../shared/logging.js';
+import { tenantChannel, type PgStateSession } from './pg-state-session.js';
+
+const log = logger('signal');
+
+/**
+ * What the in-process signal offers an implementation that spans workers
+ * (see `MemorySignal`): local delivery of what arrives from the others.
+ * Declared structurally, so this module depends on no implementation.
+ */
+export interface LocalSignal extends ISignal {
+  receive(topic: string, payload: unknown, fromWorkerId: string): void;
+  gap(): void;
+}
+
+/** Sends one notification. The pool's `query`, in production. */
+export interface NotifyPool {
+  query(text: string, values?: unknown[]): Promise<unknown>;
+}
+
+/**
+ * Postgres refuses a notification payload of 8000 bytes or more. Envelopes
+ * are batched up to this size; one that is larger on its own is parked in a
+ * shared store and sent as a reference.
+ */
+const MAX_NOTIFY_BYTES = 7_000;
+/** How long a parked payload waits to be fetched by every worker. */
+const PARKED_TTL_MS = 5 * 60_000;
+
+type Envelope =
+  /** A published signal. `p` is the payload, or `r` the key it is parked under. */
+  | { w: string; t: string; p?: unknown; r?: string }
+  /** Worker `w` could not send some of its signals: the others may have missed them. */
+  | { w: string; gap: true };
+
+/**
+ * The channel one knowledge base's workers talk on. Everything heard on it
+ * is delivered, so it must be this knowledge base's alone: see `tenantChannel`.
+ */
+export function signalChannel(tenantKey: string): string {
+  return tenantChannel('hexis_signal', tenantKey);
+}
+
+export interface PgSignalOptions {
+  tenantKey?: string;
+  /** Where payloads too large for a notification are parked. */
+  parked: ISharedStore<unknown>;
+}
+
+/**
+ * Carries the in-process signal to the other server-workers and back, over
+ * Postgres `NOTIFY`.
+ *
+ * ORDER. One worker's signals leave through one queue, one notification at a
+ * time, and reach every other worker in the order they were published for as
+ * long as the database takes each one. Signals of different workers
+ * interleave as the database commits them.
+ *
+ * LOSS. `NOTIFY` is not stored: a worker whose listening connection was down
+ * misses what was sent meanwhile. The session reports the reconnect and this
+ * tells every listener that keeps state fed by signals to treat it as stale
+ * (`ISignal.onGap`). A signal that cannot be SENT (the pool is down, or the
+ * database did not take it within the pool's time limit) is logged and given
+ * up on, and the others are told the same thing with the next notification
+ * that does leave: that they may have missed signals of this worker. The
+ * worker's catch-up job sends that word on its own when nothing else is
+ * being published (see `sayGapIfOwed`).
+ *
+ * WHAT THIS DOES NOT PROMISE. A notification given up on may still be taken
+ * by the database and arrive after later ones, and one sent again is heard
+ * twice. So nothing that must be RIGHT is carried in a signal: state the
+ * workers must agree on is stored where all of them read it, and a signal
+ * only says that it changed (`ISignal.follow`). A signal that does carry
+ * something (an event for a browser's stream) is one whose late or repeated
+ * arrival costs a redraw.
+ */
+export class PgSignal {
+  private readonly channel: string;
+  private readonly queue: Envelope[] = [];
+  private flushing: Promise<void> | null = null;
+  /** A signal was given up on: the next notification that leaves says so to the others. */
+  private owesGap = false;
+  private stopped = false;
+  private stopListening: (() => void) | null = null;
+  private stopRestored: (() => void) | null = null;
+
+  constructor(
+    private readonly local: LocalSignal,
+    private readonly session: PgStateSession,
+    private readonly pool: NotifyPool,
+    private readonly opts: PgSignalOptions,
+  ) {
+    this.channel = signalChannel(opts.tenantKey ?? '');
+  }
+
+  /** What `MemorySignal` is given as `relay`. */
+  readonly relay = (signal: { topic: string; payload: unknown }): void => {
+    this.send({ w: this.local.workerId, t: signal.topic, p: signal.payload ?? null });
+  };
+
+  /** Begin hearing the other workers. */
+  async start(): Promise<void> {
+    this.stopListening = await this.session.listen(this.channel, (payload) => this.onNotification(payload));
+    this.stopRestored = this.session.onRestored(() => this.local.gap());
+  }
+
+  /**
+   * Stop hearing, and wait for the notification being sent to leave. What is
+   * queued behind it is dropped: the stop goes on to close the worker's state
+   * connection, and waits for one send (which the pool bounds), not for a
+   * queue of them.
+   */
+  async stop(): Promise<void> {
+    this.stopListening?.();
+    this.stopRestored?.();
+    this.stopListening = this.stopRestored = null;
+    this.stopped = true;
+    await this.flushed();
+    const left = this.queue.splice(0).length;
+    if (left > 0) log.warn(`${left} signal(s) still queued when the worker stopped were not sent`);
+  }
+
+  /**
+   * Tell the others they may have missed signals of this worker, when that is
+   * owed and nothing else is leaving to say it with. Called by the worker's
+   * catch-up job.
+   */
+  sayGapIfOwed(): void {
+    if (this.owesGap && !this.stopped) this.kick();
+  }
+
+  /** Resolves once everything published so far has been handed to the database. */
+  async flushed(): Promise<void> {
+    while (this.flushing) await this.flushing;
+  }
+
+  private send(envelope: Envelope): void {
+    this.queue.push(envelope);
+    this.kick();
+  }
+
+  /** One flush at a time: the queue leaves in the order it was filled. */
+  private kick(): void {
+    this.flushing ??= this.flush().finally(() => {
+      this.flushing = null;
+      if (this.queue.length > 0 && !this.stopped) this.kick();
+    });
+  }
+
+  private async flush(): Promise<void> {
+    // Yield once, so signals published in the same turn leave as one batch.
+    await Promise.resolve();
+    // At least once: there may be nothing queued and a gap to say.
+    do {
+      const batch: string[] = [];
+      let bytes = 2;
+      // Ahead of the signals it leaves with: the others treat what they keep
+      // as stale first, then hear these.
+      const saysGap = this.owesGap;
+      if (saysGap) {
+        const wire = JSON.stringify({ w: this.local.workerId, gap: true } satisfies Envelope);
+        batch.push(wire);
+        bytes += Buffer.byteLength(wire) + 1;
+      }
+      while (this.queue.length > 0) {
+        let wire: string;
+        try {
+          wire = JSON.stringify(this.queue[0]);
+        } catch (err) {
+          // A payload that cannot be written down (a cycle, a BigInt) can
+          // never be sent. Dropped and said, so that it does not stand at the
+          // head of the queue for ever and hold back every signal behind it.
+          const unsendable = this.queue.shift();
+          const what = unsendable && 't' in unsendable ? unsendable.t : 'a gap';
+          this.owesGap = true;
+          log.error(`a signal cannot be sent to the other workers and is dropped (${what}):`, { err });
+          continue;
+        }
+        if (Buffer.byteLength(wire) > MAX_NOTIFY_BYTES - 2) {
+          const parked = await this.park(this.queue[0]!);
+          if (parked === null) {
+            this.queue.shift();
+            continue;
+          }
+          wire = parked;
+        }
+        const size = Buffer.byteLength(wire) + 1;
+        if (batch.length > 0 && bytes + size > MAX_NOTIFY_BYTES) break;
+        batch.push(wire);
+        bytes += size;
+        this.queue.shift();
+      }
+      if (batch.length === 0) continue;
+      try {
+        await this.pool.query('select pg_notify($1, $2)', [this.channel, `[${batch.join(',')}]`]);
+        if (saysGap) this.owesGap = false;
+      } catch (err) {
+        // Given up on, and said with the next notification that leaves.
+        this.owesGap = true;
+        log.error(`could not send ${batch.length - (saysGap ? 1 : 0)} signal(s) to the other workers; they are given up on:`, {
+          err,
+        });
+      }
+    } while (this.queue.length > 0 && !this.stopped);
+  }
+
+  /** Park a signal's payload and answer the envelope that refers to it; null when it cannot be sent at all. */
+  private async park(envelope: Envelope): Promise<string | null> {
+    // Only a signal carries a payload; a gap is a few bytes.
+    if (!('t' in envelope)) return JSON.stringify(envelope);
+    const key = randomBytes(12).toString('hex');
+    try {
+      await this.opts.parked.set(key, envelope.p ?? null, { ttlMs: PARKED_TTL_MS });
+    } catch (err) {
+      this.owesGap = true;
+      log.error(`could not park the payload of a "${envelope.t}" signal; it is dropped:`, { err });
+      return null;
+    }
+    return JSON.stringify({ w: envelope.w, t: envelope.t, r: key });
+  }
+
+  private onNotification(payload: string): void {
+    let envelopes: Envelope[];
+    try {
+      envelopes = JSON.parse(payload) as Envelope[];
+    } catch (err) {
+      log.error('a notification from another worker could not be read:', { err });
+      return;
+    }
+    for (const envelope of envelopes) {
+      if (envelope.w === this.local.workerId) continue;
+      // In its place among the arrivals: before the signals that came with it.
+      if ('gap' in envelope) this.arrivals = this.arrivals.then(() => this.local.gap());
+      else if ('t' in envelope) void this.onSignal(envelope);
+    }
+  }
+
+  /** Kept in arrival order: a parked payload's fetch must not let a later signal overtake it. */
+  private arrivals: Promise<void> = Promise.resolve();
+
+  private onSignal(envelope: { w: string; t: string; p?: unknown; r?: string }): Promise<void> {
+    this.arrivals = this.arrivals.then(async () => {
+      let payload = envelope.p;
+      if (envelope.r !== undefined) {
+        try {
+          payload = await this.opts.parked.get(envelope.r);
+        } catch (err) {
+          log.error(`could not fetch the payload of a "${envelope.t}" signal; treating it as missed:`, { err });
+          this.local.gap();
+          return;
+        }
+        if (payload === undefined) {
+          log.warn(`the payload of a "${envelope.t}" signal was gone before it was fetched; treating it as missed`);
+          this.local.gap();
+          return;
+        }
+      }
+      this.local.receive(envelope.t, payload, envelope.w);
+    });
+    return this.arrivals;
+  }
+}

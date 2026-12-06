@@ -238,6 +238,12 @@ export interface ToolManualDescriptorBase {
   tools?: unknown[];
   /** Declared `${VAR}` scopes (see {@link ToolVariable}); empty when none declared. */
   variables?: ToolVariable[];
+  /**
+   * For `type: mcp`: tools of the server agents are not offered on the
+   * surfaces Hexis serves, by the name the server lists them under
+   * (`plugin.json`'s `excludeTools`).
+   */
+  excludeTools?: string[];
   /** For `type: mcp`: the admin-facing setup requirement from auto-discovery. */
   setup?: ToolManualSetup;
   /**
@@ -384,7 +390,7 @@ export interface ToolManualDetail extends Omit<ToolManualSummary, 'description'>
  * `definitionPath` (a `.tool` file, or the MCP server definition a server
  * entry came from) is one the connection loads. Applied AFTER the caller's
  * read gate, so it can only take manuals away. The agent surfaces pass the
- * connection scope's `allowsConnector` (`modules/agent-scope`); absent is the
+ * connection scope's `connectorFilter` (`modules/agent-scope`); absent is the
  * whole readable catalog.
  */
 export type ConnectorScope = (definitionPath: string) => boolean;

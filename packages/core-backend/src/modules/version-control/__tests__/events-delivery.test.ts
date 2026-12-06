@@ -108,11 +108,12 @@ interface Stream {
   until: (pred: (e: VersionControlEvent) => boolean) => Promise<void>;
 }
 
-async function open(base: string, user: string, sessionId: string, lastEventId?: number): Promise<Stream> {
+/** `lastEventId` is what a browser sends back on reconnect: the id of a frame, `<bus mark>:<n>`. */
+async function open(base: string, user: string, sessionId: string, lastEventId?: string): Promise<Stream> {
   const abort = new AbortController();
   streams.push(abort);
   const res = await fetch(`${base}/api/events?session=${sessionId}`, {
-    headers: { 'x-test-user': user, ...(lastEventId ? { 'last-event-id': String(lastEventId) } : {}) },
+    headers: { 'x-test-user': user, ...(lastEventId ? { 'last-event-id': lastEventId } : {}) },
     signal: abort.signal,
   });
   expect(res.status).toBe(200);
@@ -301,8 +302,8 @@ describe('events route — delivery rule', () => {
     bus.emit(opened(PUBLIC_REQUEST));
     const last = bus.emit(approval(PUBLIC_REQUEST, PUBLIC_REPO));
 
-    const alice = await open(base, 'alice', 's-alice', before.id);
-    const bob = await open(base, 'bob', 's-bob', before.id);
+    const alice = await open(base, 'alice', 's-alice', `${bus.mark}:${before.id}`);
+    const bob = await open(base, 'bob', 's-bob', `${bus.mark}:${before.id}`);
     await Promise.all([alice, bob].map((s) => s.until((e) => e.id === last.id)));
 
     expect(kinds(alice)).toEqual([
@@ -362,7 +363,7 @@ describe('events route — delivery rule', () => {
     ]);
 
     access.revokeBob();
-    const again = await open(base, 'bob', 's-bob', before.id);
+    const again = await open(base, 'bob', 's-bob', `${bus.mark}:${before.id}`);
     await focus(base, 'bob', 's-bob');
     const last = bus.emit(SENTINEL);
     await again.until((e) => e.id === last.id);
@@ -397,7 +398,7 @@ describe('events route — delivery rule', () => {
     expect(kinds(alice)).toEqual(expected);
 
     // The replay queues the same verdicts, and the slow one still goes first.
-    const again = await open(base, 'alice', 's-alice-again', before.id);
+    const again = await open(base, 'alice', 's-alice-again', `${bus.mark}:${before.id}`);
     await focus(base, 'alice', 's-alice-again');
     const last = bus.emit(SENTINEL);
     await again.until((e) => e.id === last.id);
