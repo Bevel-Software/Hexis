@@ -4557,6 +4557,167 @@ describe('a file opened again while the save from its closed tab is on its way',
     expect(disk.get('KB/Keep.md')).toBe('keep, done, and more');
   });
 
+  describe('the Knowledge page mounted again while a save of an open tab is on its way', () => {
+    /** Done on the active tab (KB/Keep.md) with the PUT held; the tab stays open. Answers how to land it. */
+    async function saveHeld(result: Hook) {
+      const write = apiMocks.writeFile.getMockImplementation()!;
+      let land!: () => void;
+      const held = new Promise<void>((r) => { land = r; });
+      apiMocks.writeFile.mockClear();
+      apiMocks.writeFile.mockImplementationOnce(async (...args: Parameters<typeof write>) => {
+        await held;
+        return write(...args);
+      });
+      let saving!: Promise<void>;
+      act(() => {
+        result.current.setActiveTabContent('keep, done');
+        saving = result.current.saveFile('KB/Keep.md', 'keep, done');
+        result.current.setHasUnsavedFileChanges?.(false);
+      });
+      await waitFor(() => expect(apiMocks.writeFile).toHaveBeenCalledOnce());
+      return { land, saving };
+    }
+
+    /**
+     * The next read of KB/Keep.md is held, and answered as told when released.
+     * The read after it (the one sent once the write has settled) is held too,
+     * until `releaseLater`: what the tab holds before it answers is what the
+     * first read's answer left there, with nothing yet to put it right.
+     */
+    function holdNextKeepReadAs(answer: () => Promise<string>) {
+      const read = apiMocks.readFile.getMockImplementation()!;
+      let taken = 0;
+      let release!: () => void;
+      const later: Array<() => void> = [];
+      let laterOpen = false;
+      const state = { sent: false };
+      apiMocks.readFile.mockImplementation((ws: string, p: string) => {
+        if (p !== 'KB/Keep.md') return read(ws, p);
+        taken++;
+        if (taken === 1) {
+          state.sent = true;
+          return new Promise<string>((resolve, reject) => { release = () => answer().then(resolve, reject); });
+        }
+        if (laterOpen) return read(ws, p);
+        return new Promise<string>((resolve, reject) => { later.push(() => read(ws, p).then(resolve, reject)); });
+      });
+      return {
+        state,
+        release: () => release(),
+        releaseLater: () => { laterOpen = true; later.splice(0).forEach((go) => go()); },
+      };
+    }
+
+    /** Right after the restore, before any later read answers: the saved bytes, and no notice. */
+    const expectUntouched = (result: Hook) => {
+      const tab = tabAt(result, 'KB/Keep.md');
+      expect(tab?.content).toBe('keep, done');
+      expect(tab?.savedContent).toBe('keep, done');
+      expect(tab?.deletedBy ?? null).toBeNull();
+    };
+
+    const expectSavedAndSafe = async (result: Hook) => {
+      const tab = tabAt(result, 'KB/Keep.md');
+      expect(tab?.content).toBe('keep, done');
+      expect(tab?.savedContent).toBe('keep, done');
+      expect(tab?.isDirty).toBe(false);
+      expect(tab?.deletedBy ?? null).toBeNull();
+      // An edit and the next Save stand on the saved bytes: not refused, nothing written over.
+      await typeInto(result, 'keep, done, and more');
+      await act(async () => {
+        await result.current.saveFile('KB/Keep.md', 'keep, done, and more');
+        result.current.setHasUnsavedFileChanges?.(false);
+      });
+      expect(disk.get('KB/Keep.md')).toBe('keep, done, and more');
+      expect(tabAt(result, 'KB/Keep.md')?.savedContent).toBe('keep, done, and more');
+      expect(tabAt(result, 'KB/Keep.md')?.changedOnBranch ?? null).toBeNull();
+      expect(tabAt(result, 'KB/Keep.md')?.deletedBy ?? null).toBeNull();
+    };
+
+    it('the old bytes, delivered after the save landed, are not put back as the tab\'s baseline', async () => {
+      const result = await mountReady();
+      await act(async () => { await result.current.hydrateTabs(['KB/Keep.md'], 'KB/Keep.md'); });
+      const { land, saving } = await saveHeld(result);
+      const read = holdNextKeepReadAs(async () => 'keep');
+
+      let hydrating!: Promise<unknown>;
+      act(() => { hydrating = result.current.hydrateTabs(['KB/Keep.md'], 'KB/Keep.md'); });
+      await waitFor(() => expect(read.state.sent).toBe(true));
+
+      await act(async () => { land(); await saving; });
+      expect(disk.get('KB/Keep.md')).toBe('keep, done');
+      await act(async () => { read.release(); await hydrating; });
+      expectUntouched(result);
+      await act(async () => { read.releaseLater(); });
+      await settle();
+
+      await expectSavedAndSafe(result);
+    });
+
+    it('a 404 seen while the save was out, delivered after it landed, marks nothing deleted', async () => {
+      const result = await mountReady();
+      await act(async () => { await result.current.hydrateTabs(['KB/Keep.md'], 'KB/Keep.md'); });
+      const { land, saving } = await saveHeld(result);
+      const read = holdNextKeepReadAs(async () => { throw new WorkspaceApiError(404, 'Not found'); });
+
+      let hydrating!: Promise<unknown>;
+      act(() => { hydrating = result.current.hydrateTabs(['KB/Keep.md'], 'KB/Keep.md'); });
+      await waitFor(() => expect(read.state.sent).toBe(true));
+
+      await act(async () => { land(); await saving; });
+      await act(async () => { read.release(); await hydrating; });
+      expectUntouched(result);
+      await act(async () => { read.releaseLater(); });
+      await settle();
+
+      expect(result.current.openTabs.map((t) => t.path)).toEqual(['KB/Keep.md']);
+      await expectSavedAndSafe(result);
+    });
+
+    it('a restore of several files: the saving tab keeps its saved bytes, the others are restored as read', async () => {
+      const result = await mountReady();
+      await act(async () => { await result.current.hydrateTabs(['KB/Other.md', 'KB/Keep.md'], 'KB/Keep.md'); });
+      const { land, saving } = await saveHeld(result);
+      const read = holdNextKeepReadAs(async () => 'keep');
+      // Someone else changed an open, clean tab's file meanwhile; a third file has no tab yet.
+      disk.set('KB/Other.md', 'other, changed by someone');
+
+      let hydrating!: Promise<unknown>;
+      act(() => { hydrating = result.current.hydrateTabs(['KB/Other.md', 'KB/Keep.md', 'KB/Solo.md'], 'KB/Keep.md'); });
+      await waitFor(() => expect(read.state.sent).toBe(true));
+
+      await act(async () => { land(); await saving; });
+      await act(async () => { read.release(); await hydrating; });
+      expectUntouched(result);
+      await act(async () => { read.releaseLater(); });
+      await settle();
+
+      expect(result.current.openTabs.map((t) => t.path)).toEqual(['KB/Other.md', 'KB/Keep.md', 'KB/Solo.md']);
+      expect(tabAt(result, 'KB/Other.md')?.savedContent).toBe('other, changed by someone');
+      expect(tabAt(result, 'KB/Solo.md')?.savedContent).toBe('solo');
+      expect(result.current.activeTab?.path).toBe('KB/Keep.md');
+      await expectSavedAndSafe(result);
+    });
+
+    it('the old bytes delivered while the save is still out change nothing, and the save\'s landing leaves the tab saved', async () => {
+      const result = await mountReady();
+      await act(async () => { await result.current.hydrateTabs(['KB/Keep.md'], 'KB/Keep.md'); });
+      const { land, saving } = await saveHeld(result);
+      const read = holdNextKeepReadAs(async () => 'keep');
+
+      let hydrating!: Promise<unknown>;
+      act(() => { hydrating = result.current.hydrateTabs(['KB/Keep.md'], 'KB/Keep.md'); });
+      await waitFor(() => expect(read.state.sent).toBe(true));
+      await act(async () => { read.release(); await hydrating; });
+      expect(tabAt(result, 'KB/Keep.md')?.content).toBe('keep, done');
+
+      await act(async () => { read.releaseLater(); land(); await saving; });
+      await settle();
+
+      await expectSavedAndSafe(result);
+    });
+  });
+
   it('a file opened with no write of ours about is read once, as before', async () => {
     const result = await mountReady();
     apiMocks.readFile.mockClear();

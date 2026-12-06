@@ -1378,6 +1378,10 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       })));
     let releaseChecks!: () => void;
     const applied = new Promise<void>((resolve) => { releaseChecks = resolve; });
+    // Whether a write of ours of each open tab's file was on its way as its read was sent.
+    const writingAtSend = readPaths.map((p) => (
+      openAtStart.has(p) && writesInFlightRef.current.has(existenceKey(workspaceId, p))
+    ));
     const trackedSeqs = readPaths.map((p, i) => (openAtStart.has(p)
       ? trackExistenceCheck(workspaceId, p, applied.then(() => reads[i]))
       : ++existenceReadSeqRef.current));
@@ -1385,6 +1389,18 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     const seqOf = (i: number) => opened.get(i)?.seq ?? trackedSeqs[i];
     try {
       const results = await Promise.allSettled(reads);
+      // The reads of the tabs already open are ordered against our writes
+      // HERE, before anything below lands them. Their existence checks answer
+      // only once this hydration has applied (`applied`), and the check is
+      // where a tracked read is otherwise ordered (`trackExistenceCheck`):
+      // left to it, a GET sent while a save's PUT was out and answered after
+      // the PUT landed would be judged here as current, and put the bytes
+      // from before the save back as the tab's baseline (or mark the tab
+      // deleted on its 404). Held now, it lands on nothing below
+      // (`isStaleLanding`) and the file is read again after the write.
+      readPaths.forEach((p, i) => {
+        if (openAtStart.has(p)) holdIfUnordered(workspaceId, p, trackedSeqs[i], writingAtSend[i]);
+      });
       // The strip is no longer this hydration's to write: the workspace moved to
       // another branch, or a newer restore started while these reads were in
       // flight. Report what we read so the caller can still classify its
@@ -1514,7 +1530,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     } finally {
       releaseChecks();
     }
-  }, [workspaceId, workspaceBranch, markLanded, forgetOwnDelete, isOvertakenByOwnDelete, trackExistenceCheck, applyReadGone, isStaleLanding, isStaleFind, isSavingDone, readToOpen]);
+  }, [workspaceId, workspaceBranch, markLanded, forgetOwnDelete, isOvertakenByOwnDelete, trackExistenceCheck, applyReadGone, isStaleLanding, isStaleFind, isSavingDone, readToOpen, holdIfUnordered]);
 
   // ── Renderer value bridge → active tab.content ────────────────────────────
 
