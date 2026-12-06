@@ -1991,7 +1991,7 @@ describe('SkillPage: deleted elsewhere', () => {
 
     expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
     expect(screen.getByRole('alert').closest('p')).toHaveTextContent(
-      'newsletter/SKILL.md was deleted from target-company-state by Dana a moment ago.',
+      'newsletter/SKILL.md was deleted from target-company-state by Dana just now.',
     );
     expect(apiMock.readFile).toHaveBeenCalledWith('target-company-state', `${SKILL_FOLDER}/SKILL.md`);
     expect(screen.queryByTestId('md-view')).toBeNull();

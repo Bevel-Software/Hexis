@@ -30,7 +30,7 @@ export function DeletedFileNotice({
 }) {
   const [copied, setCopied] = useState<string | null>(null);
   // Drawn again each minute, so a notice left open does not keep saying
-  // "a moment ago".
+  // "just now".
   const [, redraw] = useState(0);
   useEffect(() => {
     const id = window.setInterval(() => redraw((n) => n + 1), 60_000);
@@ -54,7 +54,7 @@ export function DeletedFileNotice({
             <span className="font-mono text-ink">{branch}</span>
             {deletedBy.name ? ` by ${deletedBy.name}` : '.'}
           </span>
-          {deletedBy.name && ` ${ago(deletedBy.at)}.`}
+          {deletedBy.name && ` ${formatRelativeTime(deletedBy.at)}.`}
         </p>
         {edits !== null && (
           <div className="space-y-2 text-left">
@@ -83,12 +83,4 @@ export function DeletedFileNotice({
       </ErrorScreen>
     </div>
   );
-}
-
-/**
- * "a moment ago" within the minute, then the relative time: a tab looked at
- * later must not claim the delete just happened.
- */
-function ago(at: number): string {
-  return Date.now() - at < 60_000 ? 'a moment ago' : formatRelativeTime(at);
 }

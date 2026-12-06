@@ -768,7 +768,7 @@ describe('ToolPage: deleted elsewhere', () => {
 
     expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
     expect(screen.getByRole('alert').closest('p')).toHaveTextContent(
-      'heyreach.tool was deleted from target-company-state by Dana a moment ago.',
+      'heyreach.tool was deleted from target-company-state by Dana just now.',
     );
     expect(wsMock.readFile).toHaveBeenCalledWith('target-company-state', TOOL_FILE);
 

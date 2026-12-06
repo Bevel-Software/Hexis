@@ -7,7 +7,7 @@ describe('DeletedFileNotice', () => {
     vi.useRealTimers();
   });
 
-  it('stops saying "a moment ago" once the minute has passed, without announcing the notice again', () => {
+  it('stops saying "just now" once the minute has passed, without announcing the notice again', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-03-02T10:00:00Z'));
     render(
@@ -20,7 +20,7 @@ describe('DeletedFileNotice', () => {
       />,
     );
     const alert = screen.getByRole('alert');
-    expect(alert.closest('p')).toHaveTextContent('Foo.md was deleted from main by Dana a moment ago.');
+    expect(alert.closest('p')).toHaveTextContent('Foo.md was deleted from main by Dana just now.');
     act(() => { vi.advanceTimersByTime(60_000); });
     expect(alert.closest('p')).toHaveTextContent('Foo.md was deleted from main by Dana 1m ago.');
     // What a screen reader announced has not changed, so it is not read out again.
