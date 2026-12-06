@@ -383,9 +383,13 @@ describe('one place clears it', () => {
     // And there it is the checkout lock's hook, the one place every checkout's holder passes.
     const composition = await fs.readFile(path.join(src, 'core/create-core-services.ts'), 'utf8');
     expect(composition.match(/leftoverIndexLockRemover\(/g)).toHaveLength(1);
-    expect(composition).toMatch(/new WorkspaceIdMutex\(\s*state\.locks,\s*leftoverIndexLockRemover\(/);
-    // Where the lock is one process's own, the removal is tied to the proof that no other process runs.
+    expect(composition).toMatch(/const clearLeftoverIndexLock = leftoverIndexLockRemover\(/);
+    expect(composition).toMatch(/: clearLeftoverIndexLock,\s*\);/);
+    // Where the lock is one process's own, the removal is tied to the proof that no other process runs,
+    // every holder is shown present first, and the presence outlasts the last holder.
     expect(composition).toMatch(/state\.backend === 'memory' \? new ProcessPresence\(/);
     expect(composition).toMatch(/whileNoOtherProcess: \(remove\) => serverPresence\.whileAlone\(remove,/);
+    expect(composition).toMatch(/await serverPresence\.ensure\(\);\s*await clearLeftoverIndexLock\(key\);/);
+    expect(composition).toMatch(/await workspaceMutex\.idle\(\);\s*await serverPresence\.stop\(\);/);
   });
 });

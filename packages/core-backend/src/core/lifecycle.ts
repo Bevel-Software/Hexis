@@ -633,8 +633,10 @@ export interface CoreStopDeps {
   commitWorker: Pick<LeaseLoopHandle, 'stop'>;
   /**
    * This process's presence among the deployment's server processes
-   * (`ProcessPresence`): given up last of the git-side holds, once nothing of
-   * this graph can still be running git.
+   * (`ProcessPresence`). Its `stop` gives it up only once no holder of a
+   * checkout's lock is left, so a git command that outlasts this sequence
+   * keeps this process counted until it ends (or the process exits, which
+   * ends its session).
    */
   serverPresence?: { stop(): Promise<void> };
   /**
@@ -816,7 +818,9 @@ async function releaseCore(deps: CoreStopDeps, remaining: () => number, log: (m:
     await bounded(deps.documentExtractor.close(), remaining(), 'ending the extraction workers', log);
   }
   await bounded(deps.commitWorker.stop(), remaining(), 'stopping the commit worker', log);
-  // After everything above that runs git: from here another process may take itself to be alone.
+  // Asked after everything above that runs git has been told to end. The
+  // wait is bounded like the rest; the giving-up is not: it happens when the
+  // last git writer has actually ended, within this wait or after it.
   if (deps.serverPresence) await bounded(deps.serverPresence.stop(), remaining(), 'ending the server presence', log);
   // After the commit worker, whose commit in flight holds a lock through it,
   // and before the pool, which it sends its last signals on.

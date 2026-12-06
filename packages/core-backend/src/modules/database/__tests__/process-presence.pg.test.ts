@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import pg from 'pg';
 import { createDb, closeDb, type Database } from '../connection.js';
-import { AdvisoryLease, AdvisoryLock, ProcessPresence } from '../advisory-lock.js';
+import { AdvisoryLease, AdvisoryLock, ProcessPresence, ServerPresenceError } from '../advisory-lock.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, scratchDatabaseUrl, withPgAdmin } from '../../../__tests__/pg-scratch.js';
 
 /**
@@ -20,6 +21,28 @@ describe.skipIf(!PG_ADMIN_URL)('ProcessPresence', () => {
     const presence = new ProcessPresence(db, { tenantKey });
     made.push(presence);
     return presence;
+  };
+  /**
+   * A process whose sessions the test can see: each connection it opens is
+   * the one handed in (`connect`), kept here in the order they were opened.
+   */
+  const watchedProcess = (): { presence: ProcessPresence; sessions: pg.Client[] } => {
+    const sessions: pg.Client[] = [];
+    const presence = new ProcessPresence(db, {
+      connect: async () => {
+        const client = new pg.Client({ connectionString: String(db.$client.options.connectionString) });
+        await client.connect();
+        sessions.push(client);
+        return client;
+      },
+    });
+    made.push(presence);
+    return { presence, sessions };
+  };
+  /** End a session from the server's side, as a database restart or a dropped network does. */
+  const dropSession = async (session: pg.Client): Promise<void> => {
+    const { rows } = await session.query<{ pid: number }>('select pg_backend_pid() as pid');
+    await withPgAdmin((admin) => admin.query('select pg_terminate_backend($1)', [rows[0]!.pid]));
   };
   /** Whether `presence` is alone, and whether the work it was given ran. */
   const alone = async (presence: ProcessPresence, leaseHeldHere?: () => boolean): Promise<{ answered: boolean; ran: boolean }> => {
@@ -69,24 +92,72 @@ describe.skipIf(!PG_ADMIN_URL)('ProcessPresence', () => {
     expect(await alone(replacement)).toEqual({ answered: true, ran: true });
   });
 
-  it('a process whose session the server ended is no longer counted, as one that died is not', async () => {
-    const dead = process_();
-    const survivor = process_();
-    await dead.start();
-    await survivor.start();
-    expect((await alone(survivor)).answered).toBe(false);
+  it('a process whose session dropped while it lives on asks to be present again on its own', async () => {
+    const living = watchedProcess();
+    const other = process_();
+    await living.presence.start();
+    await other.start();
 
-    // Every session on this database but the survivor's and the admin's own: the "process" that dies.
-    const survivorPid = await backendPidOf(survivor);
-    await withPgAdmin((admin) =>
-      admin.query(
-        `select pg_terminate_backend(l.pid) from pg_locks l
-          where l.locktype = 'advisory' and l.mode = 'ShareLock' and l.pid <> $1 and l.pid <> pg_backend_pid()
-            and l.database = (select oid from pg_database where datname = $2)`,
-        [survivorPid, databaseName(db)],
-      ),
-    );
-    await expect.poll(async () => (await alone(survivor)).answered, { timeout: 10_000 }).toBe(true);
+    await dropSession(living.sessions[0]!);
+
+    // Nobody called it: the loss itself asks for the new session.
+    await expect.poll(() => living.sessions.length, { timeout: 10_000 }).toBe(2);
+    await living.presence.ensure();
+    expect(await alone(other)).toEqual({ answered: false, ran: false });
+  });
+
+  it('ensure answers only once the process is present again, so work behind it is never uncounted', async () => {
+    const living = watchedProcess();
+    const other = process_();
+    await living.presence.start();
+    await other.start();
+    await dropSession(living.sessions[0]!);
+
+    // Whether or not the loss has been noticed yet, after `ensure` the other process counts this one.
+    await expect.poll(async () => {
+      await living.presence.ensure();
+      return (await alone(other)).answered;
+    }, { timeout: 10_000 }).toBe(false);
+    // Present, it costs nothing more: no further session is opened.
+    const opened = living.sessions.length;
+    await living.presence.ensure();
+    await living.presence.ensure();
+    expect(living.sessions.length).toBe(opened);
+  });
+
+  it('ensure waits while another process works alone, then answers', async () => {
+    const working = process_();
+    await working.start();
+    const late = process_();
+    const order: string[] = [];
+    let ensuring: Promise<void> | undefined;
+
+    await working.whileAlone(async () => {
+      ensuring = late.ensure().then(() => void order.push('late may write'));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      order.push('removal done');
+    });
+    await ensuring;
+
+    expect(order).toEqual(['removal done', 'late may write']);
+  });
+
+  it('ensure rejects, retryable, when the process cannot be present: stopped, or the database does not answer', async () => {
+    const stopped = process_();
+    await stopped.start();
+    await stopped.stop();
+    await expect(stopped.ensure()).rejects.toBeInstanceOf(ServerPresenceError);
+
+    const unreachable = new ProcessPresence(db, {
+      connect: async () => {
+        throw new Error('connection refused');
+      },
+    });
+    made.push(unreachable);
+    const err = await unreachable.ensure().then(() => null, (e: unknown) => e as ServerPresenceError);
+    expect(err).toBeInstanceOf(ServerPresenceError);
+    expect(err?.status).toBe(503);
+    expect(err?.message).not.toContain('connection refused');
   });
 
   it('a process that starts while another works alone waits for that work, then both are present', async () => {
@@ -172,15 +243,3 @@ describe.skipIf(!PG_ADMIN_URL)('ProcessPresence', () => {
     expect((await alone(other)).answered).toBe(true);
   });
 });
-
-function databaseName(db: Database): string {
-  return new URL(String(db.$client.options.connectionString)).pathname.slice(1);
-}
-
-/** The backend of the session `presence` is present on. */
-async function backendPidOf(presence: ProcessPresence): Promise<number> {
-  // Its shared hold is the only one it has outside `whileAlone`; with two processes present there are two
-  // shared holders, so the session is told apart by its own answer.
-  const client = (presence as unknown as { client: { query(text: string): Promise<{ rows: Array<{ pid: number }> }> } }).client;
-  return (await client.query('select pg_backend_pid() as pid')).rows[0]!.pid;
-}

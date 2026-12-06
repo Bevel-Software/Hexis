@@ -376,6 +376,20 @@ export class AdvisoryLease {
 }
 
 /**
+ * This process could not show itself present among the server processes
+ * ({@link ProcessPresence.ensure}), so work that must be counted did not
+ * start. The caller may try again: the session is asked for at every try.
+ */
+export class ServerPresenceError extends Error {
+  /** Read by the HTTP error mapper: the caller may try again. */
+  readonly status = 503;
+  constructor() {
+    super('The server lost its database session and could not make this change safely just now. Try again.');
+    this.name = 'ServerPresenceError';
+  }
+}
+
+/**
  * Whether this is the ONLY server process running over a knowledge base: the
  * proof a process needs before it does something that is safe only when no
  * other process is working on the shared volumes.
@@ -403,15 +417,29 @@ export class AdvisoryLease {
  * from before this lock existed holds no presence, and it does hold that
  * lease until it exits.
  *
- * THE WINDOW THIS LEAVES OPEN is the lease's own (see `core/lifecycle.ts`):
- * a process whose session died while the process lives on is not seen by the
- * others until it is present again, which it asks for at its next
- * {@link whileAlone} and, failing that, the one after. It answers "not alone"
- * itself for as long as it is not present.
+ * A SESSION THAT DIES UNDER A LIVING PROCESS (a database restart, a network
+ * blip) takes the presence with it, and the others would count that process
+ * out while it works on. Two things keep that from lasting. The process asks
+ * to be present again the moment it learns of the loss. And nothing of it
+ * that must be counted starts while it is not: the caller asks {@link ensure}
+ * before each such piece of work (the deployment: before every hold of a
+ * checkout's lock, so before every git command that writes an index), and
+ * `ensure` answers only once this process is present, or rejects and the
+ * work does not start. While another process is inside {@link whileAlone},
+ * `ensure` waits with every other `start`.
+ *
+ * THE WINDOW THIS LEAVES OPEN is the lease's own (see `core/lifecycle.ts`),
+ * narrowed to one piece of work: what was already running at the instant the
+ * session died runs on unseen until it ends. Closing that would need every
+ * git write to carry a token the volume checked, which a filesystem does not
+ * do. The process answers "not alone" itself for as long as it is not
+ * present.
  */
 export class ProcessPresence {
   private client: LeaseClient | null = null;
   private stopped = false;
+  /** The asking under way, so a loss and a caller of `ensure` share one session. */
+  private starting: Promise<void> | null = null;
 
   constructor(
     private readonly db: Database,
@@ -425,9 +453,35 @@ export class ProcessPresence {
    */
   async start(): Promise<void> {
     if (this.client || this.stopped) return;
+    this.starting ??= this.open().finally(() => {
+      this.starting = null;
+    });
+    return this.starting;
+  }
+
+  /**
+   * Answer once this process is present, asking again first when its session
+   * was lost. Rejects ({@link ServerPresenceError}) when it cannot be: the
+   * database does not answer, or this presence was stopped. What must be
+   * counted among the processes does not start then.
+   */
+  async ensure(): Promise<void> {
+    if (this.client) return;
+    try {
+      await this.start();
+    } catch {
+      throw new ServerPresenceError();
+    }
+    if (!this.client) throw new ServerPresenceError();
+  }
+
+  private async open(): Promise<void> {
     const client = await (this.opts.connect ?? this.defaultConnect)();
     const lost = () => {
-      if (this.client === client) this.client = null;
+      if (this.client !== client) return;
+      this.client = null;
+      // Present again as soon as the database answers; `ensure` asks too, before any work that needs it.
+      if (!this.stopped) void this.start().catch(() => undefined);
     };
     client.on('error', lost);
     client.on('end', lost);

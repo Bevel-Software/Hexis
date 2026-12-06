@@ -154,7 +154,7 @@ import { GitService } from '../modules/version-control/git/git.service.js';
 import { NodeGitRunner } from '../modules/version-control/git/node-git-runner.js';
 import { PullRequestService } from '../modules/version-control/git/pull-request.service.js';
 import { WorkspaceIdMutex, WorkspaceMutex } from '../modules/kb-fs/mutex.js';
-import { checkoutUnderRoot, leftoverIndexLockRemover } from '../modules/kb-fs/git-dir.js';
+import { checkoutUnderRoot, leftoverIndexLockRemover } from '../modules/kb-fs/index.js';
 import { assertGitVersion } from '../modules/version-control/git/git-version.js';
 import { DiffService } from '../modules/diff/diff.service.js';
 import { ChangeRequestReviewService } from '../modules/version-control/change-request-review/change-request-review.service.js';
@@ -262,8 +262,9 @@ export interface CoreServices {
   commitWorker: LeaseLoopHandle;
   /**
    * This process's presence among the server processes of the deployment
-   * (`ProcessPresence`), held from the build of the graph until it stops.
-   * Only where the locks are kept in memory.
+   * (`ProcessPresence`), held from the build of the graph until it stops
+   * and the last holder of a checkout's lock has ended: `stop` waits for
+   * that. Only where the locks are kept in memory.
    */
   serverPresence?: { stop(): Promise<void> };
   /**
@@ -864,21 +865,39 @@ async function buildCoreServices(
   // runs (`ProcessPresence`), from here, before it runs any git, and the
   // file is removed only while it is shown to be the only one. On Postgres
   // the checkout's lock is shared by every process and needs no more.
+  //
+  // The other process counts on the same from this one: so every holder of
+  // a checkout's lock is shown present before its work (`ensure`: a session
+  // lost meanwhile is asked for again first, and the work does not start
+  // without it), and the presence is given up only once the last holder has
+  // ended (`serverPresenceUntilIdle`), not when a stop has waited long enough.
   const serverPresence = state.backend === 'memory' ? new ProcessPresence(db, { tenantKey }) : null;
   if (serverPresence) made.serverPresence = serverPresence;
   await serverPresence?.start();
   // The lease loop is made further down; until then nothing here holds it.
   let commitLeaseHeldHere: () => boolean = () => false;
+  const clearLeftoverIndexLock = leftoverIndexLockRemover({
+    checkoutOf: checkoutUnderRoot(config.workspacesRoot, kbDirName),
+    log: logger('checkout-lock'),
+    ...(serverPresence
+      ? { whileNoOtherProcess: (remove) => serverPresence.whileAlone(remove, () => commitLeaseHeldHere()) }
+      : {}),
+  });
   const workspaceMutex = new WorkspaceIdMutex(
     state.locks,
-    leftoverIndexLockRemover({
-      checkoutOf: checkoutUnderRoot(config.workspacesRoot, kbDirName),
-      log: logger('checkout-lock'),
-      ...(serverPresence
-        ? { whileNoOtherProcess: (remove) => serverPresence.whileAlone(remove, () => commitLeaseHeldHere()) }
-        : {}),
-    }),
+    serverPresence
+      ? async (key) => {
+          await serverPresence.ensure();
+          await clearLeftoverIndexLock(key);
+        }
+      : clearLeftoverIndexLock,
   );
+  const serverPresenceUntilIdle = serverPresence && {
+    stop: async () => {
+      await workspaceMutex.idle();
+      await serverPresence.stop();
+    },
+  };
   /**
    * The knowledge base's ONE repository: every branch workspace is a worktree
    * of it (see `kb-repository.ts`). One instance, handed to the workspace
@@ -2210,7 +2229,7 @@ async function buildCoreServices(
     state,
     gitRunner,
     commitWorker,
-    ...(serverPresence ? { serverPresence } : {}),
+    ...(serverPresenceUntilIdle ? { serverPresence: serverPresenceUntilIdle } : {}),
     whileCommitsHeld,
     startupRetry: null,
     tenantKey,
