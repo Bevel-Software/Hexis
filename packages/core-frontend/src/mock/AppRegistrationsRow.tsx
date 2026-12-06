@@ -445,7 +445,7 @@ export function AppRegistrationsRow({ screen }: { screen: AppRegScreen }) {
         footer={<Button>Done</Button>}
       >
         <div className="space-y-3">
-          <p className={HINT}>The secret is not shown again. If it is lost, use New secret.</p>
+          <p className={HINT}>For {SAMPLE[1]!.agent}’s OAuth settings. They stay the same and can be shown any time.</p>
           {SETUP_VALUES}
         </div>
       </Dialog>

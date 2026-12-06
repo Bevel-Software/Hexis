@@ -29,7 +29,9 @@ Status words: fixed and verified, fixed but unverified, fixed but the fix broke 
 | F19 | P3 | New, caused by F04's fix. Open | In `extended` at 1440 the repaired row is 74px tall (57 before) and the next "Extend 1 year" moves from y 472 to y 489 |
 | F20 | P3 | New, caused by F05's fix. Open | In `long` at 375 both long names are cut after about 30 characters. Names with spaces wrapped before |
 
-**Decisions made:** none recorded.
+**Decisions made:**
+
+- 6 December 2026, the owner, on F16: keep four. The setup values stay four values with a copy button each, in "Show setup values" and in the secret dialog's closed row, because the agent's form takes each value in its own field. This is a decided design: a later audit does not count it against row 4.
 
 **Decisions waiting for the owner:** the four that were open before the first audit (expiry, place, the name "App registrations", which existing clients the list shows), and a fifth: accept four setup values to copy at once, or ask for one block with one copy button (F16). The evidence for each is in `recheck/AUDIT.md`, section 12.
 
@@ -48,7 +50,7 @@ The verdict above stands until a fresh reviewer rechecks. What the builder chang
 | F18 | Fixed but unverified by a reviewer | The failure is on the registration's own line and the list does not move. The reader named what happened and to which item. Not said: why it failed |
 | F19 | Partly fixed, unverified | One line at 1440. At 700 and 375 the sentence takes a line of its own |
 | F20 | Fixed but unverified by a reviewer | Both long names show two lines at 375, the unbroken one too, with no sideways scroll |
-| F16 | Deferred: needs the owner's decision | Not changed |
+| F16 | Decided by the owner on 6 December 2026: keep four | Not changed, on purpose |
 
-**Next:** the owner's answer on F16, then a full recheck.
+**Next:** a full recheck by a fresh reviewer.
 
