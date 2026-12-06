@@ -29,7 +29,7 @@ import { SourceHeadMovedError } from '../source-head-moved-error.js';
 import { frontmatterHead, frontmatterHeadOfBytes, type IAccessControl } from '../../access/index.js';
 import { AccessDeniedError, PushAccessRefusedError, fencedHead } from '../../access-model/index.js';
 import { canonicalEmail } from '../../../shared/email-identity.js';
-import { madeByTrailer } from '../made-by.js';
+import { madeByTrailer, withMadeBy } from '../made-by.js';
 import { MirrorDoesNotHoldError, type DraftMirror } from '../draft-mirror.js';
 import { ORIGIN_FETCH_REFSPEC, WorkspaceIdMutex, type WorkspaceMutex, assertInsideRepo, cloneTrackingConfigArgs, fetchEveryBranchArgs, readRefSha } from '../../kb-fs/index.js';
 import { isAbsence } from '../../../shared/fs.contract.js';
@@ -2108,7 +2108,7 @@ export class GitService implements IGitService {
       tree,
       [ours, theirs],
       { author: { name: user.name, email: user.email }, committer: { name: BOT_NAME, email: BOT_EMAIL } },
-      `${opts.subject}\n\n${opts.body}\n`,
+      withMadeBy(`${opts.subject}\n\n${opts.body}\n`, user.madeBy),
     );
     // Published only onto the tip the merge was made on: the remote refuses
     // it when the draft moved meanwhile, and nothing is merged.
@@ -2260,7 +2260,7 @@ export class GitService implements IGitService {
         tree,
         [ours],
         { author: { name: user.name, email: user.email }, committer: { name: BOT_NAME, email: BOT_EMAIL } },
-        message.endsWith('\n') ? message : `${message}\n`,
+        withMadeBy(message, user.madeBy),
       );
       const busy = (): VersionControlDomainError =>
         new VersionControlDomainError(`"${own.branch}" changed while this was being saved. Nothing was changed; try again.`, 409, { kind: 'branch-busy', branch: own.branch });

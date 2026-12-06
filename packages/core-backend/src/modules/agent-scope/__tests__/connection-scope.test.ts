@@ -25,7 +25,8 @@ describe('ConnectionScope', () => {
       error: 'The tool "create_plugin" is not available to this connection: it acts as the bot "ops" (ops@agent.hexis), which is not offered it.',
       code: NOT_AVAILABLE_TO_CONNECTION,
     });
-    // A discovery read is answered whatever tools the bot is offered.
+    // A discovery read is answered whatever tools the bot is offered; the same tool called outright is refused.
+    expect(scope.platformToolRefusal('list_skills')).toMatchObject({ code: NOT_AVAILABLE_TO_CONNECTION });
     expect(scope.platformToolRefusal('list_skills', { discovery: true })).toBeNull();
     // Skills and connectors are not narrowed: the bot's own access already decided them.
     expect(scope.loadsAnything()).toBe(true);
@@ -47,7 +48,7 @@ describe('ConnectionScope', () => {
   it('a connection that loads nothing refuses everything, discovery included, with its sentence', () => {
     const scope = ConnectionScope.unavailable(BOT, 'It loads nothing.', 'fp');
     expect(scope.platformToolRefusal('read_file')).toEqual({ error: 'It loads nothing.', code: NOT_AVAILABLE_TO_CONNECTION });
-    expect(scope.platformToolRefusal('list_skills', { discovery: true })).not.toBeNull();
+    expect(scope.platformToolRefusal('list_skills', { discovery: true })).toEqual({ error: 'It loads nothing.', code: NOT_AVAILABLE_TO_CONNECTION });
     expect(scope.loadsAnything()).toBe(false);
     expect(scope.skillFilter()?.('Skills/x')).toBe(false);
     expect(scope.describe()).toBe('It loads nothing.');

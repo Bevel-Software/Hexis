@@ -198,7 +198,7 @@ Hexis holds most drafts without a clone of their own. A sync covers them:
 
 - A draft Hexis holds without a clone is brought to the host's commit by the
   same call. A call that names the branch answers `updated` or `up-to-date`
-  for it, like any branch. A call for every branch lists such a draft only
+  for it, like any branch, unless one of the cases below applies. A call for every branch lists such a draft only
   when it cannot be pushed until a person acts: its two sides conflict, or
   the host refused the push.
 
@@ -216,8 +216,8 @@ commits the host does not have yet. For those:
   side that removes the contradiction; the next sync then merges and pushes.
   Without a sync, Hexis tries again by itself on its first background pass
   after five minutes.
-- A draft whose commits could not be pushed yet (the host was away) answers
-  `503` until they are.
+- A sync that names a draft whose commits could not be pushed yet (the host
+  was away) answers `503` until they are.
 
 With the hook wired up this happens within the request that reports the push.
 Without it, Hexis finds out when it next pushes or fetches the branch.
