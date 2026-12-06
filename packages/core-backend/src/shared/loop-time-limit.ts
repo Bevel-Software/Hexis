@@ -30,6 +30,24 @@ export class LoopTimeLimitError extends Error {
   }
 }
 
+/**
+ * The limit of every read this process makes of itself as a function, where
+ * it used to send itself a request: as long as that request was given. Named
+ * once, for the hosted MCP endpoint's reads and for the reads core services
+ * offer a deployment.
+ */
+export const IN_PROCESS_READ_LIMIT_MS = 15_000;
+
+/**
+ * `read`'s answer within `limitMs` ({@link withinLoopTime}), passed through
+ * JSON as the route's answer was on its way to the caller: the caller is
+ * handed a copy of its own, and nothing it changes is the reader's.
+ */
+export async function ownCopyWithinLoopTime<T>(read: Promise<T>, limitMs: number = IN_PROCESS_READ_LIMIT_MS): Promise<T> {
+  const value = await withinLoopTime(read, limitMs);
+  return JSON.parse(JSON.stringify(value ?? null)) as T;
+}
+
 /** The longest tick a limit is spent in. Short enough to end near the limit, long enough to cost nothing. */
 const TICK_MS = 250;
 

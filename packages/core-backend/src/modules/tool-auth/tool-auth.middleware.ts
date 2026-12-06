@@ -100,12 +100,22 @@ const WWW_AUTH = 'Bearer realm="bevel-tools"';
  * route. 403 (authenticated, but not authorized for this surface).
  */
 export const requireInternalSource: RequestHandler = (req, res, next) => {
-  if (req.toolAuth?.source !== 'internal') {
-    res.status(403).json({ error: 'This tool is internal-only.' });
+  const refused = internalOnlyRefusal(req.toolAuth);
+  if (refused) {
+    res.status(refused.status).json({ error: refused.message });
     return;
   }
   next();
 };
+
+/**
+ * The refusal of {@link requireInternalSource}, for a caller resolved in
+ * process: null for the in-app agent's own token, the route's 403 and words
+ * for anyone else. The one place that rule and its words are written.
+ */
+export function internalOnlyRefusal(auth: Pick<ToolAuth, 'source'> | undefined): BearerRefusedError | null {
+  return auth?.source === 'internal' ? null : new BearerRefusedError('This tool is internal-only.', 403);
+}
 
 /**
  * Mirror of `requireInternalSource` for surfaces that must admit ONLY external

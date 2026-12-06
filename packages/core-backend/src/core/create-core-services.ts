@@ -126,7 +126,7 @@ import { PendingToolsService } from '../modules/tool-manuals/pending-tools.servi
 import { McpServerEditService } from '../modules/tool-manuals/mcp-server-edit.service.js';
 import { ToolDeleteService } from '../modules/tool-manuals/tool-delete.service.js';
 import { createInlineManualReader, createManualListReader, type ManualListReader } from '../modules/tool-manuals/index.js';
-import { createExternalManualReader } from '../modules/tool-registry/index.js';
+import { createExternalManualReader, createInternalManualReader } from '../modules/tool-registry/index.js';
 import {
   PluginIndexService,
   pluginFolderBelowRoot,
@@ -204,7 +204,9 @@ import {
   createTokenVerifier,
   createManualAuthMiddleware,
   createManualTokenVerifier,
+  internalOnlyRefusal,
 } from '../modules/tool-auth/tool-auth.middleware.js';
+import { ownCopyWithinLoopTime } from '../shared/loop-time-limit.js';
 import { unmeteredLlmUsage, type ILlmUsageMeter } from '../modules/tool-auth/llm-usage-meter.js';
 import { McpService } from '../modules/mcp/mcp.service.js';
 import { ManualInHand } from '../modules/mcp/manual-in-hand.js';
@@ -510,6 +512,35 @@ export interface CoreServices {
    */
   readExternalManual: ReturnType<typeof createExternalManualReader>;
   readInlineManual: ReturnType<typeof createInlineManualReader>;
+  /**
+   * Reads one caller's internal manual: the route `GET /agent/internal/utcp`
+   * answers with it, and {@link readInternalManualForBearer} reads through it.
+   */
+  readInternalManual: ReturnType<typeof createInternalManualReader>;
+  /**
+   * The internal manual for a bearer, read in process, for a deployment that
+   * builds an agent's client in this process: what `GET /agent/internal/utcp`
+   * answers for that bearer, without a request to itself. The bearer is
+   * resolved as the route's auth resolves it, when the read is made, and one
+   * the route refuses is refused by throwing a `BearerRefusedError` with the
+   * route's status and words. The answer is the caller's own copy, held to
+   * the in-process read limit (`shared/loop-time-limit.ts`); a read that
+   * passes it throws a `LoopTimeLimitError`.
+   */
+  readInternalManualForBearer: (bearer: string) => Promise<Awaited<ReturnType<ReturnType<typeof createInternalManualReader>>>>;
+  /**
+   * The external manual for a bearer, read in process: what
+   * `GET /agent/utcp` answers for that bearer, refused, copied and limited
+   * as {@link readInternalManualForBearer} is. The read the hosted MCP
+   * endpoint is handed as `readPlatformManual`.
+   */
+  readExternalManualForBearer: (bearer: string) => Promise<Awaited<ReturnType<ReturnType<typeof createExternalManualReader>>>>;
+  /**
+   * Hands a manual read in process to a tool client through the
+   * `direct-call` protocol: the one the hosted MCP endpoint uses. Register a
+   * `direct-call` template naming its `callableName` inside `carry`.
+   */
+  manualInHand: ManualInHand;
   mcpService: McpService;
   mcpAuthMiddleware: ReturnType<typeof createMcpAuthMiddleware>;
   mcpOAuthProvider: BevelOAuthProvider;
@@ -1855,6 +1886,17 @@ async function buildCoreServices(
     toolManuals: toolManualService,
     resolveUserEmail: async (userId) => (await authService.getUserById(userId))?.email,
   });
+  // The manuals this server reads in process reach a tool client through the
+  // `direct-call` protocol, by one function this graph registers, under a
+  // name of its own: for the MCP endpoint, and for a deployment (core services).
+  const manualInHand = new ManualInHand(registerCallable);
+  // The platform manual for a bearer, as `GET /agent/utcp` answers it: the
+  // bearer resolved as that route's auth resolves it, then the route's reader.
+  // (Both are made further down; this runs per request.)
+  const readPlatformManual = async (bearer: string) => {
+    const caller = await resolveManualCaller(bearer);
+    return readExternalManual({ userId: caller.userId, connection: caller.connection });
+  };
   const mcpService = new McpService(
     {
       // Loopback to our own REST tool surface — 127.0.0.1 (not localhost) to pin
@@ -1897,18 +1939,13 @@ async function buildCoreServices(
       },
       // The tools of the manuals this server hosts, discovered the same way:
       // the platform's own, and each inline `.tool`'s.
-      readPlatformManual: async (bearer) => {
-        const caller = await resolveManualCaller(bearer);
-        return readExternalManual({ userId: caller.userId, connection: caller.connection });
-      },
+      readPlatformManual,
       readInlineManual: async (bearer, slug) => {
         const caller = await resolveManualCaller(bearer);
         return readInlineManual({ userId: caller.userId, connection: caller.connection }, slug);
       },
-      // The manuals those two read reach the tool client through the
-      // `direct-call` protocol, by one function this graph registers, under a
-      // name of its own.
-      manualInHand: new ManualInHand(registerCallable),
+      // The manuals those two read reach the tool client through it.
+      manualInHand,
     },
     // Pre-dispatch per-user credential check: the vault answers "has this caller
     // set it?" and the manual catalog answers "which user-scoped vars does this
@@ -2008,6 +2045,10 @@ async function buildCoreServices(
     async (userId) => (await authService.getUserById(userId))?.email,
     readOnlyHints,
   );
+  const readInternalManual = createInternalManualReader(
+    toolRegistry,
+    async (userId) => (await authService.getUserById(userId))?.email,
+  );
   const readInlineManual = createInlineManualReader({
     toolManuals: toolManualService,
     resolveUserEmail: async (userId) => (await authService.getUserById(userId))?.email,
@@ -2078,6 +2119,21 @@ async function buildCoreServices(
   const resolveManualCaller = createCallerResolver(
     createManualTokenVerifier(externalApiKeyService, internalTokenService, authService, mcpOAuthProvider, connectionIdentities),
   );
+  // The two manual routes' answers for a bearer, offered to a deployment as
+  // functions so that it never sends this process a request to itself: the
+  // bearer resolved as each route's auth resolves it (and, for the internal
+  // route, its source rule), then the route's reader; each answer a copy of
+  // the caller's own, within the in-process read limit.
+  const readInternalManualForBearer = (bearer: string) =>
+    ownCopyWithinLoopTime(
+      (async () => {
+        const caller = await resolveManualCaller(bearer);
+        const refused = internalOnlyRefusal(caller);
+        if (refused) throw refused;
+        return readInternalManual({ userId: caller.userId, connection: caller.connection, scope: caller.scope });
+      })(),
+    );
+  const readExternalManualForBearer = (bearer: string) => ownCopyWithinLoopTime(readPlatformManual(bearer));
 
   // Recovery-bot identity: a synthetic `recovery-bot@bevel.local` user
   // backing (a) the recovery agent's commit authorship and (b) the
@@ -2453,6 +2509,10 @@ async function buildCoreServices(
     readManualList,
     readExternalManual,
     readInlineManual,
+    readInternalManual,
+    readInternalManualForBearer,
+    readExternalManualForBearer,
+    manualInHand,
     mcpService,
     mcpAuthMiddleware,
     mcpOAuthProvider,

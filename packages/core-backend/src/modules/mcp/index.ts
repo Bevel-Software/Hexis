@@ -5,3 +5,6 @@
  */
 export { signAuthRequest } from './oauth/oauth-state.js';
 export type { McpAuthRequestState } from './oauth/oauth-state.js';
+// The hand-over core services offer a deployment, to give a manual it read in
+// process to a tool client (`CoreServices.manualInHand`).
+export type { ManualInHand } from './manual-in-hand.js';
