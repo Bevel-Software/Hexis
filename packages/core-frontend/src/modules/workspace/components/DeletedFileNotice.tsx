@@ -37,7 +37,9 @@ export function DeletedFileNotice({
     // against it. On the file page it stays centred.
     <div className="h-full py-16">
       <ErrorScreen title="This file was deleted">
-        <p className="text-ui text-ink-muted">
+        {/* The notice can replace a page the person is reading: the sentence
+            is announced, the edits below it are not read out whole. */}
+        <p role="alert" className="text-ui text-ink-muted">
           <span className="font-mono text-ink">{fileName}</span> was deleted from{' '}
           <span className="font-mono text-ink">{branch}</span>
           {deletedBy.name ? ` by ${deletedBy.name} ${ago(deletedBy.at)}.` : '.'}

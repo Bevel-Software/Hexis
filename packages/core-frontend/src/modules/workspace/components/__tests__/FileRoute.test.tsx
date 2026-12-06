@@ -111,6 +111,12 @@ function LocationProbe() {
   );
 }
 
+/** The browser's Back. */
+function BackProbe() {
+  const navigate = useNavigate();
+  return <button type="button" aria-label="back" onClick={() => navigate(-1)} />;
+}
+
 /** Stands in for a file-tree click: navigates to a clean file URL. */
 function TreeClickProbe() {
   const navigate = useNavigate();
@@ -148,6 +154,8 @@ function renderAt(
     state?: unknown;
     /** Apps in the registry — the ones whose `roots` claim top-level folders. */
     apps?: AppDef[];
+    /** The page the history holds before `url`, for Back to return to. */
+    from?: string;
   } = {},
 ): {
   workspace: WorkspaceContextValue;
@@ -210,12 +218,18 @@ function renderAt(
   }
 
   const tree = () => (
-    <MemoryRouter initialEntries={[opts.state === undefined ? url : { pathname: url, state: opts.state }]}>
+    <MemoryRouter
+      initialEntries={[
+        ...(opts.from === undefined ? [] : [opts.from]),
+        opts.state === undefined ? url : { pathname: url, state: opts.state },
+      ]}
+    >
       <Tree>
         <Routes>
           <Route path="/workspace/:branch/*" element={<FileRoute canonicalize={opts.canonicalize} />} />
         </Routes>
         <LocationProbe />
+        <BackProbe />
         <TreeClickProbe />
         <SameBranchClickProbe />
       </Tree>
@@ -1186,7 +1200,8 @@ describe('FileRoute: a file deleted elsewhere', () => {
     renderAt(URL, { workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, hydrateTabs: hydrateTabs() }) });
 
     expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
-    expect(screen.getByText(/was deleted from/)).toHaveTextContent('Foo.md was deleted from alice/draft by Dana a moment ago.');
+    // Announced: the notice can replace the page the person is reading.
+    expect(screen.getByRole('alert')).toHaveTextContent('Foo.md was deleted from alice/draft by Dana a moment ago.');
     expect(screen.queryByText(`content:${FOO}`)).not.toBeInTheDocument();
     expect(screen.queryByText(/Copy edits/)).not.toBeInTheDocument();
   });
@@ -1232,7 +1247,9 @@ describe('FileRoute: a file deleted elsewhere', () => {
       closed: true,
       newActivePath: 'Knowledge/Bar.md',
     }));
+    const BEFORE = '/workspace/alice%2Fdraft/Knowledge/Before.md';
     renderAt(URL, {
+      from: BEFORE,
       workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, closeTab, hydrateTabs: hydrateTabs() }),
     });
 
@@ -1243,6 +1260,11 @@ describe('FileRoute: a file deleted elsewhere', () => {
     await waitFor(() =>
       expect(screen.getByLabelText('pathname')).toHaveTextContent('/workspace/alice%2Fdraft/Knowledge/Bar.md'),
     );
+    // Back skips the deleted file: its entry was replaced, not left behind.
+    act(() => {
+      fireEvent.click(screen.getByLabelText('back'));
+    });
+    expect(screen.getByLabelText('pathname').textContent).toBe(BEFORE);
   });
 
   it('Close of the last tab lands on Knowledge home on the same branch', async () => {
