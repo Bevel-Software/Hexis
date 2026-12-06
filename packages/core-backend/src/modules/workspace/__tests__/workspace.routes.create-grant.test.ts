@@ -73,6 +73,7 @@ async function makeHarness(opts: { extracted?: string[]; changeGate?: IChangeRea
     // the target path. Straight through here: what this file asserts is the
     // ORDER of the plan's writes and locks, which the real turn preserves.
     withPathTurn: vi.fn(async (_id: string, _p: string, op: () => Promise<unknown>) => op()),
+    withPathTurns: vi.fn(async (_id: string, _p: readonly string[], op: () => Promise<unknown>) => op()),
   } as unknown as WorkspaceService;
 
   const versionControlService = {

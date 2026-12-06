@@ -552,6 +552,62 @@ describe('WorkspaceService.withPathTurn', () => {
     await holder;
   });
 
+  it('takes several files in one step, and the writes to each inside run without waiting', async () => {
+    // What a save that starts a new folder does: the folder's access.md and
+    // then the file, as one sequence.
+    const seed = 'knowledge-base/Mine/access.md';
+    const file = 'knowledge-base/Mine/doc.md';
+
+    await svc.withPathTurns(workspaceId, [file, seed], async () => {
+      await svc.writeFile(workspaceId, seed, 'grant');
+      await svc.writeFile(workspaceId, file, 'body');
+    });
+
+    expect(await fs.readFile(path.join(workspaceDir, seed), 'utf-8')).toBe('grant');
+    expect(await fs.readFile(path.join(workspaceDir, file), 'utf-8')).toBe('body');
+  });
+
+  it('holds every file it took: a turn for any of them waits until the sequence is done', async () => {
+    const order: string[] = [];
+    const { body, held } = recorder(order);
+
+    const both = svc.withPathTurns(workspaceId, ['knowledge-base/one.md', 'knowledge-base/two.md'], body('both'));
+    await held;
+    await Promise.all([
+      both,
+      svc.withPathTurn(workspaceId, 'knowledge-base/one.md', body('one')),
+      svc.withPathTurn(workspaceId, 'knowledge-base/two.md', body('two')),
+    ]);
+
+    expect(order.slice(0, 2)).toEqual(['both:enter', 'both:exit']);
+    expectNoInterleaving(order, ['both', 'one', 'two']);
+  });
+
+  it("refuses a second file's turn asked for while one is held, and several asked for inside another", async () => {
+    // Holding one file and asking for another is how two sequences end up
+    // each waiting for the other.
+    await expect(
+      svc.withPathTurn(workspaceId, 'knowledge-base/one.md', () =>
+        svc.writeFile(workspaceId, 'knowledge-base/two.md', 'x'),
+      ),
+    ).rejects.toThrow();
+    await expect(
+      svc.withPathTurn(workspaceId, 'knowledge-base/one.md', () =>
+        svc.withPathTurns(workspaceId, ['knowledge-base/two.md'], async () => undefined),
+      ),
+    ).rejects.toThrow(/at the top of a sequence/);
+  });
+
+  it('refuses a git-folder path among several before any turn is taken', async () => {
+    let ran = false;
+    await expect(
+      svc.withPathTurns(workspaceId, ['knowledge-base/one.md', '.git/config'], async () => {
+        ran = true;
+      }),
+    ).rejects.toThrow();
+    expect(ran).toBe(false);
+  });
+
   it('is re-entrant: the write inside a held turn does not wait for itself', async () => {
     const rel = 'knowledge-base/mcp-description.md';
     await fs.writeFile(path.join(workspaceDir, rel), 'Before.', 'utf-8');

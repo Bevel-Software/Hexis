@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { logger } from '../../shared/logging.js';
+import { deepFreeze } from '../../shared/deep-freeze.js';
 
 const log = logger('tool-manuals');
 import fs from 'node:fs/promises';
@@ -18,7 +19,11 @@ import {
 } from '@utcp/sdk';
 // Also a side effect: loading the package registers the 'google_service_account'
 // auth type, so a `.tool` naming it validates here.
-import { findUnservedGoogleServiceAccountAuth, holdsLiteralGoogleServiceAccountKey } from '@bevel-software/platform-mcp-core';
+import {
+  EXCLUDE_TOOLS_KEY,
+  findUnservedGoogleServiceAccountAuth,
+  holdsLiteralGoogleServiceAccountKey,
+} from '@bevel-software/platform-mcp-core';
 import { descriptorsFromMcpJson } from './mcp-json-discovery.js';
 import type { PluginSource } from '../plugins/index.js';
 import type { WorkspaceService } from '../workspace/index.js';
@@ -32,6 +37,8 @@ import { RESERVED_VARIABLE_NAMES, findReservedVariableRef } from '../../shared/v
 import { extractFrontmatter, resolveDeclaredId, isValidId, dedupeById } from '../../shared/frontmatter-id.js';
 import type { ITreeWalker } from '../../shared/fs.contract.js';
 import { TtlCache } from '../../shared/ttl-cache.js';
+import { InvalidationRelay } from '../../shared/invalidation-relay.js';
+import type { ISignal } from '../../contracts/state/index.js';
 import type { HiddenToolSource } from '../../shared/hidden-tools.js';
 import {
   utcpNamespacePrefix,
@@ -288,9 +295,20 @@ export class ToolManualService implements IToolManualService {
     /** Where plugins (and their MCP servers) come from — the one discovery every catalog shares. */
     private readonly source: PluginSource,
     now: () => number = Date.now,
+    /** The deployment's signal, so a drop made on one server-worker reaches the others' copies. Absent: this copy only. */
+    signal?: ISignal,
   ) {
     this.cache = new TtlCache(CACHE_TTL_MS, now);
+    this.dropped = new InvalidationRelay<null>(
+      signal,
+      { name: 'tool-catalog-dropped' },
+      () => this.invalidateLocal(),
+      () => this.invalidateLocal(),
+    );
   }
+
+  /** Tells the other server-workers when this one drops the catalog. */
+  private readonly dropped: InvalidationRelay<null>;
 
   private get kbDirName(): string {
     return this.kb.kbDirName;
@@ -310,7 +328,14 @@ export class ToolManualService implements IToolManualService {
     this.hiddenTools = source;
   }
 
+  /** Drop the catalog, on this server-worker and on every other. For the code that made it stale. */
   invalidate(): void {
+    this.invalidateLocal();
+    this.dropped.announce(null);
+  }
+
+  /** Drop this server-worker's copy only. For a listener that already runs on every worker. */
+  invalidateLocal(): void {
     this.cache.invalidate();
     this.inFlightScan = null;
   }
@@ -550,16 +575,30 @@ export class ToolManualService implements IToolManualService {
     if (!(await this.accessControl.canRead(wsId, userEmail, found.path))) return null;
     // After the read gate, as every narrowing is: a connection's scope can only take away.
     if (opts?.within && !opts.within(found.path)) return null;
+    // Validated once per scanned manual, not once per reader: the manual is a
+    // function of the descriptor the scan made, and every agent that connects
+    // reads it. Kept by the descriptor itself, so what is kept goes when the
+    // scan is made again, with the descriptors it was made of.
+    if (this.inlineManuals.has(found)) return this.inlineManuals.get(found) ?? null;
+    let manual: UtcpManualDict | null;
     try {
-      return manualSerializer.validateDict({
-        utcp_version: '1.1.0',
-        manual_version: '1.0.0',
-        tools: found.tools ?? [],
-      }) as unknown as UtcpManualDict;
+      // Frozen: it is handed to every reader of this scan.
+      manual = deepFreeze(
+        manualSerializer.validateDict({
+          utcp_version: '1.1.0',
+          manual_version: '1.0.0',
+          tools: found.tools ?? [],
+        }) as unknown as UtcpManualDict,
+      );
     } catch {
-      return null;
+      manual = null;
     }
+    this.inlineManuals.set(found, manual);
+    return manual;
   }
+
+  // eslint-disable-next-line bevel/no-worker-local-state -- what validating a scanned descriptor came to: a function of that object alone, kept only as long as this worker's scan holds it
+  private readonly inlineManuals = new WeakMap<ToolManualDescriptor, UtcpManualDict | null>();
 
   async preview(content: string): Promise<ToolManualPreview> {
     let descriptor: ToolManualDescriptor;
@@ -627,6 +666,7 @@ export class ToolManualService implements IToolManualService {
               args: m.stdio.args,
               ...(m.stdio.env ? { env: m.stdio.env } : {}),
               ...(m.stdio.cwd ? { cwd: m.stdio.cwd } : {}),
+              ...excludedToolsField(m),
             },
           },
         },
@@ -645,6 +685,7 @@ export class ToolManualService implements IToolManualService {
               transport: 'http',
               url: m.url,
               ...(m.headers ? { headers: m.headers } : {}),
+              ...excludedToolsField(m),
             },
           },
         },
@@ -1745,4 +1786,15 @@ function normalizeType(raw: unknown): ToolManualType {
   // set says more than the rejected value does, and a `type:` line is one
   // mis-paste away from holding a credential like any other.
   throw new Error('unknown `.tool` `type` (expected `http`, `mcp`, `inline`, or absent)');
+}
+
+/**
+ * The server entry's `exclude_tools`, when the manual leaves tools out. Carried
+ * IN the server entry because UTCP keeps a server entry as given
+ * (`mcpServers` is a record of anything) and drops keys it does not know when
+ * it connects, so the list reaches every surface that builds a tool list from
+ * this template (see `EXCLUDE_TOOLS_KEY` in platform-mcp-core) and the MCP client never sees it.
+ */
+function excludedToolsField(m: ToolManualDescriptor): Record<string, string[]> {
+  return m.excludeTools && m.excludeTools.length > 0 ? { [EXCLUDE_TOOLS_KEY]: m.excludeTools } : {};
 }

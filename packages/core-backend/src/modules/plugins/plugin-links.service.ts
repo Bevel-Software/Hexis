@@ -17,6 +17,8 @@ import { accessMdPathForFolder } from '../access/index.js';
 import { pluginPrincipalKey } from '../access-model/index.js';
 import type { Principal } from '../access-model/index.js';
 import { WorkspaceMutex } from '../kb-fs/index.js';
+import type { IKeyedLock } from '../../contracts/state/index.js';
+import { LOCKS } from '../../contracts/locks.js';
 import type { ISkillService } from '../skills/index.js';
 import { logger } from '../../shared/logging.js';
 import type { ProvisionCommitDriver } from './plugin-provision.service.js';
@@ -118,7 +120,7 @@ export class PluginLinkError extends Error {
  * gate apply exactly as they do to any edit.
  */
 export class PluginLinksService {
-  private readonly locks = new WorkspaceMutex();
+  private readonly locks: WorkspaceMutex;
 
   constructor(
     private readonly workspaceService: WorkspaceService,
@@ -133,7 +135,11 @@ export class PluginLinksService {
       emit(event: { kind: 'fs-tree-changed'; workspaceId: string; branch: string }): void;
     },
     private readonly onChanged?: () => void,
-  ) {}
+    /** The deployment's lock: one link operation per plugin and skill root, across workers. */
+    sharedLocks?: IKeyedLock,
+  ) {
+    this.locks = new WorkspaceMutex(LOCKS.pluginLinks, sharedLocks);
+  }
 
   private get kbDirName(): string {
     return this.kb.kbDirName;

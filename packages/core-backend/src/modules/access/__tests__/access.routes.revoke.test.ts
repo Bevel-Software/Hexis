@@ -99,6 +99,9 @@ async function makeHarness(opts: {
   const workspaceService = {
     withPathTurn: async (_id: string, _p: string, op: () => Promise<unknown>) => op(),
     getOrCreateForBranch: vi.fn(async () => ({ id: WS, name: WS, kbDirName: KB })),
+    // A draft with a checkout: opened as the stub opens it, the edit run as it is.
+    openForReading(branch: string) { return this.getOrCreateForBranch(branch); },
+    writingAs: async <T>(_author: unknown, op: () => Promise<T>) => op(),
     readFile: vi.fn(async (_id: string, wsRel: string) => {
       const v = files.get(wsRel);
       if (v === undefined) {

@@ -15,7 +15,6 @@ import { registerWorkspaceTools } from '../../modules/workspace/workspace.tools.
 import { RoutineWritePolicyService } from '../../modules/workspace/routine-write-policy.js';
 import { VersionControlHooks } from '../../modules/version-control/version-control-hooks.js';
 import { ToolDescriptionNotes } from '../../modules/workspace/agent-access.gate.js';
-import { SpillStore } from '../../modules/workspace/spill-store.js';
 import { RipgrepPatternMatcher } from '../../modules/workspace/index.js';
 import { DocExtractService, type UnreadableDocument } from '../../modules/workspace/file-readers/doc-extract.service.js';
 import type { IDocumentExtractor } from '../../modules/workspace/file-readers/document-extractor.contract.js';
@@ -23,6 +22,7 @@ import { WorkerDocumentExtractor, type WorkerDocumentExtractorOptions } from '..
 import type { IAccessControl } from '../../modules/access/access-control.interface.js';
 import { createMcpRoutes } from '../../modules/mcp/mcp.routes.js';
 import { McpService } from '../../modules/mcp/mcp.service.js';
+import { fakeParkedResults } from '../../__tests__/parked-results.js';
 import { testKbContext } from '../../__tests__/kb-context.js';
 import { xrefPdf } from '../../modules/workspace/file-readers/__tests__/fixtures/damaged-pdf.js';
 
@@ -91,7 +91,7 @@ async function startPlatform(extractorOpts: WorkerDocumentExtractorOptions = {})
     source: auth.source,
     sessionId,
     abortSignal: signal,
-    workspaceService: { getWorkspacePath: async () => tempDir } as never,
+    workspaceService: { getWorkspacePath: async () => tempDir, readPlaceOf: async () => ({ repoDir: `${tempDir}/knowledge-base`, gitDir: `${tempDir}/knowledge-base`, store: null }) } as never,
     versionControlService: {} as never,
     events: {} as never,
     getFilesystem: async () => fs,
@@ -119,7 +119,6 @@ async function startPlatform(extractorOpts: WorkerDocumentExtractorOptions = {})
     router,
     fakeAuth,
     createToolHandlerFactory(resolve),
-    new SpillStore(join(tempDir, 'spills')),
     docExtract,
     allowAll,
     testKbContext({ kbDirName: KB }),
@@ -159,11 +158,11 @@ async function startPlatform(extractorOpts: WorkerDocumentExtractorOptions = {})
   const mcp = new McpService({
     loopbackBaseUrl: baseUrl,
     manualName: 'KNOWLEDGE_BASE',
-    spillStore: new SpillStore(join(tempDir, 'spills')),
+    parkedResults: fakeParkedResults,
     publicFrontendUrl: 'http://localhost:5173',
   });
   const stub = {} as never;
-  app.use('/api', createMcpRoutes(mcp, stub, fakeAuth, fakeAuth, stub, stub, stub, ''));
+  app.use('/api', createMcpRoutes(mcp, stub, fakeAuth, fakeAuth, stub, stub, stub, '', stub));
   app.use('/api', createManualRoutes(registry, passthrough));
 
   const write = async (path: string, bytes: Buffer | string) => {

@@ -1,3 +1,5 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, it, expect } from 'vitest';
 import { createShutdown, stopCore, withStartupTask, type LeasedWorker } from '../../index.js';
 // The lease helpers are the module's own, not on the entry point: their
@@ -167,6 +169,45 @@ describe('holdCommitWorkerLease', () => {
   });
 
   /**
+   * The jobs declared `once` follow this lease. Told it is going, a run in
+   * flight is asked to stop, which is not the same as having stopped: a
+   * lease released then would let the next holder start the same job while
+   * this process is still inside it.
+   */
+  it('gives the lease to another process only once what ran under it has ended', async () => {
+    const { lease, record } = fakeLease([true]);
+    const order: string[] = [];
+    const worker: LeasedWorker = { start: () => undefined, stop: async () => void order.push('worker stopped') };
+    const clock = manualSleep();
+    // One run in flight, which ends when the test says so.
+    let jobEnded: () => void = () => undefined;
+    const run = new Promise<void>((resolve) => {
+      jobEnded = () => {
+        order.push('jobs ended');
+        resolve();
+      };
+    });
+    const handle = holdCommitWorkerLease(lease, worker, {
+      sleep: clock.sleep,
+      log: () => undefined,
+      followersEnded: () => run,
+    });
+    handle.onLost(() => void order.push('followers told'));
+    await settle();
+
+    const yielded = handle.yieldFor(60_000);
+    await settle();
+    expect(order).toEqual(['followers told', 'worker stopped']);
+    expect(record.released).toBe(0);
+
+    jobEnded();
+    await yielded;
+    expect(order).toEqual(['followers told', 'worker stopped', 'jobs ended']);
+    expect(record.released).toBe(1);
+    await handle.stop();
+  });
+
+  /**
    * A process that never held the lease never ran the worker, and can still
    * be in the middle of a hold on it: a repository move, using the database.
    * Shutdown ends the pool after this stop, so this stop is what waits.
@@ -269,12 +310,17 @@ describe('createShutdown', () => {
             order.push('pluginJoinRequestJobs.drain');
           },
         },
-        agentUploadStore: {
-          stopSweeping() {
-            order.push('agentUploadStore.stopSweeping');
+        // The server-worker's state services: its jobs (the sweeps of the
+        // workspaces' tmp folders, of uploads and of download links among
+        // them), and the connection it holds its locks through.
+        state: {
+          jobs: {
+            async stop() {
+              order.push('state.jobs.stop');
+            },
           },
-          async drainSweep() {
-            order.push('agentUploadStore.drainSweep');
+          async stop() {
+            order.push('state.stop');
           },
         },
         db: {
@@ -289,9 +335,79 @@ describe('createShutdown', () => {
     };
   }
 
+  /**
+   * One worker of several is replaced while the deployment serves. A request
+   * it accepted a moment before it was told to stop is somebody's call in
+   * flight: dropped at once, it is a connection reset from a deployment that
+   * never went down. On a real server, with real connections.
+   */
+  describe('the requests in flight when the stop begins', () => {
+    async function serving(handler: http.RequestListener) {
+      const server = http.createServer(handler);
+      await new Promise<void>((resolve) => server.listen(0, resolve));
+      const port = (server.address() as AddressInfo).port;
+      const d = deps();
+      return { server, port, core: { ...d.deps, server } };
+    }
+    const get = (port: number, path: string): Promise<{ status?: number; body: string; error?: string }> =>
+      new Promise((resolve) => {
+        http
+          .get({ port, path, agent: false }, (res) => {
+            let body = '';
+            res.setEncoding('utf8');
+            res.on('data', (chunk: string) => (body += chunk));
+            res.on('end', () => resolve({ status: res.statusCode, body }));
+            res.on('error', (err) => resolve({ body, error: String(err) }));
+          })
+          .on('error', (err) => resolve({ body: '', error: String(err) }));
+      });
+
+    it('are answered: a request accepted before the stop gets its response, not a reset', async () => {
+      let accepted: () => void = () => undefined;
+      const wasAccepted = new Promise<void>((resolve) => (accepted = resolve));
+      const { port, core } = await serving((_req, res) => {
+        accepted();
+        // Answered a moment after the stop has begun.
+        setTimeout(() => res.end('answered'), 150);
+      });
+      const answer = get(port, '/slow');
+      await wasAccepted;
+      await createShutdown(core as never, { requestGraceMs: 2_000 })('SIGTERM');
+      expect(await answer).toEqual({ status: 200, body: 'answered' });
+    });
+
+    it('do not hold the stop for longer than the grace: what is still open then is dropped', async () => {
+      let accepted: () => void = () => undefined;
+      const wasAccepted = new Promise<void>((resolve) => (accepted = resolve));
+      const { port, core } = await serving((_req, res) => {
+        // A stream that never ends, as a browser's event stream is.
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write(': open\n\n');
+        accepted();
+      });
+      const stream = get(port, '/stream');
+      await wasAccepted;
+      const started = Date.now();
+      await createShutdown(core as never, { requestGraceMs: 100 })('SIGTERM');
+      // The grace asked for, with room for the scheduler; well under the 1.5 s default, which would mean it was ignored.
+      const took = Date.now() - started;
+      expect(took).toBeGreaterThanOrEqual(90);
+      expect(took).toBeLessThan(1_000);
+      // The stream was ended by the server, with or without an error on the client's side.
+      expect((await stream).body).toContain(': open');
+    });
+
+    it('and a stop with nothing in flight does not wait for the grace', async () => {
+      const { core } = await serving((_req, res) => res.end('ok'));
+      const started = Date.now();
+      await createShutdown(core as never, { requestGraceMs: 5_000 })('SIGTERM');
+      expect(Date.now() - started).toBeLessThan(1_000);
+    });
+  });
+
   it('lets go in order: stop accepting, drop connections, finish the worker, end the pool', async () => {
     const d = deps();
-    const shutdown = createShutdown(d.deps as never);
+    const shutdown = createShutdown(d.deps as never, { requestGraceMs: 0 });
 
     const done = shutdown('SIGTERM');
     await settle();
@@ -304,13 +420,15 @@ describe('createShutdown', () => {
       'server.close',
       'server.closeAllConnections',
       'pluginJoinRequestJobs.stopSweeping',
-      // The upload sweep is stopped in the same breath as the other timers,
-      // and drained before the pool goes: a graph that is stopping must not
-      // leave a sweep walking the staging root its replacement will stage into.
-      'agentUploadStore.stopSweeping',
       'pluginJoinRequestJobs.drain',
-      'agentUploadStore.drainSweep',
+      // The declared jobs are stopped, and the runs in flight waited for,
+      // before the commit worker: a graph that is stopping must not leave a
+      // sweep walking a folder its replacement will stage into.
+      'state.jobs.stop',
       'commitWorker.stop',
+      // The state connection after the commit worker, whose commit in flight
+      // holds a lock through it, and before the pool it sends on.
+      'state.stop',
       'db.end',
     ]);
   });
@@ -324,7 +442,7 @@ describe('createShutdown', () => {
         release = resolve;
       });
     };
-    const shutdown = createShutdown(d.deps as never);
+    const shutdown = createShutdown(d.deps as never, { requestGraceMs: 0 });
     const done = shutdown('SIGTERM');
     await settle();
     d.finishClose();
@@ -334,17 +452,16 @@ describe('createShutdown', () => {
       'server.close',
       'server.closeAllConnections',
       'pluginJoinRequestJobs.stopSweeping',
-      'agentUploadStore.stopSweeping',
       'pluginJoinRequestJobs.drain',
     ]);
     release();
     await done;
-    expect(d.order.slice(-2)).toEqual(['commitWorker.stop', 'db.end']);
+    expect(d.order.slice(-4)).toEqual(['state.jobs.stop', 'commitWorker.stop', 'state.stop', 'db.end']);
   });
 
   it('stops the background sweep before anything it could outlive', async () => {
     const d = deps();
-    const shutdown = createShutdown(d.deps as never);
+    const shutdown = createShutdown(d.deps as never, { requestGraceMs: 0 });
     const done = shutdown('SIGTERM');
     await settle();
     d.finishClose();
@@ -365,8 +482,8 @@ describe('createShutdown', () => {
     const d = deps();
     // A stop that lands mid-boot: the services exist, the jobs do not.
     delete (d.deps as { pluginJoinRequestJobs?: unknown }).pluginJoinRequestJobs;
-    delete (d.deps as { agentUploadStore?: unknown }).agentUploadStore;
-    const shutdown = createShutdown(d.deps as never);
+    delete (d.deps as { state?: unknown }).state;
+    const shutdown = createShutdown(d.deps as never, { requestGraceMs: 0 });
     const done = shutdown('SIGTERM');
     await settle();
     d.finishClose();
@@ -379,21 +496,46 @@ describe('createShutdown', () => {
     ]);
   });
 
+  /**
+   * The state services are made first, before any module that declares a
+   * job: a stop that lands mid-boot finds them there with the rest still
+   * missing. They hold a database connection and whatever jobs were already
+   * registered, and are let go of all the same.
+   */
+  it('still stops the state services when the stop lands before the other background jobs were built', async () => {
+    const d = deps();
+    delete (d.deps as { pluginJoinRequestJobs?: unknown }).pluginJoinRequestJobs;
+    const shutdown = createShutdown(d.deps as never, { requestGraceMs: 0 });
+    const done = shutdown('SIGTERM');
+    await settle();
+    d.finishClose();
+    await expect(done).resolves.toBeUndefined();
+    expect(d.order).toEqual([
+      'server.close',
+      'server.closeAllConnections',
+      'state.jobs.stop',
+      'commitWorker.stop',
+      'state.stop',
+      'db.end',
+    ]);
+  });
+
   it('does not wait past the budget for jobs that never finish, and still ends the pool', async () => {
     const d = deps();
     d.deps.pluginJoinRequestJobs!.drain = () => {
       d.order.push('pluginJoinRequestJobs.drain');
       return new Promise<void>(() => undefined); // a clone that never returns
     };
-    const shutdown = createShutdown(d.deps as never, { deadlineMs: 60 });
+    const shutdown = createShutdown(d.deps as never, { deadlineMs: 60, requestGraceMs: 0 });
     const done = shutdown('SIGTERM');
     await settle();
     d.finishClose();
     await done;
-    expect(d.order.slice(-4)).toEqual([
+    expect(d.order.slice(-5)).toEqual([
       'pluginJoinRequestJobs.drain',
-      'agentUploadStore.drainSweep',
+      'state.jobs.stop',
       'commitWorker.stop',
+      'state.stop',
       'db.end',
     ]);
   });
@@ -401,24 +543,24 @@ describe('createShutdown', () => {
   it('does not hang on a step that never finishes, and still runs the rest', async () => {
     const d = deps();
     // A server whose close callback never comes — a connection that will not drain.
-    const shutdown = createShutdown(d.deps as never, { deadlineMs: 60 });
+    const shutdown = createShutdown(d.deps as never, { deadlineMs: 60, requestGraceMs: 0 });
 
     await shutdown('SIGTERM');
     expect(d.order).toEqual([
       'server.close',
       'server.closeAllConnections',
       'pluginJoinRequestJobs.stopSweeping',
-      'agentUploadStore.stopSweeping',
       'pluginJoinRequestJobs.drain',
-      'agentUploadStore.drainSweep',
+      'state.jobs.stop',
       'commitWorker.stop',
+      'state.stop',
       'db.end',
     ]);
   });
 
   it('runs once: a second signal joins the sequence already under way', async () => {
     const d = deps();
-    const shutdown = createShutdown(d.deps as never);
+    const shutdown = createShutdown(d.deps as never, { requestGraceMs: 0 });
 
     const first = shutdown('SIGTERM');
     const second = shutdown('SIGINT');
@@ -447,12 +589,14 @@ describe('stopCore', () => {
             order.push('pluginJoinRequestJobs.drain');
           },
         },
-        agentUploadStore: {
-          stopSweeping() {
-            order.push('agentUploadStore.stopSweeping');
+        state: {
+          jobs: {
+            async stop() {
+              order.push('state.jobs.stop');
+            },
           },
-          async drainSweep() {
-            order.push('agentUploadStore.drainSweep');
+          async stop() {
+            order.push('state.stop');
           },
         },
         startupRetry: {
@@ -486,49 +630,41 @@ describe('stopCore', () => {
     await stopCore(g.core as never);
     expect(g.order).toEqual([
       'pluginJoinRequestJobs.stopSweeping',
-      'agentUploadStore.stopSweeping',
       'startupRetry.stop',
       'versionControlService.stopTidying',
       'pluginJoinRequestJobs.drain',
-      'agentUploadStore.drainSweep',
+      'state.jobs.stop',
       'versionControlService.drainTidy',
       'commitWorker.stop',
+      'state.stop',
       'db.end',
     ]);
   });
 
-  it('stops the upload sweep, so an evicted tenant cannot sweep its own replacement', async () => {
+  it('stops the sweeps with the graph, so an evicted tenant cannot sweep its own replacement', async () => {
     const g = graph();
     await stopCore(g.core as never);
-    // This is the eviction path: the next activation of the same tenant builds
-    // a new store over the SAME staging directory with an empty record map, so
-    // a sweep left running from this graph would read the replacement's files
-    // as orphans and delete them under an apply about to read them. Both
-    // halves, in order — the timer cleared, then the sweep in flight awaited
-    // before anything else lets go.
-    const stopped = g.order.indexOf('agentUploadStore.stopSweeping');
-    const drained = g.order.indexOf('agentUploadStore.drainSweep');
+    // This is the eviction path: the next activation of the same tenant
+    // builds a new graph over the SAME staging and workspace folders, so a
+    // sweep left running from this one would be walking them under it. The
+    // sweeps (the workspaces' tmp folders, uploads, download links) are jobs:
+    // stopping the jobs tells each run in flight to stop and waits for it,
+    // before the commit worker and long before the pool goes.
+    const stopped = g.order.indexOf('state.jobs.stop');
     expect(stopped).toBeGreaterThanOrEqual(0);
-    expect(stopped).toBeLessThan(drained);
-    expect(drained).toBeLessThan(g.order.indexOf('db.end'));
+    expect(stopped).toBeLessThan(g.order.indexOf('commitWorker.stop'));
+    expect(stopped).toBeLessThan(g.order.indexOf('db.end'));
   });
 
-  it('stops the workspaces\' tmp sweep with the graph: the timer cleared, the sweep in flight awaited before the pool goes', async () => {
+  it('closes the state connection after the commit worker and before the pool', async () => {
     const g = graph();
-    const tmpSweeper = {
-      stopSweeping() {
-        g.order.push('tmpSweeper.stopSweeping');
-      },
-      async drainSweep() {
-        g.order.push('tmpSweeper.drainSweep');
-      },
-    };
-    await stopCore({ ...g.core, tmpSweeper } as never);
-    const stopped = g.order.indexOf('tmpSweeper.stopSweeping');
-    const drained = g.order.indexOf('tmpSweeper.drainSweep');
-    expect(stopped).toBeGreaterThanOrEqual(0);
-    expect(stopped).toBeLessThan(drained);
-    expect(drained).toBeLessThan(g.order.indexOf('db.end'));
+    await stopCore(g.core as never);
+    // A commit in flight runs under a lock held through that connection, so
+    // it goes after the worker has finished; its last signals leave on the
+    // pool, so it goes before the pool does.
+    const closed = g.order.indexOf('state.stop');
+    expect(closed).toBeGreaterThan(g.order.indexOf('commitWorker.stop'));
+    expect(closed).toBeLessThan(g.order.indexOf('db.end'));
   });
 
   it('forgets the graph\'s secrets scope, so a descriptor that outlives it resolves nothing', async () => {
@@ -549,12 +685,12 @@ describe('stopCore', () => {
     await stopCore(core as never);
     expect(g.order).toEqual([
       'pluginJoinRequestJobs.stopSweeping',
-      'agentUploadStore.stopSweeping',
       'versionControlService.stopTidying',
       'pluginJoinRequestJobs.drain',
-      'agentUploadStore.drainSweep',
+      'state.jobs.stop',
       'versionControlService.drainTidy',
       'commitWorker.stop',
+      'state.stop',
       'db.end',
     ]);
   });
@@ -592,12 +728,12 @@ describe('stopCore', () => {
     await stopCore(core as never, { deadlineMs: 50 });
     expect(g.order).toEqual([
       'pluginJoinRequestJobs.stopSweeping',
-      'agentUploadStore.stopSweeping',
       'startupRetry.stop',
       'versionControlService.stopTidying',
       'pluginJoinRequestJobs.drain',
-      'agentUploadStore.drainSweep',
+      'state.jobs.stop',
       'versionControlService.drainTidy',
+      'state.stop',
       'db.end',
     ]);
   });

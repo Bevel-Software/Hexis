@@ -6,6 +6,7 @@ import { DEFAULT_KB_LAYOUT, type AuthUser, type IVersionControlService, type KbL
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { WorkspaceMutex } from '../../kb-fs/index.js';
+import { LOCKS } from '../../../contracts/locks.js';
 import { KbPluginSource } from '../../plugins/index.js';
 import { CLAIM_TTL_MS, StarterPackError, StarterPackService, commitSubjectOf, summaryOf } from '../starter-pack.service.js';
 
@@ -63,7 +64,7 @@ function harness({
   };
   const kb = testKbContext({ kbDirName: KB, layout });
   // The plugin creation's identity lock, as `PluginProvisionService.withIdentities` keys it.
-  const locks = new WorkspaceMutex();
+  const locks = new WorkspaceMutex(LOCKS.plugin);
   /** The keys the service asked for, in order — noted before the lock is granted. */
   const lockRequests: string[] = [];
   const pluginLocks = {
@@ -111,7 +112,9 @@ function harness({
     settings: settings as never,
     accessControl,
     events,
-    choosing: new WorkspaceMutex(),
+    // The two locks as the composition root makes them: a choice is taken
+    // first, a plugin's name inside it, which is their order.
+    choosing: new WorkspaceMutex(LOCKS.starterPack),
   });
   return { svc, store, settings, locks, lockRequests, versionControl, events, accessControl, unreadable };
 }

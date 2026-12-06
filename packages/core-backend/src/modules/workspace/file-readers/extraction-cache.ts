@@ -34,8 +34,8 @@ const DEFAULT_MAX_TOTAL_BYTES = 512 * 1024 * 1024; // 512MB
  * FORMAT never return the wrong extractor's output). One JSON file per entry
  * (`<key>.json` holding the `{ summary, text }`, or a failure's
  * `{ failed, message, until? }`), under a dedicated root
- * that — like the spill
- * store's — sits BESIDE the workspaces root, never inside a workspace and
+ * that — like the agent
+ * uploads' — sits BESIDE the workspaces root, never inside a workspace and
  * never committed.
  *
  * Bounding: writes best-effort prune OLDEST-MTIME entries until the total

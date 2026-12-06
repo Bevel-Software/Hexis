@@ -98,6 +98,8 @@ async function makeHarness(opts: HarnessOpts = {}) {
 
   const workspaceService = {
     getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: workspaceIdForBranch(branch) })),
+    // A request's branch is opened to be read and saved to: no checkout is asked for.
+    openForReading: vi.fn(async (branch: string) => ({ id: workspaceIdForBranch(branch) })),
     readFile: vi.fn(async (wsId: string, p: string) => {
       const text = wsId === LIVE_WS ? liveRules : branchRules;
       if (text === null) throw absent;
