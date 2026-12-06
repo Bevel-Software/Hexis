@@ -5,7 +5,14 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-import { buildKbRepository, formatReport, generateKb, measureAccessMap, type MeasureOptions } from './access-map-measure.js';
+import {
+  buildKbRepository,
+  formatReport,
+  generateKb,
+  measureAccessMap,
+  MeasureSetupError,
+  type MeasureOptions,
+} from './access-map-measure.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -52,6 +59,18 @@ describe('access-map measurement, at a small size', () => {
     const text = formatReport(r);
     for (const label of ['R, places that declare access', 'head map in memory', 'stored seed row', 'single read check', 'batch check', 'first map built cold', 'no access change', 'one access change']) {
       expect(text).toContain(label);
+    }
+  });
+
+  it('refuses to start without git, in a sentence that says so', async () => {
+    const pathBefore = process.env.PATH;
+    process.env.PATH = '';
+    try {
+      const refused = await measureAccessMap(SMALL).catch((err: unknown) => err);
+      expect(refused).toBeInstanceOf(MeasureSetupError);
+      expect((refused as Error).message).toMatch(/^git was not found on the PATH: .*needs git\.$/);
+    } finally {
+      process.env.PATH = pathBefore;
     }
   });
 

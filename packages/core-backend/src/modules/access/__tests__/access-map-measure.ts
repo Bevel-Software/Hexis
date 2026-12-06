@@ -510,7 +510,7 @@ export function formatReport(r: MeasureReport): string {
   const p = r.places;
   const t = (x: Timing) => `median ${x.medianMs} ms, p95 ${x.p95Ms} ms over ${x.rounds} rounds`;
   const phase = (x: AtRefPhase) =>
-    `${x.commits} commits: ${x.modelsBuilt} access models built, heap grew ${mb(x.heapGrowthBytes)}, ${x.totalMs} ms in all`;
+    `${x.commits} commits: ${x.modelsBuilt} access model${x.modelsBuilt === 1 ? '' : 's'} built, heap grew ${mb(x.heapGrowthBytes)}, ${x.totalMs} ms in all`;
   return [
     `Access map measured on a synthetic knowledge base (seed ${r.options.seed})`,
     `  files                         ${r.files} (bulk folder of ${r.options.bulk}), head ${r.headCommit.slice(0, 12)}, built in ${r.generateMs} ms`,
