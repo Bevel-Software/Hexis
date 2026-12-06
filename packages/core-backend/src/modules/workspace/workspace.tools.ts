@@ -170,8 +170,8 @@ async function assertCanRead(gate: ReadGate, wsPath: string): Promise<void> {
  * read names every subfolder. Whether a folder may be listed at all is
  * decided before this runs, by `list_files`'s read gate on the requested
  * path; a subfolder the caller may not read answers that denial when it is
- * listed itself. This is the AGENT's inclusion policy and differs from the
- * explorer tree, which hides restricted directories outright. Uses the FULL `canReadBatch`
+ * listed itself. This is the AGENT's inclusion policy; the explorer tree
+ * keeps its own (`WorkspaceService.buildFileTree`). Uses the FULL `canReadBatch`
  * (per-node frontmatter honoured), via the shared `resolveReadableMap`. One
  * batched ACL load per directory.
  */
