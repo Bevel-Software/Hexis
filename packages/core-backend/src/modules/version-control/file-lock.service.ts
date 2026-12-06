@@ -64,6 +64,9 @@ import type { AcquireLockResult, AuthUser, FileLock } from '@bevel-software/plat
 import { VersionControlValidationError } from '../../shared/domain-errors.js';
 import { canonicalFileIdentity } from '../../shared/canonical-file-identity.js';
 import { branchForWorkspaceId, canonicalWorkspaceId } from '../../shared/workspace-id.js';
+import { WorkspaceMutex } from '../kb-fs/index.js';
+import { LOCK_REFUSED, type IKeyedLock } from '../../contracts/state/index.js';
+import { LOCKS } from '../../contracts/locks.js';
 
 /**
  * Lock lifetime without a heartbeat. The client is expected to heartbeat
@@ -101,23 +104,27 @@ function rowToFileLock(row: typeof fileLocks.$inferSelect): FileLock {
 }
 
 export class FileLockService {
-  constructor(private readonly db: Database) {}
+  /**
+   * Whether edit locks may be granted on a branch, as the deployment's
+   * `branch-editing` lock: an acquire holds the branch SHARED for as long as
+   * its row is being written, and a deletion holds it exclusively. So no
+   * lock is granted on a branch being deleted (a deletion checks that no
+   * save is landing and then removes the branch, and a save that took its
+   * lock in between would be lost with the checkout), and a deletion waits
+   * for every acquire already under way, whichever server-worker it runs on.
+   */
+  private readonly editing: WorkspaceMutex;
 
   /**
-   * Branches being deleted right now, with how many deletions hold each. No
-   * lock is granted on them: a deletion checks that no save is landing and
-   * then removes the branch, and a save that took its lock in between would
-   * be lost with the checkout. See `whileNoneAcquired`.
+   * @param state.locks The deployment's lock, shared by every server-worker. Absent (a harness), the gate
+   *   between acquiring and deleting holds inside this process only.
    */
-  private readonly closing = new Map<string, number>();
-
-  /**
-   * Acquires on each branch that passed the `closing` check and have not
-   * settled yet. `whileNoneAcquired` waits for them: one whose row is still
-   * being written when a deletion starts would otherwise land after the
-   * deletion's last check.
-   */
-  private readonly acquiring = new Map<string, Set<Promise<unknown>>>();
+  constructor(
+    private readonly db: Database,
+    state: { locks?: IKeyedLock } = {},
+  ) {
+    this.editing = new WorkspaceMutex(LOCKS.branchEditing, state.locks);
+  }
 
   /**
    * Run `fn` while no lock can be acquired on `branch`, once every acquire
@@ -126,15 +133,7 @@ export class FileLockService {
    * and the deletion meets no save that started in between.
    */
   async whileNoneAcquired<T>(branch: string, fn: () => Promise<T>): Promise<T> {
-    this.closing.set(branch, (this.closing.get(branch) ?? 0) + 1);
-    try {
-      await Promise.allSettled([...(this.acquiring.get(branch) ?? [])]);
-      return await fn();
-    } finally {
-      const n = (this.closing.get(branch) ?? 1) - 1;
-      if (n > 0) this.closing.set(branch, n);
-      else this.closing.delete(branch);
-    }
+    return this.editing.run(branch, fn);
   }
 
   /**
@@ -167,23 +166,17 @@ export class FileLockService {
   ): Promise<AcquireLockResult> {
     const targetPath = canonicalFileIdentity(rawPath);
     const workspaceId = canonicalWorkspaceId(rawWorkspaceId);
-    if (this.closing.has(branch)) {
+    const result = await this.editing.tryShared(branch, () =>
+      this.acquireUnchecked(workspaceId, branch, targetPath, user, opts),
+    );
+    if (result === LOCK_REFUSED) {
       throw new VersionControlValidationError(`"${branch}" is being deleted, so "${targetPath}" cannot be held for editing.`, {
         kind: 'branch-being-deleted',
         branch,
         path: targetPath,
       });
     }
-    const pending = this.acquireUnchecked(workspaceId, branch, targetPath, user, opts);
-    const inFlight = this.acquiring.get(branch) ?? new Set<Promise<unknown>>();
-    inFlight.add(pending);
-    this.acquiring.set(branch, inFlight);
-    try {
-      return await pending;
-    } finally {
-      inFlight.delete(pending);
-      if (inFlight.size === 0 && this.acquiring.get(branch) === inFlight) this.acquiring.delete(branch);
-    }
+    return result;
   }
 
   /** `acquire` past the deletion gate. */

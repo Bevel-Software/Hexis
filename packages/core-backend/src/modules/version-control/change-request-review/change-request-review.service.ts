@@ -23,8 +23,10 @@ import {
   VersionControlDomainError,
   VersionControlValidationError,
 } from '../../../shared/domain-errors.js';
+import { SourceHeadMovedError } from '../source-head-moved-error.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import { canonicalEmail, hashEmail } from '../../../shared/email-identity.js';
+import { holdMaker, madeByColumns, writeNamingActor } from '../made-by.js';
 import type {
   IChangeRequestReviewService,
   MergeGateInput,
@@ -51,6 +53,14 @@ const MERGE_METHOD = 'merge' as const;
  * "nothing to apply".
  */
 const NOTHING_TO_APPROVE = 'This pull request has no file changes to approve.';
+/**
+ * The hard block a request earns when its branch was pushed to after the gate
+ * read it. It names no file: what changed is for the caller to read again,
+ * under their own access.
+ */
+const REQUEST_CHANGED_SINCE_GATE =
+  'This request changed after its approvals were checked, so it was not applied. ' +
+  'Open it again to see what changed, then apply it once more.';
 const EVERYONE_CANONICAL = 'everyone';
 
 /**
@@ -126,8 +136,8 @@ class ApprovalAuthError extends VersionControlDomainError {
  * made then are that new person's.
  */
 class ApprovalAccountGoneError extends VersionControlDomainError {
-  constructor() {
-    super('This account no longer exists — sign in again to approve.', 401, {
+  constructor(message = 'This account no longer exists — sign in again to approve.') {
+    super(message, 401, {
       kind: 'approval-account-erased',
     });
     this.name = 'ApprovalAccountGoneError';
@@ -344,13 +354,49 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       .from(prFileApprovals)
       .where(eq(prFileApprovals.prNumber, prNumber));
 
+    // A bot's approval is judged by the resolver itself, on the same base ref:
+    // the eligible lists name people, and a bot is usually granted through
+    // `everyone` or `Agents`, which name nobody. Unresolved means not counted.
+    const botCanWriteByPath = new Map<string, Map<string, boolean>>();
+    if (workspaceId) {
+      const botApprovers = new Set(
+        rows
+          .filter((r) => r.headSha === headSha)
+          .map((r) => r.approverEmail.toLowerCase())
+          .filter((email) => this.accessControl.isBot(email)),
+      );
+      for (const email of botApprovers) {
+        try {
+          const batch = await this.accessControl.canWriteBatchAtRef(workspaceId, baseRef, email, paths);
+          if (batch) botCanWriteByPath.set(email, batch);
+        } catch (err) {
+          if (err instanceof AccessUnreadableError) throw err;
+          log.warn(`canWriteBatchAtRef failed for PR #${prNumber} (for a bot's approval):`, { err });
+        }
+      }
+    }
+
     return files.map((file): FileApprovalState => {
       const eligible = eligibilityByPath.get(file.path) ?? {
         roles: [],
         users: [] as { name: string; email: string }[],
         emails: new Set<string>(),
       };
-      const pathRows = rows.filter((r) => r.path === file.path);
+      // In a fixed order, never the one the query happened to return (Postgres
+      // may answer from the unique index, which runs by head sha): approvals
+      // given at earlier heads first, then those at the current head, each by
+      // when it was given. `approvedAt` alone cannot order them: a carried
+      // approval keeps its original time. Ties go by approver, then head: the
+      // row's unique key, so no two rows compare equal.
+      const pathRows = rows
+        .filter((r) => r.path === file.path)
+        .sort(
+          (a, b) =>
+            Number(a.headSha === headSha) - Number(b.headSha === headSha) ||
+            a.approvedAt.getTime() - b.approvedAt.getTime() ||
+            a.approverEmail.localeCompare(b.approverEmail) ||
+            a.headSha.localeCompare(b.headSha),
+        );
 
       const approvedBy: FileApprovalEntry[] = pathRows.map((r) => ({
         email: r.approverEmail,
@@ -370,17 +416,15 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       // explicitly-eligible writers in `emails` can approve.
       const everyoneCanApprove = eligible.roles.includes(EVERYONE_CANONICAL);
       const excludedEmails = eligible.excludedEmails ?? new Set<string>();
-      const hasEligibleApproval =
-        (everyoneCanApprove || eligible.emails.size > 0) &&
-        pathRows.some(
-          (r) => {
-            const approverEmail = r.approverEmail.toLowerCase();
-            if (r.headSha !== headSha) return false;
-            return everyoneCanApprove
-              ? !excludedEmails.has(approverEmail)
-              : eligible.emails.has(approverEmail);
-          },
-        );
+      const hasEligibleApproval = pathRows.some((r) => {
+        const approverEmail = r.approverEmail.toLowerCase();
+        if (r.headSha !== headSha) return false;
+        if (this.accessControl.isBot(approverEmail)) {
+          return botCanWriteByPath.get(approverEmail)?.get(file.path) === true;
+        }
+        if (eligible.emails.has(approverEmail)) return true;
+        return everyoneCanApprove && !excludedEmails.has(approverEmail);
+      });
 
       const state = {
         path: file.path,
@@ -427,7 +471,6 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     );
     if (canApprove === null) throw new ApprovalAuthError('no-eligible-approvers');
     if (!canApprove) throw new ApprovalAuthError('not-eligible');
-    const callerEmail = canonicalEmail(user.email);
 
     // Unique index on (prNumber, path, approverEmail, headSha) makes this
     // idempotent — `onConflictDoNothing` turns a double-click into a no-op.
@@ -458,14 +501,22 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
         .where(eq(users.id, user.id))
         .limit(1);
       if (!account) throw new ApprovalAccountGoneError();
+      // A bot's approval names the person behind it too, and their erasure
+      // rewrites that name under this same lock: asked here as well
+      // (`holdMaker`, as every record that names them asks), so an erasure
+      // that committed first is not undone by this insert.
+      await holdMaker(tx, user.madeBy);
+      const approver = canonicalEmail(user.email);
       await tx
         .insert(prFileApprovals)
         .values({
           prNumber,
           path,
-          approverEmail: callerEmail,
-          approverEmailBidx: callerEmail,
+          approverEmail: approver,
+          approverEmailBidx: approver,
           approverName: user.name,
+          // A bot approving: the person behind the bot is in the approval too.
+          ...madeByColumns(user.madeBy),
           headSha,
         })
         .onConflictDoNothing();
@@ -497,6 +548,11 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       .update(prFileApprovals)
       .set({ approverEmail: erased.email, approverEmailBidx: erased.email, approverName: erased.name })
       .where(eq(prFileApprovals.approverEmailBidx, email));
+    // The person behind a bot's approvals, erased the same way.
+    await tx
+      .update(prFileApprovals)
+      .set({ madeByEmail: erased.email, madeByEmailBidx: erased.email, madeByName: erased.name })
+      .where(eq(prFileApprovals.madeByEmailBidx, email));
   }
 
   /**
@@ -522,7 +578,21 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     prTitle: string,
     baseBranch: string,
     workspaceId: string,
-    opts: { bypass?: boolean } = {},
+    opts: {
+      bypass?: boolean;
+      /**
+       * A further check of the merge, run where the git layer runs its own:
+       * inside the merge's reservation, against the target and source commits
+       * this attempt actually merges (see `GitService.mergeChangeRequest`), in
+       * the clone the merge runs in (`workspaceId`), which holds both commits.
+       * Throwing a domain error refuses the merge, and the refusal reaches
+       * the caller as it was thrown; any other error is a failed merge.
+       * Not called when this attempt merges nothing because an earlier one
+       * already merged and failed to record it (`finalizeAlreadyApplied`):
+       * that merge passed the check when it ran.
+       */
+      authorize?: (target: { sha: string; sourceSha: string; changedPaths: string[]; workspaceId: string }) => Promise<void>;
+    } = {},
   ): Promise<MergePrResult> {
     assertValidPrNumber(prNumber);
     if (!headSha) throw new VersionControlValidationError('head sha is required');
@@ -586,19 +656,23 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       ]);
     }
 
-    const triggeredByEmail = canonicalEmail(user.email);
-    const [logRow] = await this.db
-      .insert(prMergeLog)
-      .values({
-        prNumber,
-        triggeredByEmail,
-        triggeredByEmailBidx: triggeredByEmail,
-        triggeredByName: user.name,
-        headShaAtMerge: headSha,
-        mergeMethod: MERGE_METHOD,
-        succeeded: false,
-      })
-      .returning({ id: prMergeLog.id });
+    // Who started it (`writeNamingActor`: a bot at the address its row has now).
+    const [logRow] = await writeNamingActor(this.db, user, async (q, triggeredByEmail) =>
+      q
+        .insert(prMergeLog)
+        .values({
+          prNumber,
+          triggeredByEmail,
+          triggeredByEmailBidx: triggeredByEmail,
+          triggeredByName: user.name,
+          // A bot merging: the person behind the bot is in the merge's history too.
+          ...madeByColumns(user.madeBy),
+          headShaAtMerge: headSha,
+          mergeMethod: MERGE_METHOD,
+          succeeded: false,
+        })
+        .returning({ id: prMergeLog.id })
+    );
 
     // Attribution lives on the merge commit itself (authored as the human
     // triggerer). When bypass is used, the bypassed warnings are appended so the
@@ -618,6 +692,9 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     // caller-resolvable precondition (ChangeRequestConflictsError, 409).
     const baseWorkspace = await this.workspaceService.getOrCreateForBranch(cr.targetBranch);
     let mergeResult: Awaited<ReturnType<GitService['mergeChangeRequest']>>;
+    // A refusal from the check below is the caller's answer, not a failed
+    // merge: kept apart so it is not rewrapped as one.
+    let refusal: unknown = null;
     try {
       mergeResult = await this.git.mergeChangeRequest(
         baseWorkspace.id,
@@ -627,10 +704,44 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
         user,
         // Named so a merge that finds nothing to merge can tell an empty request
         // apart from one a previous attempt already merged and failed to record
-        // (see `ownMergeCommitOn`).
-        { appliedChangeNumber: prNumber, appliedChangeTitle: cr.title },
+        // (see `ownMergeCommitOn`),
+        // and pinned to the head the gate above judged: the approvals are for
+        // that commit, so a push that lands after the caller read the request
+        // is refused here, never merged on their strength.
+        {
+          appliedChangeNumber: prNumber,
+          appliedChangeTitle: cr.title,
+          expectedSourceHead: headSha,
+          // The caller's own check, asked inside the merge's reservation at
+          // the commits this attempt merges.
+          authorize: async (target) => {
+            try {
+              await opts.authorize?.({ ...target, workspaceId: baseWorkspace.id });
+            } catch (err) {
+              // Only a refusal is the caller's answer. A git or infrastructure
+              // failure inside the check takes the redacted path below, like
+              // any other failure of the merge.
+              if (err instanceof VersionControlDomainError) refusal = err;
+              throw err;
+            }
+          },
+        },
       );
     } catch (err) {
+      if (err instanceof SourceHeadMovedError) {
+        await this.db
+          .update(prMergeLog)
+          .set({ succeeded: false, completedAt: new Date(), error: 'the source branch moved after the gate read it' })
+          .where(eq(prMergeLog.id, logRow.id));
+        throw new MergeBlockedError([REQUEST_CHANGED_SINCE_GATE]);
+      }
+      if (err === refusal) {
+        await this.db
+          .update(prMergeLog)
+          .set({ succeeded: false, completedAt: new Date(), error: err instanceof Error ? err.message : String(err) })
+          .where(eq(prMergeLog.id, logRow.id));
+        throw err;
+      }
       const redacted = redactTokens(err instanceof Error ? err.message : String(err), this.git.credentials?.token());
       await this.db
         .update(prMergeLog)
@@ -776,23 +887,27 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     // merge path logs its own: a log write that fails must not leave a request
     // recorded as merged with no attempt behind it, and failing here fails
     // before anything is committed, so the retry is clean (cubic P2 on #347).
-    const triggeredByEmail = canonicalEmail(user.email);
-    const [logRow] = await this.db
-      .insert(prMergeLog)
-      .values({
-        prNumber,
-        triggeredByEmail,
-        triggeredByEmailBidx: triggeredByEmail,
-        triggeredByName: user.name,
-        headShaAtMerge: headSha,
-        mergeMethod: MERGE_METHOD,
-        succeeded: false,
-        // Not an error — the one thing a reader of this row has to know is that
-        // no merge was performed under it, because it had already been
-        // performed. Written at the start so it survives a crash in between.
-        error: `Finalizing an earlier attempt's merge commit ${own}; nothing is merged by this one.`,
-      })
-      .returning({ id: prMergeLog.id });
+    // Who started it (`writeNamingActor`: a bot at the address its row has now).
+    const [logRow] = await writeNamingActor(this.db, user, async (q, triggeredByEmail) =>
+      q
+        .insert(prMergeLog)
+        .values({
+          prNumber,
+          triggeredByEmail,
+          triggeredByEmailBidx: triggeredByEmail,
+          triggeredByName: user.name,
+          // A bot merging: the person behind the bot is in the merge's history too.
+          ...madeByColumns(user.madeBy),
+          headShaAtMerge: headSha,
+          mergeMethod: MERGE_METHOD,
+          succeeded: false,
+          // Not an error — the one thing a reader of this row has to know is that
+          // no merge was performed under it, because it had already been
+          // performed. Written at the start so it survives a crash in between.
+          error: `Finalizing an earlier attempt's merge commit ${own}; nothing is merged by this one.`,
+        })
+        .returning({ id: prMergeLog.id })
+    );
 
     // Same CAS as the merge path: a concurrent finalization wins and we say so
     // rather than overwriting its terminal state.
@@ -972,6 +1087,10 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
           // column is written with what it is the index of.
           approverEmailBidx: r.approverEmail,
           approverName: r.approverName,
+          // A bot's approval keeps the person behind it (as above for the index).
+          madeByEmail: r.madeByEmail,
+          madeByEmailBidx: r.madeByEmail,
+          madeByName: r.madeByName,
           headSha: toHeadSha,
           approvedAt: r.approvedAt,
         }));
@@ -1037,8 +1156,6 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     assertValidPath(path);
     if (!headSha) throw new VersionControlValidationError('head sha is required');
 
-    const callerEmail = canonicalEmail(user.email);
-
     // Only revoke the caller's OWN approval — never someone else's. Filter on
     // (PR, path, approverEmail) without pinning the SHA so a user revoking
     // after a force-push can drop their stale row in one click.
@@ -1048,6 +1165,7 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     // the new one, and a delete that interleaved with that copy would be
     // undone by it — the revoked approval would come back at the new head.
     await this.withApprovalLock(prNumber, async (tx) => {
+      const callerEmail = canonicalEmail(user.email);
       await tx
         .delete(prFileApprovals)
         .where(

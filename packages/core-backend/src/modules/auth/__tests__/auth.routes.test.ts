@@ -4,6 +4,7 @@ import type { Server } from 'node:http';
 import { createAuthRoutes, type AuthRoutesOptions } from '../auth.routes.js';
 import { PasswordChangedMeanwhileError, PasswordRefusedError, type AuthService } from '../auth.service.js';
 import { AUTH_COOKIE_NAME } from '../auth.middleware.js';
+import { MemorySharedState } from '../../../state-memory/index.js';
 
 const authService = {
   loginWithPassword: vi.fn(async () => {
@@ -29,10 +30,17 @@ afterEach(() => {
   server?.close();
 });
 
-async function listen(options?: AuthRoutesOptions): Promise<string> {
+async function listen(options?: Partial<AuthRoutesOptions>): Promise<string> {
   const app = express();
   app.use(express.json());
-  app.use('/api', createAuthRoutes(authService, fakeAuthMiddleware, [], true, options));
+  app.use(
+    '/api',
+    createAuthRoutes(authService, fakeAuthMiddleware, [], true, {
+      shared: new MemorySharedState(),
+      attemptKeySecret: 'a-secret',
+      ...options,
+    }),
+  );
   await new Promise<void>((resolve) => {
     server = app.listen(0, resolve);
   });
@@ -74,6 +82,60 @@ describe('auth routes — rate limiting', () => {
     expect((await postLogin(base, 'alice@example.com', 'right')).status).toBe(200);
     // Budget is fresh again — failures start counting from zero.
     expect((await postLogin(base, 'alice@example.com')).status).toBe(401);
+  });
+
+  /**
+   * The attempt counts are kept in the deployment's shared state, which is
+   * the database. When it cannot be reached the attempt is neither let
+   * through uncounted nor left to the framework's own error page: the route
+   * answers, in its own words, and the password is never tried.
+   */
+  it('answers 503 in its own words when an attempt cannot be counted, and does not try the password', async () => {
+    const down = new MemorySharedState();
+    const shared = {
+      store: down.store.bind(down),
+      sweepExpired: down.sweepExpired.bind(down),
+      counter: () => ({
+        increment: async () => {
+          throw new Error('connection refused');
+        },
+        reset: async () => undefined,
+      }),
+    } as unknown as AuthRoutesOptions['shared'];
+    const base = await listen({ shared });
+
+    const login = await postLogin(base, 'alice@example.com');
+    expect(login.status).toBe(503);
+    expect(await login.json()).toEqual({ error: 'This cannot be done right now. Try again in a moment.' });
+    expect(authService.loginWithPassword).not.toHaveBeenCalled();
+
+    const change = await fetch(`${base}/api/auth/change-password`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ currentPassword: 'a', newPassword: 'b' }),
+    });
+    expect(change.status).toBe(503);
+  });
+
+  /** A sign-in that succeeded is answered whether or not its attempt count can be cleared, and without waiting for it. */
+  it('answers a successful login without waiting for the attempt count to be cleared', async () => {
+    const real = new MemorySharedState();
+    const shared = {
+      store: real.store.bind(real),
+      sweepExpired: real.sweepExpired.bind(real),
+      counter: (declaration: Parameters<MemorySharedState['counter']>[0]) => ({
+        ...real.counter(declaration),
+        increment: real.counter(declaration).increment,
+        // Never answers: a state connection that stalled.
+        reset: () => new Promise<void>(() => undefined),
+      }),
+    } as unknown as AuthRoutesOptions['shared'];
+    const base = await listen({ shared });
+    vi.mocked(authService.loginWithPassword).mockResolvedValueOnce({
+      token: 'jwt',
+      user: { id: 'user-1', email: 'alice@example.com', name: 'Alice' },
+    });
+    expect((await postLogin(base, 'alice@example.com', 'right')).status).toBe(200);
   });
 
   it('429s change-password per account after repeated failures', async () => {

@@ -19,3 +19,10 @@ export type { IChangeRequestReviewService } from './change-request-review/change
 export { sanitizeError } from './sanitize-error.js';
 export type { VersionControlHooks } from './version-control-hooks.js';
 export type { VersionControlService } from './version-control.service.js';
+// The saves table and the bundler are built by the composition root, from
+// their files. They are offered here only for the suites of other modules
+// that stand in for it (a draft's saves made its commits, on real git), as
+// `NodeGitRunner` is. The mirror and the two workers have no such reader.
+export { DraftSavesService, type DraftSave, type DraftFileMode, type RecordDraftSaveInput } from './draft-saves.service.js';
+export type { MirrorPass } from './draft-mirror.js';
+export { DraftBundler, type BundleOutcome, type BundledCommit } from './draft-bundler.js';

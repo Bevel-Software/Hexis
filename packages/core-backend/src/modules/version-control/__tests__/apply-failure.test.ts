@@ -26,7 +26,6 @@ import { VersionControlService } from '../version-control.service.js';
 import { APPLY_FAILURE_REASON_WITHHELD, createVersionControlRoutes } from '../version-control.routes.js';
 import { VersionControlDomainError, VersionControlValidationError } from '../../../shared/domain-errors.js';
 import { openChangeGate } from '../../../__tests__/open-change-gate.js';
-import { mergeFromOriginDouble } from './merge-from-origin-double.js';
 
 /**
  * A failed apply used to reach ONE person: the merge route answered the user
@@ -51,6 +50,7 @@ interface RouteHarness {
     beginApplyAttempt: ReturnType<typeof vi.fn>;
     endApplyAttempt: ReturnType<typeof vi.fn>;
     recordApplyFailure: ReturnType<typeof vi.fn>;
+    bundleChangeRequestSource: ReturnType<typeof vi.fn>;
   };
 }
 
@@ -59,6 +59,8 @@ async function routeHarness(
   opts: {
     touchedNodePaths?: string[];
     canReadBatch?: (paths: string[]) => Promise<Map<string, boolean>>;
+    /** The source draft's bundle of its saves held in the database. */
+    bundle?: () => Promise<void>;
   } = {},
 ): Promise<RouteHarness> {
   const emitted: VersionControlEvent[] = [];
@@ -76,6 +78,7 @@ async function routeHarness(
     beginApplyAttempt: vi.fn(() => 1),
     endApplyAttempt: vi.fn(),
     recordApplyFailure: vi.fn(async () => true),
+    bundleChangeRequestSource: vi.fn(opts.bundle ?? (async () => {})),
   };
   const app = express();
   app.use(express.json());
@@ -225,6 +228,35 @@ describe('POST /workflow/change-requests/:n/merge — a failed apply reaches eve
     );
   });
 
+  it("makes the source draft's saves held in the database its commits before the request is read to be applied", async () => {
+    h = await routeHarness(async () => ({ kind: 'merged', result: {} }));
+    await post(h.baseUrl);
+    await vi.waitFor(() => expect(h!.versionControl.mergeChangeRequest).toHaveBeenCalled());
+    expect(h.versionControl.bundleChangeRequestSource).toHaveBeenCalledWith(7);
+    // The clicker's own view of the request first, then the bundle, then the request read again at what was bundled.
+    const read = h.versionControl.getChangeRequestDetail.mock.invocationCallOrder;
+    const bundled = h.versionControl.bundleChangeRequestSource.mock.invocationCallOrder[0]!;
+    expect(read).toHaveLength(2);
+    expect(read[0]!).toBeLessThan(bundled);
+    expect(bundled).toBeLessThan(read[1]!);
+    expect(read[1]!).toBeLessThan(h.versionControl.mergeChangeRequest.mock.invocationCallOrder[0]!);
+  });
+
+  it('applies nothing when those saves cannot be made commits, and withholds the why from a clicker not yet shown to read the request', async () => {
+    h = await routeHarness(async () => ({ kind: 'merged', result: {} }), {
+      bundle: async () => {
+        // A refusal with words of its own, which name a file: the kind whose words would be shown to one who may read it.
+        throw new VersionControlDomainError('push to KnowledgeBase/Secret.md refused', 409, { kind: 'push-refused' });
+      },
+    });
+    await post(h.baseUrl);
+    await vi.waitFor(() => expect(h!.emitted.some((e) => e.kind === 'change-request-merge-failed')).toBe(true));
+    expect(JSON.stringify(h.emitted)).not.toContain('Secret.md');
+    // Said in place of the why, to a clicker not shown to read the request's files.
+    expect(h.emitted.find((e) => e.kind === 'change-request-merge-failed')).toMatchObject({ reason: APPLY_FAILURE_REASON_WITHHELD });
+    expect(h.versionControl.mergeChangeRequest).not.toHaveBeenCalled();
+  });
+
   it('a landed apply records no failure', async () => {
     // Resolve a deferred merge and await the route's own settle, so the negative
     // assertion runs after the background attempt has finished — not after a
@@ -326,8 +358,6 @@ function holds(condition: SQL, row: Row): boolean {
 function rowDb(seed: Partial<Row> = {}) {
   const row: Row = {
     number: 7,
-    source_branch: 'bo/suggestions',
-    target_branch: 'main',
     state: 'open',
     apply_failure_reason: null,
     apply_failure_conflicts: null,
@@ -340,11 +370,6 @@ function rowDb(seed: Partial<Row> = {}) {
   let pendingSet: Row = {};
   let pendingWhere: SQL | undefined;
   const chain = {
-    // A read (the open-request guard Update asks) answers the row when the
-    // condition holds for it, as the table would.
-    select: () => chain,
-    from: () => chain,
-    limit: async () => (pendingWhere && holds(pendingWhere, row) ? [{ number: row.number }] : []),
     update: () => chain,
     set: (values: Row) => {
       pendingSet = values;
@@ -587,23 +612,19 @@ describe('VersionControlService — a refusal clears when a change makes it obso
   function movingHead(seed: Partial<Row>, onMerge: (row: Row) => void = () => {}) {
     const store = rowDb(seed);
     const emitted: { kind: string }[] = [];
-    const moves = {
-      pull: vi.fn(async () => ({ treeChanged: false })),
-      push: vi.fn(async () => undefined),
-      hasUnpushedCommits: vi.fn(async () => true),
-    };
-    const refresh = mergeFromOriginDouble(moves);
     const { svc } = service(
       store.db,
       (e) => emitted.push(e as { kind: string }),
       { carryApprovalsForward: vi.fn(async () => 0) },
       {
         git: {
-          ...moves,
-          mergeFromOrigin: vi.fn(async (...args: Parameters<typeof refresh>) => {
+          pull: vi.fn(async () => ({ treeChanged: false })),
+          mergeFromOrigin: vi.fn(async () => {
             onMerge(store.row);
-            return refresh(...args);
+            return { kind: 'merged', alreadyUpToDate: false };
           }),
+          push: vi.fn(async () => undefined),
+          hasUnpushedCommits: vi.fn(async () => true),
           pathsChangedBetween: vi.fn(async () => []),
           // The head this test is named for: one sha before the merge,
           // another after it.

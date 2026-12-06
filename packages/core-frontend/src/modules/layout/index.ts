@@ -7,3 +7,6 @@ export { SETUP_COLUMN_HIDDEN_QUERY, TOOLBAR_STACK_QUERY } from './breakpoints';
 export { useMediaQuery } from './hooks/useMediaQuery';
 export { LayoutContext, useLayout } from './state/layout.context';
 export { setSidebarCollapsed, toggleSidebar, useSidebar } from './state/sidebar';
+// The inset every sidebar row starts at: an app's own rows above its folders
+// (`KnowledgeSurface`'s `nav`) line up with the tree by carrying it.
+export { SIDEBAR_ROW_INSET } from './components/SidebarFrame';

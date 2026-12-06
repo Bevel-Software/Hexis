@@ -8,6 +8,8 @@ import type { KbContext } from '../../shared/kb-context.js';
 import type { IAccessControl } from '../access/index.js';
 import type { ISkillService } from '../skills/index.js';
 import { TtlCache } from '../../shared/ttl-cache.js';
+import { InvalidationRelay } from '../../shared/invalidation-relay.js';
+import type { ISignal } from '../../contracts/state/index.js';
 import { canonicalRoleName, pluginPrincipalKey } from '../access-model/index.js';
 import type { PluginMembership } from './plugins.contract.js';
 import type { PluginSource } from './discovery/plugin-source.js';
@@ -116,15 +118,33 @@ export class PluginLinkIndex implements IPluginLinkIndex {
     /** Where plugins come from — the one discovery every catalog shares. */
     private readonly source: PluginSource,
     now: () => number = Date.now,
+    /** The deployment's signal, so a drop made on one server-worker reaches the others' copies. Absent: this copy only. */
+    signal?: ISignal,
   ) {
     this.cache = new TtlCache(CACHE_TTL_MS, now);
+    this.dropped = new InvalidationRelay<null>(
+      signal,
+      { name: 'plugin-links-dropped' },
+      () => this.invalidateLocal(),
+      () => this.invalidateLocal(),
+    );
   }
+
+  /** Tells the other server-workers when this one drops the index. */
+  private readonly dropped: InvalidationRelay<null>;
 
   private get kbDirName(): string {
     return this.kb.kbDirName;
   }
 
+  /** Drop the index, on this server-worker and on every other. For the code that made it stale. */
   invalidate(): void {
+    this.invalidateLocal();
+    this.dropped.announce(null);
+  }
+
+  /** Drop this server-worker's copy only. For a listener that already runs on every worker. */
+  invalidateLocal(): void {
     this.cache.invalidate();
   }
 

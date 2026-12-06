@@ -72,8 +72,7 @@ after a yes. It goes on a draft (`drafts-and-change-requests`):
   live yet: say so.
 - If what is already on that draft changes more than they likely meant (who
   owns a page, who may edit it), point it out and ask.
-- Otherwise a new `<you>/<topic>` draft. Ask before writing to
-  `{{defaultBranch}}`, even when you may.
+- Otherwise a new `<you>/<topic>` draft.
 
 Ask before opening a change request, then give its link: that is where they see
 the change in the app. Say once that the people who look after those pages

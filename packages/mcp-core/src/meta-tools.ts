@@ -2,11 +2,20 @@ import type { Tool as McpTool, CallToolResult } from '@modelcontextprotocol/sdk/
 import type { CodeModeUtcpClient } from '@utcp/code-mode';
 import { utcpNameToTsInterfaceName, findToolsByNames, sanitizeIdentifier } from './code-mode-names.js';
 import { chainExample, type ChainExample, type ChainExampleTool } from './chain-example.js';
-import { toCallToolResult, toolError, describeToolFailure, withTransportDetail, omitImagePayloads } from './results.js';
+import {
+  toCallToolResult,
+  toolError,
+  describeToolFailure,
+  withTransportDetail,
+  omitImagePayloads,
+  howToReadParked,
+  type ParkPort,
+} from './results.js';
 import { withCallExample } from './tool-interface.js';
 import { toolTitle } from './tool-title.js';
 import {
   CHAIN_TIMEOUT_DEFAULT_MS,
+  CHAIN_TIMEOUT_DESCRIPTION,
   CHAIN_TIMEOUT_MAX_MS,
   CHAIN_TIMEOUT_MIN_MS,
   runToolChain,
@@ -86,7 +95,7 @@ export const CHAIN_FAILURES_RULE = `Failures are answered, never dropped: a chai
 
 /** What a chain does with a result too large to return. Placed as {@link CHAIN_FAILURES_RULE} is. */
 export const CHAIN_LARGE_RESULTS_RULE =
-  'Large results: if the combined result+logs exceed `max_output_size` (default 200000 chars) the full JSON is spilled to a shared store and you get back a `__tool_chain_spill__/…` ref instead. Read it with `read_file` (pass that ref as `path`, any existing branch as `branch`, plus `offset`/`limit` to slice it), or better, re-run a narrower chain that returns only what you need.';
+  'Large results: if the combined result+logs exceed `max_output_size` (default 200000 chars) the full JSON is not returned. Where the server saves it, you get a `__tmp__/…` ref, yours alone: read it with `read_file` (the ref as `path`, any `branch`, plus `offset`/`limit`). Better, and the only way elsewhere: re-run a narrower chain.';
 
 /**
  * What a chained read of an IMAGE gives back. On a surface with the shared
@@ -207,9 +216,9 @@ export function codeModeMetaTools(
             type: 'integer',
             minimum: CHAIN_TIMEOUT_MIN_MS,
             maximum: CHAIN_TIMEOUT_MAX_MS,
-            description: `Timeout in ms (default ${CHAIN_TIMEOUT_DEFAULT_MS}, max ${CHAIN_TIMEOUT_MAX_MS}).`,
+            description: CHAIN_TIMEOUT_DESCRIPTION,
           },
-          max_output_size: { type: 'integer', minimum: 1000, maximum: 1000000, description: 'Max result+logs size in chars before spilling (default 200000, max 1000000).' },
+          max_output_size: { type: 'integer', minimum: 1000, maximum: 1000000, description: 'Max result+logs size in chars before it is saved instead of returned (default 200000, max 1000000).' },
         },
         required: ['code'],
         additionalProperties: false,
@@ -245,7 +254,7 @@ function withCallExamples(tools: McpTool[]): McpTool[] {
  * — or should need — the namespace.
  */
 export const META_TOOL_NAMES: ReadonlySet<string> = new Set(['list_tools', 'tools_info', CALL_TOOL_CHAIN_NAME]);
-/** Default cap on a `call_tool_chain` result's stringified size before it spills. */
+/** Default cap on a `call_tool_chain` result's stringified size before it is saved instead. */
 export const CALL_TOOL_CHAIN_MAX_OUTPUT = 200_000;
 
 /**
@@ -263,17 +272,6 @@ function utf8ByteLength(s: string): number {
 }
 
 /**
- * Where an oversized `call_tool_chain` payload goes. The hosted proxy hands in
- * the shared workspace spill store, whose refs `read_file` can read back. A
- * surface with nowhere to put it (the local server has no server-side store of
- * its own) passes nothing and gets a truncation notice instead — the caller is
- * told to narrow the chain rather than handed a ref that resolves nowhere.
- */
-export interface SpillPort {
-  write(json: string): Promise<{ ref: string; bytes: number }>;
-}
-
-/**
  * Handle a code-mode meta-tool. `list_tools`/`tools_info` reflect on the
  * client's discovered catalog; `call_tool_chain` runs the caller's JavaScript in
  * the client's isolated-vm, where every registered tool is reachable as
@@ -283,7 +281,13 @@ export async function dispatchMetaTool(
   client: CodeModeUtcpClient,
   name: string,
   args: Record<string, unknown>,
-  spill?: SpillPort,
+  /**
+   * Where an oversized `call_tool_chain` payload is saved. A surface with
+   * nowhere to save it (the local server) passes nothing and answers a
+   * truncation notice instead: the caller is told to narrow the chain rather
+   * than handed a ref that resolves nowhere.
+   */
+  park?: ParkPort,
 ): Promise<CallToolResult> {
   try {
     if (name === 'list_tools') {
@@ -336,7 +340,7 @@ export async function dispatchMetaTool(
         ? Math.min(CHAIN_TIMEOUT_MAX_MS, Math.max(CHAIN_TIMEOUT_MIN_MS, Math.trunc(args.timeout)))
         : CHAIN_TIMEOUT_DEFAULT_MS;
     // Clamp to [1000, 1_000_000] so a caller can't force oversized inline
-    // output past the spill.
+    // output past the save.
     const maxOutputSize =
       typeof args.max_output_size === 'number' && Number.isFinite(args.max_output_size)
         ? Math.min(1_000_000, Math.max(1_000, Math.trunc(args.max_output_size)))
@@ -362,37 +366,36 @@ export async function dispatchMetaTool(
     // image comes back as an omitted-image note instead (see omitImagePayloads);
     // the direct tool call is the sanctioned way to SEE an image.
     const result = omitImagePayloads(rawResult, 'result');
-    // Bound the payload: an external session has no ambient workspace, so an
-    // oversized result spills to the shared store and we return only a ref —
+    // Bound the payload: an oversized result is saved and answered by its ref,
     // parity with the in-process agent's `call_tool_chain`.
     if (JSON.stringify({ success: true, result, logs }).length <= maxOutputSize) {
       return toCallToolResult({ success: true, result, logs });
     }
     const fullJson = JSON.stringify({ result, logs }, null, 2);
-    if (!spill) {
+    if (!park) {
       return toCallToolResult({
         success: true,
         truncated: true,
-        // Bytes, not chars: the spill branch reports the store's byte count,
+        // Bytes, not chars: the saved branch reports the saved byte count,
         // and `result_bytes` must mean one thing across both paths.
         result_bytes: utf8ByteLength(fullJson),
         message:
           `Result+logs payload was ${fullJson.length} characters (exceeded max_output_size of ${maxOutputSize}), ` +
-          'and this server has no spill store to park it in. Re-run a narrower chain that returns only what you ' +
+          'and this server has nowhere to save it. Re-run a narrower chain that returns only what you ' +
           'need, or raise max_output_size.',
       });
     }
-    const { ref, bytes } = await spill.write(fullJson);
+    const saved = await park.write(fullJson);
     return toCallToolResult({
       success: true,
       truncated: true,
-      result_ref: ref,
-      result_bytes: bytes,
-      message: `Result+logs payload was ${fullJson.length} characters (exceeded max_output_size of ${maxOutputSize}). Full JSON saved to the shared spill store as \`${ref}\`. Read it back with \`read_file\` (pass that ref as \`path\`, any existing branch as \`branch\`, plus \`offset\`/\`limit\` to slice), or re-run a narrower chain that returns only what you need.`,
+      result_ref: saved.ref,
+      result_bytes: saved.bytes,
+      message: `Result+logs payload was ${fullJson.length} characters (exceeded max_output_size of ${maxOutputSize}), so the full JSON was saved. ${howToReadParked(saved)} Or re-run a narrower chain that returns only what you need.`,
     });
   } catch (err) {
     // `runToolChain` answers rather than throws, so a chain no longer reaches
-    // here — what does is a catalog read, a name lookup or the spill write.
+    // here — what does is a catalog read, a name lookup or the save.
     return toolError(`The "${name}" tool failed: ${describeToolFailure(err)}`);
   }
 }

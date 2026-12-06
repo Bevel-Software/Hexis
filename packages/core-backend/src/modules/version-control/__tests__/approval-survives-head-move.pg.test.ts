@@ -81,7 +81,7 @@ async function startPlatform() {
     tenantId: 'bevel', externalApiKeyPrefix: 'bevel_', internalTokenPrefix: 'bevel-internal_',
     uploadTokenPrefix: 'bevel-upload_', mcpOAuthTokenPrefix: 'bevel-mcp_',
     workspacesRoot: join(root, 'workspaces'), backupsRoot: join(root, 'backups'),
-    spillRoot: join(root, 'spills'), agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
+    agentUploadsRoot: join(root, 'uploads'), docExtractCacheRoot: join(root, 'extracts'),
     jwtSecret: 'approval-move-test-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
     kbRepoUrl: repository, kbDirName: 'knowledge-base', gitUsername: '', gitToken: '',
@@ -124,22 +124,19 @@ async function startPlatform() {
     for (const [path, content] of Object.entries(files)) {
       await tool('write_file', { branch: draft, path, content, mode: path === SHARED ? 'overwrite' : 'create' });
     }
-    // A write answers once the file is on disk; its commit is made and pushed
-    // by the background worker. Wait for every file to be on the published
-    // draft, or the request is opened, read and approved against a draft that
-    // does not hold them yet.
-    const published = async (path: string) =>
-      run('git', ['show', `${draft}:${path}`], { cwd: repository }).then((r) => r.stdout, () => null);
-    for (const [path, content] of Object.entries(files)) {
-      const waitingSince = Date.now();
-      while ((await published(path)) !== content) {
-        if (Date.now() - waitingSince > 60_000) throw new Error(`${path} was not published on ${draft} in 60 seconds`);
-        await new Promise((r) => setTimeout(r, 100));
-      }
-    }
+    // A new draft has no checkout: a write is a save held in the database,
+    // made a commit and published by the bundler, and at once when a request
+    // is opened on the draft. Every file must then be on the published draft,
+    // or the request would be read and approved against a draft that does not
+    // hold them yet.
     const opened = await send<{ number: number }>(token, 'POST', '/workflow/change-requests', {
       sourceBranch: draft, targetBranch: 'main', title: `Request on ${draft}`,
     });
+    const published = async (path: string) =>
+      run('git', ['show', `${draft}:${path}`], { cwd: repository }).then((r) => r.stdout, () => null);
+    for (const [path, content] of Object.entries(files)) {
+      expect(await published(path), `${path} published on ${draft} once the request was opened`).toBe(content);
+    }
     return opened.number;
   };
   const detail = (number: number) =>
