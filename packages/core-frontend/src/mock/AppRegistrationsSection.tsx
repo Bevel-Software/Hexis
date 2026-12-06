@@ -24,6 +24,7 @@ export type AppRegScreen =
   | 'confirm-secret'
   | 'confirm-remove'
   | 'values'
+  | 'register-form'
   | 'registering'
   | 'register-failed'
   | 'reveal'
@@ -32,6 +33,13 @@ export type AppRegScreen =
   | 'registered'
   | 'empty'
   | 'error';
+
+/** Who uses a registration, as one plain sentence. */
+function usage(r: { users: number; lastUsedAt: number | null }): string {
+  return r.lastUsedAt === null
+    ? 'Not used yet'
+    : `${r.users} people sign in with it, last used ${formatRelativeTime(r.lastUsedAt)}`;
+}
 
 type SecretState = 'ok' | 'soon' | 'expired' | 'extended';
 
@@ -139,10 +147,13 @@ const SECRET_TONE: Record<SecretState, string> = {
 const SOON_DOT = <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full bg-wait-dot align-middle" />;
 
 /** What a row says about its secret, in words, with the page's own date formatter. */
-function secretLine(r: Registration, noExpiry: boolean, failed: boolean): string {
+function secretLine(r: Registration, noExpiry: boolean, failed: boolean, lean = false): string {
   // A failure is said on the registration it was for, where its button is, with the next step.
   if (failed) return 'Could not extend the secret, sign‑ins still fail. Try again';
   if (noExpiry) return `Registered ${formatRelativeTime(r.registeredAt)}`;
+  // One line per row in the lean variant: how many people it hits is said where it matters, on the broken one.
+  if (r.secret === 'expired' && lean)
+    return `Secret expired ${formatRelativeTime(r.expiresAt)}, sign‑ins fail for ${r.users} people`;
   if (r.secret === 'expired') return `Secret expired ${formatRelativeTime(r.expiresAt)}, sign‑ins fail`;
   if (r.secret === 'soon') return `Secret expires in ${Math.round((r.expiresAt - now) / DAY)}\u00a0days`;
   // The same secret goes on working: say so, or the admin goes looking in the agent's settings.
@@ -185,7 +196,20 @@ function SetupValues({ secret }: { secret: 'here' | 'gone' | 'none' }) {
   );
 }
 
-export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
+export function AppRegistrationsSection({
+  screen,
+  lean = false,
+  notice = true,
+}: {
+  screen: AppRegScreen;
+  /**
+   * The shorter variant drawn after the owner's review: one line under each name, the usage facts in
+   * the row's menu, and the add form behind one button.
+   */
+  lean?: boolean;
+  /** The line at the top of the page. Off where the section's own status is on the first screen. */
+  notice?: boolean;
+}) {
   const titleId = useId();
   const confirm = useConfirm();
   const filled = screen === 'registering' || screen === 'register-failed';
@@ -270,6 +294,12 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
 
   const canRegister = name.trim() !== '';
 
+  // A form dialog starts on its first field, not on its close button.
+  const registerOpen = lean && ['register-form', 'other', 'registering', 'register-failed'].includes(screen);
+  useEffect(() => {
+    if (registerOpen) document.querySelector<HTMLInputElement>('[data-mock-register-name]')?.focus();
+  }, [registerOpen]);
+
   // The line at the top of the Deployment page (the owner's choice): the section sits below the whole
   // setup form, so while a secret needs the admin the page says so where it opens. The mock places it
   // through a portal at the top of the page's content; in the product the page renders it there.
@@ -307,6 +337,7 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
     // The form's own column, so it shares one right edge with the sections above.
     <div className="w-full max-w-2xl">
       {top &&
+        notice &&
         needsAdmin &&
         createPortal(
           <Banner tone={expired > 0 ? 'danger' : 'wait'} role="status" data-testid="app-registrations-notice">
@@ -334,7 +365,9 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
             <h2 id={titleId} tabIndex={-1} className="whitespace-nowrap text-title font-semibold text-ink outline-none">
               App registrations
             </h2>
-            <span className="ml-auto text-meta text-ink-muted">{status}</span>
+            <span className="ml-auto text-meta text-ink-muted" data-mock-status>
+              {status}
+            </span>
           </div>
           <p className="mt-1 max-w-[60ch] text-detail text-ink-muted">
             For agents that sign in with a client ID and secret, such as Microsoft Copilot.
@@ -378,13 +411,9 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
                         )}
                       >
                         {!noExpiry && !failed && r.secret === 'soon' && SOON_DOT}
-                        {secretLine(r, noExpiry, failed)}
+                        {secretLine(r, noExpiry, failed, lean)}
                       </span>
-                      <span className="block">
-                        {r.lastUsedAt === null
-                          ? 'Not used yet'
-                          : `${r.users} people sign in with it, last used ${formatRelativeTime(r.lastUsedAt)}`}
-                      </span>
+                      {!lean && <span className="block">{usage(r)}</span>}
                     </div>
                   </div>
                   {/* One fix where a secret is running out or has run out; everything else is in the menu.
@@ -410,6 +439,12 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
                     {screen === 'menu' && r.id === 'b' && (
                       <div className="absolute right-0 top-[calc(100%+5px)] z-40">
                         <MenuPanel role="menu" aria-label={`More actions for ${r.name}`} className="min-w-[212px]">
+                          {/* The facts that inform these actions sit with them, not on every row. */}
+                          {lean && (
+                            <div className="whitespace-nowrap px-2.5 pb-1.5 pt-1 text-meta text-ink-faint">
+                              {usage(r)}
+                            </div>
+                          )}
                           <MenuItem role="menuitem">
                             <span className="flex items-center gap-2">
                               <KeyRound size={14} />
@@ -438,45 +473,96 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
           </ul>
         )}
 
-        {/* Adding one comes last. The redirect URL is the only thing that differs between agents,
+        {lean ? (
+          // Adding one is rare, so it is one button; its two fields live in a dialog.
+          <div>
+            <Button size="sm">Register app</Button>
+          </div>
+        ) : (
+          <>
+            {/* Adding one comes last. The redirect URL is the only thing that differs between agents,
             so it is one optional field that says when it is needed, not a choice to make first. */}
-        <div>
-          {rows.length > 0 && <div className="mb-2 text-detail font-medium text-ink">New registration</div>}
-          {/* Labels above the fields, as on the page's other forms, so a filled field still says what it is.
+            <div>
+              {rows.length > 0 && <div className="mb-2 text-detail font-medium text-ink">New registration</div>}
+              {/* Labels above the fields, as on the page's other forms, so a filled field still says what it is.
               On a phone the fields take a line each. */}
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="flex min-w-[216px] flex-1 flex-col gap-1">
-              <span className="text-meta text-ink-muted">Name</span>
-              <TextField
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Acme Copilot"
-                maxLength={200}
-                className="py-[7px]"
-              />
-            </label>
-            <label className="flex min-w-[216px] flex-1 flex-col gap-1">
-              <span className="text-meta text-ink-muted">Redirect URL, not needed for Copilot</span>
-              <TextField
-                value={redirect}
-                onChange={(e) => setRedirect(e.target.value)}
-                placeholder="From the agent’s settings"
-                className="py-[7px]"
-              />
-            </label>
-            {/* Off until there is something to register, as Create key is. */}
-            {/* One width in every state, so the form does not jump while it registers. */}
-            <Button className="min-w-[118px] flex-none" disabled={!canRegister || screen === 'registering'}>
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="flex min-w-[216px] flex-1 flex-col gap-1">
+                  <span className="text-meta text-ink-muted">Name</span>
+                  <TextField
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Acme Copilot"
+                    maxLength={200}
+                    className="py-[7px]"
+                  />
+                </label>
+                <label className="flex min-w-[216px] flex-1 flex-col gap-1">
+                  <span className="text-meta text-ink-muted">Redirect URL, not needed for Copilot</span>
+                  <TextField
+                    value={redirect}
+                    onChange={(e) => setRedirect(e.target.value)}
+                    placeholder="From the agent’s settings"
+                    className="py-[7px]"
+                  />
+                </label>
+                {/* Off until there is something to register, as Create key is. */}
+                {/* One width in every state, so the form does not jump while it registers. */}
+                <Button className="min-w-[118px] flex-none" disabled={!canRegister || screen === 'registering'}>
+                  {screen === 'registering' ? 'Registering…' : 'Register'}
+                </Button>
+              </div>
+              {screen === 'register-failed' && (
+                <Banner tone="danger" role="alert" className="mt-3">
+                  Could not register {NEW.name}. Try again.
+                </Banner>
+              )}
+            </div>
+          </>
+        )}
+      </Surface>
+
+      {/* The lean variant's add form: asked for once, so it is a dialog, where labels are expected. */}
+      <Dialog
+        open={registerOpen}
+        onClose={() => {}}
+        title="Register an app"
+        size="md"
+        footer={
+          <>
+            <Button variant="quiet">Cancel</Button>
+            <Button variant="primary" disabled={!canRegister || screen === 'registering'}>
               {screen === 'registering' ? 'Registering…' : 'Register'}
             </Button>
-          </div>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <label className="flex flex-col gap-1.5">
+            <span className="text-meta text-ink-muted">Name</span>
+            <TextField
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Acme Copilot"
+              maxLength={200}
+              data-mock-register-name
+            />
+          </label>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-meta text-ink-muted">Redirect URL</span>
+            <TextField
+              value={redirect}
+              onChange={(e) => setRedirect(e.target.value)}
+              placeholder="Not needed for Microsoft Copilot"
+            />
+          </label>
           {screen === 'register-failed' && (
-            <Banner tone="danger" role="alert" className="mt-3">
+            <Banner tone="danger" role="alert">
               Could not register {NEW.name}. Try again.
             </Banner>
           )}
         </div>
-      </Surface>
+      </Dialog>
 
       {/* After Register and after "New secret…". The secret is the one thing shown once, so it leads
           alone; the values that never change wait in a closed row. */}

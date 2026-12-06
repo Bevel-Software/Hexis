@@ -6,7 +6,11 @@ import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import './index.css'
 
-const s = new URLSearchParams(location.search).get('s') ?? 'open'
+const params = new URLSearchParams(location.search)
+const s = params.get('s') ?? 'open'
+// ?v=lean: the leaner section on the page as it is. ?v=short: also every section as a closed row
+// (?o=kb|sso|audit|marketplace|told|apps opens one). Without ?v it is the audited design.
+const v = params.get('v')
 
 const KB = 'knowledge-base'
 const setting = (key: string, section: string, value: string | undefined, extra: Record<string, unknown> = {}) => ({
@@ -78,7 +82,7 @@ const [{ DeploymentPage }, { ConfirmProvider }, { AdminContext }, { AuthContext 
 const user = { id: 'u1', email: 'dana.admin@acme.com', name: 'Dana Admin' }
 const admin = { isAdmin: true, isAdminLoading: false, unreadCount: 0, lastSeen: null, markSeen() {}, refresh() {}, rolesBroken: false }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const registry = s === 'today' ? EMPTY_REGISTRY : { ...EMPTY_REGISTRY, deploymentPanel: () => <AppRegistrationsSection screen={s as any} /> }
+const registry = s === 'today' ? EMPTY_REGISTRY : { ...EMPTY_REGISTRY, deploymentPanel: () => <AppRegistrationsSection screen={s as any} lean={v === 'lean' || v === 'short'} notice={v !== 'short'} /> }
 
 createRoot(document.getElementById('root')!).render(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -97,3 +101,13 @@ createRoot(document.getElementById('root')!).render(
     </AdminContext.Provider>
   </AuthContext.Provider>,
 )
+
+if (v === 'short') {
+  const { shortDeploymentPage } = await import('../../../packages/core-frontend/src/mock/shortDeploymentPage')
+  // Once the page's own sections are there.
+  const wait = window.setInterval(() => {
+    if (!document.querySelector('[data-testid=agent-instructions-section]') || !document.querySelector('#marketplace')) return
+    window.clearInterval(wait)
+    shortDeploymentPage(params.get('o'))
+  }, 50)
+}

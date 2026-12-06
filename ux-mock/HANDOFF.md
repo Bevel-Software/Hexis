@@ -46,6 +46,9 @@ External agent access (see "Decisions" below).
   `ux-mock/shots-round-3/` (`page` and `today` are the whole page).
 - `ux-mock/UX-Mock.md` and `ux-mock/shots-round-3/`: the review document.
   Start there.
+- `ux-mock/Shorter-Page.md` and `ux-mock/shots-round-4/`: the proposal after
+  Juan's review, drawn by `packages/core-frontend/src/mock/shortDeploymentPage.ts`
+  (`?v=short`, `?v=lean`); `node ux-mock/shoot-short.mjs` retakes it.
 - `ux-mock/shots-round-1/`, `ux-mock/shots-round-2/`: the earlier rounds, when
   it was a row on External agent access. Kept for comparison.
 - `ux-mock/audit-2026-12-04/`: the audits by fresh reviewers (`AUDIT.md` 3 of
@@ -100,8 +103,13 @@ then `npx vite --port 5181 --host 127.0.0.1` in `apps/web`, and open
    people and companies only (acme.com).
 3. Done: the confirming recheck by a fresh reviewer (`recheck-7/`) is Ready
    to show, 8 of 8, on the build in `UX-Mock.md`.
-4. Next: Juan approves the pictures, or says what to change. No ticket and no
-   product code before that.
+4. Juan's review of those pictures (6 December): the page is very long, could
+   sections start closed, and the new section has too many small lines. The
+   answer is `ux-mock/Shorter-Page.md` with `ux-mock/shots-round-4/`: every
+   section as a closed row, and a leaner App registrations. Not audited.
+5. Next: Juan decides the three questions at the end of Shorter-Page.md. The
+   chosen design then gets a full audit. No ticket and no product code before
+   that.
 
 ## Decisions (Juan, 6 December 2026)
 
