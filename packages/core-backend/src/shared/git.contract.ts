@@ -31,11 +31,11 @@
  * moving that responsibility here would give the codebase two answers to
  * "which operations exclude each other". A runner is told what to run and
  * where; whether it was safe to run it there was decided before the call.
- * What it does do in a checkout's folder is MARK the command as running
- * there: git runs holding the checkout's flock, shared, so no two commands
- * wait for each other, and so that the one thing that must know no git is
- * running there (removing a leftover `index.lock`) can tell, from any
- * process. That is the flock's only use.
+ * What it does do in a checkout's folder, on a host with `flock`, is MARK
+ * the command as running there: git runs holding the checkout's flock,
+ * shared, so no two commands wait for each other, and so that the one thing
+ * that must know no git is running there (removing a leftover `index.lock`)
+ * can tell, from any process. That is the flock's only use.
  *
  * It also does not stream. A long-lived child whose output is piped somewhere
  * as it arrives — `git http-backend` serving a clone, `git archive` piped into

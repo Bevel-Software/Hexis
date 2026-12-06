@@ -49,8 +49,9 @@ cannot see that git.
 **The log says `left an index.lock in place: a git command is still running in this checkout`**
 A git command was still at work in that checkout after a few seconds' wait (a
 large commit, a slow push), or the file could not be removed (it is a folder,
-or its permissions refuse it). The write that met the file was answered "may
-be tried again", and the next write removes it once the command has ended.
+or its permissions refuse it). A batch write that met the file was answered
+"may be tried again"; a queued save is tried again by the server. The next
+write removes the file once the command has ended.
 If the line keeps appearing, look for a git process in the container, and at
 the file itself.
 
