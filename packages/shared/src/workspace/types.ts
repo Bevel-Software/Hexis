@@ -55,6 +55,15 @@ export interface IWorkspaceService {
   getMetadata(workspaceId: string): Promise<WorkspaceInfo | null>;
   deleteWorkspace(workspaceId: string): Promise<void>;
   listFiles(workspaceId: string): Promise<FileTreeEntry>;
+  /**
+   * The part of the tree at `wsPath` (workspace-relative, as `readFile` takes
+   * it): the folder's subtree, with the same entries, order and paths the
+   * whole tree has for it, built by walking that folder alone. A caller that
+   * needs one folder asks for it here instead of building every folder of
+   * the branch. A file answers its own entry; `null` when nothing is there,
+   * or when a `.bevelignore` above hides it as the whole tree would.
+   */
+  listFilesUnder(workspaceId: string, wsPath: string): Promise<FileTreeEntry | null>;
   readFile(workspaceId: string, relativePath: string): Promise<string>;
   writeFile(workspaceId: string, relativePath: string, content: string): Promise<void>;
   createDirectory(workspaceId: string, relativePath: string): Promise<void>;
@@ -62,6 +71,17 @@ export interface IWorkspaceService {
   deleteFile(workspaceId: string, relativePath: string): Promise<void>;
   moveEntry(workspaceId: string, oldRelativePath: string, newRelativePath: string): Promise<void>;
   getWorkspacePath(workspaceId: string): Promise<string>;
+  /**
+   * Whether `workspaceId`'s working copy is on disk, without bootstrapping
+   * it: `'live'` when it is in place, `'gone'` only when the checkout's
+   * folder is shown absent (the workspace has none, or is itself absent: a
+   * deleted branch, or a draft worked on with no checkout). A copy set aside
+   * when the repository was replaced or moved is not this workspace's working
+   * copy and is not looked for.
+   * Throws when it cannot tell (an invalid id, a failed read, a checkout folder
+   * that is not a working copy), so a caller acting on `'gone'` never acts on a guess.
+   */
+  workingCopyOf(workspaceId: string): Promise<'live' | 'gone'>;
   /** Remove the workspace's transient `tmp/` dir (staged docs, tool-chain spills). */
   clearTmp(workspaceId: string): Promise<void>;
 }

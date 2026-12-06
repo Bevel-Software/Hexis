@@ -77,10 +77,28 @@ export const users = pgTable('users', {
    * what they did.
    */
   deactivatedAt: timestamp('deactivated_at'),
+  /**
+   * The id the distribution gives this row's bot, when the row is a BOT: an
+   * identity of its own that people connect as, granted by its address
+   * (`<bot_id>@agent.hexis`, kept in `email` like a person's), never
+   * signed in to, never holding a role (see
+   * `modules/bots`). Null for a person. Unique, so one id is one row: a
+   * definition that comes back after it was removed brings the same row back.
+   */
+  botId: text('bot_id'),
+  /**
+   * When the distribution stopped naming this bot; null while it does, and
+   * always null for a person. A retired bot's row stays, so the history that
+   * names it stays readable, and nothing can act as it.
+   */
+  botRetiredAt: timestamp('bot_retired_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 }, (t) => ({
   emailBidxUnq: uniqueIndex('users_email_bidx_unq').on(t.emailBidx),
+  botIdUnq: uniqueIndex('users_bot_id_unq').on(t.botId),
+  // Only a bot is ever retired: a person's row never carries the mark.
+  botRetiredCheck: check('users_bot_retired_only_bots', sql`${t.botRetiredAt} IS NULL OR ${t.botId} IS NOT NULL`),
 }));
 
 /**
@@ -102,6 +120,15 @@ export const prFileApprovals = pgTable('pr_file_approvals', {
   /** Blind index of `approver_email` — the uniqueness key and eq() lookup. */
   approverEmailBidx: blindIndexText('approver_email_bidx').notNull(),
   approverName: encryptedText('approver_name').notNull(),
+  /**
+   * The person who made the connection, when the approver above is a BOT
+   * acting through it (`modules/bots`). Null for a person's own approval.
+   * Erased with the person's account, like the approver.
+   */
+  madeByEmail: encryptedText('made_by_email'),
+  /** Blind index of `made_by_email` — GDPR-erasure lookup. */
+  madeByEmailBidx: blindIndexText('made_by_email_bidx'),
+  madeByName: encryptedText('made_by_name'),
   headSha: text('head_sha').notNull(),
   approvedAt: timestamp('approved_at').defaultNow().notNull(),
 }, (t) => ({
@@ -127,6 +154,15 @@ export const prMergeLog = pgTable('pr_merge_log', {
   /** Blind index of `triggered_by_email` — GDPR-erasure lookup. */
   triggeredByEmailBidx: blindIndexText('triggered_by_email_bidx').notNull(),
   triggeredByName: encryptedText('triggered_by_name').notNull(),
+  /**
+   * The person who made the connection, when the author above is a BOT acting
+   * through it (`modules/bots`): every action of a bot names both. Null for a
+   * person's own action. Erased with the person's account, like the author.
+   */
+  madeByEmail: encryptedText('made_by_email'),
+  /** Blind index of `made_by_email` — GDPR-erasure lookup. */
+  madeByEmailBidx: blindIndexText('made_by_email_bidx'),
+  madeByName: encryptedText('made_by_name'),
   headShaAtMerge: text('head_sha_at_merge').notNull(),
   mergeMethod: text('merge_method').notNull(),
   succeeded: boolean('succeeded').notNull(),
@@ -185,6 +221,15 @@ export const changeRequests = pgTable('change_requests', {
   /** Blind index of `author_email` — GDPR-erasure lookup. */
   authorEmailBidx: blindIndexText('author_email_bidx').notNull(),
   authorName: encryptedText('author_name').notNull(),
+  /**
+   * The person who made the connection, when the author above is a BOT acting
+   * through it (`modules/bots`): every action of a bot names both. Null for a
+   * person's own action. Erased with the person's account, like the author.
+   */
+  madeByEmail: encryptedText('made_by_email'),
+  /** Blind index of `made_by_email` — GDPR-erasure lookup. */
+  madeByEmailBidx: blindIndexText('made_by_email_bidx'),
+  madeByName: encryptedText('made_by_name'),
   state: text('state').notNull().default('open'), // 'open' | 'merged' | 'closed'
   mergedSha: text('merged_sha'),
   // The last apply attempt that did not land (null when none, or once a gate
@@ -288,16 +333,29 @@ export const externalApiKeys = pgTable('api_tokens', {
    */
   deletedAt: timestamp('deleted_at'),
   /**
-   * The agent configuration the key connects as — a repo-relative knowledge-base
+   * LEGACY. The agent configuration the key connected as — a repo-relative knowledge-base
    * path, chosen when the key is minted. Null is Everything: the key sees
    * every tool, skill and plugin its owner may read, exactly as before the
    * column existed. The path is the whole record: the file is re-read on
    * every surface build, so editing it changes what the key sees without a
    * new key (see `modules/agent-scope`).
+   *
+   * Since bots: only ever a LEGACY record, from before a connection could be
+   * made as a bot. A key that still carries one is made as the bot the
+   * distribution maps the path to, when there is one, and otherwise loads
+   * nothing (see `modules/bots`). New keys never write it.
    */
   agentPath: text('agent_path'),
+  /**
+   * The bot this key connects as — the bot's own `users` row — or null for
+   * Myself: the key acts as its owner. Every call through a key made as a bot
+   * is judged for the bot's row, and checks again that the owner may still
+   * act as it (see `modules/bots`).
+   */
+  botUserId: uuid('bot_user_id').references(() => users.id, { onDelete: 'restrict' }),
 }, (t) => ({
   byUser: index('api_tokens_by_user').on(t.userId),
+  byBot: index('api_tokens_by_bot').on(t.botUserId),
 }));
 
 /**
@@ -385,6 +443,15 @@ export const pendingCommits = pgTable('pending_commits', {
   /** Blind index of `author_email` — GDPR-erasure lookup. */
   authorEmailBidx: blindIndexText('author_email_bidx').notNull(),
   authorName: encryptedText('author_name').notNull(),
+  /**
+   * The person who made the connection, when the author above is a BOT acting
+   * through it (`modules/bots`): every action of a bot names both. Null for a
+   * person's own action. Erased with the person's account, like the author.
+   */
+  madeByEmail: encryptedText('made_by_email'),
+  /** Blind index of `made_by_email` — GDPR-erasure lookup. */
+  madeByEmailBidx: blindIndexText('made_by_email_bidx'),
+  madeByName: encryptedText('made_by_name'),
   queuedAt: timestamp('queued_at').defaultNow().notNull(),
   // `running` is set while the worker is mid-commit so a second worker
   // (e.g. after a restart with another instance still draining) doesn't
@@ -409,6 +476,97 @@ export const pendingCommits = pgTable('pending_commits', {
   statusCheck: check(
     'pending_commits_status',
     sql`${t.status} IN ('pending', 'running', 'needs_attention')`,
+  ),
+}));
+
+/**
+ * The review ledger of a draft with no checkout: one row per file an agent
+ * changed that its person has not confirmed yet, holding what the file was
+ * BEFORE the first such change. The review panel shows a file with a row
+ * whose content now differs from it. A person's own save of the file, or an
+ * accept, removes the row; a reject writes the content back and removes it.
+ *
+ * A draft WITH a checkout keeps a copy of every file beside it instead
+ * (`DiffService`'s backups); this table is for a draft without one, which
+ * has no folder to copy and reads most of its files from the default branch.
+ */
+export const draftReviewBaselines = pgTable('draft_review_baselines', {
+  workspaceId: text('workspace_id').notNull(),
+  /** The file's path from the repository root. */
+  path: text('path').notNull(),
+  /** What the file held before, as an object id in the shared repository; null when the file was not there. */
+  blobId: text('blob_id'),
+  notedAt: timestamp('noted_at').defaultNow().notNull(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.workspaceId, t.path] }),
+}));
+
+/**
+ * The saves of a draft with no checkout that are not in a commit yet: one row
+ * per file, holding what the file now is. The content itself is in the
+ * shared repository (`DraftStore.putContent`); the row names it. A later save
+ * of the same file replaces the row. Reads of the draft see these rows first.
+ * A bundle makes each person's rows of a draft into one commit of theirs and
+ * then removes exactly the rows it committed (`save_id`), so a save that
+ * lands while the bundle is made stays for the next one.
+ *
+ * `pending_commits` is the queue of a draft WITH a checkout, whose saves are
+ * on its disk; this table is for a draft without one.
+ */
+export const draftSaves = pgTable('draft_saves', {
+  workspaceId: text('workspace_id').notNull(),
+  branch: text('branch').notNull(),
+  /** The file's path from the repository root. */
+  path: text('path').notNull(),
+  /** The content's object id in the shared repository; null when the save removed the file. */
+  blobId: text('blob_id'),
+  /** The file's git mode (`100644`, `100755`, `120000` for a link); null when the save removed it. */
+  mode: text('mode'),
+  /**
+   * What the file held when it was saved, as a content id: the version the
+   * person, or the agent, was looking at. Null when no file was there. Kept
+   * from the FIRST save of the row through later ones (each of those was
+   * made over the save before it), so it is what the draft read before any
+   * of them. The bundler reads it to tell an edit made over the default
+   * branch's newer version of the file from one made before the default
+   * branch changed it: the first is committed after the default branch is
+   * merged in, the second on the draft as it is, where the two then meet as
+   * a conflict rather than one silently replacing the other.
+   */
+  baseBlobId: text('base_blob_id'),
+  /** Who saved it, for the commit's author. Encrypted, as `pending_commits`' author. */
+  authorEmail: encryptedText('author_email').notNull(),
+  /** Blind index of `author_email` — GDPR-erasure lookup. */
+  authorEmailBidx: blindIndexText('author_email_bidx').notNull(),
+  authorName: encryptedText('author_name').notNull(),
+  /**
+   * The person who made the connection, when the author above is a BOT acting
+   * through it (`modules/bots`), for the commit's `Made-by:` trailer. Null for
+   * a person's own save. Erased with the person's account, like the author.
+   */
+  madeByEmail: encryptedText('made_by_email'),
+  /** Blind index of `made_by_email` — GDPR-erasure lookup. */
+  madeByEmailBidx: blindIndexText('made_by_email_bidx'),
+  madeByName: encryptedText('made_by_name'),
+  savedAt: timestamp('saved_at').defaultNow().notNull(),
+  /** New with every save of the row, so a bundle removes only the saves it made a commit of. */
+  saveId: uuid('save_id').defaultRandom().notNull(),
+  /**
+   * Whether the save changed the access rules: a rules file (`access.md`,
+   * `roles.yaml`, a groups file, a plugin manifest), or a file whose own
+   * frontmatter carries rules before or after the save. While a draft holds
+   * one, its access is read from its files with the saves, never from its
+   * commit alone.
+   */
+  touchesAccess: boolean('touches_access').notNull().default(false),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.workspaceId, t.path] }),
+  // The bundler's question: which drafts have saves older than the window.
+  bySavedAt: index('draft_saves_by_saved_at').on(t.savedAt),
+  // A removal has no content and no mode; a file has both, and a mode git knows.
+  contentCheck: check(
+    'draft_saves_content',
+    sql`(${t.blobId} IS NULL AND ${t.mode} IS NULL) OR (${t.blobId} IS NOT NULL AND ${t.mode} IS NOT NULL AND ${t.mode} IN ('100644', '100755', '120000'))`,
   ),
 }));
 
@@ -509,11 +667,15 @@ export const oauthAuthCodes = pgTable('oauth_auth_codes', {
    * The "Connect as" choice made on the consent step, carried from Finish to
    * the token exchange that makes (or finds) the agent connection — the code
    * is the only thing that travels between the two. Null is Everything.
+   * Legacy since bots: a code minted now carries `bot_user_id` instead.
    */
   agentPath: text('agent_path'),
+  /** The bot chosen on the consent step, carried to the exchange; null for Myself. */
+  botUserId: uuid('bot_user_id').references(() => users.id, { onDelete: 'restrict' }),
 }, (t) => ({
   // Sweep expired/spent rows without a full scan.
   byExpiry: index('oauth_auth_codes_by_expiry').on(t.expiresAt),
+  byBot: index('oauth_auth_codes_by_bot').on(t.botUserId),
 }));
 
 /**
@@ -551,15 +713,23 @@ export const agentConnections = pgTable('agent_connections', {
   /** `owner` | `admin` — who ended it; null while live. Same vocabulary as `api_tokens.revoked_by`. */
   revokedBy: text('revoked_by'),
   /**
-   * The agent configuration the person chose to connect as on the consent step — a
+   * LEGACY. The agent configuration the person chose to connect as on the consent step — a
    * repo-relative knowledge-base path — or null for Everything. Set by every
    * consent that lands on the row, so re-authorising with another choice
    * changes what the agent sees from its next request. Same meaning as
-   * `api_tokens.agent_path`.
+   * `api_tokens.agent_path`, and legacy since bots in the same way.
    */
   agentPath: text('agent_path'),
+  /**
+   * The bot the person chose to connect as on the consent step, or null for
+   * Myself. Set by every consent that lands on the row, as `agent_path` was,
+   * so re-authorising with another choice changes whom the agent acts as
+   * from its next request.
+   */
+  botUserId: uuid('bot_user_id').references(() => users.id, { onDelete: 'restrict' }),
 }, (t) => ({
   byUser: index('agent_connections_by_user').on(t.userId),
+  byBot: index('agent_connections_by_bot').on(t.botUserId),
   liveUnq: uniqueIndex('agent_connections_live_unq')
     .on(t.userId, t.agentKey)
     .where(sql`${t.revokedAt} is null`),
@@ -650,6 +820,12 @@ export const agentEvents = pgTable('agent_events', {
    */
   outcome: text('outcome').notNull(),
   durationMs: integer('duration_ms'),
+  /**
+   * The bot the call was made as, when its connection was made as one; null
+   * when the person acted as themselves. `user_id` stays the person who made
+   * the connection, so every event of a bot names both.
+   */
+  botUserId: uuid('bot_user_id').references(() => users.id, { onDelete: 'restrict' }),
   at: timestamp('at').defaultNow().notNull(),
 }, (t) => ({
   // The two read paths: one principal's events, newest first.
@@ -659,6 +835,7 @@ export const agentEvents = pgTable('agent_events', {
   // The retention prune, and per-user counts.
   byAt: index('agent_events_by_at').on(t.at),
   byUser: index('agent_events_by_user').on(t.userId),
+  byBot: index('agent_events_by_bot').on(t.botUserId),
   kindCheck: check('agent_events_kind', sql`${t.kind} IN ('capability', 'tool', 'skill')`),
   outcomeCheck: check('agent_events_outcome', sql`${t.outcome} IN ('ok', 'error', 'denied', 'refused')`),
   principalCheck: check(
@@ -923,3 +1100,45 @@ export const dataMigrations = pgTable('data_migrations', {
   /** What the pass did, for an operator reading the ledger: rows moved, say. */
   note: text('note'),
 });
+
+/**
+ * Where the access service's head maps start from after a restart: the last
+ * commit a map was made of, and the files of that commit that declare access
+ * of their own, each with the id of the file version that declares it. With
+ * it a start reads those few versions and what changed since, where it would
+ * otherwise read every file version of the knowledge base once.
+ *
+ * It holds paths and object ids, and no rule: the rules are read from git
+ * again. One row per deployment (`key` is fixed). `version` is written as
+ * the saving build's reading of the files and git sha (`DbHeadSeedStore`);
+ * a row whose `version` is not this build's is not read, because which
+ * versions declare something is the saving build's reading of them.
+ */
+export const accessHeadSeeds = pgTable('access_head_seeds', {
+  key: text('key').primaryKey(),
+  version: text('version').notNull(),
+  commit: text('commit').notNull(),
+  /** `[path, object id]` for every file of `commit` that declares access of its own. */
+  declaring: jsonb('declaring').notNull().$type<Array<[string, string]>>(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+/**
+ * The shared stores of the state contracts (`contracts/state`): small records
+ * one request leaves for a later one, which may land on another
+ * server-worker. One table for every store; `store` names which. `value` is
+ * plain JSON and is not encrypted, so a store keeps personal data out of it
+ * and out of `key` (a key made from an address is hashed by its owner).
+ * A row past `expires_at` reads as absent and is removed by a sweep.
+ */
+export const sharedState = pgTable(
+  'shared_state',
+  {
+    store: text('store').notNull(),
+    key: text('key').notNull(),
+    value: jsonb('value').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.store, t.key] }), index('shared_state_expires_at_idx').on(t.expiresAt)],
+);

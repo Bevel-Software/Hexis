@@ -25,7 +25,9 @@ const log = logger('workspace-tmp');
  * normaliser's rule is what keeps every other path in it.
  *
  * The ref is scoped twice. To the WORKSPACE: it is resolved against the
- * workspace of the branch the call names, exactly like a repository path. And
+ * workspace of the branch the call names, exactly like a repository path,
+ * and then against the default branch's, where what is staged without a
+ * branch lands (`WorkspaceService.readTmpFile`, `parked-results.ts`). And
  * to the CALLER: what a person stages lands under their own folder,
  * `tmp/<owner id>/` ({@link stageTmpRef}, the one way in), and a ref resolves
  * inside the caller's own folder and nowhere else ({@link resolveTmpRef}). A
@@ -39,8 +41,9 @@ const log = logger('workspace-tmp');
  * is no second reader of the folder.
  *
  * Entries live for {@link TMP_MAX_AGE_MS} after their last modification, then
- * the platform's periodic sweep removes them ({@link sweepTmpFolder},
- * scheduled by {@link TmpSweeper}) — or sooner, when a distribution clears a
+ * the platform's periodic sweep removes them ({@link sweepTmpFolder}, run
+ * hourly as the `workspace-tmp-sweep` job the workspace service declares) —
+ * or sooner, when a distribution clears a
  * workspace's whole `tmp/` after a run of its own (`clearTmp`): "up to seven
  * days" is the promise, not "seven days".
  */
@@ -400,58 +403,3 @@ export async function sweepTmpFolder(
   return removed;
 }
 
-/**
- * The periodic sweep of every workspace's `tmp/` folder, on a timer.
- *
- * Started with the graph (`startCore`) and stopped with it (`stopCore`):
- * stopping clears the timer and CANCELS the sweep in flight — its signal is
- * aborted, so it removes nothing more and ends at the next entry it would
- * have looked at — and `drainSweep` waits for it to end. `stopCore` bounds
- * that wait by its own deadline, like every other drain there: a sweep stuck
- * inside one filesystem call (a hung mount) can outlive the wait, but it
- * removes nothing once that call returns. The first sweep runs at start, not
- * one interval later, so what a previous process left past its age goes
- * without waiting. The timer is `unref`'d: nothing here is worth keeping a
- * process alive for.
- */
-export class TmpSweeper {
-  private timer: ReturnType<typeof setInterval> | null = null;
-  private sweeping: Promise<void> | null = null;
-  private stop: AbortController | null = null;
-
-  constructor(private readonly sweep: (signal: AbortSignal) => Promise<unknown>) {}
-
-  /** Sweep now, and every `intervalMs` after. Idempotent. */
-  startSweeping(intervalMs: number = TMP_SWEEP_INTERVAL_MS): void {
-    if (this.timer) return;
-    this.stop = new AbortController();
-    this.tick();
-    this.timer = setInterval(() => this.tick(), intervalMs);
-    this.timer.unref?.();
-  }
-
-  /** Clear the timer and cancel the sweep in flight; {@link drainSweep} waits for it to end. */
-  stopSweeping(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
-    this.stop?.abort();
-    this.stop = null;
-  }
-
-  /** Wait for the sweep in flight, if any, to end. */
-  async drainSweep(): Promise<void> {
-    await this.sweeping;
-  }
-
-  /** One sweep, unless one is still running; its failure is logged. */
-  private tick(): void {
-    if (this.sweeping || !this.stop) return;
-    const running = this.sweep(this.stop.signal)
-      .then(() => undefined)
-      .catch((err: unknown) => log.warn('could not sweep the workspaces\' tmp folders:', { err }))
-      .finally(() => {
-        if (this.sweeping === running) this.sweeping = null;
-      });
-    this.sweeping = running;
-  }
-}

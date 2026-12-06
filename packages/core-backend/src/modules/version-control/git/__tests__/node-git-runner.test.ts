@@ -41,6 +41,25 @@ describe('NodeGitRunner', () => {
     expect(stdout.trim()).toBe('main');
   });
 
+  it('stops git once stdout holds the bytes asked for, and answers with them', async () => {
+    const runner = new NodeGitRunner();
+    // A blob far past the limit (and past one pipe buffer): only its start comes back.
+    const big = Buffer.alloc(6 * 1024 * 1024);
+    for (let i = 0; i < big.length; i++) big[i] = (i * 31) % 251;
+    const file = path.join(dir, 'big.bin');
+    await fs.writeFile(file, big);
+    const id = (await runner.run(dir, ['hash-object', '-w', file])).stdout.trim();
+    const head = await runner.run(dir, ['cat-file', 'blob', id], { encoding: 'buffer', stdoutLimit: 8193 });
+    expect(head.stdout.length).toBe(8193);
+    expect(head.stdout.equals(big.subarray(0, 8193))).toBe(true);
+    // Shorter than the limit: the whole output, and a normal exit.
+    const small = (await runner.run(dir, ['hash-object', '-w', '--stdin'], { input: 'short\n' })).stdout.trim();
+    const whole = await runner.run(dir, ['cat-file', 'blob', small], { encoding: 'buffer', stdoutLimit: 8193 });
+    expect(whole.stdout.toString()).toBe('short\n');
+    // A failure before the limit is still a failure.
+    await expect(runner.run(dir, ['cat-file', 'blob', 'f'.repeat(40)], { encoding: 'buffer', stdoutLimit: 8193 })).rejects.toThrow();
+  });
+
   it('feeds stdin to commands that read it', async () => {
     const runner = new NodeGitRunner();
     const { stdout } = await runner.run(dir, ['hash-object', '--stdin'], { input: 'hello' });

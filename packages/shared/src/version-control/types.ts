@@ -173,7 +173,16 @@ export type ChangeRequestDetail = PullRequestDetail;
  * Empty when the merge changed nothing on the branch — including the case
  * where there was nothing to merge.
  */
-export type ChangeRequestUpdateResult = ChangeRequestDetail & { updatedPaths: string[] };
+export type ChangeRequestUpdateResult = ChangeRequestDetail & {
+  updatedPaths: string[];
+  /**
+   * Set only when the update landed but the approvals on the files it left
+   * alone could not be carried onto the new head. A sentence for the reader:
+   * the approvals show as out of date until the carry succeeds, and the next
+   * read of the request tries it again.
+   */
+  approvalCarryNotice?: string;
+};
 export type ChangeRequestState = PullRequestState;
 export type ChangedFile = PullRequestFile;
 
@@ -261,17 +270,37 @@ export type MergeChangeRequestOutcome =
  *  - `nothing-to-merge`          — the target already contained the source;
  *                                  `sha` is the target's unchanged tip.
  *  - `conflicts-need-resolution` — stopped on conflicts, nothing written.
- *  - `pending-commits`           — writes on the source are still being
- *                                  committed (the merge waited for them and
- *                                  they did not land in time), or one of them
- *                                  failed and `needsAttention` carries the
- *                                  worker's message. Nothing was merged.
+ *  - `pending-commits`           — see {@link PendingCommitsRefusal}.
  */
 export type MergeBranchOutcome =
   | { kind: 'merged'; sha: string }
   | { kind: 'nothing-to-merge'; sha: string }
   | { kind: 'conflicts-need-resolution'; conflictedPaths: string[] }
-  | { kind: 'pending-commits'; branch: string; pending: number; needsAttention?: string; message: string };
+  | PendingCommitsRefusal;
+
+/**
+ * A merge or an update refused before anything was merged because saves on
+ * `branch` have not reached the shared repository. `branch` is the branch
+ * whose saves blocked it: a merge's source, or either side of an update.
+ *
+ * Either the saves are still being committed (the wait ran out), or one of
+ * them failed. Then `needsAttention` carries the worker's message and `stuck`
+ * names the files of the failed saves: at most ten the caller may read, and
+ * `more`, how many others (past the ten, or not the caller's to read). Saving
+ * such a file again lands it. A failed save git confirms has nothing left to
+ * push is cleared before this answer is built and is not counted; one that
+ * could not be checked is kept, and counted.
+ */
+export type PendingCommitsRefusal =
+  | { kind: 'pending-commits'; branch: string; pending: number; message: string }
+  | {
+      kind: 'pending-commits';
+      branch: string;
+      pending: number;
+      needsAttention: string;
+      stuck: { files: string[]; more: number };
+      message: string;
+    };
 
 /**
  * What updating a branch from another (`updateBranch`) did: the merge's own
@@ -281,7 +310,7 @@ export type MergeBranchOutcome =
  */
 export type UpdateBranchOutcome =
   | MergeIntoBranchOutcome
-  | { kind: 'pending-commits'; branch: string; pending: number; needsAttention?: string; message: string };
+  | PendingCommitsRefusal;
 
 /**
  * What deleting a branch would do, as an agent's `delete_branch` preview
@@ -294,7 +323,10 @@ export type UpdateBranchOutcome =
  * - `unmergedCommits`    — commits on the branch that are not on the default branch.
  * - `openChangeRequests` — open change requests from (`source`) or into (`target`) it,
  *                          with their link; one that `proposesNothing` would be
- *                          closed by the deletion and blocks nothing.
+ *                          closed by the deletion and blocks nothing, and one
+ *                          from the branch that still proposes something would
+ *                          be `withdrawn` by it. Only one into the branch that
+ *                          still proposes something blocks.
  * - `lastCommit`         — the branch's tip; null when it does not exist.
  */
 export interface DeleteBranchPreview {
@@ -304,16 +336,27 @@ export interface DeleteBranchPreview {
   canDelete: boolean;
   refusals: string[];
   unmergedCommits: number;
-  openChangeRequests: { number: number; end: 'source' | 'target'; url: string; proposesNothing: boolean }[];
+  openChangeRequests: {
+    number: number;
+    end: 'source' | 'target';
+    url: string;
+    proposesNothing: boolean;
+    withdrawn: boolean;
+  }[];
   lastCommit: string | null;
 }
 
-/** A completed deletion: the tip it had, so it can be restored, and how many commits `discardUnmerged` threw away. */
+/**
+ * A completed deletion: the tip it had, so it can be restored, how many
+ * commits `discardUnmerged` threw away, and the change requests it closed
+ * (one from the branch is withdrawn by its deletion).
+ */
 export interface DeleteBranchResult {
   kind: 'deleted';
   branch: string;
   lastCommit: string;
   discardedCommits: number;
+  closedChangeRequests: number[];
 }
 
 /**

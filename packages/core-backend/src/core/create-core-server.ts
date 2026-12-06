@@ -1,10 +1,12 @@
 import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
+import { createHmac } from 'node:crypto';
 import type { Router, RequestHandler } from 'express';
 import { createAuthRoutes } from '../modules/auth/auth.routes.js';
 import { authCookieSecure } from '../modules/auth/auth.middleware.js';
 import { createWorkspaceRoutes } from '../modules/workspace/workspace.routes.js';
+import { LockingFilesystem } from '../modules/kb-fs/index.js';
 import {
   createAgentUploadRoutes,
   isAgentUploadRawBodyPath,
@@ -56,6 +58,7 @@ import {
   registerPluginsTools,
 } from '../modules/plugins/index.js';
 import { keyOrSessionAuth } from '../modules/tool-auth/key-or-session.middleware.js';
+import { actingUser } from '../modules/tool-auth/index.js';
 import { ToolDescriptionNotes, type AgentAccessGate } from '../modules/workspace/agent-access.gate.js';
 import {
   createSecretsVaultRoutes,
@@ -97,6 +100,7 @@ import { createEmbedRoutes, createEmbedLinkRoutes } from '../modules/embed/embed
 import { registerEmbedTools } from '../modules/embed/embed.tools.js';
 import { createMcpAppRoutes } from '../modules/embed/mcp-app.routes.js';
 import { isSandboxReachableOrigin } from '../modules/embed/mcp-app.js';
+import { LOCKS } from '../contracts/locks.js';
 
 type ExpressApp = ReturnType<typeof express>;
 
@@ -183,6 +187,19 @@ export async function createCoreServer(
   } = {},
 ): Promise<ExpressApp> {
   const app = express();
+
+  // One of several server-workers says which one answered, on every
+  // response: the supervisor's number for it, nothing about the host. What a
+  // person reading a trace needs to tell "this worker answers differently"
+  // from "the answer changed", and what a test of several workers checks its
+  // requests were spread by. A deployment of one worker sends no such header.
+  const workerSlot = core.config.workerSlot;
+  if (workerSlot) {
+    app.use((_req, res, next) => {
+      res.setHeader('X-Server-Worker', workerSlot);
+      next();
+    });
+  }
 
   // Honor forwarded client addresses ONLY when the deployment declares its
   // proxy topology (TRUST_PROXY = hop count or CIDR list — see CoreConfig).
@@ -378,8 +395,15 @@ export async function createCoreServer(
       core.authProviders,
       core.config.loginPasswordEnabled,
       // The cookie's Secure flag follows the scheme the deployment is reached
-      // on, as the SSO providers' does: one rule for every sign-in path.
-      { cookieSecure: authCookieSecure(core.config.publicBackendUrl) },
+      // on, as the SSO providers' does: one rule for every sign-in path. The
+      // attempt limits are counted in the deployment's shared state.
+      {
+        cookieSecure: authCookieSecure(core.config.publicBackendUrl),
+        shared: core.state.shared,
+        // A secret of its own, made from the deployment's: the same on every
+        // server-worker, and of no use for forging a session.
+        attemptKeySecret: createHmac('sha256', core.config.jwtSecret).update('sign-in-attempt-keys').digest('hex'),
+      },
     ),
   );
 
@@ -399,7 +423,8 @@ export async function createCoreServer(
     core.internalTokenService,
     core.mcpOAuthProvider,
     core.mcpResourceMetadataUrl,
-    core.agentScopeService,
+    core.agentAuditService,
+    core.botService,
   ));
 
   // Remote sync — `POST /api/sync`, called by a git host's webhook or a
@@ -438,7 +463,11 @@ export async function createCoreServer(
     toolManualService: core.toolManualService,
     accessControl: core.accessControl,
     connectionProbe: core.connectionProbeService,
-    agents: core.agentScopeService,
+    bots: core.botService,
+    userOf: async (userId: string) => {
+      const user = await core.authService.getUserById(userId);
+      return user ? { id: user.id, email: user.email } : null;
+    },
     stateSecret: core.config.jwtSecret,
     publicBackendUrl: core.config.publicBackendUrl,
     publicFrontendUrl: core.config.publicFrontendUrl,
@@ -499,7 +528,7 @@ export async function createCoreServer(
   // because they are the only ones that gate their whole payload on the
   // caller's read access, so they take the access service and nothing else.
   registerChangeRequestReadTools(core.toolRegistry, toolsRouter, ta, th, core.accessControl, core.kb);
-  const workspaceTools = registerWorkspaceTools(core.toolRegistry, toolsRouter, ta, th, core.spillStore, core.docExtractService, core.accessControl, core.kb, agentAccessGate, core.routineWritePolicy, core.sessionSink, allowedToolsChecker, core.changeGate, core.agentUploadStore, core.agentGuideStart, core.agentDownloadStore, core.starterPackService, core.disk, core.patternMatcher);
+  const workspaceTools = registerWorkspaceTools(core.toolRegistry, toolsRouter, ta, th, core.docExtractService, core.accessControl, core.kb, agentAccessGate, core.routineWritePolicy, core.sessionSink, allowedToolsChecker, core.changeGate, core.agentUploadStore, core.agentGuideStart, core.agentDownloadStore, core.starterPackService, core.disk, core.patternMatcher);
   // `open_page` — the knowledge-base page shown inside a chat. Registered
   // here, on the same router as the file tools, because it answers with
   // `read_file`'s own read: the read hook, the access gate and the
@@ -533,12 +562,24 @@ export async function createCoreServer(
   // one-time link is the whole credential an agent's `curl` carries. Every
   // file behind it was judged when `request_file_download` issued it.
   toolsRouter.use(createAgentDownloadRoutes({ downloads: core.agentDownloadStore, identify: core.agentDownloadFetcher }));
-  registerSkillsTools(core.toolRegistry, toolsRouter, ta, th, core.skillService, allowedToolsChecker, {
+  const skillReads = registerSkillsTools(core.toolRegistry, toolsRouter, ta, th, core.skillService, allowedToolsChecker, {
     accessControl: core.accessControl,
     defaultWorkspaceId: () => core.kb.defaultWorkspaceId(),
     // A skill's files as committed on the default branch, for the whole-skill
     // verdict: the same clone and the same git the skill's history is read from.
     committedFiles: core.gitService,
+  });
+  // The hosted MCP endpoint serves skills as prompts. It reads them by calling
+  // the two reads above as functions, and not by sending this server a
+  // request. The bearer that request carried is resolved here, by the verifier
+  // the routes' auth runs, so each read is made for whoever the bearer names
+  // when it is made. Set here because the reads are made here, after the
+  // endpoint's service.
+  const listSkillsInProcess = core.inProcessTool(skillReads.listSkills);
+  const getSkillInProcess = core.inProcessTool(skillReads.getSkill);
+  core.mcpService.readSkillsWith({
+    list: async (bearer) => listSkillsInProcess(await core.resolveToolCaller(bearer)),
+    get: async (bearer, name) => getSkillInProcess(await core.resolveToolCaller(bearer), { name }),
   });
   // Definitions only: the endpoints they describe are the app's own plugin
   // creation routes, mounted below behind the key-or-session gate.
@@ -552,6 +593,7 @@ export async function createCoreServer(
     // What the proxy's schema check found when each server's tools were last
     // loaded — reported to a caller who may write the tool, nobody else.
     hiddenTools: core.mcpService.hiddenTools,
+    publicFrontendUrl: core.config.publicFrontendUrl,
   });
   // Overlay tool registrations (defs + module-hosted endpoints).
   ext.tools?.({
@@ -570,7 +612,8 @@ export async function createCoreServer(
     core.manualAuthMiddleware,
     async (userId) => (await core.authService.getUserById(userId))?.email,
     readOnlyHints,
-    core.agentScopeService,
+    // The reader the MCP endpoint calls in process: one reader, two callers.
+    core.readExternalManual,
   ));
   toolsRouter.use(createToolHintsAgentRoutes(readOnlyHints, core.manualAuthMiddleware));
   // The aggregated manual list (KB + the caller's accessible `.tool`s) + inline
@@ -587,7 +630,9 @@ export async function createCoreServer(
       disk: core.disk,
       pluginIndex: core.pluginIndexService,
     },
-    core.agentScopeService,
+    // The readers the MCP endpoint calls in process: one each, two callers.
+    core.readManualList,
+    core.readInlineManual,
   ));
   // What every connected agent is told at session start, as the hosted proxy
   // composes it: read by the local `hexis-mcp` bridge at startup and by the
@@ -601,18 +646,17 @@ export async function createCoreServer(
     ),
   );
   // The fingerprint of the caller's released catalog. The local `hexis-mcp`
-  // server polls it to learn that a manual or a skill changed under a
-  // connection it cannot be pushed to; nothing else consults it. Same
-  // `manualAuth`, same router, as `all-tools`.
+  // server polls this route to learn that a manual or a skill changed under a
+  // connection it cannot be pushed to; nothing else requests it. The hosted
+  // MCP endpoint reads the same fingerprint on every request, by calling the
+  // reader below and not this route. Same `manualAuth`, same router, as
+  // `all-tools`.
   toolsRouter.use(createCatalogRevisionRoutes({
-    toolManuals: core.toolManualService,
-    skills: core.skillService,
     manualAuth: core.manualAuthMiddleware,
-    resolveUserEmail: async (userId) => (await core.authService.getUserById(userId))?.email,
-    agentScope: core.agentScopeService,
-    // The views move the revision too: a release that changes a view and no
-    // manual would otherwise leave a running local server on the old one.
-    mcpApps: core.mcpAppService,
+    // The reader the MCP endpoint calls in process: one computation, two
+    // callers. What it reads (the two catalogs, the caller's connection and
+    // the views) is wired where it is made, in `createCoreServices`.
+    read: core.readCatalogRevision,
   }));
   // The only core route that returns secret VALUES: a local `.tool`'s declared
   // variables, for the local MCP server that will execute it. It re-reads the
@@ -624,7 +668,6 @@ export async function createCoreServer(
     core.secretsVaultService,
     core.manualAuthMiddleware,
     async (userId) => (await core.authService.getUserById(userId))?.email,
-    core.agentScopeService,
   ));
   app.use('/api', toolsRouter);
 
@@ -664,11 +707,16 @@ export async function createCoreServer(
         core.internalTokenService.looksLikeInternalToken(token) ||
         core.externalApiKeyService.looksLikeExternalApiKey(token),
     }),
-    createPluginCreationRoutes(
-      core.pluginProvisionService,
-      async (req) => (req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null),
-      core.agentScopeService,
-    ),
+    createPluginCreationRoutes(core.pluginProvisionService, async (req) => {
+      // A connection key acts as its account, a bot's with its maker beside
+      // it, as every tool call does, and is refused with the same sentence;
+      // a session is its own user.
+      if (req.toolAuth) {
+        const acting = await actingUser((id) => core.authService.getUserById(id), req.toolAuth);
+        return 'user' in acting ? acting.user : acting;
+      }
+      return req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null;
+    }),
   );
 
   // Protected routes
@@ -689,6 +737,24 @@ export async function createCoreServer(
     core.disk,
     allowedToolsChecker,
     core.changeGate,
+    // Where the app's unzip lands an archive: the person's own lock-aware
+    // filesystem on that workspace, so the extraction is one commit of theirs.
+    // A draft with no checkout lands it as the person's saves, with no checkout made.
+    async (workspaceId, branch, user) => {
+      const lock = {
+        versionControl: core.versionControlService,
+        workspaceId,
+        branch,
+        user,
+        kbDirName: core.kb.kbDirName,
+        creatorAccess: core.creatorAccess,
+      };
+      return (
+        // The person's own writes: nothing of them is left for that person to review.
+        ((await core.draftWrites.writerFor(workspaceId, lock, 'person')) as LockingFilesystem | null) ??
+        new LockingFilesystem({ basePath: await core.workspaceService.getWorkspacePath(workspaceId), contained: true }, lock)
+      );
+    },
   ));
   // Version control is the only branches / changes / change-request surface. The
   // former /git/*, /pr/*, /pr/:n/* routes are gone — every consumer goes
@@ -719,13 +785,15 @@ export async function createCoreServer(
       anyWorkspaceId: async () => (await core.workspaceService.findAnyWorkspaceId()) ?? core.kb.defaultWorkspaceId(),
     },
   }));
-  app.use('/api', createEventsRoutes(core.eventBus, core.authMiddleware, eventDelivery));
+  app.use('/api', createEventsRoutes(core.eventBus, core.authMiddleware, eventDelivery, core.state));
   app.use('/api', core.authMiddleware, createDiffRoutes(
     core.diffService,
     core.authService,
     core.versionControlService,
     core.accessControl,
     core.kbDirName,
+    // A revert on a draft with no checkout is the person's saves, with no checkout made.
+    async (workspaceId, lock) => (await core.draftWrites.writerFor(workspaceId, lock, 'person')) as LockingFilesystem | null,
   ));
   app.use('/api', core.authMiddleware, createAccessRoutes(
     core.accessControl,
@@ -897,6 +965,7 @@ export async function createCoreServer(
         countOpen: () => core.versionControlService.countOpenChangeRequests(),
         closeAsRepositoryReplaced: () => core.versionControlService.closeOpenChangeRequestsAsRepositoryReplaced(),
         whileCommitsHeld: (work) => core.whileCommitsHeld(work),
+        oneSaveAtATime: (work) => core.state.locks.run(LOCKS.setupSave, ['deployment'], work),
       },
     ),
   );
@@ -937,7 +1006,7 @@ export async function createCoreServer(
       clientNameFor: (st) => core.githubFacade.clientNameFor(st),
       completeConsent: (userId, st) => core.githubFacade.completeConsent(userId, st),
     },
-    agents: core.agentScopeService,
+    bots: core.botService,
   }));
 
   // What an Owner pastes into Claude's admin settings to register this
