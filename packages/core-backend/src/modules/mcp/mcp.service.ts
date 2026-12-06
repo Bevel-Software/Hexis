@@ -74,7 +74,7 @@ import { SharedDefinitions } from './shared-definitions.js';
 import type { ManualInHand } from './manual-in-hand.js';
 import { currentRequest, runInRequest, type McpRequestContext } from './request-context.js';
 import { printable } from '../../shared/printable.js';
-import { withinLoopTime } from '../../shared/loop-time-limit.js';
+import { IN_PROCESS_READ_LIMIT_MS, ownCopyWithinLoopTime } from '../../shared/loop-time-limit.js';
 import {
   composeAgentInstructions,
   prefixToolDescription,
@@ -318,19 +318,6 @@ export interface McpSkillReads {
  * milliseconds; only a wedged process ever comes near it.
  */
 const LOOPBACK_TIMEOUT_MS = 15_000;
-
-/**
- * Upper bound on a read made in process (the catalog revision, the manual
- * list, a skill read), as long as the loopback request it replaces was given.
- * The loopback's limit ran on the
- * clock, so a server whose loop was held passed it on a read that needed
- * milliseconds. This one is spent only while the event loop turns: a stretch
- * the loop is held for spends one tick of it, however long the stretch. Under
- * steady load that lets the loop turn it runs on the clock, and the read gets
- * every turn the limit gets. A read that waits on something that never answers
- * still ends, so the request falls back as it did before and does not hang.
- */
-const IN_PROCESS_READ_LIMIT_MS = 15_000;
 
 /**
  * Lifetime of the internal token minted as an OAuth/JWT request's loopback
@@ -1219,7 +1206,9 @@ export class McpService {
    * {@link IN_PROCESS_READ_LIMIT_MS}: a limit a held event loop cannot use
    * up), and its answer passed through JSON, as the route's answer was on its
    * way here, so the code that reads it is handed what it was always handed,
-   * and a copy of its own: nothing it changes is the reader's.
+   * and a copy of its own: nothing it changes is the reader's. The limit and
+   * the copy are `ownCopyWithinLoopTime`'s, as for the reads core services
+   * offer a deployment.
    *
    * The ONE policy for the four reads that replaced a loopback request (the
    * catalog revision, the manual list, a skill read, a hosted manual). A read
@@ -1234,8 +1223,7 @@ export class McpService {
     read: () => Promise<unknown>,
   ): Promise<{ ok: true; value: unknown } | { ok: false; status?: number; message: string }> {
     try {
-      const value = await withinLoopTime(read(), this.opts.inProcessReadLimitMs ?? IN_PROCESS_READ_LIMIT_MS);
-      return { ok: true, value: JSON.parse(JSON.stringify(value ?? null)) as unknown };
+      return { ok: true, value: await ownCopyWithinLoopTime(read(), this.opts.inProcessReadLimitMs ?? IN_PROCESS_READ_LIMIT_MS) };
     } catch (err) {
       const status = (err as { status?: unknown } | null)?.status;
       if (typeof status === 'number' && err instanceof Error) {

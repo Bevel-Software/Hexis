@@ -612,8 +612,9 @@ export async function createCoreServer(
     core.manualAuthMiddleware,
     async (userId) => (await core.authService.getUserById(userId))?.email,
     readOnlyHints,
-    // The reader the MCP endpoint calls in process: one reader, two callers.
+    // The readers core services also offer in process: one reader, two callers.
     core.readExternalManual,
+    core.readInternalManual,
   ));
   toolsRouter.use(createToolHintsAgentRoutes(readOnlyHints, core.manualAuthMiddleware));
   // The aggregated manual list (KB + the caller's accessible `.tool`s) + inline
