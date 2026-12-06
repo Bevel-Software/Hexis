@@ -109,7 +109,7 @@ export function createMcpRoutes(
   resourceMetadataUrl: string,
   /**
    * Each key's last recorded call (`modules/audit`), which the key list
-   * shows as its "last used", the same date the Audit log shows for it.
+   * shows as its "last used", computed as the Audit log computes it.
    */
   lastCalls: IAgentLastCalls,
   /**

@@ -222,7 +222,7 @@ export interface IAgentConnectionStatus {
 
 /**
  * When each of one person's keys and agent connections last made a recorded
- * call: the same instant the Audit log shows as its "last used", for a page
+ * call, computed as the Audit log computes its "last used", for a page
  * outside this module that lists the same keys.
  */
 export interface IAgentLastCalls {

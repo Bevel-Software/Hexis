@@ -223,8 +223,10 @@ export class AgentAuditService
   /**
    * Events on record per key and per connection, with the newest one's
    * instant: one person's, or the deployment's when `mine` is null. The one
-   * read behind both the count and "last used", for the Audit log and for a
-   * person's own key list, so the two can never show different dates.
+   * query behind both the count and "last used", for the Audit log and for a
+   * person's own key list, so both compute the date the same way. Each page
+   * runs it on its own, so a call recorded or pruned between the two reads
+   * can make them differ.
    *
    * "Last used" comes from here and not from the `last_used_at` stamps: an
    * agent stamps those on every signed-in request and token refresh, so a
