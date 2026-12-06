@@ -3876,8 +3876,10 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   /**
-   * See `IWorkspaceService.workingCopyOf`. Absent means ENOENT; EACCES, EIO
-   * and the like throw. The folder asked about is the checkout's own
+   * See `IWorkspaceService.workingCopyOf`. Absent means ENOENT or ENOTDIR
+   * (a file where one of the folders on the way should be); EACCES, EIO
+   * and the like throw. A workspace this server holds the branch folder of is
+   * answered live from that record, with no read of the disk. The folder asked about is the checkout's own
    * (`<workspace>/<knowledge base>`), not the workspace's: a draft worked on
    * with no checkout keeps a workspace folder for its staged files, and has
    * no working copy all the same.

@@ -289,11 +289,15 @@ const basenameOf = (repoRelPath: string): string => repoRelPath.split('/').pop()
 /**
  * `work`'s answer if it comes before `deadline` (epoch ms), else a rejection
  * saying it ran out of time. The work is not stopped, only no longer waited
- * for: its late answer (or failure) is dropped.
+ * for: its late answer (or failure) is dropped. Work handed over once the
+ * deadline has passed is refused whatever it answers, an answer it already
+ * holds included: the caller starts nothing after the deadline, and uses
+ * nothing that was.
  */
 async function beforeDeadline<T>(work: Promise<T>, deadline: number): Promise<T> {
   if (deadline === Number.POSITIVE_INFINITY) return work;
   work.catch(() => undefined);
+  if (Date.now() >= deadline) throw new Error('the check ran out of time');
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expiry = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error('the check ran out of time')), Math.max(0, deadline - Date.now()));
@@ -5200,8 +5204,14 @@ export class VersionControlService implements IVersionControlService {
    * Asked before a merge out of a branch is refused over such rows, and once
    * at startup. Never throws: a working copy that cannot be checked keeps its
    * rows and is logged, and so does one not checked by `deadline` (epoch ms;
-   * the merge's wait passes its own): the git check it was waiting for may
-   * finish later, and its answer is not used. Each removal is one log line
+   * the merge's wait passes its own). Every wait in here ends at the
+   * deadline, not the git check alone: reading the rows, asking where a
+   * working copy is, and removing the rows found settled. Whatever one of
+   * them was waiting for may finish later, and its answer is not used. No
+   * working copy's check is started once the deadline has passed, and
+   * neither is the removal: the rows of a copy not reached are kept, and so
+   * are rows found settled too late to remove (the next check finds them
+   * settled again). Each removal is one log line
    * and no notice; the notice went out when the row was marked. `pending`
    * and `running` rows are never read or touched here.
    *
@@ -5213,7 +5223,7 @@ export class VersionControlService implements IVersionControlService {
   async clearEscalatedCommits(branch?: string, deadline = Number.POSITIVE_INFINITY): Promise<void> {
     let rows: PendingCommit[];
     try {
-      rows = await this.pendingCommits.listNeedsAttention(branch);
+      rows = await beforeDeadline(this.pendingCommits.listNeedsAttention(branch), deadline);
     } catch (err) {
       log.warn('could not read the stuck saves; none cleared:', { err: sanitizeError(err) });
       return;
@@ -5226,10 +5236,15 @@ export class VersionControlService implements IVersionControlService {
     const done: string[] = [];
     // Through the contract: where a working copy is, is the workspace module's answer.
     const workingCopies: Pick<IWorkspaceService, 'workingCopyOf'> = this.workspaceService;
+    let unreached = 0;
     for (const group of groups.values()) {
       const { workspaceId, branch: rowBranch } = group[0]!;
+      if (Date.now() >= deadline) {
+        unreached += group.length;
+        continue;
+      }
       try {
-        const copy = await workingCopies.workingCopyOf(workspaceId);
+        const copy = await beforeDeadline(workingCopies.workingCopyOf(workspaceId), deadline);
         const unpublished = copy === 'gone'
           ? new Set<string>()
           : await beforeDeadline(this.git.unpublishedPaths(workspaceId, rowBranch, group.map((r) => r.path)), deadline);
@@ -5241,8 +5256,14 @@ export class VersionControlService implements IVersionControlService {
         );
       }
     }
+    if (unreached > 0) log.warn(`ran out of time before checking ${unreached} stuck save(s); kept`);
+    if (done.length === 0) return;
+    if (Date.now() >= deadline) {
+      log.warn(`ran out of time before removing ${done.length} stuck save(s) found settled; kept`);
+      return;
+    }
     try {
-      for (const row of await this.pendingCommits.removeEscalated(done)) {
+      for (const row of await beforeDeadline(this.pendingCommits.removeEscalated(done), deadline)) {
         log.info(
           `cleared a stuck save with nothing left to push: branch=${printable(row.branch)} ` +
             `path=${printable(row.path)} queued=${row.queuedAt.toISOString()}`,
