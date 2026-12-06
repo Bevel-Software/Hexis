@@ -94,5 +94,7 @@ All unverified by a reviewer.
 - F43: the secret dialog gives the portal's address as plain text, "Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration"; one line at 1440 and 700; focus still opens on "Copy client secret" at three widths.
 - F32: the redirect label reads "Redirect URL, not needed for Copilot", the placeholder "From the agent's settings".
 
-**Next:** a confirming recheck by a fresh reviewer, so the verdict stands on the build the owner sees.
+**The confirming recheck in `recheck-7/`: Ready to show, 8 of 8** on build `11f89063`, the build in `UX-Mock.md`. F32, F41, F42 and F43 fixed and verified; no new findings; nothing needs the owner.
+
+**Next:** the owner reviews the pictures and approves or asks for changes.
 

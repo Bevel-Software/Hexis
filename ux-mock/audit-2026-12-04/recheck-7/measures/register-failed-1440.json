@@ -1,0 +1,266 @@
+{
+  "area": {
+    "readingWords": 96,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, sign‑ins fail",
+      "14 people sign in with it, last used 1w ago",
+      "2 people sign in with it, last used 2h ago",
+      "31 people sign in with it, last used 5m ago",
+      "Redirect URL, not needed for Copilot"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 2,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 57,
+      "14": 3,
+      "15": 17,
+      "11.5": 269,
+      "12.5": 153,
+      "13.5": 47
+    },
+    "textStyles": 9,
+    "boxes": 6
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.83,
+  "words": 680,
+  "controls": 10,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save and continue"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 74,
+    "14": 3,
+    "15": 17,
+    "10.5": 20,
+    "11.5": 636,
+    "12.5": 153,
+    "13.5": 47
+  },
+  "fontWeights": {
+    "400": 706,
+    "500": 207,
+    "600": 37
+  },
+  "boxes": 10,
+  "shadows": 1,
+  "prose": [
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        313,
+        147,
+        672,
+        35
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "WHAT AGENTS ARE TOLD",
+      "ratio": 2.61,
+      "size": 10.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        313,
+        121,
+        151,
+        15
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        481,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        555,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        926,
+        629,
+        14,
+        14
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 351,
+      "count": 9
+    },
+    {
+      "x": 338,
+      "count": 5
+    },
+    {
+      "x": 313,
+      "count": 3
+    },
+    {
+      "x": 919,
+      "count": 3
+    },
+    {
+      "x": 801,
+      "count": 2
+    },
+    {
+      "x": 590,
+      "count": 2
+    }
+  ],
+  "nearMisses": [
+    {
+      "line": 351,
+      "onLine": 9,
+      "off": 352,
+      "by": 1,
+      "items": [
+        {
+          "text": "Could not register Acme Copilot (EU). Tr",
+          "box": [
+            352,
+            795,
+            594,
+            19
+          ]
+        }
+      ]
+    }
+  ],
+  "gaps": {
+    "21": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "section": [
+      313,
+      345,
+      672,
+      506
+    ],
+    "notice": [
+      313,
+      -2456,
+      672,
+      49
+    ],
+    "extend": [
+      801,
+      474,
+      106,
+      28
+    ],
+    "register": [
+      842,
+      736,
+      118,
+      36
+    ],
+    "dialog": null,
+    "nameField": [
+      338,
+      736,
+      244,
+      36
+    ],
+    "redirectField": [
+      590,
+      736,
+      244,
+      36
+    ],
+    "list": [
+      338,
+      450,
+      622,
+      223
+    ],
+    "save": [
+      838,
+      37,
+      147,
+      36
+    ],
+    "agentsTold": [
+      313,
+      121,
+      151,
+      15
+    ],
+    "title": [
+      338,
+      370,
+      122,
+      24
+    ]
+  },
+  "share": {
+    "section": 26.2,
+    "notice": 0,
+    "extend": 0.2,
+    "register": 0.3,
+    "nameField": 0.7,
+    "redirectField": 0.7,
+    "list": 10.7,
+    "save": 0.4,
+    "agentsTold": 0.2,
+    "title": 0.2
+  }
+}

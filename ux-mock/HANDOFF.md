@@ -49,9 +49,9 @@ External agent access (see "Decisions" below).
 - `ux-mock/shots-round-1/`, `ux-mock/shots-round-2/`: the earlier rounds, when
   it was a row on External agent access. Kept for comparison.
 - `ux-mock/audit-2026-12-04/`: the audits by fresh reviewers (`AUDIT.md` 3 of
-  8, `recheck/` 6 of 8, `recheck-2/` 7 of 8, `recheck-3/` the section on the
-  Deployment page), `quick-check.md`, and `STATUS.md` with one line per finding
-  and Juan's decisions. The audit skill's scripts are not in the repository:
+  8, then `recheck/` to `recheck-7/`; the last two are Ready to show, 8 of 8),
+  `quick-check.md`, and `STATUS.md` with one line per finding and Juan's
+  decisions. The audit skill's scripts are not in the repository:
   fetch them with `get_skill` from the Bevel KB.
 
 Run it: `pnpm install`, `pnpm --filter @bevel-software/platform-shared build`,
@@ -98,7 +98,9 @@ then `npx vite --port 5181 --host 127.0.0.1` in `apps/web`, and open
    Juan's house style: minimal, title plus one action, no explanatory text
    beyond one hint line, one name per thing, no em dashes in UI copy, invented
    people and companies only (acme.com).
-3. Next: Juan approves the pictures, or says what to change. No ticket and no
+3. Done: the confirming recheck by a fresh reviewer (`recheck-7/`) is Ready
+   to show, 8 of 8, on the build in `UX-Mock.md`.
+4. Next: Juan approves the pictures, or says what to change. No ticket and no
    product code before that.
 
 ## Decisions (Juan, 6 December 2026)

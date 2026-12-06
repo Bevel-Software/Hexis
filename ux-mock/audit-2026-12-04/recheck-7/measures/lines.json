@@ -1,0 +1,233 @@
+{
+ "375": {
+  "reveal": {
+   "blocks": [
+    {
+     "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.",
+     "lines": 3,
+     "lastLine": "OAuth client registration ."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 2,
+     "lastLine": "Scope. Also under ⋯ on its row"
+    }
+   ],
+   "focus": "Copy client secret"
+  },
+  "reveal-values": {
+   "blocks": [
+    {
+     "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.",
+     "lines": 3,
+     "lastLine": "OAuth client registration ."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 2,
+     "lastLine": "Scope. Also under ⋯ on its row"
+    }
+   ],
+   "focus": "Copy client secret"
+  },
+  "reveal-other": {
+   "blocks": [
+    {
+     "text": "For the agent’s OAuth settings. Sign‑ins fail until it is there.",
+     "lines": 2,
+     "lastLine": "is there."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 2,
+     "lastLine": "Scope. Also under ⋯ on its row"
+    }
+   ],
+   "focus": "Copy client secret"
+  },
+  "values": {
+   "blocks": [
+    {
+     "text": "Same field names as in Teams Developer Portal, OAuth client registration.",
+     "lines": 2,
+     "lastLine": "OAuth client registration ."
+    },
+    {
+     "text": "Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row.",
+     "lines": 2,
+     "lastLine": "this and use New secret in the ⋯ menu on its row."
+    }
+   ],
+   "focus": "Close"
+  }
+ },
+ "700": {
+  "reveal": {
+   "blocks": [
+    {
+     "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.",
+     "lines": 1,
+     "lastLine": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration ."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 1,
+     "lastLine": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+    }
+   ],
+   "focus": "Copy client secret"
+  },
+  "reveal-values": {
+   "blocks": [
+    {
+     "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.",
+     "lines": 1,
+     "lastLine": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration ."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 1,
+     "lastLine": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+    }
+   ],
+   "focus": "Copy client secret"
+  },
+  "reveal-other": {
+   "blocks": [
+    {
+     "text": "For the agent’s OAuth settings. Sign‑ins fail until it is there.",
+     "lines": 1,
+     "lastLine": "For the agent’s OAuth settings . Sign‑ins fail until it is there."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 1,
+     "lastLine": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+    }
+   ],
+   "focus": "Copy client secret"
+  },
+  "values": {
+   "blocks": [
+    {
+     "text": "Same field names as in Teams Developer Portal, OAuth client registration.",
+     "lines": 1,
+     "lastLine": "Same field names as in Teams Developer Portal , OAuth client registration ."
+    },
+    {
+     "text": "Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row.",
+     "lines": 2,
+     "lastLine": "on its row."
+    }
+   ],
+   "focus": "Close"
+  }
+ },
+ "1440": {
+  "reveal": {
+   "blocks": [
+    {
+     "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.",
+     "lines": 1,
+     "lastLine": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration ."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 1,
+     "lastLine": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+    }
+   ],
+   "focus": "Copy client secret"
+  },
+  "reveal-values": {
+   "blocks": [
+    {
+     "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.",
+     "lines": 1,
+     "lastLine": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration ."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 1,
+     "lastLine": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+    }
+   ],
+   "focus": "Copy client secret"
+  },
+  "reveal-other": {
+   "blocks": [
+    {
+     "text": "For the agent’s OAuth settings. Sign‑ins fail until it is there.",
+     "lines": 1,
+     "lastLine": "For the agent’s OAuth settings . Sign‑ins fail until it is there."
+    },
+    {
+     "text": "Lost it? Use New secret in the ⋯ menu on its row.",
+     "lines": 1,
+     "lastLine": "Lost it? Use New secret in the ⋯ menu on its row."
+    },
+    {
+     "text": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+     "lines": 1,
+     "lastLine": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+    }
+   ],
+   "focus": "Copy client secret"
+  },
+  "values": {
+   "blocks": [
+    {
+     "text": "Same field names as in Teams Developer Portal, OAuth client registration.",
+     "lines": 1,
+     "lastLine": "Same field names as in Teams Developer Portal , OAuth client registration ."
+    },
+    {
+     "text": "Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row.",
+     "lines": 2,
+     "lastLine": "on its row."
+    }
+   ],
+   "focus": "Close"
+  }
+ }
+}

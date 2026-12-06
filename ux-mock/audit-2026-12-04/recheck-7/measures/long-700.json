@@ -1,0 +1,247 @@
+{
+  "area": {
+    "readingWords": 97,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Secret expired 5d ago, sign‑ins fail",
+      "14 people sign in with it, last used 1w ago",
+      "2 people sign in with it, last used 2h ago",
+      "Helpdesk assistant for the customer service team in the northern region, second line",
+      "31 people sign in with it, last used 5m ago",
+      "Redirect URL, not needed for Copilot"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 2,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Extend 1 year",
+        "Extend 1 year",
+        "Register"
+      ],
+      "quiet": 3
+    },
+    "textSizes": {
+      "13": 188,
+      "14": 3,
+      "15": 17,
+      "11.5": 269,
+      "12.5": 153
+    },
+    "textStyles": 8,
+    "boxes": 6
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.86,
+  "words": 681,
+  "controls": 10,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save and continue"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 205,
+    "14": 3,
+    "15": 17,
+    "10.5": 20,
+    "11.5": 636,
+    "12.5": 153
+  },
+  "fontWeights": {
+    "400": 659,
+    "500": 338,
+    "600": 37
+  },
+  "boxes": 10,
+  "shadows": 1,
+  "prose": [
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        41,
+        148,
+        618,
+        35
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "WHAT AGENTS ARE TOLD",
+      "ratio": 2.61,
+      "size": 10.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        41,
+        121,
+        151,
+        15
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        600,
+        507,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        600,
+        590,
+        14,
+        14
+      ]
+    },
+    {
+      "text": "⋯",
+      "ratio": 2.61,
+      "size": 14,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        600,
+        674,
+        14,
+        14
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 79,
+      "count": 9
+    },
+    {
+      "x": 66,
+      "count": 5
+    },
+    {
+      "x": 41,
+      "count": 3
+    },
+    {
+      "x": 593,
+      "count": 3
+    },
+    {
+      "x": 475,
+      "count": 2
+    },
+    {
+      "x": 291,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "21": 2
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "section": [
+      41,
+      361,
+      618,
+      490
+    ],
+    "notice": [
+      41,
+      -2485,
+      618,
+      61
+    ],
+    "extend": [
+      475,
+      499,
+      106,
+      28
+    ],
+    "register": [
+      516,
+      791,
+      118,
+      36
+    ],
+    "dialog": null,
+    "nameField": [
+      66,
+      791,
+      217,
+      36
+    ],
+    "redirectField": [
+      291,
+      791,
+      217,
+      36
+    ],
+    "list": [
+      66,
+      466,
+      568,
+      262
+    ],
+    "save": [
+      512,
+      37,
+      147,
+      36
+    ],
+    "agentsTold": [
+      41,
+      121,
+      151,
+      15
+    ],
+    "title": [
+      66,
+      386,
+      122,
+      24
+    ]
+  },
+  "share": {
+    "section": 48.1,
+    "notice": 0,
+    "extend": 0.5,
+    "register": 0.7,
+    "nameField": 1.2,
+    "redirectField": 1.2,
+    "list": 23.6,
+    "save": 0.8,
+    "agentsTold": 0.4,
+    "title": 0.5
+  }
+}

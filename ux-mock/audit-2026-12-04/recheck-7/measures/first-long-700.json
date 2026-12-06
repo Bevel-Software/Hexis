@@ -1,0 +1,243 @@
+{
+  "area": {
+    "readingWords": 10,
+    "sentences": [
+      "App registrations: the secret of acme-copilot-production-tenant-europe-west-3-registered-b"
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Go to it"
+      ],
+      "quiet": 0
+    },
+    "textSizes": {
+      "13.5": 137,
+      "11.5": 8
+    },
+    "textStyles": 2,
+    "boxes": 1
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.86,
+  "words": 681,
+  "controls": 6,
+  "filled": [],
+  "fontSizes": {
+    "15": 35,
+    "13.5": 137,
+    "11.5": 805,
+    "12.5": 266
+  },
+  "fontWeights": {
+    "400": 1065,
+    "500": 82,
+    "600": 96
+  },
+  "boxes": 9,
+  "shadows": 2,
+  "prose": [
+    {
+      "words": 34,
+      "text": "Where everything lives, together in one git repository: knowledge, skills and tools. Connect one (an empty repository is fine, it will be set up for you) and te",
+      "box": [
+        66,
+        235,
+        473,
+        54
+      ]
+    },
+    {
+      "words": 29,
+      "text": "Where your knowledge, skills and tools are stored. Copy the address from your repository page: GitHub, GitLab, Bitbucket and Azure DevOps all work. A brand-new ",
+      "box": [
+        66,
+        376,
+        568,
+        33
+      ]
+    },
+    {
+      "words": 39,
+      "text": "Only change this if the same repository was moved or renamed. Pointing it at a different repository does not carry anything over: the knowledge, skills and tool",
+      "box": [
+        66,
+        415,
+        568,
+        50
+      ]
+    },
+    {
+      "words": 27,
+      "text": "Lets this deployment read and write that repository. Create one in your git provider with read and write access to it. Stored encrypted, and never shown again.",
+      "box": [
+        66,
+        552,
+        568,
+        33
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "Checks the address and token against the host, loo",
+      "ratio": 2.35,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#f4f3f0",
+      "box": [
+        83,
+        667,
+        534,
+        33
+      ]
+    },
+    {
+      "text": "Where your knowledge, skills and tools are stored.",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        66,
+        376,
+        568,
+        33
+      ]
+    },
+    {
+      "text": "Lets this deployment read and write that repositor",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        66,
+        552,
+        568,
+        33
+      ]
+    },
+    {
+      "text": "The top-level folder in the repository that holds ",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        66,
+        804,
+        568,
+        33
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 66,
+      "count": 10
+    },
+    {
+      "x": 83,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 4,
+    "6": 1,
+    "45": 3,
+    "177": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "section": [
+      41,
+      2935,
+      618,
+      490
+    ],
+    "notice": [
+      41,
+      89,
+      618,
+      61
+    ],
+    "extend": [
+      475,
+      3073,
+      106,
+      28
+    ],
+    "register": [
+      516,
+      3365,
+      118,
+      36
+    ],
+    "dialog": null,
+    "nameField": [
+      66,
+      3365,
+      217,
+      36
+    ],
+    "redirectField": [
+      291,
+      3365,
+      217,
+      36
+    ],
+    "list": [
+      66,
+      3040,
+      568,
+      262
+    ],
+    "save": [
+      512,
+      2611,
+      147,
+      36
+    ],
+    "agentsTold": [
+      41,
+      2695,
+      151,
+      15
+    ],
+    "title": [
+      66,
+      2960,
+      122,
+      24
+    ]
+  },
+  "share": {
+    "section": 0,
+    "notice": 6,
+    "extend": 0,
+    "register": 0,
+    "nameField": 0,
+    "redirectField": 0,
+    "list": 0,
+    "save": 0,
+    "agentsTold": 0,
+    "title": 0
+  }
+}

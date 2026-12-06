@@ -1,0 +1,412 @@
+{
+ "375": {
+  "form": {
+   "group": {
+    "box": [
+     58,
+     4038,
+     259,
+     18
+    ],
+    "style": "12.5px 500 rgb(55, 53, 47)"
+   },
+   "labels": [
+    {
+     "text": "Name",
+     "span": [
+      58,
+      4064,
+      259,
+      17
+     ],
+     "spanStyle": "11.5px 400 rgb(115, 112, 106)",
+     "input": [
+      58,
+      4084,
+      259,
+      36
+     ],
+     "value": "Helpdesk assistant (EU)",
+     "placeholder": "e.g. Acme Copilot"
+    },
+    {
+     "text": "Redirect URL, not needed for Copilot",
+     "span": [
+      58,
+      4128,
+      259,
+      17
+     ],
+     "spanStyle": "11.5px 400 rgb(115, 112, 106)",
+     "input": [
+      58,
+      4149,
+      259,
+      36
+     ],
+     "value": "https://helpdesk.acme.com/callback",
+     "placeholder": "From the agent’s settings"
+    }
+   ],
+   "register": [
+    58,
+    4192,
+    118,
+    36
+   ],
+   "listBottom": 4022
+  },
+  "valuesSecretLine": {
+   "lines": 2,
+   "lastLine": "this and use New secret in the ⋯ menu on its row.",
+   "text": "Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row."
+  },
+  "valuesHint": {
+   "lines": 2,
+   "lastLine": "OAuth client registration .",
+   "text": "Same field names as in Teams Developer Portal, OAuth client registration."
+  },
+  "reveal-hint": {
+   "lines": 4,
+   "lastLine": "Lost it? Use New secret in the ⋯ menu on its row.",
+   "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.\nLost it? Use New secret in the ⋯ menu on its row."
+  },
+  "reveal-summary": {
+   "lines": 2,
+   "lastLine": "Scope. Also under ⋯ on its row",
+   "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+  },
+  "reveal-other-hint": {
+   "lines": 3,
+   "lastLine": "Lost it? Use New secret in the ⋯ menu on its row.",
+   "text": "For the agent’s OAuth settings. Sign‑ins fail until it is there.\nLost it? Use New secret in the ⋯ menu on its row."
+  },
+  "reveal-other-summary": {
+   "lines": 2,
+   "lastLine": "Scope. Also under ⋯ on its row",
+   "text": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+  }
+ },
+ "700": {
+  "form": {
+   "group": {
+    "box": [
+     66,
+     3266,
+     568,
+     18
+    ],
+    "style": "12.5px 500 rgb(55, 53, 47)"
+   },
+   "labels": [
+    {
+     "text": "Name",
+     "span": [
+      66,
+      3293,
+      217,
+      17
+     ],
+     "spanStyle": "11.5px 400 rgb(115, 112, 106)",
+     "input": [
+      66,
+      3313,
+      217,
+      36
+     ],
+     "value": "Helpdesk assistant (EU)",
+     "placeholder": "e.g. Acme Copilot"
+    },
+    {
+     "text": "Redirect URL, not needed for Copilot",
+     "span": [
+      291,
+      3293,
+      217,
+      17
+     ],
+     "spanStyle": "11.5px 400 rgb(115, 112, 106)",
+     "input": [
+      291,
+      3313,
+      217,
+      36
+     ],
+     "value": "https://helpdesk.acme.com/callback",
+     "placeholder": "From the agent’s settings"
+    }
+   ],
+   "register": [
+    516,
+    3313,
+    118,
+    36
+   ],
+   "listBottom": 3250
+  },
+  "valuesSecretLine": {
+   "lines": 2,
+   "lastLine": "on its row.",
+   "text": "Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row."
+  },
+  "valuesHint": {
+   "lines": 1,
+   "lastLine": "Same field names as in Teams Developer Portal , OAuth client registration .",
+   "text": "Same field names as in Teams Developer Portal, OAuth client registration."
+  },
+  "reveal-hint": {
+   "lines": 2,
+   "lastLine": "Lost it? Use New secret in the ⋯ menu on its row.",
+   "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.\nLost it? Use New secret in the ⋯ menu on its row."
+  },
+  "reveal-summary": {
+   "lines": 1,
+   "lastLine": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+   "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+  },
+  "reveal-other-hint": {
+   "lines": 2,
+   "lastLine": "Lost it? Use New secret in the ⋯ menu on its row.",
+   "text": "For the agent’s OAuth settings. Sign‑ins fail until it is there.\nLost it? Use New secret in the ⋯ menu on its row."
+  },
+  "reveal-other-summary": {
+   "lines": 1,
+   "lastLine": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+   "text": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+  }
+ },
+ "1440": {
+  "form": {
+   "group": {
+    "box": [
+     338,
+     3234,
+     622,
+     18
+    ],
+    "style": "12.5px 500 rgb(55, 53, 47)"
+   },
+   "labels": [
+    {
+     "text": "Name",
+     "span": [
+      338,
+      3260,
+      244,
+      17
+     ],
+     "spanStyle": "11.5px 400 rgb(115, 112, 106)",
+     "input": [
+      338,
+      3281,
+      244,
+      36
+     ],
+     "value": "Helpdesk assistant (EU)",
+     "placeholder": "e.g. Acme Copilot"
+    },
+    {
+     "text": "Redirect URL, not needed for Copilot",
+     "span": [
+      590,
+      3260,
+      244,
+      17
+     ],
+     "spanStyle": "11.5px 400 rgb(115, 112, 106)",
+     "input": [
+      590,
+      3281,
+      244,
+      36
+     ],
+     "value": "https://helpdesk.acme.com/callback",
+     "placeholder": "From the agent’s settings"
+    }
+   ],
+   "register": [
+    842,
+    3281,
+    118,
+    36
+   ],
+   "listBottom": 3218
+  },
+  "valuesSecretLine": {
+   "lines": 2,
+   "lastLine": "on its row.",
+   "text": "Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row."
+  },
+  "valuesHint": {
+   "lines": 1,
+   "lastLine": "Same field names as in Teams Developer Portal , OAuth client registration .",
+   "text": "Same field names as in Teams Developer Portal, OAuth client registration."
+  },
+  "reveal-hint": {
+   "lines": 2,
+   "lastLine": "Lost it? Use New secret in the ⋯ menu on its row.",
+   "text": "For Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.\nLost it? Use New secret in the ⋯ menu on its row."
+  },
+  "reveal-summary": {
+   "lines": 1,
+   "lastLine": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+   "text": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+  },
+  "reveal-other-hint": {
+   "lines": 2,
+   "lastLine": "Lost it? Use New secret in the ⋯ menu on its row.",
+   "text": "For the agent’s OAuth settings. Sign‑ins fail until it is there.\nLost it? Use New secret in the ⋯ menu on its row."
+  },
+  "reveal-other-summary": {
+   "lines": 1,
+   "lastLine": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row",
+   "text": "Not changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
+  },
+  "scan": {
+   "open": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": null,
+    "dialog": null
+   },
+   "other": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": null,
+    "dialog": null
+   },
+   "long": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": null,
+    "dialog": null
+   },
+   "menu": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": null,
+    "dialog": null
+   },
+   "extending": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": null,
+    "dialog": null
+   },
+   "extend-failed": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": null,
+    "dialog": null
+   },
+   "extended": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": null,
+    "dialog": null
+   },
+   "confirm-secret": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": 0,
+    "dialog": "New secret\n\nIssue a new secret for “Acme Copilot (test)”? The current one stops working now, and sign-ins fail until the new one is in Microsoft Copilot.\n\nCancel\nNew secret"
+   },
+   "confirm-remove": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": 0,
+    "dialog": "Remove registration\n\nRemove “Acme Copilot (test)”? The 2 people who sign in with it lose access, and it cannot be brought back.\n\nCancel\nRemove"
+   },
+   "values": {
+    "dash": false,
+    "dot": false,
+    "portal": 1,
+    "address": 0,
+    "links": 1,
+    "dialog": "Setup values for Acme Copilot (test)\n\nSame field names as in Teams Developer Portal, OAuth client registration.\n\nBase URL\nhttps://acme.hexis.software\nClient ID\n7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77\nClient secret\n\nShown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row.\n\nAuthorization endpoint\nhttps://acme.hexis.software/authorize\nToken endpoint, also the R"
+   },
+   "registering": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": null,
+    "dialog": null
+   },
+   "register-failed": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": null,
+    "dialog": null
+   },
+   "reveal": {
+    "dash": false,
+    "dot": false,
+    "portal": 1,
+    "address": 1,
+    "links": 0,
+    "dialog": "Save the secret for Acme Copilot (EU) now\n\nFor Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.\nLost it? Use New secret in the ⋯ menu on its row.\n\nClient secret, shown only now\nhxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi\nPaste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row\nDone: I’ve saved it"
+   },
+   "reveal-values": {
+    "dash": false,
+    "dot": false,
+    "portal": 1,
+    "address": 1,
+    "links": 0,
+    "dialog": "Save the secret for Acme Copilot (EU) now\n\nFor Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration.\nLost it? Use New secret in the ⋯ menu on its row.\n\nClient secret, shown only now\nhxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi\nPaste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row\nBase URL\nhttps://acme.hexis.software\nClient ID\n7f3a2c1e-58b4-4d0a-9c6e-2b1"
+   },
+   "reveal-other": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": 0,
+    "dialog": "Save the secret for Helpdesk assistant now\n\nFor the agent’s OAuth settings. Sign‑ins fail until it is there.\nLost it? Use New secret in the ⋯ menu on its row.\n\nClient secret, shown only now\nhxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi\nNot changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row\nDone: I’ve saved it"
+   },
+   "registered": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": null,
+    "dialog": null
+   },
+   "empty": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": null,
+    "dialog": null
+   },
+   "error": {
+    "dash": false,
+    "dot": false,
+    "portal": 0,
+    "address": 0,
+    "links": null,
+    "dialog": null
+   }
+  }
+ }
+}

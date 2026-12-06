@@ -1,0 +1,72 @@
+{
+ "375": {
+  "tabTrail": [
+   "Not changed: Base URL, Client ID, endpoints, Scope. Also und",
+   "Done: I’ve saved it",
+   "Copy client secret",
+   "Not changed: Base URL, Client ID, endpoints, Scope. Also und"
+  ],
+  "opened": {
+   "copies": [
+    "Copy client secret",
+    "Copy base URL",
+    "Copy client ID",
+    "Copy authorization endpoint",
+    "Copy token endpoint",
+    "Copy scope"
+   ],
+   "dialog": [
+    91,
+    719
+   ],
+   "innerHeight": 900,
+   "text": "Save the secret for Helpdesk assistant now\n\nFor the agent’s OAuth settings. Sign‑ins fail until it is there.\nLost it? Use New secret in the ⋯ menu on its row.\n\nClient secret, shown only now\nhxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi\nNot changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row\nBase URL\nhttps://acme.hexis.software\nClient ID\n7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77\nAuthorization endpoint\nhttps://acme.hexis.software/authorize\nToken endpoint, also the Refresh endpoint\nhttps://acme.hexis.software/token\nScope\nmcp\nDone: I’ve saved it"
+  },
+  "typed": [
+   {
+    "label": "Name",
+    "value": "Helpdesk assistant (EU)"
+   },
+   {
+    "label": "Redirect URL, not needed for Copilot",
+    "value": "https://helpdesk.acme.com/callback"
+   }
+  ],
+  "registerEnabled": true
+ },
+ "1440": {
+  "tabTrail": [
+   "Not changed: Base URL, Client ID, endpoints, Scope. Also und",
+   "Done: I’ve saved it",
+   "Copy client secret",
+   "Not changed: Base URL, Client ID, endpoints, Scope. Also und"
+  ],
+  "opened": {
+   "copies": [
+    "Copy client secret",
+    "Copy base URL",
+    "Copy client ID",
+    "Copy authorization endpoint",
+    "Copy token endpoint",
+    "Copy scope"
+   ],
+   "dialog": [
+    136,
+    627
+   ],
+   "innerHeight": 900,
+   "text": "Save the secret for Helpdesk assistant now\n\nFor the agent’s OAuth settings. Sign‑ins fail until it is there.\nLost it? Use New secret in the ⋯ menu on its row.\n\nClient secret, shown only now\nhxs_Qm9yZy1hY21lLWNvcGlsb3Q4ZjFjOWUwMmFi\nNot changed: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row\nBase URL\nhttps://acme.hexis.software\nClient ID\n7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77\nAuthorization endpoint\nhttps://acme.hexis.software/authorize\nToken endpoint, also the Refresh endpoint\nhttps://acme.hexis.software/token\nScope\nmcp\nDone: I’ve saved it"
+  },
+  "typed": [
+   {
+    "label": "Name",
+    "value": "Helpdesk assistant (EU)"
+   },
+   {
+    "label": "Redirect URL, not needed for Copilot",
+    "value": "https://helpdesk.acme.com/callback"
+   }
+  ],
+  "registerEnabled": true
+ }
+}

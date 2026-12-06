@@ -1,0 +1,181 @@
+{
+  "area": {
+    "readingWords": 47,
+    "sentences": [
+      "Save the secret for Acme Copilot (EU) now",
+      "Teams Developer Portal (dev.teams.microsoft.com), OAuth client registration",
+      "Lost it? Use New secret in the ⋯ menu on its row.",
+      "Token endpoint, also the Refresh endpoint"
+    ],
+    "choices": 0,
+    "toCopy": 6,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 6
+    },
+    "textSizes": {
+      "13": 60,
+      "12.5": 383,
+      "11.5": 114
+    },
+    "textStyles": 5,
+    "boxes": 6
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 3.89,
+  "words": 71,
+  "controls": 8,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 60,
+    "12.5": 383,
+    "11.5": 114
+  },
+  "fontWeights": {
+    "400": 497,
+    "500": 19,
+    "600": 41
+  },
+  "boxes": 7,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [
+    {
+      "name": "Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ o",
+      "box": [
+        79,
+        318,
+        542,
+        18
+      ]
+    }
+  ],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 79,
+      "count": 10
+    },
+    {
+      "x": 80,
+      "count": 6
+    },
+    {
+      "x": 589,
+      "count": 6
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "8": 1,
+    "12": 1,
+    "25": 1,
+    "54": 4,
+    "58": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy client secret",
+  "rects": {
+    "section": [
+      41,
+      326,
+      618,
+      525
+    ],
+    "notice": [
+      41,
+      -2508,
+      618,
+      49
+    ],
+    "extend": [
+      475,
+      528,
+      106,
+      28
+    ],
+    "register": [
+      516,
+      790,
+      118,
+      36
+    ],
+    "dialog": [
+      62,
+      136,
+      576,
+      627
+    ],
+    "nameField": [
+      66,
+      790,
+      217,
+      36
+    ],
+    "redirectField": [
+      291,
+      790,
+      217,
+      36
+    ],
+    "list": [
+      66,
+      431,
+      568,
+      296
+    ],
+    "save": [
+      512,
+      2,
+      147,
+      36
+    ],
+    "agentsTold": [
+      41,
+      85,
+      151,
+      15
+    ],
+    "title": [
+      66,
+      351,
+      122,
+      24
+    ]
+  },
+  "share": {
+    "section": 51.5,
+    "notice": 0,
+    "extend": 0.5,
+    "register": 0.7,
+    "dialog": 57.4,
+    "nameField": 1.2,
+    "redirectField": 1.2,
+    "list": 26.7,
+    "save": 0.8,
+    "agentsTold": 0.4,
+    "title": 0.5
+  }
+}

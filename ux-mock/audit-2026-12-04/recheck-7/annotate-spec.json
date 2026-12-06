@@ -1,0 +1,61 @@
+[
+  {
+    "image": "screenshots/reveal-other-1440.png",
+    "out": "annotated/f41-f42-reveal-other-1440.png",
+    "title": "After New secret: the closed row now says the other values did not change (F41 repaired), and the row behind shows the new expiry",
+    "scale": 1,
+    "boxes": [
+      { "rect": [445, 492, 485, 24], "label": "F41 holds", "note": "\"Not changed: ...\". Four fresh readers asked whether to paste anything else all answered: only the secret." },
+      { "rect": [445, 368, 360, 22], "label": "Says the old secret stopped", "note": "\"Sign-ins fail until it is there.\" No-break space before \"there\" (F42)." },
+      { "rect": [345, 683, 170, 18], "label": "New expiry behind", "note": "Dec 6, 2027, a year from today. Was Sep 2, 2027." }
+    ]
+  },
+  {
+    "image": "screenshots/reveal-other-375.png",
+    "out": "annotated/f42-reveal-other-375.png",
+    "title": "At 375 \"is there.\" now stays together (F42 repaired)",
+    "scale": 1,
+    "boxes": [
+      { "rect": [29, 342, 315, 40], "label": "F42 holds", "note": "Two lines; the last holds \"is there.\" (check-lines.mjs)." }
+    ]
+  },
+  {
+    "image": "screenshots/reveal-1440.png",
+    "out": "annotated/f43-reveal-1440.png",
+    "title": "The secret dialog after Register: the portal's address as plain text, focus still on Copy (F43 repaired)",
+    "scale": 1,
+    "boxes": [
+      { "rect": [445, 368, 490, 22], "label": "F43 holds", "note": "One line at 1440 and 700. No reader of reveal or reveal-values asked where the portal is; the targeted reader gave the address." },
+      { "rect": [952, 446, 38, 34], "label": "First focus", "note": "\"Copy client secret\" at three widths (lines.json)." }
+    ]
+  },
+  {
+    "image": "screenshots/reveal-375.png",
+    "out": "annotated/f43-reveal-375.png",
+    "title": "At 375 the place takes three lines, each a phrase: name, address, page",
+    "scale": 1,
+    "boxes": [
+      { "rect": [29, 340, 200, 56], "label": "Breaks at phrases", "note": "\"For Teams Developer Portal\" / \"(dev.teams.microsoft.com),\" / \"OAuth client registration.\" No word is cut off from its phrase." }
+    ]
+  },
+  {
+    "image": "screenshots/open-1440.png",
+    "out": "annotated/f32-open-1440.png",
+    "title": "The add form: the redirect label now reads \"not needed for Copilot\" (F32)",
+    "scale": 1,
+    "boxes": [
+      { "rect": [586, 768, 250, 60], "label": "F32", "note": "Label and placeholder no longer read as a contradiction. Readers of open (R3) and other (R5) do not list it; one reader of open (R4) does not know where another agent keeps the value." },
+      { "rect": [334, 745, 110, 18], "label": "Group label", "note": "12.5 medium ink, 8px over the field labels, 16px under the list (F39 holds)." }
+    ]
+  },
+  {
+    "image": "screenshots/values-1440.png",
+    "out": "annotated/values-1440.png",
+    "title": "Show setup values: unchanged; the note names the menu on the row (F38 holds)",
+    "scale": 1,
+    "boxes": [
+      { "rect": [445, 411, 550, 44], "label": "F38 holds", "note": "Two readers this round (R11) and earlier understood where the secret went; R11 could not see the row behind the dialog." },
+      { "rect": [445, 212, 450, 22], "label": "The place is a link here", "note": "Different on purpose from the secret dialog, where first focus belongs on Copy." }
+    ]
+  }
+]
