@@ -12,6 +12,7 @@ import {
   type TreeNav,
 } from '../../workspace/components/FileExplorer';
 import { LIBRARY_ROOT } from '../routes/library-paths';
+import { useLibraryReload } from '../state/library-context';
 
 /**
  * One of the Library's two reserved roots — `Skills/` or `Plugins/` — as a
@@ -66,6 +67,7 @@ export function RootFolderTree({
   const { tree, suggestionOnlyPaths } = useMergedWorkspaceTree();
   const location = useLocation();
   const navigate = useNavigate();
+  const reloadLibrary = useLibraryReload();
 
   // `Skills/` and `Plugins/` are children of the CHECKOUT and of nothing
   // else. A folder of either name sitting beside the checkout is somebody
@@ -95,11 +97,15 @@ export function RootFolderTree({
     () => ({
       activePath: activeWorkspacePath(location.pathname, kbDirName),
       open: (path) => navigate(kbFileUrl(DEFAULT_BRANCH, path)),
-      // The item on screen is gone: Skills & Tools, replacing its entry.
-      leave: () => navigate(LIBRARY_ROOT, { replace: true }),
+      // The item on screen is gone: Skills & Tools, replacing its entry,
+      // with a catalog that no longer lists it.
+      leave: () => {
+        reloadLibrary();
+        navigate(LIBRARY_ROOT, { replace: true });
+      },
       menuItems,
     }),
-    [location.pathname, kbDirName, navigate, menuItems],
+    [location.pathname, kbDirName, navigate, menuItems, reloadLibrary],
   );
 
   // No checkout: no root row to draw, and `EmptyTreeNotice` says why — the
