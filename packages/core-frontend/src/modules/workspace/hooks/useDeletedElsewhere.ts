@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { pathUnderRoot } from '@bevel-software/platform-shared';
 import { useLatestRef } from '../../../shared/components';
 import { canonicalizeWorkspaceId, useEventBus } from '../../version-control';
@@ -19,7 +19,10 @@ import { WorkspaceContext, type DeletedBy } from '../state/workspace.context';
  *
  * Never this page's own delete: a path the workspace is deleting itself
  * (`isBeingDeleted`) is skipped, and so is every event while `suppressed`
- * (a page's own delete dialog, which lands the page elsewhere).
+ * (a page's own delete dialog, which lands the page elsewhere). An event
+ * skipped that way is checked once the suppression lifts with the page still
+ * up (the delete was called off, or failed), so someone else's delete in the
+ * meantime still shows.
  */
 export function useDeletedElsewhere({
   workspaceId,
@@ -38,6 +41,10 @@ export function useDeletedElsewhere({
   const suppressedRef = useLatestRef(suppressed);
   // Stored with the file it is about, so another item reads as not deleted.
   const [deleted, setDeleted] = useState<{ keyFile: string; by: DeletedBy } | null>(null);
+  // The re-read of the subscription below, and an event it skipped while
+  // suppressed, with the file that event was about.
+  const checkRef = useRef<((name: string | null) => void) | null>(null);
+  const missedRef = useRef<{ keyFile: string; name: string | null } | null>(null);
 
   useEffect(() => {
     if (!bus || !itemPath || !keyFile) return;
@@ -47,11 +54,7 @@ export function useDeletedElsewhere({
     const watched = canonicalizeWorkspaceId(workspaceId);
     let cancelled = false;
     let newest = 0;
-    const off = bus.subscribe('file-changed', (event) => {
-      if (canonicalizeWorkspaceId(event.workspaceId) !== watched) return;
-      if (!pathUnderRoot(event.path, itemPath)) return;
-      if (suppressedRef.current || isBeingDeletedRef.current?.(workspaceId, event.path)) return;
-      const name = event.byUserId === 'system' ? null : event.byUserName || null;
+    const check = (name: string | null) => {
       const read = ++newest;
       readFile(workspaceId, keyFile).then(
         () => {
@@ -65,9 +68,22 @@ export function useDeletedElsewhere({
           setDeleted((prev) => (prev?.keyFile === keyFile ? prev : { keyFile, by: { name, at: Date.now() } }));
         },
       );
+    };
+    checkRef.current = check;
+    const off = bus.subscribe('file-changed', (event) => {
+      if (canonicalizeWorkspaceId(event.workspaceId) !== watched) return;
+      if (!pathUnderRoot(event.path, itemPath)) return;
+      if (isBeingDeletedRef.current?.(workspaceId, event.path)) return;
+      const name = event.byUserId === 'system' ? null : event.byUserName || null;
+      if (suppressedRef.current) {
+        missedRef.current = { keyFile, name };
+        return;
+      }
+      check(name);
     });
     return () => {
       cancelled = true;
+      checkRef.current = null;
       off();
       release();
       // What it learned was for this item while it was watched; coming back
@@ -75,6 +91,13 @@ export function useDeletedElsewhere({
       setDeleted(null);
     };
   }, [bus, workspaceId, itemPath, keyFile, isBeingDeletedRef, suppressedRef]);
+
+  useEffect(() => {
+    if (suppressed) return;
+    const missed = missedRef.current;
+    missedRef.current = null;
+    if (missed && missed.keyFile === keyFile) checkRef.current?.(missed.name);
+  }, [suppressed, keyFile]);
 
   return deleted?.keyFile === keyFile ? deleted.by : null;
 }

@@ -364,6 +364,31 @@ describe('confirming', () => {
     expect(screen.queryByText('This file was deleted')).toBeNull();
   });
 
+  it("shows someone else's delete that came while the dialog was open, once it is cancelled", async () => {
+    fireEvent.click((await openMenu())!);
+    await screen.findByText('outreach, follow-up');
+    // Someone else deletes the tool while this page asks whether to.
+    await act(async () => {
+      [...fileChanged].forEach((h) => h({
+        id: 1,
+        ts: '',
+        kind: 'file-changed',
+        workspaceId: 'target-company-state',
+        branch: 'target-company-state',
+        path: 'knowledge-base/Plugins/GTM/heyreach.tool',
+        newSha: 'abc',
+        byUserId: 'u2',
+        byUserName: 'Dana',
+      }));
+    });
+    expect(screen.queryByText('This file was deleted')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
+    expect(screen.getByText(/was deleted from/)).toHaveTextContent(/by Dana a moment ago\.$/);
+    expect(toolsMock.deleteTool).not.toHaveBeenCalled();
+  });
+
   it("keeps the page and shows the backend's refusal verbatim", async () => {
     toolsMock.deleteTool.mockRejectedValue(new Error("Only the owners of this tool's plugin can delete it."));
     fireEvent.click((await openMenu())!);

@@ -117,8 +117,9 @@ export function ToolPage({
   /**
    * Someone else deleted the file this tool is read from (its `.tool`, or the
    * plugin's `mcp.json`): the same notice as the Knowledge file page, instead
-   * of the old page until a reload. Not while this page's own delete runs:
-   * that dialog lands on the plugin.
+   * of the old page until a reload. Held while this page's own delete dialog
+   * is open, since that delete lands on the plugin; a delete by someone else
+   * meanwhile shows once the dialog closes without deleting.
    */
   const kbDirName = useContext(WorkspaceContext)?.kbDirName ?? null;
   const toolFile = kbDirName && toolPath ? `${kbDirName}/${toolPath}` : null;
