@@ -1,0 +1,2111 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>UX audit, fifth recheck: Hexis, Deployment page, proposed &quot;App registrations&quot; section and the line at the top (mock)</title><style>
+:root{--ink:#222;--muted:#666;--line:#e3e3e0;--sunken:#f6f6f4}
+body{font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:#fff;max-width:940px;margin:40px auto;padding:0 20px 96px}
+h1{font-size:26px;line-height:1.25;margin-top:48px}h2{font-size:19px;margin-top:48px;border-top:1px solid var(--line);padding-top:24px}h3{font-size:16px;margin-top:32px}
+img{max-width:100%;border:1px solid var(--line);border-radius:8px;display:block;margin:8px 0}
+table{border-collapse:collapse;font-size:13px;display:block;overflow-x:auto;margin:12px 0;max-width:100%}body{overflow-wrap:anywhere}th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--sunken)}
+code{font-size:13px;background:var(--sunken);padding:1px 4px;border-radius:4px}pre code{display:block;padding:12px;overflow-x:auto}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}.gallery figure{margin:0}.gallery figcaption{font-size:12px;color:var(--muted);word-break:break-all}
+</style><body><h1
+id="ux-audit-fifth-recheck-hexis-deployment-page-proposed-app-registrations-section-and-the-line-at-the-top-mock">UX
+audit, fifth recheck: Hexis, Deployment page, proposed "App
+registrations" section and the line at the top (mock)</h1>
+<p><strong>tl;dr:</strong> The keyboard repair holds: "Go to it" now
+takes focus to the section, and the next Tab lands on the first "Extend
+1 year" at all three widths. Every other earlier repair holds too. But
+the last wording round broke two lines in the secret dialog: the place
+no longer names the page in the portal, and the closed row now says
+"Shown again later", which readers take as "skip these" without knowing
+where they come back. Two of the four readers of that dialog each list
+both, so row 5 fails. The repair is two lines of text in the mock.
+Nothing that fails a row is the owner's.</p>
+<p><strong>Verdict:</strong> Not done, 7 of 8. Row 5 (little to read)
+fails on F36 and F37, both caused by the last wording round, both the
+builder's to repair. Rows 1 to 4 and 6 to 8 pass. Row 7, which failed
+the fourth recheck, now passes.</p>
+<p><strong>The one thing:</strong> An admin sees which outside agents
+sign in with a client ID and secret, sees when a secret runs out, and
+repairs or replaces it without database access.</p>
+<p><strong>The aim:</strong> "A proper interface ... where an admin can
+set these registrations up, see when a secret expires, extend it or
+issue a new one", as a section on the Deployment page after "What agents
+are told", admins only, with one line at the top of the page while a
+secret has expired or expires soon (the owner's decisions).
+<strong>Met?</strong> Yes. All four jobs are drawn with their confirm,
+waiting, failure and result states. The gap is two lines of words in the
+secret dialog, not the shape.</p>
+<p><strong>Keep:</strong></p>
+<ul>
+<li>The line at the top, as decided, and "Go to it" moving focus to the
+section heading (F31's repair). Nothing shows when all is well.</li>
+<li>The section: the list first, the add form last, no choice before the
+action, two lines of plain facts under each name.</li>
+<li>"Extending keeps the same secret." Every reader of <code>open</code>
+and <code>other</code> used it to say nothing changes in Copilot.</li>
+<li>The secret dialog's "Lost it? Use New secret in the ⋯ menu on its
+row." A fresh reader repeated the recipe after one reading.</li>
+<li>The visible field labels (F32's repair): the filled form still says
+what each field is.</li>
+</ul>
+<p><strong>Cut list:</strong> Nothing.</p>
+<p><strong>Move list:</strong> Nothing.</p>
+<p><strong>Fix list:</strong></p>
+<ol type="1">
+<li>F36: name the page again in the secret dialog: "Teams Developer
+Portal, OAuth client registration", not only "Teams Developer
+Portal".</li>
+<li>F37: replace "Shown again later" in the closed row with where the
+values are (for example "Also under ⋯ on its row"), so it no longer
+reads as "skip these".</li>
+<li>F38: in "Show setup values", say which menu ("the ⋯ menu on its
+row"), not "the same ⋯ menu", and keep "menu." off a line of its
+own.</li>
+<li>F32, still open: the redirect field. Four readers still ask which
+agents need it, or read "not for Copilot" two ways.</li>
+<li>F39, F40: polish (two label levels in one style; the amber line says
+when but not what happens).</li>
+</ol>
+<p>Items 1 and 2 are the whole path to 8 of 8. Items 3 to 5 are cheap
+and worth the same round.</p>
+<h2 id="1-the-bar">1. The bar</h2>
+<table>
+<thead>
+<tr class="header">
+<th>#</th>
+<th>Row</th>
+<th>Result</th>
+<th>Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1</td>
+<td>One thing</td>
+<td>Pass</td>
+<td>Readers of the red first screen (V1 at 1440, V11 at 375) name a
+deployment settings page with an urgent sign-in problem and click "Go to
+it" first. Readers of the section (V3 <code>open</code>, V4
+<code>other</code>) click "Extend 1 year" on Acme Copilot and expect
+nothing to change in Copilot. Readers of the secret dialog (V5 to V8)
+copy the secret first. Matches the task map.</td>
+</tr>
+<tr class="even">
+<td>2</td>
+<td>Aim met</td>
+<td>Pass</td>
+<td>Set up, see expiry, extend and new secret are drawn with confirm,
+waiting, failure and result at three widths. The line is built as the
+owner decided (<a href="annotated/pair-first-red-amber-1440.png">red and
+amber</a>). Only the mock files differ from 0.44.0
+(<code>git diff</code> from the 0.44.0 commit:
+<code>mock-app-reg.html</code>, <code>mock-app-reg.tsx</code>,
+<code>AppRegistrationsSection.tsx</code>).</td>
+</tr>
+<tr class="odd">
+<td>3</td>
+<td>One reader, one job</td>
+<td>Pass</td>
+<td>The section and its line render only in the page's admin branch
+(read in <code>DeploymentPage.tsx</code>). The line names one job; the
+section leads with it; adding waits last.</td>
+</tr>
+<tr class="even">
+<td>4</td>
+<td>One focus</td>
+<td>Pass</td>
+<td>First screen: the line is the only coloured element and the only
+action (<a href="annotated/squint-first-open-1440.png">blurred</a>).
+Section: 0 choices, 0 to copy, 0 filled, 2 kinds of outlined action.
+Secret dialog: 1 to copy, 1 filled. After the jump the form's "Save and
+continue" leads the blurred view at 1440 and 700 (<a
+href="annotated/squint-open-1440.png">blurred</a>); that follows from
+the place and is not counted. Five and six things to copy in the two
+decided states are not counted.</td>
+</tr>
+<tr class="odd">
+<td>5</td>
+<td>Little to read</td>
+<td><strong>Fail, the builder can repair it</strong></td>
+<td>Help words are inside the budget (22 in the section, 30 counted in
+the secret dialog, 11 or 12 in the line). But two readers of the secret
+dialog each list two things in it they did not understand, both from the
+last wording round: which page of the portal the secret goes to (F36;
+V5, V7, and K3 on the same words) and whether the five values are needed
+now and where they come back (F37; V5, V7, V8, and the targeted reader
+Q2: "The page doesn't say where they'll be shown again"). The bar fails
+a reader who lists more than one (<a
+href="annotated/f36-f37-reveal-1440.png">picture</a>).</td>
+</tr>
+<tr class="even">
+<td>6</td>
+<td>Actions tell the truth</td>
+<td>Pass, on drawn states</td>
+<td>"Go to it" goes to the section and takes focus there (driven, mouse
+and keyboard, three widths). Register is off until a name is typed
+(driven). Both costly menu actions have a named confirm that says what
+stops working. "Extending keeps the same secret" is true at the token
+endpoint (checked by the third and fourth rechecks in the sign-in
+library's code; the words are unchanged). "Shown again later" is true
+("Show setup values" shows them) but vague (F37). A refused copy keeps
+its message and selects the secret (driven).</td>
+</tr>
+<tr class="odd">
+<td>7</td>
+<td>The edges hold</td>
+<td>Pass</td>
+<td>Keyboard: Tab, Enter (or Space) on "Go to it", Tab lands on the
+first "Extend 1 year" at 1440, 700 and 375, and the page stays where the
+jump left it (<a href="annotated/pair-f31-keyboard-1440.png">before and
+after the Tab</a>). Under reduced motion the scroll is final in the
+first frame. No sideways scroll and no cut text in any state at any
+width. Long names wrap in the line (five lines at 375) and in the list.
+Empty and error are clean. Focus opens on "Copy client secret" in all
+three secret dialogs at all widths. "12 days." stays together at
+375.</td>
+</tr>
+<tr class="even">
+<td>8</td>
+<td>Craft and consistency</td>
+<td>Pass, polish only</td>
+<td>The line is the product's banner in the form's column (313 to 985 at
+1440), 33px under the title and 32px above the first card. Both Extend
+buttons on x 801, more-buttons on one line, menu icons on x 752,
+Register bottom-aligned with the fields (all 36 high). Polish: "menu."
+alone on its line in "Show setup values" at 1440 and 700 (F38); "New
+registration" and the new field labels share one style (F39).</td>
+</tr>
+</tbody>
+</table>
+<p>This is a review rubric, not a usability score or a customer
+verdict.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Budget (worst state named per line)</th>
+<th>Here</th>
+<th>Sibling card on this page (Marketplace, read from the picture)</th>
+<th>"What agents are told" (read from the picture)</th>
+<th>Pass at</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Reading load, words of help (<code>open</code>; <code>reveal</code>;
+<code>values</code>; the line)</td>
+<td>22 in the section (hint 20, "New registration" 2; 86 counted, the
+rest list data and the two field labels); 30 counted in the secret
+dialog; 51 counted in "Show setup values", most of them the labels of
+the decided values; 11 or 12 in the line</td>
+<td>about 60 (a 48-word blurb and a 12-word status line)</td>
+<td>33 in its blurb</td>
+<td>40</td>
+</tr>
+<tr class="even">
+<td>Sentences of help per group (<code>open</code>, <code>reveal</code>,
+<code>values</code>)</td>
+<td>2 in the section, one per line at 1440 and 700; one hint line in the
+secret dialog with two short sentences; "Show setup values": one hint
+line plus the secret's two-line note; 1 in the line</td>
+<td>3 in the blurb, 1 status line</td>
+<td>2</td>
+<td>1</td>
+</tr>
+<tr class="odd">
+<td>Choices before the action (<code>open</code>)</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>1</td>
+</tr>
+<tr class="even">
+<td>Things to copy in view (<code>reveal</code>; <code>values</code>,
+<code>reveal-values</code>)</td>
+<td>0 in the section, 1 in the secret dialog. 5 and 6 in the two decided
+states, not counted</td>
+<td>0</td>
+<td>0</td>
+<td>1 (fails at 3)</td>
+</tr>
+<tr class="odd">
+<td>Kinds of filled action (<code>reveal</code>; first screen; view
+after the jump)</td>
+<td>0 in the section and the line; 1 in the secret dialog. The form's
+"Save and continue" is in view above the section at 1440 and 700 after
+"Go to it" (outside the area, the place)</td>
+<td>0</td>
+<td>0</td>
+<td>1</td>
+</tr>
+<tr class="even">
+<td>Outlined actions competing (<code>open</code>,
+<code>extending</code>, <code>error</code>)</td>
+<td>2 kinds (Extend 1 year, Register; Retry and Register in
+<code>error</code>). <code>extending</code> adds "Extending…", the
+waiting state of the same action. The line: 1</td>
+<td>1 ("Mark as not registered")</td>
+<td>0</td>
+<td>2</td>
+</tr>
+<tr class="odd">
+<td>Text sizes (<code>register-failed</code>)</td>
+<td>4 in every list state (15, 13, 12.5, 11.5) plus the 14px "⋯" glyph;
+5 with the Register failure banner (13.5). The line: 2. Secret dialog:
+3</td>
+<td>not measured here</td>
+<td>not measured here</td>
+<td>4</td>
+</tr>
+<tr class="even">
+<td>Screenfuls for the lead job (<code>open</code>)</td>
+<td>One click on the first screen, then the section is 0.50 of a screen
+at 1440 and 700, 0.77 at 375, all of it in view. The page is 3.76, 3.80
+and 4.78 screens (3.17, 3.20, 3.87 today)</td>
+<td>part of the same page</td>
+<td>same</td>
+<td>1 (fails above 1.5)</td>
+</tr>
+</tbody>
+</table>
+<p>Between pass and fail the auditor decides. Two sentences of help, one
+per line, hold, as in the earlier rechecks: the page's own cards carry
+longer blurbs. Five text sizes with the Register failure banner hold:
+the fifth is the product's own banner. The section grew 21px at 1440 (42
+at 375) with the field labels; it still fits the view after the jump at
+every width.</p>
+<p><strong>What fails, and who can repair it.</strong> Row 5 holds two
+of the builder's findings, F36 and F37, in the mock's own words. By the
+bar's rule a finding that fails row 1 to 5 is P1; by their own weight
+both are P2 (they confuse and slow, nothing is lost: the values can be
+shown again). Nothing that fails a row is a decided design.</p>
+<p><strong>The shortest path to Ready to show:</strong></p>
+<ol type="1">
+<li>F36. In the secret dialog's hint, name the page again. For Copilot:
+"Teams Developer Portal, OAuth client registration", as the "Show setup
+values" hint already does and as the fourth recheck's build did. With
+the verbs F34 put back the hint no longer fits one line at 1440, so let
+it take two short lines, one sentence each (for example "Paste it in
+Teams Developer Portal, OAuth client registration." and "Lost it? Use
+New secret in the ⋯ menu on its row."). For another agent: "Paste it in
+the agent's OAuth settings."</li>
+<li>F37. In the closed row, replace "Shown again later" with the place:
+for example "Paste these too: Base URL, Client ID, endpoints, Scope.
+Also under ⋯ on its row". One line at 1440 and 700 (the current summary
+is 74 characters and fits with room for about 12 more).</li>
+<li>Check: retake <code>plan.json</code> for <code>reveal</code>,
+<code>reveal-values</code>, <code>reveal-other</code> and
+<code>values</code>; then four fresh readers (<code>reveal</code>,
+<code>reveal-values</code>, <code>reveal-other</code>,
+<code>values</code>, one picture each, the four questions), plus the
+targeted question of Q2 on <code>reveal</code>. Pass when no reader
+lists either line, and Q2's reader answers "now" and names the ⋯ menu on
+the row.</li>
+<li>Then a full recheck, because the bar is judged again from
+nothing.</li>
+</ol>
+<p>Neither change needs the owner. F38 (the same kind of line in "Show
+setup values") is worth the same round: two of two readers did not know
+which menu.</p>
+<h3 id="cold-reads">Cold reads</h3>
+<p>Two sets. <strong>This recheck's readers, V1 to V11, and two targeted
+readers, Q1 and Q2:</strong> fresh models started with the local
+<code>claude</code> command in an empty folder with an empty home
+folder, no instructions file, one picture copied to a neutral path
+(<code>screen.png</code>), and the bar's four questions, nothing else
+(Q1 and Q2 got one question each instead, written in section 3's
+acceptance checks). They read this build (commit <code>ab2a7116</code>).
+A first run of these readers was thrown away unread for the verdict: the
+runner fed them the list of state names through standard input by
+mistake, and several said so; they were run again with standard input
+closed, and only the second run is used. <strong>The earlier readers, K1
+to K4:</strong> given to this reviewer, read the build one small wording
+round back; printed as they came, with what has changed since.</p>
+<p><strong>Reader V1: the page's first screen, a secret expired
+(<code>open</code>, not scrolled, 1440)</strong></p>
+<ol type="1">
+<li><p><strong>What is this page for?</strong> It's a settings page for
+a deployment. It links the app to a git repository that holds its
+knowledge, skills and tools. It also has a red warning: the secret for
+the "Acme Copilot" app registration has expired, so people can't sign
+in.</p></li>
+<li><p><strong>What would you do first?</strong> I'd click "Go to it" on
+the red banner. Nobody can sign in, so that's the most urgent problem.
+The repository settings already look filled in and saved.</p></li>
+<li><p><strong>What do you expect to happen after that?</strong> I
+expect it to take me to the App registrations section, either on this
+page or on another one. There I'd find a way to enter or create a new
+secret for Acme Copilot. After I save it, the red banner should go away
+and sign-ins should work again.</p></li>
+<li><p><strong>What don't I understand, or would skip?</strong></p>
+<ul>
+<li>I'd leave the Repository address, Knowledge folder and Skills folder
+alone. The page itself says to change them only in special cases.</li>
+<li>I'd skip the Access token. It already says "Saved", so I don't need
+to touch it.</li>
+<li>I'd probably skip "Test connection", though I might press it to
+check that things work. The text says it "fills in the versions", but I
+don't know what versions it means.</li>
+<li>The helper text under the Skills folder is cut off. It seems to say
+the folder names must be different from each other, but I can't read it
+all.</li>
+<li>The red banner doesn't tell me where the secret comes from. It could
+be from Azure/Entra or somewhere else, so I'm not sure what I'll need
+when I get there.</li>
+</ul></li>
+</ol>
+<p><strong>Reader V2: the page's first screen, a secret expires soon
+(<code>extended</code>, not scrolled, 1440)</strong></p>
+<ol type="1">
+<li><p><strong>What is this page for?</strong> It's a settings page for
+a deployment. It connects the app to one git repository that stores its
+knowledge, skills and tools. It also warns that the secret for "Acme
+Copilot (test)" expires in 12 days.</p></li>
+<li><p><strong>What would you do first?</strong> I would click "Test
+connection." The address and token are already filled in, so I want to
+check that they still work. I'd also deal with the expiring secret soon,
+using "Go to it."</p></li>
+<li><p><strong>What do you expect to happen after that?</strong> I
+expect a success or error message. The page says the test also finds the
+folders and "fills in the versions," so I'd expect version numbers to
+appear somewhere, probably further down.</p></li>
+<li><p><strong>What do you not understand, or would skip?</strong></p>
+<ul>
+<li>I don't know what "the versions" means, and I can't see where they
+would show up.</li>
+<li>I don't know what "open change requests" are here. Are they pull
+requests the app makes?</li>
+<li>"Go to it" is vague, and I can't tell if the expiring secret affects
+this page.</li>
+<li>I'd leave the Knowledge and Skills folder fields alone, since the
+hints say to change them only in special cases.</li>
+<li>The bottom of the page is cut off, so I can't read the rest of the
+Skills folder hint. It seems to mention a third folder name.</li>
+</ul></li>
+</ol>
+<p><strong>Reader V3: the section, one secret expired, one expiring
+(<code>open</code>; the view "Go to it" lands on)</strong></p>
+<ol type="1">
+<li><p><strong>What is this page for?</strong> It's a settings page for
+letting AI agents connect to a knowledge source, here Acme Engineering's
+processes, runbooks and playbooks. You write what agents are told when
+they connect. You also manage the apps that sign in with a client ID and
+secret, such as Microsoft Copilot.</p></li>
+<li><p><strong>What would you do first?</strong> I'd click "Extend 1
+year" on Acme Copilot. Its secret expired 5 days ago, sign-ins are
+failing, and 14 people use it.</p></li>
+<li><p><strong>What do you expect to happen after that?</strong> I
+expect the red "expired" warning to go away and the 1-year extension to
+show a new expiry date. Copilot sign-ins should work again without
+changing the secret in Copilot, since the page says "Extending keeps the
+same secret." The "1 secret expired" notice at the top of the card
+should also disappear.</p></li>
+<li><p><strong>What on this page do you not understand, or would you
+skip?</strong></p>
+<ul>
+<li>I'm not sure whether "Extend 1 year" takes effect right away or only
+after I click "Save and continue." That button sits above the App
+registrations card, so it may not cover it.</li>
+<li>"Redirect URL, not for Copilot" is unclear. I don't know which
+agents need it or where in "the agent's settings" to find it.</li>
+<li>I don't know what the "…" menus contain. Probably rotate or delete,
+but I can't tell.</li>
+<li>"Mark as not registered" at the top is cut off, so I don't know what
+it applies to. I'd leave it alone.</li>
+<li>I'd skip the collapsed "Platform message (fixed, sent first)" since
+I can't change it.</li>
+<li>I'd probably also extend "Acme Copilot (test)", which expires in 12
+days. It's less urgent.</li>
+</ul></li>
+</ol>
+<p><strong>Reader V4: a registration form filled for another agent
+(<code>other</code>)</strong></p>
+<ol type="1">
+<li><p><strong>What is this page for?</strong> It's a settings page for
+a knowledge base or repository ("Acme Engineering") that AI agents
+connect to. It controls what agents are told at the start of each
+session. It also manages the app registrations, meaning the client IDs
+and secrets that agents like Microsoft Copilot use to sign in.</p></li>
+<li><p><strong>What would you do first?</strong> I'd click "Extend 1
+year" on Acme Copilot. Its secret expired 5 days ago and sign-ins are
+failing for 14 people. It's the only thing in red, so it's the urgent
+fix.</p></li>
+<li><p><strong>What do you expect to happen after that?</strong> The
+secret stays the same but gets a new expiry date a year from now. Acme
+Copilot sign-ins should work again without anyone changing their setup.
+The red "1 secret expired" label should go away. Next I'd probably
+extend "Acme Copilot (test)" too, since it expires in 12 days.</p></li>
+<li><p><strong>What don't you understand, or would you
+skip?</strong></p>
+<ul>
+<li>"Save and continue" sits above the agent description and the app
+registrations. I can't tell if it saves those sections too, or if Extend
+and Register take effect right away.</li>
+<li>"Mark as not registered" at the top is cut off, so I don't know what
+it applies to.</li>
+<li>"Redirect URL, not for Copilot" is unclear. Does it mean "leave this
+empty for Copilot apps"? I'd have to guess.</li>
+<li>The New registration form is already filled in ("Helpdesk assistant
+(EU)"). I can't tell if those are real values someone typed or just
+placeholder examples.</li>
+<li>I'd skip the collapsed "Platform message" because it's fixed and I
+can't change it. I'd also skip the "⋯" menus unless I needed to delete
+something or rotate a secret.</li>
+</ul></li>
+</ol>
+<p><strong>Reader V5: the secret dialog after Register
+(<code>reveal</code>)</strong></p>
+<ol type="1">
+<li><p><strong>What is this page for?</strong> It's a settings page for
+apps that let AI agents (like Copilot) connect to a repository. The
+popup is giving me a new client secret for the "Acme Copilot (EU)" app,
+and it's only shown once. I'm supposed to copy it into the Teams
+Developer Portal.</p></li>
+<li><p><strong>What would I do first?</strong> I'd click the copy button
+next to the secret. Then I'd paste it somewhere safe or straight into
+the Teams Developer Portal.</p></li>
+<li><p><strong>What do I expect to happen next?</strong> I'd click
+"Done: I've saved it" and the popup would close. After that, the "Secret
+expired" warning on Acme Copilot (EU) should go away, and the 14 people
+using it should be able to sign in again.</p></li>
+<li><p><strong>What don't I understand, or would I skip?</strong></p>
+<ul>
+<li>The "Paste these too" line confuses me. Do I need the Base URL,
+Client ID, endpoints and Scope right now, or can I skip them because
+they're "shown again later"? I'd probably skip it and then get stuck in
+the portal.</li>
+<li>"For Teams Developer Portal" is short and assumes I already know
+where to paste it.</li>
+<li>Behind the popup, I'd skip the "What agents are told" section and
+the platform message. They don't relate to this task.</li>
+<li>I don't know if "Save and continue" at the top also needs a click
+after this.</li>
+<li>"Redirect URL, not for Copilot" is unclear. Not for Copilot, then
+for what?</li>
+</ul></li>
+</ol>
+<p><strong>Reader V6: the secret dialog after Register, a second reader
+(<code>reveal</code>)</strong></p>
+<ol type="1">
+<li><p><strong>What is this page for?</strong> It's a settings page for
+connecting AI agents to a repository. In the app registrations section
+you register an app, such as Acme Copilot, and manage its sign-in
+secrets. Right now a popup is showing a new client secret for "Acme
+Copilot (EU)". It's only shown once, so you have to save it
+now.</p></li>
+<li><p><strong>What would you do first?</strong> I'd click the copy icon
+next to the secret and paste it somewhere safe, probably the Teams
+Developer Portal as the popup says. I'd also open "Paste these too" to
+get the Base URL, Client ID, endpoints and Scope.</p></li>
+<li><p><strong>What do you expect to happen after that?</strong> I'd
+click "Done: I've saved it" and the popup would close. The secret would
+then be hidden for good. I expect the "Secret expired" warning on the
+Acme Copilot (EU) row to go away and show a new expiry date.</p></li>
+<li><p><strong>What don't I understand, or would skip?</strong></p>
+<ul>
+<li>It isn't clear whether "Done" applies the new secret or whether I
+still need "Save and continue" at the top.</li>
+<li>I'm not sure the old secret stops working right away. That matters
+for the 14 people who use this app.</li>
+<li>"Redirect URL, not for Copilot" is confusing. I don't know which
+agents need it.</li>
+<li>I'd skip the "Platform message" section and "Mark as not
+registered".</li>
+<li>"Shown again later" under "Paste these too" is a bit unclear. I
+think it means those values aren't secret and can be found again, but
+I'd still copy them now to be safe.</li>
+</ul></li>
+</ol>
+<p><strong>Reader V7: the secret dialog with its closed row opened, the
+busiest state (<code>reveal-values</code>)</strong></p>
+<p><strong>1. What is this page for?</strong> It's a pop-up that appears
+after you register an app called "Acme Copilot (EU)". It shows a client
+secret one time only. It also lists the connection details (Base URL,
+Client ID, endpoints, scope) you need to enter in the Teams Developer
+Portal.</p>
+<p><strong>2. What would you do first?</strong> I'd click the copy icon
+next to the client secret, since the page says it is "shown only now".
+Then I'd paste it into the Teams Developer Portal or a password
+manager.</p>
+<p><strong>3. What do you expect to happen after that?</strong> I'd copy
+the other fields into the Teams Developer Portal one at a time. Then I'd
+click "Done: I've saved it". I expect the pop-up to close and the new
+registration to show up in the App registrations list without a "Secret
+expired" warning. I wouldn't expect to see the secret again.</p>
+<p><strong>4. What I don't understand or would skip:</strong></p>
+<ul>
+<li>"For Teams Developer Portal" is short. It doesn't tell me which page
+or field in that portal I'm filling in.</li>
+<li>"Token endpoint, also the Refresh endpoint" is confusing. I'm not
+sure if the portal has two fields where I paste the same URL.</li>
+<li>"Paste these too… Shown again later" makes the extra fields look
+optional. I might skip them now, but the portal probably needs
+them.</li>
+<li>"Lost it? Use New secret in the ··· menu on its row" doesn't make
+clear which row it means. I'd guess the registration list behind the
+pop-up.</li>
+<li>I'd skip "Scope: mcp" because I don't know what it means. I'd just
+copy it as it is.</li>
+<li>Nothing stops me from clicking "Done" before I've copied the secret.
+I'd worry about losing it by accident.</li>
+</ul>
+<p><strong>Reader V8: the secret dialog for an agent that is not Copilot
+(<code>reveal-other</code>)</strong></p>
+<ol type="1">
+<li><p><strong>What is this page for?</strong> It's a settings page for
+connecting AI agents to a repository. The pop-up shows a new client
+secret for the "Helpdesk assistant" app, and it will only be shown this
+once.</p></li>
+<li><p><strong>What would you do first?</strong> I'd click the copy icon
+next to the secret and paste it into the agent's OAuth
+settings.</p></li>
+<li><p><strong>What do you expect to happen after that?</strong> I'd
+open "Paste these too" to get the Base URL, Client ID, endpoints and
+Scope, and paste those as well. Then I'd click "Done: I've saved it". I
+expect the pop-up to close and the secret to stay hidden from then
+on.</p></li>
+<li><p><strong>What don't I understand, or would skip?</strong></p>
+<ul>
+<li>I'm not sure if I have to paste the extra details now, since the
+line says they're "Shown again later". I'd probably skip them, and the
+setup might then fail.</li>
+<li>The pop-up covers the text explaining "App registrations" and
+"Extending", so I can't tell what extending does.</li>
+<li>I don't know if clicking "Done" also saves the page, or if I still
+need "Save and continue" at the top.</li>
+<li>The "Mark as not registered" button at the top isn't explained.</li>
+<li>"Redirect URL, not for Copilot" is confusing, and I'd leave it
+blank.</li>
+<li>I'd skip "What agents are told" and the platform message for
+now.</li>
+</ul></li>
+</ol>
+<p><strong>Reader V9: "Show setup values"
+(<code>values</code>)</strong></p>
+<ol type="1">
+<li><p><strong>What is this page for?</strong> It shows the setup values
+for a registered app called "Acme Copilot (test)". I'd copy these values
+into the OAuth client registration in the Teams Developer Portal so the
+agent can sign people in.</p></li>
+<li><p><strong>What would you do first?</strong> I'd open the Teams
+Developer Portal in another tab. Then I'd use the copy buttons to paste
+each value into the field with the same name, starting with Base URL and
+Client ID.</p></li>
+<li><p><strong>What do you expect to happen after that?</strong> I'd
+fill in the authorization endpoint, token endpoint, refresh endpoint and
+scope the same way. Then I'd click Done, and the registration should
+work in Teams.</p></li>
+<li><p><strong>What do you not understand, or would skip?</strong></p>
+<ul>
+<li>The client secret isn't shown, so I can't finish the setup from this
+dialog alone. The note says to use "New secret" in "the same ··· menu",
+but I don't know which menu that is. I'd have to close the dialog and
+look for it.</li>
+<li>The background list shows "Acme Copilot" with "Secret expired". I'm
+not sure if that's the same app as this test one. If it is, I'd need a
+new secret anyway.</li>
+<li>I'm not sure what "Base URL" maps to in the Teams portal, because I
+don't know if Teams has a field with that exact name.</li>
+<li>"Token endpoint, also the Refresh endpoint" took me a second read,
+but I understand it: paste the same URL into both fields.</li>
+<li>I'd skip the "Redirect URL, not for Copilot" field at the bottom. It
+seems to apply only to other agents.</li>
+</ul></li>
+</ol>
+<p><strong>Reader V10: "Show setup values", a second reader
+(<code>values</code>)</strong></p>
+<ol type="1">
+<li><p><strong>What is this page for?</strong> It's a pop-up that shows
+the setup values for an app called "Acme Copilot (test)". You copy these
+values into the Teams Developer Portal to set up OAuth sign-in. Behind
+it is a settings page where you register agents and manage their
+secrets.</p></li>
+<li><p><strong>What would you do first?</strong> I'd open the Teams
+Developer Portal in another tab. Then I'd click the copy button next to
+Base URL and paste it into the matching field there. I'd do the same for
+each field, top to bottom.</p></li>
+<li><p><strong>What do you expect to happen after that?</strong> Once
+every field is filled in the portal, I'd click Done here. Then I'd
+expect Acme Copilot to let people sign in through this service.</p></li>
+<li><p><strong>What I don't understand or would skip:</strong></p>
+<ul>
+<li>The client secret isn't shown, and the portal needs it. The note
+says to close this and use "New secret" in the "same ··· menu", but I
+can't tell which menu that is. I'd also worry that making a new secret
+breaks the old one, and the list behind the pop-up already says "Secret
+expired" for Acme Copilot.</li>
+<li>"Token endpoint, also the Refresh endpoint" is a bit unclear. I
+guess it means I paste the same URL into both fields, but I'm not
+sure.</li>
+<li>I don't know what the scope "mcp" means. I'd just copy it without
+thinking about it.</li>
+<li>The page says "(test)", so I'm not sure whether I should use it for
+my real setup.</li>
+<li>In the background, "Redirect URL, not for Copilot" confuses me. I'd
+leave it empty.</li>
+<li>I'd skip "Mark as not registered" and the "Platform message"
+section.</li>
+</ul></li>
+</ol>
+<p><strong>Reader V11: the page's first screen, a secret expired, at 375
+(<code>open</code>, not scrolled)</strong></p>
+<ol type="1">
+<li><p><strong>What is this page for?</strong> It's a settings page for
+a deployment called "Acme Copilot". Here you connect it to a git
+repository that holds its knowledge, skills and tools. The repository
+address and access token look like they're already filled in.</p></li>
+<li><p><strong>What would you do first?</strong> I'd click "Go to it" in
+the red banner. It says sign-ins are failing because a secret expired,
+which sounds like the most urgent problem. It also seems to be a
+different issue from the repository settings below it.</p></li>
+<li><p><strong>What do you expect to happen after that?</strong> I
+expect it to take me to an "App registrations" page where I can make a
+new secret or paste one in. After that, sign-ins should work again. Then
+I might come back and click "Test connection" to check the repository
+link still works.</p></li>
+<li><p><strong>What don't I understand, or would skip?</strong></p>
+<ul>
+<li>I'd leave the repository address alone. The bold warning says to
+change it only if the repository moved or was renamed.</li>
+<li>I'd skip the access token field. It says "Saved", so I'd only touch
+it if the test failed.</li>
+<li>"Fills in the versions" isn't clear. Versions of what?</li>
+<li>The text mentions "the folders below", but the screenshot cuts off
+before showing them.</li>
+<li>I don't know what "open change requests" means here. Are they the
+same as pull requests?</li>
+<li>"The rest fills itself in" is vague. I can't tell what will be
+filled in, or where.</li>
+</ul></li>
+</ol>
+<p><strong>Reader Q1: the secret dialog (<code>reveal</code>), one
+question: "If you lost the secret shown in the pop-up, what would you
+do, going only by what this page says?"</strong></p>
+<p>I couldn't get it back, because the pop-up says the client secret is
+"shown only now." I'd make a new one instead. In the App registrations
+list, I'd find the row for Acme Copilot (EU) and open the ··· menu on
+the right of that row. Then I'd choose "New secret." Then I'd paste the
+new secret into the Teams Developer Portal, since the pop-up says that's
+where it goes. I wouldn't need to worry about the Base URL, Client ID,
+endpoints and Scope, because the page says those are "shown again
+later."</p>
+<p><strong>Reader Q2: the secret dialog (<code>reveal</code>), one
+question: "Do you need the values under 'Paste these too' right now? If
+you skipped them, where would you find them later, going only by what
+this page says?"</strong></p>
+<p>No, you don't need them right now. The line says "Paste these too:
+Base URL, Client ID, endpoints, Scope. Shown again later." Only the
+client secret is "shown only now."</p>
+<p>The page doesn't say where they'll be shown again. It only says
+"later." My best guess is the Acme Copilot (EU) row in the App
+registrations list, or its ··· menu. But nothing on the page says
+so.</p>
+<p><strong>The earlier readers, K1 to K4, as they came.</strong> K1 and
+K2 saw the current words. K3 and K4 saw the secret dialog's closed row
+as "The other 5 values you paste, shown again in its ⋯ menu" (now "Paste
+these too: Base URL, Client ID, endpoints, Scope. Shown again later"),
+and the redirect field behind the dialog as "Redirect URL, from the
+agent's settings. Empty for Copilot" (now the label "Redirect URL, not
+for Copilot" with the placeholder "From the agent's settings"). Their
+hint "For Teams Developer Portal" is the current one.</p>
+<p><strong>Reader K1: the section, one secret expired, one expiring
+(<code>open</code>)</strong></p>
+<ol type="1">
+<li><p>It is an admin settings page for agents that connect to this
+product. The top part sets the text every agent gets when a session
+starts: a fixed platform message, then your own description. The bottom
+part manages app registrations, which are client ID and secret pairs
+that outside agents like Microsoft Copilot use to sign in.</p></li>
+<li><p>I would click "Extend 1 year" on Acme Copilot. Its secret expired
+5 days ago, and sign-ins fail for the 14 people who use it. That is the
+only urgent thing on the page. Next I would extend Acme Copilot (test),
+which runs out in 12 days.</p></li>
+<li><p>I expect the expiry date to move a year out and the red warnings
+to go away, both on the row and the "1 secret expired" at the top. The
+14 people should be able to sign in again right away. The page says
+"Extending keeps the same secret", so I expect nobody has to change
+anything on the Copilot side. I would like a short confirmation that
+shows the new date.</p></li>
+<li><p>Things I do not understand or would skip:</p></li>
+</ol>
+<ul>
+<li>"Redirect URL, not for Copilot": I do not know what it is, when I
+need it, or which agents need it. "From the agent's settings" does not
+tell me where to look.</li>
+<li>I see no client ID or secret anywhere. After I register, I do not
+know where to get them.</li>
+<li>I do not know what is behind the "..." menus (maybe rotate, delete
+or show ID).</li>
+<li>I cannot tell whether "Your description" can be edited. The gray box
+looks read-only, and I see no Save button, although the character count
+suggests I can type there.</li>
+<li>"whatever it may read in the repository": I do not know what
+repository means here.</li>
+<li>I would skip the collapsed "Platform message", since I cannot change
+it.</li>
+<li>Helpdesk assistant has no Extend button. That is probably because
+its expiry is far off, but the page does not say so.</li>
+</ul>
+<p><strong>Reader K2: a registration form filled for another agent
+(<code>other</code>)</strong></p>
+<ol type="1">
+<li><p>It is an admin settings page for AI agents that connect to a
+company knowledge base. The top part sets the text every agent gets when
+it starts a session. The bottom part manages the sign-in credentials
+(client ID and secret) for agents like Microsoft Copilot, and shows when
+each secret runs out.</p></li>
+<li><p>I would click "Extend 1 year" on Acme Copilot. Its secret expired
+5 days ago, sign-ins fail, and 14 people use it, so that is the urgent
+problem.</p></li>
+<li><p>I expect the red "Secret expired" line and the "1 secret expired"
+warning to go away, and a new expiry date a year from now to show.
+Because the page says "Extending keeps the same secret," I expect the 14
+people to sign in again without anyone changing settings in Copilot.
+After that I would probably extend Acme Copilot (test) too, since it
+runs out in 12 days.</p></li>
+<li><p>I don't understand or would skip:</p></li>
+</ol>
+<ul>
+<li>"Platform message (fixed, sent first)": I would skip it because I
+can't change it.</li>
+<li>"whatever it may read in the repository": I don't know what
+repository this means.</li>
+<li>The description box: it is grey, and I see no Save button, so I
+can't tell if I can edit it or how changes get saved.</li>
+<li>Helpdesk assistant has no "Extend 1 year" button, and the page
+doesn't say why. I guess because it doesn't expire until 2027.</li>
+<li>The "..." menus: I can't tell what is in them, maybe delete or new
+secret.</li>
+<li>"Redirect URL, not for Copilot": does that mean I leave it empty for
+a Copilot agent?</li>
+<li>The New registration fields already show "Helpdesk assistant (EU)"
+and a URL. I can't tell if those are example hints or real entries, so I
+would be careful about clicking Register.</li>
+<li>The page never shows where to find the client ID or secret.</li>
+<li>I don't see why agent instructions and sign-in credentials are on
+the same page. They feel like two separate jobs.</li>
+</ul>
+<p><strong>Reader K3: the secret dialog after Register
+(<code>reveal</code>), older closed-row words</strong></p>
+<ol type="1">
+<li><p>It is a settings page for agents that connect to a company
+knowledge base. You set what agents are told at the start of each
+session, and you manage app registrations that agents sign in with. Each
+registration has a secret that expires. A popup is open showing a new
+client secret for "Acme Copilot (EU)". The popup says this is the only
+time the secret will be shown.</p></li>
+<li><p>I would click the copy icon next to the secret and paste it
+somewhere safe, or straight into the Teams Developer Portal. Then I
+would open "The other 5 values you paste" to see what else I need. Only
+after that would I click "Done: I've saved it".</p></li>
+<li><p>I expect the popup to close and the secret to be hidden for good.
+The Acme Copilot (EU) row should then show a fresh secret with a new
+expiry date. After that I might click "Save and continue" at the top,
+but I am not sure I need to.</p></li>
+<li><p>Things I do not understand or would skip:</p></li>
+</ol>
+<ul>
+<li>I can't tell which row Acme Copilot (EU) is. The popup covers the
+names, and two rows start with "Acme Copilot". One of them says "Secret
+expired". Is this a new registration or a new secret for the expired
+one?</li>
+<li>"For Teams Developer Portal" is too short. I don't know what that is
+or what to do there.</li>
+<li>"The other 5 values you paste, shown again in its ··· menu" reads
+awkwardly. Paste where? Do I need them now? It is collapsed, so I might
+click Done without ever seeing them. Since it says they come back later,
+I would probably skip it.</li>
+<li>I don't know what "Save and continue" saves. Is it the description,
+the registrations, or a setup step? It is also far from the parts I
+changed.</li>
+<li>I would skip "Platform message (fixed, sent first)".</li>
+<li>"Redirect URL, from the agent's settings. Empty for Copilot" is
+confusing. Where are the agent's settings, and what counts as
+"Copilot"?</li>
+<li>I don't understand how "Extend 1 year" differs from getting a new
+secret. The text that explains "Extending keeps..." is hidden behind the
+popup.</li>
+</ul>
+<p><strong>Reader K4: the secret dialog for an agent that is not Copilot
+(<code>reveal-other</code>), older closed-row words</strong></p>
+<ol type="1">
+<li><p>It is an admin page for connecting AI agents to a company
+knowledge base. You set the text every agent gets when it connects, and
+you register apps (OAuth clients) that agents use to sign in. The pop-up
+shows a new client secret for the "Helpdesk assistant" app, and it will
+only be shown once.</p></li>
+<li><p>I would click the copy icon next to the secret and paste it into
+the Helpdesk assistant's OAuth settings, or into a password manager.
+Then I would click "Done: I've saved it".</p></li>
+<li><p>I expect the pop-up to close and the secret to be hidden for
+good. The Helpdesk assistant row should show a fresh expiry date, and
+the agent should keep signing in with the new secret. If I lose it, I
+would use "New secret" in the row's "..." menu.</p></li>
+<li><p>Things I don't understand or would skip:</p></li>
+</ol>
+<ul>
+<li>"The other 5 values you paste, shown again in its ... menu" is
+unclear. I don't know what the 5 values are, where they go, or whether I
+need them now. I would probably skip it, which could be a mistake.</li>
+<li>I can't tell if this is a new app or a replaced secret. The Helpdesk
+assistant row already has 31 users, was last used 5 minutes ago, and
+expires Sep 2, 2027, so it looks like it already existed.</li>
+<li>If the secret was replaced, I'm worried the old one stopped working
+and those 31 people are now locked out. Nothing on the page says.</li>
+<li>Two rows are both called "Acme Copilot", so I can't tell them
+apart.</li>
+<li>I don't see how "Extend 1 year" differs from "New secret".</li>
+<li>"Empty for Copilot" under the redirect URL is jargon I don't
+understand.</li>
+<li>I would skip the "Platform message (fixed, sent first)" box.</li>
+<li>The "Save and continue" button is far above the registrations. I
+can't tell whether it saves only the description or the whole page, or
+whether this is one step of a setup flow.</li>
+</ul>
+<p><strong>How the answers compare with the task map.</strong> Purpose
+and first action match for every reader of the red first screen, the
+section and the dialogs, so row 1 passes. For row 5, counted inside the
+task area only (the line on the first screen, the section, or the open
+dialog) and only what was not understood. Not counted, as in the earlier
+rechecks: a closed menu the reader would skip; the page behind a dialog;
+context the admin has from their own click (which registration the
+dialog is for, whether it is new); what a button shows when it is
+pressed; the existing page outside the section; values the admin typed.
+Kept apart: the owner's decided designs and the place.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Reader</th>
+<th>State</th>
+<th>Not understood, the builder's</th>
+<th>Decided design or place</th>
+<th>Not counted</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>V1</td>
+<td>first screen, red, 1440</td>
+<td>1: what fixing it takes ("where the secret comes from"); the section
+answers it once there</td>
+<td>0</td>
+<td>The form (versions, cut help)</td>
+</tr>
+<tr class="even">
+<td>V2</td>
+<td>first screen, amber, 1440</td>
+<td>1: whether the expiring secret affects anything (F40)</td>
+<td>1, decided: "Go to it" is vague (the owner's words)</td>
+<td>The form (versions, change requests, folders)</td>
+</tr>
+<tr class="odd">
+<td>V3</td>
+<td><code>open</code></td>
+<td>1: the redirect field (F32)</td>
+<td>1, place: whether Extend needs "Save and continue"</td>
+<td>Menus (would leave them). "Mark as not registered", platform message
+(existing page)</td>
+</tr>
+<tr class="even">
+<td>V4</td>
+<td><code>other</code></td>
+<td>1: the redirect field, "not for Copilot" read two ways (F32)</td>
+<td>1, place: "Save and continue"</td>
+<td>Filled values (own typing). Menus. Existing page</td>
+</tr>
+<tr class="odd">
+<td>V5</td>
+<td><code>reveal</code></td>
+<td><strong>2</strong>: "Paste these too ... shown again later", needed
+now? (F37); "For Teams Developer Portal" does not say where (F36)</td>
+<td>1, place: "Save and continue"</td>
+<td>Behind: what agents are told, the redirect field. Which row it is
+(own click)</td>
+</tr>
+<tr class="even">
+<td>V6</td>
+<td><code>reveal</code></td>
+<td>0. "Shown again later" "a bit unclear", then read right</td>
+<td>1, place: Done against "Save and continue"</td>
+<td>Whether the old secret stops (own click: it is a new registration).
+Behind</td>
+</tr>
+<tr class="odd">
+<td>V7</td>
+<td><code>reveal-values</code></td>
+<td><strong>2</strong>: "For Teams Developer Portal" does not say which
+page (F36); "Shown again later" makes the values look optional (F37).
+Also guessed "which row" right (a hint)</td>
+<td>1, decided: "Token endpoint, also the Refresh endpoint"</td>
+<td>Scope (would copy it). Nothing stops Done before copying (a worry,
+not a gap)</td>
+</tr>
+<tr class="even">
+<td>V8</td>
+<td><code>reveal-other</code></td>
+<td>1: whether the values are needed now, "Shown again later" (F37)</td>
+<td>1, place: "Save and continue"</td>
+<td>Behind: extending text, the redirect field, Mark as not
+registered</td>
+</tr>
+<tr class="odd">
+<td>V9</td>
+<td><code>values</code></td>
+<td>1: "the same ⋯ menu", which menu (F38)</td>
+<td>1, decided: which field Base URL goes into</td>
+<td>Which row is which (behind). Token and refresh, understood</td>
+</tr>
+<tr class="even">
+<td>V10</td>
+<td><code>values</code></td>
+<td>1: "the same ⋯ menu", which menu (F38)</td>
+<td>1, decided: token and refresh label</td>
+<td>Whether New secret breaks the old one (its confirm says so on the
+click). Scope. "(test)" is data</td>
+</tr>
+<tr class="odd">
+<td>V11</td>
+<td>first screen, red, 375</td>
+<td>0</td>
+<td>0</td>
+<td>Misnames the deployment "Acme Copilot". The form</td>
+</tr>
+<tr class="even">
+<td>K1</td>
+<td><code>open</code>, current words</td>
+<td>1: the redirect field (F32)</td>
+<td>0</td>
+<td>Where the ID and secret show after Register (on the click). Menus.
+Existing page. Helpdesk has no Extend (guessed right)</td>
+</tr>
+<tr class="odd">
+<td>K2</td>
+<td><code>other</code>, current words</td>
+<td>1: the redirect field (F32)</td>
+<td>1, place: two jobs on one page</td>
+<td>Filled values. Where the ID and secret show (on the click). Menus.
+Existing page</td>
+</tr>
+<tr class="even">
+<td>K3</td>
+<td><code>reveal</code>, older closed row</td>
+<td>2: "For Teams Developer Portal" (F36, current words); the older
+closed row (F37's earlier form)</td>
+<td>1, place: "Save and continue"</td>
+<td>Which row (own click). Behind</td>
+</tr>
+<tr class="odd">
+<td>K4</td>
+<td><code>reveal-other</code>, older closed row</td>
+<td>1: the older closed row (F37's earlier form)</td>
+<td>1, place: "Save and continue"</td>
+<td>New or replaced (own click). Behind</td>
+</tr>
+</tbody>
+</table>
+<p>Two readers of the current words list two of the builder's items in
+the secret dialog (V5 and V7), so row 5 fails. Both items come back
+across readers: F36 for V5, V7 and K3; F37 for V5, V7, V8, Q2, and K3
+and K4 on its earlier form. F38 is listed by both readers of
+<code>values</code>. F32 is listed by every reader of the add form (V3,
+V4, K1, K2), one item each. The question that comes back most outside
+the area is still what "Save and continue" saves (V3 to V6, V8, K3, K4):
+the form's button above the section, the place. It is a proxy for a
+first-time reader, not a user test.</p>
+<p><strong>The best version.</strong> Repairs, not a redesign. The shape
+is right and built.</p>
+<ul>
+<li><strong>First screen:</strong> as drawn. The amber line may say what
+happens when the secret runs out (F40).</li>
+<li><strong>The section:</strong> as drawn, with the redirect field's
+label saying when it is needed in words nobody reads two ways (F32), and
+one label style per level (F39).</li>
+<li><strong>The secret dialog:</strong> as drawn, with the hint naming
+the page ("Teams Developer Portal, OAuth client registration", F36) and
+the closed row saying where the values are later, not "later"
+(F37).</li>
+<li><strong>Show setup values:</strong> as the owner decided, with the
+secret's note naming the menu on the row (F38).</li>
+</ul>
+<h2 id="2-what-was-reviewed">2. What was reviewed</h2>
+<ul>
+<li><strong>Build:</strong> Hexis, branch
+<code>mock/app-registrations</code>, commit <code>ab2a7116</code>, on
+version 0.44.0, with a clean working tree. The mock page
+<code>mock-app-reg.html?s=&lt;state&gt;</code> on the dev server that
+was already running (not restarted). The page is the product's real
+Deployment page on a stubbed <code>fetch</code>; the section is mounted
+through the page's <code>deploymentPanel</code> slot; the line is placed
+by the mock through a portal at the top of the page's content and is
+treated as part of the page.</li>
+<li><strong>What changed since the fourth recheck</strong> (read in
+<code>git diff 31f84cff ab2a7116</code>): "Go to it" focuses the
+section's heading and scrolls without animation under reduced motion
+(F31); the add form has visible labels "Name" and "Redirect URL, not for
+Copilot" (F32); the secret dialog's hint reads "For Teams Developer
+Portal. Lost it? Use New secret in the ⋯ menu on its row." and its
+closed row "Paste these too: Base URL, Client ID, endpoints, Scope.
+Shown again later" (F33, F34); the note in "Show setup values" reads
+"Lost it? Close this and use New secret in the same ⋯ menu." (F34); "12
+days" never splits (F35).</li>
+<li><strong>States, all 20:</strong> <code>today</code>,
+<code>open</code>, <code>open-no-expiry</code>, <code>long</code>,
+<code>other</code>, <code>menu</code>, <code>extending</code>,
+<code>extend-failed</code>, <code>extended</code>,
+<code>confirm-secret</code>, <code>confirm-remove</code>,
+<code>values</code>, <code>registering</code>,
+<code>register-failed</code>, <code>reveal</code>,
+<code>reveal-values</code>, <code>reveal-other</code>,
+<code>registered</code>, <code>empty</code>, <code>error</code>, each
+scrolled to the section. Also the first screen as it opens for every
+state where the line could differ (<code>first-*</code>), the whole page
+tall, "Go to it" by mouse and by keyboard (Enter and Space, red and
+amber, then Tab and Shift+Tab), Register enabling, Escape on every
+dialog, a browser that refuses the clipboard, the add form's labels,
+wrapped dialog lines and text scans.</li>
+<li><strong>Widths:</strong> 1440, 700 and 375, device scale 1, viewport
+height 900.</li>
+<li><strong>Task area for the budgets:</strong>
+<code>[data-testid="app-registrations-row"]</code>; with a dialog open,
+the dialog; for the first screen,
+<code>[data-testid="app-registrations-notice"]</code>.</li>
+<li><strong>What is real and what is not:</strong> the section is
+static. Each <code>?s=</code> value is one state; its buttons do
+nothing. "Go to it" works and was driven. The name and redirect fields
+respond. The two confirms close on Escape; the secret dialog and "Show
+setup values" do not (the first by design, the second because the mock
+gives it no close handler). A refused copy was simulated by withholding
+the clipboard permission.</li>
+<li><strong>Who audited:</strong> a fresh reviewer who did not build the
+screen and did not write the earlier audits. Read: the fourth recheck,
+<code>STATUS.md</code>, the earlier cold-read answers given (K1 to K4),
+the code of the section, the mock entry and the Deployment page. Every
+capture in this folder was taken by this reviewer.</li>
+<li><strong>Files:</strong> <code>plan.json</code> retakes every state
+scrolled to the section; <code>plan-page.json</code> the first screens
+and the tall pages (both copied from the fourth recheck with the name
+and redirect fields found by their visible labels, and a
+<code>title</code> box added). <code>check-behaviour.mjs</code> and
+<code>check-geometry.mjs</code> are the fourth recheck's, copied with
+their output path and the name field changed;
+<code>check-behaviour.mjs</code> adds the amber line, Space and
+Shift+Tab. <code>check-words.mjs</code> is new (the form's labels, the
+last line of wrapped dialog lines, text scans). They wrote
+<code>measures/behaviour.json</code>,
+<code>measures/geometry.json</code> and
+<code>measures/words.json</code>. <code>annotate-spec.json</code>
+redraws the marked pictures. Run with Node where <code>playwright</code>
+resolves.</li>
+</ul>
+<h2 id="3-status-per-finding">3. Status per finding</h2>
+<p>Status words: fixed and verified; fixed but unverified; fixed but the
+fix broke something (the new finding named); partly fixed; open; decided
+by the owner; out of scope; no longer applies.</p>
+<table>
+<thead>
+<tr class="header">
+<th>ID</th>
+<th>Priority</th>
+<th>Status now</th>
+<th>Acceptance check, as written</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>F01</td>
+<td>P1</td>
+<td>Fixed and verified</td>
+<td><code>area.toCopy</code> is 1 when the secret dialog opens; focus
+opens on "Copy client secret"; a reader says all but the secret can be
+got again</td>
+<td>1 to copy in <code>reveal</code> and <code>reveal-other</code> at
+three widths. Focus on "Copy client secret" in all three secret dialogs
+at three widths. Q2: "Only the client secret is 'shown only now.'"
+(where the rest is, is F37)</td>
+</tr>
+<tr class="even">
+<td>F02</td>
+<td>P2</td>
+<td>Fixed and verified</td>
+<td>First registration above the name field and within 16px of the hint;
+in <code>error</code> the banner is first under the hint</td>
+<td>16px under the hint at three widths; name field 282px lower at 1440.
+In <code>error</code> the banner is 16px under the hint</td>
+</tr>
+<tr class="odd">
+<td>F03</td>
+<td>P2</td>
+<td>No longer applies</td>
+<td>No reader answers that the switch changes the list</td>
+<td>The switch is gone</td>
+</tr>
+<tr class="even">
+<td>F04</td>
+<td>P2</td>
+<td>Fixed and verified</td>
+<td>A reader of <code>extended</code> answers "no" to changing anything
+in Copilot; a reader of <code>open</code> no longer asks</td>
+<td>V3: "without changing the secret in Copilot". V4: "without anyone
+changing their setup". K1, K2 the same. No reader of
+<code>extended</code> this round; the words are unchanged</td>
+</tr>
+<tr class="odd">
+<td>F05</td>
+<td>P2</td>
+<td>Fixed and verified</td>
+<td>No sideways scroll at 375; the name ends before the Extend button at
+1440 and 700</td>
+<td>789 and 801 (1440); 463 and 475 (700); no overflow at 375</td>
+</tr>
+<tr class="even">
+<td>F06</td>
+<td>P2</td>
+<td>Fixed and verified</td>
+<td><code>lowContrast</code> holds no "Secret expires…" and no "expires
+soon"</td>
+<td>Only the "⋯" glyph (F12) and the page's own "WHAT AGENTS ARE
+TOLD"</td>
+</tr>
+<tr class="odd">
+<td>F07</td>
+<td>P3</td>
+<td>Fixed and verified</td>
+<td>Register disabled in <code>open</code>, enabled once a name is
+typed</td>
+<td>Driven at three widths (the name field found by its label)</td>
+</tr>
+<tr class="even">
+<td>F08</td>
+<td>P3</td>
+<td>Fixed and verified</td>
+<td>Three icons in one line; the last item names what it removes</td>
+<td>Icons on x 752 (1440); "Remove registration…"; opens 5px under its
+button, inside the window at three widths</td>
+</tr>
+<tr class="odd">
+<td>F09</td>
+<td>P3</td>
+<td>Fixed and verified</td>
+<td>No reader of <code>open</code> asks what the count means</td>
+<td>No reader asks (V3, V4, K1, K2)</td>
+</tr>
+<tr class="even">
+<td>F10</td>
+<td>P3</td>
+<td>No longer applies as written</td>
+<td>Dates in one style</td>
+<td>All from the product's formatter</td>
+</tr>
+<tr class="odd">
+<td>F11</td>
+<td>P2</td>
+<td>Fixed and verified</td>
+<td>Each state opens by URL at three widths</td>
+<td>60 captures, 0 failed</td>
+</tr>
+<tr class="even">
+<td>F12</td>
+<td>P3</td>
+<td>Out of scope: the product's shared more-button</td>
+<td><code>lowContrast</code> lists no "⋯"</td>
+<td>Still 2.61 to 1</td>
+</tr>
+<tr class="odd">
+<td>F13</td>
+<td>P3</td>
+<td>No longer applies</td>
+<td></td>
+<td>No segmented control</td>
+</tr>
+<tr class="even">
+<td>F14</td>
+<td>P2</td>
+<td>No longer applies</td>
+<td></td>
+<td>External agent access is unchanged from 0.44.0</td>
+</tr>
+<tr class="odd">
+<td>F15</td>
+<td>P3</td>
+<td>Out of scope: the product's shared closed row</td>
+<td><code>smallTargets</code> empty in the dialog</td>
+<td>Still 542 by 18 at 1440 and 700</td>
+</tr>
+<tr class="even">
+<td>F16</td>
+<td>P1 when raised</td>
+<td>Decided by the owner</td>
+<td></td>
+<td>5 to copy in <code>values</code>, 6 in <code>reveal-values</code>.
+Not counted</td>
+</tr>
+<tr class="odd">
+<td>F17</td>
+<td>P1 when raised</td>
+<td><strong>Fixed, then broken by F34's fix: see F36</strong></td>
+<td>The hint is one line at 1440; a reader of <code>reveal</code> does
+not ask where the secret goes</td>
+<td>One line (19px) at 1440 and 700, but V5 and V7 (and K3) ask where in
+the portal it goes. The fourth recheck's build named "OAuth client
+registration"; this one dropped it</td>
+</tr>
+<tr class="even">
+<td>F18</td>
+<td>P3</td>
+<td>Fixed and verified</td>
+<td>In <code>extend-failed</code> the list starts where it does in
+<code>open</code>, 4 text sizes, the failure inside the first
+registration</td>
+<td>Rows at 106, 180, 254 below the section top in both at 1440 and 700;
+4 sizes plus the glyph</td>
+</tr>
+<tr class="odd">
+<td>F19</td>
+<td>P3</td>
+<td>Fixed and verified</td>
+<td>In <code>extended</code> the second Extend sits where it does in
+<code>open</code></td>
+<td>202px below the section top in <code>open</code>,
+<code>extending</code> and <code>extended</code> at 1440 and 700; 339,
+339, 340 at 375</td>
+</tr>
+<tr class="even">
+<td>F20</td>
+<td>P3</td>
+<td>Fixed and verified</td>
+<td>In <code>long</code> at 375 both names show two lines, no sideways
+scroll</td>
+<td>Two lines, then cut, whole name in the title</td>
+</tr>
+<tr class="odd">
+<td>F21</td>
+<td>P2 when raised</td>
+<td>Decided by the owner and built as decided</td>
+<td></td>
+<td>V9 asks which field Base URL goes into: Microsoft's own label,
+decided</td>
+</tr>
+<tr class="even">
+<td>F22</td>
+<td>P1 when raised</td>
+<td><strong>Half holds. The <code>values</code> half was broken by F34's
+fix: see F38</strong></td>
+<td>A reader of <code>values</code> does not ask where the secret is; a
+reader of <code>reveal</code> says what to do if it is lost</td>
+<td>Q1 (<code>reveal</code>) gives the recipe after one reading. V9 and
+V10 (<code>values</code>) know to make a new secret but not which
+menu</td>
+</tr>
+<tr class="odd">
+<td>F23</td>
+<td>P2</td>
+<td>Fixed and verified (words unchanged)</td>
+<td>The failure line ends in a next step; the list holds; a reader would
+press Extend again</td>
+<td>"... Try again"; rows hold. No reader this round; the fourth
+recheck's reader verified the same words</td>
+</tr>
+<tr class="even">
+<td>F24</td>
+<td>P3</td>
+<td>Judged to hold</td>
+<td></td>
+<td>36px at 1440 and 700, one sentence per line</td>
+</tr>
+<tr class="odd">
+<td>F25</td>
+<td>P3</td>
+<td>Fixed and verified</td>
+<td>No "·"; one of "users" and "people"</td>
+<td>No "·" in any state (scan); "people" throughout</td>
+</tr>
+<tr class="even">
+<td>F26</td>
+<td>P3</td>
+<td>Out of scope: the product's shared dialog</td>
+<td></td>
+<td>Title still moves from y 336 to 159 when the closed row opens
+(1440)</td>
+</tr>
+<tr class="odd">
+<td>F27</td>
+<td>P1 when raised</td>
+<td>Fixed and verified; its follow-up is F32</td>
+<td></td>
+<td>No switch, no reader lists it</td>
+</tr>
+<tr class="even">
+<td>F28</td>
+<td>P1 when raised</td>
+<td>Fixed and verified</td>
+<td></td>
+<td>"14 people sign in with it"; no reader lists it</td>
+</tr>
+<tr class="odd">
+<td>F29</td>
+<td>P2</td>
+<td>Fixed and verified</td>
+<td>Focus at open reads "Copy client secret" in <code>reveal</code> and
+<code>reveal-values</code> at three widths</td>
+<td>Passed, and in <code>reveal-other</code></td>
+</tr>
+<tr class="even">
+<td>F30</td>
+<td>P3</td>
+<td>Fixed and verified</td>
+<td></td>
+<td>No "·"; the second Extend holds its place</td>
+</tr>
+<tr class="odd">
+<td>F31</td>
+<td>P2</td>
+<td><strong>Fixed and verified</strong></td>
+<td>At 1440, 700 and 375: Tab once, Enter, Tab. Focus on the first
+"Extend 1 year"; the scroll position is the one the jump left. Under
+reduced motion the position is final within one frame</td>
+<td>Passed at all three widths: focus on "Extend 1 year" at (801, 532),
+(475, 532), (71, 367); scroll held at 2487, 2519, 3398. Space works the
+same. Under reduced motion the scroll is final when first read. After
+Enter focus is on the heading "App registrations"</td>
+</tr>
+<tr class="even">
+<td>F32</td>
+<td>P2</td>
+<td><strong>Partly fixed, open</strong></td>
+<td>Both fields carry a visible name that stays when filled; a fresh
+reader of <code>open</code> and one of <code>other</code> do not list
+the redirect URL</td>
+<td>First half passed (labels stay in <code>other</code> at three
+widths). Second half failed: V3 (<code>open</code>) and V4
+(<code>other</code>) list it, as do K1 and K2 on the same words. V4 and
+K2 read "not for Copilot" as "leave it empty for Copilot?"</td>
+</tr>
+<tr class="odd">
+<td>F33</td>
+<td>P3</td>
+<td>Fixed and verified. The same round's closed-row words caused
+F37</td>
+<td>The text of <code>reveal-other</code> holds no "portal";
+<code>reveal</code> names the Teams Developer Portal once</td>
+<td>Scan: 0 in <code>reveal-other</code>, 1 in <code>reveal</code></td>
+</tr>
+<tr class="even">
+<td>F34</td>
+<td>P3</td>
+<td><strong>Fixed and verified as written; the fix broke F17 (F36) and
+the <code>values</code> half of F22 (F38)</strong></td>
+<td>A fresh reader of <code>reveal</code> repeats what to do if the
+secret is lost after one reading; both hints are 19px at 1440 and
+700</td>
+<td>Q1 repeats it. The <code>reveal</code> hint and the
+<code>values</code> hint are 19px at 1440 and 700</td>
+</tr>
+<tr class="odd">
+<td>F35</td>
+<td>P3</td>
+<td>Fixed and verified</td>
+<td>In <code>extended</code> at 375 the line's last line holds more than
+one word</td>
+<td>"12 days."</td>
+</tr>
+<tr class="even">
+<td>F36</td>
+<td>P1 by the bar's rule, P2 by its weight</td>
+<td>New, caused by F34's fix</td>
+<td>See F36</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>F37</td>
+<td>P1 by the bar's rule, P2 by its weight</td>
+<td>New, caused by F33's fix (the closed row's new words)</td>
+<td>See F37</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>F38</td>
+<td>P2</td>
+<td>New, caused by F34's fix</td>
+<td>See F38</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>F39</td>
+<td>P3</td>
+<td>New, caused by F32's fix</td>
+<td>See F39</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>F40</td>
+<td>P3</td>
+<td>New (a hint in the fourth recheck, now a second reader)</td>
+<td>See F40</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h2 id="4-the-three-most-important-conclusions">4. The three most
+important conclusions</h2>
+<h3 id="41-the-keyboard-now-follows-the-line">4.1 The keyboard now
+follows the line</h3>
+<p>Measured at three widths: Tab from the page's top reaches "Go to it"
+first; Enter or Space scrolls to the section and puts focus on its
+heading; the next Tab lands on the first "Extend 1 year" and the page
+does not move. Under reduced motion the jump is instant. The one row the
+fourth recheck failed now passes, and the repair broke nothing around it
+(<code>behaviour.json</code>).</p>
+<h3 id="42-the-last-wording-round-traded-one-gap-for-two">4.2 The last
+wording round traded one gap for two</h3>
+<p>To put the verbs back (F34) and drop "portal" for other agents (F33),
+the secret dialog's hint lost the page ("OAuth client registration") and
+the closed row swapped "also under ⋯ on its row" for "Shown again
+later". Readers now ask where in the portal the secret goes (V5, V7, K3)
+and take "Shown again later" as "skip these", with no idea where they
+come back (V5, V7, V8, Q2). In "Show setup values" the same round
+brought back "the same ⋯ menu", words that failed in the second recheck;
+both readers ask which menu (V9, V10). The rule broken is the team's
+own: a fix's blast radius is checked on cold reads of every state it
+touches before a recheck. Each repair is one line of text (F36, F37,
+F38).</p>
+<h3 id="43-the-redirect-field-has-a-name-and-still-a-question">4.3 The
+redirect field has a name, and still a question</h3>
+<p>The visible labels work: the filled form says what each field is. But
+every reader of the add form still lists the redirect field, now for two
+reasons: which agents need it and where its value comes from, and "not
+for Copilot" read as either "leave it empty for Copilot" or "this will
+not work with Copilot". Nobody is blocked (all would leave it empty for
+Copilot), so it does not fail a row, but three rounds of words have not
+settled it (F32).</p>
+<h2 id="5-task-map-with-the-line">5. Task map, with the line</h2>
+<p>The earlier task maps stand for the section's own states. These rows
+are new or changed.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Surface / state</th>
+<th>Reader</th>
+<th>Task</th>
+<th>First visual focus</th>
+<th>Action</th>
+<th>Saved result</th>
+<th>Quiet context</th>
+<th>Gap today</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Deployment as it opens, secret expired
+(<code>first-open</code>)</td>
+<td>Admin</td>
+<td>Learn that a secret expired, get there</td>
+<td>The red line</td>
+<td>"Go to it" (mouse or keyboard)</td>
+<td>The section in view, focus on its heading</td>
+<td>The setup form</td>
+<td>None</td>
+</tr>
+<tr class="even">
+<td>Deployment as it opens, secret expires soon
+(<code>first-extended</code>)</td>
+<td>Admin</td>
+<td>Learn that one runs out soon</td>
+<td>The amber line</td>
+<td>"Go to it", now or later</td>
+<td>The section in view</td>
+<td>The setup form</td>
+<td>Says when, not what happens (F40)</td>
+</tr>
+<tr class="odd">
+<td>After "Go to it" (<code>open</code>)</td>
+<td>Admin</td>
+<td>Get sign-ins working again</td>
+<td>The form's "Save and continue" at 1440 and 700 (the place), then the
+red line in the section</td>
+<td>"Extend 1 year", one Tab away</td>
+<td><code>extended</code></td>
+<td>What agents are told</td>
+<td>None the builder owns</td>
+</tr>
+<tr class="even">
+<td>Section, add form (<code>open</code>, <code>other</code>)</td>
+<td>Admin</td>
+<td>Register an agent</td>
+<td>The name field</td>
+<td>Register</td>
+<td>The secret dialog</td>
+<td>The list</td>
+<td>Redirect field still asked about (F32); two label levels in one
+style (F39)</td>
+</tr>
+<tr class="odd">
+<td>Secret dialog (<code>reveal</code>, <code>reveal-values</code>,
+<code>reveal-other</code>)</td>
+<td>Admin</td>
+<td>Save the secret and paste the values</td>
+<td>The secret</td>
+<td>Copy, then "Done: I've saved it"</td>
+<td><code>registered</code></td>
+<td>The closed row</td>
+<td>The page in the portal is not named (F36); the closed row reads as
+optional and names no place (F37)</td>
+</tr>
+<tr class="even">
+<td>Show setup values (<code>values</code>)</td>
+<td>Admin</td>
+<td>Paste the values into the portal</td>
+<td>The values</td>
+<td>Copy each, Done</td>
+<td>None</td>
+<td>The hint</td>
+<td>Which menu for a new secret (F38)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="6-new-findings">6. New findings</h2>
+<p>Numbered after the last ID, F35. All are in the mock's own code.</p>
+<h3
+id="f36-the-secret-dialog-no-longer-names-the-page-in-the-portal-for-teams-developer-portal-p1-by-the-bars-rule-p2-by-its-weight-observed-in-three-cold-reads-caused-by-f34s-fix">F36.
+The secret dialog no longer names the page in the portal: "For Teams
+Developer Portal." (P1 by the bar's rule, P2 by its weight; Observed in
+three cold reads; caused by F34's fix)</h3>
+<p><em>Scope: the secret dialog for a Copilot registration
+(<code>reveal</code>, <code>reveal-values</code>), all widths. Breaks
+F17's verified acceptance.</em></p>
+<p><a href="annotated/f36-f37-reveal-1440.png" target="_blank"><img src="annotated/f36-f37-reveal-1440.png"
+alt="The secret dialog at 1440, both lines marked" / loading="lazy"></a></p>
+<p><a href="annotated/f36-f37-reveal-values-1440.png" target="_blank"><img src="annotated/f36-f37-reveal-values-1440.png"
+alt="The same with the closed row open" / loading="lazy"></a></p>
+<p>V5: "'For Teams Developer Portal' is short and assumes I already know
+where to paste it." V7: "It doesn't tell me which page or field in that
+portal I'm filling in." K3, on the same words: "I don't know what that
+is or what to do there." The fourth recheck's build said "For Teams
+Developer Portal, OAuth client registration." and its readers did not
+list it. When F34 put the verbs back in "Lost it? Use New secret in the
+⋯ menu on its row.", the place was cut to its first three words
+(<code>&lt;Place short /&gt;</code>, read in the code) to keep the hint
+on one line. "Show setup values" still says "Teams Developer Portal,
+OAuth client registration", and its readers (V9, V10) knew where to
+paste.</p>
+<p><strong>Smallest change:</strong> name the page again, as "Show setup
+values" does: "Teams Developer Portal, OAuth client registration". Both
+sentences do not fit one line at 1440, so let the hint take two short
+lines, one sentence each, for example "Paste it in Teams Developer
+Portal, OAuth client registration." and "Lost it? Use New secret in the
+⋯ menu on its row." For another agent the first line stays "the agent's
+OAuth settings". No new element.</p>
+<p><strong>Acceptance:</strong> fresh readers of <code>reveal</code> and
+<code>reveal-values</code> (one picture each, the four questions) do not
+list the place under question 4, and say which page in the portal the
+secret goes to. The hint is at most two lines at 1440 and 700, with no
+word alone on a line (<code>check-words.mjs</code>,
+<code>reveal-hint</code>).</p>
+<h3
+id="f37-the-closed-row-says-shown-again-later-readers-take-it-as-skip-these-and-nothing-says-where-they-come-back-p1-by-the-bars-rule-p2-by-its-weight-observed-in-four-reads-and-a-targeted-read-caused-by-f33s-fix">F37.
+The closed row says "Shown again later": readers take it as "skip these"
+and nothing says where they come back (P1 by the bar's rule, P2 by its
+weight; Observed in four reads and a targeted read; caused by F33's
+fix)</h3>
+<p><em>Scope: the closed row in the secret dialog (<code>reveal</code>,
+<code>reveal-values</code>, <code>reveal-other</code>), all
+widths.</em></p>
+<p>V5: "Do I need the Base URL, Client ID, endpoints and Scope right
+now, or can I skip them because they're 'shown again later'? I'd
+probably skip it and then get stuck in the portal." V7: "'Paste these
+too… Shown again later' makes the extra fields look optional." V8: "I'm
+not sure if I have to paste the extra details now ... I'd probably skip
+them, and the setup might then fail." Q2, asked directly: "No, you don't
+need them right now ... The page doesn't say where they'll be shown
+again." Q1 even concluded "I wouldn't need to worry about the Base URL,
+Client ID, endpoints and Scope". K3 and K4 said the same of the round
+before. The fourth recheck's words, "also under ⋯ on its row", said
+where; F33's fix replaced them with "Shown again later". The values are
+not lost ("Show setup values" has them), so nobody is stuck for good;
+but the admin pasting the secret into the portal needs them in the same
+form, and is sent away from them.</p>
+<p><strong>Smallest change:</strong> replace "Shown again later" with
+where they are: "Paste these too: Base URL, Client ID, endpoints, Scope.
+Also under ⋯ on its row" (about 80 characters; the current 74 leave room
+for about 12 more on one line at 1440 and 700). Keep the row closed.</p>
+<p><strong>Acceptance:</strong> the targeted question of Q2 on
+<code>reveal</code>, to a fresh reader, is answered with "now" (or "with
+the secret") and names the ⋯ menu on the registration's row; fresh
+readers of <code>reveal</code> and <code>reveal-other</code> do not list
+the row under question 4. The summary is one line at 1440 and 700
+(<code>check-words.mjs</code>, <code>reveal-summary</code>).</p>
+<h3
+id="f38-show-setup-values-says-use-new-secret-in-the-same--menu-both-readers-cannot-tell-which-menu-and-menu-wraps-alone-p2-observed-in-two-cold-reads-and-measured-caused-by-f34s-fix">F38.
+"Show setup values" says "use New secret in the same ⋯ menu": both
+readers cannot tell which menu, and "menu." wraps alone (P2, Observed in
+two cold reads and Measured; caused by F34's fix)</h3>
+<p><em>Scope: the Client secret note in "Show setup values"
+(<code>values</code>), all widths. Breaks the <code>values</code> half
+of F22.</em></p>
+<p><a href="annotated/f38-values-1440.png" target="_blank"><img src="annotated/f38-values-1440.png"
+alt="Show setup values at 1440, the note marked" / loading="lazy"></a></p>
+<p>V9: "The note says to use 'New secret' in 'the same ··· menu', but I
+don't know which menu that is. I'd have to close the dialog and look for
+it." V10: "I can't tell which menu that is." The dialog opens from a
+menu the reader no longer sees, so "the same" points at nothing on
+screen. The second recheck's reader (Z3) said the same of the same
+words; the fourth recheck's words, "Close this, then ⋯ on its row, New
+secret.", were followed by its reader. Measured: the note takes two
+lines at 1440 and 700 with "menu." alone on the second
+(<code>words.json</code>, <code>valuesSecretLine</code>), the kind of
+break the team's rule forbids.</p>
+<p><strong>Smallest change:</strong> name the place as the secret dialog
+does: "Shown only once, when it was made. Lost it? Close this and use
+New secret in the ⋯ menu on its row." and break it where it reads well
+(one line, or two lines with more than one word on the last).</p>
+<p><strong>Acceptance:</strong> two fresh readers of <code>values</code>
+name the ⋯ menu on the registration's row under question 4 or not at
+all; in <code>values</code> at 1440 and 700 the note's last line holds
+more than one word (<code>check-words.mjs</code>).</p>
+<h3
+id="f39-the-add-form-shows-two-levels-of-label-in-one-style-p3-measured-caused-by-f32s-fix">F39.
+The add form shows two levels of label in one style (P3, Measured;
+caused by F32's fix)</h3>
+<p><em>Scope: the add form in every list state, all widths.</em></p>
+<p><a href="annotated/f32-f39-form-1440.png" target="_blank"><img src="annotated/f32-f39-form-1440.png"
+alt="The add form at 1440, filled" / loading="lazy"></a></p>
+<p>"New registration" (the group) and "Name" and "Redirect URL, not for
+Copilot" (the fields) are all 11.5px, regular, <code>#73706a</code>, and
+the field labels sit 6px under the group label (<code>words.json</code>,
+<code>form</code>). Read top down it is three grey labels in a stack:
+"New registration / Name". The team's rule: type carries rank, one style
+per kind. No reader listed it.</p>
+<p><strong>Smallest change:</strong> drop "New registration" now that
+the fields have labels and the button says Register, keeping the 16px
+gap under the list; or keep it and give it the rank of a group (the
+page's own sub-heading style, with more space above than below). No new
+element.</p>
+<p><strong>Acceptance:</strong> in <code>open</code> at 1440 the add
+form has one label style, or the group label differs from the field
+labels in size or weight and sits closer to them than to the list.</p>
+<h3
+id="f40-the-amber-line-says-when-not-what-happens-two-readers-cannot-tell-whether-it-matters-p3-observed-in-two-cold-reads-across-two-rechecks">F40.
+The amber line says when, not what happens; two readers cannot tell
+whether it matters (P3, Observed in two cold reads across two
+rechecks)</h3>
+<p><em>Scope: the line at the top when a secret expires soon
+(<code>first-extended</code>), all widths.</em></p>
+<p><a href="annotated/pair-first-red-amber-1440.png" target="_blank"><img src="annotated/pair-first-red-amber-1440.png"
+alt="The red and the amber line at 1440" / loading="lazy"></a></p>
+<p>V2: "I can't tell if the expiring secret affects this page." The
+fourth recheck's reader R2: "I can't tell if it's urgent or how it
+relates to anything here." The red line says the consequence ("so
+sign‑ins fail"); the amber one only "expires in 12 days". Both readers
+still plan to use "Go to it" soon, so nobody is misled; this is polish.
+"Go to it" itself is the owner's word and not counted.</p>
+<p><strong>Smallest change:</strong> add the consequence in a few words,
+for example "... expires in 12 days, then sign‑ins fail." (it may take
+two lines at 1440; keep "12 days" together).</p>
+<p><strong>Acceptance:</strong> a fresh reader of
+<code>first-extended</code> says what happens when the secret runs out,
+and does not list the line under question 4.</p>
+<h2 id="7-the-look-colour-spacing-type-separation">7. The look: colour,
+spacing, type, separation</h2>
+<p><a href="annotated/squint-first-open-1440.png" target="_blank"><img src="annotated/squint-first-open-1440.png"
+alt="The first screen at 1440, blurred" / loading="lazy"></a></p>
+<p>On the first screen the eye lands on the page title and then the red
+band, the only colour on the screen: the task map's first focus. The
+amber band does the same, more quietly (<a
+href="annotated/squint-first-extended-1440.png">blurred</a>).</p>
+<p><a href="annotated/squint-open-1440.png" target="_blank"><img src="annotated/squint-open-1440.png"
+alt="The view after &quot;Go to it&quot; at 1440, blurred" / loading="lazy"></a></p>
+<p>After the jump, at 1440 and 700, the eye lands first on the form's
+blue "Save and continue" above the section, then on the section's title,
+its red status and the red line of the expired registration. The add
+form with its new labels stays quiet. The blue button is the place, as
+in the fourth recheck.</p>
+<p><a href="annotated/squint-reveal-1440.png" target="_blank"><img src="annotated/squint-reveal-1440.png"
+alt="The secret dialog, blurred" / loading="lazy"></a></p>
+<p>In the secret dialog the eye goes to the blue "Done: I've saved it"
+and the secret's field. The two lines F36 and F37 are in the faintest
+text in the dialog, which is right for help, and is why they must say
+enough in few words.</p>
+<p><strong>Colour by role</strong> (shares of the 1440 picture; the page
+canvas counts as pale; with a dialog open most of the picture is the
+scrim):</p>
+<table>
+<thead>
+<tr class="header">
+<th>Picture</th>
+<th>Calm surface</th>
+<th>Pale</th>
+<th>Accent</th>
+<th>Accent hues</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>first-today</code></td>
+<td>44.0%</td>
+<td>54.8%</td>
+<td>0.0%</td>
+<td>none</td>
+</tr>
+<tr class="even">
+<td><code>first-open</code></td>
+<td>41.6%</td>
+<td>57.1%</td>
+<td>0.0%</td>
+<td>red 0.04 (the line's text)</td>
+</tr>
+<tr class="odd">
+<td><code>first-extended</code></td>
+<td>41.6%</td>
+<td>57.0%</td>
+<td>0.0%</td>
+<td>none counted; the amber band is pale</td>
+</tr>
+<tr class="even">
+<td><code>open</code> (the view after the jump)</td>
+<td>49.5%</td>
+<td>48.7%</td>
+<td>0.4%</td>
+<td>blue 0.37 (Save and continue), red 0.02, amber dot</td>
+</tr>
+<tr class="odd">
+<td><code>other</code></td>
+<td>49.3%</td>
+<td>48.7%</td>
+<td>0.4%</td>
+<td>blue 0.37, red 0.02, amber dot</td>
+</tr>
+<tr class="even">
+<td><code>reveal</code></td>
+<td>8.0%</td>
+<td>2.4%</td>
+<td>0.7%</td>
+<td>blue 0.65 (Done)</td>
+</tr>
+<tr class="odd">
+<td><code>values</code></td>
+<td>16.0%</td>
+<td>9.8%</td>
+<td>0.3%</td>
+<td>blue 0.29 (the scrimmed Save and continue)</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr class="header">
+<th>Colour</th>
+<th>Meaning here</th>
+<th>Verdict</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Red</td>
+<td>A secret expired (the line, the status, the row), a load or an
+action failed, a destructive item</td>
+<td>One meaning: a problem or a loss</td>
+</tr>
+<tr class="even">
+<td>Amber</td>
+<td>The line's band and the dot before "expires soon"</td>
+<td>One meaning: runs out soon</td>
+</tr>
+<tr class="odd">
+<td>Green</td>
+<td>"Extended to ..., nothing to change in the agent"</td>
+<td>One meaning: it worked</td>
+</tr>
+<tr class="even">
+<td>Blue</td>
+<td>The form's "Save and continue"; the secret dialog's "Done"</td>
+<td>The main action; two owners in one view after the jump (the
+place)</td>
+</tr>
+<tr class="odd">
+<td>Grey <code>#73706a</code></td>
+<td>Hints, meta, the new field labels, placeholders</td>
+<td>Passes contrast. Also the group label: see F39</td>
+</tr>
+<tr class="even">
+<td>Faint grey <code>#a3a099</code></td>
+<td>The more-button glyph; the page's "WHAT AGENTS ARE TOLD"</td>
+<td>2.61 to 1 (F12, shared; the label is the existing page)</td>
+</tr>
+</tbody>
+</table>
+<p>What to change: nothing in colour.</p>
+<p><strong>Spacing by relationship</strong> (read from the boxes at
+1440):</p>
+<table>
+<thead>
+<tr class="header">
+<th>Relationship</th>
+<th>Expected</th>
+<th>In use</th>
+<th>On the page's own cards</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Title row to the line; the line to the first card</td>
+<td>the page's own</td>
+<td>33; 32</td>
+<td>40 between cards</td>
+</tr>
+<tr class="even">
+<td>Inside one registration (name, state, facts)</td>
+<td>4 to 8</td>
+<td>0 to 2, the lines touch</td>
+<td>About 4, label to field</td>
+</tr>
+<tr class="odd">
+<td>Hint to list; list to "New registration"</td>
+<td>8 to 16</td>
+<td>16; 16</td>
+<td>Blurb to first field 24</td>
+</tr>
+<tr class="even">
+<td>"New registration" to field labels; field label to field</td>
+<td>4 to 8</td>
+<td>6; 3</td>
+<td>Label to field about 4</td>
+</tr>
+<tr class="odd">
+<td>Padding of the card</td>
+<td>24</td>
+<td>24</td>
+<td>24</td>
+</tr>
+</tbody>
+</table>
+<p>A group label 6px over field labels that are 3px over their fields:
+the two levels sit almost as close as one item (F39).</p>
+<p><strong>Type:</strong> the line: 13.5 (the product's banner text) and
+11.5 (its tiny button). The section: 15 semibold (title), 13 medium
+(names, Register), 12.5 (hint, buttons, field text), 11.5 (state and
+facts lines, "New registration", the field labels), 14 (only the "⋯"
+glyph), 13.5 (only the Register failure banner). The smallest text a
+reader must read is 11.5 in the muted colour, which passes. Change: give
+the group label a different rank or drop it (F39).</p>
+<p><strong>Separation.</strong> The line is one tinted band with no
+border. The section is one card with an outlined list, dividers, and
+outlined controls: 6 bordered boxes in <code>open</code>. The labels add
+no boxes. The section adds no shadow to the page.</p>
+<p><strong>Proportion.</strong> On the first screen the line takes 49px
+of 900 at 1440 (5%), 80 at 375. After the jump the section takes 448px
+of 900 at 1440 and 700 and 696 of 900 at 375, all of it in view.</p>
+<h2 id="8-craft">8. Craft</h2>
+<ul>
+<li><strong>Lines:</strong> fine. The line's edges match the form's
+cards (313 to 985 at 1440). Both Extend buttons on x 801; more-buttons
+on one line; menu icons on x 752; the field labels start on the fields'
+left edges.</li>
+<li><strong>Matching sizes:</strong> fine. Name field, redirect field
+and Register 36 high and bottom-aligned; Extend 28 and more-button 28;
+"Go to it" 61 by 25.</li>
+<li><strong>Menus:</strong> fine. Every item has an icon; the
+destructive one names what it removes; it opens 5px under its button,
+inside the window at three widths.</li>
+<li><strong>Nothing left behind:</strong> the confirms close on Escape.
+The menu is static (not reached). "Show setup values" stays open on
+Escape in the mock (no close handler); not judged.</li>
+<li><strong>Same kind, same style:</strong> the group label and the
+field labels share one style (F39).</li>
+<li><strong>Hover and focus:</strong> one ring per Tab stop. After "Go
+to it" the heading takes focus without a ring (a heading made focusable
+only to receive focus; it is not a control), and the next Tab shows the
+ring on "Extend 1 year".</li>
+<li><strong>Words at the edges:</strong> "menu." alone in "Show setup
+values" at 1440 and 700 (F38). At 375 the dialog hints and the closed
+row take two lines with more than one word on the last. "12 days."
+together at 375.</li>
+<li><strong>Reachable without scrolling:</strong> from the first screen,
+one click or one key. Inside the section, yes at every width.</li>
+</ul>
+<p><strong>Measured, no finding:</strong></p>
+<ul>
+<li>No sideways scroll and no cut text in any state at any width, the
+line included. The long-name sample wraps in the line (two lines at 1440
+and 700, five at 375) and in the list.</li>
+<li>No em dash or en dash, and no "·", in any text of the line, the
+section or its dialogs, in any state (scanned).</li>
+<li>No control without an accessible name. The fields' names now come
+from their visible labels ("Name", "Redirect URL, not for Copilot"). No
+control under 24px in the section or the line; in the secret dialogs the
+closed row is 18px tall (F15).</li>
+<li>Tab order in <code>open</code> follows the picture. From the page's
+top, "Go to it" is the first stop. In <code>extended</code> the next Tab
+after the jump lands on the green registration's more-button, then the
+amber one's "Extend 1 year": the list's own order. Shift+Tab from the
+section goes back up the page.</li>
+<li>The line shows only while a secret has expired or expires soon. The
+first screen of <code>empty</code>, <code>error</code> and
+<code>open-no-expiry</code> is pixel for pixel today's (checksums equal;
+the copies were removed).</li>
+<li>The keyboard jump lands on exactly the view the plan's own scroll
+reaches, at all three widths (checksums equal).</li>
+<li>A refused copy says "Your browser did not allow copying. The text is
+selected: press ⌘C or Ctrl+C." with the secret selected, still there
+after 2.9 seconds (<a
+href="screenshots/x-reveal-copy-refused-1440.png">picture</a>).</li>
+<li>In the product's code only the mock files differ from 0.44.0.</li>
+</ul>
+<h2 id="9-what-our-principles-lack">9. What our principles lack</h2>
+<p>The earlier tables stand. Lines to add:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Rule that would have prevented it</th>
+<th>Where it should live</th>
+<th>Findings it covers</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>A wording fix gets cold reads of every state that shows the changed
+words, not only the state the finding was about, before a recheck</td>
+<td>The team's UI heuristics, how to work (beside "check every fix's
+blast radius")</td>
+<td>F36, F37, F38</td>
+</tr>
+<tr class="even">
+<td>Words that a reader once failed on stay retired: keep a short list
+of tried-and-failed phrasings per screen and check new words against
+it</td>
+<td>The audit skill, section 8 (the status file)</td>
+<td>F38</td>
+</tr>
+<tr class="odd">
+<td>"Shown again later" names where</td>
+<td>The team's UI heuristics, words ("an instruction names the exact
+place")</td>
+<td>F37</td>
+</tr>
+<tr class="even">
+<td>A group label and a field label never share one style</td>
+<td>The team's UI heuristics, restraint, or the product's UX principles
+page</td>
+<td>F39</td>
+</tr>
+</tbody>
+</table>
+<p>Each is a proposal for its own change, after asking the owner.</p>
+<h2 id="10-what-to-try-with-real-people">10. What to try with real
+people</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Task to hand someone who has not seen the screen</th>
+<th>What to watch</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>"People say Copilot stopped signing them in this morning. Fix it."
+(from the app's home, keyboard only)</td>
+<td>Do they use the line? Where is focus after "Go to it"?</td>
+</tr>
+<tr class="even">
+<td>"Register a Copilot for the EU tenant and finish its setup in
+Microsoft's portal."</td>
+<td>Do they paste the five values with the secret, or close the dialog
+first? Do they find the OAuth client registration page?</td>
+</tr>
+<tr class="odd">
+<td>"You lost the secret. Get the agent working again."</td>
+<td>Do they find New secret from the words alone?</td>
+</tr>
+<tr class="even">
+<td>"Register a helpdesk agent that is not Copilot."</td>
+<td>Do they know whether to fill the redirect field and where to get its
+value?</td>
+</tr>
+</tbody>
+</table>
+<p>The audit cannot answer these. It names them.</p>
+<h2 id="11-ranked-work">11. Ranked work</h2>
+<p><strong>Pass 1, structure:</strong> none.</p>
+<p><strong>Pass 2, truth and words that fail row 5:</strong> F36 (name
+the page), F37 (say where the values are). The only changes the verdict
+needs.</p>
+<p><strong>Pass 3, words:</strong> F38 (which menu, in "Show setup
+values"), F32 (the redirect field), F40 (the amber line's
+consequence).</p>
+<p><strong>Pass 4, craft:</strong> F39 (one label style per level), the
+widow in F38.</p>
+<p><strong>Outside the mock, report only:</strong> F12, F15, F26.</p>
+<p>After the repairs: retake <code>plan.json</code> for the four dialog
+states, run <code>check-words.mjs</code>, then fresh readers of
+<code>reveal</code>, <code>reveal-values</code>,
+<code>reveal-other</code> and <code>values</code> and the targeted
+question of Q2. When those are clean, a full recheck.</p>
+<h2 id="12-decisions-for-the-owner">12. Decisions for the owner</h2>
+<p><strong>Decided, and not counted against any row:</strong> the place
+(the Deployment page, after "What agents are told", admins only); the
+line at the top, only while a secret has expired or expires soon, naming
+the registration, with "Go to it"; the five setup values with one copy
+button each, in the order and with the labels of Microsoft's form (F16,
+F21); the name "App registrations"; expiry of one year with "Extend 1
+year". Things that follow only from the place, such as the form's "Save
+and continue" in view after the jump, are not counted.</p>
+<p><strong>For the record, not counted.</strong> Five readers this round
+(V3 to V6 and V8) asked whether "Save and continue" covers the section,
+as readers did in every recheck since the move. Nobody would press it
+instead of "Extend 1 year". No action is asked of the owner; it is the
+form's own button and the place.</p>
+<p><strong>Still open and the owner's, not a finding:</strong> which
+existing clients the list shows. No reader raised it.</p>
+<p>No new decision is needed for the verdict.</p>
+<h2 id="13-limits">13. Limits</h2>
+<ul>
+<li>This is an expert inspection of a mock. It is not a user test.</li>
+<li>The mock is static. Not reached, and so not passed: that the clicks
+lead to the drawn states; what Retry does; the waiting and failed states
+of "New secret…", "Remove registration…" and Retry; the page after a
+removal; whether the green line stays; whether the line updates the
+moment a secret is extended; Undo; where focus goes when the menu or a
+dialog closes after a real click; Escape and arrow keys in the menu;
+Escape in "Show setup values"; a highlight left behind after the menu
+closes. "Go to it" is the one action that works, and it was driven by
+mouse, Enter and Space.</li>
+<li>Rows 6 and 8 are passed on what the drawn states say and measure, a
+judgment from pictures. Row 5's verdict rests on cold reads, a proxy for
+first-time readers.</li>
+<li>Cold reads V1 to V11, Q1 and Q2 were run by this reviewer with fresh
+models (the local <code>claude</code> command, empty home folder, empty
+working folder, no instructions file, one picture each). A first run of
+V1 to V10 was set aside because its prompt carried the list of state
+names by mistake; only the clean rerun is used. K1 to K4 were run before
+this recheck by others and are used as raw evidence. Nobody read
+<code>extended</code>, <code>extend-failed</code>, <code>menu</code>,
+the confirms or <code>registered</code> in this build; their words are
+unchanged since the fourth recheck.</li>
+<li>The fact behind "Extending keeps the same secret" was not read
+again; the words are unchanged and the third and fourth rechecks read it
+in the sign-in library's code.</li>
+<li>The line is placed by the mock through a portal at the top of the
+page's content. In the product the page would render it there; the place
+and gaps measured here are the mock's.</li>
+<li>In the mock "What agents are told" shows no Edit button (no
+workspace context). Readers took the description for read-only. Outside
+the task area, not a finding.</li>
+<li>The mock page has no app top bar and no sidebar, so how an admin
+reaches Deployment was not judged.</li>
+<li>Contrast figures are computed from the page's styles.</li>
+<li>Chromium only. No Firefox, no Safari, no real phone, no screen
+reader, no zoom, no dark theme.</li>
+<li>The capture script is the skill's, run from a scratch copy whose
+only change is a 150 ms wait for a box that is not on the page.</li>
+<li>Captures identical to another capture were removed after the check
+(the first screen of <code>empty</code>, <code>error</code> and
+<code>open-no-expiry</code> against <code>today</code>; of
+<code>extend-failed</code> and <code>registered</code> against
+<code>open</code>; the keyboard landing against <code>open</code>; the
+click landing at 375); their measures are kept. The tall captures of
+<code>extended</code> and <code>today</code> at 700 and 375 were removed
+to keep the folder small; their measures are kept. Pictures were
+recompressed without loss.</li>
+<li>The reviewer changed no code, did not build the screen, and saw none
+of the builder's notes or pictures.</li>
+<li>This file is named <code>AUDIT.md</code> because the harness refuses
+a file called <code>REPORT.md</code>.</li>
+</ul>
+<h2>Every capture</h2><h3>1440 px</h3><div class=gallery><figure><a href="screenshots/confirm-remove-1440.png" target="_blank"><img src="screenshots/confirm-remove-1440.png" loading="lazy"></a><figcaption>confirm-remove-1440</figcaption></figure><figure><a href="screenshots/confirm-secret-1440.png" target="_blank"><img src="screenshots/confirm-secret-1440.png" loading="lazy"></a><figcaption>confirm-secret-1440</figcaption></figure><figure><a href="screenshots/empty-1440.png" target="_blank"><img src="screenshots/empty-1440.png" loading="lazy"></a><figcaption>empty-1440</figcaption></figure><figure><a href="screenshots/error-1440.png" target="_blank"><img src="screenshots/error-1440.png" loading="lazy"></a><figcaption>error-1440</figcaption></figure><figure><a href="screenshots/extend-failed-1440.png" target="_blank"><img src="screenshots/extend-failed-1440.png" loading="lazy"></a><figcaption>extend-failed-1440</figcaption></figure><figure><a href="screenshots/extended-1440.png" target="_blank"><img src="screenshots/extended-1440.png" loading="lazy"></a><figcaption>extended-1440</figcaption></figure><figure><a href="screenshots/extending-1440.png" target="_blank"><img src="screenshots/extending-1440.png" loading="lazy"></a><figcaption>extending-1440</figcaption></figure><figure><a href="screenshots/first-extended-1440.png" target="_blank"><img src="screenshots/first-extended-1440.png" loading="lazy"></a><figcaption>first-extended-1440</figcaption></figure><figure><a href="screenshots/first-long-1440.png" target="_blank"><img src="screenshots/first-long-1440.png" loading="lazy"></a><figcaption>first-long-1440</figcaption></figure><figure><a href="screenshots/first-open-1440.png" target="_blank"><img src="screenshots/first-open-1440.png" loading="lazy"></a><figcaption>first-open-1440</figcaption></figure><figure><a href="screenshots/first-today-1440.png" target="_blank"><img src="screenshots/first-today-1440.png" loading="lazy"></a><figcaption>first-today-1440</figcaption></figure><figure><a href="screenshots/long-1440.png" target="_blank"><img src="screenshots/long-1440.png" loading="lazy"></a><figcaption>long-1440</figcaption></figure><figure><a href="screenshots/menu-1440.png" target="_blank"><img src="screenshots/menu-1440.png" loading="lazy"></a><figcaption>menu-1440</figcaption></figure><figure><a href="screenshots/open-1440.png" target="_blank"><img src="screenshots/open-1440.png" loading="lazy"></a><figcaption>open-1440</figcaption></figure><figure><a href="screenshots/open-no-expiry-1440.png" target="_blank"><img src="screenshots/open-no-expiry-1440.png" loading="lazy"></a><figcaption>open-no-expiry-1440</figcaption></figure><figure><a href="screenshots/other-1440.png" target="_blank"><img src="screenshots/other-1440.png" loading="lazy"></a><figcaption>other-1440</figcaption></figure><figure><a href="screenshots/register-failed-1440.png" target="_blank"><img src="screenshots/register-failed-1440.png" loading="lazy"></a><figcaption>register-failed-1440</figcaption></figure><figure><a href="screenshots/registered-1440.png" target="_blank"><img src="screenshots/registered-1440.png" loading="lazy"></a><figcaption>registered-1440</figcaption></figure><figure><a href="screenshots/registering-1440.png" target="_blank"><img src="screenshots/registering-1440.png" loading="lazy"></a><figcaption>registering-1440</figcaption></figure><figure><a href="screenshots/reveal-1440.png" target="_blank"><img src="screenshots/reveal-1440.png" loading="lazy"></a><figcaption>reveal-1440</figcaption></figure><figure><a href="screenshots/reveal-other-1440.png" target="_blank"><img src="screenshots/reveal-other-1440.png" loading="lazy"></a><figcaption>reveal-other-1440</figcaption></figure><figure><a href="screenshots/reveal-values-1440.png" target="_blank"><img src="screenshots/reveal-values-1440.png" loading="lazy"></a><figcaption>reveal-values-1440</figcaption></figure><figure><a href="screenshots/tall-extended-1440.png" target="_blank"><img src="screenshots/tall-extended-1440.png" loading="lazy"></a><figcaption>tall-extended-1440</figcaption></figure><figure><a href="screenshots/tall-open-1440.png" target="_blank"><img src="screenshots/tall-open-1440.png" loading="lazy"></a><figcaption>tall-open-1440</figcaption></figure><figure><a href="screenshots/tall-today-1440.png" target="_blank"><img src="screenshots/tall-today-1440.png" loading="lazy"></a><figcaption>tall-today-1440</figcaption></figure><figure><a href="screenshots/today-1440.png" target="_blank"><img src="screenshots/today-1440.png" loading="lazy"></a><figcaption>today-1440</figcaption></figure><figure><a href="screenshots/values-1440.png" target="_blank"><img src="screenshots/values-1440.png" loading="lazy"></a><figcaption>values-1440</figcaption></figure><figure><a href="screenshots/x-goto-click-extended-1440.png" target="_blank"><img src="screenshots/x-goto-click-extended-1440.png" loading="lazy"></a><figcaption>x-goto-click-extended-1440</figcaption></figure><figure><a href="screenshots/x-goto-click-open-1440.png" target="_blank"><img src="screenshots/x-goto-click-open-1440.png" loading="lazy"></a><figcaption>x-goto-click-open-1440</figcaption></figure><figure><a href="screenshots/x-goto-keys-tab-1440.png" target="_blank"><img src="screenshots/x-goto-keys-tab-1440.png" loading="lazy"></a><figcaption>x-goto-keys-tab-1440</figcaption></figure><figure><a href="screenshots/x-reveal-copy-refused-1440.png" target="_blank"><img src="screenshots/x-reveal-copy-refused-1440.png" loading="lazy"></a><figcaption>x-reveal-copy-refused-1440</figcaption></figure></div><h3>700 px</h3><div class=gallery><figure><a href="screenshots/confirm-remove-700.png" target="_blank"><img src="screenshots/confirm-remove-700.png" loading="lazy"></a><figcaption>confirm-remove-700</figcaption></figure><figure><a href="screenshots/confirm-secret-700.png" target="_blank"><img src="screenshots/confirm-secret-700.png" loading="lazy"></a><figcaption>confirm-secret-700</figcaption></figure><figure><a href="screenshots/empty-700.png" target="_blank"><img src="screenshots/empty-700.png" loading="lazy"></a><figcaption>empty-700</figcaption></figure><figure><a href="screenshots/error-700.png" target="_blank"><img src="screenshots/error-700.png" loading="lazy"></a><figcaption>error-700</figcaption></figure><figure><a href="screenshots/extend-failed-700.png" target="_blank"><img src="screenshots/extend-failed-700.png" loading="lazy"></a><figcaption>extend-failed-700</figcaption></figure><figure><a href="screenshots/extended-700.png" target="_blank"><img src="screenshots/extended-700.png" loading="lazy"></a><figcaption>extended-700</figcaption></figure><figure><a href="screenshots/extending-700.png" target="_blank"><img src="screenshots/extending-700.png" loading="lazy"></a><figcaption>extending-700</figcaption></figure><figure><a href="screenshots/first-extended-700.png" target="_blank"><img src="screenshots/first-extended-700.png" loading="lazy"></a><figcaption>first-extended-700</figcaption></figure><figure><a href="screenshots/first-long-700.png" target="_blank"><img src="screenshots/first-long-700.png" loading="lazy"></a><figcaption>first-long-700</figcaption></figure><figure><a href="screenshots/first-open-700.png" target="_blank"><img src="screenshots/first-open-700.png" loading="lazy"></a><figcaption>first-open-700</figcaption></figure><figure><a href="screenshots/first-today-700.png" target="_blank"><img src="screenshots/first-today-700.png" loading="lazy"></a><figcaption>first-today-700</figcaption></figure><figure><a href="screenshots/long-700.png" target="_blank"><img src="screenshots/long-700.png" loading="lazy"></a><figcaption>long-700</figcaption></figure><figure><a href="screenshots/menu-700.png" target="_blank"><img src="screenshots/menu-700.png" loading="lazy"></a><figcaption>menu-700</figcaption></figure><figure><a href="screenshots/open-700.png" target="_blank"><img src="screenshots/open-700.png" loading="lazy"></a><figcaption>open-700</figcaption></figure><figure><a href="screenshots/open-no-expiry-700.png" target="_blank"><img src="screenshots/open-no-expiry-700.png" loading="lazy"></a><figcaption>open-no-expiry-700</figcaption></figure><figure><a href="screenshots/other-700.png" target="_blank"><img src="screenshots/other-700.png" loading="lazy"></a><figcaption>other-700</figcaption></figure><figure><a href="screenshots/register-failed-700.png" target="_blank"><img src="screenshots/register-failed-700.png" loading="lazy"></a><figcaption>register-failed-700</figcaption></figure><figure><a href="screenshots/registered-700.png" target="_blank"><img src="screenshots/registered-700.png" loading="lazy"></a><figcaption>registered-700</figcaption></figure><figure><a href="screenshots/registering-700.png" target="_blank"><img src="screenshots/registering-700.png" loading="lazy"></a><figcaption>registering-700</figcaption></figure><figure><a href="screenshots/reveal-700.png" target="_blank"><img src="screenshots/reveal-700.png" loading="lazy"></a><figcaption>reveal-700</figcaption></figure><figure><a href="screenshots/reveal-other-700.png" target="_blank"><img src="screenshots/reveal-other-700.png" loading="lazy"></a><figcaption>reveal-other-700</figcaption></figure><figure><a href="screenshots/reveal-values-700.png" target="_blank"><img src="screenshots/reveal-values-700.png" loading="lazy"></a><figcaption>reveal-values-700</figcaption></figure><figure><a href="screenshots/tall-open-700.png" target="_blank"><img src="screenshots/tall-open-700.png" loading="lazy"></a><figcaption>tall-open-700</figcaption></figure><figure><a href="screenshots/today-700.png" target="_blank"><img src="screenshots/today-700.png" loading="lazy"></a><figcaption>today-700</figcaption></figure><figure><a href="screenshots/values-700.png" target="_blank"><img src="screenshots/values-700.png" loading="lazy"></a><figcaption>values-700</figcaption></figure><figure><a href="screenshots/x-goto-click-extended-700.png" target="_blank"><img src="screenshots/x-goto-click-extended-700.png" loading="lazy"></a><figcaption>x-goto-click-extended-700</figcaption></figure><figure><a href="screenshots/x-goto-click-open-700.png" target="_blank"><img src="screenshots/x-goto-click-open-700.png" loading="lazy"></a><figcaption>x-goto-click-open-700</figcaption></figure><figure><a href="screenshots/x-goto-keys-tab-700.png" target="_blank"><img src="screenshots/x-goto-keys-tab-700.png" loading="lazy"></a><figcaption>x-goto-keys-tab-700</figcaption></figure></div><h3>375 px</h3><div class=gallery><figure><a href="screenshots/confirm-remove-375.png" target="_blank"><img src="screenshots/confirm-remove-375.png" loading="lazy"></a><figcaption>confirm-remove-375</figcaption></figure><figure><a href="screenshots/confirm-secret-375.png" target="_blank"><img src="screenshots/confirm-secret-375.png" loading="lazy"></a><figcaption>confirm-secret-375</figcaption></figure><figure><a href="screenshots/empty-375.png" target="_blank"><img src="screenshots/empty-375.png" loading="lazy"></a><figcaption>empty-375</figcaption></figure><figure><a href="screenshots/error-375.png" target="_blank"><img src="screenshots/error-375.png" loading="lazy"></a><figcaption>error-375</figcaption></figure><figure><a href="screenshots/extend-failed-375.png" target="_blank"><img src="screenshots/extend-failed-375.png" loading="lazy"></a><figcaption>extend-failed-375</figcaption></figure><figure><a href="screenshots/extended-375.png" target="_blank"><img src="screenshots/extended-375.png" loading="lazy"></a><figcaption>extended-375</figcaption></figure><figure><a href="screenshots/extending-375.png" target="_blank"><img src="screenshots/extending-375.png" loading="lazy"></a><figcaption>extending-375</figcaption></figure><figure><a href="screenshots/first-extended-375.png" target="_blank"><img src="screenshots/first-extended-375.png" loading="lazy"></a><figcaption>first-extended-375</figcaption></figure><figure><a href="screenshots/first-long-375.png" target="_blank"><img src="screenshots/first-long-375.png" loading="lazy"></a><figcaption>first-long-375</figcaption></figure><figure><a href="screenshots/first-open-375.png" target="_blank"><img src="screenshots/first-open-375.png" loading="lazy"></a><figcaption>first-open-375</figcaption></figure><figure><a href="screenshots/first-today-375.png" target="_blank"><img src="screenshots/first-today-375.png" loading="lazy"></a><figcaption>first-today-375</figcaption></figure><figure><a href="screenshots/long-375.png" target="_blank"><img src="screenshots/long-375.png" loading="lazy"></a><figcaption>long-375</figcaption></figure><figure><a href="screenshots/menu-375.png" target="_blank"><img src="screenshots/menu-375.png" loading="lazy"></a><figcaption>menu-375</figcaption></figure><figure><a href="screenshots/open-375.png" target="_blank"><img src="screenshots/open-375.png" loading="lazy"></a><figcaption>open-375</figcaption></figure><figure><a href="screenshots/open-no-expiry-375.png" target="_blank"><img src="screenshots/open-no-expiry-375.png" loading="lazy"></a><figcaption>open-no-expiry-375</figcaption></figure><figure><a href="screenshots/other-375.png" target="_blank"><img src="screenshots/other-375.png" loading="lazy"></a><figcaption>other-375</figcaption></figure><figure><a href="screenshots/register-failed-375.png" target="_blank"><img src="screenshots/register-failed-375.png" loading="lazy"></a><figcaption>register-failed-375</figcaption></figure><figure><a href="screenshots/registered-375.png" target="_blank"><img src="screenshots/registered-375.png" loading="lazy"></a><figcaption>registered-375</figcaption></figure><figure><a href="screenshots/registering-375.png" target="_blank"><img src="screenshots/registering-375.png" loading="lazy"></a><figcaption>registering-375</figcaption></figure><figure><a href="screenshots/reveal-375.png" target="_blank"><img src="screenshots/reveal-375.png" loading="lazy"></a><figcaption>reveal-375</figcaption></figure><figure><a href="screenshots/reveal-other-375.png" target="_blank"><img src="screenshots/reveal-other-375.png" loading="lazy"></a><figcaption>reveal-other-375</figcaption></figure><figure><a href="screenshots/reveal-values-375.png" target="_blank"><img src="screenshots/reveal-values-375.png" loading="lazy"></a><figcaption>reveal-values-375</figcaption></figure><figure><a href="screenshots/tall-open-375.png" target="_blank"><img src="screenshots/tall-open-375.png" loading="lazy"></a><figcaption>tall-open-375</figcaption></figure><figure><a href="screenshots/today-375.png" target="_blank"><img src="screenshots/today-375.png" loading="lazy"></a><figcaption>today-375</figcaption></figure><figure><a href="screenshots/values-375.png" target="_blank"><img src="screenshots/values-375.png" loading="lazy"></a><figcaption>values-375</figcaption></figure><figure><a href="screenshots/x-goto-keys-tab-375.png" target="_blank"><img src="screenshots/x-goto-keys-tab-375.png" loading="lazy"></a><figcaption>x-goto-keys-tab-375</figcaption></figure></div></body></html>

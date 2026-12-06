@@ -1,0 +1,161 @@
+{
+  "area": {
+    "readingWords": 51,
+    "sentences": [
+      "Setup values for Acme Copilot (test)",
+      "Shown only once, when it was made. Lost it? Close this and use New secret in the same ⋯ me",
+      "Token endpoint, also the Refresh endpoint"
+    ],
+    "choices": 0,
+    "toCopy": 5,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Done"
+      ],
+      "quiet": 7
+    },
+    "textSizes": {
+      "13": 40,
+      "12.5": 301,
+      "11.5": 98
+    },
+    "textStyles": 6,
+    "boxes": 6
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 3.76,
+  "words": 58,
+  "controls": 8,
+  "filled": [],
+  "fontSizes": {
+    "13": 40,
+    "12.5": 301,
+    "11.5": 98
+  },
+  "fontWeights": {
+    "400": 399,
+    "500": 4,
+    "600": 36
+  },
+  "boxes": 7,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 449,
+      "count": 9
+    },
+    {
+      "x": 450,
+      "count": 5
+    },
+    {
+      "x": 959,
+      "count": 5
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "6": 1,
+    "12": 2,
+    "27": 1,
+    "58": 4
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Close",
+  "rects": {
+    "section": [
+      313,
+      403,
+      672,
+      448
+    ],
+    "notice": [
+      313,
+      -2398,
+      672,
+      49
+    ],
+    "extend": [
+      801,
+      532,
+      106,
+      28
+    ],
+    "register": [
+      842,
+      790,
+      118,
+      36
+    ],
+    "dialog": [
+      432,
+      150,
+      576,
+      599
+    ],
+    "nameField": [
+      338,
+      790,
+      244,
+      36
+    ],
+    "redirectField": [
+      590,
+      790,
+      244,
+      36
+    ],
+    "list": [
+      338,
+      508,
+      622,
+      223
+    ],
+    "save": [
+      838,
+      95,
+      147,
+      36
+    ],
+    "agentsTold": [
+      313,
+      179,
+      151,
+      15
+    ],
+    "title": [
+      338,
+      428,
+      122,
+      24
+    ]
+  },
+  "share": {
+    "section": 23.2,
+    "notice": 0,
+    "extend": 0.2,
+    "register": 0.3,
+    "dialog": 26.6,
+    "nameField": 0.7,
+    "redirectField": 0.7,
+    "list": 10.7,
+    "save": 0.4,
+    "agentsTold": 0.2,
+    "title": 0.2
+  }
+}

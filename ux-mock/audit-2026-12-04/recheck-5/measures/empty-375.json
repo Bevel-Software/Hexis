@@ -1,0 +1,167 @@
+{
+  "area": {
+    "readingWords": 23,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot."
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 2,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Register"
+      ],
+      "quiet": 0
+    },
+    "textSizes": {
+      "13": 8,
+      "15": 17,
+      "12.5": 79,
+      "11.5": 33
+    },
+    "textStyles": 4,
+    "boxes": 3
+  },
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 4.24,
+  "words": 585,
+  "controls": 7,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save and continue"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 25,
+    "15": 17,
+    "11.5": 436,
+    "12.5": 183,
+    "10.5": 20
+  },
+  "fontWeights": {
+    "400": 545,
+    "500": 99,
+    "600": 37
+  },
+  "boxes": 10,
+  "shadows": 2,
+  "prose": [
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        33,
+        293,
+        309,
+        69
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "WHAT AGENTS ARE TOLD",
+      "ratio": 2.61,
+      "size": 10.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        33,
+        266,
+        151,
+        15
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 58,
+      "count": 9
+    },
+    {
+      "x": 33,
+      "count": 3
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 3,
+    "8": 2,
+    "12": 1,
+    "16": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "section": [
+      33,
+      557,
+      309,
+      294
+    ],
+    "notice": null,
+    "extend": null,
+    "register": [
+      58,
+      790,
+      118,
+      36
+    ],
+    "dialog": null,
+    "nameField": [
+      58,
+      683,
+      259,
+      36
+    ],
+    "redirectField": [
+      58,
+      747,
+      259,
+      36
+    ],
+    "list": null,
+    "save": [
+      195,
+      183,
+      147,
+      36
+    ],
+    "agentsTold": [
+      33,
+      266,
+      151,
+      15
+    ],
+    "title": [
+      58,
+      582,
+      122,
+      24
+    ]
+  },
+  "share": {
+    "section": 26.9,
+    "register": 1.2,
+    "nameField": 2.7,
+    "redirectField": 2.7,
+    "save": 1.5,
+    "agentsTold": 0.7,
+    "title": 0.9
+  }
+}

@@ -1,0 +1,216 @@
+{
+  "area": null,
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.43,
+  "words": 585,
+  "controls": 5,
+  "filled": [],
+  "fontSizes": {
+    "15": 35,
+    "12.5": 266,
+    "11.5": 934
+  },
+  "fontWeights": {
+    "400": 1065,
+    "500": 74,
+    "600": 96
+  },
+  "boxes": 8,
+  "shadows": 2,
+  "prose": [
+    {
+      "words": 34,
+      "text": "Where everything lives, together in one git repository: knowledge, skills and tools. Connect one (an empty repository is fine, it will be set up for you) and te",
+      "box": [
+        66,
+        174,
+        473,
+        54
+      ]
+    },
+    {
+      "words": 29,
+      "text": "Where your knowledge, skills and tools are stored. Copy the address from your repository page: GitHub, GitLab, Bitbucket and Azure DevOps all work. A brand-new ",
+      "box": [
+        66,
+        315,
+        568,
+        33
+      ]
+    },
+    {
+      "words": 39,
+      "text": "Only change this if the same repository was moved or renamed. Pointing it at a different repository does not carry anything over: the knowledge, skills and tool",
+      "box": [
+        66,
+        354,
+        568,
+        50
+      ]
+    },
+    {
+      "words": 27,
+      "text": "Lets this deployment read and write that repository. Create one in your git provider with read and write access to it. Stored encrypted, and never shown again.",
+      "box": [
+        66,
+        491,
+        568,
+        33
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "Checks the address and token against the host, loo",
+      "ratio": 2.35,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#f4f3f0",
+      "box": [
+        83,
+        605,
+        534,
+        33
+      ]
+    },
+    {
+      "text": "Where your knowledge, skills and tools are stored.",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        66,
+        315,
+        568,
+        33
+      ]
+    },
+    {
+      "text": "Lets this deployment read and write that repositor",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        66,
+        491,
+        568,
+        33
+      ]
+    },
+    {
+      "text": "The top-level folder in the repository that holds ",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        66,
+        742,
+        568,
+        33
+      ]
+    },
+    {
+      "text": "The top-level folder that holds shared skills. The",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        66,
+        862,
+        568,
+        33
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 66,
+      "count": 11
+    },
+    {
+      "x": 83,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 5,
+    "6": 1,
+    "45": 3,
+    "177": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "section": [
+      41,
+      2874,
+      618,
+      168
+    ],
+    "notice": null,
+    "extend": null,
+    "register": [
+      516,
+      2982,
+      118,
+      36
+    ],
+    "dialog": null,
+    "nameField": [
+      66,
+      2982,
+      217,
+      36
+    ],
+    "redirectField": [
+      291,
+      2982,
+      217,
+      36
+    ],
+    "list": null,
+    "save": [
+      512,
+      2550,
+      147,
+      36
+    ],
+    "agentsTold": [
+      41,
+      2634,
+      151,
+      15
+    ],
+    "title": [
+      66,
+      2899,
+      122,
+      24
+    ]
+  },
+  "share": {
+    "section": 0,
+    "register": 0,
+    "nameField": 0,
+    "redirectField": 0,
+    "save": 0,
+    "agentsTold": 0,
+    "title": 0
+  }
+}

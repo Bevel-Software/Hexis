@@ -1,0 +1,185 @@
+{
+  "area": {
+    "readingWords": 32,
+    "sentences": [
+      "For agents that sign in with a client ID and secret, such as Microsoft Copilot.",
+      "Could not load the app registrations."
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 2,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Retry",
+        "Register"
+      ],
+      "quiet": 0
+    },
+    "textSizes": {
+      "13": 8,
+      "15": 17,
+      "11.5": 52,
+      "12.5": 79,
+      "13.5": 37
+    },
+    "textStyles": 6,
+    "boxes": 4
+  },
+  "viewport": [
+    1440,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 3.47,
+  "words": 595,
+  "controls": 8,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Save and continue"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 25,
+    "15": 28,
+    "12.5": 462,
+    "11.5": 455,
+    "10.5": 20,
+    "13.5": 37
+  },
+  "fontWeights": {
+    "400": 875,
+    "500": 104,
+    "600": 48
+  },
+  "boxes": 11,
+  "shadows": 2,
+  "prose": [
+    {
+      "words": 48,
+      "text": "Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register it once with your Claude organization, then mark it registered below: u",
+      "box": [
+        338,
+        48,
+        473,
+        73
+      ]
+    },
+    {
+      "words": 32,
+      "text": "Every agent that connects gets this at the start of each session, whatever it may read in the repository. A fixed platform message goes first, then your descrip",
+      "box": [
+        313,
+        421,
+        672,
+        35
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "WHAT AGENTS ARE TOLD",
+      "ratio": 2.61,
+      "size": 10.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        313,
+        394,
+        151,
+        15
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 338,
+      "count": 8
+    },
+    {
+      "x": 313,
+      "count": 3
+    },
+    {
+      "x": 590,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 3,
+    "12": 1,
+    "67": 1,
+    "81": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "section": [
+      313,
+      618,
+      672,
+      233
+    ],
+    "notice": null,
+    "extend": null,
+    "register": [
+      842,
+      791,
+      118,
+      36
+    ],
+    "dialog": null,
+    "nameField": [
+      338,
+      791,
+      244,
+      36
+    ],
+    "redirectField": [
+      590,
+      791,
+      244,
+      36
+    ],
+    "list": null,
+    "save": [
+      838,
+      311,
+      147,
+      36
+    ],
+    "agentsTold": [
+      313,
+      394,
+      151,
+      15
+    ],
+    "title": [
+      338,
+      643,
+      122,
+      24
+    ]
+  },
+  "share": {
+    "section": 12.1,
+    "register": 0.3,
+    "nameField": 0.7,
+    "redirectField": 0.7,
+    "save": 0.4,
+    "agentsTold": 0.2,
+    "title": 0.2
+  }
+}

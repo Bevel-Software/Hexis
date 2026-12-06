@@ -1,0 +1,30 @@
+[
+ {"image": "screenshots/reveal-1440.png", "out": "annotated/f36-f37-reveal-1440.png", "scale": 1,
+  "title": "The secret dialog at 1440: the place lost its page (F36), the closed row reads as optional and says no place (F37)",
+  "boxes": [
+   {"rect": [449, 380, 180, 19], "label": "F36", "note": "\"For Teams Developer Portal.\" Three readers: which page or field in the portal?"},
+   {"rect": [449, 486, 460, 18], "label": "F37", "note": "\"Shown again later\": readers would skip these, and nothing says where they come back."}
+  ]},
+ {"image": "screenshots/reveal-values-1440.png", "out": "annotated/f36-f37-reveal-values-1440.png", "scale": 1,
+  "title": "The secret dialog with its closed row open, 1440 (F36, F37)",
+  "boxes": [
+   {"rect": [449, 203, 180, 19], "label": "F36", "note": "No page named in the portal."},
+   {"rect": [449, 309, 460, 18], "label": "F37", "note": "Reads as optional; no place to find them again."}
+  ]},
+ {"image": "screenshots/values-1440.png", "out": "annotated/f38-values-1440.png", "scale": 1,
+  "title": "Show setup values at 1440: \"the same ⋯ menu\", and \"menu.\" alone on its line (F38)",
+  "boxes": [
+   {"rect": [449, 415, 542, 36], "label": "F38", "note": "Two of two readers: which menu? \"menu.\" wraps alone at 1440 and 700."}
+  ]},
+ {"image": "screenshots/other-1440.png", "out": "annotated/f32-f39-form-1440.png", "scale": 1,
+  "title": "The add form at 1440, filled: labels stay (F32 half fixed), two label levels in one style (F39)",
+  "boxes": [
+   {"rect": [590, 770, 160, 17], "label": "F32", "note": "Visible name now. Four readers still ask which agents need it, or read \"not for Copilot\" two ways."},
+   {"rect": [338, 747, 100, 17], "label": "F39", "note": "\"New registration\" and the field labels: same size, weight and colour, 6px apart."}
+  ]},
+ {"image": "screenshots/x-goto-keys-tab-1440.png", "out": "annotated/f31-after-tab-1440.png", "scale": 1,
+  "title": "F31 verified: Tab, Enter on \"Go to it\", Tab, at 1440. Focus on the first \"Extend 1 year\", the page held",
+  "boxes": [
+   {"rect": [797, 528, 114, 36], "label": "Focus", "note": "The next Tab after the jump lands here (also at 700 and 375)."}
+  ]}
+]

@@ -1,0 +1,308 @@
+{
+ "375": {
+  "f02-open": {
+   "hintBottom": 3661,
+   "hintHeight": 54,
+   "nextTop": 3677,
+   "nextIs": "UL",
+   "nameTop": 4081
+  },
+  "f02-error": {
+   "hintBottom": 3563,
+   "hintHeight": 36,
+   "nextTop": 3579,
+   "nextIs": "DIV:alert",
+   "nameTop": 3677
+  },
+  "f05": [
+   {
+    "nameRight": 264,
+    "extendLeft": 71,
+    "nameLines": 2
+   },
+   {
+    "nameRight": 264,
+    "extendLeft": 71,
+    "nameLines": 1
+   },
+   {
+    "nameRight": 264,
+    "extendLeft": null,
+    "nameLines": 2
+   }
+  ],
+  "hint-reveal": [
+   {
+    "text": "For Teams Developer Portal. Lost it? Use New secre",
+    "h": 38
+   }
+  ],
+  "title-reveal": 308,
+  "hint-values": [
+   {
+    "text": "Same field names as in Teams Developer Portal, OAu",
+    "h": 38
+   },
+   {
+    "text": "Shown only once, when it was made. Lost it? Close ",
+    "h": 36
+   }
+  ],
+  "title-values": 138,
+  "hint-reveal-values": [
+   {
+    "text": "For Teams Developer Portal. Lost it? Use New secre",
+    "h": 38
+   }
+  ],
+  "title-reveal-values": 113,
+  "hint-reveal-other": [
+   {
+    "text": "For the agent’s OAuth settings. Lost it? Use New s",
+    "h": 38
+   }
+  ],
+  "title-reveal-other": 308,
+  "menu": {
+   "items": [
+    {
+     "t": "New secret…",
+     "icon": true,
+     "x": 109
+    },
+    {
+     "t": "Show setup values",
+     "icon": true,
+     "x": 109
+    },
+    {
+     "t": "Remove registration…",
+     "icon": true,
+     "x": 109
+    }
+   ],
+   "menuTop": 3847,
+   "btnBottom": 3842,
+   "inView": true
+  },
+  "noticeGap": {
+   "titleBottom": 56,
+   "noticeTop": 89,
+   "noticeBottom": 169,
+   "nextBorderedTop": 201,
+   "goBtn": [
+    61,
+    25
+   ]
+  },
+  "reducedMotion": {
+   "t0": 3398,
+   "t60ms": 3398,
+   "end": 3398
+  }
+ },
+ "700": {
+  "f02-open": {
+   "hintBottom": 3012,
+   "hintHeight": 36,
+   "nextTop": 3028,
+   "nextIs": "UL",
+   "nameTop": 3310
+  },
+  "f02-error": {
+   "hintBottom": 2945,
+   "hintHeight": 18,
+   "nextTop": 2961,
+   "nextIs": "DIV:alert",
+   "nameTop": 3046
+  },
+  "f05": [
+   {
+    "nameRight": 463,
+    "extendLeft": 475,
+    "nameLines": 2
+   },
+   {
+    "nameRight": 463,
+    "extendLeft": 475,
+    "nameLines": 1
+   },
+   {
+    "nameRight": 581,
+    "extendLeft": null,
+    "nameLines": 2
+   }
+  ],
+  "hint-reveal": [
+   {
+    "text": "For Teams Developer Portal. Lost it? Use New secre",
+    "h": 19
+   }
+  ],
+  "title-reveal": 336,
+  "hint-values": [
+   {
+    "text": "Same field names as in Teams Developer Portal, OAu",
+    "h": 19
+   },
+   {
+    "text": "Shown only once, when it was made. Lost it? Close ",
+    "h": 36
+   }
+  ],
+  "title-values": 166,
+  "hint-reveal-values": [
+   {
+    "text": "For Teams Developer Portal. Lost it? Use New secre",
+    "h": 19
+   }
+  ],
+  "title-reveal-values": 159,
+  "hint-reveal-other": [
+   {
+    "text": "For the agent’s OAuth settings. Lost it? Use New s",
+    "h": 19
+   }
+  ],
+  "title-reveal-other": 336,
+  "menu": {
+   "items": [
+    {
+     "t": "New secret…",
+     "icon": true,
+     "x": 426
+    },
+    {
+     "t": "Show setup values",
+     "icon": true,
+     "x": 426
+    },
+    {
+     "t": "Remove registration…",
+     "icon": true,
+     "x": 426
+    }
+   ],
+   "menuTop": 3158,
+   "btnBottom": 3153,
+   "inView": true
+  },
+  "noticeGap": {
+   "titleBottom": 56,
+   "noticeTop": 89,
+   "noticeBottom": 138,
+   "nextBorderedTop": 170,
+   "goBtn": [
+    61,
+    25
+   ]
+  },
+  "reducedMotion": {
+   "t0": 2519,
+   "t60ms": 2519,
+   "end": 2519
+  }
+ },
+ "1440": {
+  "f02-open": {
+   "hintBottom": 2979,
+   "hintHeight": 36,
+   "nextTop": 2995,
+   "nextIs": "UL",
+   "nameTop": 3277
+  },
+  "f02-error": {
+   "hintBottom": 2913,
+   "hintHeight": 18,
+   "nextTop": 2929,
+   "nextIs": "DIV:alert",
+   "nameTop": 3014
+  },
+  "f05": [
+   {
+    "nameRight": 789,
+    "extendLeft": 801,
+    "nameLines": 2
+   },
+   {
+    "nameRight": 789,
+    "extendLeft": 801,
+    "nameLines": 1
+   },
+   {
+    "nameRight": 907,
+    "extendLeft": null,
+    "nameLines": 1
+   }
+  ],
+  "hint-reveal": [
+   {
+    "text": "For Teams Developer Portal. Lost it? Use New secre",
+    "h": 19
+   }
+  ],
+  "title-reveal": 336,
+  "hint-values": [
+   {
+    "text": "Same field names as in Teams Developer Portal, OAu",
+    "h": 19
+   },
+   {
+    "text": "Shown only once, when it was made. Lost it? Close ",
+    "h": 36
+   }
+  ],
+  "title-values": 166,
+  "hint-reveal-values": [
+   {
+    "text": "For Teams Developer Portal. Lost it? Use New secre",
+    "h": 19
+   }
+  ],
+  "title-reveal-values": 159,
+  "hint-reveal-other": [
+   {
+    "text": "For the agent’s OAuth settings. Lost it? Use New s",
+    "h": 19
+   }
+  ],
+  "title-reveal-other": 336,
+  "menu": {
+   "items": [
+    {
+     "t": "New secret…",
+     "icon": true,
+     "x": 752
+    },
+    {
+     "t": "Show setup values",
+     "icon": true,
+     "x": 752
+    },
+    {
+     "t": "Remove registration…",
+     "icon": true,
+     "x": 752
+    }
+   ],
+   "menuTop": 3126,
+   "btnBottom": 3121,
+   "inView": true
+  },
+  "noticeGap": {
+   "titleBottom": 56,
+   "noticeTop": 89,
+   "noticeBottom": 138,
+   "nextBorderedTop": 170,
+   "goBtn": [
+    61,
+    25
+   ]
+  },
+  "reducedMotion": {
+   "t0": 2487,
+   "t60ms": 2487,
+   "end": 2487
+  }
+ }
+}

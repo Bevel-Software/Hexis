@@ -1,0 +1,190 @@
+{
+  "area": null,
+  "viewport": [
+    375,
+    900
+  ],
+  "scope": "page",
+  "pageOverflowX": false,
+  "folds": 4.24,
+  "words": 585,
+  "controls": 4,
+  "filled": [],
+  "fontSizes": {
+    "15": 35,
+    "12.5": 253,
+    "11.5": 671
+  },
+  "fontWeights": {
+    "400": 802,
+    "500": 61,
+    "600": 96
+  },
+  "boxes": 7,
+  "shadows": 2,
+  "prose": [
+    {
+      "words": 34,
+      "text": "Where everything lives, together in one git repository: knowledge, skills and tools. Connect one (an empty repository is fine, it will be set up for you) and te",
+      "box": [
+        58,
+        174,
+        259,
+        91
+      ]
+    },
+    {
+      "words": 29,
+      "text": "Where your knowledge, skills and tools are stored. Copy the address from your repository page: GitHub, GitLab, Bitbucket and Azure DevOps all work. A brand-new ",
+      "box": [
+        58,
+        351,
+        259,
+        83
+      ]
+    },
+    {
+      "words": 39,
+      "text": "Only change this if the same repository was moved or renamed. Pointing it at a different repository does not carry anything over: the knowledge, skills and tool",
+      "box": [
+        58,
+        441,
+        259,
+        83
+      ]
+    },
+    {
+      "words": 27,
+      "text": "Lets this deployment read and write that repository. Create one in your git provider with read and write access to it. Stored encrypted, and never shown again.",
+      "box": [
+        58,
+        611,
+        259,
+        67
+      ]
+    }
+  ],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [
+    {
+      "text": "Checks the address and token against the host, loo",
+      "ratio": 2.35,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#f4f3f0",
+      "box": [
+        75,
+        758,
+        225,
+        50
+      ]
+    },
+    {
+      "text": "Where your knowledge, skills and tools are stored.",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        58,
+        351,
+        259,
+        83
+      ]
+    },
+    {
+      "text": "Lets this deployment read and write that repositor",
+      "ratio": 2.61,
+      "size": 11.5,
+      "colour": "#a3a099",
+      "on": "#ffffff",
+      "box": [
+        58,
+        611,
+        259,
+        67
+      ]
+    }
+  ],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 58,
+      "count": 8
+    },
+    {
+      "x": 75,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "4": 3,
+    "6": 1,
+    "45": 2,
+    "193": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": null,
+  "rects": {
+    "section": [
+      33,
+      3474,
+      309,
+      294
+    ],
+    "notice": null,
+    "extend": null,
+    "register": [
+      58,
+      3707,
+      118,
+      36
+    ],
+    "dialog": null,
+    "nameField": [
+      58,
+      3600,
+      259,
+      36
+    ],
+    "redirectField": [
+      58,
+      3664,
+      259,
+      36
+    ],
+    "list": null,
+    "save": [
+      195,
+      3100,
+      147,
+      36
+    ],
+    "agentsTold": [
+      33,
+      3183,
+      151,
+      15
+    ],
+    "title": [
+      58,
+      3499,
+      122,
+      24
+    ]
+  },
+  "share": {
+    "section": 0,
+    "register": 0,
+    "nameField": 0,
+    "redirectField": 0,
+    "save": 0,
+    "agentsTold": 0,
+    "title": 0
+  }
+}

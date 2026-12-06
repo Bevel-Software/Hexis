@@ -54,7 +54,7 @@ const DAY = 24 * 3600_000;
 const now = Date.now();
 const NEXT_YEAR = now + 365 * DAY;
 /** Microsoft's own screen for these values (Teams Developer Portal), named as it names itself. */
-const COPILOT_PLACE = 'Teams Developer Portal, OAuth client registration';
+const COPILOT_PLACE = 'Teams Developer Portal, OAuth client registration';
 const PORTAL_URL = 'https://dev.teams.microsoft.com';
 
 /** Where the values go: Microsoft's portal is a link, so nobody has to look for it. */
@@ -66,7 +66,7 @@ function Place({ r, link = true, short = false }: { r: Registration; link?: bool
       <a href={PORTAL_URL} target="_blank" rel="noreferrer" className="text-ink underline underline-offset-2">
         Teams Developer Portal
       </a>
-      , OAuth client registration
+      , OAuth client registration
     </>
   );
 }
@@ -162,7 +162,7 @@ function SetupValues({ secret }: { secret: 'here' | 'gone' | 'none' }) {
         <div>
           <div className="mb-1.5 text-meta text-ink-muted">Client secret</div>
           <p className="text-detail text-ink-muted">
-            Shown only once, when it was made. Lost it? Close this and use New secret in the same ⋯ menu.
+            Shown only once, when it was made. Lost it? Close this and use New secret in the ⋯ menu on its row.
           </p>
         </div>
       )}
@@ -207,7 +207,7 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
             }))
           : screen === 'long'
             ? SAMPLE.map((r) => ({ ...r, name: LONG_NAMES[r.id] ?? r.name }))
-            : screen === 'registered'
+            : screen === 'registered' || screen === 'reveal' || screen === 'reveal-values'
               ? [NEW, ...SAMPLE]
               : SAMPLE;
 
@@ -288,7 +288,7 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
           .map((r) => r.name)
           .join(', ')} expired, so sign‑ins fail.`
       : firstSoon
-        ? `App registrations: the secret of ${firstSoon.name} expires in ${Math.round((firstSoon.expiresAt - now) / DAY)}\u00a0days.`
+        ? `App registrations: the secret of ${firstSoon.name} expires in ${Math.round((firstSoon.expiresAt - now) / DAY)}\u00a0days, then sign\u2011ins fail.`
         : '';
   // Focus follows the jump, so the next Tab lands on the first fix instead of the top of the page.
   const showSection = () => {
@@ -437,7 +437,7 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
         {/* Adding one comes last. The redirect URL is the only thing that differs between agents,
             so it is one optional field that says when it is needed, not a choice to make first. */}
         <div>
-          {rows.length > 0 && <div className="mb-1.5 text-meta text-ink-muted">New registration</div>}
+          {rows.length > 0 && <div className="mb-2 text-detail font-medium text-ink">New registration</div>}
           {/* Labels above the fields, as on the page's other forms, so a filled field still says what it is.
               On a phone the fields take a line each. */}
           <div className="flex flex-wrap items-end gap-2">
@@ -452,7 +452,7 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
               />
             </label>
             <label className="flex min-w-[216px] flex-1 flex-col gap-1">
-              <span className="text-meta text-ink-muted">Redirect URL, not for Copilot</span>
+              <span className="text-meta text-ink-muted">Redirect URL, leave empty for Copilot</span>
               <TextField
                 value={redirect}
                 onChange={(e) => setRedirect(e.target.value)}
@@ -488,7 +488,12 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
         <div className="space-y-3">
           <p className={HINT}>
             {/* Plain text here: the dialog's first focus belongs on the secret's copy button. */}
-            For <Place r={made} link={false} short />. Lost it? Use New secret in the ⋯ menu on its row.
+            <span className="block">
+              For <Place r={made} link={false} />.
+              {/* After New secret the old one has already stopped: say so, and what fixes it. */}
+              {screen === 'reveal-other' && ' Sign\u2011ins fail until it is there.'}
+            </span>
+            <span className="block">Lost it? Use New secret in the ⋯ menu on its row.</span>
           </p>
           <SnippetBlock
             label="Client secret, shown only now"
@@ -497,7 +502,7 @@ export function AppRegistrationsSection({ screen }: { screen: AppRegScreen }) {
             wrap
           />
           <MoreRow
-            summary="Paste these too: Base URL, Client ID, endpoints, Scope. Shown again later"
+            summary="Paste these too: Base URL, Client ID, endpoints, Scope. Also under ⋯ on its row"
             group="reg-values"
             open={screen === 'reveal-values'}
           >

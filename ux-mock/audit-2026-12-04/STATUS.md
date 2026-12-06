@@ -73,5 +73,17 @@ The move makes the mock a new layout, so `recheck-2/` judged a page the section 
 - F33, F34: no "portal" in the dialog for another agent; verbs back in the dialogs ("Lost it? Use New secret in the ⋯ menu on its row."); the closed row names its values ("Paste these too: Base URL, Client ID, endpoints, Scope. Shown again later").
 - F35: "12 days" never splits.
 
+**After the recheck in `recheck-5/` (7 of 8, row 5 only):**
+
+- F36: the secret dialog names the page again ("For Teams Developer Portal, OAuth client registration."), one sentence per line; "OAuth client registration" never splits. The reviewer's `check-words.mjs` gives 2 lines at 1440 and 700, no word alone on a line.
+- F37: the closed row ends "Also under ⋯ on its row" (one line at 1440 and 700). A fresh reader, asked the reviewer's question, answered "now" and named the ⋯ menu on the row.
+- F38: "Show setup values" says "in the ⋯ menu on its row"; the last line holds three words.
+- F39: "New registration" is a group label (medium, ink), the field labels stay small and muted.
+- F40: the amber line ends "then sign-ins fail".
+- F32: the redirect label reads "Redirect URL, leave empty for Copilot".
+- From later fresh reads: the list behind the Register dialog shows the new registration at the top; the dialog after New secret says "Sign-ins fail until it is there."
+
+All unverified by a reviewer.
+
 **Next:** a full recheck by a fresh reviewer.
 

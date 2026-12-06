@@ -1,0 +1,169 @@
+{
+  "area": {
+    "readingWords": 30,
+    "sentences": [
+      "Save the secret for Acme Copilot (EU) now",
+      ". Lost it? Use New secret in the ⋯ menu on its row."
+    ],
+    "choices": 0,
+    "toCopy": 1,
+    "fields": 0,
+    "actions": {
+      "filled": [
+        "Done: I’ve saved it"
+      ],
+      "outlined": [],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 60,
+      "12.5": 189,
+      "11.5": 29
+    },
+    "textStyles": 5,
+    "boxes": 1
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 3.8,
+  "words": 46,
+  "controls": 3,
+  "filled": [
+    {
+      "colour": "#1b76d0",
+      "count": 1,
+      "labels": [
+        "Done: I’ve saved it"
+      ]
+    }
+  ],
+  "fontSizes": {
+    "13": 60,
+    "12.5": 189,
+    "11.5": 29
+  },
+  "fontWeights": {
+    "400": 218,
+    "500": 19,
+    "600": 41
+  },
+  "boxes": 2,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [
+    {
+      "name": "Paste these too: Base URL, Client ID, endpoints, Scope. Shown again la",
+      "box": [
+        79,
+        486,
+        542,
+        18
+      ]
+    }
+  ],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 79,
+      "count": 4
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "12": 1,
+    "25": 1,
+    "58": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Copy client secret",
+  "rects": {
+    "section": [
+      41,
+      404,
+      618,
+      448
+    ],
+    "notice": [
+      41,
+      -2430,
+      618,
+      49
+    ],
+    "extend": [
+      475,
+      532,
+      106,
+      28
+    ],
+    "register": [
+      516,
+      791,
+      118,
+      36
+    ],
+    "dialog": [
+      62,
+      323,
+      576,
+      255
+    ],
+    "nameField": [
+      66,
+      791,
+      217,
+      36
+    ],
+    "redirectField": [
+      291,
+      791,
+      217,
+      36
+    ],
+    "list": [
+      66,
+      509,
+      568,
+      223
+    ],
+    "save": [
+      512,
+      80,
+      147,
+      36
+    ],
+    "agentsTold": [
+      41,
+      163,
+      151,
+      15
+    ],
+    "title": [
+      66,
+      429,
+      122,
+      24
+    ]
+  },
+  "share": {
+    "section": 43.9,
+    "notice": 0,
+    "extend": 0.5,
+    "register": 0.7,
+    "dialog": 23.3,
+    "nameField": 1.2,
+    "redirectField": 1.2,
+    "list": 20.1,
+    "save": 0.8,
+    "agentsTold": 0.4,
+    "title": 0.5
+  }
+}

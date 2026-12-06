@@ -1,0 +1,147 @@
+{
+  "area": {
+    "readingWords": 25,
+    "sentences": [
+      "people who sign in with it lose access, and it cannot be brought back."
+    ],
+    "choices": 0,
+    "toCopy": 0,
+    "fields": 0,
+    "actions": {
+      "filled": [],
+      "outlined": [
+        "Cancel",
+        "Remove"
+      ],
+      "quiet": 1
+    },
+    "textSizes": {
+      "13": 19,
+      "12.5": 115
+    },
+    "textStyles": 4,
+    "boxes": 2
+  },
+  "viewport": [
+    700,
+    900
+  ],
+  "scope": "top dialog",
+  "pageOverflowX": false,
+  "folds": 3.8,
+  "words": 24,
+  "controls": 3,
+  "filled": [],
+  "fontSizes": {
+    "13": 19,
+    "12.5": 115
+  },
+  "fontWeights": {
+    "400": 82,
+    "500": 33,
+    "600": 19
+  },
+  "boxes": 3,
+  "shadows": 1,
+  "prose": [],
+  "smallTargets": [],
+  "unnamed": [],
+  "placeholderOnly": [],
+  "lowContrast": [],
+  "clipped": [],
+  "scrollRegions": [],
+  "leftLines": [
+    {
+      "x": 143,
+      "count": 2
+    }
+  ],
+  "nearMisses": [],
+  "gaps": {
+    "27": 1
+  },
+  "unevenRows": [],
+  "siblings": [],
+  "focus": "Close",
+  "rects": {
+    "section": [
+      41,
+      404,
+      618,
+      448
+    ],
+    "notice": [
+      41,
+      -2430,
+      618,
+      49
+    ],
+    "extend": [
+      475,
+      532,
+      106,
+      28
+    ],
+    "register": [
+      516,
+      791,
+      118,
+      36
+    ],
+    "dialog": [
+      126,
+      369,
+      448,
+      163
+    ],
+    "nameField": [
+      66,
+      791,
+      217,
+      36
+    ],
+    "redirectField": [
+      291,
+      791,
+      217,
+      36
+    ],
+    "list": [
+      66,
+      509,
+      568,
+      223
+    ],
+    "save": [
+      512,
+      80,
+      147,
+      36
+    ],
+    "agentsTold": [
+      41,
+      163,
+      151,
+      15
+    ],
+    "title": [
+      66,
+      429,
+      122,
+      24
+    ]
+  },
+  "share": {
+    "section": 43.9,
+    "notice": 0,
+    "extend": 0.5,
+    "register": 0.7,
+    "dialog": 11.6,
+    "nameField": 1.2,
+    "redirectField": 1.2,
+    "list": 20.1,
+    "save": 0.8,
+    "agentsTold": 0.4,
+    "title": 0.5
+  }
+}
