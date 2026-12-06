@@ -75,10 +75,8 @@ export {
 } from './components/renderers/kbMarkdownPipeline';
 // Reached by other modules; exported here so they stop importing the files.
 export { useCreatePage } from './hooks/useCreatePage';
-// "This file was deleted", for the skill and tool pages: the notice the file
-// page shows, and how a page with no open tab learns someone else deleted
-// what it shows.
-export { DeletedFileNotice } from './components/DeletedFileNotice';
+// How a page with no open tab, a skill's or a tool's, learns someone else
+// deleted what it shows. The notice it shows is composed from its own file.
 export { useDeletedElsewhere } from './hooks/useDeletedElsewhere';
 export { useMergedWorkspaceTree } from './hooks/useMergedWorkspaceTree';
 export { useOpenChangeRequests } from './hooks/useOpenChangeRequests';

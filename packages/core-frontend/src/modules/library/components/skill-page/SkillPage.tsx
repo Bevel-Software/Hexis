@@ -18,7 +18,8 @@ import {
   useFocusHandoff,
 } from '../../../../shared/components';
 import { useAuth } from '../../../auth';
-import { useWorkspace, kbFileUrl, useFileNav, useFileNodeId, useNodeIdNav, useWorkspaceImageResolver, isBinaryFile, DeletedFileNotice, useDeletedElsewhere } from '../../../workspace';
+import { useWorkspace, kbFileUrl, useFileNav, useFileNodeId, useNodeIdNav, useWorkspaceImageResolver, isBinaryFile, useDeletedElsewhere } from '../../../workspace';
+import { DeletedFileNotice } from '../../../workspace/components/DeletedFileNotice';
 import { useGit } from '../../../git';
 import { FileHistoryPanel } from '../../../git/components/FileHistoryPanel';
 import { cancelPullRequest } from '../../../pr';
