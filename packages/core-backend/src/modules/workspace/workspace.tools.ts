@@ -165,10 +165,13 @@ async function assertCanRead(gate: ReadGate, wsPath: string): Promise<void> {
 
 /**
  * Drop the file entries the caller may not read from a directory listing.
- * Directory entries and non-KB files are always kept (a directory itself has
- * no `read:` verdict; its restricted children are filtered when read/listed) —
- * this is the AGENT's inclusion policy and differs from the explorer tree,
- * which hides restricted directories outright. Uses the FULL `canReadBatch`
+ * Directory ENTRIES and non-KB files are always kept: an entry that is a
+ * directory is not judged here, so the listing of a folder the caller may
+ * read names every subfolder. Whether a folder may be listed at all is
+ * decided before this runs, by `list_files`'s read gate on the requested
+ * path; a subfolder the caller may not read answers that denial when it is
+ * listed itself. This is the AGENT's inclusion policy and differs from the
+ * explorer tree, which hides restricted directories outright. Uses the FULL `canReadBatch`
  * (per-node frontmatter honoured), via the shared `resolveReadableMap`. One
  * batched ACL load per directory.
  */
