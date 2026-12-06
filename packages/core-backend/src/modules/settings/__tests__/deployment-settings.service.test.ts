@@ -91,6 +91,16 @@ function makeDb() {
         }),
       }),
     }),
+    // A transaction's statements run on this same table, and are undone if it fails.
+    async transaction(run: (tx: unknown) => unknown) {
+      const before = rows.map((r) => ({ ...r }));
+      try {
+        return await run(this);
+      } catch (err) {
+        rows.splice(0, rows.length, ...before);
+        throw err;
+      }
+    },
   } as unknown as Database;
   return { db, rows };
 }
@@ -819,12 +829,15 @@ describe('DeploymentSettingsService — with several server-workers', () => {
   });
 
   /**
-   * The rows a failed save did write are in the database, and in the copy of
-   * the worker that wrote them. Said only on success, the other workers would
-   * never read them and the two would disagree until something else was saved.
+   * A save is one transaction: one that fails part-way wrote no row, and the
+   * worker's copy is as it was. There is nothing for the others to read, so
+   * nothing is told, and the workers agree on what was there before.
    */
-  it('a save that fails part-way is still told to the others, which read what it did write', async () => {
+  it('a save that fails part-way writes none of it, on this worker or the others', async () => {
     const { a, b, table, announced, settled } = twoWorkers();
+    await a.save({ kbRepoUrl: 'https://example.com/zero.git' }, null);
+    await settled();
+    announced.count = 0;
     const insert = table.db.insert.bind(table.db);
     (table.db as unknown as { insert: unknown }).insert = (...args: unknown[]) => {
       const builder = (insert as (...a: unknown[]) => { values(v: { key: string }): unknown })(...args);
@@ -838,10 +851,11 @@ describe('DeploymentSettingsService — with several server-workers', () => {
     await expect(
       a.save({ kbRepoUrl: 'https://example.com/one.git', gitUsername: 'x-access-token' }, null),
     ).rejects.toThrow('the database went away');
-    expect(announced.count).toBe(1);
+    expect(announced.count).toBe(0);
+    expect(table.rows.map((r) => r.key)).toEqual(['kbRepoUrl']);
     await settled();
-    expect(b.resolve('kbRepoUrl')).toBe(a.resolve('kbRepoUrl'));
-    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+    expect(a.resolve('kbRepoUrl')).toBe('https://example.com/zero.git');
+    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/zero.git');
   });
 
   /**
