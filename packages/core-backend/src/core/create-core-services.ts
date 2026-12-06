@@ -77,13 +77,6 @@ function mcpEndpointUrl(publicBackendUrl: string): string {
   return url.toString();
 }
 
-/** `a.com, b.com` → `['a.com','b.com']`, tolerating a leading `@` or `.`. */
-function parseDomainList(raw: string): string[] {
-  return raw
-    .split(/[\s,]+/)
-    .map((d) => d.trim().toLowerCase().replace(/^[@.]+/, ''))
-    .filter((d) => d.length > 0);
-}
 import { parkedResultsIn, type ParkedResults } from '../modules/workspace/parked-results.js';
 import { AgentUploadStore, assertUploadsRootOutsideWorkspaces } from '../modules/workspace/agent-upload.store.js';
 import { AgentDownloadStore, type IAgentDownloadStore } from '../modules/workspace/agent-download.store.js';
@@ -1285,14 +1278,18 @@ async function buildCoreServices(
   // access lookups. (Change requests now store the author email directly, so
   // PullRequestService no longer depends on it for attribution.)
   // The allow-list is resolved, not read off the environment: it is settable
-  // from the setup screen alongside the SSO configuration it guards.
+  // from the setup screen alongside the SSO configuration it guards. A getter,
+  // so every check reads the list in effect and a save applies at the next
+  // sign-in, without a restart.
   const authService = new AuthService(
     db,
     {
       jwtSecret: config.jwtSecret,
       adminEmail: config.adminEmail,
       adminPassword: config.adminPassword,
-      allowedEmailDomains: parseDomainList(settings.resolve('allowedEmailDomains')),
+      get allowedEmailDomains() {
+        return settings.resolveAllowedEmailDomains();
+      },
       loginPasswordEnabled: config.loginPasswordEnabled,
     },
     ports.accountAdmission,
@@ -2112,12 +2109,21 @@ async function buildCoreServices(
   // runs under the commit-worker lease, right before the worker starts (see
   // `withStartupTask` below). At boot, before the lease, it would reset rows
   // the outgoing process of a redeploy is still committing.
-  const reconcileQueue = () =>
-    pendingCommitsService.startupReconcile(
-      workspaceService.knownWorkspaces(),
-      { scan: (ws) => workspaceService.scanOrphanedPaths(ws.id) },
-      { email: recoveryBot.email, name: recoveryBot.name },
-    );
+  //
+  // Then every save escalated to a person is checked once: one whose bytes the
+  // shared repository already holds is cleared before any merge is asked for
+  // (`clearEscalatedCommits` never throws; what it cannot check it keeps).
+  const reconcileQueue = async () => {
+    try {
+      await pendingCommitsService.startupReconcile(
+        workspaceService.knownWorkspaces(),
+        { scan: (ws) => workspaceService.scanOrphanedPaths(ws.id) },
+        { email: recoveryBot.email, name: recoveryBot.name },
+      );
+    } finally {
+      await versionControlService.clearEscalatedCommits();
+    }
+  };
   const pendingCommitsWorker = new PendingCommitsWorker({
     service: pendingCommitsService,
     // The service IS the driver — passed directly rather than wrapped in a
