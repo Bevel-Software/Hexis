@@ -208,9 +208,10 @@ describe('what the settings keep for the deployment itself', () => {
   it('refuses them from a save, the way it refuses a setting that does not exist', async () => {
     const { settings } = settingsWith();
     for (const key of ['githubInstallationId', 'githubAppId', 'githubAppPrivateKey', 'githubAppStateTag']) {
-      const err = await settings.save({ [key]: '42' }, 'user-1').catch((e: unknown) => e);
       // Refused the way the setup screen is told: the problem on its field.
-      expect((err as { problems?: unknown }).problems).toEqual({ [key]: 'Unknown setting.' });
+      await expect(settings.save({ [key]: '42' }, 'user-1')).rejects.toHaveProperty('problems', {
+        [key]: 'Unknown setting.',
+      });
       expect(settings.resolve(key)).toBe('');
     }
   });

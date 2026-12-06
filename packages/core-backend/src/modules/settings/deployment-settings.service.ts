@@ -1066,11 +1066,12 @@ export class DeploymentSettingsService {
         continue;
       }
       const value = raw.trim();
-      // An empty field means "leave it alone", not "erase it". Clearing a
-      // setting is not something the setup screen offers, and treating a blank
-      // input as a delete would let a stray Enter unconfigure a deployment.
-      // The one exception is a setting that SAYS a blank is its default (see
+      // A blank means "leave it alone", not "erase it": treating a blank input
+      // as a delete would let a stray Enter unconfigure a deployment. The one
+      // exception is a setting that SAYS a blank is its default (see
       // `SettingDef.blankMeansDefault`): for it a blank clears the stored row.
+      // Otherwise a save removes a stored value only when it names the setting
+      // with `null` (above), and only a `removable` setting accepts that.
       if (!value) {
         if (def.blankMeansDefault) toClear.push(key);
         continue;
@@ -1291,16 +1292,11 @@ export class DeploymentSettingsService {
     return this.resolve(key);
   }
 
-  /** Remove one stored row (used by tests and by `prune`). */
+  /** Remove one stored row and tell the other server-workers. Only tests call it. */
   async clear(key: string): Promise<void> {
-    await this.removeRow(key);
-    this.announceChange();
-  }
-
-  /** {@link clear} without telling the other server-workers: for a batch, which tells them once at its end. */
-  private async removeRow(key: string): Promise<void> {
     await this.db.delete(deploymentSettings).where(eq(deploymentSettings.key, key));
     this.stored.delete(key);
+    this.announceChange();
   }
 }
 

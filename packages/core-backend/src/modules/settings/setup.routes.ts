@@ -360,13 +360,17 @@ export function createSetupRoutes(
   });
 
   /**
-   * Setup saves run strictly ONE AT A TIME, phase included: `settings.save`
-   * updates the live cache write by write, and the completing save runs the
-   * KB startup phase, which reads its configuration through live getters —
-   * a save interleaving with either would hand half-updated state to the
-   * other. A plain promise chain is enough: saves are a setup-screen rarity,
-   * not a hot path, and a save arriving mid-run simply waits the previous
-   * save (and its phase) out before proceeding.
+   * Setup saves run strictly ONE AT A TIME, phase included. `settings.save`
+   * writes a batch's settings in one transaction, but a save is more than
+   * that write: it first checks what it would put in effect against the
+   * settings in effect when it starts, and the completing save then runs the
+   * KB startup phase, which reads its configuration through live getters as
+   * it goes. Another save landing in between could leave that check about a
+   * configuration that never takes effect, or hand the phase part of one
+   * configuration and part of the next. A plain promise chain is enough:
+   * saves are a setup-screen rarity, not a hot path, and a save arriving
+   * mid-run simply waits the previous save (and its phase) out before
+   * proceeding.
    */
   let saveTurn: Promise<unknown> = Promise.resolve();
 
