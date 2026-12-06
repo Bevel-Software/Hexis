@@ -7,12 +7,10 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { createMcpRoutes } from '../mcp.routes.js';
 import { McpService } from '../mcp.service.js';
 import { fakeParkedResults } from '../../../__tests__/parked-results.js';
-import { createManualRoutes } from '../../tool-registry/manual.routes.js';
-import { ToolRegistry } from '../../tool-registry/tool-registry.js';
-import { toolDef, withBranchInput } from '../../tool-helpers/tool-def.js';
-import { createToolHandlerFactory } from '../../tool-helpers/tool-handler.js';
-import type { ToolContext } from '../../tool-helpers/tool.contract.js';
-import type { ToolAuth } from '../../tool-auth/tool-auth.middleware.js';
+import { createToolHandlerFactory } from '../../../__tests__/tool-wiring.js';
+import { createManualRoutes, ToolRegistry } from '../../tool-registry/index.js';
+import { toolDef, type ToolContext } from '../../tool-helpers/index.js';
+import type { ToolAuth } from '../../tool-auth/index.js';
 import { assertBranchProvided, BRANCH_REQUIRED_MESSAGE } from '../../../shared/domain-errors.js';
 import { PLATFORM_HEADER } from '../../agent-instructions/index.js';
 
@@ -90,12 +88,13 @@ async function startPlatform(): Promise<Platform> {
       name: 'read_file',
       description: 'Read a workspace file as text.',
       path: '/api/agent/tools/read_file',
-      inputs: withBranchInput({
+      inputs: {
         type: 'object',
         properties: { path: { type: 'string', description: 'Path to read.' } },
         required: ['path'],
         additionalProperties: false,
-      }),
+      },
+      branch: 'required',
     }),
   );
 

@@ -8,11 +8,9 @@ import { MCP_APP_MIME_TYPE, MCP_APP_UI_META_KEY } from '@bevel-software/platform
 import { createMcpRoutes } from '../mcp.routes.js';
 import { McpService } from '../mcp.service.js';
 import { fakeParkedResults } from '../../../__tests__/parked-results.js';
-import { createManualRoutes } from '../../tool-registry/manual.routes.js';
-import { ToolRegistry } from '../../tool-registry/tool-registry.js';
-import { toolDef } from '../../tool-helpers/tool-def.js';
-import { McpAppService, OPEN_PAGE_VIEW_URI_PREFIX } from '../../embed/mcp-app.js';
-import { OPEN_PAGE_TOOL } from '../../embed/embed.tools.js';
+import { McpAppService } from '../../../__tests__/tool-wiring.js';
+import { createManualRoutes, ToolRegistry } from '../../tool-registry/index.js';
+import { toolDef } from '../../tool-helpers/index.js';
 
 /**
  * The MCP App, over the REAL Streamable-HTTP transport with the official SDK
@@ -23,6 +21,9 @@ import { OPEN_PAGE_TOOL } from '../../embed/embed.tools.js';
 
 const KEY = 'bevel_key_user_a';
 const PUBLIC = 'https://hexis.example';
+/** The tool's name and the start of its view's URI, as a host reads them. */
+const OPEN_PAGE_TOOL = 'open_page';
+const OPEN_PAGE_VIEW_URI_PREFIX = 'ui://hexis/page-';
 
 const bearerOf = (req: express.Request) => (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
 const fakeAuth: RequestHandler = (req, res, next) => {
