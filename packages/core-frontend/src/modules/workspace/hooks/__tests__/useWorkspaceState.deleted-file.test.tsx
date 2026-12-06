@@ -329,6 +329,32 @@ describe('useWorkspaceState: an open file that is deleted', () => {
       await waitFor(() => expect(result.current.activeTab?.deletedBy).toBeUndefined());
     });
 
+    it('marks a file whose agent preview is under review, keeping the preview', async () => {
+      const { result, bus } = await mount('Shared.md');
+      await act(async () => { result.current.setPendingContent('the agent draft'); });
+      deletedElsewhere(bus, 'Shared.md');
+      await waitFor(() => expect(result.current.activeTab?.deletedBy?.name).toBe('Sam Rivera'));
+      expect(result.current.activeTab?.pendingFileContent).toBe('the agent draft');
+    });
+
+    it('takes the mark away from a file under review that is put back, keeping the preview and its baseline', async () => {
+      const { result, bus } = await mount('Shared.md');
+      await act(async () => { result.current.setPendingContent('the agent draft'); });
+      deletedElsewhere(bus, 'Shared.md');
+      await waitFor(() => expect(result.current.activeTab?.deletedBy).toBeDefined());
+      gone.delete('Shared.md');
+      apiMocks.readFile.mockResolvedValueOnce('put back with other text');
+      act(() => {
+        bus.emit({
+          kind: 'file-changed', workspaceId: 'ws-1', branch: 'main', path: 'Shared.md',
+          newSha: 'def', byUserId: 'u-sam', byUserName: 'Sam Rivera',
+        });
+      });
+      await waitFor(() => expect(result.current.activeTab?.deletedBy).toBeUndefined());
+      expect(result.current.activeTab?.pendingFileContent).toBe('the agent draft');
+      expect(result.current.activeTab?.content).toBe('content:Shared.md');
+    });
+
     it('marks the active file when the re-read after a tree change answers 404, instead of closing it', async () => {
       const { result } = await mount('Keep.md', 'Shared.md');
       gone.add('Shared.md');

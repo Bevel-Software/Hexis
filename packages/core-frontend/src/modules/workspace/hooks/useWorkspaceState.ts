@@ -1715,12 +1715,8 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       // file reappears in the refreshed tree instead.)
       const matchingTab = openTabsRef.current.find((t) => t.path === event.path);
       if (!matchingTab) return;
-      // Don't clobber a pending agent preview the user is reviewing.
-      // The agent's bytes are still on disk; the user is comparing
-      // them against the current accepted content. Overwriting with
-      // freshly-fetched disk bytes (which may include the agent's
-      // write) would silently end their review.
-      if (matchingTab.pendingFileContent !== null) return;
+      // A tab with a pending agent preview is read too, so a delete of its
+      // file is noticed; the bytes read never replace the preview (below).
       readFile(subscribedWorkspaceId, event.path)
         .then((content) => {
           if (workspaceIdRef.current !== subscribedWorkspaceId) {
@@ -1733,9 +1729,15 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
           setOpenTabs((tabs) =>
             tabs.map((t) => {
               if (t.path !== event.path) return t;
-              // Re-check pending status inside the updater — `setPendingContent`
-              // may have landed during the readFile await.
-              if (t.pendingFileContent !== null) return t;
+              // Don't clobber a pending agent preview the user is reviewing.
+              // The agent's bytes are still on disk; the user is comparing
+              // them against the current accepted content. Overwriting with
+              // freshly-fetched disk bytes (which may include the agent's
+              // write) would silently end their review. Checked here, not
+              // before the read, since `setPendingContent` may land during
+              // the await. A file marked deleted that reads again was put
+              // back: the mark goes, the preview stays.
+              if (t.pendingFileContent !== null) return t.deletedBy ? { ...t, deletedBy: undefined } : t;
               // Self-save echo: backend emits the event for our own
               // releaseLock too. Skip the update so the tab doesn't
               // re-render uselessly.
