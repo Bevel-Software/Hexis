@@ -30,6 +30,8 @@ let httpServer: HttpServer | undefined;
 const cleanups: Array<() => Promise<void>> = [];
 /** Every loopback call the skill routes saw this test, in order — with its body. */
 let skillRequests: { tool: string; body: Record<string, unknown> }[] = [];
+/** How each call of the `slow` route this test ended: answered, or cut off by its caller first. */
+let slowCalls: Promise<'answered' | 'cut off'>[] = [];
 
 // Module-hosted tool endpoints + their registered defs: a stand-in echo `ask`
 // (mirrors the real `{text, sessionId}` contract) and an erroring `boom`.
@@ -62,6 +64,7 @@ async function setup(deps?: {
   skillsHang?: boolean;
 }) {
   skillRequests = [];
+  slowCalls = [];
   const registry = new ToolRegistry();
   registry.registerExternalTool(
     toolDef({
@@ -109,6 +112,20 @@ async function setup(deps?: {
     res.json({ text: `echo: ${b.prompt}`, sessionId: typeof b.sessionId === 'string' ? b.sessionId : 'new-sess' });
   });
   app.post('/api/agent/tools/boom', (_req, res) => res.status(500).json({ error: 'kaboom' }));
+  // A tool that answers after `ms` milliseconds (registered as a tool only by
+  // the tests that need it, via `extraTools`).
+  app.post('/api/agent/tools/slow', (req, res) => {
+    const ms = Number((req.body as { ms?: unknown } | undefined)?.ms ?? 0);
+    const timer = setTimeout(() => res.json({ waited: ms }), ms);
+    slowCalls.push(
+      new Promise((resolve) =>
+        res.on('close', () => {
+          clearTimeout(timer);
+          resolve(res.writableEnded ? 'answered' : 'cut off');
+        }),
+      ),
+    );
+  });
   // The two the Audit log's skill classification reads through: a catalog of
   // one skill, and a file read that answers for any path (registered as
   // tools only by the tests that need them, via `extraTools`).
@@ -369,6 +386,34 @@ describe('McpService (UTCP→MCP proxy)', () => {
     const client = await setup();
     const res = await client.callTool({ name: 'ghost', arguments: {} });
     expect(res.isError).toBe(true);
+  });
+});
+
+describe('McpService — a call inside a chain runs as long as the chain allows', () => {
+  /** The chain's answer: its parsed JSON when it succeeded, its text when it failed. */
+  async function chain(client: Client, code: string, timeout: number) {
+    const res = await client.callTool({ name: 'call_tool_chain', arguments: { code, timeout } }, undefined, { timeout: 90_000 });
+    const text = (res.content as Array<{ text: string }>)[0].text;
+    return res.isError ? { isError: true as const, text } : { isError: false as const, parsed: JSON.parse(text) };
+  }
+
+  it('completes a call over 30 seconds when the chain\'s timeout allows it', { timeout: 90_000 }, async () => {
+    // Over the http protocol's own fixed limit of 30 seconds, once, with a
+    // real request: what the limit was before this change.
+    const client = await setup({ extraTools: ['slow'] });
+    const answer = await chain(client, 'return KNOWLEDGE_BASE.slow({ body: { ms: 31000 } });', 45_000);
+    expect(answer).toMatchObject({ isError: false, parsed: { success: true, result: { waited: 31000 } } });
+  });
+
+  it('stops a call that runs out of the chain\'s time, names it as the chain wrote it, and lets the server go', async () => {
+    const client = await setup({ extraTools: ['slow'] });
+    const answer = await chain(client, 'return KNOWLEDGE_BASE.slow({ body: { ms: 10000 } });', 2_000);
+    expect(answer.isError).toBe(true);
+    expect((answer as { text: string }).text).toMatch(
+      /`KNOWLEDGE_BASE\.slow` did not answer within about 1\.\d s, the time left in this chain \(timeout 2000 ms\), and was stopped\. Ask it for less in one call/,
+    );
+    expect(slowCalls).toHaveLength(1);
+    await expect(slowCalls[0]).resolves.toBe('cut off');
   });
 });
 

@@ -21,6 +21,7 @@ import { VersionControlService } from '../version-control.service.js';
 import type { ChangeRequestOpenedEvent, IChangeRequestHooks } from '../change-request-hooks.js';
 import {
   ChangeRequestConflictsError,
+  OpenChangeRequestBlocksMergeError,
   PullRebaseConflictError,
   PushNeedsAgentResolutionError,
   VersionControlDomainError,
@@ -138,7 +139,7 @@ function makePendingCommits(): PendingCommitsService {
     markNeedsAttention: vi.fn().mockResolvedValue(undefined),
     listNeedsAttention: vi.fn().mockResolvedValue([]),
     countPending: vi.fn().mockResolvedValue(0),
-    queuedOnBranch: vi.fn().mockResolvedValue({ queued: 0, stuck: 0, needsAttention: null }),
+    queuedOnBranch: vi.fn().mockResolvedValue({ queued: 0, stuck: [], needsAttention: null }),
     hasAnyForWorkspace: vi.fn().mockResolvedValue(false),
     startupReconcile: vi.fn().mockResolvedValue(undefined),
   } as unknown as PendingCommitsService;
@@ -506,7 +507,7 @@ describe('VersionControlService.updateBranch', () => {
     const git = gitThatMerges({ kind: 'merged', sha: 'm', from: 'x', resolvedPaths: [] });
     const pending = makePendingCommits();
     (pending.queuedOnBranch as ReturnType<typeof vi.fn>).mockImplementation(async (branch: string) =>
-      branch === 'target-company-state' ? { queued: 2, stuck: 0, needsAttention: null } : { queued: 0, stuck: 0, needsAttention: null },
+      branch === 'target-company-state' ? { queued: 2, stuck: [], needsAttention: null } : { queued: 0, stuck: [], needsAttention: null },
     );
     const svc = build(git, pending);
     svc.mergeWaitForPendingCommits = { timeoutMs: 30, pollMs: 5 };
@@ -1892,6 +1893,108 @@ describe('VersionControlService.openChangeRequest — when the repository host r
 });
 
 /**
+ * Two branches have one open request between them, in one direction. While
+ * x → y is open, opening y → x is refused and names it: on a checkout the
+ * open would merge x's unreviewed changes into y, and on a draft with no
+ * checkout the new request's Update would. That is the merge `mergeBranch`
+ * refuses while x → y is open, and the answer is the same one.
+ */
+describe('VersionControlService.openChangeRequest — refused while the reverse request is open', () => {
+  const INPUT = { sourceBranch: 'ali/y', targetBranch: 'bob/x', title: 'Bring y into x' };
+  type OpenRow = { number: number; branch: string; base: string };
+  const MODES = [
+    { mode: 'a draft with a checkout', inStore: false },
+    { mode: 'a draft with no checkout', inStore: true },
+  ];
+
+  function makeReverseHarness(open: OpenRow[], inStore: boolean) {
+    const mergeFromOrigin = vi.fn().mockResolvedValue({ kind: 'clean', alreadyUpToDate: false });
+    const conflictsOfMergeInStore = vi.fn().mockResolvedValue([]);
+    const push = vi.fn().mockResolvedValue(undefined);
+    const git = Object.assign(makeGit(), {
+      mergeFromOrigin,
+      conflictsOfMergeInStore,
+      changedPathsForPr: vi.fn().mockResolvedValue([]),
+      push,
+    }) as unknown as GitService;
+    const prs = makePrs();
+    (prs.listOpenPrs as ReturnType<typeof vi.fn>).mockImplementation(async () => [...open]);
+    (prs.getPrDetail as ReturnType<typeof vi.fn>).mockImplementation(async (number: number) => ({ number }));
+    // The row lands in the open list, as it does in the table the list reads.
+    const values = vi.fn((row: { sourceBranch: string; targetBranch: string }) => ({
+      returning: vi.fn(async () => {
+        const number = 12 + open.length;
+        open.push({ number, branch: row.sourceBranch, base: row.targetBranch });
+        return [{ number }];
+      }),
+    }));
+    const db = { insert: vi.fn(() => ({ values })) } as unknown as Database;
+    const svc = new VersionControlService(
+      db, git, prs, makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(),
+      makeFileLockService(), makePendingCommits(), testKbContext(), openChangeGate(),
+    );
+    const bundle = vi.fn(async () => {});
+    svc.bundleDraftsWith({ bundle, pending: async () => false, writesToStore: async () => inStore });
+    return { svc, mergeFromOrigin, conflictsOfMergeInStore, push, values, bundle };
+  }
+
+  it.each(MODES)('$mode: y → x is refused while x → y is open, naming it; nothing is merged into y and no request is stored', async ({ inStore }) => {
+    const h = makeReverseHarness([{ number: 5, branch: 'bob/x', base: 'ali/y' }], inStore);
+    const err = await h.svc.openChangeRequest('ali%2Fy', makeUser(), INPUT).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OpenChangeRequestBlocksMergeError);
+    expect(err).toMatchObject({
+      status: 409,
+      payload: { kind: 'open-change-request-blocks-merge', sourceBranch: 'bob/x', targetBranch: 'ali/y', number: 5 },
+    });
+    expect((err as Error).message).toContain('Change request #5 proposes merging "bob/x" into "ali/y" and is still open.');
+    expect(h.mergeFromOrigin).not.toHaveBeenCalled();
+    expect(h.conflictsOfMergeInStore).not.toHaveBeenCalled();
+    expect(h.push).not.toHaveBeenCalled();
+    expect(h.values).not.toHaveBeenCalled();
+    // What a refused open does do, as every refused open does: y's own saves
+    // held in the database were made y's commits before the refusal.
+    expect(h.bundle).toHaveBeenCalledTimes(1);
+    expect(h.bundle).toHaveBeenCalledWith('ali%2Fy', 'ali/y');
+  });
+
+  it.each(MODES)('$mode: open requests that share only one of the two branches do not refuse it', async ({ inStore }) => {
+    const h = makeReverseHarness(
+      [
+        { number: 5, branch: 'bob/x', base: 'main' },
+        { number: 6, branch: 'cy/z', base: 'ali/y' },
+      ],
+      inStore,
+    );
+    await expect(h.svc.openChangeRequest('ali%2Fy', makeUser(), INPUT)).resolves.toMatchObject({ number: 14 });
+    expect(inStore ? h.conflictsOfMergeInStore : h.mergeFromOrigin).toHaveBeenCalledTimes(1);
+    expect(h.values).toHaveBeenCalledTimes(1);
+  });
+
+  it('two opposite opens at the same moment: the second waits for the first and is refused', async () => {
+    const h = makeReverseHarness([], false);
+    let letFirstMerge!: () => void;
+    const firstMergeHeld = new Promise<void>((resolve) => {
+      letFirstMerge = resolve;
+    });
+    h.mergeFromOrigin.mockImplementationOnce(async () => {
+      await firstMergeHeld;
+      return { kind: 'clean', alreadyUpToDate: false };
+    });
+    const first = h.svc.openChangeRequest('bob%2Fx', makeUser(), {
+      sourceBranch: 'bob/x',
+      targetBranch: 'ali/y',
+      title: 'Bring x into y',
+    });
+    const second = h.svc.openChangeRequest('ali%2Fy', makeUser(), INPUT).catch((e: unknown) => e);
+    letFirstMerge();
+    await expect(first).resolves.toMatchObject({ number: 12 });
+    expect(await second).toMatchObject({ payload: { kind: 'open-change-request-blocks-merge', number: 12 } });
+    expect(h.mergeFromOrigin).toHaveBeenCalledTimes(1);
+    expect(h.values).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
  * Opening a request tells the deployment's change-request listeners — once,
  * here, whether a person or an agent opened it — and answers `notified`: the
  * channels the listeners said reached the approvers. The approvers are the
@@ -2403,9 +2506,17 @@ describe('VersionControlService.mergeBranch — waits for the source branch\'s p
         const stuck = mine.filter((r) => r.status === 'needs_attention');
         return {
           queued: mine.filter((r) => r.status === 'pending' || r.status === 'running').length,
-          stuck: stuck.length,
+          stuck: stuck.map((r) => ({ workspaceId: r.workspaceId, path: r.path })),
           needsAttention: stuck[0] ? stuck[0].lastError : null,
         };
+      }),
+      listNeedsAttention: vi.fn(async (branch?: string) =>
+        table.filter((r) => r.status === 'needs_attention' && (branch === undefined || r.branch === branch)),
+      ),
+      removeEscalated: vi.fn(async (ids: readonly string[]) => {
+        const gone = table.filter((r) => r.status === 'needs_attention' && ids.includes(r.id));
+        for (const r of gone) table.splice(table.indexOf(r), 1);
+        return gone;
       }),
     };
     return { service: service as unknown as PendingCommitsService & typeof service, table };
@@ -2416,9 +2527,14 @@ describe('VersionControlService.mergeBranch — waits for the source branch\'s p
     (git as unknown as Record<string, unknown>).remoteBranchExists = vi.fn().mockResolvedValue(true);
     const merge = vi.fn(async (): Promise<unknown> => ({ kind: 'merged', sha: 'merge-sha', mergeCommit: 'merge-sha' }));
     (git as unknown as Record<string, unknown>).mergeChangeRequest = merge;
+    // Every working copy exists, and every path asked about is still missing from the repository:
+    // a row that needs attention stays, as these tests are about the wait, not the clearing.
+    (git as unknown as Record<string, unknown>).unpublishedPaths = vi.fn(async (_ws: string, _b: string, paths: string[]) => new Set(paths));
+    const workspaces = makeWorkspaceService();
+    (workspaces.hasBootstrappedWorkspace as ReturnType<typeof vi.fn>).mockResolvedValue(true);
     const svc = new VersionControlService(
       makeDb([{ number: 12, sourceBranch: 'alice/feat', targetBranch: DEFAULT_BRANCH, state: 'open' }]),
-      git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), makeAccessControl(), makeFileLockService(),
+      git, makePrs(), makeChangeRequestReview(), workspaces, makeAccessControl(), makeFileLockService(),
       pending, testKbContext(), openChangeGate(),
     );
     svc.mergeWaitForPendingCommits = wait;
@@ -2525,10 +2641,35 @@ describe('VersionControlService.mergeBranch — waits for the source branch\'s p
       branch: SOURCE,
       pending: 2,
       needsAttention: 'push rejected: protected ref',
+      // The access stub reads nothing as readable: the file is counted, never named.
+      stuck: { files: [], more: 1 },
       message: expect.stringContaining('push rejected: protected ref'),
     });
-    expect(service.queuedOnBranch).toHaveBeenCalledTimes(1);
+    // Asked once, then once more after the rows with nothing left to push were cleared.
+    expect(service.queuedOnBranch).toHaveBeenCalledTimes(2);
     expect(merge).not.toHaveBeenCalled();
+  });
+
+  it('names a stuck file outside the knowledge base: it carries no read rules, as the shared read contract says', async () => {
+    const { service } = memoryQueue([
+      row({ status: 'needs_attention', lastError: 'push rejected', path: 'Plugins/x/SKILL.md' }),
+      row({ status: 'needs_attention', lastError: 'push rejected', path: 'knowledge-base/Secret.md' }),
+    ]);
+    const { svc } = harness(service);
+    const outcome = await svc.mergeBranch(makeUser(), SOURCE, TARGET);
+    // The access stub reads no knowledge-base file: that one is counted, the other named.
+    expect(outcome).toMatchObject({ kind: 'pending-commits', stuck: { files: ['Plugins/x/SKILL.md'], more: 1 } });
+  });
+
+  it('names the stuck files from the read that refused, so a failing second read cannot turn the refusal into an error', async () => {
+    const { service } = memoryQueue([row({ status: 'needs_attention', lastError: 'push rejected', path: 'Plugins/x/SKILL.md' })]);
+    service.listNeedsAttention.mockRejectedValue(new Error('connection reset'));
+    const { svc } = harness(service);
+    await expect(svc.mergeBranch(makeUser(), SOURCE, TARGET)).resolves.toMatchObject({
+      kind: 'pending-commits',
+      needsAttention: 'push rejected',
+      stuck: { files: ['Plugins/x/SKILL.md'], more: 0 },
+    });
   });
 
   it('answers nothing-to-merge with the target\'s tip when the source has nothing the target lacks', async () => {

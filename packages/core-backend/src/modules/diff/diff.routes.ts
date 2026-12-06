@@ -26,7 +26,9 @@ function toHttpError(
  * (or delete an agent-added file), then commit + push the whole set as a single
  * change and release. Fail-closed: a contended lock or a failed write/commit
  * aborts the batch with nothing committed (`writeFiles` discards the
- * uncommitted bytes via `releaseLockNoCommit`).
+ * uncommitted bytes via `releaseLockNoCommit`). On a draft with no checkout
+ * (`draftWriter`) the same batch is the person's saves: nothing is written
+ * to disk, and no commit or push is made here (the bundler commits them).
  *
  * This replaced a per-path acquire → `DiffService.rejectOne` → `releaseLock`
  * loop, which was O(changes × workspace-size) — every `rejectOne` re-walked and

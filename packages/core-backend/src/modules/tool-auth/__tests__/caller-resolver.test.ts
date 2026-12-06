@@ -3,6 +3,8 @@ import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InternalTokenService } from '../internal-token.service.js';
 import {
+  BearerRefusedError,
+  answerOutageAsManualRoute,
   createCallerResolver,
   createManualAuthMiddleware,
   createManualTokenVerifier,
@@ -228,5 +230,29 @@ describe('createCallerResolver, handed the verifier the manual routes run', () =
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect((await atTheManualRoute('session_ada')).status).toBe(500);
     await expect(resolveManual('session_ada')).rejects.toBe(lookupDown);
+  });
+});
+
+describe('answerOutageAsManualRoute', () => {
+  // For a read that stands in for a manual route: an outage is thrown with
+  // the route's 500 and words, the failure as its cause; a refusal as it was.
+  it('answers an account lookup and a key store that did not answer as the manual route answers them', async () => {
+    const { atTheManualRoute, resolveManual, storeDown, lookupDown, takeTheAccountsDown, takeTheKeyStoreDown } = await start();
+    const asRoute = answerOutageAsManualRoute(resolveManual);
+    const refused = await atTheManualRoute('session_nobody');
+    expect(refused.status).toBe(401);
+    await expect(asRoute('session_nobody')).rejects.toMatchObject({ status: 401, message: refused.body.error });
+
+    takeTheAccountsDown();
+    takeTheKeyStoreDown();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const [bearer, failure] of [['session_ada', lookupDown], ['bevel_plain', storeDown]] as const) {
+      const route = await atTheManualRoute(bearer);
+      expect(route).toEqual({ status: 500, body: { error: 'Authentication backend unavailable' } });
+      const err = (await asRoute(bearer).catch((e: unknown) => e)) as BearerRefusedError;
+      expect(err).toBeInstanceOf(BearerRefusedError);
+      expect({ status: err.status, body: { error: err.message } }).toEqual(route);
+      expect(err.cause).toBe(failure);
+    }
   });
 });

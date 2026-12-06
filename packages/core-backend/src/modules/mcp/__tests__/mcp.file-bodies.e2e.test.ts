@@ -171,7 +171,7 @@ async function startPlatform(readFileBody?: (userId: string, ref: string) => Pro
     ...(readFileBody ? { readFileBody } : {}),
   });
   const stub = {} as never;
-  app.use('/api', createMcpRoutes(service, stub, fakeAuth, fakeAuth, stub, stub, stub, ''));
+  app.use('/api', createMcpRoutes(service, stub, fakeAuth, fakeAuth, stub, stub, stub, '', stub));
   app.use('/api', createManualRoutes(new ToolRegistry(), passthrough));
 
   let stopped = false;
