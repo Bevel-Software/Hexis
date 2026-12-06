@@ -51,6 +51,8 @@ interface World {
   db: Database;
   queue: PendingCommitsService;
   git: GitService;
+  /** The workspace collaborator the service was built with: where a working copy is, is asked of it. */
+  workspaces: Pick<WorkspaceService, 'workingCopyOf'>;
   svc: VersionControlService;
   /** Every git invocation, with the working copy it ran in. */
   gitCalls: Array<{ cwd: string; args: string[] }>;
@@ -149,7 +151,7 @@ async function makeWorld(): Promise<World> {
   const previous = setLogger(capture());
   restoreLogger = () => setLogger(previous);
 
-  return { root, upstream, repo, db, queue, git, svc, gitCalls, logs };
+  return { root, upstream, repo, db, queue, git, workspaces, svc, gitCalls, logs };
 }
 
 /** A row the worker escalated, as the 3 November ones were: two tries, three recovery runs. */
@@ -176,11 +178,6 @@ async function stuckRow(
     })
     .returning({ id: pendingCommits.id });
   return row.id;
-}
-
-/** The workspace service the checks ask where a working copy is. */
-function workspacesOf(w: World): Pick<WorkspaceService, 'workingCopyOf'> {
-  return (w.svc as unknown as { workspaceService: Pick<WorkspaceService, 'workingCopyOf'> }).workspaceService;
 }
 
 async function rowsLeft(w: World): Promise<Array<{ path: string; status: string }>> {
@@ -428,7 +425,7 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
     },
     {
       step: 'asking where the working copy is',
-      hang: (w: World) => vi.spyOn(workspacesOf(w), 'workingCopyOf').mockImplementation(() => new Promise(() => {})),
+      hang: (w: World) => vi.spyOn(w.workspaces, 'workingCopyOf').mockImplementation(() => new Promise(() => {})),
       logged: 'could not check 1 stuck save(s)',
     },
     {
@@ -465,7 +462,7 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
       await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
       await stuckRow(w, { path: `${KB}/Data/QA/clean.md`, branch: DRAFT });
       // The first copy's check hangs past the deadline; the second copy's is then never started.
-      const asked = vi.spyOn(workspacesOf(w), 'workingCopyOf');
+      const asked = vi.spyOn(w.workspaces, 'workingCopyOf');
       const checked = vi.spyOn(w.git, 'unpublishedPaths').mockImplementation(() => new Promise(() => {}));
       const removed = vi.spyOn(w.queue, 'removeEscalated');
 
@@ -487,7 +484,7 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
       const w = world;
       await laterSave(w, 'a.md', '# a, saved again\n');
       await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
-      const asked = vi.spyOn(workspacesOf(w), 'workingCopyOf');
+      const asked = vi.spyOn(w.workspaces, 'workingCopyOf');
       const removed = vi.spyOn(w.queue, 'removeEscalated');
       const gitBefore = w.gitCalls.length;
 
@@ -512,7 +509,7 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
       let late = false;
       const realNow = Date.now.bind(Date);
       const clock = vi.spyOn(Date, 'now').mockImplementation(() => (late ? deadline + 1 : realNow()));
-      const asked = vi.spyOn(workspacesOf(w), 'workingCopyOf').mockImplementation(() => {
+      const asked = vi.spyOn(w.workspaces, 'workingCopyOf').mockImplementation(() => {
         const answer = Promise.resolve<'live' | 'gone'>('gone');
         void answer.then(() => {
           late = true;

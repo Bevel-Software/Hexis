@@ -51,6 +51,7 @@ import type {
   FolderChangeRequest,
   FolderChangeRequestRemoval,
   IVersionControlService,
+  IGitService,
   IWorkspaceService,
   MergeBranchOutcome,
   MergeChangeRequestOutcome,
@@ -5236,6 +5237,8 @@ export class VersionControlService implements IVersionControlService {
     const done: string[] = [];
     // Through the contract: where a working copy is, is the workspace module's answer.
     const workingCopies: Pick<IWorkspaceService, 'workingCopyOf'> = this.workspaceService;
+    // And what a working copy has yet to publish is the git contract's.
+    const published: Pick<IGitService, 'unpublishedPaths'> = this.git;
     let unreached = 0;
     for (const group of groups.values()) {
       const { workspaceId, branch: rowBranch } = group[0]!;
@@ -5247,7 +5250,7 @@ export class VersionControlService implements IVersionControlService {
         const copy = await beforeDeadline(workingCopies.workingCopyOf(workspaceId), deadline);
         const unpublished = copy === 'gone'
           ? new Set<string>()
-          : await beforeDeadline(this.git.unpublishedPaths(workspaceId, rowBranch, group.map((r) => r.path)), deadline);
+          : await beforeDeadline(published.unpublishedPaths(workspaceId, rowBranch, group.map((r) => r.path)), deadline);
         done.push(...group.filter((r) => !unpublished.has(r.path)).map((r) => r.id));
       } catch (err) {
         log.warn(
