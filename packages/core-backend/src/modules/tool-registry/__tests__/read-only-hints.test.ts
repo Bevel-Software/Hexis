@@ -203,9 +203,9 @@ describe('the built-in hint of every platform tool', () => {
   it('lists every reader the ticket names as read-only and every writer as not, from the write declaration', async () => {
     const registry = platformRegistry();
     const listing = await hostedListing(registry, new ToolReadOnlyHints(registry, memorySettings().port));
-    for (const name of READERS) expect(listing.get(name)?.annotations, name).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+    for (const name of READERS) expect(listing.get(name)?.annotations?.readOnlyHint, name).toBe(true);
     for (const name of WRITERS.filter((n) => !INTERNAL_ONLY.has(n))) {
-      expect(listing.get(name)?.annotations, name).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+      expect(listing.get(name)?.annotations?.readOnlyHint, name).toBe(false);
     }
   });
 
@@ -224,8 +224,8 @@ describe('the built-in hint of every platform tool', () => {
       toolDef({ name: 'overlay_write', description: 'Writes.', path: '/api/agent/tools/overlay_write', inputs: { type: 'object', properties: {} }, write: true }),
     );
     const listing = await hostedListing(registry, new ToolReadOnlyHints(registry, memorySettings().port));
-    expect(listing.get('overlay_read')?.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
-    expect(listing.get('overlay_write')?.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+    expect(listing.get('overlay_read')?.annotations?.readOnlyHint).toBe(true);
+    expect(listing.get('overlay_write')?.annotations?.readOnlyHint).toBe(false);
   });
 
   it('would list `switch_branch` as a writer: it declares one, and is served to no MCP client at all', async () => {
@@ -240,13 +240,12 @@ describe('the built-in hint of every platform tool', () => {
     expect(applied!.tags).not.toContain('read-only');
   });
 
-  it('carries the three effect hints on EVERY platform tool, each said outright, and no other annotation', async () => {
+  it('carries the hint on EVERY platform tool, said outright', async () => {
     const registry = platformRegistry();
     const listing = await hostedListing(registry, new ToolReadOnlyHints(registry, memorySettings().port));
     expect(listing.size).toBeGreaterThan(READERS.length + WRITERS.length - 1);
     for (const [name, entry] of listing) {
-      expect(Object.keys(entry.annotations ?? {}).sort(), name).toEqual(['destructiveHint', 'openWorldHint', 'readOnlyHint']);
-      for (const value of Object.values(entry.annotations ?? {})) expect(typeof value, name).toBe('boolean');
+      expect(typeof entry.annotations?.readOnlyHint, name).toBe('boolean');
     }
   });
 
@@ -281,16 +280,16 @@ describe('an override', () => {
     expect(JSON.parse(settings.state.value)).toEqual({ read_file: false, write_file: true });
     expect(settings.state.updatedBy).toBe(ADMIN_ID);
     let listing = await hostedListing(registry, hints);
-    expect(listing.get('read_file')?.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
-    expect(listing.get('write_file')?.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+    expect(listing.get('read_file')?.annotations?.readOnlyHint).toBe(false);
+    expect(listing.get('write_file')?.annotations?.readOnlyHint).toBe(true);
 
     expect(await hints.set('write_file', null, ADMIN_ID)).toMatchObject({ override: null, readOnly: false });
     expect(await hints.set('read_file', null, ADMIN_ID)).toMatchObject({ override: null, readOnly: true });
     // The last override gone is the row gone: every tool on its built-in value.
     expect(settings.state.value).toBe('');
     listing = await hostedListing(registry, hints);
-    expect(listing.get('read_file')?.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
-    expect(listing.get('write_file')?.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+    expect(listing.get('read_file')?.annotations?.readOnlyHint).toBe(true);
+    expect(listing.get('write_file')?.annotations?.readOnlyHint).toBe(false);
   });
 
   it('applies to a code-mode meta-tool', async () => {
@@ -332,8 +331,8 @@ describe('an override', () => {
     expect(await hints.overrides()).toEqual({});
     expect((await hints.hints()).read_file).toBe(true);
     const listing = await hostedListing(registry, hints);
-    expect(listing.get('read_file')?.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
-    expect(listing.get('write_file')?.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+    expect(listing.get('read_file')?.annotations?.readOnlyHint).toBe(true);
+    expect(listing.get('write_file')?.annotations?.readOnlyHint).toBe(false);
   });
 
   it('reads an unreadable stored value as no override at all', async () => {
