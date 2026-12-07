@@ -43,11 +43,16 @@ const stored = (key: string, section: SettingStatus['section'], value: string, e
   ...extra,
 });
 
-/** A deployment that is set up: a repository, a provider, a retention. */
-function settingsWith({ retention = '365', provider = 'Okta', issuer = 'https://login.example.com' } = {}): SettingStatus[] {
+/** A deployment that is set up: a repository, a provider, a retention. `repoUrl: ''` is one with no repository yet. */
+function settingsWith({
+  retention = '365',
+  provider = 'Okta',
+  issuer = 'https://login.example.com',
+  repoUrl = 'https://github.com/acme/knowledge-base.git',
+} = {}): SettingStatus[] {
   return [
-    stored('kbRepoUrl', KB, 'https://github.com/acme/knowledge-base.git'),
-    stored('gitToken', KB, '', { secret: true, configured: true, value: undefined, source: 'stored' }),
+    stored('kbRepoUrl', KB, repoUrl),
+    stored('gitToken', KB, '', { secret: true, configured: repoUrl !== '', value: undefined, source: repoUrl ? 'stored' : 'unset' }),
     stored('defaultBranch', KB, 'main'),
     stored('protectedBranches', KB, 'main'),
     stored('oidcIssuerUrl', 'sign-in', issuer),
@@ -362,8 +367,10 @@ describe('Save sends its own row', () => {
   });
 
   it('counts a first way of having a repository, picked on a deployment that has none, as an edit Save sends', async () => {
-    api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: settingsWith() });
-    show({ repository: { mode: null, chosen: null, modes: ['token', 'managed'] } });
+    // A deployment with no repository: no address, no token, no way chosen.
+    const none = settingsWith({ repoUrl: '' });
+    api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: none });
+    show({ settings: none, repository: { mode: null, chosen: null, modes: ['token', 'managed'] } });
     expect(barOf('Knowledge, skills & tools')).toHaveAttribute('data-state', 'idle');
     await userEvent.click(screen.getByRole('tab', { name: 'Hexis takes care of it' }));
     expect(barOf('Knowledge, skills & tools')).toHaveAttribute('data-state', 'edit');
