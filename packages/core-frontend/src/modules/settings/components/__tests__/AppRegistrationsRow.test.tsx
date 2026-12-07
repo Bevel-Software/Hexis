@@ -112,7 +112,7 @@ describe('the closed row', () => {
     expect(within(status).getByTestId('row-status-dot')).toBeInTheDocument();
   });
 
-  it('names the newest when all is well, and is optional with nothing registered', async () => {
+  it('names the first listed (the server lists newest first) when all is well, and is optional with nothing registered', async () => {
     routes.set(LIST, listOf(WELL, { ...WELL, clientId: 'b', name: 'B' }));
     const { unmount } = renderRow();
     expect(await screen.findByTestId('row-status')).toHaveTextContent('Helpdesk assistant and 1 more');
@@ -349,7 +349,7 @@ describe('the menu', () => {
     fireEvent.click(within(await openMenu(row, SOON.name!)).getByRole('menuitem', { name: 'New secret…' }));
     const confirm = await screen.findByRole('dialog', { name: 'New secret' });
     expect(confirm).toHaveTextContent(
-      'Issue a new secret for “Acme Copilot (test)”? The current one stops working now, and the 2 people who sign in with it cannot until the new one is in Microsoft Copilot.',
+      'Issue a new secret for “Acme Copilot (test)”? The current one stops working now, and the 2 people who sign in with it cannot sign in until the new one is in Microsoft Copilot.',
     );
     fireEvent.click(within(confirm).getByRole('button', { name: 'New secret' }));
     expect(within(confirm).getByRole('button', { name: 'Working…' })).toBeDisabled();
@@ -385,6 +385,67 @@ describe('the menu', () => {
     fireEvent.click(within(confirm).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(within(row).getAllByTestId('app-registration').map((li) => li.textContent)).toEqual([expect.stringContaining('Acme Copilot (test)')]);
+  });
+
+  it('drops an earlier extend’s “nothing to change in the agent” once a new secret replaces the secret', async () => {
+    routes.set(LIST, listOf(EXPIRED));
+    routes.set(`POST /api/admin/app-registrations/${EXPIRED.clientId}/extend`, () =>
+      json({ registration: { ...EXPIRED, secretExpiresAt: at(365) } }),
+    );
+    routes.set(`POST /api/admin/app-registrations/${EXPIRED.clientId}/secret`, () =>
+      json({ registration: { ...EXPIRED, secretExpiresAt: at(365) }, secret: 'replaced' }),
+    );
+    renderRow();
+    const row = await openRow();
+    fireEvent.click(await within(row).findByRole('button', { name: 'Extend 1 year' }));
+    await waitFor(() => expect(within(row).getByTestId('secret-line')).toHaveTextContent(/nothing to change in the agent/));
+    fireEvent.click(within(await openMenu(row, EXPIRED.name!)).getByRole('menuitem', { name: 'New secret…' }));
+    const confirm = await screen.findByRole('dialog', { name: 'New secret' });
+    fireEvent.click(within(confirm).getByRole('button', { name: 'New secret' }));
+    const secret = await screen.findByRole('dialog', { name: 'Save the secret for Acme Copilot now' });
+    fireEvent.click(within(secret).getByRole('button', { name: 'Done: I’ve saved it' }));
+    expect(within(row).getByTestId('secret-line').textContent).toMatch(/^Secret expires \w+ \d+, \d{4}$/);
+  });
+
+  it('keeps an app registered while the list is still loading: the list is read again', async () => {
+    const made: AppRegistration = { ...WELL, clientId: 'id-early', name: 'Early bird', secretExpiresAt: at(365), people: 0, lastUsedAt: null };
+    const first = deferred();
+    routes.set(LIST, () => first.promise);
+    routes.set('POST /api/admin/app-registrations', () => json({ registration: made, secret: 's' }, 201));
+    renderRow();
+    const row = await openRow();
+    fireEvent.click(within(row).getByRole('button', { name: 'Register app' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Register an app' });
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Early bird' } });
+    // The second read sees the registration; the first, read before it, answers late.
+    routes.set(LIST, listOf(made, WELL));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Register' }));
+    const secret = await screen.findByRole('dialog', { name: 'Save the secret for Early bird now' });
+    fireEvent.click(within(secret).getByRole('button', { name: 'Done: I’ve saved it' }));
+    await waitFor(() => expect(within(row).getAllByTestId('app-registration')).toHaveLength(2));
+    await act(async () => first.resolve(json({ registrations: [WELL], setup: SETUP })));
+    expect(within(row).getAllByTestId('app-registration')[0]).toHaveTextContent('Early bird');
+  });
+
+  it('moves a secret on to expired while the page stays open', async () => {
+    const tick = vi.spyOn(window, 'setInterval');
+    const goes = new Date(Date.now() + 90_000).toISOString();
+    routes.set(LIST, listOf({ ...SOON, secretExpiresAt: goes }));
+    renderRow();
+    expect(await screen.findByTestId('row-status')).toHaveTextContent('Acme Copilot (test): secret expires today');
+    const minute = tick.mock.calls.find(([, ms]) => ms === 60_000)![0] as () => void;
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(goes).getTime() + 1000);
+    act(() => minute());
+    expect(screen.getByTestId('row-status')).toHaveTextContent('Secret expired: Acme Copilot (test) fails for 2 people');
+  });
+
+  it('describes the confirmation by its message, worded for one person', async () => {
+    routes.set(LIST, listOf({ ...WELL, people: 1 }));
+    renderRow();
+    const row = await openRow();
+    fireEvent.click(within(await openMenu(row, WELL.name!)).getByRole('menuitem', { name: 'Remove registration…' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Remove registration' });
+    expect(confirm).toHaveAccessibleDescription(/^Remove “Helpdesk assistant” ?\? The 1 person who signs in with it loses access, and it cannot be brought back\./);
   });
 
   it('says nobody signs in yet when nobody does', async () => {

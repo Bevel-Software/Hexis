@@ -3,7 +3,6 @@ import { logger } from '../../../shared/logging.js';
 import type { IAdminAccessService } from '../../admin/index.js';
 import '../../auth/index.js'; // Express Request augmentation
 import {
-  APP_NAME_MAX,
   AppNameInvalidError,
   AppRegistrationNotFoundError,
   NoEncryptionKeyError,
@@ -78,12 +77,11 @@ export function createAppRegistrationsRoutes(deps: {
 
   router.post('/admin/app-registrations', requireAdmin, async (req, res) => {
     const body = (req.body ?? {}) as { name?: unknown; redirectUrl?: unknown };
-    if (typeof body.name !== 'string' || (body.redirectUrl != null && typeof body.redirectUrl !== 'string')) {
-      res.status(400).json({ error: `Enter a name of at most ${APP_NAME_MAX} characters`, field: 'name' });
-      return;
-    }
     try {
-      const issued = await service.register({ name: body.name, redirectUrl: body.redirectUrl as string | null | undefined });
+      // Each field refused with its own error, as the service refuses a bad value of it.
+      if (typeof body.name !== 'string') throw new AppNameInvalidError();
+      if (body.redirectUrl != null && typeof body.redirectUrl !== 'string') throw new RedirectUrlInvalidError();
+      const issued = await service.register({ name: body.name, redirectUrl: body.redirectUrl });
       record(req, 'register', issued.registration);
       res.status(201).json(issued);
     } catch (err) {

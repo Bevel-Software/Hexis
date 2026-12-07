@@ -7,8 +7,8 @@ import { findSaveButton } from '../../../../__tests__/save-button';
 
 /**
  * Where "What agents are told" sits on Deployment: it is a workspace setting,
- * so it is core's last section, below the settings form, and a distribution's
- * panel keeps the last place on the page under it.
+ * below the settings form, followed only by App registrations (an admin's),
+ * and a distribution's panel keeps the last place on the page under both.
  *
  * Driven at the network layer, not through the setup or toolbar modules'
  * files: the page asks for its status and the card for its instructions the
@@ -66,7 +66,7 @@ function WorkspacePanel() {
 const WITH_PANEL: AppRegistry = { ...EMPTY_REGISTRY, deploymentPanel: WorkspacePanel };
 
 describe('DeploymentPage: What agents are told', () => {
-  it('is core’s last section, after the form, with the distribution panel under it', async () => {
+  it('comes after the form, with the distribution panel under it', async () => {
     render(
       <AppRegistryContext.Provider value={WITH_PANEL}>
         <AdminContext.Provider value={{ isAdmin: true } as AdminContextValue}>

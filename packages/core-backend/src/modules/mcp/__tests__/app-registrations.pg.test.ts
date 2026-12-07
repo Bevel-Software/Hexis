@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import express from 'express';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { BevelOAuthProvider } from '../oauth/bevel-oauth-provider.js';
 import {
   APP_SECRET_LIFETIME_MS,
@@ -13,7 +13,7 @@ import {
 import { createAppRegistrationsRoutes } from '../oauth/app-registrations.routes.js';
 import { createMcpAuthRouter, mcpAuthSetupValues } from '../oauth/mcp-auth-router.js';
 import type { Database } from '../../database/index.js';
-import { agentConnections, oauthClients, oauthTokens, users } from '../../database/index.js';
+import { agentConnections, oauthAuthCodes, oauthClients, oauthTokens, users } from '../../database/index.js';
 import { TokenCrypto } from '../../../shared/token-crypto.js';
 import { setLogger } from '../../../shared/logging.js';
 import type { ILogger, LogFields } from '../../../shared/logger.contract.js';
@@ -93,10 +93,15 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
   }, PG_TEST_TIMEOUT);
 
   afterAll(async () => {
-    setLogger(restoreLogger);
-    await new Promise((resolve) => server.close(resolve));
-    await close();
-    await dropScratchDatabases();
+    // Each step guarded: a `beforeAll` that failed part-way leaves some unset,
+    // and the scratch databases are dropped whatever happened before.
+    try {
+      if (restoreLogger) setLogger(restoreLogger);
+      if (server) await new Promise((resolve) => server.close(resolve));
+      if (close) await close();
+    } finally {
+      await dropScratchDatabases();
+    }
   }, PG_TEST_TIMEOUT);
 
   afterEach(() => {
@@ -244,26 +249,80 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
     });
   });
 
-  it('counts the people with a live connection through a client, and their latest use', async () => {
-    const { registration } = await registerHere('Counted');
-    const person = async (tag: string) =>
-      (
-        await db
-          .insert(users)
-          .values({ email: `${tag}@example.com`, emailBidx: `${tag}@example.com`, name: tag })
-          .returning({ id: users.id })
-      )[0]!.id;
-    const [a, b, c] = [await person('count-a'), await person('count-b'), await person('count-c')];
+  const person = async (tag: string) =>
+    (
+      await db
+        .insert(users)
+        .values({ email: `${tag}@example.com`, emailBidx: `${tag}@example.com`, name: tag })
+        .returning({ id: users.id })
+    )[0]!.id;
+
+  /** A token pair of `clientId` held by `userId`, on `connectionId` when given. */
+  const tokenOf = (clientId: string, userId: string, extra: Partial<typeof oauthTokens.$inferInsert> = {}) => ({
+    accessTokenHash: sha256(randomBytes(16).toString('hex')),
+    refreshTokenHash: sha256(randomBytes(16).toString('hex')),
+    clientId,
+    userId,
+    scope: 'mcp',
+    expiresAt: new Date(Date.now() + 60 * 60_000),
+    refreshExpiresAt: new Date(Date.now() + 30 * DAY),
+    ...extra,
+  });
+
+  it('counts the people holding a live token of a client, read off its tokens, and their latest use', async () => {
+    const counted = await registerHere('Counted');
+    // A second registration with the same name: it shares the connections.
+    const twin = await registerHere('Counted');
+    const [a, b, c, d] = [await person('count-a'), await person('count-b'), await person('count-c'), await person('count-d')];
     const used = new Date(Date.now() - 2 * 60 * 60_000);
-    await db.insert(agentConnections).values([
-      { userId: a, clientId: registration.clientId, clientName: 'Counted', agentKey: 'counted', lastUsedAt: used },
-      { userId: b, clientId: registration.clientId, clientName: 'Counted', agentKey: 'counted' },
-      // Ended: not one of the people who use it.
-      { userId: c, clientId: registration.clientId, clientName: 'Counted', agentKey: 'counted', revokedAt: new Date(), revokedBy: 'owner' },
+    // Every connection was made by the first registration; d signs in through the twin.
+    const conns = await db
+      .insert(agentConnections)
+      .values([a, b, c, d].map((userId) => ({ userId, clientId: counted.registration.clientId, clientName: 'Counted', agentKey: 'counted' })))
+      .returning({ id: agentConnections.id });
+    await db.insert(oauthTokens).values([
+      tokenOf(counted.registration.clientId, a, { connectionId: conns[0]!.id, lastUsedAt: used }),
+      // Two pairs of one person: one person.
+      tokenOf(counted.registration.clientId, a, { connectionId: conns[0]!.id }),
+      tokenOf(counted.registration.clientId, b, { connectionId: conns[1]!.id }),
+      // Revoked, and past its refresh window: not one of the people who use it.
+      tokenOf(counted.registration.clientId, c, { connectionId: conns[2]!.id, revokedAt: new Date() }),
+      tokenOf(counted.registration.clientId, c, { connectionId: conns[2]!.id, refreshExpiresAt: new Date(Date.now() - 1000) }),
+      tokenOf(twin.registration.clientId, d, { connectionId: conns[3]!.id }),
     ]);
-    const row = (await list()).registrations.find((r) => r.clientId === registration.clientId)!;
+    const { registrations } = await list();
+    const row = registrations.find((r) => r.clientId === counted.registration.clientId)!;
     expect(row.people).toBe(2);
     expect(row.lastUsedAt).toBe(used.toISOString());
+    // The twin counts d, though d's connection was made by the first one.
+    expect(registrations.find((r) => r.clientId === twin.registration.clientId)!.people).toBe(1);
+  });
+
+  it('a removal ends only the connections no other registration still holds a live token on', async () => {
+    const first = await registerHere('Shared name');
+    const second = await registerHere('Shared name');
+    const [a, b] = [await person('shared-a'), await person('shared-b')];
+    const conns = await db
+      .insert(agentConnections)
+      .values([a, b].map((userId) => ({ userId, clientId: first.registration.clientId, clientName: 'Shared name', agentKey: 'shared name' })))
+      .returning({ id: agentConnections.id });
+    const aSecond = 'bevel-mcp_shared-a-second';
+    await db.insert(oauthTokens).values([
+      tokenOf(first.registration.clientId, a, { connectionId: conns[0]!.id }),
+      // a also signs in through the second registration, on the same connection.
+      { ...tokenOf(second.registration.clientId, a, { connectionId: conns[0]!.id }), accessTokenHash: sha256(aSecond) },
+      tokenOf(first.registration.clientId, b, { connectionId: conns[1]!.id }),
+    ]);
+
+    expect((await call('DELETE', `/admin/app-registrations/${first.registration.clientId}`)).status).toBe(200);
+
+    const states = await db.select().from(agentConnections).where(inArray(agentConnections.id, conns.map((c) => c.id)));
+    const byId = new Map(states.map((s) => [s.id, s]));
+    expect(byId.get(conns[0]!.id)!.revokedAt).toBeNull();
+    expect(byId.get(conns[1]!.id)!.revokedBy).toBe('admin');
+    // a still signs in through the second registration.
+    await expect(provider.verifyAccessToken(aSecond)).resolves.toBeTruthy();
+    expect((await list()).registrations.find((r) => r.clientId === second.registration.clientId)!.people).toBe(1);
   });
 
   it("registers with Microsoft's redirect when the field is empty, with the given one otherwise, a secret for a year, and refuses a bad address", async () => {
@@ -290,13 +349,15 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
     expect((await rowOf(other.registration.clientId)).redirectUris).toEqual(['https://helpdesk.acme.com/callback']);
     expect((await registerHere('Local agent', 'http://localhost:8080/cb')).registration.forCopilot).toBe(false);
 
-    for (const bad of ['helpdesk', 'http://helpdesk.acme.com/cb', 'ftp://x.example.com', 'http://localhost/cb', 'https://x.example.com/#frag']) {
+    for (const bad of [42, ['https://x.example.com'], 'helpdesk', 'http://helpdesk.acme.com/cb', 'ftp://x.example.com', 'http://localhost/cb', 'https://x.example.com/#frag']) {
       const res = await call('POST', '/admin/app-registrations', { body: { name: 'Bad address', redirectUrl: bad } });
-      expect(res.status, bad).toBe(400);
+      expect(res.status, String(bad)).toBe(400);
       expect(await res.json()).toEqual({ error: 'Enter a full address that starts with https://', field: 'redirectUrl' });
     }
-    for (const name of ['', '   ', 'x'.repeat(201)]) {
-      expect((await call('POST', '/admin/app-registrations', { body: { name } })).status).toBe(400);
+    for (const name of ['', '   ', 'x'.repeat(201), 42]) {
+      const res = await call('POST', '/admin/app-registrations', { body: { name } });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { field: string }).field).toBe('name');
     }
     expect(await db.select().from(oauthClients).where(eq(oauthClients.clientName, 'Bad address'))).toEqual([]);
   });
@@ -379,9 +440,33 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
         expiresAt: new Date(Date.now() + 60 * 60_000),
       },
     ]);
+    // Both work before, so their refusal after is the removal's doing.
+    await expect(provider.verifyAccessToken(access)).resolves.toBeTruthy();
     await expect(provider.verifyAccessToken(`${access}-legacy`)).resolves.toBeTruthy();
+    // The client as a token request had it, checked before the removal.
+    const asChecked = (await provider.clientsStore.getClient(clientId))!;
 
     expect((await call('DELETE', `/admin/app-registrations/${clientId}`)).status).toBe(200);
+
+    // A token request that passed the client check before the removal and
+    // reaches the mint after it gets nothing: the mint re-reads the client
+    // under a lock the removal also takes.
+    const code = 'code-after-removal';
+    await db.insert(oauthAuthCodes).values({
+      codeHash: sha256(code),
+      clientId,
+      userId: person!.id,
+      redirectUri: COPILOT_REDIRECT_URI,
+      codeChallenge: 'x',
+      scope: 'mcp',
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    const tokensBefore = (await db.select().from(oauthTokens).where(eq(oauthTokens.clientId, clientId))).length;
+    await expect(provider.exchangeAuthorizationCode(asChecked, code)).rejects.toThrow('The client was removed');
+    expect((await db.select().from(oauthTokens).where(eq(oauthTokens.clientId, clientId))).length).toBe(tokensBefore);
+    // Nor a connection: the lock comes before the connection is found or made.
+    const live = await db.select().from(agentConnections).where(eq(agentConnections.userId, person!.id));
+    expect(live.filter((c) => c.revokedAt === null)).toEqual([]);
 
     expect(await tokenAnswer(clientId, made.secret)).toBe('invalid_client: Invalid client_id');
     // Not a client without a secret, authenticating by its ID alone: no client at all.

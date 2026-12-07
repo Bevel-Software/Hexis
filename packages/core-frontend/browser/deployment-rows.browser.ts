@@ -140,10 +140,11 @@ const APP_REGISTRATIONS = {
     {
       clientId: '7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77',
       name: 'acme-copilot-production-tenant-europe-west-3-registered-by-platform-team-2026',
-      createdAt: '2026-11-01T10:00:00Z',
-      secretExpiresAt: '2026-12-01T10:00:00Z',
+      createdAt: new Date(Date.now() - 36 * 86_400_000).toISOString(),
+      // Expired six days ago, whenever the suite runs.
+      secretExpiresAt: new Date(Date.now() - 6 * 86_400_000).toISOString(),
       people: 14,
-      lastUsedAt: '2026-11-28T10:00:00Z',
+      lastUsedAt: new Date(Date.now() - 9 * 86_400_000).toISOString(),
       forCopilot: true,
     },
   ],

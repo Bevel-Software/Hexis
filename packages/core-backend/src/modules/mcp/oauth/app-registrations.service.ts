@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, notExists, or, sql } from 'drizzle-orm';
 import type { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js';
 import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
 import type { Database } from '../../database/index.js';
@@ -25,9 +25,9 @@ export interface AppRegistration {
   createdAt: string;
   /** When the secret stops working; null when no expiry is on record. */
   secretExpiresAt: string | null;
-  /** The different people with a live connection made through this client. */
+  /** The different people holding a live token of this client. */
   people: number;
-  /** The latest use of one of those connections; null when never used. */
+  /** The latest use of one of its tokens; null when never used. */
   lastUsedAt: string | null;
   /** Its redirect address is Microsoft's: the values go into Teams Developer Portal. */
   forCopilot: boolean;
@@ -78,8 +78,10 @@ export interface IAppRegistrationsService {
   /** A new secret for a year; the old one is refused from this moment. */
   replaceSecret(clientId: string): Promise<IssuedSecret>;
   /**
-   * The client ends for good: no sign-in, no refresh, every live connection
-   * ended as by an admin. Its rows stay, so the Audit log keeps their history.
+   * The client ends for good: no sign-in, no refresh, every token revoked,
+   * and its live connections ended as by an admin (a connection another
+   * registration of the same name still holds a live token on stays). Its
+   * rows stay, so the Audit log keeps their history.
    * Answers what it removed.
    */
   remove(clientId: string): Promise<AppRegistration>;
@@ -167,7 +169,10 @@ export class AppRegistrationsService implements IAppRegistrationsService {
     await this.deps.db.transaction(async (tx) => {
       // The secret goes and the mark is set in one statement, under the same
       // predicate the list reads: two removes racing end with one winner, and
-      // the loser is told the registration is not there.
+      // the loser is told the registration is not there. It is also the row
+      // lock a token mint shares (`lockLiveClient`), taken before the tokens
+      // below: a mint in flight lands first and its pair is revoked here, or
+      // waits and is refused.
       const removed = await tx
         .update(oauthClients)
         .set({
@@ -189,10 +194,28 @@ export class AppRegistrationsService implements IAppRegistrationsService {
         .update(oauthTokens)
         .set({ revokedAt: at })
         .where(and(eq(oauthTokens.clientId, clientId), isNull(oauthTokens.revokedAt)));
+      // Its connections: the ones it made or holds a token on. A connection is
+      // keyed by the agent's name, so every registration with that name shares
+      // it; one still holding a live token of another registration stays, as
+      // its people sign in through that one.
+      const itsConnections = tx
+        .select({ id: oauthTokens.connectionId })
+        .from(oauthTokens)
+        .where(eq(oauthTokens.clientId, clientId));
+      const stillLive = tx
+        .select({ one: sql`1` })
+        .from(oauthTokens)
+        .where(and(eq(oauthTokens.connectionId, agentConnections.id), liveToken(at)));
       await tx
         .update(agentConnections)
         .set({ revokedAt: at, revokedBy: 'admin' })
-        .where(and(eq(agentConnections.clientId, clientId), isNull(agentConnections.revokedAt)));
+        .where(
+          and(
+            isNull(agentConnections.revokedAt),
+            or(eq(agentConnections.clientId, clientId), inArray(agentConnections.id, itsConnections)),
+            notExists(stillLive),
+          ),
+        );
     });
     return before;
   }
@@ -206,17 +229,18 @@ export class AppRegistrationsService implements IAppRegistrationsService {
 
   private async read(clientId?: string): Promise<AppRegistration[]> {
     const { db } = this.deps;
-    // Who uses each client: the different people with a live connection made
-    // through it, and their latest use.
+    // Who uses each client, read off its own tokens: a connection is shared
+    // by every registration with the same name, so only a token says which
+    // registration a person signs in with. People: the different holders of
+    // a live token. Last used: the latest use of any of its tokens.
     const usage = db
       .select({
-        clientId: agentConnections.clientId,
-        people: sql<number>`count(distinct ${agentConnections.userId})::int`.as('people'),
-        lastUsedAt: sql<Date | null>`max(${agentConnections.lastUsedAt})`.mapWith(agentConnections.lastUsedAt).as('last_used_at'),
+        clientId: oauthTokens.clientId,
+        people: sql<number>`(count(distinct ${oauthTokens.userId}) filter (where ${liveToken(new Date(this.now()))}))::int`.as('people'),
+        lastUsedAt: sql<Date | null>`max(${oauthTokens.lastUsedAt})`.mapWith(oauthTokens.lastUsedAt).as('last_used_at'),
       })
-      .from(agentConnections)
-      .where(isNull(agentConnections.revokedAt))
-      .groupBy(agentConnections.clientId)
+      .from(oauthTokens)
+      .groupBy(oauthTokens.clientId)
       .as('usage');
     const rows = await db
       .select({
@@ -260,6 +284,14 @@ export class AppRegistrationsService implements IAppRegistrationsService {
       metadata: sql`jsonb_set(${oauthClients.metadata}, '{client_secret_expires_at}', to_jsonb(${seconds}::bigint))`,
     };
   }
+}
+
+/** A token not revoked whose refresh window (or, without a refresh token, access window) is open at `at`. */
+function liveToken(at: Date) {
+  return and(
+    isNull(oauthTokens.revokedAt),
+    or(gt(oauthTokens.refreshExpiresAt, at), and(isNull(oauthTokens.refreshExpiresAt), gt(oauthTokens.expiresAt, at))),
+  )!;
 }
 
 /** 32 random bytes, hex: the secret the SDK's `/register` makes. */

@@ -55,11 +55,11 @@ async function send<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
   });
+  // A success without a readable body is a failure too: its parse error is
+  // the caller's request error, never an empty answer read as a result.
+  if (res.ok) return (await res.json()) as T;
   const body = (await res.json().catch(() => ({}))) as { error?: string; kind?: string; field?: 'name' | 'redirectUrl' };
-  if (!res.ok) {
-    throw new AppRegistrationsRequestError(body.error ?? `Request failed (${res.status})`, res.status, body.kind, body.field);
-  }
-  return body as T;
+  throw new AppRegistrationsRequestError(body.error ?? `Request failed (${res.status})`, res.status, body.kind, body.field);
 }
 
 export const fetchAppRegistrations = () => send<AppRegistrationsList>('');

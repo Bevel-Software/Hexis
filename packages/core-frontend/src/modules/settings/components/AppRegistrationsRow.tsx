@@ -62,9 +62,14 @@ export function AppRegistrationsRow() {
   const [shown, setShown] = useState<Shown | null>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   const [values, setValues] = useState<AppRegistration | null>(null);
-  // The moment the lines are worded at: read when the list arrives, so a
-  // render does not move a secret from "soon" to "expired" mid-sentence.
+  // The moment the lines are worded at: read when the list arrives and once
+  // a minute after, so one render words every line at the same moment and a
+  // page left open still moves a secret to "soon" or "expired" when it gets there.
   const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(tick);
+  }, []);
 
   const mounted = useRef(true);
   const loadTicket = useRef(0);
@@ -124,6 +129,12 @@ export function AppRegistrationsRow() {
         const issued = await replaceAppSecret(registration.clientId);
         if (!mounted.current) return;
         replaceInList(issued.registration);
+        // An earlier extend's "nothing to change in the agent" is no longer true.
+        setExtending((e) => {
+          const rest = { ...e };
+          delete rest[registration.clientId];
+          return rest;
+        });
         setShown({ ...issued, after: 'new-secret' });
       } else {
         await removeAppRegistration(registration.clientId);
@@ -193,8 +204,14 @@ export function AppRegistrationsRow() {
           onRegistered={(issued) => {
             setRegistering(false);
             setShown({ ...issued, after: 'register' });
-            // The new registration leads the list from now on.
-            setList((l) => (l.status === 'ready' ? { ...l, registrations: [issued.registration, ...l.registrations] } : l));
+            // The new registration leads the list from now on. A list not yet
+            // read when Register was pressed may be read from before it
+            // existed: read it again, and the newer read replaces the older.
+            if (list.status === 'ready') {
+              setList((l) => (l.status === 'ready' ? { ...l, registrations: [issued.registration, ...l.registrations] } : l));
+            } else {
+              fetchList();
+            }
           }}
         />
       )}
@@ -552,13 +569,14 @@ function ConfirmDialog({
   const agent = r.forCopilot ? 'Microsoft Copilot' : 'the agent';
   const people = r.people === 1 ? 'the 1 person who signs' : `the ${r.people} people who sign`;
   const running = state === 'running';
+  const messageId = useId();
   let message: ReactNode;
   if (kind === 'new-secret') {
     message =
       r.people > 0 ? (
         <>
-          Issue a new secret for {target}? The current one stops working now, and {people} in with it cannot until the
-          new one is in {agent}.
+          Issue a new secret for {target}? The current one stops working now, and {people} in with it cannot sign in
+          until the new one is in {agent}.
         </>
       ) : (
         <>
@@ -569,8 +587,8 @@ function ConfirmDialog({
     message =
       r.people > 0 ? (
         <>
-          Remove {target}? {people.charAt(0).toUpperCase() + people.slice(1)} in with it lose access, and it cannot be
-          brought back.{r.lastUsedAt ? ` Last used ${formatRelativeTime(r.lastUsedAt)}.` : ''}
+          Remove {target}? {people.charAt(0).toUpperCase() + people.slice(1)} in with it{' '}
+          {r.people === 1 ? 'loses' : 'lose'} access, and it cannot be brought back.{r.lastUsedAt ? ` Last used ${formatRelativeTime(r.lastUsedAt)}.` : ''}
         </>
       ) : (
         <>Remove {target}? Nobody signs in with it yet, and it cannot be brought back.</>
@@ -583,6 +601,7 @@ function ConfirmDialog({
       title={kind === 'new-secret' ? 'New secret' : 'Remove registration'}
       size="md"
       busy={running}
+      describedBy={messageId}
       footer={
         <>
           <Button variant="quiet" onClick={onCancel} disabled={running}>
@@ -595,7 +614,9 @@ function ConfirmDialog({
       }
     >
       <div className="space-y-3">
-        <p className="text-detail leading-snug text-ink">{message}</p>
+        <p id={messageId} className="text-detail leading-snug text-ink">
+          {message}
+        </p>
         {state === 'failed' && (
           <Banner tone="danger" role="alert">
             Could not do that. Try again.

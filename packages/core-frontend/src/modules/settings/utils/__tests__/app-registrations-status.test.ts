@@ -78,6 +78,7 @@ describe('the line under a registration', () => {
       /^Secret expired .+, the 14\u00a0people who use it cannot sign\u00a0in$/,
     );
     expect(secretLine(reg({ name: 'x', secretExpiresAt: at(-5) }), NOW)).toMatch(/^Secret expired [^,]+$/);
+    expect(secretLine(reg({ name: 'x', secretExpiresAt: at(-5), people: 1 }), NOW)).toMatch(/, the 1\u00a0person who uses it cannot sign\u00a0in$/);
     expect(secretLine(reg({ name: 'x', secretExpiresAt: at(12.2) }), NOW)).toBe('Secret expires in 12\u00a0days');
     expect(secretLine(reg({ name: 'x', secretExpiresAt: at(1.5) }), NOW)).toBe('Secret expires tomorrow');
     expect(secretLine(reg({ name: 'x', secretExpiresAt: at(0.5) }), NOW)).toBe('Secret expires today');

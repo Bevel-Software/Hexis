@@ -41,6 +41,7 @@ function makeFakeDb(queue: any[]) {
     chain.set = passthrough((a) => captured.set.push(a[0]));
     chain.where = passthrough((a) => captured.where.push(a[0]));
     chain.limit = passthrough();
+    chain.for = passthrough();
     chain.innerJoin = passthrough();
     chain.leftJoin = passthrough();
     chain.from = passthrough();
@@ -221,6 +222,7 @@ describe('BevelOAuthProvider', () => {
       [consumed] /* update.returning */,
       undefined /* prune: expired tokens */,
       undefined /* prune: expired codes */,
+      [{ metadata: {} }] /* the client's row, locked for the mint, in its transaction: not removed */,
       [{ clientName: 'Claude' }] /* the client's registration */,
       [] /* no live agent connection yet for (user, "claude") */,
       [{ id: 'conn-1' }] /* connection insert.returning */,
@@ -241,9 +243,9 @@ describe('BevelOAuthProvider', () => {
     expect(captured.values[0]).toEqual({ userId: 'user-1', clientId: 'client-1', clientName: 'Claude', agentKey: 'claude' });
     // …looked up by that key, so a later registration of "Claude" by this
     // person lands on the same row instead of making a sixth one.
-    // (where[0] consumed the code, [1]/[2] are the prunes, [3] read the client.)
-    expect(render(captured.where[4])).toMatchObject({ params: ['user-1', 'claude'] });
-    expect(render(captured.where[4]).sql).toMatch(/"agent_connections"."agent_key" = \$2/);
+    // (where[0] consumed the code, [1]/[2] are the prunes, [3] locked the client, [4] read it.)
+    expect(render(captured.where[5])).toMatchObject({ params: ['user-1', 'claude'] });
+    expect(render(captured.where[5]).sql).toMatch(/"agent_connections"."agent_key" = \$2/);
     // …and the token row stores hashes of exactly what was returned, bound to it.
     expect(captured.values[1]).toMatchObject({
       accessTokenHash: sha256(tokens.access_token),
@@ -259,6 +261,7 @@ describe('BevelOAuthProvider', () => {
     const { provider, captured } = makeProvider([
       [consumed],
       undefined, undefined, /* prunes */
+      [{ metadata: {} }] /* the client's lock */,
       [{ clientName: 'Claude' }],
       [] /* no live connection at first look */,
       [] /* insert: ON CONFLICT DO NOTHING returned no row */,
@@ -272,6 +275,23 @@ describe('BevelOAuthProvider', () => {
     expect(captured.onConflict).toHaveLength(1);
     expect(captured.onConflict[0].target).toEqual([agentConnections.userId, agentConnections.agentKey]);
     expect(render(captured.onConflict[0].where).sql).toMatch(/"revoked_at" is null/);
+  });
+
+  it('mints nothing for a client removed between its check and the mint: the lock is read first, in the transaction', async () => {
+    const oldRow = {
+      clientId: 'client-1', userId: 'user-1', connectionId: 'conn-1', scope: 'mcp', resource: null,
+      refreshExpiresAt: new Date(Date.now() + 60_000),
+    };
+    const { provider, captured } = makeProvider([
+      [oldRow],
+      [{ id: 'conn-1' }],
+      undefined, undefined, /* prunes */
+      [{ metadata: { removed_at: '2026-12-07T12:00:00.000Z' } }] /* the client's lock: removed */,
+    ]);
+    await expect(provider.exchangeRefreshToken(CLIENT, 'bevel-mcp_r_old')).rejects.toThrow('The client was removed');
+    // Refused before the token was retired, and no pair inserted.
+    expect(captured.set).toEqual([]);
+    expect(captured.values).toEqual([]);
   });
 
   it('keys a connection by the folded client name, so re-registrations of one agent share a row; a nameless client keys by its id', () => {
@@ -301,6 +321,7 @@ describe('BevelOAuthProvider', () => {
       [oldRow] /* the row behind the hash, for this client */,
       [{ id: 'conn-1' }] /* the token's connection, still live */,
       undefined, undefined, /* prunes — on the pool, before the transaction */
+      [{ metadata: {} }] /* the client's row, locked first in the transaction: not removed */,
       [oldRow] /* retire.returning — inside the transaction with the mint */,
       undefined /* token insert */,
       [] /* the (throttled) use stamp's first-use claim, after the commit: stamped before */,
@@ -317,14 +338,17 @@ describe('BevelOAuthProvider', () => {
     // another runner made. Only a fresh row is retired — one already rotated
     // or revoked is the replay path's business.
     expect(Object.keys(captured.set[0])).toEqual(['rotatedAt']);
-    expect(render(captured.where[4]).sql).toMatch(/"oauth_tokens"."revoked_at" is null and "oauth_tokens"."rotated_at" is null/);
+    // (where[4] locked the client first, in the transaction.)
+    expect(render(captured.where[4])).toMatchObject({ params: ['client-1'] });
+    expect(render(captured.where[5]).sql).toMatch(/"oauth_tokens"."revoked_at" is null and "oauth_tokens"."rotated_at" is null/);
     // A refresh STAYS on its token's connection: one connection spans every
     // token the agent holds, nothing is looked up by (user, agent) and no
     // second row is inserted for it.
     expect(captured.values).toHaveLength(1);
     expect(captured.values[0]).toMatchObject({ connectionId: 'conn-1' });
     // The liveness check is a read of THAT connection, live rows only…
-    expect((db as any).select).toHaveBeenCalledTimes(2);
+    // (three reads: the token, its connection, and the client's lock)
+    expect((db as any).select).toHaveBeenCalledTimes(3);
     expect(render(captured.where[1])).toMatchObject({ params: ['conn-1'] });
     expect(render(captured.where[1]).sql).toMatch(/"agent_connections"."revoked_at" is null/);
     // …and the use is stamped separately, off the refresh's own path: the
@@ -374,6 +398,7 @@ describe('BevelOAuthProvider', () => {
       [oldRow] /* read fresh */,
       [{ id: 'conn-1' }] /* its connection, live */,
       undefined, undefined, /* prunes — before the transaction */
+      [{ metadata: {} }] /* the client's row, locked first in the transaction: not removed */,
       [] /* the retire matches nothing: rotated under this request */,
       [{ ...oldRow, rotatedAt: new Date() }] /* the replay consumes it */,
       undefined /* token insert */,
@@ -432,6 +457,7 @@ describe('BevelOAuthProvider', () => {
       [rotatedRow(10_000)] /* the row behind the hash: retired 10 s ago */,
       [{ id: 'conn-1' }] /* its connection, live */,
       undefined, undefined, /* prunes — before the transaction */
+      [{ metadata: {} }] /* the client's row, locked first in the transaction: not removed */,
       [rotatedRow(10_000)] /* the replay consumes it — inside the transaction with the mint */,
       undefined /* token insert */,
       [] /* first-use claim, after the commit */,
@@ -448,7 +474,7 @@ describe('BevelOAuthProvider', () => {
       // token is never honoured. Never retired again: no `rotatedAt` write.
       expect(Object.keys(captured.set[0])).toEqual(['revokedAt']);
       expect(captured.set.flatMap((s) => Object.keys(s))).not.toContain('rotatedAt');
-      expect(render(captured.where[4]).sql).toMatch(
+      expect(render(captured.where[5]).sql).toMatch(
         /"oauth_tokens"."refresh_token_hash" = .* and "oauth_tokens"."client_id" = .* and "oauth_tokens"."revoked_at" is null and "oauth_tokens"."rotated_at" > /,
       );
       // Said once the pair is minted, not before the checks that could still refuse.
@@ -465,7 +491,7 @@ describe('BevelOAuthProvider', () => {
     ['already replayed once', [[{ ...rotatedRow(10_000), revokedAt: new Date() }]], /refresh refused: refresh token rotated 10 s ago and already replayed once, or revoked since/],
     [
       'rotated and replayed by concurrent requests between the read and the consume',
-      [[{ ...rotatedRow(0), rotatedAt: null }], [{ id: 'conn-1' }], undefined, undefined, /* prunes */ [] /* retire misses */, [] /* replay misses too */],
+      [[{ ...rotatedRow(0), rotatedAt: null }], [{ id: 'conn-1' }], undefined, undefined, /* prunes */ [{ metadata: {} }] /* the client's lock */, [] /* retire misses */, [] /* replay misses too */],
       /refresh refused: refresh token rotated or revoked by a concurrent request/,
     ],
   ])('exchangeRefreshToken refuses a refresh token that is %s, mints nothing, and says why in the log', async (_what, queue, said) => {
@@ -525,6 +551,7 @@ describe('BevelOAuthProvider', () => {
       [] /* no live connection */,
       [{ id: 'conn-new' }] /* connection insert.returning */,
       undefined, undefined, /* prunes — before the transaction */
+      [{ metadata: {} }] /* the client's row, locked first in the transaction: not removed */,
       [oldRow] /* retire.returning */,
       undefined /* token insert */,
     ]);
