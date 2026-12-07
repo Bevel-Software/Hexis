@@ -217,6 +217,7 @@ import {
 } from '../modules/agent-guide/index.js';
 import { createMcpAuthMiddleware } from '../modules/mcp/mcp-auth.middleware.js';
 import { BevelOAuthProvider } from '../modules/mcp/oauth/bevel-oauth-provider.js';
+import { mcpAuthServerUrls } from '../modules/mcp/oauth/mcp-auth-router.js';
 import { getOAuthProtectedResourceMetadataUrl } from '@modelcontextprotocol/sdk/server/auth/router.js';
 import { ToolRegistry } from '../modules/tool-registry/tool-registry.js';
 import { createToolContextResolver } from '../modules/tool-helpers/tool-context.js';
@@ -2014,14 +2015,11 @@ async function buildCoreServices(
     events: eventBus,
   });
   // RFC 9728 pointer carried on every MCP 401 challenge so OAuth-capable
-  // clients discover the AS. Single source of truth for the resource id.
-  // Userinfo is stripped for the same reason the server's own copy strips it
-  // (see create-core-server.ts): the pointer rides an unauthenticated 401
-  // challenge, and a `user:pass@` from PUBLIC_BACKEND_URL must not ride along.
-  const mcpResourceUrl = new URL('/api/mcp', config.publicBackendUrl);
-  mcpResourceUrl.username = '';
-  mcpResourceUrl.password = '';
-  const mcpResourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(mcpResourceUrl);
+  // clients discover the AS, from the one derivation of the resource id
+  // (which strips userinfo: the pointer rides an unauthenticated 401).
+  const mcpResourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(
+    mcpAuthServerUrls(config.publicBackendUrl).resourceServerUrl,
+  );
   // Whom a connection made as a bot acts as, resolved on every call by every
   // verifier from the same two sources.
   const connectionIdentities = {
