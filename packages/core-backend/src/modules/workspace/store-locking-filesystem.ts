@@ -46,8 +46,10 @@ export interface StoreLockingOptions extends DraftWriteDeps {
  * the person whose lock it is; nothing is written to a disk and no folder is
  * made. A read is of the draft now: its commit with its saves. A change that
  * stands is released as a person's save to such a draft is (`releaseLock`):
- * no commit is queued, since the bundler commits the draft's saves, and every
- * open page of the file is told, so a page showing a deleted file says so.
+ * no commit is queued, since the bundler commits the draft's saves, and a
+ * file's lock let go this way tells every open page of that file, so a page
+ * showing a deleted file says so. A folder's lock (a folder move takes one at
+ * each end) tells no page of a file under it.
  * A failed change puts each file's earlier save back, as a checkout's discard
  * puts the file back.
  */

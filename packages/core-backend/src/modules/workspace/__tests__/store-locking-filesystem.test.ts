@@ -165,11 +165,20 @@ describe('the lock-aware filesystem of a draft with no checkout', () => {
     expect(byPath['KnowledgeBase/Squad/Alpha.md']!.touchesAccess).toBe(true);
     expect(byPath['KnowledgeBase/Team/Alpha.md']!.touchesAccess).toBe(true);
     expect(byPath['KnowledgeBase/Guide.md']!.touchesAccess).toBe(false);
-    // Each change that stands is let go as a person's save to the draft is (`releaseLock`: no commit
-    // queued, the bundler commits the saves), which tells every open page of the file — the delete too.
-    const releasedAsSave = vc.releaseLock.mock.calls.map((c) => c[2]);
+    // Every lock of a change that stands is let go as a person's save to the draft is (`releaseLock`: no
+    // commit queued, the bundler commits the saves); a file's tells every open page of it, the delete too.
+    const releasedAsSave = [...new Set(vc.releaseLock.mock.calls.map((c) => c[2] as string))].sort();
     expect(releasedAsSave).toEqual(
-      expect.arrayContaining([P('KnowledgeBase/Guide.md'), P('KnowledgeBase/New/page.md'), P('KnowledgeBase/Copy.md'), P('KnowledgeBase/Empty/.gitkeep')]),
+      [
+        P('KnowledgeBase/Copy.md'),
+        P('KnowledgeBase/Empty/.gitkeep'),
+        P('KnowledgeBase/Guide.md'),
+        P('KnowledgeBase/New/page.md'),
+        // The folder move holds, and lets go, one lock at each end: the folders, not the file under them.
+        P('KnowledgeBase/Squad'),
+        P('KnowledgeBase/Team'),
+        P('tools/run.sh'),
+      ].sort(),
     );
     expect(vc.releaseLock).toHaveBeenCalledWith(WS, DRAFT, P('KnowledgeBase/Copy.md'), ANN);
     expect(vc.commitChanges).not.toHaveBeenCalled();

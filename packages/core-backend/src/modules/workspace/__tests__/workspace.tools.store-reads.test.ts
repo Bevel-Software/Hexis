@@ -362,13 +362,15 @@ describe('the read tools on a draft with no checkout', () => {
     const base = await start(workspaces(saves), { saves, versionControl });
     const wrote = await call(base, 'write_file', { path: 'KnowledgeBase/Fresh/only.md', content: '# Only\n' });
     expect(wrote.status, JSON.stringify(wrote.body)).toBe(200);
+    // Only what the delete releases counts: the write above released the same path already.
+    const releasedBefore = released.length;
     const deleted = await call(base, 'delete_file', { path: 'KnowledgeBase/Fresh/only.md' });
     expect(deleted.status, JSON.stringify(deleted.body)).toBe(200);
     // The file is gone; its folder stays, held by its placeholder.
     expect(rows.get('KnowledgeBase/Fresh/only.md')?.blobId).toBeNull();
     expect(rows.get('KnowledgeBase/Fresh/.gitkeep')?.blobId).toEqual(expect.any(String));
     // The delete is let go as a save, so a page showing the file hears of it.
-    expect(released).toContainEqual(expect.stringMatching(/(^|\/)KnowledgeBase\/Fresh\/only\.md$/));
+    expect(released.slice(releasedBefore)).toContainEqual(expect.stringMatching(/(^|\/)KnowledgeBase\/Fresh\/only\.md$/));
     const listed = (await call(base, 'list_files', { path: 'KnowledgeBase' })) as { body: unknown };
     expect(JSON.stringify(listed.body)).toContain('Fresh');
     expect(await exists(workspaceDir())).toBe(false);
