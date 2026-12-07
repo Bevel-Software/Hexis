@@ -5,7 +5,7 @@ import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/share
 import type { Database } from '../../database/index.js';
 import { agentConnections, oauthAuthCodes, oauthClients, oauthTokens } from '../../database/index.js';
 import type { TokenCrypto } from '../../../shared/token-crypto.js';
-import { REMOVED_AT_KEY } from './bevel-oauth-provider.js';
+import { REFRESH_REUSE_GRACE_MS, REMOVED_AT_KEY } from './bevel-oauth-provider.js';
 import { MCP_SCOPE } from './mcp-auth-router.js';
 
 /** How long a secret made or extended here lasts. `/register` keeps the SDK's own 30 days. */
@@ -286,11 +286,21 @@ export class AppRegistrationsService implements IAppRegistrationsService {
   }
 }
 
-/** A token not revoked whose refresh window (or, without a refresh token, access window) is open at `at`. */
+/**
+ * A token not revoked that can still do something at `at`: its access token
+ * authenticates, or its refresh token is accepted. A rotated refresh token is
+ * accepted only within the reuse grace, as `exchangeRefreshToken` rules.
+ */
 function liveToken(at: Date) {
   return and(
     isNull(oauthTokens.revokedAt),
-    or(gt(oauthTokens.refreshExpiresAt, at), and(isNull(oauthTokens.refreshExpiresAt), gt(oauthTokens.expiresAt, at))),
+    or(
+      gt(oauthTokens.expiresAt, at),
+      and(
+        gt(oauthTokens.refreshExpiresAt, at),
+        or(isNull(oauthTokens.rotatedAt), gt(oauthTokens.rotatedAt, new Date(at.getTime() - REFRESH_REUSE_GRACE_MS))),
+      ),
+    ),
   )!;
 }
 

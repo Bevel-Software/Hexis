@@ -52,7 +52,7 @@ const CODE_TTL_MS = 60_000; // exchanged within seconds of Finish
  * token's later replay fail. Sixty seconds is the window Okta allows at most
  * and Auth0 recommends for exactly this case.
  */
-const REFRESH_REUSE_GRACE_MS = 60_000;
+export const REFRESH_REUSE_GRACE_MS = 60_000;
 /**
  * How often, at most, one process stamps an agent connection's `last_used_at`.
  * The Audit log shows the instant relatively ("4 minutes ago"), so a minute's

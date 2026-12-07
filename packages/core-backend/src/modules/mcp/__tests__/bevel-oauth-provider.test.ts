@@ -17,9 +17,10 @@ const FRONTEND = 'https://app.example.com';
  * chainable method returns the chain, the chain is thenable, and each
  * db.insert/select/update pops the next queued result. What the provider
  * WRITES and WHERE it writes it are captured too — `set`, `values`, the
- * `update` target and every `where` predicate (rendered to SQL by
- * {@link render}) — so a test can pin the row a statement lands on, not
- * merely that a statement ran. */
+ * `update` target, every `where` predicate (rendered to SQL by
+ * {@link render}) and every row-lock mode passed to `.for` — so a test can
+ * pin the row a statement lands on and how it is locked, not merely that a
+ * statement ran. */
 function makeFakeDb(queue: any[]) {
   const captured: {
     values: any[];
@@ -27,7 +28,8 @@ function makeFakeDb(queue: any[]) {
     where: SQL[];
     updateTargets: unknown[];
     onConflict: any[];
-  } = { values: [], set: [], where: [], updateTargets: [], onConflict: [] };
+    lockModes: unknown[];
+  } = { values: [], set: [], where: [], updateTargets: [], onConflict: [], lockModes: [] };
 
   function nextChain() {
     const result = queue.shift();
@@ -41,7 +43,7 @@ function makeFakeDb(queue: any[]) {
     chain.set = passthrough((a) => captured.set.push(a[0]));
     chain.where = passthrough((a) => captured.where.push(a[0]));
     chain.limit = passthrough();
-    chain.for = passthrough();
+    chain.for = passthrough((a) => captured.lockModes.push(a[0]));
     chain.innerJoin = passthrough();
     chain.leftJoin = passthrough();
     chain.from = passthrough();
@@ -244,6 +246,8 @@ describe('BevelOAuthProvider', () => {
     // …looked up by that key, so a later registration of "Claude" by this
     // person lands on the same row instead of making a sixth one.
     // (where[0] consumed the code, [1]/[2] are the prunes, [3] locked the client, [4] read it.)
+    // The one row lock is a SHARE lock: mints never wait on each other, only on a removal.
+    expect(captured.lockModes).toEqual(['share']);
     expect(render(captured.where[5])).toMatchObject({ params: ['user-1', 'claude'] });
     expect(render(captured.where[5]).sql).toMatch(/"agent_connections"."agent_key" = \$2/);
     // …and the token row stores hashes of exactly what was returned, bound to it.
@@ -338,8 +342,9 @@ describe('BevelOAuthProvider', () => {
     // another runner made. Only a fresh row is retired — one already rotated
     // or revoked is the replay path's business.
     expect(Object.keys(captured.set[0])).toEqual(['rotatedAt']);
-    // (where[4] locked the client first, in the transaction.)
+    // (where[4] locked the client first, in the transaction, with a share lock.)
     expect(render(captured.where[4])).toMatchObject({ params: ['client-1'] });
+    expect(captured.lockModes).toEqual(['share']);
     expect(render(captured.where[5]).sql).toMatch(/"oauth_tokens"."revoked_at" is null and "oauth_tokens"."rotated_at" is null/);
     // A refresh STAYS on its token's connection: one connection spans every
     // token the agent holds, nothing is looked up by (user, agent) and no

@@ -273,26 +273,36 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
     const counted = await registerHere('Counted');
     // A second registration with the same name: it shares the connections.
     const twin = await registerHere('Counted');
-    const [a, b, c, d] = [await person('count-a'), await person('count-b'), await person('count-c'), await person('count-d')];
+    const [a, b, c, d, e, f] = [
+      await person('count-a'), await person('count-b'), await person('count-c'),
+      await person('count-d'), await person('count-e'), await person('count-f'),
+    ];
     const used = new Date(Date.now() - 2 * 60 * 60_000);
+    const ago = (ms: number) => new Date(Date.now() - ms);
     // Every connection was made by the first registration; d signs in through the twin.
     const conns = await db
       .insert(agentConnections)
-      .values([a, b, c, d].map((userId) => ({ userId, clientId: counted.registration.clientId, clientName: 'Counted', agentKey: 'counted' })))
+      .values([a, b, c, d, e, f].map((userId) => ({ userId, clientId: counted.registration.clientId, clientName: 'Counted', agentKey: 'counted' })))
       .returning({ id: agentConnections.id });
     await db.insert(oauthTokens).values([
       tokenOf(counted.registration.clientId, a, { connectionId: conns[0]!.id, lastUsedAt: used }),
       // Two pairs of one person: one person.
       tokenOf(counted.registration.clientId, a, { connectionId: conns[0]!.id }),
       tokenOf(counted.registration.clientId, b, { connectionId: conns[1]!.id }),
-      // Revoked, and past its refresh window: not one of the people who use it.
+      // Revoked, and past both windows: not one of the people who use it.
       tokenOf(counted.registration.clientId, c, { connectionId: conns[2]!.id, revokedAt: new Date() }),
-      tokenOf(counted.registration.clientId, c, { connectionId: conns[2]!.id, refreshExpiresAt: new Date(Date.now() - 1000) }),
+      tokenOf(counted.registration.clientId, c, { connectionId: conns[2]!.id, expiresAt: ago(1000), refreshExpiresAt: ago(1000) }),
       tokenOf(twin.registration.clientId, d, { connectionId: conns[3]!.id }),
+      // Rotated past the reuse grace with its access hour over: its refresh
+      // window is still open, but the refresh is refused. Not counted.
+      tokenOf(counted.registration.clientId, e, { connectionId: conns[4]!.id, rotatedAt: ago(2 * 60_000), expiresAt: ago(60_000) }),
+      // Rotated past the grace, its access token still good for its hour: counted.
+      tokenOf(counted.registration.clientId, f, { connectionId: conns[5]!.id, rotatedAt: ago(2 * 60_000) }),
     ]);
     const { registrations } = await list();
     const row = registrations.find((r) => r.clientId === counted.registration.clientId)!;
-    expect(row.people).toBe(2);
+    // a, b and f.
+    expect(row.people).toBe(3);
     expect(row.lastUsedAt).toBe(used.toISOString());
     // The twin counts d, though d's connection was made by the first one.
     expect(registrations.find((r) => r.clientId === twin.registration.clientId)!.people).toBe(1);
@@ -301,17 +311,22 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
   it('a removal ends only the connections no other registration still holds a live token on', async () => {
     const first = await registerHere('Shared name');
     const second = await registerHere('Shared name');
-    const [a, b] = [await person('shared-a'), await person('shared-b')];
+    const [a, b, c] = [await person('shared-a'), await person('shared-b'), await person('shared-c')];
     const conns = await db
       .insert(agentConnections)
-      .values([a, b].map((userId) => ({ userId, clientId: first.registration.clientId, clientName: 'Shared name', agentKey: 'shared name' })))
+      .values([a, b, c].map((userId) => ({ userId, clientId: first.registration.clientId, clientName: 'Shared name', agentKey: 'shared name' })))
       .returning({ id: agentConnections.id });
     const aSecond = 'bevel-mcp_shared-a-second';
+    const ago = (ms: number) => new Date(Date.now() - ms);
     await db.insert(oauthTokens).values([
       tokenOf(first.registration.clientId, a, { connectionId: conns[0]!.id }),
       // a also signs in through the second registration, on the same connection.
       { ...tokenOf(second.registration.clientId, a, { connectionId: conns[0]!.id }), accessTokenHash: sha256(aSecond) },
       tokenOf(first.registration.clientId, b, { connectionId: conns[1]!.id }),
+      tokenOf(first.registration.clientId, c, { connectionId: conns[2]!.id }),
+      // c's token of the second registration was rotated past the reuse grace
+      // and its access hour is over: it can do nothing, so it keeps nothing.
+      tokenOf(second.registration.clientId, c, { connectionId: conns[2]!.id, rotatedAt: ago(2 * 60_000), expiresAt: ago(60_000) }),
     ]);
 
     expect((await call('DELETE', `/admin/app-registrations/${first.registration.clientId}`)).status).toBe(200);
@@ -320,6 +335,7 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
     const byId = new Map(states.map((s) => [s.id, s]));
     expect(byId.get(conns[0]!.id)!.revokedAt).toBeNull();
     expect(byId.get(conns[1]!.id)!.revokedBy).toBe('admin');
+    expect(byId.get(conns[2]!.id)!.revokedBy).toBe('admin');
     // a still signs in through the second registration.
     await expect(provider.verifyAccessToken(aSecond)).resolves.toBeTruthy();
     expect((await list()).registrations.find((r) => r.clientId === second.registration.clientId)!.people).toBe(1);
