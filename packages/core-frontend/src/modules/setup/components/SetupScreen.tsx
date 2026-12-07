@@ -540,6 +540,8 @@ export function SetupScreen({
   /** Answered, yet this process is still running on the old branch model. */
   const [needsRestart, setNeedsRestart] = useState(false);
   const noticeRef = useRef<HTMLDivElement>(null);
+  /** Each form row's answer to its save, just above its Save bar (Deployment page only). */
+  const rowAnswers = useRef<Partial<Record<Section, HTMLDivElement | null>>>({});
   /**
    * The connection test: what the host last said about the answers on screen,
    * cleared by an edit to one of them, with an answer that lands after such
@@ -1412,7 +1414,11 @@ export function SetupScreen({
       // Save on a long form looks like pressing Save did nothing. A row's own
       // answers sit in the row, beside its Save bar, so only what lands above
       // the rows takes the reader there.
+      // A row's answer is the last thing above its bar, which stays at the
+      // bottom of the window while the row runs past it: brought up, it is
+      // read above the bar rather than under it.
       if (toNotices) requestAnimationFrame(() => noticeRef.current?.scrollIntoView({ block: 'nearest' }));
+      else if (row !== null) requestAnimationFrame(() => rowAnswers.current[row]?.scrollIntoView?.({ block: 'nearest' }));
     }
   }
 
@@ -1464,6 +1470,36 @@ export function SetupScreen({
     );
   }
 
+  /**
+   * The server's reason for refusing one value. On first run it sits under
+   * its field; on the Deployment page every one of a row's reasons sits in
+   * the row's answer, directly above its Save bar (`rowProblems`), where the
+   * reader who just pressed Save is looking. The field keeps `aria-invalid`
+   * and points at the same id either way.
+   */
+  function fieldProblem(key: string) {
+    if (variant !== 'setup' || !problems[key]) return null;
+    return (
+      <p id={`${key}-problem`} role="alert" className="mt-1 text-meta text-danger">
+        {problems[key]}
+      </p>
+    );
+  }
+
+  /** On the Deployment page, the reasons the server gave for refusing values of one row, in one notice. */
+  function rowProblems(row: Section) {
+    const found = Object.entries(problems).filter(([key]) => hasPlace(key) && sectionOf(key) === row);
+    if (found.length === 0) return null;
+    return (
+      <Banner tone="danger" role="alert" data-testid={`row-problems-${row}`}>
+        {found.map(([key, message]) => (
+          <p key={key} id={`${key}-problem`}>
+            {message}
+          </p>
+        ))}
+      </Banner>
+    );
+  }
 
   function renderField(setting: SettingStatus) {
     const copy = FIELDS[setting.key];
@@ -1492,11 +1528,7 @@ export function SetupScreen({
             <span className="text-detail font-medium text-ink">{copy.label}</span>
           </label>
           <p className="mt-1 text-meta text-ink-faint">{copy.help}</p>
-          {problems[setting.key] && (
-            <p id={`${setting.key}-problem`} role="alert" className="mt-1 text-meta text-danger">
-              {problems[setting.key]}
-            </p>
-          )}
+          {fieldProblem(setting.key)}
         </div>
       );
     }
@@ -1542,11 +1574,7 @@ export function SetupScreen({
             skills and tools stay in the old one, and open change requests will stop working.
           </p>
         )}
-        {problems[setting.key] && (
-          <p id={`${setting.key}-problem`} role="alert" className="mt-1 text-meta text-danger">
-            {problems[setting.key]}
-          </p>
-        )}
+        {fieldProblem(setting.key)}
       </div>
     );
   }
@@ -1686,13 +1714,23 @@ export function SetupScreen({
           >
             <div className="space-y-6">
               {content}
-              {error?.row === section.id && (
-                <Banner tone="danger" role="alert">
-                  {error.message}
-                </Banner>
-              )}
-              {knowledge && moveQuestion}
-              {knowledge && connectionRefusal && <p>{connectionRefusal}</p>}
+              {/* What the row's save answered, directly above its bar. The
+                  bottom margin keeps it clear of the bar when brought into view. */}
+              <div
+                ref={(node) => {
+                  rowAnswers.current[section.id] = node;
+                }}
+                className="space-y-6 empty:hidden scroll-mb-24"
+              >
+                {rowProblems(section.id)}
+                {error?.row === section.id && (
+                  <Banner tone="danger" role="alert">
+                    {error.message}
+                  </Banner>
+                )}
+                {knowledge && moveQuestion}
+                {knowledge && connectionRefusal && <p>{connectionRefusal}</p>}
+              </div>
             </div>
           </SaveBar>
         </form>
@@ -2013,7 +2051,8 @@ export function SetupScreen({
                   <GitHubRepositoryPanel
                     repository={resolved('githubRepository')}
                     onChoose={(name) => set('githubRepository', name)}
-                    problem={problems.githubRepository}
+                    // On the Deployment page the reason sits above the row's Save bar.
+                    problem={variant === 'setup' ? problems.githubRepository : undefined}
                     disabled={saving}
                     // The browser is about to leave for GitHub, and the page
                     // that comes back is a new one.

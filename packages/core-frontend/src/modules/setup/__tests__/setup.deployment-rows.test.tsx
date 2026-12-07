@@ -23,7 +23,7 @@ const facade = vi.hoisted(() => ({
 vi.mock('../../settings/services/github-facade.api', () => facade);
 
 import { SetupScreen } from '../components/SetupScreen';
-import { RepositoryChangeNeedsConfirmation, type OidcVerification, type SettingStatus } from '../services/setup.api';
+import { RepositoryChangeNeedsConfirmation, SettingsProblems, type OidcVerification, type SettingStatus } from '../services/setup.api';
 
 const KB = 'knowledge-base' as const;
 const stored = (key: string, section: SettingStatus['section'], value: string, extra: Partial<SettingStatus> = {}): SettingStatus => ({
@@ -213,6 +213,44 @@ describe('a row’s Save bar', () => {
     expect(reason.compareDocumentPosition(barOf('Audit log')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Not above the rows as well.
     expect(screen.getAllByText('The server could not be reached.')).toHaveLength(1);
+  });
+
+  it('gives the reason the server refused a value directly above the bar, after every field of the row, and brings it into view', async () => {
+    api.saveSettings.mockRejectedValue(
+      new SettingsProblems({ oidcClientSecret: 'The provider rejected the application ID or secret.' }),
+    );
+    const scrolled = vi.fn();
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      show();
+      const secret = screen.getByLabelText('Application secret');
+      await userEvent.type(secret, 'wrong');
+      await userEvent.click(saveOf('Single sign-on'));
+
+      await waitFor(() => expect(barOf('Single sign-on')).toHaveAttribute('data-state', 'failed'));
+      const notice = within(row('Single sign-on')).getByTestId('row-problems-sign-in');
+      expect(notice).toHaveTextContent('The provider rejected the application ID or secret.');
+      expect(notice).toHaveAttribute('role', 'alert');
+      // The field still says it is the one refused, and points at the reason.
+      expect(secret).toHaveAttribute('aria-invalid', 'true');
+      expect(document.getElementById(secret.getAttribute('aria-describedby')!)).toBe(
+        within(notice).getByText('The provider rejected the application ID or secret.'),
+      );
+      // Said once, and below every control of the row: nothing sits between it and the bar.
+      expect(screen.getAllByText('The provider rejected the application ID or secret.')).toHaveLength(1);
+      const controls = within(row('Single sign-on'))
+        .getAllByRole('textbox')
+        .concat(within(row('Single sign-on')).queryAllByRole('button').filter((b) => !barOf('Single sign-on').contains(b)));
+      for (const control of controls.concat(secret)) {
+        expect(control.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+      expect(notice.compareDocumentPosition(barOf('Single sign-on')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // Brought up above the stuck bar rather than left under it.
+      await waitFor(() => expect(scrolled.mock.contexts).toContain(notice.parentElement));
+    } finally {
+      Element.prototype.scrollIntoView = scrollIntoView;
+    }
   });
 
   it('brings a field reached by keyboard out from under the stuck bar, and leaves one above it alone', async () => {
