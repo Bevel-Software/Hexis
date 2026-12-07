@@ -6,8 +6,8 @@ import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { BevelOAuthProvider, agentKeyFor } from '../oauth/bevel-oauth-provider.js';
 import { signAuthRequest, verifyAuthRequest } from '../oauth/oauth-state.js';
-import type { Database } from '../../database/connection.js';
-import { agentConnections, oauthTokens } from '../../database/schema.js';
+import type { Database } from '../../database/index.js';
+import { agentConnections, oauthTokens } from '../../database/index.js';
 
 const STATE_SECRET = 'test-state-secret';
 const PREFIX = 'bevel-mcp_';

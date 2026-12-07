@@ -16,7 +16,8 @@ import type { Database } from '../../database/index.js';
 import { agentConnections, oauthAuthCodes, oauthClients, oauthTokens, users } from '../../database/index.js';
 import { TokenCrypto } from '../../../shared/token-crypto.js';
 import { setLogger } from '../../../shared/logging.js';
-import type { ILogger, LogFields } from '../../../shared/logger.contract.js';
+import type { ILogger } from '../../../shared/logger.contract.js';
+import { capturingLogger } from '../../../__tests__/capturing-logger.js';
 import {
   PG_ADMIN_URL,
   PG_TEST_TIMEOUT,
@@ -40,12 +41,7 @@ const DAY = 24 * 60 * 60_000;
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /** Every line logged while the suite runs, with its fields. */
-const lines: Array<{ level: string; message: string; fields: LogFields }> = [];
-function capturing(bindings: LogFields = {}): ILogger {
-  const at = (level: string) => (message: string, fields?: LogFields) =>
-    lines.push({ level, message, fields: { ...bindings, ...(fields ?? {}) } });
-  return { debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error'), child: (b) => capturing({ ...bindings, ...b }) };
-}
+const { logger: capturing, lines } = capturingLogger();
 
 describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
   let db: Database;
@@ -57,7 +53,7 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
 
   beforeAll(async () => {
     ({ db, close } = await openMigratedScratchDb('hexis_app_reg'));
-    restoreLogger = setLogger(capturing());
+    restoreLogger = setLogger(capturing);
     const crypto = new TokenCrypto(randomBytes(32).toString('base64'));
     provider = new BevelOAuthProvider({
       db,

@@ -3,6 +3,7 @@ import { Eye, KeyRound, Trash2 } from 'lucide-react';
 import { Banner, Button, IconButton, MenuItem, MenuPanel, TextField, useDismissableMenu } from '../../../shared/components';
 import { Dialog } from '../../../shared/components/Dialog';
 import { MoreRow, SnippetBlock } from '../../../shared/mcp';
+import { useLatestRequest } from '../../../lib/latest-request';
 import { cn, formatRelativeTime } from '../../../lib/utils';
 import {
   AppRegistrationsRequestError,
@@ -72,22 +73,23 @@ export function AppRegistrationsRow() {
   }, []);
 
   const mounted = useRef(true);
-  const loadTicket = useRef(0);
-  /** Read the list; only the newest read may land, and only while the row is mounted. */
+  const reads = useLatestRequest<Awaited<ReturnType<typeof fetchAppRegistrations>> | null>();
+  /** Read the list; only the newest read may land (`LatestRequest`), and only while the row is mounted. */
   const fetchList = useCallback(() => {
-    const ticket = ++loadTicket.current;
-    fetchAppRegistrations().then(
+    void reads.run(
+      () => fetchAppRegistrations().catch(() => null),
       (data) => {
-        if (!mounted.current || ticket !== loadTicket.current) return;
+        if (!mounted.current) return;
+        if (!data) {
+          setList({ status: 'error' });
+          return;
+        }
         setNow(Date.now());
         setExtending({});
         setList({ status: 'ready', ...data });
       },
-      () => {
-        if (mounted.current && ticket === loadTicket.current) setList({ status: 'error' });
-      },
     );
-  }, []);
+  }, [reads]);
   useEffect(() => {
     mounted.current = true;
     fetchList();

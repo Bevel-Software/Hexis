@@ -1,6 +1,7 @@
 import express from 'express';
 import { logger } from '../../../shared/logging.js';
 import type { IAdminAccessService } from '../../admin/index.js';
+import { pgErrorCode } from '../../database/index.js';
 import '../../auth/index.js'; // Express Request augmentation
 import {
   AppNameInvalidError,
@@ -62,8 +63,8 @@ export function createAppRegistrationsRoutes(deps: {
     }
     // The error's kind and code only: a driver error's message quotes the
     // statement and its parameters, which for these writes is the secret.
-    const code = (err as { cause?: { code?: unknown } } | null)?.cause?.code;
-    log.error(`${what} failed:`, { error: err instanceof Error ? err.name : typeof err, ...(typeof code === 'string' ? { code } : {}) });
+    const code = pgErrorCode(err);
+    log.error(`${what} failed:`, { error: err instanceof Error ? err.name : typeof err, ...(code ? { code } : {}) });
     res.status(500).json({ error: `Could not ${what}` });
   };
 
