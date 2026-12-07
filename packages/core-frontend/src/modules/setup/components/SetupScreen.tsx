@@ -753,10 +753,11 @@ export function SetupScreen({
    * for: one about a field the form draws goes beside that field, with the
    * tab it lives on opened; one about a field the form does not draw goes
    * to the message line. A save that failed must never look like a save
-   * that did nothing.
+   * that did nothing. A row's save adds to what other rows were refused
+   * (its own were cleared when it started); a whole-form save replaces all.
    */
   function showProblems(found: Record<string, string>, row: Section | null = null) {
-    setProblems(found);
+    setProblems((current) => (row === null ? found : { ...current, ...found }));
     const placed = Object.keys(found).filter(hasPlace);
     if (signInOption && placed.some((key) => settings.find((s) => s.key === key)?.section === 'sign-in')) {
       setSignInTab('own');

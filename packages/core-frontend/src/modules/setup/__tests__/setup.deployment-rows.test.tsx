@@ -524,6 +524,61 @@ describe('each row keeps its own refusal reason', () => {
     expect(reasonIn('Audit log')).toHaveTextContent('The server could not be reached.');
   });
 
+  describe('a reason the server gave for one value', () => {
+    const refuseSecret = async () => {
+      api.saveSettings.mockRejectedValueOnce(
+        new SettingsProblems({ oidcClientSecret: 'The provider rejected the application ID or secret.' }),
+      );
+      await userEvent.type(screen.getByLabelText('Application secret'), 'wrong');
+      await userEvent.click(saveOf('Single sign-on'));
+      await waitFor(() => expect(barOf('Single sign-on')).toHaveAttribute('data-state', 'failed'));
+    };
+    const stillRefused = () => {
+      expect(within(row('Single sign-on')).getByTestId('row-problems-sign-in')).toHaveTextContent(
+        'The provider rejected the application ID or secret.',
+      );
+      expect(screen.getByLabelText('Application secret')).toHaveAttribute('aria-invalid', 'true');
+      expect(barOf('Single sign-on')).toHaveTextContent('Could not save. Your change is still here.');
+    };
+
+    it('survives another row’s save refused for one of its values', async () => {
+      show();
+      await refuseSecret();
+      api.saveSettings.mockRejectedValueOnce(new SettingsProblems({ auditRetentionDays: 'Keep records for at least 1 day.' }));
+      await editRetention();
+      await userEvent.click(saveOf('Audit log'));
+      await waitFor(() => expect(barOf('Audit log')).toHaveAttribute('data-state', 'failed'));
+
+      stillRefused();
+      expect(within(row('Audit log')).getByTestId('row-problems-audit')).toHaveTextContent('Keep records for at least 1 day.');
+      expect(within(row('Single sign-on')).queryByText('Keep records for at least 1 day.')).toBeNull();
+    });
+
+    it('survives another row’s save that failed outright or succeeded', async () => {
+      show();
+      await refuseSecret();
+      api.saveSettings.mockRejectedValueOnce(new Error('The server could not be reached.'));
+      await editRetention();
+      await userEvent.click(saveOf('Audit log'));
+      await waitFor(() => expect(barOf('Audit log')).toHaveAttribute('data-state', 'failed'));
+      stillRefused();
+
+      api.saveSettings.mockResolvedValueOnce({ restartRequired: false, complete: true, settings: settingsWith({ retention: '90' }) });
+      await userEvent.click(saveOf('Audit log'));
+      await waitFor(() => expect(barOf('Audit log')).toHaveAttribute('data-state', 'saved'));
+      stillRefused();
+    });
+
+    it('goes on that row’s next save', async () => {
+      show();
+      await refuseSecret();
+      api.saveSettings.mockResolvedValueOnce({ restartRequired: false, complete: true, settings: settingsWith() });
+      await userEvent.click(saveOf('Single sign-on'));
+      await waitFor(() => expect(barOf('Single sign-on')).toHaveAttribute('data-state', 'saved'));
+      expect(within(row('Single sign-on')).queryByTestId('row-problems-sign-in')).toBeNull();
+    });
+  });
+
   it('goes on that row’s next save', async () => {
     show();
     await refuseSignOn();
