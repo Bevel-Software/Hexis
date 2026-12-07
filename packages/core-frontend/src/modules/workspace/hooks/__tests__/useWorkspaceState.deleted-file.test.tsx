@@ -355,6 +355,19 @@ describe('useWorkspaceState: an open file that is deleted', () => {
       expect(result.current.activeTab?.content).toBe('content:Shared.md');
     });
 
+    it('closes a file under review whose read access was taken away, preview and all, as it does any tab', async () => {
+      const { result, bus } = await mount('Keep.md', 'Shared.md');
+      await act(async () => { result.current.setPendingContent('the agent draft'); });
+      apiMocks.readFile.mockRejectedValueOnce(new WorkspaceApiError(403));
+      act(() => {
+        bus.emit({
+          kind: 'file-changed', workspaceId: 'ws-1', branch: 'main', path: 'Shared.md',
+          newSha: 'def', byUserId: 'u-sam', byUserName: 'Sam Rivera',
+        });
+      });
+      await waitFor(() => expect(result.current.openTabs.map((t) => t.path)).toEqual(['Keep.md']));
+    });
+
     it('marks the active file when the re-read after a tree change answers 404, instead of closing it', async () => {
       const { result } = await mount('Keep.md', 'Shared.md');
       gone.add('Shared.md');
