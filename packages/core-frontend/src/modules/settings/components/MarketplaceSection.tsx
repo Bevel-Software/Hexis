@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Banner, Button, Surface } from '../../../shared/components';
 import { ClaudeRegistrationSteps } from '../../toolbar/components/ClaudeRegistrationSteps';
+import { DeploymentRow } from './DeploymentRow';
 import {
   fetchMarketplaceRegistration,
   setMarketplaceRegistration,
@@ -54,16 +55,6 @@ export function MarketplaceSection({ variant }: Props) {
     };
   }, []);
 
-  // External agent access links admins to `/deployment#marketplace`. The
-  // section mounts after the settings load, long after the router would have
-  // looked for the anchor, so it brings itself into view.
-  useEffect(() => {
-    // By id: `Surface` takes no ref, and the id is the anchor anyway.
-    if (window.location.hash === '#marketplace') {
-      document.getElementById('marketplace')?.scrollIntoView?.({ block: 'start' });
-    }
-  }, []);
-
   const mark = async (next: boolean) => {
     setSaving(true);
     setSaveError(null);
@@ -76,24 +67,17 @@ export function MarketplaceSection({ variant }: Props) {
     }
   };
 
-  return (
-    <Surface
-      as="section"
-      id="marketplace"
-      aria-labelledby="marketplace-heading"
-      tone="surface"
-      radius="lg"
-      elevation="card"
-      className="mt-10 p-6 space-y-4"
-      data-testid="marketplace-deployment-section"
-    >
+  const content = (
+    <>
       <div>
-        <div className="flex items-baseline gap-2.5">
-          <h2 id="marketplace-heading" className="text-title font-semibold text-ink">
-            Marketplace
-          </h2>
-          {variant === 'setup' && <span className="text-meta text-ink-faint">Optional</span>}
-        </div>
+        {variant === 'setup' && (
+          <div className="flex items-baseline gap-2.5">
+            <h2 id="marketplace-heading" className="text-title font-semibold text-ink">
+              Marketplace
+            </h2>
+            <span className="text-meta text-ink-faint">Optional</span>
+          </div>
+        )}
         <p className="mt-1 max-w-[60ch] text-detail text-ink-muted">
           Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register it
           once with your Claude organization, then mark it registered below: until then, External
@@ -147,6 +131,35 @@ export function MarketplaceSection({ variant }: Props) {
           </Banner>
         )}
       </div>
+    </>
+  );
+
+  // On the Deployment page a closed row, opened by External agent access's
+  // link to `/deployment#marketplace`. Its own button acts at once: no Save bar.
+  if (variant === 'settings') {
+    return (
+      <DeploymentRow
+        id="marketplace"
+        title="Marketplace"
+        status={registered === null ? null : { text: registered ? 'On' : 'Optional, off' }}
+        testId="marketplace-deployment-section"
+      >
+        <div className="space-y-4">{content}</div>
+      </DeploymentRow>
+    );
+  }
+  return (
+    <Surface
+      as="section"
+      id="marketplace"
+      aria-labelledby="marketplace-heading"
+      tone="surface"
+      radius="lg"
+      elevation="card"
+      className="mt-10 p-6 space-y-4"
+      data-testid="marketplace-deployment-section"
+    >
+      {content}
     </Surface>
   );
 }

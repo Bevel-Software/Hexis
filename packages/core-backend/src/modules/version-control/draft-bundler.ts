@@ -4,7 +4,7 @@ import path from 'node:path';
 import { GitRunError, type IGitRunner } from '../../shared/git.contract.js';
 import { logger } from '../../shared/logging.js';
 import type { DraftSave, DraftSavesService } from './draft-saves.service.js';
-import { madeByTrailer } from './made-by.js';
+import { withMadeBy } from './made-by.js';
 
 const log = logger('draft-bundler');
 
@@ -486,12 +486,6 @@ export function commitMessage(paths: readonly string[]): string {
     return `${full.length <= 200 ? full : `Update ${sorted[0]!.split('/').pop()}`}\n`;
   }
   return `Update ${sorted.length} files\n\n${sorted.map((p) => `- ${p}`).join('\n')}\n`;
-}
-
-/** `message` with the trailer naming the person behind a bot's commit; as it is for a person's own. */
-function withMadeBy(message: string, madeBy: { name: string; email: string } | undefined): string {
-  const trailer = madeByTrailer(madeBy);
-  return trailer === null ? message : `${message}\n${trailer}\n`;
 }
 
 /**

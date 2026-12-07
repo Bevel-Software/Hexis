@@ -41,6 +41,7 @@ import {
 import {
   KNOWLEDGE_UPLOAD_TARGET,
   useWorkspace,
+  type DeleteLanded,
   type UploadInput,
   type UploadTarget,
 } from '../state/workspace.context';
@@ -274,6 +275,14 @@ export interface TreeNav {
   activePath: string | null;
   open(path: string): void;
   /**
+   * Called once a delete from this tree has landed: `deleted` is the path
+   * deleted, `landed` what it did to the tabs. The surface moves its address
+   * off what is on screen when the delete took it (a page that stayed on a
+   * file that is gone keeps waiting for it), deciding by what is on screen
+   * now, not when the delete was asked. Absent, a delete moves nothing.
+   */
+  leave?(deleted: string, landed: DeleteLanded): void;
+  /**
    * Extra items for a row's context menu, decided by the SURFACE for the
    * entry at hand — injected, so the one tree serves every nav without
    * growing a verb per caller. Rendered after the tree's own create items,
@@ -478,6 +487,7 @@ function ContextMenu({
     workspaceBranch,
   } = useWorkspace();
   const suggestions = useSuggestions();
+  const nav = useTreeNav();
   const { isPinned, togglePin, available: pinning } = usePinned();
   const openManageAccess = useManageAccess();
   const confirm = useTreeConfirm();
@@ -637,7 +647,10 @@ function ContextMenu({
       // commit for a path that does not exist.
       if (fileTree && !pathExistsInTree(fileTree, entry.relativePath)) return true;
       try {
-        return (await deleteEntry(entry.relativePath)) !== false;
+        const landed = await deleteEntry(entry.relativePath);
+        if (landed === false) return false;
+        if (landed) nav.leave?.(entry.relativePath, landed);
+        return true;
       } catch (err) {
         console.error('Failed to delete entry:', err);
         const msg = err instanceof Error ? err.message : String(err);
@@ -2416,7 +2429,7 @@ export function FileExplorer({
 }: { roots?: readonly string[]; lead?: GivenNode; fileOnScreen?: boolean } = {}) {
   const { openFilePath, dispatchUpload, kbDirName } = useWorkspace();
   const claims = useRootClaims();
-  const { openFile } = useFileNav();
+  const { openFile, openWorkspacePath } = useFileNav();
   const [dragOver, setDragOver] = useState(false);
   // Download is a per-path permission (resolved server-side from the access
   // tree's `download:` verb), so there is no global gate here: the menu asks
@@ -2431,11 +2444,29 @@ export function FileExplorer({
   // when the workspace holds no checkout, which is its own empty state
   // rather than a cue to go looking for a root that looks about right.
   const checkout = useMemo(() => checkoutRoot(mergedTree, kbDirName), [mergedTree, kbDirName]);
+  // Whether the file page is on screen now. A delete lands seconds after it
+  // was asked, so it reads this, not the render's value; false once this
+  // explorer is gone.
+  const fileOnScreenRef = useRef(fileOnScreen);
+  useEffect(() => {
+    fileOnScreenRef.current = fileOnScreen;
+    return () => {
+      fileOnScreenRef.current = false;
+    };
+  }, [fileOnScreen]);
   // The pane workspace's own navigation: the open tab is the current row, and
   // a click opens the file on the checked-out branch.
   const nav = useMemo<TreeNav>(
-    () => ({ activePath: fileOnScreen ? openFilePath : null, open: openFile }),
-    [fileOnScreen, openFilePath, openFile],
+    () => ({
+      activePath: fileOnScreen ? openFilePath : null,
+      open: openFile,
+      // The file page showed the tab the delete closed: on to the tab left,
+      // replacing the entry, so Back does not return to the deleted file.
+      leave: (_deleted, { activePath, closedActive }) => {
+        if (closedActive && fileOnScreenRef.current) openWorkspacePath(activePath ?? '', { replace: true });
+      },
+    }),
+    [fileOnScreen, openFilePath, openFile, openWorkspacePath],
   );
 
   // Pinned folders — a personal, client-side shortcut list surfaced at the top

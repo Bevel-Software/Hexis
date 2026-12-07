@@ -77,13 +77,6 @@ function mcpEndpointUrl(publicBackendUrl: string): string {
   return url.toString();
 }
 
-/** `a.com, b.com` → `['a.com','b.com']`, tolerating a leading `@` or `.`. */
-function parseDomainList(raw: string): string[] {
-  return raw
-    .split(/[\s,]+/)
-    .map((d) => d.trim().toLowerCase().replace(/^[@.]+/, ''))
-    .filter((d) => d.length > 0);
-}
 import { parkedResultsIn, type ParkedResults } from '../modules/workspace/parked-results.js';
 import { AgentUploadStore, assertUploadsRootOutsideWorkspaces } from '../modules/workspace/agent-upload.store.js';
 import { AgentDownloadStore, type IAgentDownloadStore } from '../modules/workspace/agent-download.store.js';
@@ -126,7 +119,7 @@ import { PendingToolsService } from '../modules/tool-manuals/pending-tools.servi
 import { McpServerEditService } from '../modules/tool-manuals/mcp-server-edit.service.js';
 import { ToolDeleteService } from '../modules/tool-manuals/tool-delete.service.js';
 import { createInlineManualReader, createManualListReader, type ManualListReader } from '../modules/tool-manuals/index.js';
-import { createExternalManualReader } from '../modules/tool-registry/index.js';
+import { createExternalManualReader, createInternalManualReader } from '../modules/tool-registry/index.js';
 import {
   PluginIndexService,
   pluginFolderBelowRoot,
@@ -166,6 +159,7 @@ import { GitService } from '../modules/version-control/git/git.service.js';
 import { NodeGitRunner } from '../modules/version-control/git/node-git-runner.js';
 import { PullRequestService } from '../modules/version-control/git/pull-request.service.js';
 import { WorkspaceIdMutex, WorkspaceMutex } from '../modules/kb-fs/mutex.js';
+import { checkoutUnderRoot, leftoverIndexLockRemover } from '../modules/kb-fs/index.js';
 import { assertGitVersion } from '../modules/version-control/git/git-version.js';
 import { DiffService } from '../modules/diff/diff.service.js';
 import { DraftReviewLedger } from '../modules/diff/draft-review-ledger.js';
@@ -204,7 +198,10 @@ import {
   createTokenVerifier,
   createManualAuthMiddleware,
   createManualTokenVerifier,
+  internalOnlyRefusal,
+  answerOutageAsManualRoute,
 } from '../modules/tool-auth/tool-auth.middleware.js';
+import { ownCopyWithinLoopTime } from '../shared/loop-time-limit.js';
 import { unmeteredLlmUsage, type ILlmUsageMeter } from '../modules/tool-auth/llm-usage-meter.js';
 import { McpService } from '../modules/mcp/mcp.service.js';
 import { ManualInHand } from '../modules/mcp/manual-in-hand.js';
@@ -510,6 +507,37 @@ export interface CoreServices {
    */
   readExternalManual: ReturnType<typeof createExternalManualReader>;
   readInlineManual: ReturnType<typeof createInlineManualReader>;
+  /**
+   * Reads one caller's internal manual: the route `GET /agent/internal/utcp`
+   * answers with it, and {@link readInternalManualForBearer} reads through it.
+   */
+  readInternalManual: ReturnType<typeof createInternalManualReader>;
+  /**
+   * The internal manual for a bearer, read in process, for a deployment that
+   * builds an agent's client in this process: what `GET /agent/internal/utcp`
+   * answers for that bearer, without a request to itself. The bearer is
+   * resolved as the route's auth resolves it, when the read is made, and one
+   * the route refuses is refused by throwing a `BearerRefusedError` with the
+   * route's status and words. An outage behind that check, where the route
+   * answers 500, is thrown the same way, with the route's 500 and words and
+   * the failure as its `cause`: it is no verdict on the bearer, which stays
+   * good for another try. The answer is the caller's own copy, held to the
+   * in-process read limit (`shared/loop-time-limit.ts`); a read that passes
+   * it throws a `LoopTimeLimitError`.
+   */
+  readInternalManualForBearer: (bearer: string) => Promise<Awaited<ReturnType<ReturnType<typeof createInternalManualReader>>>>;
+  /**
+   * The external manual for a bearer, read in process: what
+   * `GET /agent/utcp` answers for that bearer, refused, copied and limited
+   * as {@link readInternalManualForBearer} is, an outage included.
+   */
+  readExternalManualForBearer: (bearer: string) => Promise<Awaited<ReturnType<ReturnType<typeof createExternalManualReader>>>>;
+  /**
+   * Hands a manual read in process to a tool client through the
+   * `direct-call` protocol: the one the hosted MCP endpoint uses. Register a
+   * `direct-call` template naming its `callableName` inside `carry`.
+   */
+  manualInHand: ManualInHand;
   mcpService: McpService;
   mcpAuthMiddleware: ReturnType<typeof createMcpAuthMiddleware>;
   mcpOAuthProvider: BevelOAuthProvider;
@@ -878,7 +906,20 @@ async function buildCoreServices(
   // against each other — a backup-reseed races a concurrent commit otherwise.
   // Keyed by the CANONICAL workspace id: a route's Express-decoded `:id` and
   // a tool's encoded one reserve the same clone (see `WorkspaceIdMutex`).
-  const workspaceMutex = new WorkspaceIdMutex(state.locks);
+  //
+  // Whoever is granted a checkout's lock first removes the `index.lock` a git
+  // process that died mid-write left there (a stop, a crash, a deadline's
+  // SIGKILL), or every later write to that branch would fail until a person
+  // deleted it. Removed only while no git command the runner started is
+  // running in that checkout, in this process or any other: see the
+  // checkout's flock in `kb-fs/git-dir.ts`.
+  const workspaceMutex = new WorkspaceIdMutex(
+    state.locks,
+    leftoverIndexLockRemover({
+      checkoutOf: checkoutUnderRoot(config.workspacesRoot, kbDirName),
+      log: logger('checkout-lock'),
+    }),
+  );
   /**
    * The knowledge base's ONE repository: every branch workspace is a worktree
    * of it (see `kb-repository.ts`). One instance, handed to the workspace
@@ -1024,6 +1065,9 @@ async function buildCoreServices(
     // setup screen after this object exists, and the setup-completion run is
     // the first thing that needs them.
     kbRepoUrl: () => repositorySource.url(),
+    // The phase's own index writes take the lock the git layer takes for its
+    // (see `workspaceMutex` above): one writer of a checkout's index at a time.
+    checkouts: workspaceMutex,
     workspacesRoot: config.workspacesRoot,
     // The same folder the workspace service sets aside into — see
     // `replacedWorkingCopiesRoot` above for why the two must agree.
@@ -1268,14 +1312,18 @@ async function buildCoreServices(
   // access lookups. (Change requests now store the author email directly, so
   // PullRequestService no longer depends on it for attribution.)
   // The allow-list is resolved, not read off the environment: it is settable
-  // from the setup screen alongside the SSO configuration it guards.
+  // from the setup screen alongside the SSO configuration it guards. A getter,
+  // so every check reads the list in effect and a save applies at the next
+  // sign-in, without a restart.
   const authService = new AuthService(
     db,
     {
       jwtSecret: config.jwtSecret,
       adminEmail: config.adminEmail,
       adminPassword: config.adminPassword,
-      allowedEmailDomains: parseDomainList(settings.resolve('allowedEmailDomains')),
+      get allowedEmailDomains() {
+        return settings.resolveAllowedEmailDomains();
+      },
       loginPasswordEnabled: config.loginPasswordEnabled,
     },
     ports.accountAdmission,
@@ -1858,6 +1906,10 @@ async function buildCoreServices(
     toolManuals: toolManualService,
     resolveUserEmail: async (userId) => (await authService.getUserById(userId))?.email,
   });
+  // The manuals this server reads in process reach a tool client through the
+  // `direct-call` protocol, by one function this graph registers, under a
+  // name of its own: for the MCP endpoint, and for a deployment (core services).
+  const manualInHand = new ManualInHand(registerCallable);
   const mcpService = new McpService(
     {
       // Loopback to our own REST tool surface — 127.0.0.1 (not localhost) to pin
@@ -1908,10 +1960,8 @@ async function buildCoreServices(
         const caller = await resolveManualCaller(bearer);
         return readInlineManual({ userId: caller.userId, connection: caller.connection }, slug);
       },
-      // The manuals those two read reach the tool client through the
-      // `direct-call` protocol, by one function this graph registers, under a
-      // name of its own.
-      manualInHand: new ManualInHand(registerCallable),
+      // The manuals those two read reach the tool client through it.
+      manualInHand,
     },
     // Pre-dispatch per-user credential check: the vault answers "has this caller
     // set it?" and the manual catalog answers "which user-scoped vars does this
@@ -2011,6 +2061,10 @@ async function buildCoreServices(
     async (userId) => (await authService.getUserById(userId))?.email,
     readOnlyHints,
   );
+  const readInternalManual = createInternalManualReader(
+    toolRegistry,
+    async (userId) => (await authService.getUserById(userId))?.email,
+  );
   const readInlineManual = createInlineManualReader({
     toolManuals: toolManualService,
     resolveUserEmail: async (userId) => (await authService.getUserById(userId))?.email,
@@ -2081,6 +2135,29 @@ async function buildCoreServices(
   const resolveManualCaller = createCallerResolver(
     createManualTokenVerifier(externalApiKeyService, internalTokenService, authService, mcpOAuthProvider, connectionIdentities),
   );
+  // The two manual routes' answers for a bearer, offered to a deployment as
+  // functions so that it never sends this process a request to itself: the
+  // bearer resolved as each route's auth resolves it (and, for the internal
+  // route, its source rule), an outage answered as that auth answers it, then
+  // the route's reader; each answer a copy of the caller's own, within the
+  // in-process read limit.
+  const resolveManualCallerAsRoute = answerOutageAsManualRoute(resolveManualCaller);
+  const readInternalManualForBearer = (bearer: string) =>
+    ownCopyWithinLoopTime(
+      (async () => {
+        const caller = await resolveManualCallerAsRoute(bearer);
+        const refused = internalOnlyRefusal(caller);
+        if (refused) throw refused;
+        return readInternalManual({ userId: caller.userId, connection: caller.connection, scope: caller.scope });
+      })(),
+    );
+  const readExternalManualForBearer = (bearer: string) =>
+    ownCopyWithinLoopTime(
+      (async () => {
+        const caller = await resolveManualCallerAsRoute(bearer);
+        return readExternalManual({ userId: caller.userId, connection: caller.connection });
+      })(),
+    );
 
   // Recovery-bot identity: a synthetic `recovery-bot@bevel.local` user
   // backing (a) the recovery agent's commit authorship and (b) the
@@ -2098,12 +2175,21 @@ async function buildCoreServices(
   // runs under the commit-worker lease, right before the worker starts (see
   // `withStartupTask` below). At boot, before the lease, it would reset rows
   // the outgoing process of a redeploy is still committing.
-  const reconcileQueue = () =>
-    pendingCommitsService.startupReconcile(
-      workspaceService.knownWorkspaces(),
-      { scan: (ws) => workspaceService.scanOrphanedPaths(ws.id) },
-      { email: recoveryBot.email, name: recoveryBot.name },
-    );
+  //
+  // Then every save escalated to a person is checked once: one whose bytes the
+  // shared repository already holds is cleared before any merge is asked for
+  // (`clearEscalatedCommits` never throws; what it cannot check it keeps).
+  const reconcileQueue = async () => {
+    try {
+      await pendingCommitsService.startupReconcile(
+        workspaceService.knownWorkspaces(),
+        { scan: (ws) => workspaceService.scanOrphanedPaths(ws.id) },
+        { email: recoveryBot.email, name: recoveryBot.name },
+      );
+    } finally {
+      await versionControlService.clearEscalatedCommits();
+    }
+  };
   const pendingCommitsWorker = new PendingCommitsWorker({
     service: pendingCommitsService,
     // The service IS the driver — passed directly rather than wrapped in a
@@ -2447,6 +2533,10 @@ async function buildCoreServices(
     readManualList,
     readExternalManual,
     readInlineManual,
+    readInternalManual,
+    readInternalManualForBearer,
+    readExternalManualForBearer,
+    manualInHand,
     mcpService,
     mcpAuthMiddleware,
     mcpOAuthProvider,

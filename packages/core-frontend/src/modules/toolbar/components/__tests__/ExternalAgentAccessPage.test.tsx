@@ -409,7 +409,7 @@ describe('API keys', () => {
     const list = await screen.findByRole('list', { name: 'Your API keys' });
     const items = within(list).getAllByRole('listitem');
     expect(items[0]).toHaveTextContent('Nightly pipeline');
-    expect(items[0]).toHaveTextContent('Never used');
+    expect(items[0]).toHaveTextContent('No calls on record');
     expect(within(list).getByText(/Revoked by an admin/)).toBeInTheDocument();
     expect(within(list).getByText(/· Disconnected/)).toBeInTheDocument();
   });
@@ -548,6 +548,7 @@ describe('Claude connections: always listed, always disconnectable', () => {
 
     const list = await within(row('keys-section')).findByRole('list', { name: 'Your Claude connections' });
     expect(list).toHaveTextContent('Claude: Ada');
+    expect(list).toHaveTextContent('No calls on record');
     // A Claude connection is not an API key: told apart by its stored kind, never its label.
     expect(screen.queryByRole('list', { name: 'Your API keys' })).not.toBeInTheDocument();
 

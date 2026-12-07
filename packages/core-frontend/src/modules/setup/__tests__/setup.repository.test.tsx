@@ -13,15 +13,16 @@ vi.mock('../services/setup.api', async () => {
   const actual = await vi.importActual<typeof import('../services/setup.api')>('../services/setup.api');
   return { ...actual, ...api };
 });
-vi.mock('../../settings/services/github-facade.api', () => ({
-  fetchGitHubFacade: vi.fn(),
-  rotateGitHubFacade: vi.fn(),
-  fetchMarketplaceRegistration: vi.fn(async () => false),
-  setMarketplaceRegistration: vi.fn(),
-}));
+// The Marketplace row's requests, answered at the network layer.
+vi.mock('../../../lib/api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../lib/api')>();
+  const { answeringMarketplace } = await import('../../../__tests__/marketplace-server');
+  return { ...real, authFetch: answeringMarketplace(real.authFetch) };
+});
 
 import { SetupScreen } from '../components/SetupScreen';
 import { RepositoryChangeNeedsConfirmation, SettingsProblems, type GitMode, type RepositoryStatus, type SettingStatus } from '../services/setup.api';
+import { saveButton } from '../../../__tests__/save-button';
 
 const KB = 'knowledge-base' as const;
 const setting = (key: string, extra: Partial<SettingStatus> = {}): SettingStatus => ({
@@ -79,7 +80,7 @@ function show(
 
 const tab = (name: string) => screen.getByRole('tab', { name });
 const address = () => screen.queryByLabelText('Repository address', { exact: false });
-const save = () => userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+const save = () => userEvent.click(saveButton());
 const saved = (mode: GitMode | null, configured: boolean) => ({
   restartRequired: false,
   complete: true,
@@ -175,10 +176,10 @@ describe('SetupScreen: saving a repository the deployment keeps', () => {
     await userEvent.type(address()!, 'https://git.example.com/acme/kb.git');
     await userEvent.click(screen.getByRole('button', { name: 'Test connection' }));
     await screen.findByText('The host turned that token down.');
-    expect(screen.getByRole('button', { name: 'Save and continue' })).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
 
     await userEvent.click(tab('Hexis takes care of it'));
-    expect(screen.getByRole('button', { name: 'Save and continue' })).toBeEnabled();
+    expect(saveButton()).toBeEnabled();
     await save();
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
   });
@@ -224,6 +225,8 @@ describe('SetupScreen: saving a repository reached by its address', () => {
     api.saveSettings.mockRejectedValue(new SettingsProblems({ gitToken: 'The host turned that token down.' }));
     show({ configured: true, mode: 'managed', variant: 'settings' });
     expect(tab('Hexis takes care of it')).toHaveAttribute('aria-selected', 'true');
+    // Something for the row's Save to send: it is off with nothing edited.
+    await userEvent.type(screen.getByLabelText('Knowledge folder', { exact: false }), 'Docs');
     await save();
     expect(await screen.findByText('The host turned that token down.')).toBeInTheDocument();
     expect(tab('Address and token')).toHaveAttribute('aria-selected', 'true');
@@ -274,7 +277,7 @@ describe('SetupScreen: moving a deployment to another repository', () => {
     expect(asked).toHaveTextContent('with no restart');
     // One refused attempt, and the save button waits for the answer.
     expect(api.saveSettings).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: 'Save and continue' })).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
   });
 
   it('sends the move once the admin has said yes, and nothing of the repository it leaves', async () => {
@@ -292,20 +295,23 @@ describe('SetupScreen: moving a deployment to another repository', () => {
 
   it('asks again for another move: a yes to one is not a yes to the next', async () => {
     asksFirst();
-    render(
+    const screenOn = (mode: 'token' | 'managed') => (
       <SetupScreen
         settings={settingsOf(true)}
         onSaved={() => {}}
         variant="settings"
-        repository={{ mode: 'token', chosen: 'token', modes: ['managed', 'github-app', 'token'] }}
-      />,
+        repository={{ mode, chosen: mode, modes: ['managed', 'github-app', 'token'] }}
+      />
     );
+    const { rerender } = render(screenOn('token'));
     await userEvent.click(tab('Hexis takes care of it'));
     await save();
     await question();
     await confirmMove();
     await screen.findByTestId('repository-changed');
     expect(api.saveSettings).toHaveBeenCalledTimes(2);
+    // The host's refresh: the deployment is on the way it moved to.
+    rerender(screenOn('managed'));
 
     // Another move, after a yes: its save carries no answer, and is asked.
     await userEvent.click(tab('Address and token'));
@@ -375,7 +381,7 @@ describe('SetupScreen: moving a deployment to another repository', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByTestId('repository-change-confirm')).toBeNull();
     expect(api.saveSettings).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: 'Save and continue' })).toBeEnabled();
+    expect(saveButton()).toBeEnabled();
   });
 
   it('asks nothing of a save that stays where the deployment is', async () => {

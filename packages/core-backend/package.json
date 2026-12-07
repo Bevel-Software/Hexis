@@ -1,6 +1,6 @@
 {
   "name": "@bevel-software/platform-core-backend",
-  "version": "0.44.0",
+  "version": "0.45.0",
   "description": "Open-source core backend of the Bevel platform: git-backed knowledge workspace, version control (branches/change requests/locks/SSE), skills, tools, secrets vault, access control and the remote MCP surface.",
   "type": "module",
   "main": "./dist/index.js",
@@ -42,6 +42,7 @@
     "test": "vitest run",
     "test:live": "vitest run .live.test",
     "probe:first-call": "tsx src/modules/mcp/first-call-probe.cli.ts",
+    "measure:access-map": "pnpm --filter @bevel-software/platform-shared --filter @bevel-software/platform-mcp-core run build && node --expose-gc --import tsx src/modules/access/__tests__/access-map-measure.cli.ts",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {

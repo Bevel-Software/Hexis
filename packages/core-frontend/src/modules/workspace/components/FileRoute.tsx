@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useWorkspace } from '../state/workspace.context';
 import { WorkspaceApiError } from '../services/workspace.api';
@@ -12,10 +12,13 @@ import {
   kbNodeUrl,
   fetchNodeWorkspacePath,
   fetchNodeId,
+  useFileNav,
 } from '../routing/kb-routes';
 import { Banner, Button, Surface, useLatestRef } from '../../../shared/components';
 import { FileViewer } from './FileViewer';
 import { appHostingPath, useRootClaims } from '../../../core/registry';
+import { ErrorScreen } from './ErrorScreen';
+import { DeletedFileNotice } from './DeletedFileNotice';
 
 type SyncError =
   | { kind: 'dirty'; current: string; target: string; dirtyFilenames: string[] }
@@ -63,6 +66,7 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
 
   const workspace = useWorkspace();
   const git = useGit();
+  const { openWorkspacePath } = useFileNav();
   const [error, setError] = useState<SyncError>(null);
   // True while a manual Retry is re-fetching, so the button can disable itself
   // and avoid stacking concurrent reads on a double-click.
@@ -554,6 +558,19 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
    */
   const resolvingId = segmentIsId && pathFromUrl === '';
 
+  /**
+   * Someone else deleted the file on screen (`OpenTab.deletedBy`): its tab
+   * stays, and the page says so in its place until the person closes it.
+   * Ahead of the loading state, which a marked tab whose bytes were
+   * invalidated would otherwise sit in for good.
+   */
+  const deletedTab =
+    workspace.activeTab?.deletedBy &&
+    openFilePath === pathFromUrl &&
+    workspaceBranch === branchFromUrl
+      ? workspace.activeTab
+      : null;
+
   const loadingFile =
     !error &&
     !goneBranch &&
@@ -572,8 +589,9 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
           : bootstrapFailure ? 'bootstrap-failed'
             : statusUnknown ? 'git-status-failed'
               : error ? error.kind
-                : loadingFile ? 'loading'
-                  : 'viewer';
+                : deletedTab ? 'deleted'
+                  : loadingFile ? 'loading'
+                    : 'viewer';
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { trace('screen', { screen, loadingFile }); }, [screen, loadingFile, traceOn]);
 
@@ -731,6 +749,24 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
     );
   }
 
+  if (deletedTab?.deletedBy) {
+    const tab = deletedTab;
+    return (
+      <DeletedFileNotice
+        fileName={basename(tab.path)}
+        branch={branchFromUrl}
+        deletedBy={deletedTab.deletedBy}
+        edits={tab.isDirty ? tab.content : null}
+        onClose={async () => {
+          // The person has seen the edits; closing is their answer.
+          const { closed, newActivePath } = await workspace.closeTab(tab, { skipConfirm: true });
+          // Lands as a delete of your own does, replacing this entry.
+          if (closed) openWorkspacePath(newActivePath ?? '', { replace: true });
+        }}
+      />
+    );
+  }
+
   // The URL names a file and the viewer has nothing to show yet — a bootstrap,
   // a git status or the read itself is still in flight. Say which file is
   // coming. The viewer's "Open a page to start reading." is for a URL that
@@ -763,31 +799,4 @@ function describeError(err: unknown): { status: number | null; message: string }
     status: err instanceof WorkspaceApiError ? err.status : null,
     message: err instanceof Error ? err.message : String(err),
   };
-}
-
-/**
- * One frame for the four full-screen states this route can end in.
- *
- * They said the same thing four different ways before — four copies of the
- * centring, four hand-rolled buttons, four type scales. Every sentence they
- * carried is preserved verbatim, including the dirty-branch explanation;
- * only the chrome is shared.
- */
-function ErrorScreen({
-  title,
-  role,
-  children,
-}: {
-  title: string;
-  role?: 'alert';
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex h-full w-full items-center justify-center bg-canvas px-6">
-      <div role={role} className="max-w-md space-y-3 text-center">
-        <h2 className="text-head text-ink">{title}</h2>
-        {children}
-      </div>
-    </div>
-  );
 }
