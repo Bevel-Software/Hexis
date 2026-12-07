@@ -9,3 +9,5 @@
 export { useMarketplaceRegistration } from './useMarketplaceRegistration';
 export { isSettingsNavPath, registrySettingsPages, useMenuSections, useSettingsNavPaths } from './settings-nav-items';
 export type { MenuSections } from './settings-nav-items';
+// Which row of the Deployment page arrives open: the setup form decides it for the rows it holds.
+export { RowArrival } from './row-arrival';
