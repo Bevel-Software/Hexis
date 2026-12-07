@@ -6,9 +6,11 @@
  * response a document (`format: document` on its `outputs` schema), and this
  * wrapper runs the call with the response kept as bytes (`captureBinaryResponse`
  * in mcp-core) and hands the bytes to the same file readers `read_file` uses:
- * the same extractors, limits and cache, the same `[extracted text of …]` header
+ * the same extractors and limits, the same `[extracted text of …]` header
  * and `[page N]` / `[slide N]` / `[sheet: Name]` markers. An image or other
  * binary answer becomes the one-line description such a file gets, never bytes.
+ * The extraction is not kept: the composition root reads the file through a
+ * service with no cache, so each call fetches and extracts it again.
  *
  * The response names the file it is (`Content-Disposition`), or its media type
  * says what kind it is, or its first bytes do; the marker names that file. A

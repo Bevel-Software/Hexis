@@ -1880,8 +1880,11 @@ async function buildCoreServices(
   // people read: a staged file of theirs, or a knowledge-base file their access
   // lets them read (core's single-path read verdict, asked by their email).
   // A file a tool call answers with, read as `read_file` reads one: the same
-  // extension-to-reader registry over the same extraction service and cache.
-  const documentResponseReaders = createFileReaderRegistry(docExtractService);
+  // extension-to-reader registry over the same extractor, and no extraction
+  // cache: the file is the other service's, not the knowledge base's, so its
+  // text is not kept there and reading it again, or its next part, extracts
+  // it again.
+  const documentResponseReaders = createFileReaderRegistry(new DocExtractService(null, documentExtractor));
   const fileBodies = fileBodyReader({
     workspaces: workspaceService,
     access: accessControl,
