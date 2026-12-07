@@ -7,6 +7,7 @@ import { deploymentSettings } from '../database/index.js';
 import {
   DEFAULT_KB_LAYOUT,
   type KbLayout,
+  parseRetentionWindow,
   validateBranchModel,
   validateKbLayout,
   validateKbRootName,
@@ -16,7 +17,6 @@ import { TokenCrypto } from '../../shared/token-crypto.js';
 import { parseEmailDomainList } from '../../shared/email-domains.js';
 import type { Followed, ISignal, SignalTopic } from '../../contracts/state/index.js';
 import { assertKbDirNameFree, hasControlCharacter } from '../kb-fs/index.js';
-import { parseRetentionWindow } from '../audit/index.js';
 import { normalizeIssuerUrl } from './oidc-check.js';
 import { GIT_MODES, isGitMode } from './repository-source.js';
 
@@ -443,9 +443,10 @@ export const CORE_SETTINGS: SettingDef[] = [
     /**
      * How long the Audit log keeps an agent's events: a number of days, or
      * — blank, zero, negative — forever. Read at every prune, so it applies
-     * without a restart. The window's rule lives with the audit service and
-     * is applied here on save and there on every read, so the environment
-     * variable is held to exactly what the Deployment page is. A blanked
+     * without a restart. The window's one rule (`parseRetentionWindow`, in
+     * platform-shared) is applied here on save, by the audit service on every
+     * read and by the Deployment page to say what is in force, so the
+     * environment variable is held to exactly what the Deployment page is. A blanked
      * field clears the stored value, which is how "forever" is chosen back.
      */
     key: 'auditRetentionDays',

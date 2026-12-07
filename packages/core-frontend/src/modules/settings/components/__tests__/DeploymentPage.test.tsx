@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { AdminContext, type AdminContextValue } from '../../../admin/state/admin.context';
-import { KbInitFailed } from '../../../setup/services/setup.api';
+import { AdminContext, type AdminContextValue } from '../../../admin';
 import { AppRegistryContext, EMPTY_REGISTRY, type AppRegistry } from '../../../../core/registry';
 
 /**
@@ -10,9 +9,30 @@ import { AppRegistryContext, EMPTY_REGISTRY, type AppRegistry } from '../../../.
  * the same fields the setup gate shows), a non-admin gets told this is not
  * theirs, and a failed status load offers a retry instead of a blank page.
  * The form's own behaviour is covered by the setup suite — same component.
+ *
+ * The setup module is driven at the network layer, not through its files: the
+ * page asks for its status and the form saves the way they do in the app.
+ * `server.status` and `server.save` answer those requests, one Response each;
+ * anything else the page asks is answered 404.
  */
 
-const apiMock = vi.hoisted(() => ({ fetchSetupStatus: vi.fn(), saveSettings: vi.fn() }));
+const server = vi.hoisted(() => ({
+  status: vi.fn<() => Promise<Response>>(),
+  save: vi.fn<() => Promise<Response>>(),
+}));
+vi.mock('../../../../lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../lib/api')>()),
+  authFetch: vi.fn(async (input: RequestInfo | URL) => {
+    if (input === '/api/setup/status') return server.status();
+    if (input === '/api/setup/settings') return server.save();
+    return new Response('{}', { status: 404 });
+  }),
+}));
+
+const answer = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const ok = (body: unknown) => answer(200, body);
+
 // The Marketplace section reads the registration state on mount, and the
 // credentials only once its drawer opens — the count is asserted below.
 const facadeMock = vi.hoisted(() => ({
@@ -26,13 +46,8 @@ const facadeMock = vi.hoisted(() => ({
 }));
 vi.mock('../../services/github-facade.api', () => facadeMock);
 
-vi.mock('../../../setup/services/setup.api', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  fetchSetupStatus: apiMock.fetchSetupStatus,
-  saveSettings: apiMock.saveSettings,
-}));
-
 import { DeploymentPage } from '../DeploymentPage';
+import { saveButton, findSaveButton } from '../../../../__tests__/save-button';
 
 function admin(isAdmin: boolean): AdminContextValue {
   return { isAdmin } as AdminContextValue;
@@ -69,12 +84,13 @@ const WITH_PANEL: AppRegistry = { ...EMPTY_REGISTRY, deploymentPanel: WorkspaceP
 
 describe('DeploymentPage', () => {
   beforeEach(() => {
-    apiMock.fetchSetupStatus.mockReset();
-    apiMock.fetchSetupStatus.mockResolvedValue(COMPLETE_STATUS);
+    server.status.mockReset();
+    server.status.mockImplementation(async () => ok(COMPLETE_STATUS));
+    server.save.mockReset();
   });
 
   it('shows whether the single sign-on configuration is verified', async () => {
-    apiMock.fetchSetupStatus.mockResolvedValue({ ...COMPLETE_STATUS, oidcVerification: 'unverified' });
+    server.status.mockImplementation(async () => ok({ ...COMPLETE_STATUS, oidcVerification: 'unverified' }));
     renderPage(admin(true));
     expect(await screen.findByTestId('oidc-verification')).toHaveTextContent(
       'Unverified — sign in once to confirm',
@@ -105,16 +121,14 @@ describe('DeploymentPage', () => {
     renderPage(admin(true));
     const section = await screen.findByTestId('marketplace-deployment-section');
     expect(section).toHaveAttribute('id', 'marketplace');
-    expect(screen.getByRole('heading', { name: 'Marketplace' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Marketplace' })).toBe(section);
     expect(screen.getByText('Register this deployment with your Claude organization')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Skip for now' })).toBeNull();
-    // After the settings fields, and BEFORE "Save and continue": the button is
-    // the last thing on the page, so a reader meets this section before the
-    // control that leaves the screen. The button is tied to the form it sits
-    // outside of by `form=`.
-    const save = screen.getByRole('button', { name: 'Save and continue' });
-    expect(save.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
-    expect(save).toHaveAttribute('form', 'setup-settings-form');
+    // A row after the form's rows, and outside every form: no Save sends it.
+    const save = saveButton();
+    expect(save.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(section.closest('form')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save and continue' })).toBeNull();
     expect(await screen.findByRole('button', { name: 'Mark as registered' })).toBeInTheDocument();
     expect(facadeMock.fetchGitHubFacade).not.toHaveBeenCalled();
   });
@@ -127,13 +141,13 @@ describe('DeploymentPage', () => {
   it('renders the distribution panel last on the page, after the form and its save button', async () => {
     renderPage(admin(true), WITH_PANEL);
     const panel = await screen.findByRole('region', { name: 'Workspace' });
-    const save = await screen.findByRole('button', { name: 'Save and continue' });
+    const save = await findSaveButton();
     expect(save.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByTestId('deployment-panel')).toContainElement(panel);
   });
 
   it('keeps the distribution panel when the settings cannot be loaded', async () => {
-    apiMock.fetchSetupStatus.mockRejectedValueOnce(new Error('down'));
+    server.status.mockImplementationOnce(async () => answer(500, { error: 'down' }));
     renderPage(admin(true), WITH_PANEL);
     expect(await screen.findByText(/Couldn't load the deployment settings/)).toBeInTheDocument();
     // A way out of the deployment must not depend on its settings being readable.
@@ -168,7 +182,7 @@ describe('DeploymentPage', () => {
     try {
       renderPage(admin(true), { ...EMPTY_REGISTRY, deploymentPanel: BrokenPanel });
       expect(await screen.findByText('Provider address')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Save and continue' })).toBeInTheDocument();
+      expect(saveButton()).toBeInTheDocument();
       const slot = screen.getByTestId('deployment-panel');
       expect(slot).toHaveTextContent(/workspace panel couldn.t be shown/);
       expect(slot).toHaveTextContent(/rest of this page is unaffected/);
@@ -185,7 +199,7 @@ describe('DeploymentPage', () => {
     expect(screen.queryByTestId('marketplace-deployment-section')).toBeNull();
     // Never fetched, not merely never rendered: the page already told them
     // this is not theirs, so a request nothing renders is pure noise.
-    expect(apiMock.fetchSetupStatus).not.toHaveBeenCalled();
+    expect(server.status).not.toHaveBeenCalled();
   });
 
   it('a failed refresh after an awaiting-restart save keeps the form AND the notice', async () => {
@@ -193,17 +207,16 @@ describe('DeploymentPage', () => {
     // not trade the confirmation of what was saved for a load error — the
     // form stays mounted with its restart notice, and the banner above it
     // says "refresh", not "load", with a retry.
-    apiMock.saveSettings.mockResolvedValue({
-      restartRequired: true,
-      complete: false,
-      awaitingRestart: true,
-      settings: COMPLETE_STATUS.settings,
-    });
+    server.save.mockImplementation(async () =>
+      ok({ restartRequired: true, complete: false, awaitingRestart: true, settings: COMPLETE_STATUS.settings }),
+    );
     renderPage(admin(true));
     await screen.findByText('Provider address');
-    apiMock.fetchSetupStatus.mockRejectedValueOnce(new Error('down'));
+    server.status.mockImplementationOnce(async () => answer(500, { error: 'down' }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    // A row's Save sends an edit: there has to be one.
+    fireEvent.change(screen.getByLabelText('Provider address'), { target: { value: 'https://login.example.com' } });
+    fireEvent.click(saveButton('Single sign-on'));
 
     expect(await screen.findByText(/needs a restart/)).toBeInTheDocument();
     expect(await screen.findByText(/Couldn't refresh the deployment settings/)).toBeInTheDocument();
@@ -215,36 +228,37 @@ describe('DeploymentPage', () => {
   it('an out-of-date status answer cannot bring back a failure a retry cleared', async () => {
     const WRITE_REFUSED = { kind: 'write-refused' as const, cause: 'Grant the token push access, then retry.' };
     const FAILED = { ...COMPLETE_STATUS, complete: false, kbInit: WRITE_REFUSED };
-    apiMock.fetchSetupStatus.mockResolvedValueOnce(FAILED);
+    server.status.mockImplementationOnce(async () => ok(FAILED));
     renderPage(admin(true));
     await screen.findByTestId('kb-init-failure');
 
     // The refresh after a failed save is slow to answer…
-    let answerStale!: (s: unknown) => void;
-    apiMock.fetchSetupStatus.mockReturnValueOnce(new Promise((r) => (answerStale = r)));
-    apiMock.saveSettings.mockRejectedValueOnce(new KbInitFailed(WRITE_REFUSED));
-    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
-    await waitFor(() => expect(apiMock.fetchSetupStatus).toHaveBeenCalledTimes(2));
+    let answerStale!: (s: Response) => void;
+    server.status.mockImplementationOnce(() => new Promise((r) => (answerStale = r)));
+    server.save.mockImplementationOnce(async () => answer(500, { kbInit: WRITE_REFUSED }));
+    fireEvent.change(screen.getByLabelText('Provider address'), { target: { value: 'https://login.example.com' } });
+    fireEvent.click(saveButton('Single sign-on'));
+    await waitFor(() => expect(server.status).toHaveBeenCalledTimes(2));
 
     // …a retry succeeds meanwhile, and its refresh answers first.
-    apiMock.fetchSetupStatus.mockResolvedValueOnce(COMPLETE_STATUS);
-    apiMock.saveSettings.mockResolvedValueOnce({ ...COMPLETE_STATUS, restartRequired: false });
+    server.status.mockImplementationOnce(async () => ok(COMPLETE_STATUS));
+    server.save.mockImplementationOnce(async () => ok({ ...COMPLETE_STATUS, restartRequired: false }));
     fireEvent.click(await screen.findByRole('button', { name: 'Retry initialization' }));
-    await waitFor(() => expect(apiMock.fetchSetupStatus).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(server.status).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(screen.queryByTestId('kb-init-failure')).toBeNull());
 
-    await act(async () => answerStale(FAILED));
+    await act(async () => answerStale(ok(FAILED)));
     expect(screen.queryByTestId('kb-init-failure')).toBeNull();
   });
 
   it('offers a retry when the status cannot be loaded, and the retry fetches again', async () => {
-    apiMock.fetchSetupStatus.mockRejectedValueOnce(new Error('down'));
+    server.status.mockImplementationOnce(async () => answer(500, { error: 'down' }));
     renderPage(admin(true));
     expect(await screen.findByText(/Couldn't load the deployment settings/)).toBeInTheDocument();
-    expect(apiMock.fetchSetupStatus).toHaveBeenCalledTimes(1);
+    expect(server.status).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(apiMock.fetchSetupStatus).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(server.status).toHaveBeenCalledTimes(2));
     // The second answer (the beforeEach default) is the real settings.
     expect(await screen.findByText('Provider address')).toBeInTheDocument();
   });

@@ -4,3 +4,5 @@
  * layout and free to move. Export what another module needs; nothing more.
  */
 export { useSetupStatus } from './hooks/useSetupStatus';
+/** How a closed Deployment row that holds an edit says so: every row's, the settings module's included. */
+export { unsavedStatus, type RowStatusText } from './utils/row-status';
