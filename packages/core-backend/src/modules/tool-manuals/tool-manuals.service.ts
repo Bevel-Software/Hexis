@@ -1138,6 +1138,10 @@ export class ToolManualService implements IToolManualService {
       // log that nobody browsing the catalog can see.
       invalid.push({
         path: m.path,
+        // That the namespace is taken, possibly by a manual the writer cannot
+        // see, is the one thing this says, and is a decided exception to "A
+        // Guard's Answer Is a Disclosure" (Juan Viera, 2026-12-07): no owner,
+        // folder, path, name or content of the other manual.
         // Neither the manual's name nor the namespace it resolved to is
         // repeated: both are the author's text put through a transform, and a
         // reason carries none of it (see `describeManualFault`). `path` says
@@ -1207,9 +1211,9 @@ export class ToolManualService implements IToolManualService {
           out[slot] = null;
           invalid.push({
             path: parsed[slot]!.path,
-            reason:
-              'this manual shares its secret-variable namespace with another manual, and which one keeps it ' +
-              'could not be decided just now — it is left out until it can be.',
+            // Says nothing of the other manual: its owner may not read it,
+            // and the incumbent, who wrote nothing, must not learn of it.
+            reason: 'this manual could not be checked just now — it is left out until it can be.',
           });
         }
         continue;

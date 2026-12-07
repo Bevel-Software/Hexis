@@ -226,6 +226,11 @@ describe('two people, one tool id, each in their own personal plugin', () => {
     expect(await servedTo(svc, 'zzz@x.eu')).toEqual([]);
     expect((await reportedTo(svc, 'aaa@x.eu')).map((i) => i.path)).toEqual([AAA]);
     expect((await reportedTo(svc, 'zzz@x.eu')).map((i) => i.path)).toEqual([ZZZ]);
+    // Neither owner learns of the other's tool: the reason speaks of their own only.
+    for (const who of ['aaa@x.eu', 'zzz@x.eu']) {
+      const [told] = await reportedTo(svc, who);
+      expect(told!.reason).not.toMatch(/another|other manual|cannot see|shares|namespace/);
+    }
   });
 
   test('one person with no clash keeps their tool even when no history is wired', async () => {
