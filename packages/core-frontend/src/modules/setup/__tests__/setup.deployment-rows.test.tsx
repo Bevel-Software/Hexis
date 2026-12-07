@@ -237,9 +237,20 @@ describe('a row’s Save bar', () => {
     api.saveSettings.mockRejectedValue(
       new SettingsProblems({ oidcClientSecret: 'The provider rejected the application ID or secret.' }),
     );
-    const scrolled = vi.fn();
+    // What each scrolled element said when it was scrolled: a scroll that runs
+    // before the notice is drawn brings up an empty answer, which is no answer.
+    const scrolledText: string[] = [];
+    const scrolled = vi.fn(function (this: Element) {
+      scrolledText.push(this.textContent ?? '');
+    });
     const scrollIntoView = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = scrolled;
+    // The next frame may come before React draws the answer, as it did in a
+    // browser at 1440 by 900; here it comes at once.
+    const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      callback(0);
+      return 0;
+    });
     try {
       show();
       const secret = screen.getByLabelText('Application secret');
@@ -266,8 +277,12 @@ describe('a row’s Save bar', () => {
       expect(notice.compareDocumentPosition(barOf('Single sign-on')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       // Brought up above the stuck bar rather than left under it.
       await waitFor(() => expect(scrolled.mock.contexts).toContain(notice.parentElement));
+      // On the FIRST refusal, and with the reason already in it.
+      const atScroll = scrolled.mock.contexts.indexOf(notice.parentElement);
+      expect(scrolledText[atScroll]).toContain('The provider rejected the application ID or secret.');
     } finally {
       Element.prototype.scrollIntoView = scrollIntoView;
+      frame.mockRestore();
     }
   });
 

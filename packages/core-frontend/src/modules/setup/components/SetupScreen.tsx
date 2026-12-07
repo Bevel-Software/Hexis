@@ -553,6 +553,13 @@ export function SetupScreen({
   const noticeRef = useRef<HTMLDivElement>(null);
   /** Each form row's answer to its save, just above its Save bar (Deployment page only). */
   const rowAnswers = useRef<Partial<Record<Section, HTMLDivElement | null>>>({});
+  /** Where the last save's answer is brought into view: a new object per save, so the same place twice scrolls twice. */
+  const [scrollTo, setScrollTo] = useState<{ to: 'notices' | Section } | null>(null);
+  useEffect(() => {
+    if (!scrollTo) return;
+    const answer = scrollTo.to === 'notices' ? noticeRef.current : rowAnswers.current[scrollTo.to];
+    answer?.scrollIntoView?.({ block: 'nearest' });
+  }, [scrollTo]);
   /**
    * The connection test: what the host last said about the answers on screen,
    * cleared by an edit to one of them, with an answer that lands after such
@@ -1432,9 +1439,10 @@ export function SetupScreen({
       // the rows takes the reader there.
       // A row's answer is the last thing above its bar, which stays at the
       // bottom of the window while the row runs past it: brought up, it is
-      // read above the bar rather than under it.
-      if (toNotices) requestAnimationFrame(() => noticeRef.current?.scrollIntoView({ block: 'nearest' }));
-      else if (row !== null) requestAnimationFrame(() => rowAnswers.current[row]?.scrollIntoView?.({ block: 'nearest' }));
+      // read above the bar rather than under it. It scrolls once the answer
+      // is drawn (the effect on `scrollTo`), never on a frame that can come
+      // first: a first refusal's notice is not on the page until then.
+      setScrollTo(toNotices ? { to: 'notices' } : row !== null ? { to: row } : null);
     }
   }
 
