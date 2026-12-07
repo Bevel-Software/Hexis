@@ -319,12 +319,13 @@ describe('the read tools on a draft with no checkout', () => {
       forget: async (_ws: string, p: string) => void rows.delete(p),
       savesOf: async (ws: string) => (ws === WS ? [...rows.values()] : []),
     };
+    const released: string[] = [];
     const versionControl = {
       acquireLock: async (_w: string, b: string, p: string) => ({ acquired: true, lock: { branch: b, path: p, holderUserId: ME.id, holderName: 'Me', acquiredAt: 'a', lastHeartbeatAt: 'a', expiresAt: 'b' } }),
       heartbeatLock: async () => ({ acquiredAt: 'a' }),
-      releaseLock: async () => {
-        throw new Error('a draft with no checkout queues no commit');
-      },
+      // A change that stands is let go as a person's save to the draft is: the service queues no commit for
+      // a draft with no checkout, and tells every open page of the file.
+      releaseLock: async (_w: string, _b: string, p: string) => void released.push(p),
       releaseLockNoCommit: async () => undefined,
       releaseLockUntouched: async () => undefined,
     };
@@ -348,12 +349,13 @@ describe('the read tools on a draft with no checkout', () => {
       forget: async (_ws: string, p: string) => void rows.delete(p),
       savesOf: async (ws: string) => (ws === WS ? [...rows.values()] : []),
     };
+    const released: string[] = [];
     const versionControl = {
       acquireLock: async (_w: string, b: string, p: string) => ({ acquired: true, lock: { branch: b, path: p, holderUserId: ME.id, holderName: 'Me', acquiredAt: 'a', lastHeartbeatAt: 'a', expiresAt: 'b' } }),
       heartbeatLock: async () => ({ acquiredAt: 'a' }),
-      releaseLock: async () => {
-        throw new Error('a draft with no checkout queues no commit');
-      },
+      // A change that stands is let go as a person's save to the draft is: the service queues no commit for
+      // a draft with no checkout, and tells every open page of the file.
+      releaseLock: async (_w: string, _b: string, p: string) => void released.push(p),
       releaseLockNoCommit: async () => undefined,
       releaseLockUntouched: async () => undefined,
     };
@@ -365,6 +367,8 @@ describe('the read tools on a draft with no checkout', () => {
     // The file is gone; its folder stays, held by its placeholder.
     expect(rows.get('KnowledgeBase/Fresh/only.md')?.blobId).toBeNull();
     expect(rows.get('KnowledgeBase/Fresh/.gitkeep')?.blobId).toEqual(expect.any(String));
+    // The delete is let go as a save, so a page showing the file hears of it.
+    expect(released).toContainEqual(expect.stringMatching(/(^|\/)KnowledgeBase\/Fresh\/only\.md$/));
     const listed = (await call(base, 'list_files', { path: 'KnowledgeBase' })) as { body: unknown };
     expect(JSON.stringify(listed.body)).toContain('Fresh');
     expect(await exists(workspaceDir())).toBe(false);

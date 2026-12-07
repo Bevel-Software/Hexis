@@ -45,11 +45,11 @@ export interface StoreLockingOptions extends DraftWriteDeps {
  * into the store and the file's save into the database (`draft_saves`), as
  * the person whose lock it is; nothing is written to a disk and no folder is
  * made. A read is of the draft now: its commit with its saves. A change that
- * stands is released as a person's save to such a draft is
- * (`releaseLock`): it queues no commit, since the bundler commits the
- * draft's saves, and it announces the file to every open page. A failed change
- * puts each file's earlier save back, as a checkout's discard puts the file
- * back.
+ * stands is released as a person's save to such a draft is (`releaseLock`):
+ * no commit is queued, since the bundler commits the draft's saves, and every
+ * open page of the file is told, so a page showing a deleted file says so.
+ * A failed change puts each file's earlier save back, as a checkout's discard
+ * puts the file back.
  */
 export class StoreLockingFilesystem extends LockingFilesystem {
   /**
@@ -59,13 +59,6 @@ export class StoreLockingFilesystem extends LockingFilesystem {
    */
   // eslint-disable-next-line bevel/no-worker-local-state -- lives as long as this filesystem does, which is one tool call's: what its own discard puts back
   private readonly before = new Map<string, DraftSaveRecord | null>();
-  /**
-   * The files a batch's commit made its own (`commitBatch`): the batch then
-   * lets them go with the release a checkout uses for a clean tree, and here
-   * that release is the one a save's change gets, so the files are announced.
-   */
-  // eslint-disable-next-line bevel/no-worker-local-state -- lives as long as this filesystem does, which is one tool call's: the batch's own files until it releases them
-  private readonly stood = new Set<string>();
   private readonly writer: DraftWriter;
 
   constructor(
@@ -239,23 +232,18 @@ export class StoreLockingFilesystem extends LockingFilesystem {
 
   /** The batch's saves are recorded already; the bundler makes them a commit. */
   protected override async commitBatch(_summary: string, paths: string[]): Promise<Change | null> {
-    for (const p of paths) {
-      const key = this.key(p);
-      this.before.delete(key);
-      this.stood.add(key);
-    }
+    for (const p of paths) this.before.delete(this.key(p));
     return null;
   }
 
-  /**
-   * The change stands: released as a person's save to this draft is, which
-   * queues no commit here and tells every open page of the file — a delete
-   * among them, so a page showing the file says it was deleted.
-   */
   protected override async releaseSaved(inputPath: string): Promise<void> {
     for (const key of this.changedAt(inputPath)) this.before.delete(key);
-    this.stood.delete(this.key(inputPath));
     await super.releaseSaved(inputPath);
+  }
+
+  /** A batch's file its "commit" holds is a save that stands, released as one. */
+  protected override releaseCommitted(inputPath: string): Promise<void> {
+    return this.releaseSaved(inputPath);
   }
 
   /**
@@ -271,14 +259,8 @@ export class StoreLockingFilesystem extends LockingFilesystem {
     await this.untouchedRelease(inputPath);
   }
 
-  /**
-   * Put the file's earlier save back (or none, for a file the commit holds as
-   * it was), then let the lock go. A file a batch's commit made its own has
-   * nothing to put back: its change stands, and it is released as one.
-   */
+  /** Put the file's earlier save back (or none, for a file the commit holds as it was), then let the lock go. */
   protected override async releaseDiscarding(inputPath: string): Promise<void> {
-    const abs = this.inRepo(inputPath);
-    if (abs !== null && this.stood.has(this.writer.keyOf(abs, inputPath))) return this.releaseSaved(inputPath);
     await this.putBack(inputPath);
     await this.untouchedRelease(inputPath);
   }
