@@ -17,6 +17,7 @@ describe('dispositionFilename, as a response is read', () => {
     expect(dispositionFilename('attachment; filename="report;final.md"', 'extended')).toBe('report;final.md');
     expect(dispositionFilename(`attachment; filename*=UTF-8''bad%ZZ.md; filename="plain.md"`, 'extended')).toBe('plain.md');
     expect(dispositionFilename(`attachment; filename*=UTF-8''bad%ZZ.md`, 'extended')).toBe('bad%ZZ.md');
+    expect(dispositionFilename(`attachment; filename*=UTF-8''; filename*=UTF-8''bad%ZZ.md`, 'extended')).toBe('bad%ZZ.md');
   });
 
   it('names nothing when the header names nothing', () => {

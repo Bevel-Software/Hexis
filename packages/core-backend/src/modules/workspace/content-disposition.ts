@@ -37,7 +37,7 @@ export function dispositionFilename(disposition: string, prefer: 'first' | 'exte
   return (
     named.find((n) => n.extended && n.decoded)?.name ??
     named.find((n) => !n.extended && n.name !== null)?.name ??
-    named.find((n) => n.extended)?.name ??
+    named.find((n) => n.extended && n.name !== null)?.name ??
     null
   );
 }
