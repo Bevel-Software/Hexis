@@ -1,4 +1,5 @@
 import { and, count, desc, eq, isNotNull, isNull, lt, max, min, or, type SQL } from 'drizzle-orm';
+import { parseRetentionWindow } from '@bevel-software/platform-shared';
 import { logger } from '../../shared/logging.js';
 import type { Database } from '../database/index.js';
 import { agentConnections, agentEvents, externalApiKeys, oauthTokens, users } from '../database/index.js';
@@ -10,7 +11,6 @@ import {
   isUuid,
   pagePrincipalId,
   parsePagePrincipalId,
-  parseRetentionWindow,
   type AgentEventInput,
   type AgentEventPage,
   type AgentEventView,
