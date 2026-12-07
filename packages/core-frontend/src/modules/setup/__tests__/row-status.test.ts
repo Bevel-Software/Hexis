@@ -55,7 +55,7 @@ describe('the status of a closed row', () => {
   });
 
   it('Audit log: a value the audit runtime does not read as whole days is kept forever, as it is there', () => {
-    for (const raw of ['1e2', '0x10', '30.0', '-5', ' 7 days']) {
+    for (const raw of ['1e2', '0x10', '30.0', '-5', ' 7 days', '100000001', '9'.repeat(400)]) {
       expect(auditStatus(raw).text).toBe('Default, records kept forever');
     }
     expect(auditStatus(' 30 ').text).toBe('Records kept 30 days');

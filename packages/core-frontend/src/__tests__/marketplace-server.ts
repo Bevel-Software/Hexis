@@ -47,21 +47,32 @@ function json(body: unknown): Response {
 }
 
 /** `next`, with the Marketplace routes answered by {@link marketplaceServer}. */
+/** The server's Marketplace routes, by `METHOD path`, each with the answer it gives. */
+const ROUTES: Record<string, (init: RequestInit | undefined) => Response> = {
+  'GET /api/github-facade/registration': () => json({ registered: marketplaceServer.registered }),
+  'PUT /api/admin/github-facade/registration': (init) => {
+    marketplaceServer.registered = (JSON.parse(String(init?.body)) as { registered?: unknown }).registered === true;
+    return json({ registered: marketplaceServer.registered });
+  },
+  'GET /api/admin/github-facade': () => json(CREDENTIALS),
+  'POST /api/admin/github-facade/rotate': () => json(CREDENTIALS),
+};
+
+/**
+ * `next`, with the Marketplace routes answered by {@link marketplaceServer}.
+ * Only those exact routes are answered; any other request, a Marketplace
+ * path with another verb included, goes on to `next`, so a wrong call is not
+ * hidden behind a made-up success. Every request under the Marketplace's
+ * paths is recorded, answered or not.
+ */
 export function answeringMarketplace(next: AuthFetch): AuthFetch {
   return async (input, init, opts) => {
     const path = pathOf(input);
-    if (!path.startsWith('/api/github-facade') && !path.startsWith('/api/admin/github-facade')) {
-      return next(input, init, opts);
+    const request = `${(init?.method ?? 'GET').toUpperCase()} ${path}`;
+    if (path.startsWith('/api/github-facade') || path.startsWith('/api/admin/github-facade')) {
+      marketplaceServer.requests.push(request);
     }
-    const method = (init?.method ?? 'GET').toUpperCase();
-    marketplaceServer.requests.push(`${method} ${path}`);
-    if (path.endsWith('/registration')) {
-      if (method === 'PUT') {
-        marketplaceServer.registered = (JSON.parse(String(init?.body)) as { registered?: unknown }).registered === true;
-      }
-      return json({ registered: marketplaceServer.registered });
-    }
-    // The connection's credentials: read, or rotated.
-    return json(CREDENTIALS);
+    const route = ROUTES[request];
+    return route ? route(init) : next(input, init, opts);
   };
 }

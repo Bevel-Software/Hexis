@@ -633,4 +633,11 @@ describe('retentionDaysFrom', () => {
     expect(retentionDaysFrom('1.5')).toBeNull();
     expect(retentionDaysFrom('lots')).toBeNull();
   });
+
+  it('keeps forever a window longer than a date can reach back, so the pruner never builds an invalid cutoff', () => {
+    expect(retentionDaysFrom('100000000')).toBe(100_000_000);
+    expect(Number.isNaN(new Date(Date.now() - 100_000_000 * 24 * 60 * 60_000).getTime())).toBe(false);
+    expect(retentionDaysFrom('100000001')).toBeNull();
+    expect(retentionDaysFrom('9'.repeat(400))).toBeNull();
+  });
 });
