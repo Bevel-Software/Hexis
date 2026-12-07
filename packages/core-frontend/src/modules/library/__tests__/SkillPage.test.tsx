@@ -239,8 +239,8 @@ const auth = {
 } as AuthContextValue;
 
 // The page's id-link resolver (`useNodeIdNav`) reads the current branch off
-// this context; the tests never follow an id-link, so a minimal stub is all
-// the provider needs to be.
+// this context; the id-link tests need only that branch, so a minimal stub is
+// all the provider needs to be.
 const git = {
   status: { branch: 'main', hasUpstream: true, unmergedFromUpstream: false },
   branches: [],
@@ -349,11 +349,13 @@ function libraryValue(
 type Bus = NonNullable<ReturnType<typeof useEventBus>>;
 
 /**
- * A test double for the event bus. The merge outcome only reaches the page this
- * way — the POST that starts it acks 202 and returns long before git has run —
- * so a test that never emits is a test of an apply that never finished, which
- * is itself worth asserting. The page and the change boxes read it through
- * version control's entry (`useEventBus`); `harness` hands it there.
+ * A test double for the event bus. The merge outcome reaches the page this way,
+ * with a state poll behind it in case an event is lost: the POST that starts it
+ * acks 202 and returns long before git has run. So a test that never emits, and
+ * shows that poll no merged or closed request, is a test of an apply that never
+ * finished, which is itself worth asserting. The page and the change boxes
+ * read it through version control's entry (`useEventBus`); `harness` hands it
+ * there.
  */
 function makeFakeBus() {
   const handlers: Record<string, ((e: VersionControlEvent) => void)[]> = {};
@@ -1533,8 +1535,9 @@ describe('SkillPage: deciding on a change', () => {
 
   /**
    * Someone landed the same edit first, so this file already reads as proposed.
-   * Both verdicts act on the WHOLE change request, so neither may be offered
-   * from a panel with nothing to show.
+   * On this page Decline cancels the whole change request, and Approve consents
+   * to this file's change and applies the request once no other file waits, so
+   * neither may be offered from a panel with nothing to show.
    */
   it('withholds both verdicts when the file already reads as proposed', async () => {
     // Branch copy identical to main ⇒ the hook reports an overtaken proposal.

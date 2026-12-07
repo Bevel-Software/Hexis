@@ -266,9 +266,11 @@ export function ChangeBox({
             </Button>
           )}
           {/* Neither verdict is offered against a file with nothing to show:
-              declining kills the WHOLE request, and approving consents to a
-              change this panel is not displaying. "Read the whole change" is
-              the honest route to that decision. Approve binds this file only;
+              declining takes this file's change out of the request on a
+              file's own page and cancels the whole request on a skill's page,
+              and approving consents to a change this panel is not displaying.
+              "Read the whole change" is the honest route to that decision.
+              Approve binds this file only;
               the request applies once no other file waits. After a press that
               found other files waiting it reads Apply: another viewer may
               approve them meanwhile, and only a new press can tell. */}

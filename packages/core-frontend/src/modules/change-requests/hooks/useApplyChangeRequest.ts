@@ -94,10 +94,14 @@ export interface ApplyChangeRequest {
  *    whatever its type — which is precisely the case the skill page is built for, since a
  *    SKILL.md inside a plugin folder inherits that folder's `access.md`. Going
  *    straight to merge is refused with "Waiting on approval for …". So the
- *    owner's click records the approvals FIRST, then merges. Files the caller
- *    is not eligible for are skipped rather than treated as failures: the gate
- *    is the authority on whether what remains is enough, and it reports what is
- *    still outstanding by name.
+ *    owner's click records approvals FIRST, then merges. Which approvals
+ *    depends on the mode of `apply`. Without a file (the dialog's Apply): every
+ *    file the gate binds. Files the caller is not eligible for are skipped
+ *    rather than treated as failures: the gate is the authority on whether what
+ *    remains is enough, and it reports what is still outstanding by name. With
+ *    a file (the box under that file): that file only. A refusal of it is
+ *    reported instead of skipped, and no merge starts while the gate still
+ *    waits on another file.
  *
  * 2. **The merge is asynchronous.** `POST …/merge` acks 202 and runs the merge
  *    in the background, because gate re-validation plus `gh pr merge` can
