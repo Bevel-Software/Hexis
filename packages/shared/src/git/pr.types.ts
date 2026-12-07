@@ -217,17 +217,18 @@ export interface FileApprovalEntry {
  * Per-file approval state the PR viewer needs to render the approval badge,
  * the Approve button, and the merge gate.
  *
- * `eligibleApprovers` lists everyone who could approve this file at the PR
- * head SHA, derived from the access tree (`roles.yaml` + `access.md`). A
- * file is approved when any non-author user holding one of those roles (or
- * directly named) submits a non-stale approval. The built-in role `everyone`
- * means any signed-in approver is eligible.
+ * `eligibleApprovers` lists everyone who could approve this file, derived
+ * from the access tree (`roles.yaml` + `access.md`) at `origin/<baseBranch>`,
+ * the request's target — never its head, which its author could edit. A file
+ * is approved when anyone holding one of those roles (or directly named)
+ * submits a non-stale approval, the request's author included:
+ * `isSelfApproval` marks such an approval, it does not discount it. The
+ * built-in role `everyone` means any signed-in approver is eligible.
  *
  * A MOVED file (one with a `previousPath`) is gated at both ends, as an
  * addition at its path and a deletion at its previous one: it is approved
  * only once each end that has approvers has a non-stale approval from one of
- * its own. Its `eligibleApprovers` name both folders' owners to a viewer who
- * may read the previous path, and the path's owners alone to anyone else.
+ * its own. Its `eligibleApprovers` name both folders' owners.
  */
 export interface FileApprovalState {
   path: string;
@@ -235,7 +236,7 @@ export interface FileApprovalState {
    * Roles + direct user grants that confer write access on this file under
    * the access tree at `origin/<baseBranch>`. `roles` may include the
    * built-in role `everyone`. For a moved file, the previous path's are
-   * included only when the viewer may read that path. Whether the merge gate
+   * included too. Whether the merge gate
    * binds the file is `inMergeGate`, not the emptiness of this list.
    */
   eligibleApprovers: {
@@ -276,8 +277,7 @@ export interface FileApprovalState {
    * that is not moved: true iff the viewer may write its path. For a moved
    * file: `writesPreviousPath || (writesPath && previousPathSettled)`, where
    * the previous path is settled when it has no approvers or one of them has
-   * approved the current head, and counts as settled only for a viewer who
-   * may read it. Approving is not always completing: see
+   * approved the current head. Approving is not always completing: see
    * `viewerApprovalLeavesWaiting`. The frontend uses this to gate the
    * Approve button — without it, the button shows for any user whenever the
    * eligible-roles list is non-empty, which is misleading because most users
