@@ -66,7 +66,7 @@ export {
 export { RipgrepPatternMatcher, type RipgrepPatternMatcherOptions } from './ripgrep-search.js';
 export { assertRipgrep } from './ripgrep-version.js';
 // Reached by other modules; exported here so they stop importing the files.
-export { isTextBytes } from './file-readers/text-reader.js';
+export { extensionForMime, isTextBytes } from './file-readers/text-reader.js';
 export { isUntouchedStarterPage, knowledgeFolderIsNew } from './first-run.js';
 export type { FirstRunStarter, FirstRunStarterSource, MayRead } from './first-run.js';
 export type { DraftSaveRows, StoreReadFiles, WorkspaceReadPlace, WorkspaceService } from './workspace.service.js';

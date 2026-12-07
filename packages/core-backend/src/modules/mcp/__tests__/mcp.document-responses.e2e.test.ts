@@ -110,6 +110,8 @@ interface Served {
   name?: string;
 }
 
+const MP4 = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0xff, 0xfe]);
+
 const FILES: Record<string, Served> = {
   pdf: { bytes: xrefPdf('Quarterly figures', { damage: false }), type: 'application/pdf', name: 'Quarterly Report.pdf' },
   docx: { bytes: docx('A memo about prices'), type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', name: 'Memo.docx' },
@@ -121,7 +123,10 @@ const FILES: Record<string, Served> = {
   // No name, no media type: the bytes alone say what it is.
   'bare-pptx': { bytes: pptx('Found by its bytes') },
   image: { bytes: PNG, type: 'image/png', name: 'logo.png' },
-  video: { bytes: Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0xff, 0xfe]), type: 'video/mp4', name: 'clip.mp4' },
+  video: { bytes: MP4, type: 'video/mp4', name: 'clip.mp4' },
+  // No name: the media type alone says what it is.
+  'bare-video': { bytes: MP4, type: 'video/mp4' },
+  'zip-typed-docx': { bytes: docx('Typed as a package'), type: 'application/zip' },
   damaged: { bytes: xrefPdf('gone', { damage: true }), type: 'application/pdf', name: 'Broken.pdf' },
 };
 
@@ -342,6 +347,16 @@ describe('a tool whose response is a document, called through the MCP endpoint',
     expect(image).not.toContain('iVBOR');
     const video = toolText(await client.callTool({ name: 'FILES_read_document', arguments: { itemId: 'video' } }));
     expect(video).toBe('[clip.mp4 is a binary file (video/mp4, 10 bytes) — not readable as text.]');
+  });
+
+  it('names a response that gives no file name by its media type, from the table read_file describes a file by', async () => {
+    const platform = await startPlatform();
+    const client = await connect(platform.baseUrl);
+    const video = toolText(await client.callTool({ name: 'FILES_read_document', arguments: { itemId: 'bare-video' } }));
+    expect(video).toBe('[document.mp4 is a binary file (video/mp4, 10 bytes) — not readable as text.]');
+    // A package's media type says less than its bytes do, so the bytes still decide.
+    const packaged = toolText(await client.callTool({ name: 'FILES_read_document', arguments: { itemId: 'zip-typed-docx' } }));
+    expect(packaged).toMatch(/^\[extracted text of document\.docx — /);
   });
 
   it('answers a damaged document with the refusal read_file gives', async () => {

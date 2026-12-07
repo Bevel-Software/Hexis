@@ -185,9 +185,9 @@ read, before anything is sent.
 When an http call answers with a file (a PDF, a Word file, a deck), set the
 tool's `outputs` to `{ type: string, format: document }`: the agent gets the
 text `read_file` gives for that file, and an image or other binary file as a
-one-line description. Declare `offset` and `limit` integer inputs to read a
-long file in pages: the platform takes them off the call. A file over 50 MB is
-refused, naming the limit.
+one-line description. Declare integer inputs `offset` and `limit`, in
+characters as in `read_file`, to read a long file in parts: the platform takes
+them off the call. A file over 50 MB is refused, naming the limit.
 
 ### Adding a third-party tool
 

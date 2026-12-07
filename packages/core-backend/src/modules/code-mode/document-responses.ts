@@ -21,7 +21,7 @@
  * same way. A tool without the declaration passes through untouched.
  */
 import { BINARY_RESPONSE_MAX_BYTES, captureBinaryResponse, type BinaryResponseMeta } from '@bevel-software/platform-mcp-core';
-import type { ReadResult } from '../workspace/index.js';
+import { extensionForMime, type ReadResult } from '../workspace/index.js';
 
 /** The JSON-schema `format` a tool's `outputs` carries to say "the response is a file; give the agent its text". */
 export const DOCUMENT_FORMAT = 'document';
@@ -70,33 +70,22 @@ export function documentResponsePlan(tool: ToolLike | null | undefined): Documen
   return { offset: 'offset' in properties, limit: 'limit' in properties };
 }
 
-/** Extensions the file readers know, by the media type a response may name. Parameters and case are ignored. */
-const EXTENSION_BY_MEDIA_TYPE: Record<string, string> = {
-  'application/pdf': '.pdf',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
-  'application/vnd.oasis.opendocument.text': '.odt',
-  'application/vnd.oasis.opendocument.presentation': '.odp',
-  'application/vnd.oasis.opendocument.spreadsheet': '.ods',
-  'application/msword': '.doc',
-  'application/vnd.ms-powerpoint': '.ppt',
-  'application/vnd.ms-excel': '.xls',
-  'message/rfc822': '.eml',
-  'image/png': '.png',
-  'image/jpeg': '.jpg',
-  'image/gif': '.gif',
-  'image/webp': '.webp',
-  'text/plain': '.txt',
-  'text/markdown': '.md',
-  'text/csv': '.csv',
-  'application/json': '.json',
-};
+/** Extensions of the text kinds a response may name. Every other kind is named by the file readers' own table. */
+const TEXT_EXTENSION_BY_MEDIA_TYPE = new Map([
+  ['text/plain', '.txt'],
+  ['text/markdown', '.md'],
+  ['text/csv', '.csv'],
+  ['application/json', '.json'],
+]);
 
-/** The extension a media type names, or '' when it names none the readers know. */
+/** Media types that say "some bytes" or "some package" and no more: the bytes say which, so these name no extension. */
+const GENERIC_MEDIA_TYPES = new Set(['application/octet-stream', 'application/zip']);
+
+/** The extension a media type names, or '' when it names none the readers know. Parameters and case are ignored. */
 function extensionOfMediaType(contentType: string | undefined): string {
   const mediaType = (contentType ?? '').split(';')[0]!.trim().toLowerCase();
-  return EXTENSION_BY_MEDIA_TYPE[mediaType] ?? '';
+  if (GENERIC_MEDIA_TYPES.has(mediaType)) return '';
+  return TEXT_EXTENSION_BY_MEDIA_TYPE.get(mediaType) ?? extensionForMime(mediaType) ?? '';
 }
 
 /** The lowercased extension of a file name, dot included, or '' when it has none. */
