@@ -1,0 +1,253 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, test, type Page } from '@playwright/test';
+import { compile } from 'tailwindcss';
+import { build, type Rollup } from 'vite';
+
+/**
+ * The Deployment page's closed rows, in a real browser.
+ *
+ * Two things the unit suite's happy-dom cannot answer, because it lays
+ * nothing out and gives `<summary>` no keyboard behaviour of its own:
+ *
+ *  - whether the page, every row closed, fits one screen at 1440 by 900,
+ *    700 by 900 and 375 by 812, with nothing running out sideways;
+ *  - whether each row's head is one Tab stop, Enter and Space open and close
+ *    it, opening one closes the open one, and focus stays on the head.
+ *
+ * So they are asked of Chromium, over the REAL page (`DeploymentPage` with
+ * its form, Marketplace row and "What agents are told"), with the app's own
+ * stylesheet compiled for it. What the page asks the server is answered at
+ * the network, where the server would answer it (Round-Trip Through the Real
+ * Intermediary).
+ */
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const ORIGIN = 'http://deploy.test';
+
+/** The page, bundled for a browser once per run. */
+let pageBundle: string | undefined;
+async function bundle(): Promise<string> {
+  if (pageBundle) return pageBundle;
+  const built = (await build({
+    configFile: false,
+    root: path.resolve(here, 'fixtures'),
+    logLevel: 'silent',
+    esbuild: { jsx: 'automatic' },
+    define: { 'process.env.NODE_ENV': '"production"' },
+    build: {
+      write: false,
+      minify: false,
+      lib: { entry: path.resolve(here, 'fixtures/deployment-page.tsx'), formats: ['iife'], name: 'DeploymentPage', fileName: () => 'deployment.js' },
+      rollupOptions: { output: { inlineDynamicImports: true } },
+    },
+  })) as Rollup.RollupOutput | Rollup.RollupOutput[];
+  const outputs = Array.isArray(built) ? built : [built];
+  const chunk = outputs.flatMap((o) => o.output).find((o): o is Rollup.OutputChunk => o.type === 'chunk');
+  if (!chunk) throw new Error('the page bundle produced no chunk');
+  pageBundle = chunk.code;
+  return pageBundle;
+}
+
+/** The app's stylesheet (Tailwind and the design tokens), built for every class the bundle names. */
+let stylesheet: string | undefined;
+async function css(): Promise<string> {
+  if (stylesheet) return stylesheet;
+  const themeDir = path.resolve(here, '../src/shared/theme');
+  const tailwindCss = require.resolve('tailwindcss/index.css');
+  const compiled = await compile(`@import 'tailwindcss';\n@import './index.css';\n`, {
+    base: themeDir,
+    loadStylesheet: async (id, base) => {
+      const file = id === 'tailwindcss' ? tailwindCss : path.resolve(base, id);
+      return { path: file, base: path.dirname(file), content: readFileSync(file, 'utf8') };
+    },
+  });
+  const candidates = Array.from(new Set((await bundle()).split(/[\s"'`,;{}()<>=]+/).filter(Boolean)));
+  stylesheet = compiled.build(candidates);
+  return stylesheet;
+}
+
+const setting = (key: string, section: string, value: string, extra: Record<string, unknown> = {}) => ({
+  key,
+  section,
+  source: value ? 'stored' : 'unset',
+  value,
+  configured: value !== '',
+  secret: false,
+  restartToApply: false,
+  ...extra,
+});
+
+/**
+ * A deployment that is set up, each row showing the longer of the saved
+ * statuses the Specification's table words for it: the provider still to
+ * verify (with its dot), no retention, no description, Marketplace off, and a
+ * long repository address. A row is as tall as its status wraps, so this is
+ * the page with nothing being edited at its tallest, short of a longer address.
+ */
+const STATUS = {
+  complete: true,
+  awaitingRestart: false,
+  isAdmin: true,
+  oidcVerification: 'unverified',
+  settings: [
+    setting('kbRepoUrl', 'knowledge-base', 'https://github.com/acme-corporation/company-knowledge-base.git'),
+    setting('gitToken', 'knowledge-base', '', { secret: true, configured: true, value: undefined, source: 'stored' }),
+    setting('defaultBranch', 'knowledge-base', 'main'),
+    setting('protectedBranches', 'knowledge-base', 'main'),
+    setting('oidcIssuerUrl', 'sign-in', 'https://login.example.com'),
+    setting('oidcClientId', 'sign-in', 'hexis'),
+    setting('oidcClientSecret', 'sign-in', '', { secret: true, configured: true, value: undefined }),
+    setting('oidcProviderLabel', 'sign-in', 'Okta'),
+    setting('auditRetentionDays', 'audit', ''),
+  ],
+};
+
+const INSTRUCTIONS = {
+  instructions: 'You are connected to this knowledge base.',
+  header: 'You are connected to this knowledge base.',
+  preamble: '',
+  toolPrefixLine: 'Search this knowledge base.',
+  toolPrefix: 'Search this knowledge base.',
+  truncated: false,
+  preambleChars: 0,
+  toolPrefixTruncated: false,
+  toolPrefixChars: 0,
+  unterminatedComment: false,
+};
+
+/** What the server answers, by path. Anything else is a 404, so a request nobody expected shows. */
+const ROUTES: Record<string, unknown> = {
+  '/api/setup/status': STATUS,
+  '/api/github-facade/registration': { registered: false },
+  '/api/agent/instructions': INSTRUCTIONS,
+};
+
+const TITLES = [
+  'Knowledge, skills & tools',
+  'Single sign-on',
+  'Audit log',
+  'Marketplace',
+  'What agents are told',
+] as const;
+
+async function mount(page: Page, size: { width: number; height: number }) {
+  await page.setViewportSize(size);
+  const [script, style] = await Promise.all([bundle(), css()]);
+  await page.route(`${ORIGIN}/**`, async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/deployment') {
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><html><head><style>${style}</style><style>html,body,#root{height:100%;margin:0}</style></head><body><div id="root"></div></body></html>`,
+      });
+    }
+    if (pathname === '/deployment.js') return route.fulfill({ contentType: 'text/javascript', body: script });
+    if (pathname in ROUTES) return route.fulfill({ contentType: 'application/json', body: JSON.stringify(ROUTES[pathname]) });
+    return route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
+  });
+  await page.goto(`${ORIGIN}/deployment`);
+  await page.addScriptTag({ url: `${ORIGIN}/deployment.js` });
+  await page.evaluate(() => window.mountDeploymentPage());
+  // Every row has said its status: the page is as it settles.
+  await expect(page.getByTestId('row-status')).toHaveCount(TITLES.length);
+}
+
+/** The head of the row with this title. */
+const head = (page: Page, title: string) =>
+  page.locator('details[name="deployment"]', { has: page.locator(`summary :text-is("${title}")`) }).locator('> summary');
+const isOpen = (page: Page, title: string) =>
+  page.locator('details[name="deployment"]', { has: page.locator(`summary :text-is("${title}")`) })
+    .evaluate((el) => (el as HTMLDetailsElement).open);
+/** The title of the row whose head has focus, or null. */
+const focusedHead = (page: Page) =>
+  page.evaluate(() => {
+    const el = document.activeElement;
+    if (el?.tagName !== 'SUMMARY') return null;
+    const id = el.parentElement?.getAttribute('aria-labelledby');
+    return id ? (document.getElementById(id)?.textContent ?? null) : null;
+  });
+
+// Bundling the page with vite takes most of this, more under a parallel run.
+test.setTimeout(120_000);
+// This file's tests run in order, in one worker, so the page (the whole
+// Deployment page, much larger than the other suites' entries) is bundled
+// once per run, not once per test at the same time as the other suites'.
+test.describe.configure({ mode: 'default' });
+
+for (const size of [
+  { width: 1440, height: 900 },
+  { width: 700, height: 900 },
+  { width: 375, height: 812 },
+]) {
+  test(`every row closed, the page fits one screen at ${size.width} by ${size.height}, nothing sideways`, async ({ page }) => {
+    await mount(page, size);
+    const rows = page.locator('details[name="deployment"]');
+    await expect(rows).toHaveCount(TITLES.length);
+    for (const title of TITLES) expect(await isOpen(page, title)).toBe(false);
+
+    const fit = await page.evaluate(() => {
+      // The page scrolls in its shell (`PageShell`'s column), not the document.
+      const shell = document.querySelector('#root > div') as HTMLElement;
+      const rows = Array.from(document.querySelectorAll('details[name="deployment"]'));
+      return {
+        innerHeight: window.innerHeight,
+        innerWidth: window.innerWidth,
+        lastRowBottom: rows.at(-1)!.getBoundingClientRect().bottom,
+        shellScrolls: shell.scrollHeight > shell.clientHeight,
+        shellSideways: shell.scrollWidth > shell.clientWidth,
+        documentSideways: document.documentElement.scrollWidth > window.innerWidth,
+        // A status cut short: its text wider than the box that holds it.
+        cut: Array.from(document.querySelectorAll('[data-testid="row-status"] > span:last-child'))
+          .filter((el) => el.scrollWidth > el.clientWidth + 1)
+          .map((el) => el.textContent),
+      };
+    });
+    expect(fit.lastRowBottom).toBeLessThanOrEqual(fit.innerHeight);
+    expect(fit.shellScrolls).toBe(false);
+    expect(fit.shellSideways).toBe(false);
+    expect(fit.documentSideways).toBe(false);
+    expect(fit.cut).toEqual([]);
+  });
+}
+
+test('each head is one Tab stop; Enter and Space open and close a row, one open at a time, focus kept on the head', async ({ page }) => {
+  await mount(page, { width: 1440, height: 900 });
+
+  // Closed rows: Tab goes from head to head, nothing in between.
+  await head(page, TITLES[0]).focus();
+  for (const title of TITLES.slice(1)) {
+    await page.keyboard.press('Tab');
+    expect(await focusedHead(page)).toBe(title);
+  }
+
+  // Enter opens the focused row; focus stays on its head.
+  await head(page, 'Single sign-on').focus();
+  await page.keyboard.press('Enter');
+  expect(await isOpen(page, 'Single sign-on')).toBe(true);
+  expect(await focusedHead(page)).toBe('Single sign-on');
+
+  // Space on another head opens that row and closes the one that was open.
+  await head(page, 'Audit log').focus();
+  await page.keyboard.press('Space');
+  expect(await isOpen(page, 'Audit log')).toBe(true);
+  expect(await isOpen(page, 'Single sign-on')).toBe(false);
+  expect(await focusedHead(page)).toBe('Audit log');
+
+  // And Space again closes it, focus still on the head.
+  await page.keyboard.press('Space');
+  expect(await isOpen(page, 'Audit log')).toBe(false);
+  expect(await focusedHead(page)).toBe('Audit log');
+
+  // Enter on the first head, then on the last: still one open at a time.
+  await head(page, TITLES[0]).focus();
+  await page.keyboard.press('Enter');
+  await head(page, 'What agents are told').focus();
+  await page.keyboard.press('Enter');
+  expect(await isOpen(page, 'What agents are told')).toBe(true);
+  for (const title of TITLES.slice(0, -1)) expect(await isOpen(page, title)).toBe(false);
+  expect(await focusedHead(page)).toBe('What agents are told');
+});
