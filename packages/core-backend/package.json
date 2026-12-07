@@ -42,6 +42,7 @@
     "test": "vitest run",
     "test:live": "vitest run .live.test",
     "probe:first-call": "tsx src/modules/mcp/first-call-probe.cli.ts",
+    "measure:access-map": "pnpm --filter @bevel-software/platform-shared --filter @bevel-software/platform-mcp-core run build && node --expose-gc --import tsx src/modules/access/__tests__/access-map-measure.cli.ts",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {

@@ -33,6 +33,29 @@ earlier release added for it — the Skills & Tools sidebar shows that root as
 a file tree now); write a `plugin.json` into every plugin folder that predates
 the manifest. Each is idempotent, so a second start writes nothing.
 
+### A git lock file left by a stopped server is removed (0.46+)
+
+From 0.46 a lock file git left in a branch's working copy when the server
+was stopped mid-write (`index.lock`) is removed by the next write to that
+branch, instead of making every write to it fail until someone deletes it.
+Each git command the server runs there now holds a lock on the working copy
+(`flock`, part of util-linux, which the image ships) for as long as it runs,
+and the file is removed only while none does.
+
+- **Stop the old version before the new one starts.** A version before 0.46
+  runs git without that lock. Left running beside 0.46 — a deployer that
+  starts the new container, waits for it to be healthy and only then stops
+  the old one (a rolling update) — its git can be writing a lock file that
+  0.46 takes for a leftover and removes, which can damage that branch's
+  working copy. The normal `docker compose pull app && up -d` flow already
+  replaces the container. Turn rolling updates off for this one release, or
+  stop the app first. The same holds for rolling back to a version before
+  0.46. Later upgrades need nothing of the kind.
+- **Every container that mounts the volumes runs on one host**, as the
+  shipped compose files have it. The lock does not reach a container on
+  another machine that shares the volume over a file system that does not
+  pass locks between machines.
+
 ### The `spills` volume is no longer used (0.44+)
 
 Until 0.43 a tool result too large to return was saved in a folder of its own

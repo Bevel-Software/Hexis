@@ -85,7 +85,7 @@ describe('MarketplaceSection', () => {
     const user = userEvent.setup();
     mount('settings');
     const section = await screen.findByTestId('marketplace-deployment-section');
-    expect(within(section).getByRole('heading', { name: 'Marketplace' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Marketplace' })).toBe(section);
     const strip = await openDrawer(user);
     expect(strip).toHaveAttribute('aria-roledescription', 'carousel');
 

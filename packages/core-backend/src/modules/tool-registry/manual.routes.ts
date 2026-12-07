@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import express, { type Request, type RequestHandler } from 'express';
+import express, { type RequestHandler } from 'express';
 import { UtcpManualSerializer } from '@utcp/sdk';
 import { declaresWrite, type IToolRegistry, type ToolManualContext, type UtcpTool } from './tool.contract.js';
-import { createCallerScope, requireInternalSource, type ReadCaller } from '../tool-auth/index.js';
+import { createCallerScope, requireInternalSource, type ReadCaller, type ToolAuth } from '../tool-auth/index.js';
 import { ConnectionScope } from '../agent-scope/index.js';
 import type { IToolReadOnlyHints } from './read-only-hints.contract.js';
 import { deepFreeze } from '../../shared/deep-freeze.js';
@@ -132,7 +132,7 @@ export function createExternalManualReader(
   registry: IToolRegistry,
   resolveUserEmail?: ResolveUserEmail,
   readOnlyHints?: Pick<IToolReadOnlyHints, 'apply'>,
-): (caller: ReadCaller) => Promise<ReturnType<typeof toManual>> {
+): (caller: ReadCaller) => Promise<Manual> {
   const context = contextBuilder(resolveUserEmail);
   const manualOf = validatedManuals();
   return async (caller) => {
@@ -144,6 +144,38 @@ export function createExternalManualReader(
     const scope = ctx.connectionScope ?? ConnectionScope.myself();
     const offered = tools.filter((t) => scope.allowsPlatformTool(t.name));
     return manualOf(readOnlyHints ? readOnlyHints.apply(offered) : offered);
+  };
+}
+
+/** A caller of the internal manual: who, as which connection, and with which scope. */
+export interface InternalReadCaller extends ReadCaller {
+  /** Absent is write: the in-app agent's token. */
+  scope?: ToolAuth['scope'];
+}
+
+/**
+ * Reads one caller's internal manual: the platform's own tools as the in-app
+ * agent's client gets them, the answer of `GET /agent/internal/utcp`. The
+ * composition root builds one and hands it to that route and to the read it
+ * offers a deployment for a bearer, as {@link createExternalManualReader} is
+ * for the external manual: one reader, so the two cannot answer differently.
+ *
+ * Who may ask is the route's concern (`requireInternalSource`); this answers
+ * whoever it is handed.
+ */
+export function createInternalManualReader(
+  registry: IToolRegistry,
+  resolveUserEmail?: ResolveUserEmail,
+): (caller: InternalReadCaller) => Promise<Manual> {
+  const context = contextBuilder(resolveUserEmail);
+  const manualOf = validatedManuals();
+  return async (caller) => {
+    const ctx = await context(caller);
+    // The same offer as the external manual: the in-app agent acts as a
+    // person (Myself), and a bot's internal token as that bot.
+    const scope = ctx.connectionScope ?? ConnectionScope.myself();
+    const internal = (await registry.listInternal(ctx)).filter((t) => scope.allowsPlatformTool(t.name));
+    return manualOf(caller.scope === 'read' ? internal.filter((t) => !declaresWrite(t)) : internal);
   };
 }
 
@@ -170,26 +202,20 @@ export function createManualRoutes(
     resolveUserEmail,
     readOnlyHints,
   ),
+  /**
+   * The reader `GET /agent/internal/utcp` answers with. The composition root
+   * passes the one it also offers a deployment as a read for a bearer.
+   * Absent, the route reads through the services above.
+   */
+  readInternalManual: ReturnType<typeof createInternalManualReader> = createInternalManualReader(registry, resolveUserEmail),
 ): express.Router {
   const router = express.Router();
-
-  // The per-caller context, built once per request.
-  const contextOf = contextBuilder(resolveUserEmail);
-  const context = (req: Request): Promise<ToolManualContext> =>
-    contextOf({ userId: req.toolAuth?.userId, connection: req.toolAuth?.connection });
-  const internalManualOf = validatedManuals();
 
   router.get('/agent/utcp', manualAuth, async (req, res) => {
     res.json(await readExternalManual({ userId: req.toolAuth?.userId, connection: req.toolAuth?.connection }));
   });
   router.get('/agent/internal/utcp', manualAuth, requireInternalSource, async (req, res) => {
-    const ctx = await context(req);
-    // The same offer as the external manual: the in-app agent acts as a
-    // person (Myself), and a bot's internal token as that bot.
-    const scope = ctx.connectionScope ?? ConnectionScope.myself();
-    const internal = (await registry.listInternal(ctx)).filter((t) => scope.allowsPlatformTool(t.name));
-    const tools = req.toolAuth?.scope === 'read' ? internal.filter((t) => !declaresWrite(t)) : internal;
-    res.json(internalManualOf(tools));
+    res.json(await readInternalManual({ userId: req.toolAuth?.userId, connection: req.toolAuth?.connection, scope: req.toolAuth?.scope }));
   });
 
   return router;

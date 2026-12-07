@@ -245,3 +245,21 @@ describe('dispatchMetaTool answers a failed chain', () => {
     expect(saved).toEqual([JSON.stringify({ result: 'x'.repeat(5_000), logs: [] }, null, 2)]);
   });
 });
+
+/**
+ * The `timeout` an MCP client reads in `tools/list` is the only place a caller
+ * learns that the limit also bounds every tool call made inside the chain (a
+ * call there may run as long as the chain has left, not a fixed 30 s). The
+ * text is asserted literally, on the schema the client is sent, so reverting
+ * it to a bare "Timeout in ms" fails here.
+ */
+describe('call_tool_chain timeout parameter', () => {
+  it('says it bounds the whole chain and every tool call inside it', async () => {
+    const { codeModeMetaTools } = await import('../meta-tools.js');
+    const chain = codeModeMetaTools('KNOWLEDGE_BASE').find((t) => t.name === 'call_tool_chain');
+    const timeout = (chain?.inputSchema.properties as Record<string, { description?: string }>).timeout;
+    expect(timeout?.description).toBe(
+      'Timeout in ms for the whole chain, every tool call inside it included (default 30000, max 120000).',
+    );
+  });
+});
