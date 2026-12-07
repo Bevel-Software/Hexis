@@ -12,11 +12,10 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { createMcpRoutes } from '../mcp.routes.js';
 import { McpService } from '../mcp.service.js';
 import { fakeParkedResults } from '../../../__tests__/parked-results.js';
+import { realFileReaders } from '../../../__tests__/real-readers.js';
+import { xrefPdf } from '../../../__tests__/synthetic-pdf.js';
 import { createManualRoutes, ToolRegistry } from '../../tool-registry/index.js';
-import { DocExtractService } from '../../workspace/file-readers/doc-extract.service.js';
-import { WorkerDocumentExtractor } from '../../workspace/file-readers/extract-in-worker.js';
-import { createFileReaderRegistry } from '../../workspace/file-readers/file-reader.registry.js';
-import { xrefPdf } from '../../workspace/file-readers/__tests__/fixtures/damaged-pdf.js';
+import { DocExtractService, WorkerDocumentExtractor, type FileReaderRegistry } from '../../workspace/index.js';
 
 /**
  * A tool that answers with a file, over the real MCP transport: an `http` tool
@@ -108,6 +107,8 @@ interface Served {
   bytes: Buffer;
   type?: string;
   name?: string;
+  /** The `Content-Disposition` to send as written, in place of the one made from `name`. */
+  disposition?: string;
 }
 
 const MP4 = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0xff, 0xfe]);
@@ -127,6 +128,9 @@ const FILES: Record<string, Served> = {
   // No name: the media type alone says what it is.
   'bare-video': { bytes: MP4, type: 'video/mp4' },
   'zip-typed-docx': { bytes: docx('Typed as a package'), type: 'application/zip' },
+  // Both forms of the name, the plain stand-in first, as most servers write it; and a name with a folder before it.
+  'two-names': { bytes: docx('Named twice'), disposition: `attachment; filename="Bericht_.docx"; filename*=UTF-8''Bericht%20%C3%9C.docx` },
+  'foldered-name': { bytes: docx('Named with a folder'), disposition: 'attachment; filename="../../reports/Plan.docx"' },
   damaged: { bytes: xrefPdf('gone', { damage: true }), type: 'application/pdf', name: 'Broken.pdf' },
 };
 
@@ -164,14 +168,14 @@ interface Platform {
 
 let cacheRoot = '';
 let extractor: WorkerDocumentExtractor;
-let readers: ReturnType<typeof createFileReaderRegistry>;
+let readers: FileReaderRegistry;
 const platforms: Platform[] = [];
 const cleanups: Array<() => Promise<void>> = [];
 
 beforeAll(async () => {
   cacheRoot = await mkdtemp(join(tmpdir(), 'doc-responses-'));
   extractor = new WorkerDocumentExtractor();
-  readers = createFileReaderRegistry(new DocExtractService(cacheRoot, extractor));
+  readers = realFileReaders(new DocExtractService(cacheRoot, extractor));
 });
 
 afterAll(async () => {
@@ -214,7 +218,8 @@ async function startPlatform(): Promise<Platform> {
       return;
     }
     res.setHeader('content-type', file.type ?? 'application/octet-stream');
-    if (file.name) res.setHeader('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+    if (file.disposition) res.setHeader('content-disposition', file.disposition);
+    else if (file.name) res.setHeader('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`);
     res.end(file.bytes);
   });
   app.get('/api/files/items/:id/meta', (req, res) => res.json({ id: req.params.id, name: FILES[req.params.id]?.name ?? null }));
@@ -337,6 +342,15 @@ describe('a tool whose response is a document, called through the MCP endpoint',
     const text = toolText(await client.callTool({ name: 'FILES_read_document', arguments: { itemId: 'bare-pptx' } }));
     expect(text).toMatch(/^\[extracted text of document\.pptx — /);
     expect(text).toContain('Found by its bytes');
+  });
+
+  it('reads the file name as the one reader of that header does: the extended form first, and never a folder', async () => {
+    const platform = await startPlatform();
+    const client = await connect(platform.baseUrl);
+    const twice = toolText(await client.callTool({ name: 'FILES_read_document', arguments: { itemId: 'two-names' } }));
+    expect(twice).toMatch(/^\[extracted text of Bericht Ü\.docx — /);
+    const foldered = toolText(await client.callTool({ name: 'FILES_read_document', arguments: { itemId: 'foldered-name' } }));
+    expect(foldered).toMatch(/^\[extracted text of Plan\.docx — /);
   });
 
   it('answers an image or other binary file with its one-line description, never its bytes', async () => {

@@ -137,7 +137,6 @@ export { installGetHasNoBody, withoutBodyOnGet, NO_BODY_FIELD } from './get-has-
 export {
   BINARY_RESPONSE_MAX_BYTES,
   captureBinaryResponse,
-  fileNameFromDisposition,
   installBinaryResponses,
   type BinaryResponseCapture,
   type BinaryResponseMeta,

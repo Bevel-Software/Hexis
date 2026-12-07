@@ -81,6 +81,7 @@ import { planMoveLinks } from './move-links.js';
 import { rethrowAsWriteDenial } from './write-denial.js';
 import type { IChangeReadGate } from '../access-model/index.js';
 import { notFound, orDeclaredNotFound, orNotFound } from './not-found.js';
+import { sliceContent } from './content-slice.js';
 import { logger } from '../../shared/logging.js';
 import { printable } from '../../shared/printable.js';
 import { DestinationTakenError, inspectDestination } from '../../shared/rename-no-replace.js';
@@ -2574,12 +2575,7 @@ export function registerWorkspaceTools(
       const p = a.path as string;
       const offset = typeof a.offset === 'number' ? a.offset : undefined;
       const limit = typeof a.limit === 'number' ? a.limit : undefined;
-      const slice = (content: string): string => {
-        const start = offset && offset > 0 ? offset : 0;
-        return offset !== undefined || limit !== undefined
-          ? content.slice(start, limit !== undefined ? start + limit : undefined)
-          : content;
-      };
+      const slice = (content: string): string => sliceContent(content, offset, limit);
       const branch = a.branch as string;
       // A tmp ref is no repository path, so the `canWrite` below is false for
       // it by the same rule as for any path outside the repository.

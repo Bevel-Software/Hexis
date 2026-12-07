@@ -20,8 +20,9 @@
  * The response-side twin of `file-bodies.ts`, installed on the same clients the
  * same way. A tool without the declaration passes through untouched.
  */
+import { posix } from 'node:path';
 import { BINARY_RESPONSE_MAX_BYTES, captureBinaryResponse, type BinaryResponseMeta } from '@bevel-software/platform-mcp-core';
-import { extensionForMime, type ReadResult } from '../workspace/index.js';
+import { dispositionFilename, extensionForMime, fileExtension, sliceContent, type ReadResult } from '../workspace/index.js';
 
 /** The JSON-schema `format` a tool's `outputs` carries to say "the response is a file; give the agent its text". */
 export const DOCUMENT_FORMAT = 'document';
@@ -88,10 +89,10 @@ function extensionOfMediaType(contentType: string | undefined): string {
   return TEXT_EXTENSION_BY_MEDIA_TYPE.get(mediaType) ?? extensionForMime(mediaType) ?? '';
 }
 
-/** The lowercased extension of a file name, dot included, or '' when it has none. */
-function extensionOf(name: string): string {
-  const dot = name.lastIndexOf('.');
-  return dot > 0 ? name.slice(dot).toLowerCase() : '';
+/** The file name the response gives (its `Content-Disposition`), without any folder a server put before it, or '' when it gives none. */
+function fileNameOf(meta: BinaryResponseMeta): string {
+  const named = meta.contentDisposition ? dispositionFilename(meta.contentDisposition) : null;
+  return posix.basename((named ?? '').replace(/\\/g, '/')).trim();
 }
 
 /** The ODF media types, by the extension each is read as; an ODF package stores its type uncompressed at its start. */
@@ -127,8 +128,8 @@ function extensionOfBytes(bytes: Buffer): string {
  * no name at all, `document` and that extension.
  */
 export function documentResponseName(meta: BinaryResponseMeta, bytes: Buffer): string {
-  const given = meta.fileName?.trim();
-  if (given && extensionOf(given)) return given;
+  const given = fileNameOf(meta);
+  if (given && fileExtension(given)) return given;
   const ext = extensionOfMediaType(meta.contentType) || extensionOfBytes(bytes);
   return `${given || 'document'}${ext}`;
 }
@@ -142,13 +143,6 @@ function textOf(result: ReadResult): string {
   if (result.kind === 'text') return result.text;
   if (result.kind === 'refusal') return result.message;
   return result.note;
-}
-
-/** `text` sliced the way `read_file` slices: characters from `offset` (default 0), at most `limit` of them. */
-function sliceOf(text: string, offset: number | undefined, limit: number | undefined): string {
-  if (offset === undefined && limit === undefined) return text;
-  const start = offset && offset > 0 ? offset : 0;
-  return text.slice(start, limit !== undefined ? start + limit : undefined);
 }
 
 /** The bytes a call answered with, or null when it answered something else (a tool the capture did not reach). */
@@ -194,7 +188,7 @@ export function installDocumentResponses(
     const bytes = bytesOf(capture.value);
     if (!bytes) return capture.value;
     const name = documentResponseName(capture.meta, bytes);
-    return sliceOf(textOf(await read(bytes, name)), offset, limit);
+    return sliceContent(textOf(await read(bytes, name)), offset, limit);
   };
   const planFor = async (toolName: string): Promise<DocumentResponsePlan | null> =>
     documentResponsePlan(await client.config.tool_repository.getTool(toolName).catch(() => null));

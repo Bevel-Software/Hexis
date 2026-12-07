@@ -12,8 +12,8 @@ import { decorateEveryProtocol } from './every-protocol.js';
  * no longer the file, and nothing downstream can get it back. A caller that
  * knows a call answers with a file (`captureBinaryResponse`) runs the call
  * inside a scope; for a call in that scope the protocol asks axios for the raw
- * bytes, and the scope keeps the response's media type and file name, which a
- * Buffer alone does not carry.
+ * bytes, and the scope keeps the response's media type and its
+ * `Content-Disposition`, which a Buffer alone does not carry.
  *
  * How the scope reaches the one request it means: the protocol's `callTool` is
  * wrapped so that, inside a scope, the template it is handed carries one more
@@ -46,8 +46,8 @@ const DECORATED = Symbol.for('bevel.mcp-core.binaryResponses');
 export interface BinaryResponseMeta {
   /** The response's `Content-Type`, as sent, or undefined when it sent none. */
   contentType?: string;
-  /** The file name the response's `Content-Disposition` gives, decoded, or undefined when it gives none. */
-  fileName?: string;
+  /** The response's `Content-Disposition`, as sent, or undefined when it sent none. Reading the file name out of it is the caller's. */
+  contentDisposition?: string;
 }
 
 /** What `captureBinaryResponse` answers. */
@@ -65,7 +65,7 @@ const scopes = new AsyncLocalStorage<Scope>();
 
 /**
  * Run `call` (one tool call) with its http response kept as bytes, at most `maxBytes` of them. Answers what the
- * call returned (a `Buffer` for an http tool) with the response's media type and file name; or, when the body was
+ * call returned (a `Buffer` for an http tool) with the response's media type and `Content-Disposition`; or, when the body was
  * larger than `maxBytes`, says so and nothing else. Any other failure of the call rejects as the call did.
  */
 export async function captureBinaryResponse<T>(
@@ -81,27 +81,6 @@ export async function captureBinaryResponse<T>(
     throw err;
   }
 }
-
-/** The file name a `Content-Disposition` header gives: `filename*` (RFC 5987, UTF-8) first, then `filename`. */
-export function fileNameFromDisposition(header: unknown): string | undefined {
-  if (typeof header !== 'string' || !header) return undefined;
-  const extended = /filename\*\s*=\s*([^']*)'[^']*'([^;]+)/i.exec(header);
-  if (extended) {
-    try {
-      const name = decodeURIComponent(extended[2]!.trim().replace(/^"|"$/g, ''));
-      if (name) return lastSegment(name);
-    } catch {
-      // a malformed escape: fall through to the plain parameter
-    }
-  }
-  const plain = /filename\s*=\s*("((?:[^"\\]|\\.)*)"|[^;]+)/i.exec(header);
-  if (!plain) return undefined;
-  const name = (plain[2] !== undefined ? plain[2].replace(/\\(.)/g, '$1') : plain[1]!).trim();
-  return name ? lastSegment(name) : undefined;
-}
-
-/** A file name never carries a folder: whatever a server puts before a slash is dropped. */
-const lastSegment = (name: string): string => name.slice(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1);
 
 interface HeaderBag {
   has?: (name: string) => boolean;
@@ -164,12 +143,10 @@ function decorateAxios(axios: AxiosLike): void {
       if (scope && response.config?.responseType === 'arraybuffer') {
         const headers = response.headers ?? {};
         const contentType = headers['content-type'];
+        const contentDisposition = headers['content-disposition'];
         scope.meta = {
           ...(typeof contentType === 'string' && contentType ? { contentType } : {}),
-          ...(() => {
-            const fileName = fileNameFromDisposition(headers['content-disposition']);
-            return fileName ? { fileName } : {};
-          })(),
+          ...(typeof contentDisposition === 'string' && contentDisposition ? { contentDisposition } : {}),
         };
       }
       return response;

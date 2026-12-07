@@ -4,18 +4,20 @@ import '@utcp/http';
 import { CallTemplateSerializer } from '@utcp/sdk';
 import { CodeModeUtcpClient, type CodeModeUtcpClient as Client } from '@utcp/code-mode';
 import { registerManual } from '../dispatch.js';
-import { captureBinaryResponse, fileNameFromDisposition } from '../binary-responses.js';
+import { captureBinaryResponse } from '../binary-responses.js';
 
 /**
  * An http tool's response kept as bytes, over a real HTTP round-trip through a
  * real UTCP client: inside `captureBinaryResponse` the body comes back as the
  * bytes that were sent (after a redirect too), with the response's media type
- * and file name; outside it, exactly as the stock protocol decodes it; and a
+ * and disposition; outside it, exactly as the stock protocol decodes it; and a
  * body over the limit is reported as too large, never handed back cut off.
  */
 
 /** Bytes no UTF-8 decode survives: a decoded-then-re-encoded copy would differ. */
 const BINARY = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x00, 0xff, 0xfe, 0x80, 0x81, 0xc3, 0x28, 0x0a]);
+
+const DISPOSITION = `attachment; filename="plain.pdf"; filename*=UTF-8''Q3%20%C3%BCbersicht.pdf`;
 
 let server: Server | undefined;
 let client: Client | undefined;
@@ -60,10 +62,7 @@ async function serve(): Promise<{ base: string; requests: Array<{ path: string; 
       return;
     }
     const size = Number(url.searchParams.get('size') ?? '0');
-    res.writeHead(200, {
-      'content-type': 'application/pdf',
-      'content-disposition': `attachment; filename="plain.pdf"; filename*=UTF-8''Q3%20%C3%BCbersicht.pdf`,
-    });
+    res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': DISPOSITION });
     res.end(size > 0 ? Buffer.alloc(size, 0x41) : BINARY);
   });
   const port = await new Promise<number>((r) => server!.listen(0, () => r((server!.address() as { port: number }).port)));
@@ -85,7 +84,7 @@ async function connect(base: string): Promise<Client> {
 }
 
 describe('captureBinaryResponse', () => {
-  it('hands back the exact bytes of a file, after the redirect, with its media type and file name', async () => {
+  it('hands back the exact bytes of a file, after the redirect, with its media type and its disposition as sent', async () => {
     const { base, requests } = await serve();
     const c = await connect(base);
     const capture = await captureBinaryResponse(() => c.callTool('NS.file', {}));
@@ -93,7 +92,7 @@ describe('captureBinaryResponse', () => {
     if (!capture.ok) return;
     expect(Buffer.isBuffer(capture.value)).toBe(true);
     expect((capture.value as Buffer).equals(BINARY)).toBe(true);
-    expect(capture.meta).toEqual({ contentType: 'application/pdf', fileName: 'Q3 übersicht.pdf' });
+    expect(capture.meta).toEqual({ contentType: 'application/pdf', contentDisposition: DISPOSITION });
     // The marker that switches the request never leaves the process.
     for (const r of requests) expect(Object.keys(r.headers).some((h) => h.startsWith('x-utcp-binary-response'))).toBe(false);
   });
@@ -133,16 +132,5 @@ describe('captureBinaryResponse', () => {
     const [captured, plain] = await Promise.all([captureBinaryResponse(() => c.callTool('NS.file', {})), c.callTool('NS.file', {})]);
     expect(captured.ok && Buffer.isBuffer(captured.value)).toBe(true);
     expect(typeof plain).toBe('string');
-  });
-});
-
-describe('fileNameFromDisposition', () => {
-  it('prefers the UTF-8 name, falls back to the plain one, and never keeps a folder', () => {
-    expect(fileNameFromDisposition(`attachment; filename="a.pdf"; filename*=UTF-8''b%20c.pdf`)).toBe('b c.pdf');
-    expect(fileNameFromDisposition('attachment; filename="say \\"hi\\".docx"')).toBe('say "hi".docx');
-    expect(fileNameFromDisposition('attachment; filename=deck.pptx')).toBe('deck.pptx');
-    expect(fileNameFromDisposition('attachment; filename="../../etc/x.pdf"')).toBe('x.pdf');
-    expect(fileNameFromDisposition('inline')).toBeUndefined();
-    expect(fileNameFromDisposition(undefined)).toBeUndefined();
   });
 });

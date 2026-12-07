@@ -806,6 +806,33 @@ describe('the upload route', () => {
     expect(await json<{ filename: string }>(res)).toMatchObject({ filename: 'résumé.md' });
   });
 
+  it('takes the extended name when a content-disposition carries both forms, whichever comes first', async () => {
+    const base = await start();
+    for (const disposition of [
+      `attachment; filename="resume_.md"; filename*=UTF-8''r%C3%A9sum%C3%A9.md`,
+      `attachment; filename*=UTF-8''r%C3%A9sum%C3%A9.md; filename="resume_.md"`,
+    ]) {
+      const { token } = await request(base);
+      const res = await fetch(`${base}/api/agent/uploads/${encodeURIComponent(token)}`, {
+        method: 'POST',
+        headers: { 'content-disposition': disposition },
+        body: Buffer.from('r'),
+      });
+      expect(await json<{ filename: string }>(res), disposition).toMatchObject({ filename: 'résumé.md' });
+    }
+  });
+
+  it('falls back to the plain name when the extended one does not decode', async () => {
+    const base = await start();
+    const { token } = await request(base);
+    const res = await fetch(`${base}/api/agent/uploads/${encodeURIComponent(token)}`, {
+      method: 'POST',
+      headers: { 'content-disposition': `attachment; filename*=UTF-8''bad%ZZ.md; filename="plain.md"` },
+      body: Buffer.from('r'),
+    });
+    expect(await json<{ filename: string }>(res)).toMatchObject({ filename: 'plain.md' });
+  });
+
   it('reads a plain content-disposition name as the name itself, percent signs and all', async () => {
     const base = await start();
     const { token } = await request(base);
