@@ -98,7 +98,12 @@ function savesTable() {
   return table;
 }
 
-function versionControl(): IVersionControlService & { releaseLock: ReturnType<typeof vi.fn>; releaseLockUntouched: ReturnType<typeof vi.fn> } {
+function versionControl(): IVersionControlService & {
+  releaseLock: ReturnType<typeof vi.fn>;
+  releaseLockNoCommit: ReturnType<typeof vi.fn>;
+  releaseLockUntouched: ReturnType<typeof vi.fn>;
+  commitChanges: ReturnType<typeof vi.fn>;
+} {
   return {
     acquireLock: vi.fn(async (_w: string, b: string, p: string) => ({
       acquired: true,
@@ -160,9 +165,14 @@ describe('the lock-aware filesystem of a draft with no checkout', () => {
     expect(byPath['KnowledgeBase/Squad/Alpha.md']!.touchesAccess).toBe(true);
     expect(byPath['KnowledgeBase/Team/Alpha.md']!.touchesAccess).toBe(true);
     expect(byPath['KnowledgeBase/Guide.md']!.touchesAccess).toBe(false);
-    // No commit is queued: the bundler commits the saves. Every lock goes back untouched.
-    expect(vc.releaseLock).not.toHaveBeenCalled();
-    expect(vc.releaseLockUntouched).toHaveBeenCalled();
+    // Each change that stands is let go as a person's save to the draft is (`releaseLock`: no commit
+    // queued, the bundler commits the saves), which tells every open page of the file — the delete too.
+    const releasedAsSave = vc.releaseLock.mock.calls.map((c) => c[2]);
+    expect(releasedAsSave).toEqual(
+      expect.arrayContaining([P('KnowledgeBase/Guide.md'), P('KnowledgeBase/New/page.md'), P('KnowledgeBase/Copy.md'), P('KnowledgeBase/Empty/.gitkeep')]),
+    );
+    expect(vc.releaseLock).toHaveBeenCalledWith(WS, DRAFT, P('KnowledgeBase/Copy.md'), ANN);
+    expect(vc.commitChanges).not.toHaveBeenCalled();
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);
 
@@ -179,7 +189,7 @@ describe('the lock-aware filesystem of a draft with no checkout', () => {
   }, 120_000);
 
   it('puts each file’s earlier save back when a batch fails, keeping a save that was there before it', async () => {
-    const { table, fsys } = await setUp();
+    const { table, vc, fsys } = await setUp();
     await fsys.writeFile(P('KnowledgeBase/Guide.md'), '# v1\n');
     const v1 = table.rows.get(`${WS} KnowledgeBase/Guide.md`)!.blobId;
     // A batch that writes Guide.md and New.md, then fails on a delete of nothing.
@@ -189,10 +199,23 @@ describe('the lock-aware filesystem of a draft with no checkout', () => {
     expect(table.rows.get(`${WS} KnowledgeBase/Guide.md`)!.blobId).toBe(v1);
     expect(table.rows.has(`${WS} KnowledgeBase/New.md`)).toBe(false);
     expect(await fsys.readFile(P('KnowledgeBase/Guide.md'), { encoding: 'utf-8' })).toBe('# v1\n');
+    // A failed batch tells nobody of a change: only the single write before it was let go as a save.
+    expect(vc.releaseLock.mock.calls.map((c) => c[2])).toEqual([P('KnowledgeBase/Guide.md')]);
+    vc.releaseLock.mockClear();
     // A batch that lands keeps all of it.
     await fsys.writeFiles([{ path: P('KnowledgeBase/Guide.md'), content: '# v3\n' }, { path: P('access.md'), content: '---\nread:\n  - everyone\n---\n' }], 'batch');
     expect(await fsys.readFile(P('KnowledgeBase/Guide.md'), { encoding: 'utf-8' })).toBe('# v3\n');
     expect(table.rows.get(`${WS} access.md`)!.touchesAccess).toBe(true);
+    // …and lets each of its files go as a save, so an open page of one hears of it.
+    expect(vc.releaseLock.mock.calls.map((c) => c[2]).sort()).toEqual([P('KnowledgeBase/Guide.md'), P('access.md')].sort());
+  }, 120_000);
+
+  it('lets a batch’s deleted file go as a save, so a page showing it hears of the delete', async () => {
+    const { table, vc, fsys } = await setUp();
+    await fsys.writeFiles([], 'delete', [P('KnowledgeBase/Guide.md')]);
+    expect(table.rows.get(`${WS} KnowledgeBase/Guide.md`)).toMatchObject({ blobId: null });
+    expect(vc.releaseLock).toHaveBeenCalledWith(WS, DRAFT, P('KnowledgeBase/Guide.md'), ANN);
+    expect(vc.releaseLockNoCommit).not.toHaveBeenCalled();
   }, 120_000);
 
   it('removes a link itself, and refuses a removal through one or below a file', async () => {
