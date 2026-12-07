@@ -1443,7 +1443,7 @@ export function ChangeRequestDialog({
                 <Button
                   variant="danger"
                   size="tiny"
-                  className="shrink-0"
+                  className={headerVerb ? 'shrink-0' : 'ml-auto shrink-0'}
                   title="Take this file's changes out of the request. The other files stay in it."
                   disabled={verbBusy || applyBusy || bringingUpToDate}
                   onClick={() => {

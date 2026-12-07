@@ -3508,10 +3508,13 @@ export class VersionControlService implements IVersionControlService {
    * Authority: write on the file's path per the access tree on
    * `origin/<base>` — for a file that is not moved, exactly the approval
    * predicate, so declining takes the same permission as accepting. A MOVED
-   * file is approved by its previous path's writers too, but declining
-   * restores only its path: the request still deletes the previous path,
-   * gated as any deletion is. The detail's
-   * `viewerCanDecline` reports this rule for a moved file.
+   * file's approval also asks its previous path, but declining restores only
+   * its path: the request still deletes the previous path, gated as any
+   * deletion is. So the two differ either way: a writer of the previous path
+   * alone may approve but not decline, and a writer of the path alone may
+   * decline before the previous path is settled, when `approveFile` still
+   * refuses them. The detail's `viewerCanDecline` reports this rule for a
+   * moved file.
    *
    * When the LAST file is reverted the request proposes nothing: it closes
    * itself and its source branch is retired, exactly as a merge would have

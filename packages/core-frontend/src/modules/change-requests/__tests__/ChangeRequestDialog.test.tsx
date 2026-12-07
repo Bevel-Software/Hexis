@@ -476,6 +476,19 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
     expect(screen.queryByRole('menuitem', { name: 'Revert file…' })).not.toBeInTheDocument();
   });
 
+  it('offers a moved file’s destination writer Decline alone, at the row’s right edge, before the source is settled', async () => {
+    // They may write where it lands, so declining is theirs; approving waits
+    // on the previous path's owners. With no Approve beside it, Decline takes
+    // the right edge itself.
+    detailMock.fetchPrDetail.mockResolvedValue(
+      detailWith([approval({ viewerCanApprove: false, viewerCanDecline: true })]),
+    );
+    render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
+    const decline = await screen.findByRole('button', { name: 'Decline this file' });
+    expect(screen.queryByRole('button', { name: 'Approve this file' })).not.toBeInTheDocument();
+    expect(decline).toHaveClass('ml-auto');
+  });
+
   it('offers no Decline to a viewer who cannot approve the file', async () => {
     detailMock.fetchPrDetail.mockResolvedValue(detailWith([approval({})]));
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
