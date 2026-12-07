@@ -131,11 +131,36 @@ const INSTRUCTIONS = {
   unterminatedComment: false,
 };
 
+/**
+ * One registration whose secret expired, under a long name with no place to
+ * break: the closed row's status must wrap it, never cut it.
+ */
+const APP_REGISTRATIONS = {
+  registrations: [
+    {
+      clientId: '7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77',
+      name: 'acme-copilot-production-tenant-europe-west-3-registered-by-platform-team-2026',
+      createdAt: '2026-11-01T10:00:00Z',
+      secretExpiresAt: '2026-12-01T10:00:00Z',
+      people: 14,
+      lastUsedAt: '2026-11-28T10:00:00Z',
+      forCopilot: true,
+    },
+  ],
+  setup: {
+    baseUrl: 'https://acme.hexis.software',
+    authorizationEndpoint: 'https://acme.hexis.software/authorize',
+    tokenEndpoint: 'https://acme.hexis.software/token',
+    scope: 'mcp',
+  },
+};
+
 /** What the server answers, by path. Anything else is a 404, so a request nobody expected shows. */
 const ROUTES: Record<string, unknown> = {
   '/api/setup/status': STATUS,
   '/api/github-facade/registration': { registered: false },
   '/api/agent/instructions': INSTRUCTIONS,
+  '/api/admin/app-registrations': APP_REGISTRATIONS,
 };
 
 const TITLES = [
@@ -144,6 +169,7 @@ const TITLES = [
   'Audit log',
   'Marketplace',
   'What agents are told',
+  'App registrations',
 ] as const;
 
 async function mount(page: Page, size: { width: number; height: number }) {
@@ -257,9 +283,9 @@ test('each head is one Tab stop; Enter and Space open and close a row, one open 
   // Enter on the first head, then on the last: still one open at a time.
   await head(page, TITLES[0]).focus();
   await page.keyboard.press('Enter');
-  await head(page, 'What agents are told').focus();
+  await head(page, 'App registrations').focus();
   await page.keyboard.press('Enter');
-  expect(await isOpen(page, 'What agents are told')).toBe(true);
+  expect(await isOpen(page, 'App registrations')).toBe(true);
   for (const title of TITLES.slice(0, -1)) expect(await isOpen(page, title)).toBe(false);
-  expect(await focusedHead(page)).toBe('What agents are told');
+  expect(await focusedHead(page)).toBe('App registrations');
 });
