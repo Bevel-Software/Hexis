@@ -34,6 +34,34 @@ repository. The setup screen's test tells you which half failed. On GitHub,
 fine-grained tokens also need the repository explicitly selected, not just the
 right scopes.
 
+**The log says `removed an index.lock left by a git process that is no longer running`**
+Git was stopped while it wrote a branch's index (a restart, a deploy, a crash)
+and left its lock file behind. The next write to that branch removed it, and
+the line names the branch's checkout. Nothing to do. The platform removes the
+file only while no git command of its own that can write the checkout's index
+is running there, in any of its processes or containers on the host: each
+such command holds a lock on the checkout (`flock`) that the system lets go
+of only when the command and everything it started have ended. Making a new
+checkout (`git worktree add`) is marked by git while it runs, and the file
+there is left alone. Do not run git by hand in a live checkout: the platform
+cannot see that git.
+
+**The log says `left an index.lock in place: a git command is still running in this checkout`**
+A git command was still at work in that checkout after a few seconds' wait (a
+large commit, a slow push), or the file could not be removed (it is a folder,
+or its permissions refuse it). A batch write that met the file was answered
+"may be tried again"; a queued save is tried again by the server. The next
+write looks again once the command has ended and removes a leftover then; a
+file that cannot be removed stays, and git refuses the write again. If the
+line keeps appearing, look for a git process in the container, and at the file
+itself.
+
+**The log says `left an index.lock in place: this host has no flock`**
+The server runs where util-linux's `flock` is not installed (macOS, Windows,
+an image without it), so it cannot tell a leftover from a running command's
+file and removes none. Once no git is running, delete the `index.lock` in the
+folder that the named checkout's `.git` file points to.
+
 ## Coding agents (the local MCP server)
 
 The `npx -y @bevel-software/hexis-mcp` command from **External agent access** →

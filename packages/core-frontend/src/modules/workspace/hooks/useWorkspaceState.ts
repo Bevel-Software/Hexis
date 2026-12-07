@@ -3,6 +3,7 @@ import {
   DEFAULT_BRANCH,
   currentBranchModel,
   isProtectedBranch,
+  pathUnderRoot,
   type FileTreeEntry,
 } from '@bevel-software/platform-shared';
 import { useEventBus, canonicalizeWorkspaceId } from '../../version-control';
@@ -424,6 +425,28 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     }
   }, []);
 
+  /**
+   * An open file answered 404: someone else deleted it. The tab STAYS, marked
+   * (`OpenTab.deletedBy`), and the file page says so in its place. Closing it
+   * here instead moved the active tab without moving the address, and the
+   * page waited on "Opening…" for a file that would never come.
+   *
+   * Not for a path this page is deleting itself: `deleteEntry` closes those
+   * tabs once the server confirms. The ref moves in the same tick as the
+   * state, so `saveFile` refuses the editor's unmount save of this file even
+   * on the render that shows the notice.
+   */
+  const markTabDeleted = useCallback((path: string, name: string | null) => {
+    for (const deleting of pendingDeletePathsRef.current) {
+      if (pathUnderRoot(path, deleting)) return;
+    }
+    const mark = (tabs: OpenTab[]) => tabs.map((t) => (
+      t.path === path && !t.deletedBy ? { ...t, deletedBy: { name, at: Date.now() } } : t
+    ));
+    openTabsRef.current = mark(openTabsRef.current);
+    setOpenTabs(mark);
+  }, []);
+
   const activateTab = useCallback((tab: OpenTab) => {
     setActiveTabPath(tab.path);
     // If the tab's content was invalidated (fsRevision bump), refetch in the
@@ -444,18 +467,17 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
         )));
       }).catch((err) => {
         if (workspaceIdRef.current !== readFrom) return;
-        if (
-          err instanceof WorkspaceApiError &&
-          (err.status === 404 || err.status === 403)
-        ) {
-          // File vanished (404) or read access was revoked (403) — auto-close.
+        if (err instanceof WorkspaceApiError && err.status === 404) {
+          markTabDeleted(path, null);
+        } else if (err instanceof WorkspaceApiError && err.status === 403) {
+          // Read access was revoked — auto-close.
           dropTabByPath(path);
         } else {
           console.error('Failed to refetch tab content:', err);
         }
       });
     }
-  }, [workspaceId, dropTabByPath]);
+  }, [workspaceId, dropTabByPath, markTabDeleted]);
 
   const addTab = useCallback(async (relativePath: string): Promise<boolean> => {
     if (!workspaceId) return false;
@@ -720,6 +742,9 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       const idx = prev.findIndex((t) => t.path === path);
       if (idx < 0) return prev;
       if (prev[idx].isDirty === dirty) return prev;
+      // A deleted file's editor goes when the notice comes and clears the
+      // flag on its way out; its edits stay, for the notice to offer.
+      if (prev[idx].deletedBy) return prev;
       const next = prev.slice();
       next[idx] = { ...next[idx], isDirty: dirty };
       return next;
@@ -1304,20 +1329,43 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     pendingDeletePathsRef.current.delete(relativePath);
     // Close tabs only after the server confirmed — keeps tab content +
     // cursor position intact on the rollback path.
-    if (toClose.length > 0) {
-      const survivingTabs = openTabsRef.current.filter(
-        (t) => !(t.path === relativePath || t.path.startsWith(prefix)),
-      );
+    // Decided from the tabs as they are now, not as they were when the delete
+    // was asked: the person may have switched to, or opened, a file it takes
+    // while the server worked.
+    let activePath = activeTabPathRef.current;
+    const closedActive = activePath !== null && pathUnderRoot(activePath, relativePath);
+    const survivingTabs = openTabsRef.current.filter((t) => !pathUnderRoot(t.path, relativePath));
+    if (survivingTabs.length < openTabsRef.current.length) {
+      // The editor of a closed tab saves its buffer as it unmounts, which
+      // would write the deleted file back. Its tab is marked deleted in the
+      // ref, in this tick, so `saveFile` refuses that save; the state just
+      // drops it.
+      const at = Date.now();
+      openTabsRef.current = openTabsRef.current.map((t) => (
+        pathUnderRoot(t.path, relativePath) ? { ...t, deletedBy: { name: null, at } } : t
+      ));
       setOpenTabs(survivingTabs);
-      if (activeTabPathRef.current && toClose.some((t) => t.path === activeTabPathRef.current)) {
-        setActiveTabPath(survivingTabs[survivingTabs.length - 1]?.path ?? null);
-      }
+    }
+    if (closedActive) {
+      activePath = survivingTabs[survivingTabs.length - 1]?.path ?? null;
+      setActiveTabPath(activePath);
     }
     // No final refreshFileTree() — the optimistic prune already matches
     // server state. The backend's end-of-batch `fs-tree-changed` SSE
     // event triggers a refresh anyway as belt-and-suspenders. No second
     // `bumpFs()` either — the optimistic bump above already counted.
+    // The caller moves the address there: this hook never navigates.
+    return { activePath, closedActive };
   }, [workspaceId, kbDirName, refreshFileTree, bumpFs, confirm]);
+
+  const isBeingDeleted = useCallback((id: string, path: string) => {
+    if (!workspaceIdRef.current) return false;
+    if (canonicalizeWorkspaceId(id) !== canonicalizeWorkspaceId(workspaceIdRef.current)) return false;
+    for (const deleting of pendingDeletePathsRef.current) {
+      if (pathUnderRoot(path, deleting)) return true;
+    }
+    return false;
+  }, []);
 
   const reloadTabFromDisk = useCallback(async (relativePath: string) => {
     if (!workspaceId) return;
@@ -1352,21 +1400,23 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     } catch (err) {
       if (workspaceIdRef.current !== expectedWorkspaceId) return;
       if (err instanceof WorkspaceApiError && err.status === 404) {
-        // File vanished between Edit click and reload — drop the tab.
-        setOpenTabs((prev) => prev.filter((t) => t.path !== relativePath));
-        if (activeTabPathRef.current === relativePath) {
-          const surviving = openTabsRef.current.filter((t) => t.path !== relativePath);
-          setActiveTabPath(surviving[surviving.length - 1]?.path ?? null);
-        }
+        // File vanished between Edit click and reload.
+        markTabDeleted(relativePath, null);
         return;
       }
       console.warn(`[workspace] reloadTabFromDisk failed for "${relativePath}":`, err);
       throw err;
     }
-  }, [workspaceId]);
+  }, [workspaceId, markTabDeleted]);
 
   const saveFile = useCallback(async (relativePath: string, content: string) => {
     if (!workspaceId) return;
+    // A deleted file is never written back: the editor saves its buffer as
+    // it unmounts, which is exactly when a delete takes the page away from
+    // it, and the write would re-create the file.
+    if (openTabsRef.current.find((t) => t.path === relativePath)?.deletedBy) {
+      throw new Error(`Not saved: ${relativePath} was deleted.`);
+    }
     await writeFile(workspaceId, relativePath, content);
     // Update the matching tab — both the cached current value and the on-disk
     // baseline now equal `content`; clear dirty.
@@ -1509,18 +1559,13 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       }).catch((err) => {
         if (workspaceIdRef.current !== expectedWorkspaceId) return;
         if (err instanceof WorkspaceApiError && err.status === 404) {
-          setOpenTabs((prev) => prev.filter((t) => t.path !== activePath));
-          setActiveTabPath((cur) => {
-            if (cur !== activePath) return cur;
-            const surviving = openTabsRef.current.filter((t) => t.path !== activePath);
-            return surviving[surviving.length - 1]?.path ?? null;
-          });
+          markTabDeleted(activePath, null);
         } else {
           console.error('Failed to refetch active tab content:', err);
         }
       });
     }
-  }, [fsRevision, workspaceId]);
+  }, [fsRevision, workspaceId, markTabDeleted]);
 
   // ── Reset hydratedKey when persistenceBranch changes ──────────────────────
 
@@ -1670,12 +1715,8 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       // file reappears in the refreshed tree instead.)
       const matchingTab = openTabsRef.current.find((t) => t.path === event.path);
       if (!matchingTab) return;
-      // Don't clobber a pending agent preview the user is reviewing.
-      // The agent's bytes are still on disk; the user is comparing
-      // them against the current accepted content. Overwriting with
-      // freshly-fetched disk bytes (which may include the agent's
-      // write) would silently end their review.
-      if (matchingTab.pendingFileContent !== null) return;
+      // A tab with a pending agent preview is read too, so a delete of its
+      // file is noticed; the bytes read never replace the preview (below).
       readFile(subscribedWorkspaceId, event.path)
         .then((content) => {
           if (workspaceIdRef.current !== subscribedWorkspaceId) {
@@ -1688,24 +1729,39 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
           setOpenTabs((tabs) =>
             tabs.map((t) => {
               if (t.path !== event.path) return t;
-              // Re-check pending status inside the updater — `setPendingContent`
-              // may have landed during the readFile await.
-              if (t.pendingFileContent !== null) return t;
+              // Don't clobber a pending agent preview the user is reviewing.
+              // The agent's bytes are still on disk; the user is comparing
+              // them against the current accepted content. Overwriting with
+              // freshly-fetched disk bytes (which may include the agent's
+              // write) would silently end their review. Checked here, not
+              // before the read, since `setPendingContent` may land during
+              // the await. A file marked deleted that reads again was put
+              // back: the mark goes, the preview stays.
+              if (t.pendingFileContent !== null) return t.deletedBy ? { ...t, deletedBy: undefined } : t;
               // Self-save echo: backend emits the event for our own
               // releaseLock too. Skip the update so the tab doesn't
               // re-render uselessly.
-              if (content === t.savedContent && content === t.content) return t;
+              if (content === t.savedContent && content === t.content && !t.deletedBy) return t;
+              // A file marked deleted that reads again was put back.
               return {
                 ...t,
                 content,
                 savedContent: content,
                 isDirty: false,
                 pendingFileContent: null,
+                deletedBy: undefined,
               };
             }),
           );
         })
         .catch((err) => {
+          if (err instanceof WorkspaceApiError && err.status === 404) {
+            if (workspaceIdRef.current !== subscribedWorkspaceId) return;
+            // Deleted. A pull from the repository host (the `system` user)
+            // names nobody.
+            markTabDeleted(event.path, event.byUserId === 'system' ? null : event.byUserName || null);
+            return;
+          }
           if (err instanceof WorkspaceApiError && err.status === 403) {
             // Read access revoked underneath us — auto-close the tab instead
             // of leaving previously-loaded bytes visible.
@@ -1773,7 +1829,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       offFsTreeChanged();
       offLockReleased();
     };
-  }, [bus, workspaceId, refreshFileTree, dropTabByPath]);
+  }, [bus, workspaceId, refreshFileTree, dropTabByPath, markTabDeleted]);
 
   // ── Derived values ────────────────────────────────────────────────────────
 
@@ -1830,6 +1886,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     dispatchUpload,
     clearUploadError,
     deleteEntry,
+    isBeingDeleted,
     moveEntry,
     saveFile,
     reloadTabFromDisk,
@@ -1844,7 +1901,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     setHasUnsavedFileChanges, setActiveTabContent, fsRevision, uploadErrors, uploadNotices, clearUploadNotice, isUploading, uploadProgress, pendingUploads, refreshFileTree, bumpFs,
     addTab, closeTab, activateTab, reorderTab, closeAllTabs, hydrateTabs,
     createFile, createDirectory, unzipHere, uploadFiles, dispatchUpload, clearUploadError,
-    deleteEntry, moveEntry, saveFile, reloadTabFromDisk,
+    deleteEntry, isBeingDeleted, moveEntry, saveFile, reloadTabFromDisk,
     setPendingContent, acceptPendingContent, rejectPendingContent,
     setPersistenceBranch, deleteWorkspace,
   ]);

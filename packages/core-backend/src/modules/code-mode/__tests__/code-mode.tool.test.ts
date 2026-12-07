@@ -223,3 +223,20 @@ describe('call_tool_chain when the chain fails', () => {
     expect((await runWith(chainClient, 'return KNOWLEDGE_BASE.read_file({})')).error).toBe('boom');
   });
 });
+
+/**
+ * The in-process agent is handed this tool directly, so its schema is where
+ * that agent learns that `timeout` also bounds every tool call made inside the
+ * chain. Asserted literally, so a reverted description fails here.
+ */
+describe('call_tool_chain timeout parameter', () => {
+  it('says it bounds the whole chain and every tool call inside it', async () => {
+    const { createCallToolChainTool } = await import('../code-mode.tool.js');
+    const tool = createCallToolChainTool({} as CodeModeUtcpClient, { write: vi.fn() } as never, 'KNOWLEDGE_BASE') as unknown as {
+      inputSchema: { shape: { timeout: { description?: string } } };
+    };
+    expect(tool.inputSchema.shape.timeout.description).toBe(
+      'Timeout in ms for the whole chain, every tool call inside it included (default 30000, max 120000).',
+    );
+  });
+});

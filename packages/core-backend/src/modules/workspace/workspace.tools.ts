@@ -165,10 +165,13 @@ async function assertCanRead(gate: ReadGate, wsPath: string): Promise<void> {
 
 /**
  * Drop the file entries the caller may not read from a directory listing.
- * Directory entries and non-KB files are always kept (a directory itself has
- * no `read:` verdict; its restricted children are filtered when read/listed) —
- * this is the AGENT's inclusion policy and differs from the explorer tree,
- * which hides restricted directories outright. Uses the FULL `canReadBatch`
+ * Directory ENTRIES and non-KB files are always kept: an entry that is a
+ * directory is not judged here, so the listing of a folder the caller may
+ * read names every subfolder. Whether a folder may be listed at all is
+ * decided before this runs, by `list_files`'s read gate on the requested
+ * path; a subfolder the caller may not read answers that denial when it is
+ * listed itself. This is the AGENT's inclusion policy; the explorer tree
+ * keeps its own (`WorkspaceService.buildFileTree`). Uses the FULL `canReadBatch`
  * (per-node frontmatter honoured), via the shared `resolveReadableMap`. One
  * batched ACL load per directory.
  */
@@ -2765,16 +2768,21 @@ export function registerWorkspaceTools(
     handler: async (a, ctx: ToolContext) => {
       const dir = (a.path as string) || '';
       await notifyAgentRead(agentAccessGate, ctx, a.branch as string, dir);
+      const gate = readGateFor(a.branch as string, ctx);
+      // `read_file`'s own gate, on the requested path, BEFORE the filesystem
+      // is touched: under a folder the caller may not read, a folder, a
+      // subfolder, a file and nothing at all answer the same 403, so the
+      // listing discloses neither names nor existence (see not-found.ts).
+      await assertCanRead(gate, dir);
       const fs = await readFilesystem(ctx, a.branch as string);
       // A missing folder (ENOENT) and a file named as one (ENOTDIR) are both
       // the caller's path to correct: the one not_found answer, not a 500.
-      // No read gate stands in front: folders are never gated (a listing
-      // shows every subfolder), so the 404 tells nothing the parent's
-      // listing does not; only files are filtered, below.
+      // The read gate above has already admitted the path, so the 404 tells
+      // nothing a listing of the readable folder above it does not.
       const entries = withoutPlaceholder(
         (await orNotFound(dir, () => fs.readdir(dir || '.'), 'Nothing to list')) as DirEntry[],
       );
-      const filtered = await filterReadableEntries(readGateFor(a.branch as string, ctx), dir, entries);
+      const filtered = await filterReadableEntries(gate, dir, entries);
       // One batch for the listing. A folder is judged at its own path, whose
       // rules (its `access.md` and those above it) are what a file added
       // directly inside it would get.

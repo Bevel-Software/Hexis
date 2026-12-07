@@ -398,7 +398,7 @@ export function ExternalAgentAccessPage() {
                         {/* Every key says as whom it connects: "you", a bot, or a
                             bot it stopped acting as and why. */}
                         {connectedAsLabel(k.connectedAs)} · Created {formatRelative(k.createdAt)} ·{' '}
-                        {k.lastUsedAt === null ? 'Never used' : `Last used ${formatRelative(k.lastUsedAt)}`}
+                        {k.lastUsedAt === null ? 'No calls on record' : `Last used ${formatRelative(k.lastUsedAt)}`}
                         {/* A key an admin took is not one you can reconnect: say so,
                             or people try. Your own disconnect keeps its word. */}
                         {revoked && (k.revokedBy === 'admin' ? ' · Revoked by an admin' : ' · Disconnected')}
@@ -468,7 +468,7 @@ export function ExternalAgentAccessPage() {
                       </div>
                       <div className="text-meta text-ink-muted">
                         Connected {formatRelative(k.createdAt)} ·{' '}
-                        {k.lastUsedAt === null ? 'Never used' : `Last used ${formatRelative(k.lastUsedAt)}`}
+                        {k.lastUsedAt === null ? 'No calls on record' : `Last used ${formatRelative(k.lastUsedAt)}`}
                       </div>
                     </div>
                     <Button

@@ -14,6 +14,7 @@ import { openChangeGate } from '../../../__tests__/open-change-gate.js';
 import type { VersionControlEventBus } from '../event-bus.js';
 import {
   ChangeRequestConflictsError,
+  OpenChangeRequestBlocksMergeError,
   PullRebaseConflictError,
   PushNeedsAgentResolutionError,
   VersionControlDomainError,
@@ -80,6 +81,8 @@ function harness(opts: {
   unpushedError?: Error;
   /** Each push answers the next of these in turn: an Error rejects, undefined lands. */
   pushes?: Array<Error | undefined>;
+  /** The number of an open request from the target into the proposal branch, if there is one. */
+  reverseOpen?: number;
 }) {
   // Two resolves per update: once after the pull (where the branch IS), once
   // after the merge (where it ended up). One mock that answers in order, so a
@@ -122,8 +125,11 @@ function harness(opts: {
     carryApprovalsForward: vi.fn().mockResolvedValue(opts.carried ?? 0),
   };
   const emit = vi.fn();
+  // The one read the update makes of the table: is the reverse request open?
+  const reverseRows = opts.reverseOpen === undefined ? [] : [{ number: opts.reverseOpen }];
+  const db = { select: () => ({ from: () => ({ where: () => ({ limit: async () => reverseRows }) }) }) };
   const svc = new VersionControlService(
-    {} as unknown as Database,
+    db as unknown as Database,
     git as unknown as GitService,
     prs as unknown as PullRequestService,
     changeRequestReview as unknown as IChangeRequestReviewService,
@@ -158,6 +164,22 @@ describe('VersionControlService.updateFromTarget', () => {
     expect(h.git.push).toHaveBeenCalledWith(WS, USER);
     expect(h.prs.invalidateDetailCache).toHaveBeenCalledWith(7);
     expect(h.refreshed.behind).toBe(false);
+  });
+
+  it('is refused while a request from the target into the proposal branch is open: nothing is pulled, merged or pushed', async () => {
+    // Only a pair opened before opening refused the second request can be in
+    // this state. The update would merge that request's unreviewed changes
+    // into its target.
+    const h = harness({ first: detail({ base: 'bob/base' }), reverseOpen: 9 });
+    const err = await h.svc.updateFromTarget(WS, USER, 7).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OpenChangeRequestBlocksMergeError);
+    expect(err).toMatchObject({
+      status: 409,
+      payload: { kind: 'open-change-request-blocks-merge', sourceBranch: 'bob/base', targetBranch: 'alice/deal', number: 9 },
+    });
+    expect(h.git.pull).not.toHaveBeenCalled();
+    expect(h.git.mergeFromOrigin).not.toHaveBeenCalled();
+    expect(h.git.push).not.toHaveBeenCalled();
   });
 
   it('costs ONE detail read after the merge', async () => {

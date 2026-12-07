@@ -18,12 +18,12 @@ vi.mock('../services/setup.api', async () => {
   const actual = await vi.importActual<typeof import('../services/setup.api')>('../services/setup.api');
   return { ...actual, ...api };
 });
-vi.mock('../../settings/services/github-facade.api', () => ({
-  fetchGitHubFacade: vi.fn(),
-  rotateGitHubFacade: vi.fn(),
-  fetchMarketplaceRegistration: vi.fn(async () => false),
-  setMarketplaceRegistration: vi.fn(),
-}));
+// The Marketplace row's requests, answered at the network layer.
+vi.mock('../../../lib/api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../lib/api')>();
+  const { answeringMarketplace } = await import('../../../__tests__/marketplace-server');
+  return { ...real, authFetch: answeringMarketplace(real.authFetch) };
+});
 
 import { SetupScreen } from '../components/SetupScreen';
 import {
@@ -33,6 +33,7 @@ import {
   type RepositoryStatus,
   type SettingStatus,
 } from '../services/setup.api';
+import { saveButton } from '../../../__tests__/save-button';
 
 const setting = (key: string, extra: Partial<SettingStatus> = {}): SettingStatus => ({
   key,
@@ -81,7 +82,7 @@ function show(opts: { mode?: GitMode | null; stored?: string; variant?: 'setup' 
 }
 
 const openGitHub = () => userEvent.click(screen.getByRole('tab', { name: 'GitHub' }));
-const save = () => userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+const save = () => userEvent.click(saveButton());
 
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
@@ -347,17 +348,30 @@ describe('saving a repository on GitHub', () => {
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ gitMode: 'managed' }));
   });
 
-  it('shows a refusal beside the repository, with its tab opened', async () => {
+  it('shows a refusal above the row’s Save bar, the repository marked and its tab opened', async () => {
     const refusal = 'The GitHub App cannot reach that repository. Add the repository to the app’s installation on GitHub.';
     api.saveSettings.mockRejectedValue(new SettingsProblems({ githubRepository: refusal }));
     show({ mode: 'github-app', stored: 'acme/gone', variant: 'settings' });
     await screen.findByRole('combobox', { name: 'Repository' });
     await userEvent.click(screen.getByRole('tab', { name: 'Hexis takes care of it' }));
     await userEvent.click(screen.getByRole('tab', { name: 'GitHub' }));
+    // Something for the row's Save to send: it is off with nothing edited.
+    const picker = screen.getByRole('combobox', { name: 'Repository' });
+    await waitFor(() => expect(picker).toBeEnabled());
+    await userEvent.selectOptions(picker, 'acme/kb');
     await save();
     expect(await screen.findByText(refusal)).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('combobox', { name: 'Repository' })).toHaveAttribute('aria-invalid', 'true');
+    const marked = screen.getByRole('combobox', { name: 'Repository' });
+    expect(marked).toHaveAttribute('aria-invalid', 'true');
+    // Said once, in the row's notice; the picker points at it, and keeps its help.
+    expect(screen.getAllByText(refusal)).toHaveLength(1);
+    const [reason, help, ...rest] = marked.getAttribute('aria-describedby')!.split(' ');
+    expect(document.getElementById(reason)).toHaveTextContent(refusal);
+    expect(help).toBe('github-repository-help');
+    expect(document.getElementById(help)).toHaveTextContent('Where your knowledge, skills and tools are kept.');
+    expect(rest).toEqual([]);
+    expect(screen.getByTestId('row-problems-knowledge-base')).toHaveTextContent(refusal);
   });
 
   it('keeps showing a stored repository the installation no longer reaches, so it is not replaced unseen', async () => {

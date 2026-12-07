@@ -23,7 +23,8 @@ approval.
   it or it is synced, a file the draft has not changed reads, and is searched,
   as `{{defaultBranch}}` has it now; a file it changed stays its own. `share_current_branch` is only for sharing
   again after a refused push, and `save_file` only for a file a tool could
-  not commit.
+  not commit. A sync refused over failed saves lists up to ten in `stuck`
+  (`more` counts the rest): save them again.
 - **Propose** with `open_change_request`
   (`sourceBranch` = the draft, `targetBranch` = the protected branch, a
   `title`), then give the person the request's `url`. A draft that conflicts

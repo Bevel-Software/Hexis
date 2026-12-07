@@ -84,7 +84,10 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
 });
 
 /**
- * Every core section at once: what `section: "all"` returns. 24,075 since
+ * Every core section at once: what `section: "all"` returns. 24,100 since
+ * `drafts-and-change-requests` said a refused sync names in `stuck` the files
+ * whose save never landed (about 25: without a screen for such saves, that
+ * answer is the one place a person learns which file to save again); 24,075 since
  * `drafts-and-change-requests` says that proposing refuses a conflicting
  * draft and only an older draft is merged by it, and that a sync answers
  * `branch-busy` or saved-locally (about 25: an agent otherwise takes the one
@@ -115,7 +118,7 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
  * README); 23,000 since the `onboarding` section (about 1,200) was added;
  * 21,500 before.
  */
-export const WHOLE_GUIDE_TOKEN_BUDGET = 24_075;
+export const WHOLE_GUIDE_TOKEN_BUDGET = 24_100;
 
 /** One task: the start section plus the sections it routes the task to. */
 export const TASK_TOKEN_BUDGET = 6_000;
