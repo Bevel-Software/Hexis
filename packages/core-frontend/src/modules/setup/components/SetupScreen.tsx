@@ -10,7 +10,7 @@ import { GitHubRepositoryPanel } from './GitHubRepositoryPanel';
 import { forgetDraft, keepDraft, keptDraft } from '../utils/kept-draft';
 import { useAppRegistry } from '../../../core/registry';
 import { MarketplaceSection } from '../../settings/components/MarketplaceSection';
-import { DeploymentRow } from '../../settings/components/DeploymentRow';
+import { DeploymentRow, RowArrival } from '../../settings/components/DeploymentRow';
 import { SaveBar, type SaveBarState } from './SaveBar';
 import {
   auditStatus,
@@ -522,13 +522,22 @@ export function SetupScreen({
   const [syncResult, setSyncResult] = useState<SyncNowResult | null>(null);
   const [problems, setProblems] = useState<Record<string, string>>({});
   /**
-   * The message line, and the row it belongs to on the Deployment page: a
-   * reason a row's save was refused sits in that row, above its Save bar. On
-   * first run, and for what belongs to no row, it sits above the form.
+   * The message lines, one per row they belong to on the Deployment page: a
+   * reason a row's save was refused sits in that row, above its Save bar, until
+   * that row says something else; another row's save is not news about it. On
+   * first run there is one line, above the form, as there is for what belongs
+   * to no row (`page`).
    */
-  const [error, setErrorState] = useState<{ message: string; row: Section | null } | null>(null);
-  const setError = (message: string | null, row: Section | null = null) =>
-    setErrorState(message === null ? null : { message, row });
+  const [errors, setErrors] = useState<Partial<Record<Section | 'page', string>>>({});
+  const setError = (message: string | null, row: Section | null = null) => {
+    const at = variant === 'setup' || row === null ? 'page' : row;
+    setErrors((current) => {
+      const next = { ...current };
+      if (message === null) delete next[at];
+      else next[at] = message;
+      return next;
+    });
+  };
   const [saving, setSaving] = useState(false);
   /** The Deployment page row whose save is under way. */
   const [savingRow, setSavingRow] = useState<Section | null>(null);
@@ -609,8 +618,18 @@ export function SetupScreen({
   const resolvedIn = (typed: Record<string, string>, key: string) =>
     (typed[key] ?? settings.find((s) => s.key === key)?.value ?? '').trim();
 
+  /**
+   * Whether the server would leave this typed value alone: a blank, for a
+   * setting whose blank does not put its default back. Such a blank is no
+   * answer, so it is neither an edit nor sent.
+   */
+  const leftAlone = (key: string, typed: string) =>
+    typed.trim() === '' && settings.find((s) => s.key === key)?.blankMeansDefault !== true;
+  /** The typed answers a save would store: the draft, less the blanks the server leaves alone. */
+  const answers = Object.fromEntries(Object.entries(draft).filter(([key, typed]) => !leftAlone(key, typed)));
+
   /** What a field would save as: what was typed, else what is already stored. */
-  const resolved = (key: string) => resolvedIn(draft, key);
+  const resolved = (key: string) => resolvedIn(answers, key);
 
   const editable = settings.filter((s) => s.source !== 'env');
   const fromEnv = settings.filter((s) => s.source === 'env');
@@ -648,15 +667,21 @@ export function SetupScreen({
    */
   const inEffect = repository?.mode ?? null;
   const chosen = repository ? (repository.chosen ?? repository.mode) : null;
-  const [gitTab, setGitTab] = useState<GitMode>(() => {
-    // Back from a round trip to GitHub: that tab is where it started, and
-    // where what came of it is said.
-    const backFromGitHub =
+  /**
+   * Back from a round trip to GitHub, on a deployment that offers that tab:
+   * the tab is where it started, and where what came of it is said, so its
+   * row arrives open with it. Read once: the tab's panel takes the outcome
+   * off the address as soon as it has read it.
+   */
+  const [backFromGitHub] = useState(
+    () =>
       !repository?.pinned &&
-      repository?.modes.includes('github-app') &&
-      new URLSearchParams(window.location.search ?? '').has('github');
-    return backFromGitHub ? 'github-app' : (chosen ?? repository?.modes[0] ?? 'token');
-  });
+      !!repository?.modes.includes('github-app') &&
+      new URLSearchParams(window.location.search ?? '').has('github'),
+  );
+  const [gitTab, setGitTab] = useState<GitMode>(() =>
+    backFromGitHub ? 'github-app' : (chosen ?? repository?.modes[0] ?? 'token'),
+  );
   /** The tab a setting is answered on, for the ones that belong to one way of having a repository. */
   const tabOf = (key: string): GitMode | null =>
     repository ? ((Object.keys(TAB_KEYS) as GitMode[]).find((mode) => TAB_KEYS[mode].includes(key)) ?? null) : null;
@@ -790,7 +815,7 @@ export function SetupScreen({
    */
   const isEdit = (key: string): boolean => {
     const typed = draft[key];
-    if (typed === undefined) return false;
+    if (typed === undefined || leftAlone(key, typed)) return false;
     if (key === 'gitUsername' && answeredUsernames.includes(typed)) return false;
     const tab = tabOf(key);
     if (tab !== null && tab !== gitTab) return false;
@@ -970,7 +995,7 @@ export function SetupScreen({
   }
 
   async function runTest() {
-    setError(null);
+    setError(null, 'knowledge-base');
     try {
       await probeConnection();
     } catch (err) {
@@ -990,7 +1015,7 @@ export function SetupScreen({
    */
   async function runOidcTest() {
     setOidcTesting(true);
-    setError(null);
+    setError(null, 'sign-in');
     const epoch = oidcEpoch.current;
     const fields = Object.fromEntries(Object.entries(draft).filter(([key]) => OIDC_KEYS.includes(key)));
     try {
@@ -1022,8 +1047,9 @@ export function SetupScreen({
     });
     if (!confirmed) return;
     setSaving(true);
-    setError(null);
-    setProblems({});
+    setError(null, 'sign-in');
+    // Another row's reasons are about values this removal does not touch.
+    setProblems((current) => Object.fromEntries(Object.entries(current).filter(([key]) => sectionOf(key) !== 'sign-in')));
     try {
       const result = await saveSettings(Object.fromEntries(removableOidc.map((key) => [key, null])));
       oidcEpoch.current++;
@@ -1261,7 +1287,7 @@ export function SetupScreen({
     setSavingRow(row);
     if (row === null) setRowResult({});
     else settleRow(row, null);
-    setError(null);
+    setError(null, row);
     // Another row's messages are about values this save does not send.
     setProblems((current) =>
       row === null ? {} : Object.fromEntries(Object.entries(current).filter(([key]) => sectionOf(key) !== row)),
@@ -1275,12 +1301,12 @@ export function SetupScreen({
      * Forgets what this save sent, and only that: another row's edits, and
      * what was typed on a repository tab that is not open, stay as typed.
      */
-    const sent = new Set(Object.keys(inRow(chosenRepository(draft), row)));
+    const sent = new Set(Object.keys(inRow(chosenRepository(answers), row)));
     const clearSent = () =>
       setDraft((current) => (row === null ? {} : Object.fromEntries(Object.entries(current).filter(([key]) => !sent.has(key)))));
     const failed = () => settleRow(row, 'failed');
     try {
-      let payload = inRow(chosenRepository(draft), row);
+      let payload = inRow(chosenRepository(answers), row);
       /** What the host said this time, or null when it could not be asked. */
       let proven: ConnectionTest | null = test;
       let probed = false;
@@ -1571,6 +1597,18 @@ export function SetupScreen({
             }
             value={draft[setting.key] ?? (setting.secret ? '' : (setting.value ?? ''))}
             onChange={(e) => set(setting.key, e.target.value)}
+            // A blank the server would leave alone is no edit: on leaving the
+            // field, it shows what is saved again rather than an empty field
+            // that Save would not change.
+            onBlur={() =>
+              setDraft((current) => {
+                const typed = current[setting.key];
+                if (typed === undefined || !leftAlone(setting.key, typed)) return current;
+                const rest = { ...current };
+                delete rest[setting.key];
+                return rest;
+              })
+            }
             list={listId}
             aria-invalid={problems[setting.key] ? true : undefined}
             aria-describedby={problems[setting.key] ? `${setting.key}-problem` : undefined}
@@ -1726,7 +1764,13 @@ export function SetupScreen({
     }
     const knowledge = section.id === 'knowledge-base';
     return (
-      <DeploymentRow key={section.id} title={section.title} status={rowStatus(section.id)} testId={`row-${section.id}`}>
+      <DeploymentRow
+        key={section.id}
+        title={section.title}
+        status={rowStatus(section.id)}
+        testId={`row-${section.id}`}
+        arrivesOpen={knowledge && backFromGitHub}
+      >
         <form aria-label={section.title} onSubmit={(e) => void submit(e, section.id)}>
           <SaveBar
             state={barState(section.id, fields)}
@@ -1747,9 +1791,9 @@ export function SetupScreen({
                 className="space-y-6 empty:hidden scroll-mb-24"
               >
                 {rowProblems(section.id)}
-                {error?.row === section.id && (
+                {errors[section.id] && (
                   <Banner tone="danger" role="alert">
-                    {error.message}
+                    {errors[section.id]}
                   </Banner>
                 )}
                 {knowledge && moveQuestion}
@@ -1853,9 +1897,9 @@ export function SetupScreen({
           )}
 
           {/* A row's own message sits in that row, above its Save bar. */}
-          {error && (variant === 'setup' || error.row === null) && (
+          {errors.page && (
             <Banner tone="danger" role="alert" className="mt-6">
-              {error.message}
+              {errors.page}
             </Banner>
           )}
 
@@ -1903,9 +1947,12 @@ export function SetupScreen({
             )
           : (rows: ReactNode) => (
               <div className="mt-6 space-y-3" data-testid="deployment-rows">
-                {rows}
-                <MarketplaceSection variant={variant} />
-                {trailingRows}
+                {/* The row a return from GitHub answers is the one that opens: an anchor does not open another. */}
+                <RowArrival.Provider value={backFromGitHub}>
+                  {rows}
+                  <MarketplaceSection variant={variant} />
+                  {trailingRows}
+                </RowArrival.Provider>
               </div>
             ))(
         <>
