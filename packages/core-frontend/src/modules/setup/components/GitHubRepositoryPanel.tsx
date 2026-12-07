@@ -80,6 +80,12 @@ interface Props {
   onChoose(repository: string): void;
   /** What a refused save said about the repository. */
   problem?: string;
+  /**
+   * The id of the element that says `problem` when the form says it
+   * elsewhere (the Deployment page, above the row's Save bar): the picker is
+   * marked and points at it, and draws only its help.
+   */
+  problemShownAt?: string;
   disabled?: boolean;
   /**
    * Called just before the browser is sent to GitHub. The page that comes
@@ -104,7 +110,8 @@ interface Props {
  * its own and its buttons are buttons; the repository chosen is saved with
  * everything else by "Save and continue".
  */
-export function GitHubRepositoryPanel({ repository, onChoose, problem, disabled, onLeaving }: Props) {
+export function GitHubRepositoryPanel({ repository, onChoose, problem, problemShownAt, disabled, onLeaving }: Props) {
+  const problemHere = problem && !problemShownAt;
   const [status, setStatus] = useState<GitHubAppStatus | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [outcome] = useState(takeOutcome);
@@ -341,7 +348,9 @@ export function GitHubRepositoryPanel({ repository, onChoose, problem, disabled,
               onChange={(e) => onChoose(e.target.value)}
               disabled={disabled || repositories === null}
               aria-invalid={problem ? true : undefined}
-              aria-describedby={problem ? 'github-repository-problem' : 'github-repository-help'}
+              aria-describedby={
+                problem ? (problemShownAt ?? 'github-repository-problem') : 'github-repository-help'
+              }
               className="block w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 text-ui text-ink"
             >
               <option value="">{repositories === null && !listFailed ? 'Loading…' : 'Choose a repository'}</option>
@@ -351,7 +360,7 @@ export function GitHubRepositoryPanel({ repository, onChoose, problem, disabled,
                 </option>
               ))}
             </select>
-            {problem ? (
+            {problemHere ? (
               <span id="github-repository-problem" role="alert" className="block text-meta text-danger">
                 {problem}
               </span>

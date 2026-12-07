@@ -348,7 +348,7 @@ describe('saving a repository on GitHub', () => {
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ gitMode: 'managed' }));
   });
 
-  it('shows a refusal beside the repository, with its tab opened', async () => {
+  it('shows a refusal above the row’s Save bar, the repository marked and its tab opened', async () => {
     const refusal = 'The GitHub App cannot reach that repository. Add the repository to the app’s installation on GitHub.';
     api.saveSettings.mockRejectedValue(new SettingsProblems({ githubRepository: refusal }));
     show({ mode: 'github-app', stored: 'acme/gone', variant: 'settings' });
@@ -362,7 +362,12 @@ describe('saving a repository on GitHub', () => {
     await save();
     expect(await screen.findByText(refusal)).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('combobox', { name: 'Repository' })).toHaveAttribute('aria-invalid', 'true');
+    const marked = screen.getByRole('combobox', { name: 'Repository' });
+    expect(marked).toHaveAttribute('aria-invalid', 'true');
+    // Said once, in the row's notice, and the picker points at it.
+    expect(screen.getAllByText(refusal)).toHaveLength(1);
+    expect(document.getElementById(marked.getAttribute('aria-describedby')!)).toHaveTextContent(refusal);
+    expect(screen.getByTestId('row-problems-knowledge-base')).toHaveTextContent(refusal);
   });
 
   it('keeps showing a stored repository the installation no longer reaches, so it is not replaced unseen', async () => {

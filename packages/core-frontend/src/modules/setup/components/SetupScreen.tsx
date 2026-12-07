@@ -2051,8 +2051,9 @@ export function SetupScreen({
                   <GitHubRepositoryPanel
                     repository={resolved('githubRepository')}
                     onChoose={(name) => set('githubRepository', name)}
+                    problem={problems.githubRepository}
                     // On the Deployment page the reason sits above the row's Save bar.
-                    problem={variant === 'setup' ? problems.githubRepository : undefined}
+                    problemShownAt={variant === 'setup' ? undefined : 'githubRepository-problem'}
                     disabled={saving}
                     // The browser is about to leave for GitHub, and the page
                     // that comes back is a new one.
