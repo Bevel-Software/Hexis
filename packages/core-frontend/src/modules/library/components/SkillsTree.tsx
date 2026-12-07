@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { DEFAULT_BRANCH, PLUGINS_DIR, SKILLS_DIR, type FileTreeEntry } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH, PLUGINS_DIR, SKILLS_DIR, pathUnderRoot, type FileTreeEntry } from '@bevel-software/platform-shared';
 import { libraryUploadTarget, useWorkspace, checkoutRoot, kbFileUrl, KB_ROUTE_PREFIX, safeDecode, useMergedWorkspaceTree } from '../../workspace';
 import { Puzzle } from 'lucide-react';
 import {
@@ -11,6 +11,8 @@ import {
   type TreeMenuItem,
   type TreeNav,
 } from '../../workspace/components/FileExplorer';
+import { LIBRARY_ROOT } from '../routes/library-paths';
+import { useLibraryReload } from '../state/library-context';
 
 /**
  * One of the Library's two reserved roots — `Skills/` or `Plugins/` — as a
@@ -65,6 +67,7 @@ export function RootFolderTree({
   const { tree, suggestionOnlyPaths } = useMergedWorkspaceTree();
   const location = useLocation();
   const navigate = useNavigate();
+  const reloadLibrary = useLibraryReload();
 
   // `Skills/` and `Plugins/` are children of the CHECKOUT and of nothing
   // else. A folder of either name sitting beside the checkout is somebody
@@ -90,13 +93,31 @@ export function RootFolderTree({
     };
   }, [tree, kbDirName, dir]);
 
+  const onScreen = activeWorkspacePath(location.pathname, kbDirName);
+  // The item on screen now. A delete lands seconds after it was asked, so it
+  // reads this, not the render's value; null once this tree is gone.
+  const onScreenRef = useRef<string | null>(null);
+  useEffect(() => {
+    onScreenRef.current = onScreen;
+    return () => {
+      onScreenRef.current = null;
+    };
+  }, [onScreen]);
   const nav = useMemo<TreeNav>(
     () => ({
-      activePath: activeWorkspacePath(location.pathname, kbDirName),
+      activePath: onScreen,
       open: (path) => navigate(kbFileUrl(DEFAULT_BRANCH, path)),
+      // The delete took the item on screen: Skills & Tools, replacing its
+      // entry, with a catalog that no longer lists it.
+      leave: (deleted) => {
+        const shown = onScreenRef.current;
+        if (shown === null || !pathUnderRoot(shown, deleted)) return;
+        reloadLibrary();
+        navigate(LIBRARY_ROOT, { replace: true });
+      },
       menuItems,
     }),
-    [location.pathname, kbDirName, navigate, menuItems],
+    [onScreen, navigate, menuItems, reloadLibrary],
   );
 
   // No checkout: no root row to draw, and `EmptyTreeNotice` says why — the

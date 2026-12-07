@@ -75,6 +75,9 @@ export {
 } from './components/renderers/kbMarkdownPipeline';
 // Reached by other modules; exported here so they stop importing the files.
 export { useCreatePage } from './hooks/useCreatePage';
+// How a page with no open tab, a skill's or a tool's, learns someone else
+// deleted what it shows. The notice it shows is composed from its own file.
+export { useDeletedElsewhere } from './hooks/useDeletedElsewhere';
 export { useMergedWorkspaceTree } from './hooks/useMergedWorkspaceTree';
 export { useOpenChangeRequests } from './hooks/useOpenChangeRequests';
 export { useWorkspaceImageResolver } from './hooks/useWorkspaceImageResolver';
