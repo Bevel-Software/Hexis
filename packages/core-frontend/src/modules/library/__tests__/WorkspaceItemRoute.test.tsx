@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
 import {
@@ -779,11 +779,20 @@ describe('WorkspaceItemRoute', () => {
       d('.', [d(KB, [d(`${KB}/Plugins`, [d(`${KB}/Plugins/Sales`, [d(SKILL_DIR, [f(`${SKILL_DIR}/${file}`)])])])])]);
     const GONE: LibraryData = { ...CATALOG, skills: [] };
 
-    let navigate: NavigateFunction = () => undefined;
+    // Navigates from an event handler, as a link would: a hook result copied
+    // out of render is a side effect the react-hooks lint rejects.
     function NavigateProbe() {
-      navigate = useNavigate();
-      return null;
+      const navigate = useNavigate();
+      return (
+        <input
+          aria-label="navigate-to"
+          onChange={(e) => {
+            void navigate(e.target.value);
+          }}
+        />
+      );
     }
+    const go = (to: string) => fireEvent.change(screen.getByLabelText('navigate-to'), { target: { value: to } });
 
     function mount(url: string, tree: FileTreeEntry) {
       const ui = (t: FileTreeEntry) => (
@@ -827,16 +836,12 @@ describe('WorkspaceItemRoute', () => {
       expect(await screen.findByLabelText('skill-page')).toHaveTextContent('create-sales-deck::SKILL.md');
 
       // Away to another page this same route renders, then the skill goes.
-      act(() => {
-        void navigate(itemUrl('Plugins/Support/notion.tool'));
-      });
+      go(itemUrl('Plugins/Support/notion.tool'));
       expect(await screen.findByLabelText('tool-page')).toBeInTheDocument();
       dataMock.useLibraryData.mockReturnValue(GONE);
       update(treeWith('.gitkeep'));
 
-      act(() => {
-        void navigate(url);
-      });
+      go(url);
       await waitFor(() => expect(screen.getByLabelText('pathname')).not.toHaveTextContent('create-sales-deck'));
       expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
     });
