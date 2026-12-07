@@ -77,7 +77,7 @@ export function SaveBar({
         ref={bar}
         data-testid="save-bar"
         data-state={state.kind}
-        className={`${stuck ? 'sticky bottom-0 z-10' : ''} -mx-4 mt-4 flex min-h-[3.75rem] items-start gap-3 border-t border-line bg-surface px-4 py-3`}
+        className={`${stuck ? 'sticky bottom-0 z-10' : ''} -mx-4 -mb-4 mt-4 flex min-h-[3.75rem] items-start gap-3 rounded-b-lg border-t border-line bg-surface px-4 py-3`}
       >
         <p role="status" className="flex min-w-0 flex-1 items-start gap-1.5 pt-1.5 text-meta">
           {note}

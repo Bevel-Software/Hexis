@@ -1,0 +1,338 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+const api = vi.hoisted(() => ({
+  saveSettings: vi.fn(),
+  testConnection: vi.fn(),
+  syncNow: vi.fn(),
+  testOidc: vi.fn(),
+}));
+vi.mock('../services/setup.api', async () => {
+  // The error classes are real: the screen tells refusals apart by `instanceof`.
+  const actual = await vi.importActual<typeof import('../services/setup.api')>('../services/setup.api');
+  return { ...actual, ...api };
+});
+
+const facade = vi.hoisted(() => ({
+  fetchGitHubFacade: vi.fn(),
+  rotateGitHubFacade: vi.fn(),
+  fetchMarketplaceRegistration: vi.fn(async () => false),
+  setMarketplaceRegistration: vi.fn(),
+}));
+vi.mock('../../settings/services/github-facade.api', () => facade);
+
+import { SetupScreen } from '../components/SetupScreen';
+import { RepositoryChangeNeedsConfirmation, type OidcVerification, type SettingStatus } from '../services/setup.api';
+
+const KB = 'knowledge-base' as const;
+const stored = (key: string, section: SettingStatus['section'], value: string, extra: Partial<SettingStatus> = {}): SettingStatus => ({
+  key,
+  section,
+  source: value ? 'stored' : 'unset',
+  value,
+  configured: value !== '',
+  secret: false,
+  restartToApply: false,
+  ...extra,
+});
+
+/** A deployment that is set up: a repository, a provider, a retention. */
+function settingsWith({ retention = '365', provider = 'Okta', issuer = 'https://login.example.com' } = {}): SettingStatus[] {
+  return [
+    stored('kbRepoUrl', KB, 'https://github.com/acme/knowledge-base.git'),
+    stored('gitToken', KB, '', { secret: true, configured: true, value: undefined, source: 'stored' }),
+    stored('defaultBranch', KB, 'main'),
+    stored('protectedBranches', KB, 'main'),
+    stored('oidcIssuerUrl', 'sign-in', issuer),
+    stored('oidcClientId', 'sign-in', issuer ? 'hexis' : ''),
+    stored('oidcClientSecret', 'sign-in', '', { secret: true, configured: issuer !== '', value: undefined }),
+    stored('oidcProviderLabel', 'sign-in', provider),
+    stored('auditRetentionDays', 'audit', retention),
+  ];
+}
+
+function show({
+  settings = settingsWith(),
+  verification = 'verified' as OidcVerification,
+  variant = 'settings' as 'settings' | 'setup',
+} = {}) {
+  return render(
+    <SetupScreen settings={settings} oidcVerification={verification} onSaved={vi.fn()} variant={variant} />,
+  );
+}
+
+const row = (title: string) => screen.getByRole('group', { name: title });
+const statusOf = (title: string) => within(row(title)).queryByTestId('row-status');
+const barOf = (title: string) => within(row(title)).getByTestId('save-bar');
+const saveOf = (title: string) => within(row(title)).getByRole('button', { name: 'Save' });
+const retention = () => screen.getByLabelText('Keep events for');
+
+beforeEach(() => {
+  for (const fn of Object.values(api)) fn.mockReset();
+  facade.fetchMarketplaceRegistration.mockResolvedValue(false);
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: { ...window.location, hash: '', search: '', origin: 'https://example.test', reload: vi.fn() },
+  });
+});
+
+describe('the Deployment page as closed rows', () => {
+  it('shows every section as a closed row of one group, in order, each with its status', async () => {
+    show();
+    const rows = screen.getAllByRole('group').filter((el) => el.getAttribute('name') === 'deployment');
+    // Each row is named by its title alone.
+    expect(rows.map((el) => document.getElementById(el.getAttribute('aria-labelledby')!)?.textContent)).toEqual([
+      'Knowledge, skills & tools',
+      'Single sign-on',
+      'Audit log',
+      'Marketplace',
+    ]);
+    // Opening one closes the others: the browser's exclusive group, one name for all.
+    for (const el of rows) {
+      expect(el.tagName).toBe('DETAILS');
+      expect(el).not.toHaveAttribute('open');
+    }
+    expect(statusOf('Knowledge, skills & tools')).toHaveTextContent('Connected to github.com/acme/knowledge-base');
+    expect(statusOf('Single sign-on')).toHaveTextContent('Okta, verified');
+    expect(statusOf('Audit log')).toHaveTextContent('Records kept 365 days');
+    await waitFor(() => expect(statusOf('Marketplace')).toHaveTextContent('Optional, off'));
+    // Nothing waits on the admin, so nothing has a dot, and nothing is coloured.
+    expect(screen.queryAllByTestId('row-status-dot')).toHaveLength(0);
+    for (const status of screen.getAllByTestId('row-status')) expect(status).toHaveClass('text-ink-muted');
+  });
+
+  it('marks the one status that waits on the admin with a dot and dark text', () => {
+    show({ verification: 'unverified' });
+    const signOn = statusOf('Single sign-on')!;
+    expect(signOn).toHaveTextContent('Okta, sign in once to verify');
+    expect(signOn).toHaveClass('text-ink');
+    expect(within(signOn).getByTestId('row-status-dot')).toBeInTheDocument();
+    expect(screen.getAllByTestId('row-status-dot')).toHaveLength(1);
+  });
+
+  it('says what can wait on a new deployment', async () => {
+    facade.fetchMarketplaceRegistration.mockResolvedValue(true);
+    show({ settings: settingsWith({ retention: '', provider: '', issuer: '' }), verification: 'not-configured' });
+    expect(statusOf('Single sign-on')).toHaveTextContent('Optional, not set up');
+    expect(statusOf('Audit log')).toHaveTextContent('Default, records kept forever');
+    await waitFor(() => expect(statusOf('Marketplace')).toHaveTextContent(/^On$/));
+  });
+
+  it('hides a row’s status while the row is open, and keeps the head one keyboard stop', async () => {
+    show();
+    const audit = row('Audit log');
+    const summary = audit.querySelector('summary')!;
+    // The status goes while open: the arrow and the title are the head.
+    expect(statusOf('Audit log')).toHaveClass('group-open/more:hidden');
+    // A <summary> is the row's one Tab stop, and Enter and Space toggle it natively.
+    expect(summary.tagName).toBe('SUMMARY');
+    expect(within(summary).queryAllByRole('button')).toHaveLength(0);
+    await userEvent.click(summary);
+    expect(audit).toHaveAttribute('open');
+    // What the row shows open is the section as it was, without its own title line.
+    expect(within(audit).getByLabelText('Keep events for')).toBeInTheDocument();
+    expect(within(audit).queryByRole('heading', { name: 'Audit log' })).toBeNull();
+  });
+
+  it('arrives at /deployment#marketplace with Marketplace open and no other row', async () => {
+    window.location.hash = '#marketplace';
+    show();
+    const marketplace = await screen.findByTestId('marketplace-deployment-section');
+    expect(marketplace).toHaveAttribute('open');
+    expect(marketplace).toHaveAttribute('id', 'marketplace');
+    for (const title of ['Knowledge, skills & tools', 'Single sign-on', 'Audit log']) {
+      expect(row(title)).not.toHaveAttribute('open');
+    }
+  });
+
+  it('opens no row on arrival without a hash', () => {
+    show();
+    expect(screen.getByTestId('marketplace-deployment-section')).not.toHaveAttribute('open');
+  });
+});
+
+describe('a row’s Save bar', () => {
+  it('goes from off, to an edit, to saving, to saved, without moving the button', async () => {
+    let land!: (v: unknown) => void;
+    api.saveSettings.mockReturnValue(new Promise((r) => (land = r)));
+    show();
+
+    // No edit: Save is outlined and off.
+    expect(barOf('Audit log')).toHaveAttribute('data-state', 'idle');
+    const save = saveOf('Audit log');
+    expect(save).toBeDisabled();
+    expect(save).toHaveClass('bg-transparent');
+
+    // An edit: a dot and the value still in force, Save filled.
+    await userEvent.clear(retention());
+    await userEvent.type(retention(), '90');
+    expect(barOf('Audit log')).toHaveAttribute('data-state', 'edit');
+    expect(barOf('Audit log')).toHaveTextContent('Not saved, still 365 days');
+    expect(saveOf('Audit log')).toBe(save);
+    expect(save).toBeEnabled();
+    expect(save).not.toHaveClass('bg-transparent');
+
+    // Saving: said, and off.
+    await userEvent.click(save);
+    expect(barOf('Audit log')).toHaveTextContent('Saving…');
+    expect(save).toBeDisabled();
+    expect(api.saveSettings).toHaveBeenCalledWith({ auditRetentionDays: '90' });
+
+    // Saved: in green, Save off again.
+    land({ restartRequired: false, complete: true, settings: settingsWith({ retention: '90' }) });
+    await waitFor(() => expect(barOf('Audit log')).toHaveAttribute('data-state', 'saved'));
+    expect(within(barOf('Audit log')).getByText('Saved')).toHaveClass('text-ok');
+    expect(saveOf('Audit log')).toBe(save);
+    expect(save).toBeDisabled();
+  });
+
+  it('says when a save needs a restart to apply', async () => {
+    api.saveSettings.mockResolvedValue({ restartRequired: true, complete: true, settings: settingsWith() });
+    show();
+    await userEvent.type(retention(), '0');
+    await userEvent.click(saveOf('Audit log'));
+    await waitFor(() => expect(barOf('Audit log')).toHaveAttribute('data-state', 'restart'));
+    expect(barOf('Audit log')).toHaveTextContent('Saved. Restart this deployment to apply it.');
+    expect(saveOf('Audit log')).toBeDisabled();
+  });
+
+  it('keeps the change after a failed save, says so in red, and gives the reason in the row above the bar', async () => {
+    api.saveSettings.mockRejectedValue(new Error('The server could not be reached.'));
+    show();
+    await userEvent.clear(retention());
+    await userEvent.type(retention(), '90');
+    await userEvent.click(saveOf('Audit log'));
+
+    await waitFor(() => expect(barOf('Audit log')).toHaveAttribute('data-state', 'failed'));
+    expect(within(barOf('Audit log')).getByText('Could not save. Your change is still here.')).toHaveClass('text-danger');
+    expect(saveOf('Audit log')).toBeEnabled();
+    expect(retention()).toHaveValue('90');
+    const reason = within(row('Audit log')).getByRole('alert');
+    expect(reason).toHaveTextContent('The server could not be reached.');
+    expect(reason.compareDocumentPosition(barOf('Audit log')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Not above the rows as well.
+    expect(screen.getAllByText('The server could not be reached.')).toHaveLength(1);
+  });
+
+  it('brings a field reached by keyboard out from under the stuck bar, and leaves one above it alone', async () => {
+    show();
+    const bar = barOf('Audit log');
+    expect(bar).not.toHaveClass('sticky');
+    await userEvent.type(retention(), '1');
+    // With an edit the bar stays at the bottom of the window while its row runs on.
+    expect(bar).toHaveClass('sticky', 'bottom-0');
+    vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({ top: 800 } as DOMRect);
+    const field = retention();
+    const scrollIntoView = vi.fn();
+    field.scrollIntoView = scrollIntoView;
+
+    vi.spyOn(field, 'getBoundingClientRect').mockReturnValue({ bottom: 760 } as DOMRect);
+    fireEvent.focusIn(field);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    vi.spyOn(field, 'getBoundingClientRect').mockReturnValue({ bottom: 820 } as DOMRect);
+    fireEvent.focusIn(field);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
+  });
+
+  it('brings the head of the row just opened into the window', async () => {
+    show();
+    const summary = row('Audit log').querySelector('summary')!;
+    const scrollIntoView = vi.fn();
+    summary.scrollIntoView = scrollIntoView;
+    await userEvent.click(summary);
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' }));
+  });
+
+  it('names the edited field in a row with several, and how many more', async () => {
+    show();
+    await userEvent.type(screen.getByLabelText('Access token'), 'new-token');
+    expect(barOf('Knowledge, skills & tools')).toHaveTextContent('Not saved: "Access token"');
+    await userEvent.clear(screen.getByLabelText('Application ID'));
+    await userEvent.type(screen.getByLabelText('Application ID'), 'other');
+    await userEvent.type(screen.getByLabelText('Application secret'), 'shh');
+    expect(barOf('Single sign-on')).toHaveTextContent('Not saved: "Application ID" and 1 more');
+  });
+});
+
+describe('Save sends its own row', () => {
+  it('saves one row’s edits and keeps another row’s, in its field and in its status', async () => {
+    api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: settingsWith() });
+    show();
+    await userEvent.clear(retention());
+    await userEvent.type(retention(), '90');
+    await userEvent.clear(screen.getByLabelText('Application ID'));
+    await userEvent.type(screen.getByLabelText('Application ID'), 'other-app');
+
+    await userEvent.click(saveOf('Single sign-on'));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledTimes(1));
+    expect(api.saveSettings).toHaveBeenCalledWith({ oidcClientId: 'other-app' });
+    // No repository was proven for a save that does not carry it.
+    expect(api.testConnection).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(barOf('Single sign-on')).toHaveAttribute('data-state', 'saved'));
+    expect(retention()).toHaveValue('90');
+    expect(barOf('Audit log')).toHaveAttribute('data-state', 'edit');
+    const audit = statusOf('Audit log')!;
+    expect(audit).toHaveTextContent('Unsaved changes. Saved: records kept 365 days');
+    expect(within(audit).getByTestId('row-status-dot')).toBeInTheDocument();
+    expect(statusOf('Single sign-on')).toHaveTextContent('Okta, verified');
+  });
+
+  it('saves a row on Enter in one of its fields, and only that row', async () => {
+    api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: settingsWith() });
+    show();
+    await userEvent.type(screen.getByLabelText('Access token'), 'tok');
+    await userEvent.clear(retention());
+    await userEvent.type(retention(), '30{Enter}');
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ auditRetentionDays: '30' }));
+  });
+});
+
+describe('what the Knowledge row’s save answers, inside the row', () => {
+  it('puts the refusal of a connection the repository turned down above the row’s Save bar', async () => {
+    api.testConnection.mockResolvedValue({ ok: false, error: 'The host rejected those.' });
+    show();
+    await userEvent.type(screen.getByLabelText('Access token'), 'bad-token');
+    await userEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+    await screen.findByText(/host rejected those/);
+
+    const knowledge = row('Knowledge, skills & tools');
+    const refusal = within(knowledge).getByText('The repository turned that connection down. Fix it above and test again.');
+    expect(refusal.compareDocumentPosition(barOf('Knowledge, skills & tools')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(saveOf('Knowledge, skills & tools')).toBeDisabled();
+    expect(saveOf('Knowledge, skills & tools')).toHaveAttribute('aria-describedby', 'connection-refusal');
+  });
+
+  it('asks "Move this deployment to another repository?" inside the row, with Save off until it is answered', async () => {
+    api.testConnection.mockResolvedValue({ ok: true, branches: ['main'], defaultBranch: 'main', empty: false });
+    api.saveSettings.mockRejectedValue(new RepositoryChangeNeedsConfirmation(0));
+    show();
+    await userEvent.clear(screen.getByLabelText('Repository address'));
+    await userEvent.type(screen.getByLabelText('Repository address'), 'https://github.com/acme/other.git');
+    await userEvent.click(saveOf('Knowledge, skills & tools'));
+
+    const question = await screen.findByTestId('repository-change-confirm');
+    expect(question).toHaveTextContent('Move this deployment to another repository?');
+    expect(row('Knowledge, skills & tools')).toContainElement(question);
+    expect(question.compareDocumentPosition(barOf('Knowledge, skills & tools')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(saveOf('Knowledge, skills & tools')).toBeDisabled();
+    // Not a failure: nothing was saved, and the edit is still the edit.
+    expect(barOf('Knowledge, skills & tools')).toHaveAttribute('data-state', 'edit');
+  });
+});
+
+describe('the first-run setup screen', () => {
+  it('is as it was: open sections, one "Save and continue", no rows and no Save bars', () => {
+    show({ variant: 'setup', settings: settingsWith({ retention: '', provider: '', issuer: '' }) });
+    expect(screen.getByRole('button', { name: 'Save and continue' })).toHaveAttribute('form', 'setup-settings-form');
+    expect(screen.queryAllByTestId('save-bar')).toHaveLength(0);
+    expect(document.querySelectorAll('details[name="deployment"]')).toHaveLength(0);
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Knowledge, skills & tools',
+      'Single sign-on',
+    ]);
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+});

@@ -82,7 +82,7 @@ export function DeploymentRow({
                   className="mt-1.5 inline-block h-1.5 w-1.5 flex-none rounded-full bg-wait sm:mt-0"
                 />
               )}
-              <span className="min-w-0 break-words">{status.text}</span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{status.text}</span>
             </span>
           )}
         </span>

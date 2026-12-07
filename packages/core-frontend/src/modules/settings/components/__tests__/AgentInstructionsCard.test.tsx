@@ -368,3 +368,21 @@ describe('a failed fetch', () => {
     expect(screen.queryByRole('heading', { name: 'Your description' })).toBeNull();
   });
 });
+
+describe('the closed row on the Deployment page', () => {
+  it('says the description is included when there is one', async () => {
+    fetchMock.mockResolvedValue(composed());
+    mount();
+    expect(await screen.findByTestId('row-status')).toHaveTextContent('Includes your description of the knowledge base');
+    expect(screen.getByRole('group', { name: 'What agents are told' })).toHaveAttribute('name', 'deployment');
+  });
+
+  it('says it is optional when there is none, and nothing while it loads', async () => {
+    let answer!: (v: AgentInstructions) => void;
+    fetchMock.mockReturnValue(new Promise((r) => (answer = r)));
+    mount();
+    expect(screen.queryByTestId('row-status')).toBeNull();
+    answer(composed({ preamble: '', preambleChars: 0 }));
+    expect(await screen.findByTestId('row-status')).toHaveTextContent('Optional, no description of the knowledge base');
+  });
+});
