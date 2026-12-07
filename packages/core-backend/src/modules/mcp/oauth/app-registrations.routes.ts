@@ -61,8 +61,10 @@ export function createAppRegistrationsRoutes(deps: {
       res.status(400).json({ error: err.message, field: 'name' });
       return;
     }
-    // The error's message only, never the error whole: a driver error can quote the statement.
-    log.error(`${what} failed:`, { message: err instanceof Error ? err.message : String(err) });
+    // The error's kind and code only: a driver error's message quotes the
+    // statement and its parameters, which for these writes is the secret.
+    const code = (err as { cause?: { code?: unknown } } | null)?.cause?.code;
+    log.error(`${what} failed:`, { error: err instanceof Error ? err.name : typeof err, ...(typeof code === 'string' ? { code } : {}) });
     res.status(500).json({ error: `Could not ${what}` });
   };
 

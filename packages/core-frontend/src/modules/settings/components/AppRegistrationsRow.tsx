@@ -68,9 +68,9 @@ export function AppRegistrationsRow() {
 
   const mounted = useRef(true);
   const loadTicket = useRef(0);
-  const load = useCallback(() => {
+  /** Read the list; only the newest read may land, and only while the row is mounted. */
+  const fetchList = useCallback(() => {
     const ticket = ++loadTicket.current;
-    setList({ status: 'loading' });
     fetchAppRegistrations().then(
       (data) => {
         if (!mounted.current || ticket !== loadTicket.current) return;
@@ -85,11 +85,15 @@ export function AppRegistrationsRow() {
   }, []);
   useEffect(() => {
     mounted.current = true;
-    load();
+    fetchList();
     return () => {
       mounted.current = false;
     };
-  }, [load]);
+  }, [fetchList]);
+  const retry = () => {
+    setList({ status: 'loading' });
+    fetchList();
+  };
 
   /** Put one registration's new state in the list, leaving the rest as they are. */
   const replaceInList = (registration: AppRegistration) =>
@@ -152,7 +156,7 @@ export function AppRegistrationsRow() {
           <Banner tone="danger" role="alert">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span>Could not load the app registrations.</span>
-              <Button size="tiny" className="flex-none" onClick={load}>
+              <Button size="tiny" className="flex-none" onClick={retry}>
                 Retry
               </Button>
             </div>

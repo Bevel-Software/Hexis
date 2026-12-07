@@ -34,15 +34,17 @@ export interface IssuedSecret {
 
 /** A refusal or failure, with what the server said it was about. */
 export class AppRegistrationsRequestError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    /** `no-encryption-key` when the deployment cannot keep a secret. */
-    readonly kind?: string,
-    /** The form field the refusal is about. */
-    readonly field?: 'name' | 'redirectUrl',
-  ) {
+  readonly status: number;
+  /** `no-encryption-key` when the deployment cannot keep a secret. */
+  readonly kind?: string;
+  /** The form field the refusal is about. */
+  readonly field?: 'name' | 'redirectUrl';
+
+  constructor(message: string, status: number, kind?: string, field?: 'name' | 'redirectUrl') {
     super(message);
+    this.status = status;
+    this.kind = kind;
+    this.field = field;
   }
 }
 
