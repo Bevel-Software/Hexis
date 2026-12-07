@@ -181,6 +181,15 @@ values as JSON. A part left out or `null` is not sent. A file part that is
 there but is not one path refuses the call, as does a file that cannot be
 read, before anything is sent.
 
+### A tool that returns a file
+
+When an http call answers with a file (a PDF, a Word file, a deck), set the
+tool's `outputs` to `{ type: string, format: document }`: the agent gets the
+text `read_file` gives for that file, and an image or other binary file as a
+one-line description. Declare integer inputs `offset` and `limit`, in
+characters as in `read_file`, to read a long file in parts: the platform takes
+them off the call. A file over 50 MB is refused, naming the limit.
+
 ### Adding a third-party tool
 
 When asked to add a product as a tool ("add Notion", "wire up Linear"), never
