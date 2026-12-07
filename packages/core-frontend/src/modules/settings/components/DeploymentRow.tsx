@@ -66,7 +66,7 @@ export function DeploymentRow({
               data-testid="row-status"
               className={cn(
                 'flex min-w-0 items-start gap-1.5 text-meta font-normal group-open/more:hidden sm:ml-auto sm:items-center sm:text-right',
-                status.waits ? 'text-ink' : 'text-ink-muted',
+                status.danger ? 'font-medium text-danger' : status.waits ? 'text-ink' : 'text-ink-muted',
               )}
             >
               {status.waits && (

@@ -81,7 +81,7 @@ describe('DeploymentPage: What agents are told', () => {
     expect(told.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('is the fifth closed row of the page’s one group, with its status', async () => {
+  it('is the fifth closed row of the page’s one group, with its status, and App registrations follows it', async () => {
     render(
       <AdminContext.Provider value={{ isAdmin: true } as AdminContextValue}>
         <DeploymentPage />
@@ -95,8 +95,9 @@ describe('DeploymentPage: What agents are told', () => {
       'Audit log',
       'Marketplace',
       'What agents are told',
+      'App registrations',
     ]);
-    // One group for all five, so opening this one closes the others; closed on arrival.
+    // One group for all of them, so opening this one closes the others; closed on arrival.
     expect(told.tagName).toBe('DETAILS');
     expect(told).not.toHaveAttribute('open');
     expect(await within(told).findByTestId('row-status')).toHaveTextContent(
