@@ -19,6 +19,9 @@ export * from './workspace/frontmatter-carriers.js';
 export * from './workspace/platform-files.js';
 export * from './workspace/access-verbs.js';
 
+// Audit
+export * from './audit/retention-window.js';
+
 // Hashing
 export * from './hash/sha256.js';
 export * from './hash/sha384.js';

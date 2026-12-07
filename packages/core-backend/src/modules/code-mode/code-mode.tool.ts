@@ -5,6 +5,7 @@ import { CodeModeUtcpClient } from '@utcp/code-mode';
 import {
   omitImagePayloads,
   CHAIN_TIMEOUT_DEFAULT_MS,
+  CHAIN_TIMEOUT_DESCRIPTION,
   CHAIN_TIMEOUT_MAX_MS,
   CHAIN_TIMEOUT_MIN_MS,
   chainExample,
@@ -69,7 +70,7 @@ export function createCallToolChainTool(
         .max(CHAIN_TIMEOUT_MAX_MS)
         .optional()
         .default(CHAIN_TIMEOUT_DEFAULT_MS)
-        .describe(`Timeout in milliseconds (default: ${CHAIN_TIMEOUT_DEFAULT_MS}, max: ${CHAIN_TIMEOUT_MAX_MS}).`),
+        .describe(CHAIN_TIMEOUT_DESCRIPTION),
       max_output_size: z
         .number()
         .int()
