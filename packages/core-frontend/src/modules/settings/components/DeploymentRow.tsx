@@ -1,14 +1,8 @@
-import { createContext, useContext, useEffect, useId, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useState, type ReactNode } from 'react';
 import { MoreRow } from '../../../shared/mcp';
 import { cn } from '../../../lib/utils';
 import type { RowStatusText } from '../../setup';
-
-/**
- * Whether a row of the page arrives open by the page's own choice, so no row
- * the address names by its anchor arrives open beside it: the rows share one
- * group, and at most one of them is open.
- */
-export const RowArrival = createContext(false);
+import { RowArrival } from '../row-arrival';
 
 /**
  * One section of the Deployment page as a closed row: its title and one

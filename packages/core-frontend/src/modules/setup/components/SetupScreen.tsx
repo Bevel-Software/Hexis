@@ -10,7 +10,8 @@ import { GitHubRepositoryPanel } from './GitHubRepositoryPanel';
 import { forgetDraft, keepDraft, keptDraft } from '../utils/kept-draft';
 import { useAppRegistry } from '../../../core/registry';
 import { MarketplaceSection } from '../../settings/components/MarketplaceSection';
-import { DeploymentRow, RowArrival } from '../../settings/components/DeploymentRow';
+import { DeploymentRow } from '../../settings/components/DeploymentRow';
+import { RowArrival } from '../../settings';
 import { SaveBar, type SaveBarState } from './SaveBar';
 import {
   auditStatus,
