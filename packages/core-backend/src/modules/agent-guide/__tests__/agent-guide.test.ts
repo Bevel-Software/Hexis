@@ -446,7 +446,8 @@ describe('the HTML views section', () => {
 
   it('describes the frame, the members core puts on window.bevel, and a fragment that scrolls the page', async () => {
     const text = section(await composeAgentGuide(DEFAULT_KB_LAYOUT), '## HTML views').replace(/\s+/g, ' ');
-    expect(text).toContain('**No network.**');
+    expect(text).toContain('**No fetching.**');
+    expect(text).toContain('can still navigate its own frame to any address');
     expect(text).toContain('**Inline scripts and styles only.**');
     expect(text).toContain('**Scripts run as ES modules**');
     expect(text).toContain('**No browser storage.**');
@@ -518,6 +519,9 @@ describe('the HTML views section', () => {
     expect(text).toContain('never rely on an Allow being kept');
     expect(text).not.toContain('wants to write to the knowledge base');
     expect(text).not.toContain('Allow while open');
+    // Consent is kept per page content (pageConsentMemory.ts), not per file the
+    // page reads, so the guide says its behaviour may depend on those files.
+    expect(text).toContain("An Allow covers the page's code, and what it does may depend on the files it reads.");
     expect(text).toContain('rejects the call with `denied`');
     expect(text).toContain('"<page name> uses tools that are only available in the platform"');
     expect(text).toContain('Continue without tools and Open in the platform');

@@ -125,7 +125,8 @@ export function HtmlRenderer({
   // is sanitized to strip any external URLs (defense in depth — CSP also
   // blocks them at runtime), then bundled with the KB's JS library inlined as
   // a `<script type="module">`. The result is a fully self-contained srcdoc —
-  // the iframe makes no network calls of any kind.
+  // the iframe loads nothing (a script can still navigate the frame itself;
+  // see htmlSandbox.ts).
   //
   // Built DURING render, never in an effect after it: a new view (Refresh
   // remounts the frame) must mount its frame with its own document. Built
@@ -338,7 +339,8 @@ export function HtmlRenderer({
             // `allow-scripts` only — without `allow-same-origin` the iframe's
             // origin is opaque/null. Combined with the document's CSP
             // (`connect-src 'none'`) and the postMessage-only data channel, the
-            // iframe cannot exfiltrate, navigate, popup, or fetch.
+            // iframe cannot fetch, open a popup or navigate the host window.
+            // It can navigate itself, so a URL it builds leaves the browser.
             sandbox="allow-scripts"
             referrerPolicy="no-referrer"
             onLoad={(e) => {

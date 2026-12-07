@@ -10,6 +10,17 @@ import { GitHubRepositoryPanel } from './GitHubRepositoryPanel';
 import { forgetDraft, keepDraft, keptDraft } from '../utils/kept-draft';
 import { useAppRegistry } from '../../../core/registry';
 import { MarketplaceSection } from '../../settings/components/MarketplaceSection';
+import { DeploymentRow } from '../../settings/components/DeploymentRow';
+import { SaveBar, type SaveBarState } from './SaveBar';
+import {
+  auditStatus,
+  knowledgeStatus,
+  notSavedNote,
+  retentionInForce,
+  signOnStatus,
+  unsavedStatus,
+  type RowStatusText,
+} from '../utils/row-status';
 import { ConnectionProbeFailed, useConnectionProbe } from '../hooks/useConnectionProbe';
 import {
   saveSettings,
@@ -304,6 +315,9 @@ const SECTIONS: { id: SettingStatus['section']; title: string; blurb: string }[]
  */
 const FIRST_RUN_SECTIONS: readonly SettingStatus['section'][] = ['knowledge-base', 'sign-in'];
 
+/** One of the form's sections: on the Deployment page, one row with a Save of its own. */
+type Section = SettingStatus['section'];
+
 /** The two ways of signing in the section can show, when the distribution runs one. */
 type SignInTab = 'managed' | 'own';
 
@@ -386,6 +400,11 @@ interface Props {
    * drawn as they always were, with no tabs.
    */
   repository?: RepositoryStatus;
+  /**
+   * Rows the Deployment page adds below the form's own and Marketplace, above
+   * the list of what the environment sets: the page's rows are one column.
+   */
+  trailingRows?: ReactNode;
 }
 
 /**
@@ -417,6 +436,7 @@ export function SetupScreen({
   kbInit,
   oidcVerification,
   repository,
+  trailingRows,
 }: Props) {
   /** Whether a setting is a secret: what is never written to the browser's storage. */
   const isSecret = (key: string) => settings.find((s) => s.key === key)?.secret !== false;
@@ -501,14 +521,45 @@ export function SetupScreen({
   /** What the last "Update now" from THIS page came back with (a failure to ask is `error`). */
   const [syncResult, setSyncResult] = useState<SyncNowResult | null>(null);
   const [problems, setProblems] = useState<Record<string, string>>({});
-  const [error, setError] = useState<string | null>(null);
+  /**
+   * The message line, and the row it belongs to on the Deployment page: a
+   * reason a row's save was refused sits in that row, above its Save bar. On
+   * first run, and for what belongs to no row, it sits above the form.
+   */
+  const [error, setErrorState] = useState<{ message: string; row: Section | null } | null>(null);
+  const setError = (message: string | null, row: Section | null = null) =>
+    setErrorState(message === null ? null : { message, row });
   const [saving, setSaving] = useState(false);
+  /** The Deployment page row whose save is under way. */
+  const [savingRow, setSavingRow] = useState<Section | null>(null);
+  /** What the last save from a Deployment page row did, until that row is edited again. */
+  /** What each row's last save did, kept per row: another row's save is not news about this one. */
+  const [rowResult, setRowResult] = useState<Partial<Record<Section, 'saved' | 'restart' | 'failed'>>>({});
+  /** Settle one row's result (`null` forgets it), leaving every other row's as it is. */
+  const settleRow = (row: Section | null, kind: 'saved' | 'restart' | 'failed' | null) => {
+    if (row === null) return;
+    setRowResult((current) => {
+      const next = { ...current };
+      if (kind === null) delete next[row];
+      else next[row] = kind;
+      return next;
+    });
+  };
   const [restartRequired, setRestartRequired] = useState(false);
   /** Required answers still missing after a save that otherwise succeeded. */
   const [stillMissing, setStillMissing] = useState<string[]>([]);
   /** Answered, yet this process is still running on the old branch model. */
   const [needsRestart, setNeedsRestart] = useState(false);
   const noticeRef = useRef<HTMLDivElement>(null);
+  /** Each form row's answer to its save, just above its Save bar (Deployment page only). */
+  const rowAnswers = useRef<Partial<Record<Section, HTMLDivElement | null>>>({});
+  /** Where the last save's answer is brought into view: a new object per save, so the same place twice scrolls twice. */
+  const [scrollTo, setScrollTo] = useState<{ to: 'notices' | Section } | null>(null);
+  useEffect(() => {
+    if (!scrollTo) return;
+    const answer = scrollTo.to === 'notices' ? noticeRef.current : rowAnswers.current[scrollTo.to];
+    answer?.scrollIntoView?.({ block: 'nearest' });
+  }, [scrollTo]);
   /**
    * The connection test: what the host last said about the answers on screen,
    * cleared by an edit to one of them, with an answer that lands after such
@@ -620,6 +671,10 @@ export function SetupScreen({
    * when the save arrives, because an open tab is not a decision.
    */
   const savingMoves = inEffect !== null && gitTab !== chosen;
+  /** The tab the screen opened on: with no way chosen yet, opening another one is the admin's choice. */
+  const [openedOnTab] = useState(gitTab);
+  /** Whether the tab open is a choice the Save would send that the admin made: a move, or a first way picked. */
+  const modeEdited = savingMoves || (repository !== undefined && chosen === null && gitTab !== openedOnTab);
   const movingFrom = inEffect ? GIT_MODE_LABEL[inEffect] : '';
   /**
    * What a move is a move TO, as far as the screen can tell: the tab, and
@@ -674,7 +729,7 @@ export function SetupScreen({
    * to the message line. A save that failed must never look like a save
    * that did nothing.
    */
-  function showProblems(found: Record<string, string>) {
+  function showProblems(found: Record<string, string>, row: Section | null = null) {
     setProblems(found);
     const placed = Object.keys(found).filter(hasPlace);
     if (signInOption && placed.some((key) => settings.find((s) => s.key === key)?.section === 'sign-in')) {
@@ -683,7 +738,7 @@ export function SetupScreen({
     const owner = placed.map(tabOf).find((tab) => tab !== null);
     if (owner) setGitTab(owner);
     const unplaced = Object.entries(found).filter(([key]) => !hasPlace(key));
-    if (unplaced.length > 0) setError(unplaced.map(([, message]) => message).join(' '));
+    if (unplaced.length > 0) setError(unplaced.map(([, message]) => message).join(' '), row);
   }
 
   /**
@@ -716,6 +771,93 @@ export function SetupScreen({
       !(key === 'gitUsername' && answeredUsernames.includes(draft.gitUsername)) &&
       connectionKeyChanged(key),
   );
+
+  /** The row a setting is saved by on the Deployment page. The way the repository is had is the repository's. */
+  const sectionOf = (key: string): Section | undefined =>
+    key === 'gitMode' || key === 'githubRepository'
+      ? 'knowledge-base'
+      : settings.find((s) => s.key === key)?.section;
+
+  /** Of a set of typed answers, those one row's Save sends; on first run (no row), all of them. */
+  const inRow = (typed: Record<string, string>, row: Section | null) =>
+    row === null ? typed : Object.fromEntries(Object.entries(typed).filter(([key]) => sectionOf(key) === row));
+
+  /**
+   * Whether the draft holds an edit of this setting that a save would send:
+   * a value other than the one stored (any value for a secret, which has none
+   * to show), on the tab that is open. A token username an address filled in
+   * is the address's, not an edit of its own.
+   */
+  const isEdit = (key: string): boolean => {
+    const typed = draft[key];
+    if (typed === undefined) return false;
+    if (key === 'gitUsername' && answeredUsernames.includes(typed)) return false;
+    const tab = tabOf(key);
+    if (tab !== null && tab !== gitTab) return false;
+    const stored = settings.find((s) => s.key === key)?.value ?? '';
+    if (isSecret(key)) return typed.trim() !== '';
+    const toggle = FIELDS[key]?.toggle;
+    if (toggle) {
+      const on = (raw: string) => (raw === '' ? toggle.on : raw !== 'false');
+      return on(typed) !== on(stored);
+    }
+    return typed.trim() !== stored.trim();
+  };
+
+  /** The labels of what one row holds unsaved, in the form's order. */
+  const rowEdits = (row: Section): string[] => {
+    const edited = settings
+      .filter((s) => s.section === row && s.source !== 'env' && isEdit(s.key))
+      .map((s) => FIELDS[s.key]?.label ?? s.key);
+    if (row === 'knowledge-base') {
+      if (isEdit('githubRepository')) edited.push('Repository on GitHub');
+      // Another tab open is a choice a save would send, typed into nothing.
+      if (modeEdited && edited.length === 0) edited.push(GIT_MODE_LABEL[gitTab]);
+    }
+    return edited;
+  };
+
+  /** What a form row says while closed, about what is saved. */
+  const savedStatus = (row: Section): RowStatusText => {
+    const stored = (key: string) => settings.find((s) => s.key === key)?.value;
+    switch (row) {
+      case 'knowledge-base':
+        return knowledgeStatus({
+          managed: chosen === 'managed',
+          githubRepository: chosen === 'github-app' ? stored('githubRepository') : undefined,
+          address: stored('kbRepoUrl'),
+        });
+      case 'sign-in':
+        return signOnStatus(verification, stored('oidcProviderLabel'));
+      case 'audit':
+        return auditStatus(stored('auditRetentionDays'));
+    }
+  };
+
+  /** The closed row's status: what is saved, or that an edit waits on top of it. */
+  const rowStatus = (row: Section): RowStatusText =>
+    rowEdits(row).length > 0 ? unsavedStatus(savedStatus(row)) : savedStatus(row);
+
+  /** Where one row's Save bar stands. */
+  const barState = (row: Section, rowFields: SettingStatus[]): SaveBarState => {
+    if (savingRow === row) return { kind: 'saving' };
+    const edits = rowEdits(row);
+    const result = rowResult[row] ?? null;
+    if (edits.length > 0) {
+      if (result === 'failed') return { kind: 'failed' };
+      const only = rowFields.length === 1 ? rowFields[0] : null;
+      const single = only
+        ? {
+            inForce:
+              only.key === 'auditRetentionDays'
+                ? retentionInForce(only.value)
+                : only.value?.trim() || 'not set',
+          }
+        : null;
+      return { kind: 'edit', note: notSavedNote(edits, single) };
+    }
+    return result === 'saved' || result === 'restart' ? { kind: result } : { kind: 'idle' };
+  };
 
   /**
    * Whether THIS save has to stand behind the repository connection.
@@ -763,6 +905,8 @@ export function SetupScreen({
       }
       return next;
     });
+    // What the row's last save did is no longer the news once it is edited again.
+    settleRow(sectionOf(key) ?? null, null);
     // The message described the old value; keeping it beside a new one would
     // be a complaint about something the reader already fixed.
     setProblems((current) => {
@@ -835,7 +979,7 @@ export function SetupScreen({
       // longer on screen, and showing it would complain about something the
       // reader already changed.
       if (!(err instanceof ConnectionProbeFailed) || !err.stale) {
-        setError(err instanceof Error ? err.message : 'Could not test the connection.');
+        setError(err instanceof Error ? err.message : 'Could not test the connection.', 'knowledge-base');
       }
     }
   }
@@ -888,8 +1032,8 @@ export function SetupScreen({
       if (result.oidcVerification) setLatest(result.oidcVerification);
       onSaved();
     } catch (err) {
-      if (err instanceof SettingsProblems) showProblems(err.problems);
-      else setError(err instanceof Error ? err.message : 'Could not remove single sign-on.');
+      if (err instanceof SettingsProblems) showProblems(err.problems, 'sign-in');
+      else setError(err instanceof Error ? err.message : 'Could not remove single sign-on.', 'sign-in');
     } finally {
       setSaving(false);
     }
@@ -1092,30 +1236,51 @@ export function SetupScreen({
     }
   }
 
-  async function submit(e: FormEvent) {
+  /** The first-run form's submit, and each Deployment page row's: the row's Save sends that row only. */
+  async function submit(e: FormEvent, row: Section | null = null) {
     e.preventDefault();
-    await saveNow();
+    await saveNow(row);
   }
 
   /**
-   * Store the draft. Called by the form, and again by the repository-change
-   * confirmation with the decision the admin made — the SAME path, so a
-   * confirmed save proves the connection and fills in the branch fields
-   * exactly as an ordinary one does.
+   * Store the draft: all of it on first run, one row's part of it on the
+   * Deployment page (`row`), where an edit in another row stays an edit.
+   * Called by the form, and again by the repository-change confirmation with
+   * the decision the admin made — the SAME path, so a confirmed save proves
+   * the connection and fills in the branch fields exactly as an ordinary one
+   * does.
    */
-  async function saveNow(confirmRepositoryChange?: RepositoryChangeChoice) {
+  async function saveNow(row: Section | null, confirmRepositoryChange?: RepositoryChangeChoice) {
     // A save during a sign-in check would clear the draft the check is about.
     if (saving || retrying || oidcTesting) return;
+    /** Whether this save carries the repository: the connection is proven only for a save that does. */
+    const carriesRepository = row === null || row === 'knowledge-base';
+    /** Whether what this save answers belongs above the form, out of the row's sight. */
+    let toNotices = row === null;
     setSaving(true);
+    setSavingRow(row);
+    if (row === null) setRowResult({});
+    else settleRow(row, null);
     setError(null);
-    setProblems({});
+    // Another row's messages are about values this save does not send.
+    setProblems((current) =>
+      row === null ? {} : Object.fromEntries(Object.entries(current).filter(([key]) => sectionOf(key) !== row)),
+    );
     // The list describes what the LAST completed save left unanswered. A new
     // attempt supersedes it — leaving it up put "Saved what you filled in, but
     // this deployment still needs…" directly above this attempt's "Not saved."
     setStillMissing([]);
     setRepositoryChanged(null);
+    /**
+     * Forgets what this save sent, and only that: another row's edits, and
+     * what was typed on a repository tab that is not open, stay as typed.
+     */
+    const sent = new Set(Object.keys(inRow(chosenRepository(draft), row)));
+    const clearSent = () =>
+      setDraft((current) => (row === null ? {} : Object.fromEntries(Object.entries(current).filter(([key]) => !sent.has(key)))));
+    const failed = () => settleRow(row, 'failed');
     try {
-      let payload = chosenRepository(draft);
+      let payload = inRow(chosenRepository(draft), row);
       /** What the host said this time, or null when it could not be asked. */
       let proven: ConnectionTest | null = test;
       let probed = false;
@@ -1134,7 +1299,7 @@ export function SetupScreen({
         }
       };
 
-      if (mustProveConnection && !test?.ok) {
+      if (carriesRepository && mustProveConnection && !test?.ok) {
         // PROVE THE CONNECTION BEFORE STORING IT. The server's completeness
         // check asks only whether the answers are PRESENT — so a token the
         // host rejects finishes setup just as well as one it accepts, and the
@@ -1155,7 +1320,8 @@ export function SetupScreen({
               : variant === 'setup'
                 ? 'Not saved. Nothing behind this screen works until the repository answers, and it did not — fix the connection above and test it again.'
                 : 'Not saved. The repository did not answer with those details — fix the connection above and test it again.';
-          setError(proven.error ? `${refusal} The server said: ${proven.error}` : refusal);
+          setError(proven.error ? `${refusal} The server said: ${proven.error}` : refusal, row);
+          failed();
           return;
         }
       }
@@ -1167,6 +1333,7 @@ export function SetupScreen({
       // above fills the same fields from the same answer.
       if (
         !probed &&
+        carriesRepository &&
         // Only a repository reached by its address is asked this way.
         byAddress &&
         // No address, nothing to look a branch up in.
@@ -1188,7 +1355,9 @@ export function SetupScreen({
       // The confirmation was answered — and the answer went through.
       setRepositoryChange(null);
       setRepositoryChanged(result.repositoryChange ?? null);
-      setDraft({});
+      if (result.repositoryChange) toNotices = true;
+      clearSent();
+      settleRow(row, result.restartRequired || result.awaitingRestart ? 'restart' : 'saved');
       if (result.oidcVerification) setLatest(result.oidcVerification);
       // A save can succeed and STILL leave the deployment unusable: a blank
       // field means "leave it alone", not "this is wrong", so the server
@@ -1203,7 +1372,9 @@ export function SetupScreen({
         .filter((setting) => owed.includes(setting.key) && !setting.configured)
         .map((setting) => FIELDS[setting.key]?.label ?? setting.key);
       setStillMissing(result.complete || result.awaitingRestart ? [] : missing);
+      if (!result.complete && !result.awaitingRestart && missing.length > 0) toNotices = true;
       if (result.awaitingRestart) {
+        toNotices = true;
         setNeedsRestart(true);
         // The settings page still wants fresh status — the notice above says
         // what the restart is for; the form should show what was saved.
@@ -1228,7 +1399,8 @@ export function SetupScreen({
       onSaved();
     } catch (err) {
       if (err instanceof SettingsProblems) {
-        showProblems(err.problems);
+        showProblems(err.problems, row);
+        failed();
       } else if (err instanceof RepositoryChangeNeedsConfirmation) {
         // NOT an error: nothing was saved and nothing was destroyed. The
         // draft stays exactly as typed — the confirmed save re-sends it.
@@ -1240,7 +1412,10 @@ export function SetupScreen({
         // without asking for any of it again.
         setClearedFailure(null);
         setInitFailure(err.kbInit);
-        setDraft({});
+        clearSent();
+        // Stored: what failed is the banner's to say, above the rows.
+        settleRow(row, 'saved');
+        toNotices = true;
         // The confirmation was ANSWERED — the address is stored; it is the
         // initialization that failed, and the banner above owns the retry.
         // Left standing, it would offer Replace for a change that already
@@ -1250,13 +1425,24 @@ export function SetupScreen({
         setRepositoryChange(null);
         setChangeChoice('keep');
         onSaved();
-      } else setError(err instanceof Error ? err.message : 'Could not save these settings.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Could not save these settings.', row);
+        failed();
+      }
     } finally {
       setSaving(false);
+      setSavingRow(null);
       // The page scrolls now, and every message lands at the top of it while
       // the button that produced them is at the bottom. Without this, pressing
-      // Save on a long form looks like pressing Save did nothing.
-      requestAnimationFrame(() => noticeRef.current?.scrollIntoView({ block: 'nearest' }));
+      // Save on a long form looks like pressing Save did nothing. A row's own
+      // answers sit in the row, beside its Save bar, so only what lands above
+      // the rows takes the reader there.
+      // A row's answer is the last thing above its bar, which stays at the
+      // bottom of the window while the row runs past it: brought up, it is
+      // read above the bar rather than under it. It scrolls once the answer
+      // is drawn (the effect on `scrollTo`), never on a frame that can come
+      // first: a first refusal's notice is not on the page until then.
+      setScrollTo(toNotices ? { to: 'notices' } : row !== null ? { to: row } : null);
     }
   }
 
@@ -1308,6 +1494,36 @@ export function SetupScreen({
     );
   }
 
+  /**
+   * The server's reason for refusing one value. On first run it sits under
+   * its field; on the Deployment page every one of a row's reasons sits in
+   * the row's answer, directly above its Save bar (`rowProblems`), where the
+   * reader who just pressed Save is looking. The field keeps `aria-invalid`
+   * and points at the same id either way.
+   */
+  function fieldProblem(key: string) {
+    if (variant !== 'setup' || !problems[key]) return null;
+    return (
+      <p id={`${key}-problem`} role="alert" className="mt-1 text-meta text-danger">
+        {problems[key]}
+      </p>
+    );
+  }
+
+  /** On the Deployment page, the reasons the server gave for refusing values of one row, in one notice. */
+  function rowProblems(row: Section) {
+    const found = Object.entries(problems).filter(([key]) => hasPlace(key) && sectionOf(key) === row);
+    if (found.length === 0) return null;
+    return (
+      <Banner tone="danger" role="alert" data-testid={`row-problems-${row}`}>
+        {found.map(([key, message]) => (
+          <p key={key} id={`${key}-problem`}>
+            {message}
+          </p>
+        ))}
+      </Banner>
+    );
+  }
 
   function renderField(setting: SettingStatus) {
     const copy = FIELDS[setting.key];
@@ -1336,11 +1552,7 @@ export function SetupScreen({
             <span className="text-detail font-medium text-ink">{copy.label}</span>
           </label>
           <p className="mt-1 text-meta text-ink-faint">{copy.help}</p>
-          {problems[setting.key] && (
-            <p id={`${setting.key}-problem`} role="alert" className="mt-1 text-meta text-danger">
-              {problems[setting.key]}
-            </p>
-          )}
+          {fieldProblem(setting.key)}
         </div>
       );
     }
@@ -1386,12 +1598,184 @@ export function SetupScreen({
             skills and tools stay in the old one, and open change requests will stop working.
           </p>
         )}
-        {problems[setting.key] && (
-          <p id={`${setting.key}-problem`} role="alert" className="mt-1 text-meta text-danger">
-            {problems[setting.key]}
-          </p>
-        )}
+        {fieldProblem(setting.key)}
       </div>
+    );
+  }
+
+  /**
+   * ASKED WHERE THE DECISION IS MADE, AND ASKED ONCE. The tab is the
+   * choice, and the tab is a screen above the Save: an admin who opened
+   * another way to read about it, then changed something else and saved,
+   * would have moved the deployment to an empty repository. So the server
+   * refuses a save that moves until the admin has said yes, and the question
+   * is put beside the Save that asked it: above the first-run button, or in
+   * the Knowledge row above its Save bar. Nothing is stored and nothing is
+   * set aside while it stands; the draft is still on screen, and answering
+   * re-sends it.
+   */
+  const moveQuestion = moveAsked && (
+        <Banner tone="wait" role="alert" className={variant === 'setup' ? 'mt-10' : undefined} data-testid="repository-change-confirm">
+          <p className="font-semibold">
+            {moveAsked.from && moveAsked.to && moveAsked.from !== moveAsked.to
+              ? `Move this deployment from “${GIT_MODE_LABEL[moveAsked.from]}” to “${GIT_MODE_LABEL[moveAsked.to]}”?`
+              : 'Move this deployment to another repository?'}
+          </p>
+          <p className="mt-1">
+            The move happens as soon as you confirm, with no restart. Unless the new repository holds the
+            same history, every working copy on this server stops being used and is cloned fresh from the
+            new repository. Anything saved here that hasn’t reached your git host yet goes out of
+            the app with it. Nothing is deleted, but it is only
+            recoverable from the
+            <code className="mx-1">replaced-working-copies</code>
+            folder on the server, by hand.
+          </p>
+          {moveAsked.openChangeRequests > 0 && (
+            <fieldset className="mt-3">
+              <legend className="font-semibold">
+                {moveAsked.openChangeRequests === 1
+                  ? 'There is 1 open change request.'
+                  : `There are ${moveAsked.openChangeRequests} open change requests.`}
+              </legend>
+              <label className="mt-1 flex items-start gap-2">
+                <input
+                  type="radio"
+                  name="repository-change-requests"
+                  className="mt-1"
+                  checked={changeChoice === 'keep'}
+                  onChange={() => setChangeChoice('keep')}
+                />
+                <span>Keep them open: the same repository only moved.</span>
+              </label>
+              <label className="mt-1 flex items-start gap-2">
+                <input
+                  type="radio"
+                  name="repository-change-requests"
+                  className="mt-1"
+                  checked={changeChoice === 'close'}
+                  onChange={() => setChangeChoice('close')}
+                />
+                <span>
+                  Close them as “repository replaced”: this is a different repository and their
+                  branches are not in it. Nothing is deleted, and the file locks held on those
+                  branches are released.
+                </span>
+              </label>
+            </fieldset>
+          )}
+          <div className="mt-3 flex gap-2">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() =>
+                void saveNow(
+                  variant === 'settings' ? 'knowledge-base' : null,
+                  moveAsked.openChangeRequests > 0 ? changeChoice : 'keep',
+                )
+              }
+              // The same things that stop a save: a click must never do nothing.
+              disabled={saving || testing || retrying || oidcTesting}
+            >
+              {saving ? 'Moving…' : 'Move the deployment'}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setRepositoryChange(null)}
+              disabled={saving || testing}
+            >
+              Cancel
+            </Button>
+          </div>
+        </Banner>
+  );
+
+  /**
+   * A rejected connection stops the Save rather than going through. Saving
+   * these answers would finish setup — the server checks that they are
+   * present, not that they work — and open the app onto a repository it
+   * cannot reach, which reads as a broken product rather than a wrong token.
+   */
+  const connectionRefusal = connectionRejected && (
+          // Before the button in the DOM so the reason is read first, and
+          // so `justify-end` leaves the button itself at the right edge.
+          // Not a live region: the test panel above already announced the
+          // host's own words, and the save banner announces a blocked
+          // attempt. This is the label for a button that will not move.
+          <span id="connection-refusal" className="text-meta text-danger">
+            {connectionReadOnly
+              ? 'That token can read the repository but cannot write to it. Grant write access and test again.'
+              : 'The repository turned that connection down. Fix it above and test again.'}
+          </span>
+  );
+
+  /**
+   * A section's frame. On first run, a card with the form's one button at
+   * the end of the page; on the Deployment page, a closed row whose own form
+   * ends with its own Save bar, so Enter in a field saves that row, and what
+   * the row's save answered sits in it, above the bar.
+   */
+  function frame(section: (typeof SECTIONS)[number], fields: SettingStatus[], content: ReactNode) {
+    if (variant === 'setup') {
+      return (
+        <Surface key={section.id} as="section" tone="surface" radius="lg" elevation="card" className="p-6 space-y-6">
+          {content}
+        </Surface>
+      );
+    }
+    const knowledge = section.id === 'knowledge-base';
+    return (
+      <DeploymentRow key={section.id} title={section.title} status={rowStatus(section.id)} testId={`row-${section.id}`}>
+        <form aria-label={section.title} onSubmit={(e) => void submit(e, section.id)}>
+          <SaveBar
+            state={barState(section.id, fields)}
+            // While the question stands, its own buttons are the way on.
+            disabled={
+              saving || testing || retrying || oidcTesting || (knowledge && (connectionRejected || moveAsked !== null))
+            }
+            describedBy={knowledge && connectionRejected ? 'connection-refusal' : undefined}
+          >
+            <div className="space-y-6">
+              {content}
+              {/* What the row's save answered, directly above its bar. The
+                  bottom margin keeps it clear of the bar when brought into view. */}
+              <div
+                ref={(node) => {
+                  rowAnswers.current[section.id] = node;
+                }}
+                className="space-y-6 empty:hidden scroll-mb-24"
+              >
+                {rowProblems(section.id)}
+                {error?.row === section.id && (
+                  <Banner tone="danger" role="alert">
+                    {error.message}
+                  </Banner>
+                )}
+                {knowledge && moveQuestion}
+                {knowledge && connectionRefusal && <p>{connectionRefusal}</p>}
+              </div>
+            </div>
+          </SaveBar>
+        </form>
+      </DeploymentRow>
+    );
+  }
+
+  /** A panel shown in place of a section the environment sets whole: a card on first run, a row without Save here. */
+  function panelFrame(title: string, status: RowStatusText, content: ReactNode, className: string) {
+    if (variant === 'setup') {
+      return (
+        <Surface as="section" tone="surface" radius="lg" elevation="card" className={className}>
+          <h2 className="text-title font-semibold text-ink">{title}</h2>
+          {content}
+        </Surface>
+      );
+    }
+    return (
+      <DeploymentRow title={title} status={status}>
+        <div className="space-y-4">{content}</div>
+      </DeploymentRow>
     );
   }
 
@@ -1402,7 +1786,7 @@ export function SetupScreen({
   // the overflow this element's own to handle.
   return (
     <div className={variant === 'setup' ? 'h-full overflow-y-auto bg-sunken px-6 py-12' : ''}>
-      <div className={variant === 'setup' ? 'mx-auto w-full max-w-2xl' : 'w-full max-w-2xl'}>
+      <div className={variant === 'setup' ? 'mx-auto w-full max-w-2xl' : 'w-full'}>
         {variant === 'setup' && (
           <>
             <h1 className="text-display font-semibold text-ink">Set up this deployment</h1>
@@ -1468,9 +1852,10 @@ export function SetupScreen({
             </Banner>
           )}
 
-          {error && (
+          {/* A row's own message sits in that row, above its Save bar. */}
+          {error && (variant === 'setup' || error.row === null) && (
             <Banner tone="danger" role="alert" className="mt-6">
-              {error}
+              {error.message}
             </Banner>
           )}
 
@@ -1507,7 +1892,23 @@ export function SetupScreen({
         {/* Named so its submit button can sit outside it, below the
             Marketplace section: the button is the last thing on the page, but
             Marketplace is deliberately not part of this form (see below). */}
-        <form id="setup-settings-form" onSubmit={submit} className="mt-8 space-y-10">
+        {/* On first run, one form for every section, its button at the end of
+            the page. On the Deployment page, one column of closed rows, each
+            form row a form of its own with its own Save. */}
+        {(variant === 'setup'
+          ? (rows: ReactNode) => (
+              <form id="setup-settings-form" onSubmit={submit} className="mt-8 space-y-10">
+                {rows}
+              </form>
+            )
+          : (rows: ReactNode) => (
+              <div className="mt-6 space-y-3" data-testid="deployment-rows">
+                {rows}
+                <MarketplaceSection variant={variant} />
+                {trailingRows}
+              </div>
+            ))(
+        <>
           {sections.map((section) => {
             const fields = editable.filter(
               (s) =>
@@ -1534,16 +1935,14 @@ export function SetupScreen({
                 <code className="font-mono">{`${window.location.origin}/api/auth/oidc/callback`}</code>
               </p>
             );
-            return (
-              <Surface
-                key={section.id}
-                as="section"
-                tone="surface"
-                radius="lg"
-                elevation="card"
-                className="p-6 space-y-6"
-              >
+            return frame(
+              section,
+              fields,
+              <>
                 <div>
+                  {/* On the Deployment page the row's head carries the title,
+                      and its status says "Optional". */}
+                  {variant === 'setup' && (
                   <div className="flex items-baseline gap-2.5">
                     <h2 className="text-title font-semibold text-ink">{section.title}</h2>
                     {/* Says outright that a whole section can be skipped. The
@@ -1554,6 +1953,7 @@ export function SetupScreen({
                       <span className="text-meta text-ink-faint">Optional</span>
                     )}
                   </div>
+                  )}
                   <p className="mt-1 max-w-[60ch] text-detail text-ink-muted">
                     {repositoryTabs
                       ? 'Where everything lives, together in one git repository: knowledge, skills and tools. Choose where that repository is.'
@@ -1676,6 +2076,8 @@ export function SetupScreen({
                     repository={resolved('githubRepository')}
                     onChoose={(name) => set('githubRepository', name)}
                     problem={problems.githubRepository}
+                    // On the Deployment page the reason sits above the row's Save bar.
+                    problemShownAt={variant === 'setup' ? undefined : 'githubRepository-problem'}
                     disabled={saving}
                     // The browser is about to leave for GitHub, and the page
                     // that comes back is a new one.
@@ -1804,7 +2206,7 @@ export function SetupScreen({
                   renderSyncPanel()}
                 </SectionFields>
                 )}
-              </Surface>
+              </>,
             );
           })}
 
@@ -1814,34 +2216,54 @@ export function SetupScreen({
               normally lives inside it would vanish with it. The panel is
               about the deployment, not about any one editable field, so it
               gets its own place here in that case. */}
-          {sync && editable.every((s) => s.section !== 'knowledge-base') && (
-            <Surface as="section" tone="surface" radius="lg" elevation="card" className="p-6">
-              <h2 className="text-title font-semibold text-ink">Updates from your git host</h2>
-              <p className="mt-1 max-w-[60ch] text-detail text-ink-muted">
-                The knowledge-base connection is set by the environment. The hook that brings in
-                updates from your git host is still yours to wire up and check on here.
-              </p>
-              {renderSyncPanel()}
-            </Surface>
-          )}
+          {sync &&
+            editable.every((s) => s.section !== 'knowledge-base') &&
+            panelFrame(
+              'Updates from your git host',
+              { text: 'Set by the environment' },
+              <>
+                <p className="mt-1 max-w-[60ch] text-detail text-ink-muted">
+                  The knowledge-base connection is set by the environment. The hook that brings in
+                  updates from your git host is still yours to wire up and check on here.
+                </p>
+                {renderSyncPanel()}
+              </>,
+              'p-6',
+            )}
 
           {/* Every sign-in setting from the environment: the section above
               does not render, but whether that configuration works is still
               the admin's to see and to test. */}
           {editable.every((s) => s.section !== 'sign-in') &&
             verification &&
-            verification !== 'not-configured' && (
-              <Surface as="section" tone="surface" radius="lg" elevation="card" className="p-6 space-y-4">
-                <h2 className="text-title font-semibold text-ink">Single sign-on</h2>
-                {renderOidcPanel()}
-              </Surface>
+            verification !== 'not-configured' &&
+            panelFrame(
+              'Single sign-on',
+              signOnStatus(verification, settings.find((s) => s.key === 'oidcProviderLabel')?.value),
+              renderOidcPanel(),
+              'p-6 space-y-4',
             )}
-        </form>
 
-        {/* Outside the form: nothing in it is saved by "Save and continue".
-            On the Deployment page only: the first run asks for the
+          {/* Retention from the environment: nothing to edit or save here,
+              but the Deployment page still has its Audit log row and says
+              what is in force. */}
+          {variant === 'settings' &&
+            editable.every((s) => s.section !== 'audit') &&
+            fromEnv.some((s) => s.section === 'audit') &&
+            panelFrame(
+              'Audit log',
+              auditStatus(settings.find((s) => s.key === 'auditRetentionDays')?.value),
+              <p className="max-w-[60ch] text-detail text-ink-muted">
+                How long the Audit log keeps its records is set by this deployment&apos;s environment
+                ({fromEnv.filter((s) => s.section === 'audit').map((s) => s.envVar).join(', ')}). Change it where it is set.
+              </p>,
+              'p-6',
+            )}
+        </>,
+        )}
+        {/* Marketplace is outside every form: nothing in it is saved by a
+            Save. On the Deployment page only: the first run asks for the
             repository and for sign-in (see FIRST_RUN_SECTIONS). */}
-        {variant === 'settings' && <MarketplaceSection variant={variant} />}
 
         {/* The submit button lives HERE, after Marketplace, though it belongs
             to the form above — `form=` is what lets those two facts hold at
@@ -1864,90 +2286,10 @@ export function SetupScreen({
             left and what is moved to. Nothing is stored and nothing is set
             aside while it stands; the draft is still on screen, and
             answering re-sends it. */}
-        {moveAsked && (
-          <Banner tone="wait" role="alert" className="mt-10" data-testid="repository-change-confirm">
-            <p className="font-semibold">
-              {moveAsked.from && moveAsked.to && moveAsked.from !== moveAsked.to
-                ? `Move this deployment from “${GIT_MODE_LABEL[moveAsked.from]}” to “${GIT_MODE_LABEL[moveAsked.to]}”?`
-                : 'Move this deployment to another repository?'}
-            </p>
-            <p className="mt-1">
-              The move happens as soon as you confirm, with no restart. Unless the new repository holds the
-              same history, every working copy on this server stops being used and is cloned fresh from the
-              new repository. Anything saved here that hasn’t reached your git host yet goes out of
-              the app with it. Nothing is deleted, but it is only
-              recoverable from the
-              <code className="mx-1">replaced-working-copies</code>
-              folder on the server, by hand.
-            </p>
-            {moveAsked.openChangeRequests > 0 && (
-              <fieldset className="mt-3">
-                <legend className="font-semibold">
-                  {moveAsked.openChangeRequests === 1
-                    ? 'There is 1 open change request.'
-                    : `There are ${moveAsked.openChangeRequests} open change requests.`}
-                </legend>
-                <label className="mt-1 flex items-start gap-2">
-                  <input
-                    type="radio"
-                    name="repository-change-requests"
-                    className="mt-1"
-                    checked={changeChoice === 'keep'}
-                    onChange={() => setChangeChoice('keep')}
-                  />
-                  <span>Keep them open: the same repository only moved.</span>
-                </label>
-                <label className="mt-1 flex items-start gap-2">
-                  <input
-                    type="radio"
-                    name="repository-change-requests"
-                    className="mt-1"
-                    checked={changeChoice === 'close'}
-                    onChange={() => setChangeChoice('close')}
-                  />
-                  <span>
-                    Close them as “repository replaced”: this is a different repository and their
-                    branches are not in it. Nothing is deleted, and the file locks held on those
-                    branches are released.
-                  </span>
-                </label>
-              </fieldset>
-            )}
-            <div className="mt-3 flex gap-2">
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void saveNow(moveAsked.openChangeRequests > 0 ? changeChoice : 'keep')}
-                // The same things that stop a save: a click must never do nothing.
-                disabled={saving || testing || retrying || oidcTesting}
-              >
-                {saving ? 'Moving…' : 'Move the deployment'}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setRepositoryChange(null)}
-                disabled={saving || testing}
-              >
-                Cancel
-              </Button>
-            </div>
-          </Banner>
-        )}
+        {variant === 'setup' && moveQuestion}
+        {variant === 'setup' && (
         <div className={`${moveAsked ? 'mt-4' : 'mt-10'} flex flex-wrap items-center justify-end gap-3`}>
-          {connectionRejected && (
-            // Before the button in the DOM so the reason is read first, and
-            // so `justify-end` leaves the button itself at the right edge.
-            // Not a live region: the test panel above already announced the
-            // host's own words, and the save banner announces a blocked
-            // attempt. This is the label for a button that will not move.
-            <span id="connection-refusal" className="text-meta text-danger">
-              {connectionReadOnly
-                ? 'That token can read the repository but cannot write to it. Grant write access and test again.'
-                : 'The repository turned that connection down. Fix it above and test again.'}
-            </span>
-          )}
+          {connectionRefusal}
           <Button
             type="submit"
             form="setup-settings-form"
@@ -1961,6 +2303,7 @@ export function SetupScreen({
             {saving ? 'Saving…' : 'Save and continue'}
           </Button>
         </div>
+        )}
 
         {fromEnv.length > 0 && (
           <Surface tone="sunken" radius="md" className="mt-10 p-4">

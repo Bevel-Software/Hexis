@@ -15,21 +15,20 @@ import userEvent from '@testing-library/user-event';
  * the button to the request bodies the form sends.
  */
 const transport = vi.hoisted(() => ({ authFetch: vi.fn() }));
-vi.mock('../../../lib/api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../lib/api')>()),
-  authFetch: transport.authFetch,
-}));
+// The Marketplace row's requests are answered beside the transport, at the
+// same network layer, so the suite's transport sees the form's requests only.
+vi.mock('../../../lib/api', async (importOriginal) => {
+  const { answeringMarketplace } = await import('../../../__tests__/marketplace-server');
+  return {
+    ...(await importOriginal<typeof import('../../../lib/api')>()),
+    authFetch: answeringMarketplace((...args) => transport.authFetch(...args)),
+  };
+});
 
-const facade = vi.hoisted(() => ({
-  fetchGitHubFacade: vi.fn(),
-  rotateGitHubFacade: vi.fn(),
-  fetchMarketplaceRegistration: vi.fn(async () => false),
-  setMarketplaceRegistration: vi.fn(),
-}));
-vi.mock('../../settings/services/github-facade.api', () => facade);
 
 import { SetupScreen } from '../components/SetupScreen';
 import type { SettingStatus } from '../services/setup.api';
+import { saveButton } from '../../../__tests__/save-button';
 
 const KB = 'knowledge-base' as const;
 const CONFIGURED = 'https://example.com/acme/kb.git';
@@ -91,7 +90,7 @@ async function typeTheNewAddressAndSave() {
   await userEvent.clear(url);
   await userEvent.type(url, REPLACEMENT);
   await userEvent.type(screen.getByLabelText('Access token'), 'ghp_new');
-  await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+  await userEvent.click(saveButton());
 }
 
 beforeEach(() => {
