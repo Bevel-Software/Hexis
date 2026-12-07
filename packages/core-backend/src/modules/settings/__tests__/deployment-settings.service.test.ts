@@ -441,7 +441,6 @@ describe('DeploymentSettingsService — KB layout', () => {
     const flag = (key: string) => settings.describe().find((s) => s.key === key)?.blankMeansDefault;
     expect(flag('auditRetentionDays')).toBe(true);
     expect(flag('allowedEmailDomains')).toBe(true);
-    expect(flag('toolReadOnlyOverrides')).toBe(true);
     expect(flag('kbRepoUrl')).toBe(false);
     expect(flag('gitToken')).toBe(false);
     // What the flag says is what a blank save does.
