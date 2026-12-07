@@ -80,6 +80,7 @@ describe('the skill tools name the available skills within the description cap',
       // first word, with no sentence about the guide ahead of it.
       expect(clientVisibleLength(tool), tool.name).toBeLessThanOrEqual(TOOL_DESCRIPTION_CAP);
       expect(tool.description, tool.name).not.toContain('get_agent_guide');
+      expect(tool.description!.startsWith(tool.name === 'list_skills' ? 'List the available skills' : 'Load a skill by name'), tool.name).toBe(true);
       // The tool's own text is whole; the names are what gave way.
       expect(tool.description, tool.name).toContain('Currently available skills: `a-skill-with-a-long-name-number-0`');
       const counted = /, and (\d+) more that list_skills names\.$/.exec(tool.description!);

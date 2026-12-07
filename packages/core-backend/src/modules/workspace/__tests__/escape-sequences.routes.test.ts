@@ -387,6 +387,7 @@ describe('what the write tools tell an agent about escape sequences', () => {
     // Each of the three says what it does and nothing about the guide: the
     // warning reaches an agent through the two shared places above.
     for (const name of ['write_file', 'write_files', 'edit_file']) {
+      expect(served[name], `${name} is served`).toEqual(expect.any(String));
       expect(ordersTheGuideFirst(served[name]), name).toBe(false);
     }
   });

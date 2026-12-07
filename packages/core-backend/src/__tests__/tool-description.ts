@@ -24,8 +24,11 @@ const GUIDE_ORDERS: readonly RegExp[] = [
  * description says what its own tool does and when to call it; when to read
  * the guide is said by the guide's own tool and by the handshake
  * instructions. The one wording of that rule, for every suite that holds its
- * tools' descriptions to it.
+ * tools' descriptions to it. Throws for a description that is not there.
  */
 export function ordersTheGuideFirst(description: string | undefined): boolean {
-  return GUIDE_ORDERS.some((order) => order.test(description ?? ''));
+  // A tool that is not served, or has no text, has nothing to judge: answering "no" for it would let a suite that
+  // lost its tool pass. It fails here instead, whichever suite asked.
+  if (!description) throw new Error('No description to judge: the tool is missing or has no text');
+  return GUIDE_ORDERS.some((order) => order.test(description));
 }

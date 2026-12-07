@@ -38,8 +38,8 @@ export { PREAMBLE_CAP, PREAMBLE_FILE, TOOL_PREFIX_CAP };
 /**
  * The one tool that returns the platform's guide (see `modules/agent-guide`).
  * Named here, where the text that sends an agent to it is composed, and read
- * from here by the module that registers the tool: this module imports no
- * value from any other module, so that import closes no cycle.
+ * from here by the module that registers the tool: this module imports
+ * nothing from `agent-guide`, so that import closes no cycle.
  */
 export const GET_AGENT_GUIDE_TOOL = 'get_agent_guide';
 

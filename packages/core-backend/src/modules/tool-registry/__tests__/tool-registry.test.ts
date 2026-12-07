@@ -69,3 +69,29 @@ describe('declaresWrite', () => {
     expect(declaresWrite({ tags: [] })).toBe(false);
   });
 });
+
+describe('a listing hands out copies', () => {
+  const tool = (name: string): UtcpTool => ({ name, description: `the ${name} tool`, tags: ['workspace'] }) as UtcpTool;
+
+  it('keeps what a caller does to a listed tool out of later listings and off the other surface', async () => {
+    const registry = new ToolRegistry();
+    const shared = tool('read_file');
+    registry.registerExternalTool(shared);
+    registry.registerInternalTool(shared);
+    registry.registerExternalTool(async () => tool('provided'));
+
+    const [first] = await registry.listExternal();
+    // What a per-request caller does: a prefix on the description, a tag joined on.
+    first!.description = `prefixed for one caller. ${first!.description}`;
+    first!.tags = [...(first!.tags ?? []), 'read-only'];
+
+    for (const again of [await registry.listExternal(), await registry.listInternal()]) {
+      const read = again.find((t) => t.name === 'read_file')!;
+      expect(read.description).toBe('the read_file tool');
+      expect(read.tags).toEqual(['workspace']);
+    }
+    expect(shared.description).toBe('the read_file tool');
+    // Two listings never hand out the same object.
+    expect((await registry.listExternal())[0]).not.toBe((await registry.listExternal())[0]);
+  });
+});

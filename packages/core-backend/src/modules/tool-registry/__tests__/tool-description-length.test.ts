@@ -55,9 +55,10 @@ describe('no Hexis tool description is long enough to be cut', () => {
     // does, and this is where that claim is checked rather than asserted in a
     // comment. A client that stops at 500 must still have the sentence saying
     // what the tool does — what it loses is the tail. The shared rules are
-    // stated in the guide and, for the clients that honour it, in the
-    // handshake instructions as well. Lowering the cap to 500 would not buy
-    // this; only order does.
+    // stated in the guide, which every client can call, and in the handshake
+    // instructions as well, which Claude Code, Claude Desktop and Cursor put
+    // in the system prompt and claude.ai on the web, the Agent SDK and Cline
+    // drop. Lowering the cap to 500 would not buy this; only order does.
     const late = (await hexisTools())
       .map((t) => ({ tool: t.name, endsAt: firstSentenceEnd(t) }))
       .filter((m) => m.endsAt > CLIENT_SHORT_CUT)

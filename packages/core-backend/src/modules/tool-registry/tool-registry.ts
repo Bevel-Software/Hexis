@@ -42,13 +42,13 @@ export class ToolRegistry implements IToolRegistry {
 
   async listExternal(ctx: ToolManualContext = {}): Promise<UtcpTool[]> {
     const dynamic = await Promise.all(this.externalProviders.map((p) => p(ctx)));
-    return [...this.external.values(), ...dynamic];
+    return [...this.external.values(), ...dynamic].map(listed);
   }
 
   async listInternal(ctx: ToolManualContext = {}): Promise<UtcpTool[]> {
     const dynamic = await Promise.all(this.internalProviders.map((p) => p(ctx)));
     const lists = await Promise.all(this.internalListProviders.map((p) => p(ctx)));
-    return [...this.internal.values(), ...dynamic, ...lists.flat()];
+    return [...this.internal.values(), ...dynamic, ...lists.flat()].map(listed);
   }
 
   private add(into: Map<string, UtcpTool>, tool: UtcpTool, surface: string): void {
@@ -57,4 +57,14 @@ export class ToolRegistry implements IToolRegistry {
     }
     into.set(tool.name, tool);
   }
+}
+
+/**
+ * A tool as a listing hands it out: a copy of its own. A caller joins things
+ * onto what it is given (a tag, a prefix on the description), per request and
+ * per surface; done to the registered object, that would show in every later
+ * listing and on the other surface too.
+ */
+function listed(tool: UtcpTool): UtcpTool {
+  return { ...tool };
 }
