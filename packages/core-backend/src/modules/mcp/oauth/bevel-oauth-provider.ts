@@ -131,7 +131,9 @@ export class BevelOAuthProvider implements OAuthServerProvider {
       .from(oauthClients)
       .where(eq(oauthClients.clientId, clientId))
       .limit(1);
-    if (!row) return undefined;
+    // A registration an admin removed is no client at all: its secret is gone
+    // too, and rebuilt without one it would authenticate by its ID alone.
+    if (!row || isRemovedRegistration(row.metadata)) return undefined;
     // `metadata` snapshots the full registration object minus the secret, so
     // rebuilding is a spread; only the secret needs decrypting back in (the
     // SDK's token-endpoint client auth compares it in plaintext).
@@ -849,6 +851,17 @@ interface ConnectionChoiceColumns {
 export function agentKeyFor(clientName: string | null, clientId: string): string {
   const folded = (clientName ?? '').trim().toLowerCase();
   return folded || clientId;
+}
+
+/**
+ * The key in a client's `metadata` that marks it removed by an admin (see
+ * `app-registrations.service.ts`). The row stays, because its connections'
+ * history hangs off it; the client stops existing for sign-in.
+ */
+export const REMOVED_AT_KEY = 'removed_at';
+
+export function isRemovedRegistration(metadata: unknown): boolean {
+  return typeof metadata === 'object' && metadata !== null && REMOVED_AT_KEY in metadata;
 }
 
 function hashToken(plaintext: string): string {
