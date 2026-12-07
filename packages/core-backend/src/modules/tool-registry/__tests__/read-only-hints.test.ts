@@ -245,7 +245,7 @@ describe('the built-in hint of every platform tool', () => {
     const listing = await hostedListing(registry, new ToolReadOnlyHints(registry, memorySettings().port));
     expect(listing.size).toBeGreaterThan(READERS.length + WRITERS.length - 1);
     for (const [name, entry] of listing) {
-      expect(Object.keys(entry.annotations ?? {}), name).toEqual(['readOnlyHint', 'destructiveHint', 'openWorldHint']);
+      expect(Object.keys(entry.annotations ?? {}).sort(), name).toEqual(['destructiveHint', 'openWorldHint', 'readOnlyHint']);
       for (const value of Object.values(entry.annotations ?? {})) expect(typeof value, name).toBe('boolean');
     }
   });
