@@ -14,12 +14,14 @@ import type { registerSkillsTools } from '../../skills/index.js';
 import { CLIENT_SHORT_CUT, TOOL_DESCRIPTION_CAP, clientVisibleLength, firstSentenceEnd } from '../description-length.js';
 import { CAN_WRITE_CLAUSE } from '../../tool-helpers/index.js';
 import {
+  GET_AGENT_GUIDE_TOOL,
   TOOL_PREFIX_CAP,
+  platformInstructions,
   sharedFileRules,
 } from '../../agent-instructions/index.js';
 import { isPlatformFile, platformFilesByDepth } from '@bevel-software/platform-shared';
-import { GET_AGENT_GUIDE_TOOL, GUIDE_FIRST_SENTENCE } from '../guide-first.js';
-import { emptySkills, hexisTools, servedMetaTools, unused } from '../../../__tests__/hexis-catalog.js';
+import { emptySkills, hexisCatalog, hexisTools, servedMetaTools, unused } from '../../../__tests__/hexis-catalog.js';
+import { ordersTheGuideFirst } from '../../../__tests__/tool-description.js';
 
 /**
  * The cap exists because clients cut a long tool description, and they cut it
@@ -53,10 +55,9 @@ describe('no Hexis tool description is long enough to be cut', () => {
     // does, and this is where that claim is checked rather than asserted in a
     // comment. A client that stops at 500 must still have the sentence saying
     // what the tool does — what it loses is the tail. The shared rules are
-    // stated in the guide (which the opener sends every client to, including
-    // the description-only ones this cut is about) and, for the clients that
-    // honour it, in the handshake instructions as well. Lowering
-    // the cap to 500 would not buy this; only order does.
+    // stated in the guide and, for the clients that honour it, in the
+    // handshake instructions as well. Lowering the cap to 500 would not buy
+    // this; only order does.
     const late = (await hexisTools())
       .map((t) => ({ tool: t.name, endsAt: firstSentenceEnd(t) }))
       .filter((m) => m.endsAt > CLIENT_SHORT_CUT)
@@ -69,28 +70,40 @@ describe('no Hexis tool description is long enough to be cut', () => {
     ).toEqual([]);
   });
 
-  it('opens every tool but the guide\'s own with the guide-first sentence, and fits with it', async () => {
-    // The sentence is in the description the registry lists, so the catalog
-    // measured here is the catalog a client gets, sentence included.
-    const tools = await hexisTools();
-    // ONE predicate for both halves, so no description falls between them: a
-    // tool whose own description is empty is served the sentence alone, and
-    // one with text after it has whitespace between — not `here.Read`.
-    // Behind the `Call:` line, when the description already carries one (the
-    // meta-tools are built with theirs): that line comes first on every tool.
-    const opensWithGuide = (t: UtcpTool): boolean => {
-      const description = splitCallLine(t.description ?? '').rest;
-      if (description === GUIDE_FIRST_SENTENCE) return true;
-      return description.startsWith(GUIDE_FIRST_SENTENCE) && /^\s/.test(description.slice(GUIDE_FIRST_SENTENCE.length));
-    };
-    const opened = tools.filter(opensWithGuide);
-    expect(opened.length).toBeGreaterThan(0);
-    // The guide's own tool is the one exception: it is what the sentence
-    // points at, and it is in the catalog measured here so the cap holds on
-    // it too (see the first test).
-    expect(tools.filter((t) => !opensWithGuide(t)).map((t) => t.name)).toEqual([GET_AGENT_GUIDE_TOOL]);
-    for (const tool of opened) {
-      expect(clientVisibleLength(tool), tool.name).toBeLessThanOrEqual(TOOL_DESCRIPTION_CAP);
+  it('orders no reader to the guide from any served description: only the guide\'s own tool says when to call it', async () => {
+    // A description says what its own tool does and when to call it. An order
+    // on every tool to call ANOTHER tool first is what the connector
+    // directories reject (Anthropic's review criteria: "Describe what the
+    // tool does, and don't tell Claude how to behave"; OpenAI's plugin
+    // guidelines ask the same). So the rule is held on EVERY list that goes
+    // out, each surface on its own rather than deduplicated by name: what the
+    // in-app agent is handed, what an MCP client lists, and the meta-tools
+    // the hosted endpoint builds beside them.
+    const { internal, external, metaTools } = await hexisCatalog();
+    const served = [
+      ...internal.map((tool) => ({ surface: 'in-app agent', tool })),
+      ...external.map((tool) => ({ surface: 'MCP', tool })),
+      ...metaTools.map((tool) => ({ surface: 'MCP meta-tool', tool: tool as unknown as UtcpTool })),
+    ];
+    expect(metaTools.map((t) => t.name).sort()).toEqual(['call_tool_chain', 'list_tools', 'tools_info']);
+    // The check can fail: it knows the sentence every tool used to open with,
+    // and the first line of the handshake instructions, which still sends an
+    // agent to the guide: the instructions are where that belongs, and no
+    // description.
+    expect(ordersTheGuideFirst("Call `get_agent_guide` first and read the platform's guide before anything else here. Read a file.")).toBe(true);
+    expect(ordersTheGuideFirst(platformInstructions(testKbContext().layout).split('\n')[0])).toBe(true);
+    expect(ordersTheGuideFirst('Read a file.')).toBe(false);
+    const ordering = served.filter((s) => ordersTheGuideFirst(s.tool.description)).map((s) => `${s.surface}: ${s.tool.name}`);
+    expect(ordering, 'a description says what its own tool does, not to call the guide first').toEqual([]);
+    // The guide's own tool is where "call this first" lives, in its own
+    // voice: what it returns, and when to call it. On both surfaces.
+    const guides = served.filter((s) => s.tool.name === GET_AGENT_GUIDE_TOOL);
+    expect(guides.map((s) => s.surface).sort()).toEqual(['MCP', 'in-app agent']);
+    for (const guide of guides) {
+      expect(guide.tool.description, guide.surface).toContain(
+        "The platform's guide to this knowledge base. Call it once at the start of work in a workspace, before the first read or change.",
+      );
+      expect(clientVisibleLength(guide.tool), guide.surface).toBeLessThanOrEqual(TOOL_DESCRIPTION_CAP);
     }
   });
 
@@ -101,9 +114,8 @@ describe('no Hexis tool description is long enough to be cut', () => {
     // the catalog the agent reads was over it by 300.
     const read = (await hexisTools()).find((t) => t.name === 'read_file');
     expect(read).toBeDefined();
-    // Its own text (the guide-first sentence included), plus the prefix at
-    // ITS cap and the blank line between, must fit — measured as the client
-    // sees it.
+    // Its own text, plus the prefix at ITS cap and the blank line between,
+    // must fit, measured as the client sees it.
     expect(clientVisibleLength(read!)).toBeLessThanOrEqual(TOOL_DESCRIPTION_CAP);
   });
 
@@ -140,7 +152,7 @@ describe('no Hexis tool description is long enough to be cut', () => {
   });
 });
 
-describe('every file tool opens with the guide-first sentence and carries no shared paragraph', () => {
+describe('every file tool opens with what it does and carries no shared paragraph', () => {
   /** The tools that used to carry the shared paragraphs — every `mount`ed one. */
   const FILE_TOOLS = [
     'read_file',
@@ -159,12 +171,14 @@ describe('every file tool opens with the guide-first sentence and carries no sha
     'apply_file_upload',
   ];
 
-  it('opens each description with the sentence sending the agent to the guide, and ends it as a sentence', async () => {
+  it('opens each description with its own text, not with an order to read the guide, and ends it as a sentence', async () => {
     const tools = await hexisTools();
     for (const name of FILE_TOOLS) {
       const def = tools.find((t) => t.name === name);
       expect(def, name).toBeDefined();
-      expect(def!.description!.startsWith(`${GUIDE_FIRST_SENTENCE} `), `${name} must open with: ${GUIDE_FIRST_SENTENCE}`).toBe(true);
+      expect(ordersTheGuideFirst(def!.description), `${name} must say what it does, not to call the guide first`).toBe(false);
+      // What a client that cuts short keeps is the tool's own first sentence.
+      expect(firstSentenceEnd(def!), name).toBeLessThanOrEqual(CLIENT_SHORT_CUT);
       // Ends with a full sentence, so nothing reads as cut off mid-thought.
       expect(def!.description!.trimEnd().endsWith('.'), name).toBe(true);
     }
@@ -193,29 +207,29 @@ describe('every file tool opens with the guide-first sentence and carries no sha
 });
 
 describe('the shared rules describe the tools they name', () => {
-  it('opens the chain description with the guide-first sentence too, under the cap', async () => {
+  it('serves the chain description as what a chain does, with no order to read the guide, under the cap', async () => {
     // What a chain does with a failure, a large result or an image is true of
-    // every call, so it is stated in the shared rules — and the clients that
-    // drop the handshake `instructions` see only descriptions, so the chain
-    // opens with the same sentence every tool of the platform's own opens
-    // with, and ends with no second pointer: the one at the front is the way
-    // to the rules. Composed at the mount, because `mcp-core` builds the
-    // constant without knowing where this deployment states them.
+    // every call, so it is stated in the shared rules: in the guide and in
+    // the handshake instructions. The chain's own description says what the
+    // chain does, and carries neither those rules nor a pointer to them.
     const served = (await hexisTools()).find((t) => t.name === CALL_TOOL_CHAIN_NAME)!;
-    // Behind its `Call:` line, which is the first line of every description.
+    // Its `Call:` line is the first line, as on every description, and what
+    // follows it is the chain's own text.
     expect(served.description!.startsWith('Call: call_tool_chain(')).toBe(true);
-    expect(splitCallLine(served.description!).rest.startsWith(`${GUIDE_FIRST_SENTENCE} `)).toBe(true);
-    expect(served.description!.split(GUIDE_FIRST_SENTENCE)).toHaveLength(2);
+    expect(splitCallLine(served.description!).rest).not.toBe('');
+    expect(ordersTheGuideFirst(served.description)).toBe(false);
     expect(served.description!.trimEnd().endsWith('.')).toBe(true);
     expect(clientVisibleLength(served)).toBeLessThanOrEqual(TOOL_DESCRIPTION_CAP);
-    // The other two open the same way: the guide comes before the registry too.
+    // The other two are served the same way: their own text behind the line.
     for (const tool of servedMetaTools([]).filter((t) => t.name !== CALL_TOOL_CHAIN_NAME)) {
-      expect(splitCallLine(tool.description!).rest.startsWith(`${GUIDE_FIRST_SENTENCE} `), tool.name).toBe(true);
+      expect(splitCallLine(tool.description!).call, tool.name).not.toBeNull();
+      expect(ordersTheGuideFirst(tool.description), tool.name).toBe(false);
     }
   });
 
   it('states what a chain does in the shared rules, and not a second time on the chain', async () => {
-    // The opener is only honest if the rules it points at are THERE. These
+    // Leaving the rules off the chain is only honest if they are THERE in
+    // the shared places. These
     // two were paragraphs of the chain's description; they moved, whole, and a
     // description that kept them as well would be the long one a client cuts.
     const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranch).find((r) => r.id === 'tool-chain')!;
@@ -313,7 +327,7 @@ describe('the four tools that report canWrite say what `false` means', () => {
     for (const tool of tools) {
       expect(tool.description, tool.name).toContain(CAN_WRITE_CLAUSE);
       expect(clientVisibleLength(tool), tool.name).toBeLessThanOrEqual(TOOL_DESCRIPTION_CAP);
-      expect(firstSentenceEnd(tool.description!), tool.name).toBeLessThanOrEqual(CLIENT_SHORT_CUT);
+      expect(firstSentenceEnd(tool), tool.name).toBeLessThanOrEqual(CLIENT_SHORT_CUT);
     }
   });
 

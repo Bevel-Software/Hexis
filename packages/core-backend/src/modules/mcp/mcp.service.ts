@@ -82,7 +82,6 @@ import {
   type AgentPreambleReader,
   type ComposedAgentInstructions,
 } from '../agent-instructions/index.js';
-import { guideFirstDescription } from '../tool-registry/index.js';
 import {
   CONNECTION_META_KEY,
   unlistedToolAnswer,
@@ -902,14 +901,12 @@ export class McpService {
       // stated once, in the shared rules — in the guide and in the handshake
       // instructions — and not on the chain itself (an EMPTY pointer is how
       // `mcp-core` is told the rules are served elsewhere). Like every tool of
-      // the platform's own, each meta-tool opens with the one sentence saying
-      // what to do before any of them, which is where those rules are. The
-      // registry puts the sentence on the tools it lists; the meta-tools are
-      // built here, so here it is.
+      // the platform's own, a meta-tool is served with its own description
+      // and nothing ahead of it but its `Call:` line.
       const metaTools = codeModeMetaTools(EXTERNAL_KB_MANUAL_NAME, examplePool, {
         sharedRulesPointer: '',
         ...(readOnly ? { readOnly } : {}),
-      }).map((tool) => ({ ...tool, description: guideFirstDescription(tool.description) }));
+      });
       // Log only when a tool was dropped (name/schema/duplicate) — that's the
       // anomaly worth surfacing, since a downstream client would otherwise hide
       // it by rejecting the whole response.

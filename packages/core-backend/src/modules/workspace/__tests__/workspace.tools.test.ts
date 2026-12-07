@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { slowRipgrep } from '../../../__tests__/slow-ripgrep.js';
 import { LocalFilesystem } from '@mastra/core/workspace';
-import { GUIDE_FIRST_SENTENCE, ToolRegistry } from '../../tool-registry/index.js';
+import { ToolRegistry } from '../../tool-registry/index.js';
+import { ordersTheGuideFirst } from '../../../__tests__/tool-description.js';
 import { AccessControlService, VersionControlHooks, createToolHandlerFactory, type AgentOperationContext } from '../../../__tests__/tool-wiring.js';
 import { ToolError, type ToolContext } from '../../tool-helpers/index.js';
 import type { ToolAuth } from '../../tool-auth/index.js';
@@ -2238,16 +2239,17 @@ describe('office documents and PDFs', () => {
     expect(await readContent(base, `${KB_DIR}/deck.pptx`)).toContain('Original');
   });
 
-  it('every mounted tool opens with the one sentence sending the agent to the guide, and repeats none of the rules', async () => {
+  it('every mounted tool says what it does, orders no reader to the guide, and repeats none of the rules', async () => {
     await start();
     const tools = await toolRegistry.listInternal();
     const mounted = ['read_file', 'list_files', 'file_stat', 'grep', 'write_file', 'write_files', 'edit_file', 'delete_file', 'delete_folder', 'mkdir', 'move_file', 'copy_file', 'unzip'];
     for (const name of mounted) {
       const def = tools.find((t) => t.name === name);
       expect(def, name).toBeDefined();
-      expect(def!.description!.startsWith(`${GUIDE_FIRST_SENTENCE} `), name).toBe(true);
-      // Once, at the front — not once per paragraph that used to be appended.
-      expect(def!.description!.split(GUIDE_FIRST_SENTENCE), name).toHaveLength(2);
+      // Its own text from the first word: no sentence about the guide at the
+      // front, and none per paragraph that used to be appended.
+      expect(def!.description, name).toBeTruthy();
+      expect(ordersTheGuideFirst(def!.description), name).toBe(false);
       // EVERY shared rule, in full, is in the two shared places now (see
       // agent-instructions/__tests__/shared-file-rules.test.ts) and in no
       // description. Checked on the whole body rather than on a phrase: the
@@ -2261,11 +2263,13 @@ describe('office documents and PDFs', () => {
       expect(def!.description, name).not.toContain('Content rule (the same on every file tool)');
       expect(def!.description, name).not.toContain('Before your first read or change in a workspace');
     }
-    // start_session touches no file, yet it opens with the same sentence: the
-    // guide is read before ANYTHING in the platform, a session included.
-    // External-only, so it is looked up on that surface.
+    // start_session touches no file and is held to the same rule: that the
+    // guide is read before a session too is said by the guide's own tool and
+    // the handshake, not here. External-only, so it is looked up on that surface.
     const external = await toolRegistry.listExternal();
-    expect(external.find((t) => t.name === 'start_session')!.description!.startsWith(`${GUIDE_FIRST_SENTENCE} `)).toBe(true);
+    const session = external.find((t) => t.name === 'start_session')!.description;
+    expect(session).toBeTruthy();
+    expect(ordersTheGuideFirst(session)).toBe(false);
   });
 
   /**
@@ -4537,7 +4541,7 @@ describe('preflight for moves and deletes', () => {
       }
     });
 
-    it('delete_file names delete_folder, file_stat names its new fields, and every destructive tool names the proposal route', async () => {
+    it('delete_file names delete_folder, file_stat names its new fields, and the proposal route is stated once, in the shared rules', async () => {
       const base = await seeded();
       expect((await def('delete_file')).description).toContain('`delete_folder`');
       const stat = await def('file_stat');
@@ -4551,7 +4555,8 @@ describe('preflight for moves and deletes', () => {
       // is stated once in the shared rules rather than on each of them.
       expect(sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranch)).toContain('`write-denied`');
       for (const name of ['move_file', 'delete_file', 'delete_folder']) {
-        expect((await def(name)).description.startsWith(GUIDE_FIRST_SENTENCE), name).toBe(true);
+        expect((await def(name)).description, name).not.toContain('`write-denied`');
+        expect(ordersTheGuideFirst((await def(name)).description), name).toBe(false);
       }
     });
   });
@@ -5583,16 +5588,17 @@ describe('tool descriptions and the deployment note', () => {
     expect(all.get('read_file')!.description).not.toContain('Stay within one');
   });
 
-  it("a registered note lands after every gated tool's own text, behind the guide-first opening, and on the sessionId input", async () => {
+  it("a registered note lands after every gated tool's own text, never ahead of it, and on the sessionId input", async () => {
     await start();
     notes.registerGatedToolNote(' One folder per conversation.');
     notes.registerSessionIdNote(' It also pins that folder.');
     const all = await defs();
-    // The guide-first sentence is FIRST, always: that is the one instruction
-    // an agent needs, and a description cut short from the end must not lose
-    // it. The deployment's note is last, after the tool's own text.
+    // The tool's own text is FIRST, always: a description cut short from the
+    // end must keep what the tool does. The deployment's note is last, after
+    // it, and nothing about the guide is put in front.
     for (const name of ['read_file', 'list_files', 'file_stat', 'grep', 'write_file', 'write_files', 'edit_file', 'delete_file', 'delete_folder', 'mkdir', 'move_file', 'copy_file', 'unzip']) {
-      expect(all.get(name)!.description.startsWith(`${GUIDE_FIRST_SENTENCE} `), name).toBe(true);
+      expect(all.get(name)!.description.startsWith(' One folder per conversation.'), name).toBe(false);
+      expect(ordersTheGuideFirst(all.get(name)!.description), name).toBe(false);
       expect(all.get(name)!.description.endsWith(' One folder per conversation.'), name).toBe(true);
       expect(sessionIdDescriptionOf(all.get(name)!), name).toBe(`${SESSION_ID_DESCRIPTION} It also pins that folder.`);
     }

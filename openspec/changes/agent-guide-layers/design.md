@@ -124,7 +124,7 @@ its five sections are unchanged and outside core's checks.
 
 ### 1. `get_agent_guide` with no section returns `start-here`
 
-The first-contact layer only exists if the first call returns it. Every tool description opens with "Call `get_agent_guide` first", and agents (and their sub-agents) obey it on every start, so the default answer is the most-read text the platform has. It becomes the `start-here` section with the list of every section (`sections`, as today). `section: "all"` returns the whole guide. A `read_file` of `AGENTS.md` answers with the same start and the list (after the organisation's own file), so no read hands an agent the whole guide unless it asks for it.
+The first-contact layer only exists if the first call returns it. The handshake instructions and the description of `get_agent_guide` itself say to call it at the start of work, and agents (and their sub-agents) do so on every start, so the default answer is the most-read text the platform has. It becomes the `start-here` section with the list of every section (`sections`, as today). `section: "all"` returns the whole guide. A `read_file` of `AGENTS.md` answers with the same start and the list (after the organisation's own file), so no read hands an agent the whole guide unless it asks for it.
 
 Alternative: keep the whole guide as the default and put `start-here` first. Rejected: the agent still pays for the whole guide on each call, which is exactly the 15-load failure.
 

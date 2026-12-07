@@ -38,9 +38,8 @@ export { PREAMBLE_CAP, PREAMBLE_FILE, TOOL_PREFIX_CAP };
 /**
  * The one tool that returns the platform's guide (see `modules/agent-guide`).
  * Named here, where the text that sends an agent to it is composed, and read
- * from here by tool-registry's guide-first sentence: tool-registry already
- * imports this module (`PREFIXED_TOOLS`), and this module imports no value
- * from any other module, so neither import closes a cycle.
+ * from here by the module that registers the tool: this module imports no
+ * value from any other module, so that import closes no cycle.
  */
 export const GET_AGENT_GUIDE_TOOL = 'get_agent_guide';
 
@@ -97,11 +96,10 @@ export const TOOL_PREFIX_LINE = "This organisation's knowledge base. Search it b
  * connection loads.
  *
  * The same line on every handshake, unconditionally — also on a connection
- * whose bot the distribution offers without `get_agent_guide`. That
- * connection is already told the same thing by the sentence its platform
- * tools' descriptions open with (`GUIDE_FIRST_SENTENCE` in tool-registry), so
- * the line adds no case; which tools a bot's connection loads is the
- * distribution's rule, not this text's, and is left as it is.
+ * whose bot the distribution offers without `get_agent_guide`: which tools a
+ * bot's connection loads is the distribution's rule, not this text's, and is
+ * left as it is. This line and the guide tool's own description are the two
+ * places that say when to read the guide; no other tool's description does.
  */
 export const GUIDE_FIRST_LINE =
   `Before anything else, call \`${GET_AGENT_GUIDE_TOOL}\` and read the guide: it says what this deployment is and what this connection loads.`;

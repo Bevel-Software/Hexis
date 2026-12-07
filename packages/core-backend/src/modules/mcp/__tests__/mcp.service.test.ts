@@ -6,7 +6,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallTemplate } from '@utcp/sdk';
 import { McpService } from '../mcp.service.js';
 import { fakeParkedResults } from '../../../__tests__/parked-results.js';
-import { createManualRoutes, ToolRegistry, GUIDE_FIRST_SENTENCE } from '../../tool-registry/index.js';
+import { createManualRoutes, ToolRegistry } from '../../tool-registry/index.js';
+import { ordersTheGuideFirst } from '../../../__tests__/tool-description.js';
 import { toolDef } from '../../tool-helpers/index.js';
 import type { AgentEventInput, IAgentEventRecorder } from '../../audit/index.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
@@ -309,21 +310,21 @@ describe('McpService (UTCP→MCP proxy)', () => {
     expect(askSchema.properties.body?.properties?.prompt).toBeDefined();
   });
 
-  it('opens every served meta-tool with the guide-first sentence, and states the chain rules nowhere on the chain', async () => {
+  it('serves every meta-tool with its own description and no order to read the guide, and states the chain rules nowhere on the chain', async () => {
     // What a chained read does to an IMAGE, a failure or a large result is one
     // of the rules the file tools share, so it is stated once — in the
     // handshake instructions and in the guide — and each meta-tool, like every
-    // tool of the platform's own, opens with the one sentence saying where.
-    // The clients that drop `instructions` have only descriptions to go on, so
-    // that sentence is their way to the rules.
+    // tool of the platform's own, says what it does and nothing else: when to
+    // read the guide is said by the guide's own tool and by the instructions.
     const client = await setup();
     const { tools } = await client.listTools();
     for (const name of ['call_tool_chain', 'list_tools', 'tools_info']) {
       const served = tools.find((t) => t.name === name)!;
-      // Behind its `Call:` line, the first line of every description.
+      // Its `Call:` line, the first line of every description, then its own text.
       expect(served.description!.startsWith(`Call: ${name}(`), name).toBe(true);
-      expect(splitCallLine(served.description!).rest.startsWith(`${GUIDE_FIRST_SENTENCE} `), name).toBe(true);
-      expect(served.description!.split(GUIDE_FIRST_SENTENCE), name).toHaveLength(2);
+      expect(splitCallLine(served.description!).rest, name).not.toBe('');
+      expect(ordersTheGuideFirst(served.description), name).toBe(false);
+      expect(served.description, name).not.toContain('get_agent_guide');
     }
     const chain = tools.find((t) => t.name === 'call_tool_chain')!;
     expect(chain.description).not.toContain('image_omitted');
@@ -726,39 +727,40 @@ describe('McpService — agent instructions', () => {
       expect.objectContaining({ message: 'disk' }),
     );
     // And the four tools carry the fixed line alone — behind the call line,
-    // which stays first whatever is prepended, and ahead of the guide-first
-    // opening every listed tool has.
+    // which stays first whatever is prepended, and ahead of the tool's own
+    // description, which follows it unchanged.
     const { tools } = await client.listTools();
     for (const name of KB_TOOLS) {
       expect(tools.find((t) => t.name === name)?.description).toBe(
-        `Call: KNOWLEDGE_BASE.${name}({})\n\n${TOOL_PREFIX_LINE}\n\n${GUIDE_FIRST_SENTENCE} original ${name} description`,
+        `Call: KNOWLEDGE_BASE.${name}({})\n\n${TOOL_PREFIX_LINE}\n\noriginal ${name} description`,
       );
     }
   });
 
-  it('prefixes exactly the four knowledge-base tools; every other description gains only its call line and the guide-first opening', async () => {
+  it('prefixes exactly the four knowledge-base tools; every other description gains only its call line', async () => {
     const client = await setup({ readAgentPreamble: async () => 'Acme builds solar farms.', extraTools: KB_TOOLS });
     const { tools } = await client.listTools();
     const byName = Object.fromEntries(tools.map((t) => [t.name, t.description]));
     const prefix = `${TOOL_PREFIX_LINE} Acme builds solar farms.`;
     for (const name of KB_TOOLS) {
       expect(byName[name], name).toBe(
-        `Call: KNOWLEDGE_BASE.${name}({})\n\n${prefix}\n\n${GUIDE_FIRST_SENTENCE} original ${name} description`,
+        `Call: KNOWLEDGE_BASE.${name}({})\n\n${prefix}\n\noriginal ${name} description`,
       );
     }
-    // Regression: the rest carries only what the catalog gives every tool —
-    // its own call line, then the guide-first opening — and never the purpose
-    // prefix; the meta-tools open the same way.
-    expect(byName.ask).toBe(`Call: KNOWLEDGE_BASE.ask({ body: { prompt: "..." } })\n\n${GUIDE_FIRST_SENTENCE} echo the prompt`);
-    expect(byName.boom).toBe(`Call: KNOWLEDGE_BASE.boom({})\n\n${GUIDE_FIRST_SENTENCE} always errors`);
+    // Regression: the rest carries only what the catalog gives every tool,
+    // its own call line ahead of the description its author wrote, and never
+    // the purpose prefix or an order to read the guide; the meta-tools too.
+    expect(byName.ask).toBe(`Call: KNOWLEDGE_BASE.ask({ body: { prompt: "..." } })\n\necho the prompt`);
+    expect(byName.boom).toBe(`Call: KNOWLEDGE_BASE.boom({})\n\nalways errors`);
     // Its `to` is an array of a `$ref`'d shape: the example takes the type at
     // the top and says nothing about what is inside — the interface does that.
     expect(byName.refy).toBe(
-      `Call: KNOWLEDGE_BASE.refy({ body: { to: [] } })\n\n${GUIDE_FIRST_SENTENCE} has $defs/$ref in its schema`,
+      `Call: KNOWLEDGE_BASE.refy({ body: { to: [] } })\n\nhas $defs/$ref in its schema`,
     );
     for (const meta of ['call_tool_chain', 'list_tools', 'tools_info']) {
       expect(byName[meta], meta).not.toContain(TOOL_PREFIX_LINE);
-      expect(splitCallLine(byName[meta]!).rest.startsWith(`${GUIDE_FIRST_SENTENCE} `), meta).toBe(true);
+      expect(splitCallLine(byName[meta]!).call, meta).not.toBeNull();
+      expect(ordersTheGuideFirst(byName[meta]), meta).toBe(false);
     }
   });
 

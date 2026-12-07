@@ -2,7 +2,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GUIDE_FIRST_SENTENCE, TOOL_DESCRIPTION_CAP, ToolRegistry } from '../../tool-registry/index.js';
+import { TOOL_DESCRIPTION_CAP, ToolRegistry } from '../../tool-registry/index.js';
 import { createToolHandlerFactory } from '../../../__tests__/tool-wiring.js';
 import { toolDef, type ToolContext } from '../../tool-helpers/index.js';
 import { GET_AGENT_GUIDE_TOOL, registerAgentGuideTool } from '../agent-guide.tools.js';
@@ -91,12 +91,19 @@ describe('get_agent_guide', () => {
     return { registry, call, reads: () => reads, sectionsNow };
   }
 
-  it('is on both surfaces, says to call it first, and lists the sections the guide has now', async () => {
+  it('is on both surfaces, says what it returns and when to call it, and lists the sections the guide has now', async () => {
     const { registry } = await serve();
     for (const list of [registry.listExternal(), registry.listInternal()]) {
       const def = (await list).find((t) => t.name === GET_AGENT_GUIDE_TOOL);
       expect(def).toBeDefined();
-      expect(def!.description).toContain('ALWAYS call this first, before anything else in the platform.');
+      // What it is, then when to call it, in the tool's own voice: this is
+      // the one description that says when the guide is read.
+      expect(
+        def!.description.startsWith(
+          "The platform's guide to this knowledge base. Call it once at the start of work in a workspace, before the first read or change. ",
+        ),
+      ).toBe(true);
+      expect(def!.description).not.toContain('ALWAYS');
       expect(def!.description).toContain('With no `section` it returns the start section');
       expect(def!.description).toContain('only `"all"` returns the whole guide.');
       // The read of the guide's name is the start too (`guideStartText`), never the whole guide.
@@ -105,18 +112,16 @@ describe('get_agent_guide', () => {
       expect(def!.description).toContain(
         'Sections: `introduction` (Knowledge base), `access-control` (Access control), `knowledge-graph` (Knowledge graph).',
       );
-      // The one tool that does not open with "call get_agent_guide first".
-      expect(def!.description.startsWith(GUIDE_FIRST_SENTENCE)).toBe(false);
       // The def wraps a tool's inputs as its request `body`; this one takes `section` and nothing else.
       const body = (def!.inputs as { properties: { body: { properties?: Record<string, unknown> } } }).properties.body;
       expect(Object.keys(body.properties ?? {})).toEqual(['section']);
     }
   });
 
-  it('puts the guide-first sentence at the front of every other tool the catalog lists', async () => {
+  it('leaves every other tool the catalog lists with the description it registered, and no order to read the guide', async () => {
     const { registry } = await serve();
     const read = (await registry.listExternal()).find((t) => t.name === 'read_file')!;
-    expect(read.description).toBe(`${GUIDE_FIRST_SENTENCE} Read a file.`);
+    expect(read.description).toBe('Read a file.');
   });
 
   it('returns the whole guide, or one section by id, composed when asked', async () => {
@@ -209,7 +214,7 @@ describe('get_agent_guide', () => {
     sectionsNow([...platform]);
     const index = platform.map((s) => ({ id: s.id, title: s.title }));
     const start = platform.find((s) => s.id === START_HERE_SECTION_ID)!;
-    // The first call every description asks for costs the start section, not the guide.
+    // The first call the handshake and this tool's own description ask for costs the start section, not the guide.
     expect(await call()).toEqual({
       status: 200,
       body: { guide: start.body, section: START_HERE_SECTION_ID, title: 'Start here', sections: index },

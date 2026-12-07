@@ -2,7 +2,7 @@ import express from 'express';
 import { codeModeMetaTools } from '@bevel-software/platform-mcp-core';
 import { testKbContext } from './kb-context.js';
 import { EXTERNAL_KB_MANUAL_NAME, registerToolManualsTools } from '../modules/tool-manuals/index.js';
-import { ToolRegistry, guideFirstDescription, type UtcpTool } from '../modules/tool-registry/index.js';
+import { ToolRegistry, type UtcpTool } from '../modules/tool-registry/index.js';
 import type { ToolAuth } from '../modules/tool-auth/index.js';
 import { RipgrepPatternMatcher, ToolDescriptionNotes } from '../modules/workspace/index.js';
 import { registerPluginsTools } from '../modules/plugins/index.js';
@@ -54,9 +54,7 @@ export function servedMetaTools(external: readonly UtcpTool[]) {
     EXTERNAL_KB_MANUAL_NAME,
     external.map((t) => ({ utcpName: `${EXTERNAL_KB_MANUAL_NAME}.${t.name}`, inputSchema: t.inputs })),
     { sharedRulesPointer: '' },
-    // As the hosted endpoint serves them: opening with the guide-first
-    // sentence, through the one helper the endpoint itself uses.
-  ).map((t) => ({ ...t, description: guideFirstDescription(t.description) }));
+  );
 }
 
 /**
@@ -128,9 +126,9 @@ export async function hexisCatalog(
   // that lists the sections is measured with the list it really carries.
   registerAgentGuideTool(registry, router, toolAuth, toolHandler, () => agentGuideSections(kb.layout));
 
-  // The meta-tools as a client is served them (`mcp.service.ts` opens each
-  // with the guide-first sentence at the mount), so the catalog measured here
-  // is the catalog that goes out rather than the bare constant.
+  // The meta-tools as a client is served them (`mcp.service.ts` builds them
+  // with the same namespace, example pool and empty pointer), so the catalog
+  // measured here is the catalog that goes out rather than the bare constant.
   const external = (await registry.listExternal()) as UtcpTool[];
   return { internal: (await registry.listInternal()) as UtcpTool[], external, metaTools: servedMetaTools(external) };
 }

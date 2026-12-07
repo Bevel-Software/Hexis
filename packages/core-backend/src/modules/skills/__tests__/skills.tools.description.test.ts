@@ -3,7 +3,6 @@ import express from 'express';
 import { describe, expect, it } from 'vitest';
 import { ToolRegistry } from '../../tool-registry/tool-registry.js';
 import { TOOL_DESCRIPTION_CAP, clientVisibleLength } from '../../tool-registry/description-length.js';
-import { GUIDE_FIRST_SENTENCE } from '../../tool-registry/guide-first.js';
 import { createToolHandlerFactory } from '../../tool-helpers/tool-handler.js';
 import type { ToolAuth } from '../../tool-auth/tool-auth.middleware.js';
 import { registerSkillsTools } from '../skills.tools.js';
@@ -42,15 +41,17 @@ describe('the skill tools name the available skills within the description cap',
   });
 
   it('lists every skill when the complete line fits, even where a shorter list plus its count would not', async () => {
-    // The budget is what the tool's fixed text leaves under the cap once the
-    // guide-first sentence is counted — read off a served description rather
-    // than guessed, so the names below are sized to fill it EXACTLY.
+    // The budget is what the tool's fixed text leaves under the cap. It is
+    // read off a served description rather than guessed, so the names below
+    // are sized to fill it EXACTLY. Nothing is served ahead of that text but the
+    // `Call:` line: no opening sentence takes a share of the budget.
     const probe = await served([skill('x')]);
-    const fixed = probe.list.description!.slice(GUIDE_FIRST_SENTENCE.length + 1, probe.list.description!.indexOf('Currently available skills: '));
+    const fixed = probe.list.description!.slice(0, probe.list.description!.indexOf('Currently available skills: '));
+    expect(fixed.startsWith('List the available skills')).toBe(true);
     // And the `Call:` line a client is handed ahead of all of it, with the
     // blank line after it: the example counts toward the cap too.
     const call = callLine(`KNOWLEDGE_BASE.list_skills`, probe.list.inputs).length + 2;
-    const budget = TOOL_DESCRIPTION_CAP - call - GUIDE_FIRST_SENTENCE.length - 1 - fixed.length;
+    const budget = TOOL_DESCRIPTION_CAP - call - fixed.length;
     const head = 'Currently available skills: '.length;
     // Twenty-one names, the LAST one short — shorter than the ", and 1 more…"
     // tail a cut before it would carry — and the first one sized so the
@@ -71,13 +72,14 @@ describe('the skill tools name the available skills within the description cap',
     for (const name of names) expect(line).toContain(`\`${name}\``);
   });
 
-  it('cuts the list to what fits under the cap with the guide-first sentence counted, and counts the rest', async () => {
+  it('cuts the list to what fits under the cap, with nothing ahead of the tool\'s own text, and counts the rest', async () => {
     const many = Array.from({ length: 300 }, (_, i) => skill(`a-skill-with-a-long-name-number-${i}`));
     const { list, get } = await served(many);
     for (const tool of [list, get]) {
-      // Measured as the registry serves it: the opener in front.
+      // Measured as the registry serves it: the tool's own text from its
+      // first word, with no sentence about the guide ahead of it.
       expect(clientVisibleLength(tool), tool.name).toBeLessThanOrEqual(TOOL_DESCRIPTION_CAP);
-      expect(tool.description!.startsWith(GUIDE_FIRST_SENTENCE), tool.name).toBe(true);
+      expect(tool.description, tool.name).not.toContain('get_agent_guide');
       // The tool's own text is whole; the names are what gave way.
       expect(tool.description, tool.name).toContain('Currently available skills: `a-skill-with-a-long-name-number-0`');
       const counted = /, and (\d+) more that list_skills names\.$/.exec(tool.description!);
