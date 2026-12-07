@@ -91,7 +91,7 @@ function extensionOfMediaType(contentType: string | undefined): string {
 
 /** The file name the response gives (its `Content-Disposition`), without any folder a server put before it, or '' when it gives none. */
 function fileNameOf(meta: BinaryResponseMeta): string {
-  const named = meta.contentDisposition ? dispositionFilename(meta.contentDisposition) : null;
+  const named = meta.contentDisposition ? dispositionFilename(meta.contentDisposition, 'extended') : null;
   return posix.basename((named ?? '').replace(/\\/g, '/')).trim();
 }
 
