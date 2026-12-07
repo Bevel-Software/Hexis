@@ -5,6 +5,8 @@ import {
   type PullRequestDetail,
   type PullRequestSummary,
   type UpdateChangeRequestInput,
+  viewerFinishesApproval,
+  viewerMayDecline,
 } from '@bevel-software/platform-shared';
 import '../change-requests.css';
 import { Banner, Button, Surface, TextAreaField, TextField } from '../../../shared/components';
@@ -681,9 +683,10 @@ export function ChangeRequestDialog({
 
   /**
    * The old CR system's rule, restored: Apply exists only when every file is
-   * either already approved or approvable BY THIS VIEWER (they hold write on
-   * it, so their click completes the gate). Anything less and Apply was a
-   * button that walked into "Waiting on approval for …" — offering a verdict
+   * either already approved or finished by THIS VIEWER's approval
+   * (`viewerFinishesApproval`: theirs to approve, with no other end of a
+   * moved file left waiting). Anything less and Apply was a button that
+   * walked into "Waiting on approval for …" — offering a verdict
    * the viewer cannot actually deliver. Only files the merge gate binds can
    * hold it up; the rest neither warn nor block on the server, but the viewer
    * still has to hold at least one file of the request to be offered Apply.
@@ -695,8 +698,8 @@ export function ChangeRequestDialog({
     detail !== null &&
     detail.state === 'open' &&
     detail.approvals.length > 0 &&
-    detail.approvals.filter((a) => a.inMergeGate).every((a) => a.isApproved || a.viewerCanApprove) &&
-    detail.approvals.some((a) => a.isApproved || a.viewerCanApprove);
+    detail.approvals.filter((a) => a.inMergeGate).every(viewerFinishesApproval) &&
+    detail.approvals.some(viewerFinishesApproval);
 
   /**
    * Approve / decline verbs — approve from the file header and the footer,
@@ -815,6 +818,8 @@ export function ChangeRequestDialog({
     : hasOwnApproval(selectedApproval, viewerEmail)
       ? 'undo'
       : 'approve';
+  /** Decline is its own question: a moved file's source writer may approve it, not decline it. */
+  const canDeclineSelected = selectedApproval !== undefined && viewerMayDecline(selectedApproval);
 
   /** Files waiting on THIS viewer — theirs to approve and not yet approved. */
   const mine = useMemo(
@@ -835,7 +840,7 @@ export function ChangeRequestDialog({
   const waitingOn = useMemo(() => {
     const names = new Set<string>();
     for (const a of detail?.approvals ?? []) {
-      if (!a.inMergeGate || a.isApproved || a.viewerCanApprove) continue;
+      if (!a.inMergeGate || viewerFinishesApproval(a)) continue;
       for (const r of a.eligibleApprovers.roles) names.add(r);
       for (const u of a.eligibleApprovers.users) names.add(u.name || u.email);
     }
@@ -1431,12 +1436,14 @@ export function ChangeRequestDialog({
               {/* Approve's counterpart, beside it: the tree's right-click
                   "Revert file…" was the only way to say no to one file, and
                   nobody found it. Same verb, same gate (a changed file the
-                  viewer may approve), same armed second click. */}
-              {headerVerb && (
+                  viewer may decline: `viewerMayDecline`, which for a moved
+                  file is write on its path, not the approval rule), same
+                  armed second click. */}
+              {canDeclineSelected && (
                 <Button
                   variant="danger"
                   size="tiny"
-                  className="shrink-0"
+                  className={headerVerb ? 'shrink-0' : 'ml-auto shrink-0'}
                   title="Take this file's changes out of the request. The other files stay in it."
                   disabled={verbBusy || applyBusy || bringingUpToDate}
                   onClick={() => {
