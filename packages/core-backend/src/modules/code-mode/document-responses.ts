@@ -25,7 +25,7 @@ import { BINARY_RESPONSE_MAX_BYTES, captureBinaryResponse, type BinaryResponseMe
 import { dispositionFilename, extensionForMime, fileExtension, sliceContent, type ReadResult } from '../workspace/index.js';
 
 /** The JSON-schema `format` a tool's `outputs` carries to say "the response is a file; give the agent its text". */
-export const DOCUMENT_FORMAT = 'document';
+const DOCUMENT_FORMAT = 'document';
 
 /** Marks the client's call methods as already wrapped here, so installing twice is free. */
 const INSTALLED = Symbol.for('bevel.codeMode.documentResponses');
@@ -34,7 +34,7 @@ const INSTALLED = Symbol.for('bevel.codeMode.documentResponses');
 export type DocumentResponseRead = (bytes: Buffer, name: string) => Promise<ReadResult>;
 
 /** The refusal a call gets when its response cannot be read as a document: shaped like the platform's typed tool refusals. */
-export class DocumentResponseError extends Error {
+class DocumentResponseError extends Error {
   kind = 'document-response';
   data: { error: string; kind: string; status: number };
   response: { status: number; data: { error: string; kind: string; status: number } };
@@ -56,13 +56,13 @@ interface ToolLike {
 }
 
 /** How a document tool's answer is read: which paging inputs the tool declares, taken off the call by the wrapper. */
-export interface DocumentResponsePlan {
+interface DocumentResponsePlan {
   offset: boolean;
   limit: boolean;
 }
 
 /** What `tool` declares about its response, or null when it is not an http tool whose response is a document. */
-export function documentResponsePlan(tool: ToolLike | null | undefined): DocumentResponsePlan | null {
+function documentResponsePlan(tool: ToolLike | null | undefined): DocumentResponsePlan | null {
   const template = tool?.tool_call_template as { call_template_type?: unknown } | undefined;
   if (!template || template.call_template_type !== 'http') return null;
   const outputs = tool?.outputs as { format?: unknown } | undefined;
@@ -127,7 +127,7 @@ function extensionOfBytes(bytes: Buffer): string {
  * name the response gives, with the extension its media type or its bytes say when that name carries none; or, with
  * no name at all, `document` and that extension.
  */
-export function documentResponseName(meta: BinaryResponseMeta, bytes: Buffer): string {
+function documentResponseName(meta: BinaryResponseMeta, bytes: Buffer): string {
   const given = fileNameOf(meta);
   if (given && fileExtension(given)) return given;
   const ext = extensionOfMediaType(meta.contentType) || extensionOfBytes(bytes);
