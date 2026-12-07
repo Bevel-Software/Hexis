@@ -953,7 +953,9 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       `change request #${prNumber} was already merged as ${own} but its row was never updated; recorded it now.`,
     );
 
-    return { prNumber, sha: own, mergedAt: completedAt.toISOString() };
+    // `own` is this request's merge commit: the attempt that made it crashed
+    // before announcing what it changed, so the caller announces it now.
+    return { prNumber, sha: own, mergeCommit: own, mergedAt: completedAt.toISOString() };
   }
 
   async cancelPr(

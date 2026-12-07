@@ -282,7 +282,7 @@ describe('a merge announces every path it changed', () => {
     byUserName: USER.name,
   });
 
-  it('applying a request into the default branch names each path, a deleted one included, after the person who applied it', async () => {
+  it('applying a request into the default branch names each path it changed, after the person who applied it (a deleted path among them is tested at `pathsChangedByCommit`)', async () => {
     const { merge, git, treeEvents, fileEvents, events } = makeSvc({
       mergeCommit: MERGE,
       merged: ['Plugins/p/skills/s/SKILL.md', 'Plugins/p/x.tool'],
@@ -345,7 +345,7 @@ describe('a merge announces every path it changed', () => {
   describe('merge_branch into a draft with no checkout', () => {
     const DRAFT = 'qa/scratch';
     function draftHarness(outcome: unknown) {
-      const h = makeSvc({ merged: ['KnowledgeBase/MergeGone.md'] });
+      const h = makeSvc({ merged: ['MergeGone.md'] });
       h.svc.bundleDraftsWith({ bundle: vi.fn(), pending: async () => false, writesToStore: async () => true });
       vi.mocked(h.git.mergeIntoBranch).mockResolvedValue(outcome as Awaited<ReturnType<GitService['mergeIntoBranch']>>);
       return h;
@@ -358,7 +358,7 @@ describe('a merge announces every path it changed', () => {
 
       expect(git.pathsChangedByCommit).toHaveBeenCalledWith(encodeURIComponent(DRAFT), MERGE);
       expect(treeEvents()).toEqual([{ kind: 'fs-tree-changed', workspaceId: encodeURIComponent(DRAFT), branch: DRAFT }]);
-      expect(fileEvents()).toEqual([fileChanged(DRAFT, 'KnowledgeBase/MergeGone.md')]);
+      expect(fileEvents()).toEqual([fileChanged(DRAFT, 'MergeGone.md')]);
     });
 
     it('says nothing when there was nothing to merge', async () => {

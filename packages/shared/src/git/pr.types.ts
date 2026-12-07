@@ -476,8 +476,10 @@ export interface MergePrResult {
   sha: string;
   mergedAt: string;
   /**
-   * The merge commit THIS apply made, which `sha` is not always: with nothing
-   * left to merge `sha` is the target's tip. Null or absent when it made none.
+   * The request's own merge commit, which `sha` is not always: with nothing
+   * left to merge `sha` is the target's tip. This apply made it, or an
+   * earlier attempt did that pushed it and failed before recording it, which
+   * this apply finalized. Null or absent when there is none.
    */
   mergeCommit?: string | null;
 }

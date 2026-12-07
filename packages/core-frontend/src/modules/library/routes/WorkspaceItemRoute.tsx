@@ -66,10 +66,12 @@ export function WorkspaceItemRoute() {
    * deleted while its page is up, the catalog and the tree drop it and the
    * address resolves to its folder or its plugin instead; the page it showed
    * stays, so it can say "This file was deleted" (`useDeletedElsewhere`)
-   * rather than turn into another page. A new address starts over, and a
-   * provisional guess is never kept: the catalog may yet correct it.
+   * rather than turn into another page. A new address drops it, so coming
+   * back to this one later is a fresh visit, and a provisional guess is never
+   * kept: the catalog may yet correct it.
    */
   const [confirmed, setConfirmed] = useState<{ splat: string; name: string; file: string } | null>(null);
+  if (confirmed !== null && confirmed.splat !== splat) setConfirmed(null);
   const keepConfirmed = (resolved: SkillPathResolution): SkillPathResolution => {
     if (resolved.kind === 'skill') {
       if (

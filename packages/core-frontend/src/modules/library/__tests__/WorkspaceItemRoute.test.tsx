@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
 import {
@@ -779,6 +779,12 @@ describe('WorkspaceItemRoute', () => {
       d('.', [d(KB, [d(`${KB}/Plugins`, [d(`${KB}/Plugins/Sales`, [d(SKILL_DIR, [f(`${SKILL_DIR}/${file}`)])])])])]);
     const GONE: LibraryData = { ...CATALOG, skills: [] };
 
+    let navigate: NavigateFunction = () => undefined;
+    function NavigateProbe() {
+      navigate = useNavigate();
+      return null;
+    }
+
     function mount(url: string, tree: FileTreeEntry) {
       const ui = (t: FileTreeEntry) => (
         <MemoryRouter initialEntries={[url]}>
@@ -789,6 +795,7 @@ describe('WorkspaceItemRoute', () => {
             t,
           )}
           <LocationProbe />
+          <NavigateProbe />
         </MemoryRouter>
       );
       const view = render(ui(tree));
@@ -810,6 +817,26 @@ describe('WorkspaceItemRoute', () => {
     it('a fresh visit to that address resolves as it always did: the skill is not kept across mounts', async () => {
       dataMock.useLibraryData.mockReturnValue(GONE);
       mount(itemUrl('Plugins/Sales/create-sales-deck'), treeWith('.gitkeep'));
+      await waitFor(() => expect(screen.getByLabelText('pathname')).not.toHaveTextContent('create-sales-deck'));
+      expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
+    });
+
+    it('leaving the address drops the kept skill: coming back after it was deleted is a fresh visit', async () => {
+      const url = itemUrl('Plugins/Sales/create-sales-deck');
+      const update = mount(url, treeWith('SKILL.md'));
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('create-sales-deck::SKILL.md');
+
+      // Away to another page this same route renders, then the skill goes.
+      act(() => {
+        void navigate(itemUrl('Plugins/Support/notion.tool'));
+      });
+      expect(await screen.findByLabelText('tool-page')).toBeInTheDocument();
+      dataMock.useLibraryData.mockReturnValue(GONE);
+      update(treeWith('.gitkeep'));
+
+      act(() => {
+        void navigate(url);
+      });
       await waitFor(() => expect(screen.getByLabelText('pathname')).not.toHaveTextContent('create-sales-deck'));
       expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
     });
