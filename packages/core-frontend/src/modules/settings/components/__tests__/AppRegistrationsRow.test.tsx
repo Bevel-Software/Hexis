@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AdminContext, type AdminContextValue } from '../../../admin';
+import { ConfirmProvider } from '../../../../shared/components';
 import { AppRegistrationsRow } from '../AppRegistrationsRow';
 import { DeploymentPage } from '../DeploymentPage';
 import type { AppRegistration } from '../../services/app-registrations.api';
@@ -75,8 +76,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Under the app's confirm, as the shell mounts it: New secret and Remove ask through it. */
 function renderRow() {
-  return render(<AppRegistrationsRow />);
+  return render(
+    <ConfirmProvider>
+      <AppRegistrationsRow />
+    </ConfirmProvider>,
+  );
 }
 
 /** The row, opened: its body is rendered in the closed row too, but this is how an admin reaches it. */
@@ -134,6 +140,14 @@ describe('the closed row', () => {
     routes.set(LIST, listOf(WELL));
     fireEvent.click(within(row).getByRole('button', { name: 'Retry' }));
     expect(await within(row).findAllByTestId('app-registration')).toHaveLength(1);
+  });
+
+  it('says it could not load when the list answers 200 with a body that is not JSON', async () => {
+    routes.set(LIST, () => new Response('<html>proxy page</html>', { status: 200 }));
+    renderRow();
+    const status = await screen.findByTestId('row-status');
+    await waitFor(() => expect(status).toHaveTextContent('Could not load'));
+    expect(status).toHaveClass('text-danger');
   });
 });
 
@@ -352,19 +366,35 @@ describe('the menu', () => {
       'Issue a new secret for “Acme Copilot (test)”? The current one stops working now, and the 2 people who sign in with it cannot sign in until the new one is in Microsoft Copilot.',
     );
     fireEvent.click(within(confirm).getByRole('button', { name: 'New secret' }));
-    expect(within(confirm).getByRole('button', { name: 'Working…' })).toBeDisabled();
+    // The confirm closes on its answer; the registration's line waits, its menu off.
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New secret' })).toBeNull());
+    expect(within(row).getByTestId('secret-line')).toHaveTextContent('Working…');
+    expect(within(row).getByRole('button', { name: `More actions for ${SOON.name}` })).toBeDisabled();
     await act(async () => answer.resolve(json({ error: 'x' }, 500)));
-    expect(within(confirm).getByRole('alert')).toHaveTextContent('Could not do that. Try again.');
+    expect(within(row).getByRole('alert')).toHaveTextContent('Could not do that. Try again.');
+    expect(within(row).getByRole('button', { name: `More actions for ${SOON.name}` })).toBeEnabled();
 
     routes.set(`POST /api/admin/app-registrations/${SOON.clientId}/secret`, () =>
       json({ registration: { ...SOON, secretExpiresAt: at(365) }, secret: 'brand-new-secret' }),
     );
-    fireEvent.click(within(confirm).getByRole('button', { name: 'New secret' }));
+    fireEvent.click(within(await openMenu(row, SOON.name!)).getByRole('menuitem', { name: 'New secret…' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'New secret' })).getByRole('button', { name: 'New secret' }));
     const secret = await screen.findByRole('dialog', { name: 'Save the secret for Acme Copilot (test) now' });
     expect(within(secret).getByText('brand-new-secret')).toBeInTheDocument();
     expect(within(secret).getByText(/^Not changed: Base URL, Client ID, endpoints, Scope/)).toBeInTheDocument();
     await waitFor(() => expect(within(secret).getByRole('button', { name: 'Copy client secret' })).toHaveFocus());
-    expect(screen.queryByRole('dialog', { name: 'New secret' })).toBeNull();
+    expect(within(row).queryByRole('alert')).toBeNull();
+  });
+
+  it('does nothing when the confirm is cancelled', async () => {
+    routes.set(LIST, listOf(SOON));
+    renderRow();
+    const row = await openRow();
+    fireEvent.click(within(await openMenu(row, SOON.name!)).getByRole('menuitem', { name: 'New secret…' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'New secret' })).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(authFetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([]);
+    expect(within(row).getByTestId('secret-line')).toHaveTextContent(/^Secret expires in 12 days/);
   });
 
   it('asks before removing, naming who signs in with it and when it was last used, and takes it off the list', async () => {
@@ -378,12 +408,15 @@ describe('the menu', () => {
       /Remove “Helpdesk assistant”\? The 31 people who sign in with it lose access, and it cannot be brought back\. Last used (just now|\d+m ago)\./,
     );
     fireEvent.click(within(confirm).getByRole('button', { name: 'Remove' }));
-    expect(await within(confirm).findByRole('alert')).toHaveTextContent('Could not do that. Try again.');
+    expect(await within(row).findByRole('alert')).toHaveTextContent('Could not do that. Try again.');
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(within(row).getAllByTestId('app-registration')).toHaveLength(2);
 
     routes.set(`DELETE /api/admin/app-registrations/${WELL.clientId}`, () => json({ status: 'removed' }));
-    fireEvent.click(within(confirm).getByRole('button', { name: 'Remove' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(within(await openMenu(row, WELL.name!)).getByRole('menuitem', { name: 'Remove registration…' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Remove registration' })).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(within(row).getAllByTestId('app-registration')).toHaveLength(1));
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(within(row).getAllByTestId('app-registration').map((li) => li.textContent)).toEqual([expect.stringContaining('Acme Copilot (test)')]);
   });
 

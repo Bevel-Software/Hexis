@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Eye, KeyRound, Trash2 } from 'lucide-react';
-import { Banner, Button, IconButton, MenuItem, MenuPanel, TextField, useDismissableMenu } from '../../../shared/components';
+import {
+  Banner,
+  Button,
+  IconButton,
+  MenuItem,
+  MenuPanel,
+  TextField,
+  useConfirm,
+  useDismissableMenu,
+  type ConfirmRequest,
+} from '../../../shared/components';
 import { Dialog } from '../../../shared/components/Dialog';
 import { MoreRow, SnippetBlock } from '../../../shared/mcp';
 import { useLatestRequest } from '../../../lib/latest-request';
@@ -30,20 +40,16 @@ type List =
   | { status: 'error' }
   | { status: 'ready'; registrations: AppRegistration[]; setup: AppSetupValues };
 
-/** One extend's progress, on the registration it is for, until the list is next loaded. */
-type Extend = { state: 'running' } | { state: 'failed' } | { state: 'done'; until: string };
+/** One action's progress, on the registration it is for, until the list is next loaded. */
+type Progress =
+  | { action: 'extend' | 'new-secret' | 'remove'; state: 'running' | 'failed' }
+  | { action: 'extend'; state: 'done'; until: string };
 
 /** The secret, shown once: after Register or after New secret. */
 interface Shown {
   registration: AppRegistration;
   secret: string;
   after: 'register' | 'new-secret';
-}
-
-interface Confirming {
-  kind: 'new-secret' | 'remove';
-  registration: AppRegistration;
-  state: 'asking' | 'running' | 'failed';
 }
 
 const HINT = 'text-detail leading-normal text-ink-muted';
@@ -58,10 +64,9 @@ const SOON_DOT = <span aria-hidden className="mr-1.5 inline-block size-1.5 round
  */
 export function AppRegistrationsRow() {
   const [list, setList] = useState<List>({ status: 'loading' });
-  const [extending, setExtending] = useState<Record<string, Extend>>({});
+  const [progress, setProgress] = useState<Record<string, Progress>>({});
   const [registering, setRegistering] = useState(false);
   const [shown, setShown] = useState<Shown | null>(null);
-  const [confirming, setConfirming] = useState<Confirming | null>(null);
   const [values, setValues] = useState<AppRegistration | null>(null);
   // The moment the lines are worded at: read when the list arrives and once
   // a minute after, so one render words every line at the same moment and a
@@ -85,7 +90,7 @@ export function AppRegistrationsRow() {
           return;
         }
         setNow(Date.now());
-        setExtending({});
+        setProgress({});
         setList({ status: 'ready', ...data });
       },
     );
@@ -110,46 +115,55 @@ export function AppRegistrationsRow() {
         : l,
     );
 
+  /** Set, or with `null` clear, one registration's progress. */
+  const track = (clientId: string, p: Progress | null) =>
+    setProgress((all) => {
+      const rest = { ...all };
+      if (p) rest[clientId] = p;
+      else delete rest[clientId];
+      return rest;
+    });
+
   const extend = async (r: AppRegistration) => {
-    setExtending((e) => ({ ...e, [r.clientId]: { state: 'running' } }));
+    track(r.clientId, { action: 'extend', state: 'running' });
     try {
       const { registration } = await extendAppSecret(r.clientId);
       if (!mounted.current) return;
       replaceInList(registration);
-      setExtending((e) => ({ ...e, [r.clientId]: { state: 'done', until: registration.secretExpiresAt ?? '' } }));
+      track(r.clientId, { action: 'extend', state: 'done', until: registration.secretExpiresAt ?? '' });
     } catch {
-      if (mounted.current) setExtending((e) => ({ ...e, [r.clientId]: { state: 'failed' } }));
+      if (mounted.current) track(r.clientId, { action: 'extend', state: 'failed' });
     }
   };
 
-  const confirm = async () => {
-    if (!confirming || confirming.state === 'running') return;
-    const { kind, registration } = confirming;
-    setConfirming({ ...confirming, state: 'running' });
+  /**
+   * New secret and Remove each cost the people who sign in with the
+   * registration their sign-in, so each asks first through the app's own
+   * confirm (`useConfirm`) and runs only on its Confirm. The waiting and the
+   * failure are said on the registration's line, as Extend's are.
+   */
+  const ask = useConfirm();
+  const confirmThen = async (action: 'new-secret' | 'remove', r: AppRegistration) => {
+    const { confirmed } = await ask(confirmRequest(action, r));
+    if (!confirmed || !mounted.current) return;
+    track(r.clientId, { action, state: 'running' });
     try {
-      if (kind === 'new-secret') {
-        const issued = await replaceAppSecret(registration.clientId);
+      if (action === 'new-secret') {
+        const issued = await replaceAppSecret(r.clientId);
         if (!mounted.current) return;
         replaceInList(issued.registration);
-        // An earlier extend's "nothing to change in the agent" is no longer true.
-        setExtending((e) => {
-          const rest = { ...e };
-          delete rest[registration.clientId];
-          return rest;
-        });
         setShown({ ...issued, after: 'new-secret' });
       } else {
-        await removeAppRegistration(registration.clientId);
+        await removeAppRegistration(r.clientId);
         if (!mounted.current) return;
         setList((l) =>
-          l.status === 'ready'
-            ? { ...l, registrations: l.registrations.filter((x) => x.clientId !== registration.clientId) }
-            : l,
+          l.status === 'ready' ? { ...l, registrations: l.registrations.filter((x) => x.clientId !== r.clientId) } : l,
         );
       }
-      setConfirming(null);
+      // Cleared, so an earlier extend's "nothing to change in the agent" goes too.
+      track(r.clientId, null);
     } catch {
-      if (mounted.current) setConfirming({ ...confirming, state: 'failed' });
+      if (mounted.current) track(r.clientId, { action, state: 'failed' });
     }
   };
 
@@ -183,11 +197,11 @@ export function AppRegistrationsRow() {
                 key={r.clientId}
                 registration={r}
                 now={now}
-                extend={extending[r.clientId]}
+                progress={progress[r.clientId]}
                 onExtend={() => void extend(r)}
-                onNewSecret={() => setConfirming({ kind: 'new-secret', registration: r, state: 'asking' })}
+                onNewSecret={() => void confirmThen('new-secret', r)}
                 onShowValues={() => setValues(r)}
-                onRemove={() => setConfirming({ kind: 'remove', registration: r, state: 'asking' })}
+                onRemove={() => void confirmThen('remove', r)}
               />
             ))}
           </ul>
@@ -222,10 +236,6 @@ export function AppRegistrationsRow() {
         <SecretDialog shown={shown} setup={list.status === 'ready' ? list.setup : null} onDone={() => setShown(null)} />
       )}
 
-      {confirming && (
-        <ConfirmDialog confirming={confirming} onCancel={() => setConfirming(null)} onConfirm={() => void confirm()} />
-      )}
-
       {values && list.status === 'ready' && (
         <Dialog
           open
@@ -253,7 +263,7 @@ export function AppRegistrationsRow() {
 function RegistrationItem({
   registration: r,
   now,
-  extend,
+  progress,
   onExtend,
   onNewSecret,
   onShowValues,
@@ -261,7 +271,7 @@ function RegistrationItem({
 }: {
   registration: AppRegistration;
   now: number;
-  extend: Extend | undefined;
+  progress: Progress | undefined;
   onExtend(): void;
   onNewSecret(): void;
   onShowValues(): void;
@@ -277,20 +287,30 @@ function RegistrationItem({
     action();
   };
 
+  const running = progress?.state === 'running';
+  const failed = progress?.state === 'failed';
+  /** New secret or Remove, confirmed and on its way: the line says so instead of the secret's state. */
+  const working = running && progress.action !== 'extend';
   let line: string;
-  let tone: string;
-  if (extend?.state === 'done') {
-    line = `Extended to ${formatExpiryDate(extend.until)}, nothing to change in the agent`;
+  let tone = '';
+  if (progress?.state === 'done') {
+    line = `Extended to ${formatExpiryDate(progress.until)}, nothing to change in the agent`;
     tone = 'font-medium text-ok';
-  } else if (extend?.state === 'failed') {
+  } else if (failed) {
     line =
-      state === 'expired' ? 'Could not extend the secret, sign\u2011ins still\u00a0fail' : 'Could not extend the secret';
+      progress.action !== 'extend'
+        ? 'Could not do that. Try again.'
+        : state === 'expired'
+          ? 'Could not extend the secret, sign\u2011ins still\u00a0fail'
+          : 'Could not extend the secret';
     tone = 'font-medium text-danger';
+  } else if (working) {
+    line = 'Working…';
   } else {
     line = secretLine(r, now);
     tone = state === 'expired' ? 'font-medium text-danger' : state === 'soon' ? 'font-medium text-ink' : '';
   }
-  const showExtend = extend?.state !== 'done' && canExtend(r, now);
+  const showExtend = progress?.state !== 'done' && canExtend(r, now);
 
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5" data-testid="app-registration">
@@ -299,18 +319,18 @@ function RegistrationItem({
           {name}
         </div>
         <div
-          role={extend?.state === 'failed' ? 'alert' : undefined}
+          role={failed ? 'alert' : undefined}
           className={cn('text-meta text-ink-muted', tone)}
           data-testid="secret-line"
         >
-          {state === 'soon' && extend?.state !== 'failed' && SOON_DOT}
+          {state === 'soon' && !failed && !working && SOON_DOT}
           {line}
         </div>
       </div>
       {showExtend && (
         <div className="order-3 basis-full sm:order-none sm:basis-auto">
-          <Button size="sm" disabled={extend?.state === 'running'} onClick={onExtend}>
-            {extend?.state === 'running' ? 'Extending…' : 'Extend 1 year'}
+          <Button size="sm" disabled={running} onClick={onExtend}>
+            {running && progress.action === 'extend' ? 'Extending…' : 'Extend 1 year'}
           </Button>
         </div>
       )}
@@ -321,6 +341,7 @@ function RegistrationItem({
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           active={menuOpen}
+          disabled={running}
           onClick={() => setMenuOpen((o) => !o)}
         >
           <span aria-hidden className="text-strong leading-none">
@@ -557,23 +578,13 @@ function SetupValues({
   );
 }
 
-function ConfirmDialog({
-  confirming,
-  onCancel,
-  onConfirm,
-}: {
-  confirming: Confirming;
-  onCancel(): void;
-  onConfirm(): void;
-}) {
-  const { kind, registration: r, state } = confirming;
+/** What New secret and Remove ask before they run. */
+function confirmRequest(action: 'new-secret' | 'remove', r: AppRegistration): ConfirmRequest {
   const target = <span className="font-medium">&ldquo;{displayName(r)}&rdquo;</span>;
   const agent = r.forCopilot ? 'Microsoft Copilot' : 'the agent';
   const people = r.people === 1 ? 'the 1 person who signs' : `the ${r.people} people who sign`;
-  const running = state === 'running';
-  const messageId = useId();
   let message: ReactNode;
-  if (kind === 'new-secret') {
+  if (action === 'new-secret') {
     message =
       r.people > 0 ? (
         <>
@@ -596,35 +607,10 @@ function ConfirmDialog({
         <>Remove {target}? Nobody signs in with it yet, and it cannot be brought back.</>
       );
   }
-  return (
-    <Dialog
-      open
-      onClose={onCancel}
-      title={kind === 'new-secret' ? 'New secret' : 'Remove registration'}
-      size="md"
-      busy={running}
-      describedBy={messageId}
-      footer={
-        <>
-          <Button variant="quiet" onClick={onCancel} disabled={running}>
-            Cancel
-          </Button>
-          <Button variant="danger" disabled={running} onClick={onConfirm}>
-            {running ? 'Working…' : kind === 'new-secret' ? 'New secret' : 'Remove'}
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-3">
-        <p id={messageId} className="text-detail leading-snug text-ink">
-          {message}
-        </p>
-        {state === 'failed' && (
-          <Banner tone="danger" role="alert">
-            Could not do that. Try again.
-          </Banner>
-        )}
-      </div>
-    </Dialog>
-  );
+  return {
+    title: action === 'new-secret' ? 'New secret' : 'Remove registration',
+    message: <p className="text-detail leading-snug text-ink">{message}</p>,
+    confirmLabel: action === 'new-secret' ? 'New secret' : 'Remove',
+    destructive: true,
+  };
 }
