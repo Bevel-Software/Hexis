@@ -36,6 +36,11 @@ const AAA = 'Plugins/personal-aaa/software.bevel.hexis/tools/qa_zen.tool';
 const ZZZ = 'Plugins/personal-zzz/software.bevel.hexis/tools/qa_zen.tool';
 const OWNER = { [AAA]: 'aaa@x.eu', [ZZZ]: 'zzz@x.eu' } as const;
 
+/** What a clash's later claimant is told: all of it (decided exception, Juan Viera, 2026-12-07). */
+const CLASH_REASON =
+  'this manual resolves to a secret-variable namespace another manual already uses, ' +
+  'possibly one you cannot see — rename this one. Names differing only in `-` vs `_` share one namespace.';
+
 const tool = (host: string, id = 'qa_zen') =>
   `---\nid: ${id}\ntype: http\nurl: https://${host}.example/utcp\nheaders:\n  Authorization: "Bearer \${API_KEY}"\n---\n`;
 
@@ -145,12 +150,10 @@ describe('two people, one tool id, each in their own personal plugin', () => {
       expect(await servedTo(svc, OWNER[second])).toEqual([]);
       const told = await reportedTo(svc, OWNER[second]);
       expect(told.map((i) => i.path)).toEqual([second]);
-      expect(told[0]!.reason).toContain('namespace');
-      expect(told[0]!.reason).toContain('cannot see');
-      // Names nobody: neither the other folder nor its owner.
-      const otherFolder = first.split('/')[1]!;
-      expect(told[0]!.reason).not.toContain(otherFolder);
-      expect(told[0]!.reason).not.toContain(OWNER[first]);
+      // The whole reason, word for word: the decided exception (the namespace is
+      // taken, possibly by a manual they cannot see) and nothing else, so no
+      // owner, folder, path or name of the other manual can be in it.
+      expect(told[0]!.reason).toBe(CLASH_REASON);
 
       // The secrets the incumbent's owner set stay theirs: the namespace's
       // admin variable is declared by the incumbent's manual alone.
@@ -226,10 +229,11 @@ describe('two people, one tool id, each in their own personal plugin', () => {
     expect(await servedTo(svc, 'zzz@x.eu')).toEqual([]);
     expect((await reportedTo(svc, 'aaa@x.eu')).map((i) => i.path)).toEqual([AAA]);
     expect((await reportedTo(svc, 'zzz@x.eu')).map((i) => i.path)).toEqual([ZZZ]);
-    // Neither owner learns of the other's tool: the reason speaks of their own only.
+    // Neither owner learns of the other's tool: the whole reason, word for word,
+    // speaks of their own manual only.
     for (const who of ['aaa@x.eu', 'zzz@x.eu']) {
       const [told] = await reportedTo(svc, who);
-      expect(told!.reason).not.toMatch(/another|other manual|cannot see|shares|namespace/);
+      expect(told!.reason).toBe('this manual could not be checked just now — it is left out until it can be.');
     }
   });
 
