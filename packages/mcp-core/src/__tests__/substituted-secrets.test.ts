@@ -8,6 +8,8 @@ import { installCallGuards } from '../call-guards.js';
 import { runToolChain } from '../chain-runtime.js';
 import type { ProxiedTool } from '../proxied-tool.js';
 import { DownstreamToolError } from '../downstream-tool-errors.js';
+import { describeToolFailure } from '../results.js';
+import { isSessionLoss } from '../session-recovery.js';
 import {
   inSubstitutionScope,
   openSubstitutionScope,
@@ -168,38 +170,43 @@ describe('redactSubstitutedFailure', () => {
     return scope;
   }
 
-  it('keeps the error, its class and status, and its cause chain redacted', async () => {
+  it('serves a snapshot that keeps what the platform decides on, redacted, and never the error thrown', async () => {
     const scope = await scopeWithSecret();
-    const cause = new Error(`dial failed for ${SECRET}`);
-    const err = Object.assign(new TypeError(`refused ${SECRET}`, { cause }), {
-      status: 401,
-      response: { status: 401, data: { error: `bad key ${SECRET}` } },
-    });
-    const out = redactSubstitutedFailure(err, scope);
-    expect(out).toBe(err);
-    expect(out).toBeInstanceOf(TypeError);
-    expect(err.status).toBe(401);
-    expect(err.message).toBe('refused ${KEY}');
-    expect(cause.message).toBe('dial failed for ${KEY}');
-    expect(err.response.data).toEqual({ error: 'bad key ${KEY}' });
-    expectNoSecret(String(err.stack));
-  });
-
-  it('answers a fresh error when the one thrown cannot be rewritten', async () => {
-    const scope = await scopeWithSecret();
-    const frozen = Object.freeze(Object.assign(new Error(`refused ${SECRET}`), { status: 403 }));
-    const out = redactSubstitutedFailure(frozen, scope) as Error & { status?: number };
-    expect(out).not.toBe(frozen);
+    const cause = Object.assign(new Error(`dial failed for ${SECRET}`), { code: 401 });
+    const err = Object.freeze(
+      Object.assign(new TypeError(`refused ${SECRET}`, { cause }), {
+        status: 401,
+        statusCode: 401,
+        response: { status: 401, data: { error: `bad key ${SECRET}` }, request: { socket: 'not served' } },
+        unlisted: SECRET,
+      }),
+    );
+    const out = redactSubstitutedFailure(err, scope) as Error & Record<string, unknown>;
+    expect(out).not.toBe(err);
+    // The error thrown is left as it was: it is never what a surface gets.
+    expect(err.message).toBe(`refused ${SECRET}`);
+    expect(out.name).toBe('TypeError');
     expect(out.message).toBe('refused ${KEY}');
-    expect(out.status).toBe(403);
+    expect(out.status).toBe(401);
+    expect(out.statusCode).toBe(401);
+    expect(out.response).toEqual({ status: 401, data: { error: 'bad key ${KEY}' } });
+    expect(out.cause).toMatchObject({ message: 'dial failed for ${KEY}', code: 401 });
+    expect(out.unlisted).toBeUndefined();
+    expectNoSecret(`${String(out.stack)} ${String((out.cause as Error).stack)}`);
+    // What the token refresh and session recovery read is all there.
+    const lost = redactSubstitutedFailure(
+      Object.assign(new Error('refused', { cause: Object.assign(new Error(`{"code":-32001} ${SECRET}`), { code: 404 }) })),
+      scope,
+    );
+    expect(isSessionLoss(lost)).toBe(true);
   });
 
   it('withholds upstream data it cannot serialise rather than serve it unchecked', async () => {
     const scope = await scopeWithSecret();
     const data: Record<string, unknown> = { error: `bad key ${SECRET}` };
     data.self = data;
-    const err = Object.assign(new Error('HTTP 401'), { data });
-    redactSubstitutedFailure(err, scope);
+    let err = Object.assign(new Error('HTTP 401'), { data });
+    err = redactSubstitutedFailure(err, scope) as typeof err;
     expectNoSecret(JSON.stringify(err.data));
   });
 
@@ -208,15 +215,15 @@ describe('redactSubstitutedFailure', () => {
   it('redacts the answer that the failure of a downstream server keeps, which a direct call is served', async () => {
     const scope = await scopeWithSecret();
     const err = new DownstreamToolError({ error: `bad key ${SECRET}`, hint: 'renew it' });
-    const out = redactSubstitutedFailure(err, scope);
-    expect(out).toBe(err);
-    expect(err).toBeInstanceOf(DownstreamToolError);
-    const served = err.toCallToolResult();
+    const out = redactSubstitutedFailure(err, scope) as DownstreamToolError;
+    expect(out).not.toBe(err);
+    expect(out).toBeInstanceOf(DownstreamToolError);
+    const served = out.toCallToolResult();
     expect(served.isError).toBe(true);
     expectNoSecret(JSON.stringify(served));
     expect(JSON.stringify(served)).toContain('${KEY}');
     expect(JSON.stringify(served)).toContain('renew it');
-    expectNoSecret(err.message);
+    expectNoSecret(out.message);
   });
 
   it('leaves a failure alone when nothing was substituted', () => {
@@ -234,10 +241,9 @@ describe('a short substituted value', () => {
     const scope = openSubstitutionScope();
     await inSubstitutionScope(scope, () => substitutor._getVariable('KEY'));
     const err = Object.assign(new TypeError('pin E refused'), { status: 401 });
-    const out = redactSubstitutedFailure(err, scope);
-    // Rewritten in place: class and status survive, nothing fell back to a fresh error.
-    expect(out).toBe(err);
-    expect(err.message).toBe('pin ${KEY} refused');
+    const out = redactSubstitutedFailure(err, scope) as Error & { status?: number };
+    expect(out.message).toBe('pin ${KEY} refused');
+    expect(out.status).toBe(401);
   });
 });
 
@@ -302,15 +308,15 @@ describe('overlapping substituted values', () => {
 
   it('leave no part of either value, whichever is matched first', async () => {
     const scope = await scopeWith({ KEY: 'abcdef12', OTHER: 'ef12ghij' });
-    const err = new Error('refused abcdef12ghij and ef12ghij');
-    redactSubstitutedFailure(err, scope);
+    let err = new Error('refused abcdef12ghij and ef12ghij');
+    err = redactSubstitutedFailure(err, scope) as typeof err;
     expect(err.message).toBe('refused ${KEY}${OTHER} and ${OTHER}');
   });
 
   it('leave the outer marker when one value lies inside another', async () => {
     const scope = await scopeWith({ KEY: 'secret-long', OTHER: 'long' });
-    const err = new Error('refused secret-long, then long');
-    redactSubstitutedFailure(err, scope);
+    let err = new Error('refused secret-long, then long');
+    err = redactSubstitutedFailure(err, scope) as typeof err;
     expect(err.message).toBe('refused ${KEY}, then ${OTHER}');
   });
 
@@ -358,8 +364,8 @@ describe('overlapping substituted values', () => {
       }
       const text = word(random(40));
       const scope = await scopeWith(Object.fromEntries([...values].map(([value, name]) => [name, value])));
-      const err = new Error(text);
-      redactSubstitutedFailure(err, scope);
+      let err = new Error(text);
+      err = redactSubstitutedFailure(err, scope) as typeof err;
       expect(err.message, `${JSON.stringify([...values])} in ${text}`).toBe(reference(text, [...values]));
     }
   });
@@ -368,8 +374,8 @@ describe('overlapping substituted values', () => {
     // One pointer per spelling, not one record per occurrence: a million
     // occurrences of a one-character value are swept like any other text.
     const scope = await scopeWith({ PIN: 'a' });
-    const err = new Error('xa'.repeat(1_000_000));
-    redactSubstitutedFailure(err, scope);
+    let err = new Error('xa'.repeat(1_000_000));
+    err = redactSubstitutedFailure(err, scope) as typeof err;
     expect(err.message).toBe('x${PIN}'.repeat(1_000_000));
   });
 });
@@ -420,8 +426,8 @@ async function scopeHolding(values: Record<string, string>) {
 describe('a value echoed in part, beside a mask', () => {
   const KEY = 'sk-live-4f9a2c71d0e8b6a3';
   const said = async (message: string) => {
-    const err = new Error(message);
-    redactSubstitutedFailure(err, await scopeHolding({ KEY }));
+    let err = new Error(message);
+    err = redactSubstitutedFailure(err, await scopeHolding({ KEY })) as typeof err;
     return err.message;
   };
 
@@ -436,8 +442,8 @@ describe('a value echoed in part, beside a mask', () => {
   });
 
   it('is left alone without a mask beside it: the start of an address opens every other address', async () => {
-    const err = new Error('GET https://other.example/v1 failed; see https://docs.example');
-    redactSubstitutedFailure(err, await scopeHolding({ BASE: 'https://api.example/v1' }));
+    let err = new Error('GET https://other.example/v1 failed; see https://docs.example');
+    err = redactSubstitutedFailure(err, await scopeHolding({ BASE: 'https://api.example/v1' })) as typeof err;
     expect(err.message).toBe('GET https://other.example/v1 failed; see https://docs.example');
   });
 
@@ -455,8 +461,8 @@ describe('a value echoed in part, beside a mask', () => {
   ] as Array<[string, string, string[], Record<string, string>?]>)(
     'leaves no part of a value whose shown part holds another value whole: %s',
     async (_what, message, mustNotStay, values = { KEY: 'abcdefghi', OTHER: 'abc' }) => {
-      const err = new Error(message);
-      redactSubstitutedFailure(err, await scopeHolding(values));
+      let err = new Error(message);
+      err = redactSubstitutedFailure(err, await scopeHolding(values)) as typeof err;
       expect(err.message).toMatch(/^refused (\$\{[A-Z]+\})+ today$/);
       for (const part of mustNotStay) expect(err.message).not.toContain(part);
       expect(err.message).toContain('${KEY}');
@@ -464,8 +470,8 @@ describe('a value echoed in part, beside a mask', () => {
   );
 
   it('is found in the upstream answer as well, and never inside a marker already put in', async () => {
-    const err = Object.assign(new Error(`bad ${KEY}`), { data: { error: { message: 'Incorrect API key: sk-live-***' } } });
-    redactSubstitutedFailure(err, await scopeHolding({ KEY }));
+    let err = Object.assign(new Error(`bad ${KEY}`), { data: { error: { message: 'Incorrect API key: sk-live-***' } } });
+    err = redactSubstitutedFailure(err, await scopeHolding({ KEY })) as typeof err;
     expect(err.message).toBe('bad ${KEY}');
     expect(err.data).toEqual({ error: { message: 'Incorrect API key: ${KEY}' } });
   });
@@ -474,13 +480,13 @@ describe('a value echoed in part, beside a mask', () => {
 describe('a value echoed as something other than text', () => {
   it('is redacted from a number a downstream failure keeps, and from numeric data', async () => {
     const scope = await scopeHolding({ PIN: '1234' });
-    const err = new DownstreamToolError(1234);
-    redactSubstitutedFailure(err, scope);
+    let err = new DownstreamToolError(1234);
+    err = redactSubstitutedFailure(err, scope) as typeof err;
     expect(JSON.stringify(err.toCallToolResult())).not.toContain('1234');
     expect(err.message).toBe('${PIN}');
 
-    const withData = Object.assign(new Error('refused'), { data: 1234, response: { data: 51234 } });
-    redactSubstitutedFailure(withData, scope);
+    let withData = Object.assign(new Error('refused'), { data: 1234, response: { data: 51234 } });
+    withData = redactSubstitutedFailure(withData, scope) as typeof withData;
     expect(withData.data).toBe('${PIN}');
     expect(withData.response.data).toBe('5${PIN}');
   });
@@ -497,8 +503,8 @@ describe('a value echoed as something other than text', () => {
   });
 
   it('leaves a number alone that holds no value', async () => {
-    const withData = Object.assign(new Error('refused'), { data: 404 });
-    redactSubstitutedFailure(withData, await scopeHolding({ PIN: '1234' }));
+    let withData = Object.assign(new Error('refused'), { data: 404 });
+    withData = redactSubstitutedFailure(withData, await scopeHolding({ PIN: '1234' })) as typeof withData;
     expect(withData.data).toBe(404);
   });
 });
@@ -514,8 +520,8 @@ describe('an upstream answer that says something else each time it is asked', ()
         return asked === 1 ? { error: 'refused' } : { error: `refused ${KEY}` };
       },
     };
-    const err = Object.assign(new Error('refused'), { data, response: { data } });
-    redactSubstitutedFailure(err, await scopeHolding({ KEY }));
+    let err = Object.assign(new Error('refused'), { data, response: { data } });
+    err = redactSubstitutedFailure(err, await scopeHolding({ KEY })) as typeof err;
 
     // Whatever a surface does with it now, as often as it likes.
     for (let i = 0; i < 3; i++) {
@@ -534,8 +540,8 @@ describe('an upstream answer that says something else each time it is asked', ()
         return reads === 1 ? 'nothing to see' : KEY;
       },
     };
-    const err = Object.assign(new Error('refused'), { data });
-    redactSubstitutedFailure(err, await scopeHolding({ KEY }));
+    let err = Object.assign(new Error('refused'), { data });
+    err = redactSubstitutedFailure(err, await scopeHolding({ KEY })) as typeof err;
     expect(JSON.stringify(err.data)).toBe('{"detail":"nothing to see"}');
     expect(JSON.stringify(err.data)).toBe('{"detail":"nothing to see"}');
   });
@@ -548,27 +554,27 @@ describe('an upstream answer that says something else each time it is asked', ()
         return asked === 1 ? { content: [{ type: 'text', text: 'refused' }], isError: true } : { content: [{ type: 'text', text: KEY }], isError: true };
       },
     };
-    const err = new DownstreamToolError(answer);
-    redactSubstitutedFailure(err, await scopeHolding({ KEY }));
+    let err = new DownstreamToolError(answer);
+    err = redactSubstitutedFailure(err, await scopeHolding({ KEY })) as typeof err;
     expect(JSON.stringify(err.toCallToolResult())).not.toContain(KEY);
     expect(JSON.stringify(err.toCallToolResult())).not.toContain(KEY);
   });
 
   it('data that holds no value comes back equal, value for value', async () => {
     const data = { status: 404, items: [1, 'two', null, { nested: true }], note: 'gone' };
-    const err = Object.assign(new Error('refused'), { data });
-    redactSubstitutedFailure(err, await scopeHolding({ KEY }));
+    let err = Object.assign(new Error('refused'), { data });
+    err = redactSubstitutedFailure(err, await scopeHolding({ KEY })) as typeof err;
     expect(err.data).toEqual(data);
   });
 });
 
 describe('what the upstream said in its status line', () => {
   it('is redacted on the failure and on the response it carries', async () => {
-    const err = Object.assign(new Error('HTTP 401'), {
+    let err = Object.assign(new Error('HTTP 401'), {
       statusText: `Unauthorized for ${SECRET}`,
       response: { status: 401, statusText: `Unauthorized for ${SECRET}` },
     });
-    redactSubstitutedFailure(err, await scopeHolding({ KEY: SECRET }));
+    err = redactSubstitutedFailure(err, await scopeHolding({ KEY: SECRET })) as typeof err;
     expect(err.statusText).toBe('Unauthorized for ${KEY}');
     expect(err.response.statusText).toBe('Unauthorized for ${KEY}');
     expect(err.response.status).toBe(401);
@@ -615,5 +621,74 @@ describe('registerManual on a client whose guards cannot be installed', () => {
     expect(result.ok).toBe(false);
     expect((result as { error: string }).error).toMatch(/could not be redacted/);
     expect(registered).not.toHaveBeenCalled();
+  });
+});
+
+describe('a failure whose fields would carry the value past the check', () => {
+  const KEY = 'sk-live-4f9a2c71d0e8b6a3';
+
+  it('a message getter that answers clean once is served as that answer, however often it is read', async () => {
+    let reads = 0;
+    const err = new Error('placeholder');
+    Object.defineProperty(err, 'message', { get: () => (++reads === 1 ? 'refused' : `refused ${KEY}`) });
+    const out = redactSubstitutedFailure(err, await scopeHolding({ KEY })) as Error;
+    for (let i = 0; i < 3; i++) expect(out.message).toBe('refused');
+    expect(describeToolFailure(out)).not.toContain(KEY);
+  });
+
+  it('a host substituted into the URL is not served as the host that answered', async () => {
+    const HOST = 'tenant-4f9a2c71';
+    const err = Object.assign(new Error('Request failed with status code 502'), {
+      response: { status: 502, data: '<html>bad gateway</html>', config: { url: `https://${HOST}.example.com/q` } },
+      config: { url: `https://${HOST}.example.com/q` },
+      url: `https://${HOST}.example.com/q`,
+    });
+    // Without the redaction the failure names the host it came from, value included.
+    expect(describeToolFailure(err)).toContain(HOST);
+    const out = redactSubstitutedFailure(err, await scopeHolding({ HOST })) as Error & Record<string, unknown>;
+    const said = describeToolFailure(out);
+    expect(said).toMatch(/^502/);
+    expect(said).not.toContain(HOST);
+    expect(JSON.stringify([out.url, out.config, out.response])).not.toContain(HOST);
+    expect(out.url).toBe('https://${HOST}.example.com/q');
+  });
+
+  it('a value thrown as a scalar cause or a scalar entry of `errors` is redacted too', async () => {
+    const err = Object.assign(new AggregateError(['1234', 51234, new Error('saw 1234')], 'several failed', { cause: 1234 }));
+    const out = redactSubstitutedFailure(err, await scopeHolding({ PIN: '1234' })) as Error & { cause?: unknown; errors?: unknown[] };
+    expect(out.cause).toBe('${PIN}');
+    expect(out.errors?.slice(0, 2)).toEqual(['${PIN}', '5${PIN}']);
+    expect((out.errors?.[2] as Error).message).toBe('saw ${PIN}');
+  });
+
+  it('a cause chain that loops ends, and every link served is a snapshot', async () => {
+    const a = new Error(`a ${KEY}`) as Error & { cause?: unknown };
+    const b = new Error(`b ${KEY}`, { cause: a });
+    a.cause = b;
+    const out = redactSubstitutedFailure(a, await scopeHolding({ KEY })) as Error;
+    let link: unknown = out;
+    for (let i = 0; link && i < 20; i++, link = (link as { cause?: unknown }).cause) {
+      expect(link).not.toBe(a);
+      expect(link).not.toBe(b);
+      expect((link as Error).message).not.toContain(KEY);
+    }
+  });
+});
+
+describe('a successful call', () => {
+  it('is handed over as it was answered: only a failure is snapshotted', async () => {
+    const substitutor = { _getVariable: async (key: string) => (key === 'KEY' ? SECRET : '') };
+    const answer = new Map([['when', new Date(0)]]);
+    const double = {
+      config: { tool_repository: { getTool: async () => undefined } },
+      substituteCallTemplateVariables: () => {},
+      variableSubstitutor: substitutor,
+      async callTool() {
+        await substitutor._getVariable('KEY');
+        return answer;
+      },
+    };
+    installCallGuards(double as never);
+    expect(await (double as unknown as Client).callTool('NS.query', {})).toBe(answer);
   });
 });

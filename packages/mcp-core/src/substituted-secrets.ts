@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { CodeModeUtcpClient } from '@utcp/code-mode';
+import { DownstreamToolError } from './downstream-tool-errors.js';
 
 /**
  * Redact, from a failing tool call's error, every value the UTCP client
@@ -27,14 +28,6 @@ interface SubstitutionScope {
 const scopes = new AsyncLocalStorage<SubstitutionScope>();
 
 const RECORDING = Symbol.for('bevel.mcp-core.recordsSubstitutions');
-
-/**
- * The method a failure has when it keeps text of its own where `rewrite`
- * cannot reach it (a `#` field): called with the redaction of an upstream
- * answer, it redacts what it keeps. `DownstreamToolError` keeps a downstream
- * server's whole answer that way.
- */
-export const REDACTS_OWN_ANSWER: unique symbol = Symbol.for('bevel.mcp-core.redactsOwnAnswer');
 
 /** Data that could not be serialised cannot be checked, so it is not served. */
 const UNCHECKABLE_DATA = '[withheld: the tool failure carried data that could not be checked for secrets]';
@@ -125,29 +118,104 @@ export function redactSubstitutedText(text: string, scope: SubstitutionScope): s
 }
 
 /**
- * The failure `err`, with the values substituted in `scope` redacted from
- * everything a surface reads out of it: its message and stack, the
- * upstream's answer (`data`, `response.data`, `statusText`) and its causes.
+ * What a surface may serve of the failure `err`, as a SNAPSHOT with the
+ * values substituted in `scope` redacted: never `err` itself. A failure is a
+ * live object (a getter, a `toJSON`, a field nobody listed can answer
+ * something else on the next read), so what is checked is a plain copy of
+ * the fields read once, and that copy is what goes on.
  *
- * In place, so the error keeps its class, status and cause chain — the token
- * refresh and session recovery decide on those. When a rewrite does not take
- * (a frozen error, a getter), a plain error carrying the redacted message and
- * status is returned instead: the secret never stays. A thrown number,
- * boolean or bigint is judged as the text a surface would serve it as: a key
- * of digits thrown as a number is the key all the same, and comes back as
- * that text redacted.
+ * The copy is a plain `Error` holding exactly what the platform reads out of
+ * a failure: its message, name and stack; the status the token refresh and
+ * session recovery decide on (`status`, `statusCode`, `code`, `kind`); the
+ * upstream's answer (`statusText`, `data`, `response`); the request's URL
+ * (`url`, `config.url`, `response.url`, `response.config.url`), which a
+ * failure's host is read from; and its causes (`cause`, `errors`), each a
+ * snapshot in turn. Every string in it, and every number or boolean read as
+ * the text it is served as, goes through the same redaction, masked echoes
+ * included. A `DownstreamToolError` stays one, built anew from a snapshot of
+ * the answer it keeps. A thrown string, number, boolean or bigint comes back
+ * as its text redacted, or as it was when it holds no value.
  */
 export function redactSubstitutedFailure(err: unknown, scope: SubstitutionScope): unknown {
   if (scope.values.size === 0) return err;
   const redact = redactorFor(scope);
+  try {
+    return snapshotFailure(err, redact, 0);
+  } catch {
+    // A Proxy whose prototype cannot be read; nothing of it is served.
+    return new Error('The tool call failed, and its error could not be read.');
+  }
+}
+
+/** How far down `cause` and `errors` a snapshot goes; a cycle ends here too. */
+const MAX_FAILURE_DEPTH = 8;
+
+/** The plain fields a snapshot keeps besides its message: what a failure is decided on, its status line and its URL. */
+const PLAIN_FIELDS = ['name', 'stack', 'status', 'statusCode', 'code', 'kind', 'statusText', 'url', 'data'] as const;
+
+function snapshotFailure(err: unknown, redact: (text: string) => string, depth: number): unknown {
   if (typeof err === 'string') return redact(err);
   if (typeof err === 'number' || typeof err === 'boolean' || typeof err === 'bigint') return redactScalar(err, redact);
-  if (err === null || typeof err !== 'object') return err;
-  if (rewrite(err, redact, new Set())) return err;
-  const withheld = new Error(redact(messageOf(err))) as Error & { status?: unknown };
-  const status = statusOf(err);
-  if (status !== undefined) withheld.status = status;
-  return withheld;
+  if (err === undefined || err === null) return err;
+  if (typeof err !== 'object') return redact(String(err)); // a symbol or a function: its text is all a surface shows
+  if (depth >= MAX_FAILURE_DEPTH) return undefined;
+  if (err instanceof DownstreamToolError) return err.withAnswer((answer) => plainSnapshot(answer, redact));
+  const record = err as Record<string, unknown>;
+  const failure = new Error(redact(messageOf(err))) as Error & Record<string, unknown>;
+  const fields: Record<string, unknown> = {};
+  for (const field of PLAIN_FIELDS) fields[field] = plainSnapshot(read(record, field), redact);
+  fields.config = plainSnapshot(pick(read(record, 'config'), ['url']), redact);
+  const response = pick(read(record, 'response'), ['status', 'statusText', 'url', 'data', 'config']);
+  if (response) response.config = pick(response.config, ['url']);
+  fields.response = plainSnapshot(response, redact);
+  const cause = read(record, 'cause');
+  if (cause !== undefined) fields.cause = snapshotFailure(cause, redact, depth + 1);
+  const errors = read(record, 'errors');
+  if (errors !== undefined) {
+    fields.errors = Array.isArray(errors)
+      ? errors.map((item) => snapshotFailure(item, redact, depth + 1))
+      : snapshotFailure(errors, redact, depth + 1);
+  }
+  for (const [field, value] of Object.entries(fields)) if (value !== undefined) failure[field] = value;
+  return failure;
+}
+
+/**
+ * `value` as plain data, read once: its JSON text parsed back (a `toJSON` and
+ * every getter answer here and never again), with every string, key, number
+ * and boolean in it redacted. A bigint is its digits. Data that cannot be
+ * serialised cannot be checked, so it is withheld; data with no JSON text at
+ * all (a function) serves nothing.
+ */
+function plainSnapshot(value: unknown, redact: (text: string) => string): unknown {
+  if (value === undefined) return undefined;
+  let text: string | undefined;
+  try {
+    text = JSON.stringify(value, (_key, v: unknown) => (typeof v === 'bigint' ? v.toString() : v));
+  } catch {
+    return UNCHECKABLE_DATA;
+  }
+  return text === undefined ? undefined : redactLeaves(JSON.parse(text) as unknown, redact);
+}
+
+function redactLeaves(value: unknown, redact: (text: string) => string): unknown {
+  if (typeof value === 'string') return redact(value);
+  if (typeof value === 'number' || typeof value === 'boolean') return redactScalar(value, redact);
+  if (Array.isArray(value)) return value.map((item) => redactLeaves(item, redact));
+  if (value === null || typeof value !== 'object') return value;
+  // Defined, not assigned: a key called `__proto__` stays a key.
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [redact(key), redactLeaves(item, redact)]));
+}
+
+/** The `fields` of `source` that it has, read once each; undefined when it has none or is no object. */
+function pick(source: unknown, fields: readonly string[]): Record<string, unknown> | undefined {
+  if (source === null || typeof source !== 'object') return undefined;
+  const picked: Record<string, unknown> = {};
+  for (const field of fields) {
+    const value = read(source as Record<string, unknown>, field);
+    if (value !== undefined) picked[field] = value;
+  }
+  return Object.keys(picked).length > 0 ? picked : undefined;
 }
 
 /**
@@ -332,69 +400,6 @@ function spellings(value: string): string[] {
   return [...new Set(forms)];
 }
 
-/** The fields of a failure that carry text a surface may serve. */
-const TEXT_FIELDS = ['message', 'stack', 'statusText'] as const;
-/** The fields that carry a nested failure or response, rewritten in turn. */
-const NESTED_FIELDS = ['cause', 'response', 'errors'] as const;
-
-/** Redact `target` in place; false when some rewrite did not take, so the caller must not serve it. */
-function rewrite(target: object, redact: (text: string) => string, seen: Set<object>): boolean {
-  if (seen.has(target)) return true;
-  seen.add(target);
-  const record = target as Record<string, unknown>;
-  let took = true;
-  for (const field of TEXT_FIELDS) {
-    const value = read(record, field);
-    if (typeof value === 'string') took = assign(record, field, redact(value), value) && took;
-  }
-  try {
-    const own = (target as Record<symbol, unknown>)[REDACTS_OWN_ANSWER];
-    if (typeof own === 'function') {
-      (own as (this: object, redactAnswer: (answer: unknown) => unknown) => void).call(target, (answer) => redactData(answer, redact));
-    }
-  } catch {
-    took = false;
-  }
-  const data = read(record, 'data');
-  if (data !== undefined) took = assign(record, 'data', redactData(data, redact), data) && took;
-  for (const field of NESTED_FIELDS) {
-    const nested = read(record, field);
-    if (typeof nested === 'string') took = assign(record, field, redact(nested), nested) && took;
-    else if (nested && typeof nested === 'object') {
-      const items = Array.isArray(nested) ? nested : [nested];
-      for (const item of items) if (item && typeof item === 'object') took = rewrite(item, redact, seen) && took;
-      // A getter that hands out a fresh object each time was not rewritten by the above.
-      took = read(record, field) === nested && took;
-    }
-  }
-  return took;
-}
-
-/**
- * An upstream answer, redacted through its JSON text — the JSON-escaped
- * spelling of every value is one of the forms replaced, and a `${NAME}`
- * marker is JSON-safe. What comes back is a SNAPSHOT parsed from the text
- * that was checked, never the object handed in, changed or not: an object
- * says what it serialises to each time it is asked (`toJSON`, a getter), and
- * one that answered clean here could answer with the value when served.
- * Text that no longer parses (a value matched JSON's own punctuation) is
- * withheld like data that cannot be serialised, and data with no JSON text
- * at all (a function) serves nothing. A number, a boolean or a bigint is
- * checked as the text it is served as (`redactScalar`).
- */
-function redactData(data: unknown, redact: (text: string) => string): unknown {
-  if (typeof data === 'string') return redact(data);
-  if (typeof data === 'number' || typeof data === 'boolean' || typeof data === 'bigint') return redactScalar(data, redact);
-  if (data === null) return data;
-  try {
-    const json = JSON.stringify(data);
-    if (json === undefined) return undefined;
-    return JSON.parse(redact(json));
-  } catch {
-    return UNCHECKABLE_DATA;
-  }
-}
-
 /**
  * A number, a boolean or a bigint, checked as the text it is served as, and
  * answered as that text redacted when a value is in it: a key of digits
@@ -414,31 +419,11 @@ function read(record: Record<string, unknown>, field: string): unknown {
   }
 }
 
-/** Set `field` when its value changed; false when the write did not take (frozen, getter-only). */
-function assign(record: Record<string, unknown>, field: string, next: unknown, previous: unknown): boolean {
-  if (next === previous) return true;
-  try {
-    Reflect.set(record, field, next);
-  } catch {
-    return false;
-  }
-  return read(record, field) === next;
-}
-
 function messageOf(err: object): string {
   try {
     const message = (err as { message?: unknown }).message;
     return typeof message === 'string' ? message : String(err);
   } catch {
     return 'The tool call failed.';
-  }
-}
-
-function statusOf(err: object): unknown {
-  try {
-    const e = err as { status?: unknown; response?: { status?: unknown } };
-    return e.status ?? e.response?.status;
-  } catch {
-    return undefined;
   }
 }
