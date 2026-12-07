@@ -15,6 +15,7 @@ import {
   type AgentInstructions,
   type EditableAgentDescription,
 } from '../services/agent-instructions.api';
+import { DeploymentRow } from './DeploymentRow';
 
 type State =
   | { status: 'loading' }
@@ -158,26 +159,21 @@ export function AgentInstructionsCard() {
   const displayedPreambleChars = editor ? editor.value.trim().length : state.status === 'ready' ? state.data.preambleChars : 0;
   const displayedPreambleTruncated = editor ? displayedPreambleChars > PREAMBLE_CAP : state.status === 'ready' && state.data.truncated;
   return (
-    <section
-      className="mt-12 space-y-3"
-      aria-labelledby="agent-instructions-title"
-      data-testid="agent-instructions-section"
+    <DeploymentRow
+      title="What agents are told"
+      // What is saved: said once it is known, nothing while it loads or failed to.
+      status={
+        state.status === 'ready'
+          ? {
+              text: state.data.preamble.trim()
+                ? 'Includes your description of the knowledge base'
+                : 'Optional, no description of the knowledge base',
+            }
+          : null
+      }
+      testId="agent-instructions-section"
     >
-      <div className="flex items-center justify-between gap-3">
-        <h2 id="agent-instructions-title" className="text-label uppercase text-ink-faint">
-          What agents are told
-        </h2>
-        {canEdit && !editor && (
-          <Button
-            size="sm"
-            leadingIcon={<Pencil size={12} />}
-            onClick={() => void beginEdit()}
-            disabled={editBusy !== null}
-          >
-            {editBusy === 'loading' ? 'Loading editor…' : 'Edit description'}
-          </Button>
-        )}
-      </div>
+    <div className="space-y-3">
       <p className="text-meta leading-normal text-ink-muted">
         Every agent that connects gets this at the start of each session, whatever it may read in the repository. A
         fixed platform message goes first, then your description of what is here.
@@ -293,6 +289,20 @@ export function AgentInstructionsCard() {
           </div>
         </div>
       )}
-    </section>
+      {/* The section's own action, at the end of the row on the right. */}
+      {canEdit && !editor && (
+        <div className="flex justify-end">
+          <Button
+            size="sm"
+            leadingIcon={<Pencil size={12} />}
+            onClick={() => void beginEdit()}
+            disabled={editBusy !== null}
+          >
+            {editBusy === 'loading' ? 'Loading editor…' : 'Edit description'}
+          </Button>
+        </div>
+      )}
+    </div>
+    </DeploymentRow>
   );
 }

@@ -49,8 +49,17 @@ export function DeploymentPage() {
     );
   }
 
+  // What every connecting agent is told about this knowledge base. A
+  // workspace setting, so it sits with the other workspace settings and not on
+  // the page each member opens to connect their own agent. Core's last row:
+  // only a distribution's panel comes after it. It needs no settings, so it is
+  // there while they load or when they cannot be read.
+  const agentInstructions = <AgentInstructionsCard />;
+
+  // One column of closed rows, no outer card, as on External agent access: the
+  // page fits one screen until a row is opened.
   return (
-    <PageShell title="Deployment" width="4xl">
+    <PageShell title="Deployment" width="3xl" card={false}>
       {!loaded && <div className="mt-6 text-sm text-ink-muted">Loading…</div>}
 
       {/* A failed fetch never clears `status`, so a refresh that breaks
@@ -70,10 +79,8 @@ export function DeploymentPage() {
         </Banner>
       )}
 
-      {/* The Marketplace section (Claude registration) renders inside the
-          screen, below its form — the same place it has on first run. */}
-      {loaded && status?.settings && (
-        <div className="mt-6">
+      {/* The form's rows, then Marketplace's and this page's own, in one column. */}
+      {loaded && status?.settings ? (
           <SetupScreen
             settings={status.settings}
             sync={status.sync}
@@ -82,18 +89,11 @@ export function DeploymentPage() {
             kbInit={status.kbInit}
             onSaved={refresh}
             variant="settings"
+            trailingRows={agentInstructions}
           />
-        </div>
+      ) : (
+        <div className="mt-6">{agentInstructions}</div>
       )}
-
-      {/* What every connecting agent is told about this knowledge base. A
-          workspace setting, so it sits with the other workspace settings and
-          not on the page each member opens to connect their own agent. Core's
-          last section: only a distribution's panel comes after it. */}
-      {/* The form's own column, so the two share one right edge. */}
-      <div className="w-full max-w-2xl">
-        <AgentInstructionsCard />
-      </div>
 
       {/* The distribution's panel, last on the page and outside every
           condition above: it does not depend on the settings, so neither a
