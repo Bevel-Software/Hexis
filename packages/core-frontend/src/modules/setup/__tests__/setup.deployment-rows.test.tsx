@@ -278,7 +278,7 @@ describe('a row’s Save bar', () => {
       // Brought up above the stuck bar rather than left under it.
       await waitFor(() => expect(scrolled.mock.contexts).toContain(notice.parentElement));
       // On the FIRST refusal, and with the reason already in it.
-      const atScroll = scrolled.mock.contexts.indexOf(notice.parentElement);
+      const atScroll = scrolled.mock.contexts.indexOf(notice.parentElement!);
       expect(scrolledText[atScroll]).toContain('The provider rejected the application ID or secret.');
     } finally {
       Element.prototype.scrollIntoView = scrollIntoView;
