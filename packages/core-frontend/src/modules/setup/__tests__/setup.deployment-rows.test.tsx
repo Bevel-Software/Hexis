@@ -59,7 +59,8 @@ function settingsWith({
     stored('oidcClientId', 'sign-in', issuer ? 'hexis' : ''),
     stored('oidcClientSecret', 'sign-in', '', { secret: true, configured: issuer !== '', value: undefined }),
     stored('oidcProviderLabel', 'sign-in', provider),
-    stored('auditRetentionDays', 'audit', retention),
+    // As the server says it: a blank puts the default back.
+    stored('auditRetentionDays', 'audit', retention, { blankMeansDefault: true }),
   ];
 }
 
@@ -402,6 +403,189 @@ describe('Save sends its own row', () => {
     await userEvent.clear(retention());
     await userEvent.type(retention(), '30{Enter}');
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ auditRetentionDays: '30' }));
+  });
+});
+
+describe('an emptied field the server would leave alone', () => {
+  const KNOWLEDGE = 'Knowledge, skills & tools';
+  const address = () => screen.getByLabelText('Repository address');
+
+  it('is no edit: Save stays off, the closed row says what is saved, and nothing is sent', async () => {
+    show();
+    await userEvent.clear(address());
+    expect(address()).toHaveValue('');
+    expect(barOf(KNOWLEDGE)).toHaveAttribute('data-state', 'idle');
+    expect(barOf(KNOWLEDGE)).not.toHaveTextContent('Not saved');
+    expect(within(barOf(KNOWLEDGE)).queryByTestId('row-status-dot')).toBeNull();
+    expect(saveOf(KNOWLEDGE)).toBeDisabled();
+    expect(saveOf(KNOWLEDGE)).toHaveClass('bg-transparent');
+    // The closed row: what is saved, with no "Unsaved changes" and no dot.
+    expect(statusOf(KNOWLEDGE)).toHaveTextContent('Connected to github.com/acme/knowledge-base');
+    expect(statusOf(KNOWLEDGE)).not.toHaveTextContent('Unsaved changes');
+    // Enter in the field saves nothing, and nothing says Saved.
+    await userEvent.type(address(), '{Enter}');
+    expect(api.saveSettings).not.toHaveBeenCalled();
+    expect(barOf(KNOWLEDGE)).not.toHaveAttribute('data-state', 'saved');
+  });
+
+  it('shows the saved value again when focus leaves it', async () => {
+    show();
+    await userEvent.clear(address());
+    expect(address()).toHaveValue('');
+    await userEvent.tab();
+    expect(address()).not.toHaveFocus();
+    expect(address()).toHaveValue('https://github.com/acme/knowledge-base.git');
+    expect(barOf(KNOWLEDGE)).toHaveAttribute('data-state', 'idle');
+  });
+
+  it('leaves a field that was typed into as it is when focus leaves it', async () => {
+    show();
+    await userEvent.clear(screen.getByLabelText('Application ID'));
+    await userEvent.type(screen.getByLabelText('Application ID'), 'other-app');
+    await userEvent.tab();
+    expect(screen.getByLabelText('Application ID')).toHaveValue('other-app');
+  });
+
+  it('beside a real edit, is not named and not sent: the real edit is', async () => {
+    api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: settingsWith() });
+    show();
+    await userEvent.clear(screen.getByLabelText('Provider address'));
+    await userEvent.clear(screen.getByLabelText('Application ID'));
+    await userEvent.type(screen.getByLabelText('Application ID'), 'other-app');
+    expect(barOf('Single sign-on')).toHaveTextContent('Not saved: "Application ID"');
+    expect(barOf('Single sign-on')).not.toHaveTextContent('and 1 more');
+    expect(barOf('Single sign-on')).not.toHaveTextContent('Provider address');
+
+    await userEvent.click(saveOf('Single sign-on'));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledTimes(1));
+    expect(api.saveSettings).toHaveBeenCalledWith({ oidcClientId: 'other-app' });
+    await waitFor(() => expect(barOf('Single sign-on')).toHaveAttribute('data-state', 'saved'));
+  });
+
+  it('is an edit for a setting whose blank means its default: emptying the retention is sent, and the default applies', async () => {
+    api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: settingsWith({ retention: '' }) });
+    show();
+    await userEvent.clear(retention());
+    expect(barOf('Audit log')).toHaveAttribute('data-state', 'edit');
+    expect(statusOf('Audit log')).toHaveTextContent('Unsaved changes');
+    // Leaving it does not take the edit back.
+    await userEvent.tab();
+    expect(retention()).toHaveValue('');
+    await userEvent.click(saveOf('Audit log'));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ auditRetentionDays: '' }));
+    await waitFor(() => expect(barOf('Audit log')).toHaveAttribute('data-state', 'saved'));
+  });
+
+  it('leaves an empty secret field as it always was: no edit', async () => {
+    show();
+    await userEvent.type(screen.getByLabelText('Application secret'), 'x');
+    await userEvent.clear(screen.getByLabelText('Application secret'));
+    expect(barOf('Single sign-on')).toHaveAttribute('data-state', 'idle');
+  });
+});
+
+describe('each row keeps its own refusal reason', () => {
+  const refuseSignOn = async () => {
+    api.saveSettings.mockRejectedValueOnce(new Error('The provider address is not reachable.'));
+    await userEvent.clear(screen.getByLabelText('Application ID'));
+    await userEvent.type(screen.getByLabelText('Application ID'), 'other-app');
+    await userEvent.click(saveOf('Single sign-on'));
+    await waitFor(() => expect(barOf('Single sign-on')).toHaveAttribute('data-state', 'failed'));
+  };
+  const editRetention = async () => {
+    await userEvent.clear(retention());
+    await userEvent.type(retention(), '90');
+  };
+  const reasonIn = (title: string) => within(row(title)).queryByRole('alert');
+
+  it('survives another row’s successful save', async () => {
+    show();
+    await refuseSignOn();
+    api.saveSettings.mockResolvedValueOnce({ restartRequired: false, complete: true, settings: settingsWith({ retention: '90' }) });
+    await editRetention();
+    await userEvent.click(saveOf('Audit log'));
+    await waitFor(() => expect(barOf('Audit log')).toHaveAttribute('data-state', 'saved'));
+
+    expect(reasonIn('Single sign-on')).toHaveTextContent('The provider address is not reachable.');
+    expect(barOf('Single sign-on')).toHaveTextContent('Could not save. Your change is still here.');
+  });
+
+  it('survives another row’s failed save, each row saying its own', async () => {
+    show();
+    await refuseSignOn();
+    api.saveSettings.mockRejectedValueOnce(new Error('The server could not be reached.'));
+    await editRetention();
+    await userEvent.click(saveOf('Audit log'));
+    await waitFor(() => expect(barOf('Audit log')).toHaveAttribute('data-state', 'failed'));
+
+    expect(reasonIn('Single sign-on')).toHaveTextContent('The provider address is not reachable.');
+    expect(reasonIn('Single sign-on')).not.toHaveTextContent('The server could not be reached.');
+    expect(barOf('Single sign-on')).toHaveTextContent('Could not save. Your change is still here.');
+    expect(reasonIn('Audit log')).toHaveTextContent('The server could not be reached.');
+  });
+
+  describe('a reason the server gave for one value', () => {
+    const refuseSecret = async () => {
+      api.saveSettings.mockRejectedValueOnce(
+        new SettingsProblems({ oidcClientSecret: 'The provider rejected the application ID or secret.' }),
+      );
+      await userEvent.type(screen.getByLabelText('Application secret'), 'wrong');
+      await userEvent.click(saveOf('Single sign-on'));
+      await waitFor(() => expect(barOf('Single sign-on')).toHaveAttribute('data-state', 'failed'));
+    };
+    const stillRefused = () => {
+      expect(within(row('Single sign-on')).getByTestId('row-problems-sign-in')).toHaveTextContent(
+        'The provider rejected the application ID or secret.',
+      );
+      expect(screen.getByLabelText('Application secret')).toHaveAttribute('aria-invalid', 'true');
+      expect(barOf('Single sign-on')).toHaveTextContent('Could not save. Your change is still here.');
+    };
+
+    it('survives another row’s save refused for one of its values', async () => {
+      show();
+      await refuseSecret();
+      api.saveSettings.mockRejectedValueOnce(new SettingsProblems({ auditRetentionDays: 'Keep records for at least 1 day.' }));
+      await editRetention();
+      await userEvent.click(saveOf('Audit log'));
+      await waitFor(() => expect(barOf('Audit log')).toHaveAttribute('data-state', 'failed'));
+
+      stillRefused();
+      expect(within(row('Audit log')).getByTestId('row-problems-audit')).toHaveTextContent('Keep records for at least 1 day.');
+      expect(within(row('Single sign-on')).queryByText('Keep records for at least 1 day.')).toBeNull();
+    });
+
+    it('survives another row’s save that failed outright or succeeded', async () => {
+      show();
+      await refuseSecret();
+      api.saveSettings.mockRejectedValueOnce(new Error('The server could not be reached.'));
+      await editRetention();
+      await userEvent.click(saveOf('Audit log'));
+      await waitFor(() => expect(barOf('Audit log')).toHaveAttribute('data-state', 'failed'));
+      stillRefused();
+
+      api.saveSettings.mockResolvedValueOnce({ restartRequired: false, complete: true, settings: settingsWith({ retention: '90' }) });
+      await userEvent.click(saveOf('Audit log'));
+      await waitFor(() => expect(barOf('Audit log')).toHaveAttribute('data-state', 'saved'));
+      stillRefused();
+    });
+
+    it('goes on that row’s next save', async () => {
+      show();
+      await refuseSecret();
+      api.saveSettings.mockResolvedValueOnce({ restartRequired: false, complete: true, settings: settingsWith() });
+      await userEvent.click(saveOf('Single sign-on'));
+      await waitFor(() => expect(barOf('Single sign-on')).toHaveAttribute('data-state', 'saved'));
+      expect(within(row('Single sign-on')).queryByTestId('row-problems-sign-in')).toBeNull();
+    });
+  });
+
+  it('goes on that row’s next save', async () => {
+    show();
+    await refuseSignOn();
+    api.saveSettings.mockResolvedValueOnce({ restartRequired: false, complete: true, settings: settingsWith() });
+    await userEvent.click(saveOf('Single sign-on'));
+    await waitFor(() => expect(barOf('Single sign-on')).toHaveAttribute('data-state', 'saved'));
+    expect(reasonIn('Single sign-on')).toBeNull();
   });
 });
 
