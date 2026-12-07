@@ -8,9 +8,10 @@ export type CopyStatus = 'idle' | 'copied' | 'failed';
  * One copy-feedback policy: the clipboard write, the "Copied" that fades
  * after 1500ms, the refusal that stays said until the next try, and a repeat
  * copy that is announced again. `SnippetBlock` (and `CopyBlock`, which renders
- * it) and the onboarding module's "Copy prompt" button are presentations of
- * THIS and keep no timer or status of their own. Older copy buttons elsewhere
- * in the app still keep their own and are not covered by this sentence.
+ * it), the onboarding module's "Copy prompt" button and the deleted-file
+ * notice's "Copy edits" are presentations of THIS and keep no timer or status
+ * of their own. Older copy buttons elsewhere in the app still keep their own
+ * and are not covered by this sentence.
  *
  * - `copy(text)` resolves to the status that copy left: `copied`, `failed`
  *   (so a caller can add its own answer to a refusal: select the text, show

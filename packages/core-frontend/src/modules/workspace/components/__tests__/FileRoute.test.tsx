@@ -1232,6 +1232,28 @@ describe('FileRoute: a file deleted elsewhere', () => {
     }
   });
 
+  it('says Copy edits did not land when the browser refuses the clipboard, and keeps the edits on screen', async () => {
+    const writeText = vi.fn(async () => {
+      throw new Error('denied');
+    });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      const tab = deletedTab({ content: 'my new paragraph', savedContent: 'old', isDirty: true });
+      renderAt(URL, { workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, hydrateTabs: hydrateTabs() }) });
+
+      await screen.findByLabelText('Your unsaved edits');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Copy edits' }));
+      });
+      expect(writeText).toHaveBeenCalledWith('my new paragraph');
+      expect(screen.getByRole('status')).toHaveTextContent("Couldn't copy: select the text above instead.");
+      expect(screen.getByRole('status')).not.toHaveTextContent('Edits copied.');
+      expect(screen.getByLabelText('Your unsaved edits')).toHaveTextContent('my new paragraph');
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
   it('shows the notice, not "Opening…", for a marked tab whose bytes are gone', async () => {
     const tab = { ...deletedTab(), content: null } as unknown as OpenTab;
     renderAt(URL, {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../../../shared/components';
-import { copyToClipboard } from '../../../lib/clipboard';
+import { useCopyFeedback } from '../../../shared/mcp';
 import { formatRelativeTime } from '../../../lib/utils';
 import type { DeletedBy } from '../state/workspace.context';
 import { ErrorScreen } from './ErrorScreen';
@@ -28,7 +28,7 @@ export function DeletedFileNotice({
   edits: string | null;
   onClose: () => void;
 }) {
-  const [copied, setCopied] = useState<string | null>(null);
+  const { status, copy } = useCopyFeedback();
   // Drawn again each minute, so a notice left open does not keep saying
   // "just now".
   const [, redraw] = useState(0);
@@ -36,8 +36,6 @@ export function DeletedFileNotice({
     const id = window.setInterval(() => redraw((n) => n + 1), 60_000);
     return () => window.clearInterval(id);
   }, []);
-  const copyEdits = async (text: string) =>
-    setCopied((await copyToClipboard(text)) ? 'Edits copied.' : "Couldn't copy: select the text above instead.");
   return (
     // The padding is for the skill and tool pages, whose column is only as
     // tall as its content: there the notice sits below the header instead of
@@ -69,17 +67,16 @@ export function DeletedFileNotice({
         )}
         <div className="flex justify-center gap-2">
           {edits !== null && (
-            <Button variant="outline" onClick={() => copyEdits(edits)}>
+            <Button variant="outline" onClick={() => void copy(edits)}>
               Copy edits
             </Button>
           )}
           <Button variant="primary" onClick={onClose}>Close</Button>
         </div>
-        {copied !== null && (
-          <p role="status" className="text-meta text-ink-faint">
-            {copied}
-          </p>
-        )}
+        {/* Always there, so a second copy is announced again. */}
+        <p role="status" className="text-meta text-ink-faint">
+          {status === 'copied' ? 'Edits copied.' : status === 'failed' ? "Couldn't copy: select the text above instead." : ''}
+        </p>
       </ErrorScreen>
     </div>
   );
