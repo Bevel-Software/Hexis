@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import { AdminContext, type AdminContextValue } from '../../../admin';
 import { AppRegistryContext, EMPTY_REGISTRY, type AppRegistry } from '../../../../core/registry';
 import { DeploymentPage } from '../DeploymentPage';
-import { findSaveButton } from '../../../setup/__tests__/save-button';
+import { findSaveButton } from '../../../../__tests__/save-button';
 
 /**
  * Where "What agents are told" sits on Deployment: it is a workspace setting,

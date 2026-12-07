@@ -19,12 +19,12 @@ vi.mock('../services/setup.api', async () => {
   const actual = await vi.importActual<typeof import('../services/setup.api')>('../services/setup.api');
   return { ...actual, ...api };
 });
-vi.mock('../../settings/services/github-facade.api', () => ({
-  fetchGitHubFacade: vi.fn(),
-  rotateGitHubFacade: vi.fn(),
-  fetchMarketplaceRegistration: vi.fn(async () => false),
-  setMarketplaceRegistration: vi.fn(),
-}));
+// The Marketplace row's requests, answered at the network layer.
+vi.mock('../../../lib/api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../lib/api')>();
+  const { answeringMarketplace } = await import('../../../__tests__/marketplace-server');
+  return { ...real, authFetch: answeringMarketplace(real.authFetch) };
+});
 
 import { SetupGate } from '../components/SetupGate';
 import { AppRegistryContext, EMPTY_REGISTRY } from '../../../core/registry';
@@ -36,7 +36,7 @@ import {
   type RepositoryStatus,
   type SettingStatus,
 } from '../services/setup.api';
-import { saveButton } from './save-button';
+import { saveButton } from '../../../__tests__/save-button';
 
 /**
  * The first-run storage question: what a fresh deployment shows its admin

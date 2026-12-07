@@ -17,20 +17,18 @@ vi.mock('../services/setup.api', async () => {
   return { ...actual, ...api };
 });
 
-// The Marketplace section renders on first run too. Registration state is
-// read on mount; the credentials only once its drawer opens.
-const facade = vi.hoisted(() => ({
-  fetchGitHubFacade: vi.fn(),
-  rotateGitHubFacade: vi.fn(),
-  fetchMarketplaceRegistration: vi.fn(async () => false),
-  setMarketplaceRegistration: vi.fn(),
-}));
-vi.mock('../../settings/services/github-facade.api', () => facade);
+// The Marketplace row's requests, answered at the network layer.
+vi.mock('../../../lib/api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../lib/api')>();
+  const { answeringMarketplace } = await import('../../../__tests__/marketplace-server');
+  return { ...real, authFetch: answeringMarketplace(real.authFetch) };
+});
 
 import { SetupGate } from '../components/SetupGate';
 import { SetupScreen } from '../components/SetupScreen';
 import { KbInitFailed, SettingsProblems, type SettingStatus } from '../services/setup.api';
-import { saveButton } from './save-button';
+import { saveButton } from '../../../__tests__/save-button';
+import { marketplaceServer } from '../../../__tests__/marketplace-server';
 
 const KB = 'knowledge-base' as const;
 const SETTINGS: SettingStatus[] = [
@@ -151,8 +149,7 @@ describe('SetupScreen', () => {
    * this also proves that out-of-form submit still saves.
    */
   it('leaves Marketplace to the Deployment page, and finishes setup without it', async () => {
-    facade.fetchGitHubFacade.mockClear();
-    facade.setMarketplaceRegistration.mockClear();
+    marketplaceServer.reset();
     await renderScreen();
     expect(screen.queryByTestId('marketplace-deployment-section')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Marketplace' })).toBeNull();
@@ -162,8 +159,7 @@ describe('SetupScreen', () => {
     await userEvent.type(screen.getByLabelText('Access token'), 'ghp_secret');
     await userEvent.click(saveButton());
     await waitFor(() => expect(reload).toHaveBeenCalled());
-    expect(facade.fetchGitHubFacade).not.toHaveBeenCalled();
-    expect(facade.setMarketplaceRegistration).not.toHaveBeenCalled();
+    expect(marketplaceServer.requests).toEqual([]);
   });
 
   /**

@@ -1,13 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { MoreRow } from '../../../shared/mcp';
 import { cn } from '../../../lib/utils';
-
-/** What a closed row says about its section, and whether it waits on the admin. */
-export interface RowStatus {
-  text: string;
-  /** Something only the admin can move on: a dot before the words, and dark text. */
-  waits?: boolean;
-}
+import type { RowStatusText } from '../../setup';
 
 /**
  * One section of the Deployment page as a closed row: its title and one
@@ -31,7 +25,7 @@ export function DeploymentRow({
   id?: string;
   title: string;
   /** Absent while the section has not said yet (its state is still loading). */
-  status?: RowStatus | null;
+  status?: RowStatusText | null;
   children: ReactNode;
   testId?: string;
 }) {

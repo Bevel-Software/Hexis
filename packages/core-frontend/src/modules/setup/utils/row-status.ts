@@ -1,3 +1,5 @@
+import { parseRetentionWindow } from '@bevel-software/platform-shared';
+
 /**
  * What each form row of the Deployment page says while it is closed: one
  * status, worded as the Specification's table words it. Pure, so the table
@@ -58,12 +60,11 @@ export function signOnStatus(
 
 /** The retention in force, as the Save bar names it (`365 days`, `kept forever`). */
 export function retentionInForce(saved: string | undefined): string {
-  // The audit runtime's own syntax (`parseRetentionWindow`): an optional sign
-  // and digits. Anything else (`1e2`, `0x10`, `30.0`) is kept forever there.
-  const trimmed = (saved ?? '').trim();
-  const days = /^-?\d+$/.test(trimmed) ? Number(trimmed) : 0;
-  if (days <= 0) return 'kept forever';
-  return days === 1 ? '1 day' : `${days} days`;
+  // The audit runtime's own rule: what it does not read as a window
+  // (`1e2`, `0x10`, `30.0`) it keeps forever.
+  const window = parseRetentionWindow(saved ?? '');
+  if (window === null || window === 'forever') return 'kept forever';
+  return window.days === 1 ? '1 day' : `${window.days} days`;
 }
 
 /** Audit log: how long its records are kept. */

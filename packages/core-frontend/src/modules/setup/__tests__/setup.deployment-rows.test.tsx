@@ -14,13 +14,12 @@ vi.mock('../services/setup.api', async () => {
   return { ...actual, ...api };
 });
 
-const facade = vi.hoisted(() => ({
-  fetchGitHubFacade: vi.fn(),
-  rotateGitHubFacade: vi.fn(),
-  fetchMarketplaceRegistration: vi.fn(async () => false),
-  setMarketplaceRegistration: vi.fn(),
-}));
-vi.mock('../../settings/services/github-facade.api', () => facade);
+// The Marketplace row's requests, answered at the network layer.
+vi.mock('../../../lib/api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../lib/api')>();
+  const { answeringMarketplace } = await import('../../../__tests__/marketplace-server');
+  return { ...real, authFetch: answeringMarketplace(real.authFetch) };
+});
 
 import { SetupScreen } from '../components/SetupScreen';
 import {
@@ -30,6 +29,7 @@ import {
   type RepositoryStatus,
   type SettingStatus,
 } from '../services/setup.api';
+import { marketplaceServer } from '../../../__tests__/marketplace-server';
 
 const KB = 'knowledge-base' as const;
 const stored = (key: string, section: SettingStatus['section'], value: string, extra: Partial<SettingStatus> = {}): SettingStatus => ({
@@ -88,7 +88,7 @@ const retention = () => screen.getByLabelText('Keep events for');
 
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
-  facade.fetchMarketplaceRegistration.mockResolvedValue(false);
+  marketplaceServer.reset();
   Object.defineProperty(window, 'location', {
     configurable: true,
     value: { ...window.location, hash: '', search: '', origin: 'https://example.test', reload: vi.fn() },
@@ -130,7 +130,7 @@ describe('the Deployment page as closed rows', () => {
   });
 
   it('says what can wait on a new deployment', async () => {
-    facade.fetchMarketplaceRegistration.mockResolvedValue(true);
+    marketplaceServer.registered = true;
     show({ settings: settingsWith({ retention: '', provider: '', issuer: '' }), verification: 'not-configured' });
     expect(statusOf('Single sign-on')).toHaveTextContent('Optional, not set up');
     expect(statusOf('Audit log')).toHaveTextContent('Default, records kept forever');

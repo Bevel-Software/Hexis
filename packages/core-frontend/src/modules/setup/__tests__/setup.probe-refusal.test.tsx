@@ -10,22 +10,20 @@ import userEvent from '@testing-library/user-event';
  * carry on past straight into a save.
  */
 const transport = vi.hoisted(() => ({ authFetch: vi.fn() }));
-vi.mock('../../../lib/api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../lib/api')>()),
-  authFetch: transport.authFetch,
-}));
+// The Marketplace row's requests are answered beside the transport, at the
+// same network layer, so the suite's transport sees the form's requests only.
+vi.mock('../../../lib/api', async (importOriginal) => {
+  const { answeringMarketplace } = await import('../../../__tests__/marketplace-server');
+  return {
+    ...(await importOriginal<typeof import('../../../lib/api')>()),
+    authFetch: answeringMarketplace((...args) => transport.authFetch(...args)),
+  };
+});
 
-const facade = vi.hoisted(() => ({
-  fetchGitHubFacade: vi.fn(),
-  rotateGitHubFacade: vi.fn(),
-  fetchMarketplaceRegistration: vi.fn(async () => false),
-  setMarketplaceRegistration: vi.fn(),
-}));
-vi.mock('../../settings/services/github-facade.api', () => facade);
 
 import { SetupScreen } from '../components/SetupScreen';
 import { testConnection, type SettingStatus } from '../services/setup.api';
-import { saveButton } from './save-button';
+import { saveButton } from '../../../__tests__/save-button';
 
 const KB = 'knowledge-base' as const;
 const SETTINGS: SettingStatus[] = [
