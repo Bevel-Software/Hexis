@@ -52,17 +52,29 @@ async function bundle(): Promise<string> {
   return pageBundle;
 }
 
-/** The app's stylesheet (Tailwind and the design tokens), built for every class the bundle names. */
+/** What `compile` takes from a loaded plugin (`@plugin "@tailwindcss/typography"`). */
+type TailwindModule = Awaited<ReturnType<NonNullable<NonNullable<Parameters<typeof compile>[1]>['loadModule']>>>['module'];
+
+/**
+ * The app's stylesheet, `src/index.css`, as the app loads it: Tailwind, the
+ * design tokens, the typography plugin and the shell's base rules, built for
+ * every class the bundle names.
+ */
 let stylesheet: string | undefined;
 async function css(): Promise<string> {
   if (stylesheet) return stylesheet;
-  const themeDir = path.resolve(here, '../src/shared/theme');
+  const appCss = path.resolve(here, '../src/index.css');
   const tailwindCss = require.resolve('tailwindcss/index.css');
-  const compiled = await compile(`@import 'tailwindcss';\n@import './index.css';\n`, {
-    base: themeDir,
+  const compiled = await compile(readFileSync(appCss, 'utf8'), {
+    base: path.dirname(appCss),
     loadStylesheet: async (id, base) => {
       const file = id === 'tailwindcss' ? tailwindCss : path.resolve(base, id);
       return { path: file, base: path.dirname(file), content: readFileSync(file, 'utf8') };
+    },
+    loadModule: async (id, base) => {
+      const file = require.resolve(id, { paths: [base] });
+      const loaded = (await import(file)) as { default: TailwindModule };
+      return { path: file, base: path.dirname(file), module: loaded.default };
     },
   });
   const candidates = Array.from(new Set((await bundle()).split(/[\s"'`,;{}()<>=]+/).filter(Boolean)));

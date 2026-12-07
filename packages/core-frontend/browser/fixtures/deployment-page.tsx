@@ -7,6 +7,7 @@
 import { createRoot } from 'react-dom/client';
 import { AdminContext, type AdminContextValue } from '../../src/modules/admin';
 import { AppRegistryContext, EMPTY_REGISTRY } from '../../src/core/registry';
+import { ConfirmProvider } from '../../src/shared/components';
 // Imported as the app shell imports it (`CoreAppShell`): this entry stands
 // where the shell does, routing `/deployment` to the page.
 import { DeploymentPage } from '../../src/modules/settings/components/DeploymentPage';
@@ -24,7 +25,12 @@ window.mountDeploymentPage = () => {
   createRoot(host).render(
     <AppRegistryContext.Provider value={EMPTY_REGISTRY}>
       <AdminContext.Provider value={{ isAdmin: true } as AdminContextValue}>
-        <DeploymentPage />
+        {/* The app's confirmation dialog, which the shell puts above every
+            route (`CoreAppShell`): the page asks through it before removing
+            single sign-on. */}
+        <ConfirmProvider>
+          <DeploymentPage />
+        </ConfirmProvider>
       </AdminContext.Provider>
     </AppRegistryContext.Provider>,
   );
