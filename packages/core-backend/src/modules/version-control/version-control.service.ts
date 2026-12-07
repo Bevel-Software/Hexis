@@ -1174,7 +1174,7 @@ export class VersionControlService implements IVersionControlService {
   }
 
   /**
-   * Cap on per-path `file-changed` events one sync announces for a branch.
+   * Cap on per-path `file-changed` events one sync or one merge announces for a branch.
    * Past it the tree event alone carries the news — a bulk import that
    * rewrote hundreds of files would otherwise fan hundreds of events out to
    * every open browser to say what one refresh says.
@@ -1397,19 +1397,7 @@ export class VersionControlService implements IVersionControlService {
       // this sync's — never a save that landed alongside. Capped: a bulk
       // import would otherwise fan hundreds of events out to say what one
       // refresh says.
-      if (announce.changedPaths.length <= VersionControlService.SYNC_FILE_EVENT_CAP) {
-        for (const p of announce.changedPaths) {
-          this.events?.emit({
-            kind: 'file-changed',
-            workspaceId: id,
-            branch,
-            path: `${this.kbDirName}/${p}`,
-            newSha: announce.after,
-            byUserId: 'system',
-            byUserName: 'Git sync',
-          });
-        }
-      }
+      this.announcePaths(id, branch, announce.changedPaths, announce.after, { id: 'system', name: 'Git sync' });
     } catch (err) {
       // The pull landed, so origin is fine and no banner is raised — but the
       // caller must hear that this branch's announcement did not happen, and
@@ -5190,6 +5178,21 @@ export class VersionControlService implements IVersionControlService {
       });
     }
     if (!opts.treeAnnounced) this.events?.emit({ kind: 'fs-tree-changed', workspaceId, branch });
+    this.announcePaths(workspaceId, branch, paths, mergeCommit, user);
+  }
+
+  /**
+   * One `file-changed` per repo-relative path a sync or a merge brought onto
+   * `branch`, so a page open on one reads it again, or says it was deleted.
+   * Nothing past the cap: the tree event the caller sent carries that news.
+   */
+  private announcePaths(
+    workspaceId: string,
+    branch: string,
+    paths: readonly string[],
+    newSha: string,
+    by: { id: string; name: string },
+  ): void {
     if (paths.length > VersionControlService.SYNC_FILE_EVENT_CAP) return;
     for (const p of paths) {
       this.events?.emit({
@@ -5197,9 +5200,9 @@ export class VersionControlService implements IVersionControlService {
         workspaceId,
         branch,
         path: `${this.kbDirName}/${p}`,
-        newSha: mergeCommit,
-        byUserId: user.id,
-        byUserName: user.name,
+        newSha,
+        byUserId: by.id,
+        byUserName: by.name,
       });
     }
   }
