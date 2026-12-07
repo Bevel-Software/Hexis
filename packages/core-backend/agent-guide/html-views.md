@@ -82,7 +82,7 @@ returning a promise:
 
 `searchTools` and `toolsInfo` name a tool as a chain calls it
 (`KNOWLEDGE_BASE.read_file`); `callTool` takes the bare name (`read_file`), so
-drop the prefix, or call it from `callToolChain`.
+drop the prefix or call it from `callToolChain`.
 
 `window.bevel.tools` is `null` wherever tools are not available: on the
 embed (a page shown on another site, or in a chat's MCP App pane), and in a
