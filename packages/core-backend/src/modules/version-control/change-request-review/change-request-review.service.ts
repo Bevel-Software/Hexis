@@ -813,6 +813,7 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     return {
       prNumber,
       sha: mergeResult.sha,
+      mergeCommit: mergeResult.mergeCommit,
       mergedAt: completedAt.toISOString(),
     };
   }

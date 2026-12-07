@@ -201,6 +201,28 @@ describe('GitService — fork point, behind, and Update', () => {
     );
   });
 
+  it('names what a merge commit brought onto its branch, a deleted file included', async () => {
+    // Bob deletes the deal on the target; Alice's proposal adds terms. The
+    // merge commit, read against its first parent (Alice's head), brings
+    // exactly Bob's delete: what a page open on the branch must read again.
+    const TERMS = 'Sales/Terms.md';
+    await fs.writeFile(path.join(repo, TERMS), 'term: 24 months\n');
+    await runGit(repo, ['add', '-A']);
+    await runGit(repo, ['commit', '-m', 'propose']);
+    await runGit(repo, ['push', '-u', 'origin', SOURCE]);
+    await runGit(other, ['rm', DEAL]);
+    await runGit(other, ['commit', '-m', 'drop the deal']);
+    await runGit(other, ['push', 'origin', TARGET]);
+
+    expect(await git.mergeFromOrigin(WS, SOURCE, TARGET, USER)).toEqual({ kind: 'clean', alreadyUpToDate: false });
+    const merge = await gitOut(repo, ['rev-parse', 'HEAD']);
+
+    await expect(git.pathsChangedByCommit(WS, merge)).resolves.toEqual([DEAL]);
+    // Only a real commit is read — never a ref, never a fragment.
+    await expect(git.pathsChangedByCommit(WS, 'HEAD')).rejects.toThrow(/invalid commit sha/);
+    await expect(git.pathsChangedByCommit(WS, merge.slice(0, 12))).rejects.toThrow(/invalid commit sha/);
+  });
+
   it('a rename the update lands names BOTH paths — the approval on the old one is not kept', async () => {
     // git detects renames by default and would report only the new path,
     // which would leave the approval on the path that no longer exists

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { DEFAULT_BRANCH, PLUGINS_DIR, SKILLS_DIR, type FileTreeEntry } from '@bevel-software/platform-shared';
 import { useWorkspace, safeDecode, asksForFilePage } from '../../workspace';
@@ -60,6 +61,29 @@ export function WorkspaceItemRoute() {
   const data = useLibrary();
   // The workspace tree as a second witness — see `resolveSkillPath`.
   const witness = (folderRel: string) => folderHasSkillMd(fileTree, kbDirName ? `${kbDirName}/${folderRel}` : null);
+  /**
+   * The skill the catalog last CONFIRMED at this address. When the skill is
+   * deleted while its page is up, the catalog and the tree drop it and the
+   * address resolves to its folder or its plugin instead; the page it showed
+   * stays, so it can say "This file was deleted" (`useDeletedElsewhere`)
+   * rather than turn into another page. A new address starts over, and a
+   * provisional guess is never kept: the catalog may yet correct it.
+   */
+  const [confirmed, setConfirmed] = useState<{ splat: string; name: string; file: string } | null>(null);
+  const keepConfirmed = (resolved: SkillPathResolution): SkillPathResolution => {
+    if (resolved.kind === 'skill') {
+      if (
+        !resolved.provisional &&
+        (confirmed?.splat !== splat || confirmed.name !== resolved.name || confirmed.file !== resolved.file)
+      ) {
+        setConfirmed({ splat, name: resolved.name, file: resolved.file });
+      }
+      return resolved;
+    }
+    return confirmed?.splat === splat
+      ? { kind: 'skill', name: confirmed.name, file: confirmed.file, provisional: false }
+      : resolved;
+  };
 
   // Shape re-validation: the route pattern (`:branch/*`) is broader than the
   // shape the shell dispatches here, and a stray URL must not read as a page.
@@ -122,7 +146,7 @@ export function WorkspaceItemRoute() {
 
   if (kbRoot === SKILLS_DIR) {
     const rest = segments.slice(2);
-    const resolved = resolveSkillPath(data, `${SKILLS_DIR}/${rest.join('/')}`, rest, null, witness);
+    const resolved = keepConfirmed(resolveSkillPath(data, `${SKILLS_DIR}/${rest.join('/')}`, rest, null, witness));
     switch (resolved.kind) {
       case 'skill':
         return skillPage(resolved.name, resolved.file, resolved.provisional);
@@ -181,7 +205,7 @@ export function WorkspaceItemRoute() {
 
   // `Plugins/<plugin>/SKILL.md` makes the plugin folder itself the skill,
   // which is what the backend's walk would report for it.
-  const resolved = resolveSkillPath(data, repoRel, tail, plugin, witness);
+  const resolved = keepConfirmed(resolveSkillPath(data, repoRel, tail, plugin, witness));
   switch (resolved.kind) {
     case 'skill':
       return skillPage(resolved.name, resolved.file, resolved.provisional);

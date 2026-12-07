@@ -475,6 +475,11 @@ export interface MergePrResult {
   prNumber: number;
   sha: string;
   mergedAt: string;
+  /**
+   * The merge commit THIS apply made, which `sha` is not always: with nothing
+   * left to merge `sha` is the target's tip. Null or absent when it made none.
+   */
+  mergeCommit?: string | null;
 }
 
 /**

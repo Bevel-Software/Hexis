@@ -59,7 +59,16 @@ function noopAccessControl(): IAccessControl {
 }
 
 function makeSvc(
-  opts: { base?: string; pullTreeChanged?: boolean; mergeThrows?: Error; pullThrows?: Error } = {},
+  opts: {
+    base?: string;
+    pullTreeChanged?: boolean;
+    mergeThrows?: Error;
+    pullThrows?: Error;
+    /** The merge commit the apply made; absent, as an older answer carried none. */
+    mergeCommit?: string | null;
+    /** What `pathsChangedByCommit` answers for it, or the error it throws. */
+    merged?: string[] | Error;
+  } = {},
 ) {
   const base = opts.base ?? TRUNK;
   const events: VersionControlEvent[] = [];
@@ -73,7 +82,12 @@ function makeSvc(
   const changeRequestReview = {
     mergePr: opts.mergeThrows
       ? vi.fn().mockRejectedValue(opts.mergeThrows)
-      : vi.fn().mockResolvedValue({ prNumber: 1, sha: 'merged-sha', mergedAt: 't' }),
+      : vi.fn().mockResolvedValue({
+          prNumber: 1,
+          sha: 'merged-sha',
+          mergedAt: 't',
+          ...(opts.mergeCommit === undefined ? {} : { mergeCommit: opts.mergeCommit }),
+        }),
   } as unknown as IChangeRequestReviewService;
 
   const git = {
@@ -86,6 +100,12 @@ function makeSvc(
     readFileAtRef: vi.fn().mockResolvedValue(null), // no roles.yaml either side
     commitFile: vi.fn(),
     push: vi.fn(),
+    pathsChangedByCommit:
+      opts.merged instanceof Error
+        ? vi.fn().mockRejectedValue(opts.merged)
+        : vi.fn().mockResolvedValue(opts.merged ?? []),
+    remoteBranchExists: vi.fn().mockResolvedValue(true),
+    mergeIntoBranch: vi.fn(),
   } as unknown as GitService;
 
   const prs = {
@@ -115,7 +135,7 @@ function makeSvc(
     workspaceService,
     noopAccessControl(),
     { acquire: vi.fn(), release: vi.fn() } as unknown as FileLockService,
-    {} as unknown as PendingCommitsService,
+    { queuedOnBranch: vi.fn().mockResolvedValue({ queued: 0, stuck: [], needsAttention: null }) } as unknown as PendingCommitsService,
     kb,
     openChangeGate(),
     bus,
@@ -123,7 +143,8 @@ function makeSvc(
 
   const merge = () => svc.mergeChangeRequest(1, USER, 'sha', [], 'open', 'T', base, 'w1', { bypass: false });
   const treeEvents = () => events.filter((e) => e.kind === 'fs-tree-changed');
-  return { svc, merge, events, treeEvents, git, bus, prs };
+  const fileEvents = () => events.filter((e) => e.kind === 'file-changed');
+  return { svc, merge, events, treeEvents, fileEvents, git, bus, prs };
 }
 
 describe('applying a change request announces the tree it rewrote', () => {
@@ -220,7 +241,7 @@ describe('applying a change request announces the tree it rewrote', () => {
    * The catalogs read the default branch and nothing else, and a merge into
    * some other base rewrote a tree they never scanned.
    */
-  it('says nothing about a merge into another base', async () => {
+  it('says nothing about a merge into another base that made no merge commit', async () => {
     const { merge, treeEvents } = makeSvc({ base: 'team/staging' });
 
     await merge();
@@ -235,5 +256,118 @@ describe('applying a change request announces the tree it rewrote', () => {
     await expect(merge()).rejects.toThrow('merge exploded');
 
     expect(treeEvents()).toEqual([]);
+  });
+});
+
+/**
+ * A MERGE THAT DELETES THE FILE ON SCREEN SAYS SO.
+ *
+ * Found on staging: a skill, a tool or a Knowledge file deleted on a branch
+ * and merged into the one being viewed (an applied change request, an agent's
+ * `merge_branch`) kept its old content on screen with no notice. The pages
+ * learn of someone else's change from a `file-changed` for their path, and a
+ * merge sent none: only the default branch's tree event, and nothing at all
+ * for a merge into a draft with no checkout. A merge now announces its tree
+ * and every path it changed, named after the person who merged, on any branch.
+ */
+describe('a merge announces every path it changed', () => {
+  const MERGE = 'a'.repeat(40);
+  const fileChanged = (branch: string, path: string) => ({
+    kind: 'file-changed',
+    workspaceId: encodeURIComponent(branch),
+    branch,
+    path: `${KB_DIR}/${path}`,
+    newSha: MERGE,
+    byUserId: USER.id,
+    byUserName: USER.name,
+  });
+
+  it('applying a request into the default branch names each path, a deleted one included, after the person who applied it', async () => {
+    const { merge, git, treeEvents, fileEvents, events } = makeSvc({
+      mergeCommit: MERGE,
+      merged: ['Plugins/p/skills/s/SKILL.md', 'Plugins/p/x.tool'],
+    });
+
+    await merge();
+
+    expect(git.pathsChangedByCommit).toHaveBeenCalledWith(encodeURIComponent(TRUNK), MERGE);
+    expect(treeEvents()).toEqual([{ kind: 'fs-tree-changed', workspaceId: encodeURIComponent(TRUNK), branch: TRUNK }]);
+    expect(fileEvents()).toEqual([
+      fileChanged(TRUNK, 'Plugins/p/skills/s/SKILL.md'),
+      fileChanged(TRUNK, 'Plugins/p/x.tool'),
+    ]);
+    // Still before the request is reported applied.
+    expect(events.findIndex((e) => e.kind === 'change-request-merged')).toBeGreaterThan(
+      events.findIndex((e) => e.kind === 'file-changed'),
+    );
+  });
+
+  it('announces a merge into another base too: a page is open there as well', async () => {
+    const { merge, treeEvents, fileEvents } = makeSvc({ base: 'team/staging', mergeCommit: MERGE, merged: ['Gone.md'] });
+
+    await merge();
+
+    expect(treeEvents()).toEqual([
+      { kind: 'fs-tree-changed', workspaceId: encodeURIComponent('team/staging'), branch: 'team/staging' },
+    ]);
+    expect(fileEvents()).toEqual([fileChanged('team/staging', 'Gone.md')]);
+  });
+
+  it('sends the tree once when the pull already announced it, and the paths still', async () => {
+    const { merge, treeEvents, fileEvents } = makeSvc({ pullTreeChanged: true, mergeCommit: MERGE, merged: ['Gone.md'] });
+
+    await merge();
+
+    expect(treeEvents()).toHaveLength(1);
+    expect(fileEvents()).toEqual([fileChanged(TRUNK, 'Gone.md')]);
+  });
+
+  it('announces the tree alone when the paths cannot be listed, and the apply still succeeds', async () => {
+    const { merge, treeEvents, fileEvents, events } = makeSvc({ mergeCommit: MERGE, merged: new Error('git diff failed') });
+
+    await expect(merge()).resolves.toMatchObject({ kind: 'merged' });
+
+    expect(treeEvents()).toHaveLength(1);
+    expect(fileEvents()).toEqual([]);
+    expect(events.some((e) => e.kind === 'change-request-merged')).toBe(true);
+  });
+
+  it('past the cap the tree event alone carries the news, as a sync does', async () => {
+    const many = Array.from({ length: 201 }, (_, i) => `Bulk/${i}.md`);
+    const { merge, treeEvents, fileEvents } = makeSvc({ mergeCommit: MERGE, merged: many });
+
+    await merge();
+
+    expect(treeEvents()).toHaveLength(1);
+    expect(fileEvents()).toEqual([]);
+  });
+
+  describe('merge_branch into a draft with no checkout', () => {
+    const DRAFT = 'qa/scratch';
+    function draftHarness(outcome: unknown) {
+      const h = makeSvc({ merged: ['KnowledgeBase/MergeGone.md'] });
+      h.svc.bundleDraftsWith({ bundle: vi.fn(), pending: async () => false, writesToStore: async () => true });
+      vi.mocked(h.git.mergeIntoBranch).mockResolvedValue(outcome as Awaited<ReturnType<GitService['mergeIntoBranch']>>);
+      return h;
+    }
+
+    it('names the paths the merge brought, on the draft', async () => {
+      const { svc, git, treeEvents, fileEvents } = draftHarness({ kind: 'merged', sha: MERGE, from: 'qa/child', resolvedPaths: [] });
+
+      expect(await svc.mergeBranch(USER, 'qa/child', DRAFT)).toEqual({ kind: 'merged', sha: MERGE });
+
+      expect(git.pathsChangedByCommit).toHaveBeenCalledWith(encodeURIComponent(DRAFT), MERGE);
+      expect(treeEvents()).toEqual([{ kind: 'fs-tree-changed', workspaceId: encodeURIComponent(DRAFT), branch: DRAFT }]);
+      expect(fileEvents()).toEqual([fileChanged(DRAFT, 'KnowledgeBase/MergeGone.md')]);
+    });
+
+    it('says nothing when there was nothing to merge', async () => {
+      const { svc, git, events } = draftHarness({ kind: 'nothing-to-merge', sha: MERGE, from: 'qa/child' });
+
+      expect(await svc.mergeBranch(USER, 'qa/child', DRAFT)).toEqual({ kind: 'nothing-to-merge', sha: MERGE });
+
+      expect(git.pathsChangedByCommit).not.toHaveBeenCalled();
+      expect(events).toEqual([]);
+    });
   });
 });
