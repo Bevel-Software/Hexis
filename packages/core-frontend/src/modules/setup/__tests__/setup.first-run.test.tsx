@@ -23,6 +23,7 @@ vi.mock('../../settings/services/github-facade.api', () => ({
 import { AppRegistryContext, makeRegistry, type AppRegistry, type SignInOptionPanelProps } from '../../../core/registry';
 import { SetupScreen } from '../components/SetupScreen';
 import { SettingsProblems, type SettingStatus } from '../services/setup.api';
+import { saveButton } from './save-button';
 
 const setting = (key: string, section: SettingStatus['section'], extra: Partial<SettingStatus> = {}): SettingStatus => ({
   key,
@@ -79,8 +80,8 @@ describe('SetupScreen: what the first run asks', () => {
 
   it('keeps every section on the Deployment page', async () => {
     renderScreen({ variant: 'settings' });
-    expect(screen.getByRole('heading', { name: 'Audit log' })).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: 'Marketplace' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Audit log' })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Marketplace' })).toBeInTheDocument();
   });
 });
 
@@ -147,7 +148,7 @@ describe('SetupScreen: a sign-in the distribution runs', () => {
     try {
       renderScreen({ registry: makeRegistry({ signInOption: { label: 'Google and Microsoft', Panel: BrokenPanel } }) });
       expect(screen.getByRole('alert')).toHaveTextContent(/sign-in panel couldn.t be shown/);
-      expect(screen.getByRole('button', { name: 'Save and continue' })).toBeInTheDocument();
+      expect(saveButton()).toBeInTheDocument();
       await userEvent.click(screen.getByRole('tab', { name: 'Your own provider' }));
       expect(providerAddress()).toBeInTheDocument();
       expect(quiet).toHaveBeenCalled();
@@ -163,7 +164,7 @@ describe('SetupScreen: a sign-in the distribution runs', () => {
  * failed must never look like a save that did nothing.
  */
 describe('SetupScreen: where a refused save says so', () => {
-  const save = () => userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+  const save = () => userEvent.click(saveButton());
 
   it('opens the tab a problem is on, and shows it beside its field', async () => {
     api.saveSettings.mockRejectedValue(new SettingsProblems({ oidcClientSecret: 'The provider rejected the application secret.' }));
@@ -173,7 +174,8 @@ describe('SetupScreen: where a refused save says so', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Google and Microsoft' }));
     expect(providerAddress()).toBeNull();
 
-    await save();
+    // The address typed on the other tab is still the row's edit, and its Save sends it.
+    await userEvent.click(saveButton('Single sign-on'));
     expect(await screen.findByText('The provider rejected the application secret.')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Your own provider' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByLabelText('Application secret', { exact: false })).toHaveAttribute('aria-invalid', 'true');

@@ -36,6 +36,7 @@ import {
   type RepositoryStatus,
   type SettingStatus,
 } from '../services/setup.api';
+import { saveButton } from './save-button';
 
 /**
  * The first-run storage question: what a fresh deployment shows its admin
@@ -206,7 +207,7 @@ describe('SetupGate: the first-run storage question', () => {
     await proceed();
     expect(await screen.findByRole('heading', { name: 'Connect your GitHub' })).toBeInTheDocument();
     expect(api.saveSettings).not.toHaveBeenCalled();
-    const save = screen.getByRole('button', { name: 'Save and continue' });
+    const save = saveButton();
     expect(save).toBeDisabled();
 
     const picker = await screen.findByLabelText('Repository');
@@ -228,7 +229,7 @@ describe('SetupGate: the first-run storage question', () => {
     await userEvent.selectOptions(picker, 'acme/kb');
     const refusal = 'The GitHub App cannot reach that repository.';
     api.saveSettings.mockRejectedValue(new SettingsProblems({ githubRepository: refusal }));
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
     expect(await screen.findByText(refusal)).toHaveAttribute('id', 'github-repository-problem');
   });
 
@@ -274,7 +275,7 @@ describe('SetupGate: the first-run storage question', () => {
       await openAddressStep();
       expect(screen.queryByRole('heading', { name: 'Set up this deployment' })).toBeNull();
       expect(screen.queryByRole('tab', { name: 'Hexis takes care of it' })).toBeNull();
-      expect(screen.getByRole('button', { name: 'Save and continue' })).toBeDisabled();
+      expect(saveButton()).toBeDisabled();
       await userEvent.click(screen.getByRole('button', { name: 'Back' }));
       expect(await question()).toBeInTheDocument();
     });
@@ -297,7 +298,7 @@ describe('SetupGate: the first-run storage question', () => {
       await fill('https://gitlab.com/acme/kb.git');
       api.testConnection.mockResolvedValue({ ok: true, outcome: 'connected', defaultBranch: 'trunk', branches: ['trunk'] });
       api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: SETTINGS });
-      await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+      await userEvent.click(saveButton());
       await waitFor(() =>
         expect(api.saveSettings).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -316,7 +317,7 @@ describe('SetupGate: the first-run storage question', () => {
       await openAddressStep();
       await fill('https://gitlab.com/acme/kb.git', 'wrong');
       api.testConnection.mockResolvedValue({ ok: false, outcome: 'rejected', field: 'gitToken', error: 'The token was refused.' });
-      await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+      await userEvent.click(saveButton());
       expect(await screen.findByText('The token was refused.')).toBeInTheDocument();
       expect(screen.getByLabelText('Access token')).toHaveAttribute('aria-invalid', 'true');
       expect(api.saveSettings).not.toHaveBeenCalled();
@@ -341,7 +342,7 @@ describe('SetupGate: the first-run storage question', () => {
       // …nor saved with: Save tests what is typed now, and takes the branch from that.
       api.testConnection.mockResolvedValue({ ok: true, outcome: 'connected', defaultBranch: 'main', branches: ['main'] });
       api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: SETTINGS });
-      await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+      await userEvent.click(saveButton());
       await waitFor(() =>
         expect(api.saveSettings).toHaveBeenCalledWith(
           expect.objectContaining({

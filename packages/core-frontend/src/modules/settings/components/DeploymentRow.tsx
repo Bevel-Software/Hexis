@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { MoreRow } from '../../../shared/mcp';
 import { cn } from '../../../lib/utils';
 
@@ -36,6 +36,8 @@ export function DeploymentRow({
   testId?: string;
 }) {
   // Read once, at mount: the address names a row on arrival, not on every render.
+  /** The row is named by its title alone: the status is what it says, not what it is. */
+  const titleId = useId();
   const [named] = useState(() => id !== undefined && window.location.hash === `#${id}`);
 
   useEffect(() => {
@@ -52,6 +54,7 @@ export function DeploymentRow({
       id={id}
       open={named || undefined}
       data-testid={testId}
+      aria-labelledby={titleId}
       className="scroll-mt-3"
       onToggle={(event) => {
         // A taller row above may just have closed, moving this one up and
@@ -61,7 +64,9 @@ export function DeploymentRow({
       }}
       summary={
         <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-3">
-          <span className="min-w-0">{title}</span>
+          <span id={titleId} className="min-w-0">
+            {title}
+          </span>
           {status && (
             <span
               data-testid="row-status"

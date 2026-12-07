@@ -25,6 +25,7 @@ vi.mock('../../settings/services/github-facade.api', () => facade);
 
 import { SetupScreen } from '../components/SetupScreen';
 import { testConnection, type SettingStatus } from '../services/setup.api';
+import { saveButton } from './save-button';
 
 const KB = 'knowledge-base' as const;
 const SETTINGS: SettingStatus[] = [
@@ -89,11 +90,11 @@ describe('SetupScreen — a probe 4xx stops the save', () => {
     render(<SetupScreen settings={SETTINGS} onSaved={vi.fn()} />);
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/y.git');
     await userEvent.type(screen.getByLabelText('Access token'), 'ghp_x');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     expect(await screen.findByText(/Not saved/)).toBeInTheDocument();
     expect(screen.getByText(TOKEN_RULE)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save and continue' })).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
     expect(saves()).toEqual([]);
   });
 
@@ -110,12 +111,12 @@ describe('SetupScreen — a probe 4xx stops the save', () => {
     const url = screen.getByLabelText('Repository address');
     await userEvent.clear(url);
     await userEvent.type(url, 'https://example.com/moved.git');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     expect(await screen.findByText(/Not saved/)).toBeInTheDocument();
     expect(screen.getByText(TOKEN_RULE)).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Save and continue' })).toBeDisabled(),
+      expect(saveButton()).toBeDisabled(),
     );
     expect(saves()).toEqual([]);
     expect(onSaved).not.toHaveBeenCalled();

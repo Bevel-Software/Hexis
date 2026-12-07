@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { AdminContext, type AdminContextValue } from '../../../admin';
 import { AppRegistryContext, EMPTY_REGISTRY, type AppRegistry } from '../../../../core/registry';
 import { DeploymentPage } from '../DeploymentPage';
+import { findSaveButton } from '../../../setup/__tests__/save-button';
 
 /**
  * Where "What agents are told" sits on Deployment: it is a workspace setting,
@@ -71,8 +72,8 @@ describe('DeploymentPage: What agents are told', () => {
         </AdminContext.Provider>
       </AppRegistryContext.Provider>,
     );
-    const save = await screen.findByRole('button', { name: 'Save and continue' });
-    const told = await screen.findByRole('heading', { name: 'What agents are told' });
+    const save = await findSaveButton();
+    const told = await screen.findByRole('group', { name: 'What agents are told' });
     const panel = await screen.findByRole('region', { name: 'Workspace' });
     expect(save.compareDocumentPosition(told) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(told.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

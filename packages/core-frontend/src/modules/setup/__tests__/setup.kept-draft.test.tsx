@@ -28,6 +28,7 @@ vi.mock('../../settings/services/github-facade.api', () => ({
 import { SetupScreen } from '../components/SetupScreen';
 import type { GitHubAppStatus, GitMode, SettingStatus } from '../services/setup.api';
 import { forgetDraft, keepDraft, keptDraft } from '../utils/kept-draft';
+import { saveButton } from './save-button';
 
 const setting = (key: string, section: SettingStatus['section'], extra: Partial<SettingStatus> = {}): SettingStatus => ({
   key,
@@ -164,7 +165,7 @@ describe('what was typed, across the trip to GitHub', () => {
     await typeThenLeave('Create the GitHub App');
     comeBack();
     await userEvent.click(screen.getByRole('tab', { name: 'Hexis takes care of it' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
     expect(api.saveSettings.mock.calls[0]![0]).toEqual({
       gitMode: 'managed',

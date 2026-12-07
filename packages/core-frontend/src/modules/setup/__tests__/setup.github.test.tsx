@@ -33,6 +33,7 @@ import {
   type RepositoryStatus,
   type SettingStatus,
 } from '../services/setup.api';
+import { saveButton } from './save-button';
 
 const setting = (key: string, extra: Partial<SettingStatus> = {}): SettingStatus => ({
   key,
@@ -81,7 +82,7 @@ function show(opts: { mode?: GitMode | null; stored?: string; variant?: 'setup' 
 }
 
 const openGitHub = () => userEvent.click(screen.getByRole('tab', { name: 'GitHub' }));
-const save = () => userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+const save = () => userEvent.click(saveButton());
 
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
@@ -354,6 +355,10 @@ describe('saving a repository on GitHub', () => {
     await screen.findByRole('combobox', { name: 'Repository' });
     await userEvent.click(screen.getByRole('tab', { name: 'Hexis takes care of it' }));
     await userEvent.click(screen.getByRole('tab', { name: 'GitHub' }));
+    // Something for the row's Save to send: it is off with nothing edited.
+    const picker = screen.getByRole('combobox', { name: 'Repository' });
+    await waitFor(() => expect(picker).toBeEnabled());
+    await userEvent.selectOptions(picker, 'acme/kb');
     await save();
     expect(await screen.findByText(refusal)).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveAttribute('aria-selected', 'true');

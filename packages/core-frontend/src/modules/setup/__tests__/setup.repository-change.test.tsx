@@ -30,6 +30,7 @@ vi.mock('../../settings/services/github-facade.api', () => facade);
 
 import { SetupScreen } from '../components/SetupScreen';
 import type { SettingStatus } from '../services/setup.api';
+import { saveButton } from './save-button';
 
 const KB = 'knowledge-base' as const;
 const CONFIGURED = 'https://example.com/acme/kb.git';
@@ -91,7 +92,7 @@ async function typeTheNewAddressAndSave() {
   await userEvent.clear(url);
   await userEvent.type(url, REPLACEMENT);
   await userEvent.type(screen.getByLabelText('Access token'), 'ghp_new');
-  await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+  await userEvent.click(saveButton());
 }
 
 beforeEach(() => {

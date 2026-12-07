@@ -30,6 +30,7 @@ vi.mock('../../settings/services/github-facade.api', () => facade);
 import { SetupGate } from '../components/SetupGate';
 import { SetupScreen } from '../components/SetupScreen';
 import { KbInitFailed, SettingsProblems, type SettingStatus } from '../services/setup.api';
+import { saveButton } from './save-button';
 
 const KB = 'knowledge-base' as const;
 const SETTINGS: SettingStatus[] = [
@@ -129,7 +130,7 @@ describe('SetupScreen', () => {
 
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://example.com/kb.git');
     await userEvent.type(screen.getByLabelText('Access token'), 'ghp_secret');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     await waitFor(() =>
       expect(api.saveSettings).toHaveBeenCalledWith(
@@ -159,7 +160,7 @@ describe('SetupScreen', () => {
     api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: SETTINGS });
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://example.com/kb.git');
     await userEvent.type(screen.getByLabelText('Access token'), 'ghp_secret');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
     await waitFor(() => expect(reload).toHaveBeenCalled());
     expect(facade.fetchGitHubFacade).not.toHaveBeenCalled();
     expect(facade.setMarketplaceRegistration).not.toHaveBeenCalled();
@@ -200,7 +201,7 @@ describe('SetupScreen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Test connection' }));
     await screen.findByText(/rejected those credentials/);
 
-    expect(screen.getByRole('button', { name: 'Save and continue' })).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
     expect(screen.getByText(/turned that connection down/)).toBeInTheDocument();
     expect(api.saveSettings).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
@@ -213,11 +214,11 @@ describe('SetupScreen', () => {
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/y.git');
     await userEvent.click(screen.getByRole('button', { name: 'Test connection' }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Save and continue' })).toBeDisabled(),
+      expect(saveButton()).toBeDisabled(),
     );
 
     await userEvent.type(screen.getByLabelText('Access token'), 'ghp_corrected');
-    expect(screen.getByRole('button', { name: 'Save and continue' })).toBeEnabled();
+    expect(saveButton()).toBeEnabled();
   });
 
   /**
@@ -292,7 +293,7 @@ describe('SetupScreen', () => {
     });
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/typo.git');
     await userEvent.type(screen.getByLabelText('Access token'), 'ghp_x');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     await waitFor(() => expect(api.testConnection).toHaveBeenCalled());
     // The refusal carries the host's OWN words: "fix the connection above" on
@@ -316,7 +317,7 @@ describe('SetupScreen', () => {
 
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/y.git');
     await userEvent.type(screen.getByLabelText('Access token'), 'ghp_x');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
   });
@@ -341,8 +342,8 @@ describe('SetupScreen', () => {
     await screen.findByText(/host rejected those/);
 
     await userEvent.type(screen.getByLabelText('Application secret'), 'new-secret');
-    expect(screen.getByRole('button', { name: 'Save and continue' })).toBeEnabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    expect(saveButton('Single sign-on')).toBeEnabled();
+    await userEvent.click(saveButton('Single sign-on'));
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
   });
 
@@ -355,7 +356,7 @@ describe('SetupScreen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Test connection' }));
     await screen.findByText(/host rejected those/);
 
-    expect(screen.getByRole('button', { name: 'Save and continue' })).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
     expect(api.saveSettings).not.toHaveBeenCalled();
   });
 
@@ -400,7 +401,7 @@ describe('SetupScreen', () => {
     expect(box).toBeChecked();
     await userEvent.click(box);
     expect(box).not.toBeChecked();
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
     expect(api.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ retireMergedBranches: 'false' }));
@@ -420,7 +421,11 @@ describe('SetupScreen', () => {
     const url = screen.getByLabelText('Repository address');
     await userEvent.type(url, 'X');
     await userEvent.type(url, '{backspace}');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    // Put back, the address is no edit: the row's Save has nothing to send.
+    expect(saveButton()).toBeDisabled();
+    // An edit beside it is saved without a test of the connection it did not change.
+    await userEvent.type(screen.getByLabelText('Knowledge folder'), 'Docs');
+    await userEvent.click(saveButton());
 
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
     expect(api.testConnection).not.toHaveBeenCalled();
@@ -449,7 +454,7 @@ describe('SetupScreen', () => {
 
     expect(await screen.findByText(/Contents: Read and write/)).toBeInTheDocument();
     expect(screen.queryByText(/Connected/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Save and continue' })).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
     expect(screen.getByText(/can read the repository but cannot write to it\. Grant write access/)).toBeInTheDocument();
     expect(api.saveSettings).not.toHaveBeenCalled();
   });
@@ -468,7 +473,7 @@ describe('SetupScreen', () => {
       new SettingsProblems({ kbRepoUrl: 'The URL must start with https://' }),
     );
     await userEvent.type(screen.getByLabelText('Repository address'), 'git@example.com:kb.git');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     expect(await screen.findByRole('alert')).toHaveTextContent('must start with https://');
     expect(screen.getByLabelText('Repository address')).toHaveAttribute('aria-invalid', 'true');
@@ -545,7 +550,7 @@ describe('SetupScreen', () => {
     );
     await userEvent.type(screen.getByLabelText('Main branch'), 'main');
     await userEvent.type(screen.getByLabelText('Branches that need approval'), 'release');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
     expect(await screen.findByRole('alert')).toHaveTextContent('must be one of the protected');
   });
 
@@ -642,7 +647,7 @@ describe('SetupScreen', () => {
       new SettingsProblems({ protectedBranches: 'The default branch must be one of them.' }),
     );
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/y.git');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     await waitFor(() => expect(document.querySelector('details')).toHaveAttribute('open'));
     expect(await screen.findByRole('alert')).toHaveTextContent('must be one of them');
@@ -666,7 +671,7 @@ describe('SetupScreen', () => {
     api.fetchSetupStatus.mockResolvedValue({ complete: false, isAdmin: true, settings: SETTINGS });
 
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/y.git');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     const notice = await screen.findByRole('status');
     expect(notice).toHaveTextContent(/still needs/);
@@ -680,7 +685,7 @@ describe('SetupScreen', () => {
     api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: SETTINGS });
     api.fetchSetupStatus.mockResolvedValue({ complete: true, isAdmin: true });
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/y.git');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
     await waitFor(() => expect(reload).toHaveBeenCalled());
   });
 
@@ -745,7 +750,7 @@ describe('SetupScreen', () => {
 
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/y.git');
     await userEvent.type(screen.getByLabelText('Access token'), 'ghp_x');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
     expect(api.saveSettings).toHaveBeenCalledWith(
@@ -769,7 +774,7 @@ describe('SetupScreen', () => {
     });
 
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/y.git');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
   });
@@ -785,7 +790,7 @@ describe('SetupScreen', () => {
     });
 
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/y.git');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(await screen.findByText(/needs a restart/)).toBeInTheDocument();
@@ -802,7 +807,7 @@ describe('SetupScreen', () => {
     api.fetchSetupStatus.mockResolvedValue({ complete: true, isAdmin: true, settings: SETTINGS });
 
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/y.git');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     // An EMPTY repository has no branch to report, but it will be seeded with
     // whatever is configured — so the conventional name is derived and the
@@ -829,7 +834,7 @@ describe('SetupScreen', () => {
       settings: SETTINGS,
     });
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/y.git');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     const notice = await screen.findByRole('status');
     expect(notice).toHaveTextContent(/needs a restart/);
@@ -848,7 +853,7 @@ describe('SetupScreen', () => {
     api.saveSettings.mockResolvedValue({ restartRequired: true, complete: false, settings: SETTINGS });
     api.fetchSetupStatus.mockResolvedValue({ complete: false, isAdmin: true, settings: SETTINGS });
     await userEvent.type(screen.getByLabelText('Folder name'), 'company-brain');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
     expect(await screen.findByText(/restart it when convenient/)).toBeInTheDocument();
   });
 });
@@ -871,7 +876,10 @@ describe('SetupScreen — the three root folders', () => {
   const stateOf = (key: string) => document.getElementById(`${key}-repo-state`);
 
   function expectInMainSection() {
-    const card = screen.getByRole('heading', { name: 'Knowledge, skills & tools' }).closest('section')!;
+    // A card on first run, a row on the Deployment page.
+    const card =
+      screen.queryByRole('group', { name: 'Knowledge, skills & tools' }) ??
+      screen.getByRole('heading', { name: 'Knowledge, skills & tools' }).closest('section')!;
     const advanced = card.querySelector('details')!;
     for (const label of FOLDER_LABELS) {
       const field = screen.getByLabelText(label);
@@ -976,7 +984,7 @@ describe('SetupScreen — the three root folders', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Test connection' }));
     await waitFor(() => expect(stateOf('skillsDir')).toHaveTextContent(/differs only by case/));
 
-    const save = screen.getByRole('button', { name: 'Save and continue' });
+    const save = saveButton();
     expect(save).toBeEnabled();
     await userEvent.click(save);
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
@@ -987,7 +995,7 @@ describe('SetupScreen — the three root folders', () => {
     api.testConnection.mockResolvedValue(LISTED);
     api.saveSettings.mockResolvedValue({ restartRequired: false, complete: false, settings: SETTINGS });
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/y.git');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
     expect(stateOf('skillsDir')).toHaveTextContent(/the repository has skills/);
     expect(stateOf('pluginsDir')).toHaveTextContent(/will be created/);
@@ -1128,7 +1136,7 @@ describe('SetupScreen — a failed knowledge-base initialization', () => {
 
     await userEvent.type(screen.getByLabelText('Repository address'), 'https://x/y.git');
     await userEvent.type(screen.getByLabelText('Access token'), 'ghp_x');
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(saveButton());
 
     const banner = await screen.findByTestId('kb-init-failure');
     expect(banner).toHaveTextContent(HEADLINE);
@@ -1151,7 +1159,7 @@ describe('SetupScreen — a failed knowledge-base initialization', () => {
     const running = screen.getByRole('button', { name: 'Initializing…' });
     expect(running).toBeDisabled();
     // The form's own save cannot race the run.
-    expect(screen.getByRole('button', { name: 'Save and continue' })).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
 
     finish({ restartRequired: false, complete: true, settings: SETTINGS });
     await waitFor(() => expect(reload).toHaveBeenCalled());
@@ -1311,7 +1319,10 @@ describe('SetupScreen — sync panel when the whole knowledge base is env-set', 
     );
     expect(screen.getByText('https://hexis.example.test/api/sync/<branch>')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Update now' })).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Updates from your git host' })).toBeTruthy();
+    // A row of its own, saying where its settings come from, with no Save to press.
+    const row = screen.getByRole('group', { name: 'Updates from your git host' });
+    expect(row).toHaveTextContent('Set by the environment');
+    expect(within(row).queryByRole('button', { name: 'Save' })).toBeNull();
   });
 });
 

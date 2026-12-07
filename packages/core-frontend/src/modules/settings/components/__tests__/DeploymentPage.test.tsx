@@ -33,6 +33,7 @@ vi.mock('../../../setup/services/setup.api', async (importOriginal) => ({
 }));
 
 import { DeploymentPage } from '../DeploymentPage';
+import { saveButton, findSaveButton } from '../../../setup/__tests__/save-button';
 
 function admin(isAdmin: boolean): AdminContextValue {
   return { isAdmin } as AdminContextValue;
@@ -105,16 +106,14 @@ describe('DeploymentPage', () => {
     renderPage(admin(true));
     const section = await screen.findByTestId('marketplace-deployment-section');
     expect(section).toHaveAttribute('id', 'marketplace');
-    expect(screen.getByRole('heading', { name: 'Marketplace' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Marketplace' })).toBe(section);
     expect(screen.getByText('Register this deployment with your Claude organization')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Skip for now' })).toBeNull();
-    // After the settings fields, and BEFORE "Save and continue": the button is
-    // the last thing on the page, so a reader meets this section before the
-    // control that leaves the screen. The button is tied to the form it sits
-    // outside of by `form=`.
-    const save = screen.getByRole('button', { name: 'Save and continue' });
-    expect(save.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
-    expect(save).toHaveAttribute('form', 'setup-settings-form');
+    // A row after the form's rows, and outside every form: no Save sends it.
+    const save = saveButton();
+    expect(save.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(section.closest('form')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save and continue' })).toBeNull();
     expect(await screen.findByRole('button', { name: 'Mark as registered' })).toBeInTheDocument();
     expect(facadeMock.fetchGitHubFacade).not.toHaveBeenCalled();
   });
@@ -127,7 +126,7 @@ describe('DeploymentPage', () => {
   it('renders the distribution panel last on the page, after the form and its save button', async () => {
     renderPage(admin(true), WITH_PANEL);
     const panel = await screen.findByRole('region', { name: 'Workspace' });
-    const save = await screen.findByRole('button', { name: 'Save and continue' });
+    const save = await findSaveButton();
     expect(save.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByTestId('deployment-panel')).toContainElement(panel);
   });
@@ -168,7 +167,7 @@ describe('DeploymentPage', () => {
     try {
       renderPage(admin(true), { ...EMPTY_REGISTRY, deploymentPanel: BrokenPanel });
       expect(await screen.findByText('Provider address')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Save and continue' })).toBeInTheDocument();
+      expect(saveButton()).toBeInTheDocument();
       const slot = screen.getByTestId('deployment-panel');
       expect(slot).toHaveTextContent(/workspace panel couldn.t be shown/);
       expect(slot).toHaveTextContent(/rest of this page is unaffected/);
@@ -203,7 +202,9 @@ describe('DeploymentPage', () => {
     await screen.findByText('Provider address');
     apiMock.fetchSetupStatus.mockRejectedValueOnce(new Error('down'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    // A row's Save sends an edit: there has to be one.
+    fireEvent.change(screen.getByLabelText('Provider address'), { target: { value: 'https://login.example.com' } });
+    fireEvent.click(saveButton('Single sign-on'));
 
     expect(await screen.findByText(/needs a restart/)).toBeInTheDocument();
     expect(await screen.findByText(/Couldn't refresh the deployment settings/)).toBeInTheDocument();
@@ -223,7 +224,8 @@ describe('DeploymentPage', () => {
     let answerStale!: (s: unknown) => void;
     apiMock.fetchSetupStatus.mockReturnValueOnce(new Promise((r) => (answerStale = r)));
     apiMock.saveSettings.mockRejectedValueOnce(new KbInitFailed(WRITE_REFUSED));
-    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    fireEvent.change(screen.getByLabelText('Provider address'), { target: { value: 'https://login.example.com' } });
+    fireEvent.click(saveButton('Single sign-on'));
     await waitFor(() => expect(apiMock.fetchSetupStatus).toHaveBeenCalledTimes(2));
 
     // …a retry succeeds meanwhile, and its refresh answers first.
