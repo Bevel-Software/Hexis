@@ -349,7 +349,11 @@ export function GitHubRepositoryPanel({ repository, onChoose, problem, problemSh
               disabled={disabled || repositories === null}
               aria-invalid={problem ? true : undefined}
               aria-describedby={
-                problem ? (problemShownAt ?? 'github-repository-problem') : 'github-repository-help'
+                problemHere
+                  ? 'github-repository-problem'
+                  : problem
+                    ? `${problemShownAt} github-repository-help`
+                    : 'github-repository-help'
               }
               className="block w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 text-ui text-ink"
             >

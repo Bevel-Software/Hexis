@@ -385,4 +385,21 @@ describe('the closed row on the Deployment page', () => {
     answer(composed({ preamble: '', preambleChars: 0 }));
     expect(await screen.findByTestId('row-status')).toHaveTextContent('Optional, no description of the knowledge base');
   });
+
+  it('says an edit in the editor is not saved, with a dot, and goes back once the text is as saved', async () => {
+    fetchMock.mockResolvedValue(composed({ preamble: '', preambleChars: 0 }));
+    const user = userEvent.setup();
+    mount({ admin: asAdmin });
+    await user.click(await screen.findByRole('button', { name: 'Edit description' }));
+    const editor = await screen.findByRole('textbox', { name: 'Your description' });
+    // Opened, nothing typed: still what is saved.
+    expect(screen.getByTestId('row-status')).toHaveTextContent('Optional, no description of the knowledge base');
+    await user.type(editor, 'Acme');
+    const status = screen.getByTestId('row-status');
+    expect(status).toHaveTextContent('Unsaved changes. Saved: optional, no description of the knowledge base');
+    expect(screen.getByTestId('row-status-dot')).toBeInTheDocument();
+    await user.clear(editor);
+    expect(screen.getByTestId('row-status')).toHaveTextContent('Optional, no description of the knowledge base');
+    expect(screen.queryByTestId('row-status-dot')).toBeNull();
+  });
 });

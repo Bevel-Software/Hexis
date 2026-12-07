@@ -53,7 +53,9 @@ export function DeploymentPage() {
   // workspace setting, so it sits with the other workspace settings and not on
   // the page each member opens to connect their own agent. Core's last row:
   // only a distribution's panel comes after it. It needs no settings, so it is
-  // there while they load or when they cannot be read.
+  // there when they cannot be read. It waits for their first answer, though:
+  // shown while they load, it would move into the form's column when they
+  // arrive and start again, losing a row opened or an edit begun meanwhile.
   const agentInstructions = <AgentInstructionsCard />;
 
   // One column of closed rows, no outer card, as on External agent access: the
@@ -92,7 +94,7 @@ export function DeploymentPage() {
             trailingRows={agentInstructions}
           />
       ) : (
-        <div className="mt-6">{agentInstructions}</div>
+        loaded && <div className="mt-6">{agentInstructions}</div>
       )}
 
       {/* The distribution's panel, last on the page and outside every

@@ -533,7 +533,18 @@ export function SetupScreen({
   /** The Deployment page row whose save is under way. */
   const [savingRow, setSavingRow] = useState<Section | null>(null);
   /** What the last save from a Deployment page row did, until that row is edited again. */
-  const [rowResult, setRowResult] = useState<{ row: Section; kind: 'saved' | 'restart' | 'failed' } | null>(null);
+  /** What each row's last save did, kept per row: another row's save is not news about this one. */
+  const [rowResult, setRowResult] = useState<Partial<Record<Section, 'saved' | 'restart' | 'failed'>>>({});
+  /** Settle one row's result (`null` forgets it), leaving every other row's as it is. */
+  const settleRow = (row: Section | null, kind: 'saved' | 'restart' | 'failed' | null) => {
+    if (row === null) return;
+    setRowResult((current) => {
+      const next = { ...current };
+      if (kind === null) delete next[row];
+      else next[row] = kind;
+      return next;
+    });
+  };
   const [restartRequired, setRestartRequired] = useState(false);
   /** Required answers still missing after a save that otherwise succeeded. */
   const [stillMissing, setStillMissing] = useState<string[]>([]);
@@ -653,6 +664,10 @@ export function SetupScreen({
    * when the save arrives, because an open tab is not a decision.
    */
   const savingMoves = inEffect !== null && gitTab !== chosen;
+  /** The tab the screen opened on: with no way chosen yet, opening another one is the admin's choice. */
+  const [openedOnTab] = useState(gitTab);
+  /** Whether the tab open is a choice the Save would send that the admin made: a move, or a first way picked. */
+  const modeEdited = savingMoves || (repository !== undefined && chosen === null && gitTab !== openedOnTab);
   const movingFrom = inEffect ? GIT_MODE_LABEL[inEffect] : '';
   /**
    * What a move is a move TO, as far as the screen can tell: the tab, and
@@ -790,7 +805,7 @@ export function SetupScreen({
     if (row === 'knowledge-base') {
       if (isEdit('githubRepository')) edited.push('Repository on GitHub');
       // Another tab open is a choice a save would send, typed into nothing.
-      if (savingMoves && edited.length === 0) edited.push(GIT_MODE_LABEL[gitTab]);
+      if (modeEdited && edited.length === 0) edited.push(GIT_MODE_LABEL[gitTab]);
     }
     return edited;
   };
@@ -820,7 +835,7 @@ export function SetupScreen({
   const barState = (row: Section, rowFields: SettingStatus[]): SaveBarState => {
     if (savingRow === row) return { kind: 'saving' };
     const edits = rowEdits(row);
-    const result = rowResult?.row === row ? rowResult.kind : null;
+    const result = rowResult[row] ?? null;
     if (edits.length > 0) {
       if (result === 'failed') return { kind: 'failed' };
       const only = rowFields.length === 1 ? rowFields[0] : null;
@@ -884,7 +899,7 @@ export function SetupScreen({
       return next;
     });
     // What the row's last save did is no longer the news once it is edited again.
-    setRowResult((current) => (current && current.row === sectionOf(key) ? null : current));
+    settleRow(sectionOf(key) ?? null, null);
     // The message described the old value; keeping it beside a new one would
     // be a complaint about something the reader already fixed.
     setProblems((current) => {
@@ -1237,7 +1252,8 @@ export function SetupScreen({
     let toNotices = row === null;
     setSaving(true);
     setSavingRow(row);
-    setRowResult(null);
+    if (row === null) setRowResult({});
+    else settleRow(row, null);
     setError(null);
     // Another row's messages are about values this save does not send.
     setProblems((current) =>
@@ -1248,12 +1264,14 @@ export function SetupScreen({
     // this deployment still needs…" directly above this attempt's "Not saved."
     setStillMissing([]);
     setRepositoryChanged(null);
-    /** Leaves the draft of the rows this save did not send as it is. */
+    /**
+     * Forgets what this save sent, and only that: another row's edits, and
+     * what was typed on a repository tab that is not open, stay as typed.
+     */
+    const sent = new Set(Object.keys(inRow(chosenRepository(draft), row)));
     const clearSent = () =>
-      setDraft((current) => (row === null ? {} : Object.fromEntries(Object.entries(current).filter(([key]) => sectionOf(key) !== row))));
-    const failed = () => {
-      if (row !== null) setRowResult({ row, kind: 'failed' });
-    };
+      setDraft((current) => (row === null ? {} : Object.fromEntries(Object.entries(current).filter(([key]) => !sent.has(key)))));
+    const failed = () => settleRow(row, 'failed');
     try {
       let payload = inRow(chosenRepository(draft), row);
       /** What the host said this time, or null when it could not be asked. */
@@ -1332,9 +1350,7 @@ export function SetupScreen({
       setRepositoryChanged(result.repositoryChange ?? null);
       if (result.repositoryChange) toNotices = true;
       clearSent();
-      if (row !== null) {
-        setRowResult({ row, kind: result.restartRequired || result.awaitingRestart ? 'restart' : 'saved' });
-      }
+      settleRow(row, result.restartRequired || result.awaitingRestart ? 'restart' : 'saved');
       if (result.oidcVerification) setLatest(result.oidcVerification);
       // A save can succeed and STILL leave the deployment unusable: a blank
       // field means "leave it alone", not "this is wrong", so the server
@@ -1391,7 +1407,7 @@ export function SetupScreen({
         setInitFailure(err.kbInit);
         clearSent();
         // Stored: what failed is the banner's to say, above the rows.
-        if (row !== null) setRowResult({ row, kind: 'saved' });
+        settleRow(row, 'saved');
         toNotices = true;
         // The confirmation was ANSWERED — the address is stored; it is the
         // initialization that failed, and the banner above owns the retry.
@@ -2218,6 +2234,22 @@ export function SetupScreen({
               signOnStatus(verification, settings.find((s) => s.key === 'oidcProviderLabel')?.value),
               renderOidcPanel(),
               'p-6 space-y-4',
+            )}
+
+          {/* Retention from the environment: nothing to edit or save here,
+              but the Deployment page still has its Audit log row and says
+              what is in force. */}
+          {variant === 'settings' &&
+            editable.every((s) => s.section !== 'audit') &&
+            fromEnv.some((s) => s.section === 'audit') &&
+            panelFrame(
+              'Audit log',
+              auditStatus(settings.find((s) => s.key === 'auditRetentionDays')?.value),
+              <p className="max-w-[60ch] text-detail text-ink-muted">
+                How long the Audit log keeps its records is set by this deployment&apos;s environment
+                ({fromEnv.filter((s) => s.section === 'audit').map((s) => s.envVar).join(', ')}). Change it where it is set.
+              </p>,
+              'p-6',
             )}
         </>,
         )}

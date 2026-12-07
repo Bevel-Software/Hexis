@@ -23,7 +23,13 @@ const facade = vi.hoisted(() => ({
 vi.mock('../../settings/services/github-facade.api', () => facade);
 
 import { SetupScreen } from '../components/SetupScreen';
-import { RepositoryChangeNeedsConfirmation, SettingsProblems, type OidcVerification, type SettingStatus } from '../services/setup.api';
+import {
+  RepositoryChangeNeedsConfirmation,
+  SettingsProblems,
+  type OidcVerification,
+  type RepositoryStatus,
+  type SettingStatus,
+} from '../services/setup.api';
 
 const KB = 'knowledge-base' as const;
 const stored = (key: string, section: SettingStatus['section'], value: string, extra: Partial<SettingStatus> = {}): SettingStatus => ({
@@ -56,9 +62,16 @@ function show({
   settings = settingsWith(),
   verification = 'verified' as OidcVerification,
   variant = 'settings' as 'settings' | 'setup',
+  repository = undefined as RepositoryStatus | undefined,
 } = {}) {
   return render(
-    <SetupScreen settings={settings} oidcVerification={verification} onSaved={vi.fn()} variant={variant} />,
+    <SetupScreen
+      settings={settings}
+      oidcVerification={verification}
+      onSaved={vi.fn()}
+      variant={variant}
+      repository={repository}
+    />,
   );
 }
 
@@ -316,6 +329,48 @@ describe('Save sends its own row', () => {
     expect(audit).toHaveTextContent('Unsaved changes. Saved: records kept 365 days');
     expect(within(audit).getByTestId('row-status-dot')).toBeInTheDocument();
     expect(statusOf('Single sign-on')).toHaveTextContent('Okta, verified');
+  });
+
+  it('keeps what another row’s save answered: its Saved or Restart stays', async () => {
+    api.saveSettings.mockResolvedValueOnce({ restartRequired: true, complete: true, settings: settingsWith() });
+    api.saveSettings.mockResolvedValueOnce({ restartRequired: false, complete: true, settings: settingsWith() });
+    show();
+    await userEvent.clear(retention());
+    await userEvent.type(retention(), '90');
+    await userEvent.click(saveOf('Audit log'));
+    await waitFor(() => expect(barOf('Audit log')).toHaveAttribute('data-state', 'restart'));
+
+    await userEvent.clear(screen.getByLabelText('Application ID'));
+    await userEvent.type(screen.getByLabelText('Application ID'), 'other-app');
+    await userEvent.click(saveOf('Single sign-on'));
+    await waitFor(() => expect(barOf('Single sign-on')).toHaveAttribute('data-state', 'saved'));
+    expect(barOf('Audit log')).toHaveAttribute('data-state', 'restart');
+    expect(barOf('Audit log')).toHaveTextContent('Saved. Restart this deployment to apply it.');
+  });
+
+  it('keeps what was typed on a repository tab the save did not send', async () => {
+    api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: settingsWith() });
+    show({ repository: { mode: 'token', chosen: 'token', modes: ['managed', 'token'] } });
+    await userEvent.type(screen.getByLabelText('Access token'), 'typed-token');
+    await userEvent.click(screen.getByRole('tab', { name: 'Hexis takes care of it' }));
+    await userEvent.click(saveOf('Knowledge, skills & tools'));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ gitMode: 'managed' }));
+    await waitFor(() => expect(barOf('Knowledge, skills & tools')).not.toHaveAttribute('data-state', 'saving'));
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Address and token' }));
+    expect(screen.getByLabelText('Access token')).toHaveValue('typed-token');
+  });
+
+  it('counts a first way of having a repository, picked on a deployment that has none, as an edit Save sends', async () => {
+    api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: settingsWith() });
+    show({ repository: { mode: null, chosen: null, modes: ['token', 'managed'] } });
+    expect(barOf('Knowledge, skills & tools')).toHaveAttribute('data-state', 'idle');
+    await userEvent.click(screen.getByRole('tab', { name: 'Hexis takes care of it' }));
+    expect(barOf('Knowledge, skills & tools')).toHaveAttribute('data-state', 'edit');
+    expect(barOf('Knowledge, skills & tools')).toHaveTextContent('Not saved: "Hexis takes care of it"');
+    expect(saveOf('Knowledge, skills & tools')).toBeEnabled();
+    await userEvent.click(saveOf('Knowledge, skills & tools'));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ gitMode: 'managed' }));
   });
 
   it('saves a row on Enter in one of its fields, and only that row', async () => {

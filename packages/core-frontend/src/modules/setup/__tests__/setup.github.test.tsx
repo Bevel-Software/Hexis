@@ -364,9 +364,13 @@ describe('saving a repository on GitHub', () => {
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveAttribute('aria-selected', 'true');
     const marked = screen.getByRole('combobox', { name: 'Repository' });
     expect(marked).toHaveAttribute('aria-invalid', 'true');
-    // Said once, in the row's notice, and the picker points at it.
+    // Said once, in the row's notice; the picker points at it, and keeps its help.
     expect(screen.getAllByText(refusal)).toHaveLength(1);
-    expect(document.getElementById(marked.getAttribute('aria-describedby')!)).toHaveTextContent(refusal);
+    const [reason, help, ...rest] = marked.getAttribute('aria-describedby')!.split(' ');
+    expect(document.getElementById(reason)).toHaveTextContent(refusal);
+    expect(help).toBe('github-repository-help');
+    expect(document.getElementById(help)).toHaveTextContent('Where your knowledge, skills and tools are kept.');
+    expect(rest).toEqual([]);
     expect(screen.getByTestId('row-problems-knowledge-base')).toHaveTextContent(refusal);
   });
 

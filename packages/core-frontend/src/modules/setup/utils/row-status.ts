@@ -18,8 +18,13 @@ export function repositoryAddress(url: string): string {
     const parsed = new URL(trimmed);
     shown = `${parsed.host}${parsed.pathname}`;
   } catch {
-    // An scp-style address (`git@host:org/repo.git`) is no URL: drop the user part.
-    shown = trimmed.replace(/^[^@/]+@/, '').replace(/^([^/:]+):/, '$1/');
+    // No URL (an scp-style `git@host:org/repo.git`, or a malformed
+    // `https://user:secret@…`): drop any scheme, then everything up to the
+    // last `@`, so no user part or credential is ever shown.
+    shown = trimmed
+      .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
+      .replace(/^.*@/, '')
+      .replace(/^([^/:]+):/, '$1/');
   }
   return shown.replace(/\/+$/, '').replace(/\.git$/i, '');
 }
@@ -53,8 +58,11 @@ export function signOnStatus(
 
 /** The retention in force, as the Save bar names it (`365 days`, `kept forever`). */
 export function retentionInForce(saved: string | undefined): string {
-  const days = Number((saved ?? '').trim());
-  if (!Number.isInteger(days) || days <= 0) return 'kept forever';
+  // The audit runtime's own syntax (`parseRetentionWindow`): an optional sign
+  // and digits. Anything else (`1e2`, `0x10`, `30.0`) is kept forever there.
+  const trimmed = (saved ?? '').trim();
+  const days = /^-?\d+$/.test(trimmed) ? Number(trimmed) : 0;
+  if (days <= 0) return 'kept forever';
   return days === 1 ? '1 day' : `${days} days`;
 }
 

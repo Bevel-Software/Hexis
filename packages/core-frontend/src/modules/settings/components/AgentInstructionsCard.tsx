@@ -15,6 +15,7 @@ import {
   type AgentInstructions,
   type EditableAgentDescription,
 } from '../services/agent-instructions.api';
+import { unsavedStatus, type RowStatusText } from '../../setup';
 import { DeploymentRow } from './DeploymentRow';
 
 type State =
@@ -156,21 +157,24 @@ export function AgentInstructionsCard() {
   const openCommentInSource = editor !== null && sourceHasUnterminatedComment(editor.source);
   const nothingToSave = editor !== null && editor.value === editor.description && !openCommentInSource;
 
+  /** What is saved: said once it is known, nothing while it loads or failed to. */
+  const savedStatus: RowStatusText | null =
+    state.status === 'ready'
+      ? {
+          text: state.data.preamble.trim()
+            ? 'Includes your description of the knowledge base'
+            : 'Optional, no description of the knowledge base',
+        }
+      : null;
+  /** An edit still in the editor, as every other row says it once closed. */
+  const unsaved = editor !== null && editor.value !== editor.description;
+
   const displayedPreambleChars = editor ? editor.value.trim().length : state.status === 'ready' ? state.data.preambleChars : 0;
   const displayedPreambleTruncated = editor ? displayedPreambleChars > PREAMBLE_CAP : state.status === 'ready' && state.data.truncated;
   return (
     <DeploymentRow
       title="What agents are told"
-      // What is saved: said once it is known, nothing while it loads or failed to.
-      status={
-        state.status === 'ready'
-          ? {
-              text: state.data.preamble.trim()
-                ? 'Includes your description of the knowledge base'
-                : 'Optional, no description of the knowledge base',
-            }
-          : null
-      }
+      status={savedStatus && unsaved ? unsavedStatus(savedStatus) : savedStatus}
       testId="agent-instructions-section"
     >
     <div className="space-y-3">

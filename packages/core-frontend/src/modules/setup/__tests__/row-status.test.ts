@@ -25,6 +25,9 @@ describe('the status of a closed row', () => {
 
   it('never names a credential written into the address', () => {
     expect(repositoryAddress('https://user:s3cret@git.example.com/acme/kb.git')).toBe('git.example.com/acme/kb');
+    // An address no URL parser takes still never shows what precedes its `@`.
+    expect(repositoryAddress('https://user:s3cret@')).not.toContain('s3cret');
+    expect(repositoryAddress('https://user:s3cret@ bad host/acme/kb')).not.toContain('s3cret');
   });
 
   it('Single sign-on: verified, waiting for a first sign-in, or not set up', () => {
@@ -32,6 +35,10 @@ describe('the status of a closed row', () => {
     expect(signOnStatus('unverified', 'Okta')).toEqual({ text: 'Okta, sign in once to verify', waits: true });
     expect(signOnStatus('not-configured', 'Okta')).toEqual({ text: 'Optional, not set up' });
     expect(signOnStatus(undefined, undefined)).toEqual({ text: 'Optional, not set up' });
+  });
+
+  it('Single sign-on: set up, but the server cannot record a proof', () => {
+    expect(signOnStatus('unrecordable', 'Okta')).toEqual({ text: 'Okta, verification not recorded', waits: true });
   });
 
   it('Single sign-on: a provider without a label is called "Single sign-on"', () => {
@@ -45,6 +52,13 @@ describe('the status of a closed row', () => {
     expect(auditStatus('').text).toBe('Default, records kept forever');
     expect(auditStatus('0').text).toBe('Default, records kept forever');
     expect(auditStatus(undefined).text).toBe('Default, records kept forever');
+  });
+
+  it('Audit log: a value the audit runtime does not read as whole days is kept forever, as it is there', () => {
+    for (const raw of ['1e2', '0x10', '30.0', '-5', ' 7 days']) {
+      expect(auditStatus(raw).text).toBe('Default, records kept forever');
+    }
+    expect(auditStatus(' 30 ').text).toBe('Records kept 30 days');
   });
 
   it('a row closed with an edit: a dot, and what is saved with its first letter in lower case', () => {
