@@ -36,6 +36,8 @@ export {
   flattenDiscoveredTool,
 } from './proxied-tool.js';
 
+export { type EffectHints, effectHints } from './tool-effects.js';
+
 export {
   type SchemaDefect,
   inputSchemaDefect,
