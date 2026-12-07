@@ -174,13 +174,16 @@ export type ResolvedConnection =
   | {
       kind: 'unavailable';
       /**
-       * The bot the connection was made as, as far as it is known: its id and
-       * name; when no bot answers to the connection any more, `id` is the
-       * label it was made with (a legacy agent path, or `unknown`) and
-       * `name` that label too. When one connection of a list could not be
-       * judged (`resolveConnections`), `id` is what the connection names
-       * (the bot's users row id, or a legacy agent path) and `name` the
-       * legacy path, or "a bot".
+       * The bot the connection was made as, as far as it may be told. Three cases:
+       *  - the bot exists and its maker may act as it, but it cannot be used:
+       *    `id` is the bot's id and `name` its name;
+       *  - no bot answers to the connection any more, or its maker may no
+       *    longer act as it: `id` is what the connection names (the bot's
+       *    users row id, or a legacy agent path) and `name` a fixed label
+       *    that names no bot;
+       *  - one connection of a list could not be judged
+       *    (`resolveConnections`): `id` is what the connection names, and
+       *    `name` the legacy path, or "a bot".
        */
       bot: { id: string; name: string };
       /** The one sentence the connection answers with. */

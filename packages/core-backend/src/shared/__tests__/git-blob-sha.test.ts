@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitBlobHash, gitBlobSha, objectFormatOf } from '../git-blob-sha.js';
+import { shippedSources } from '../../__tests__/shipped-sources.js';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -24,20 +25,6 @@ function run(cmd: string, args: string[], input?: Buffer): Promise<string> {
     const child = execFile(cmd, args, { encoding: 'utf8' }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
     child.stdin?.end(input);
   });
-}
-
-/** Every shipped source file under `src/`, tests aside. */
-async function shippedSources(dir: string): Promise<string[]> {
-  const out: string[] = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (entry.name !== '__tests__' && entry.name !== 'node_modules') out.push(...(await shippedSources(full)));
-    } else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts') && !entry.name.endsWith('.d.ts')) {
-      out.push(full);
-    }
-  }
-  return out;
 }
 
 describe('gitBlobSha', () => {

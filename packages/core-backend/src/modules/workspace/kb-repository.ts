@@ -97,6 +97,9 @@ export function repositoryDirFor(workspacesRoot: string, kbDirName: string, over
   return path.join(root, `${kbDirName}.git`);
 }
 
+/** The ref that names content no branch names yet, so a collection spares it (`KbRepository.keepThroughCollection`). */
+export const KEPT_CONTENT_REF = 'refs/kb-kept/content';
+
 /**
  * What a branch workspace's checkout folder is:
  *  - `worktree` — its `.git` is a file naming a folder that exists;
@@ -110,9 +113,6 @@ export function repositoryDirFor(workspacesRoot: string, kbDirName: string, over
  * Errors other than absence propagate: a `.git` that could not be read has
  * not been shown to be anything.
  */
-/** The ref that names content no branch names yet, so a collection spares it (`KbRepository.keepThroughCollection`). */
-export const KEPT_CONTENT_REF = 'refs/kb-kept/content';
-
 export type WorkingCopyShape = 'worktree' | 'clone' | 'broken' | 'none';
 
 export async function workingCopyShape(checkoutDir: string): Promise<WorkingCopyShape> {

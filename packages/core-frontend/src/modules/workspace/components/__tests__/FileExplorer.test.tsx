@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, cleanup, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
 import { configureBranchModel, type FileTreeEntry } from '@bevel-software/platform-shared';
 import { FileExplorer } from '../FileExplorer';
 import {
@@ -234,6 +234,8 @@ interface RenderOptions {
   crFiles?: string[];
   /** The URL the tree mounts at — a reload lands on whatever the query says. */
   initialEntries?: string[];
+  /** False while the app shows a page of its own in place of the file viewer. */
+  fileOnScreen?: boolean;
   /**
    * The fixture is the workspace tree EXACTLY as the API returns it — do not
    * put it inside the checkout. For the trees whose point is what sits beside
@@ -245,10 +247,12 @@ interface RenderOptions {
 /** The router's current query, so a test can read what a click put there. */
 function LocationProbe() {
   const { search, pathname } = useLocation();
+  const navigationType = useNavigationType();
   return (
     <>
       <span data-testid="location-search">{search}</span>
       <span data-testid="location-pathname">{pathname}</span>
+      <span data-testid="location-navigation-type">{navigationType}</span>
     </>
   );
 }
@@ -327,7 +331,7 @@ function renderExplorer(opts: RenderOptions = {}) {
                     mineNumbers: new Set(opts.mineNumbers ?? [...mine.values()]),
                   }}
                 >
-                  <FileExplorer roots={opts.roots} />
+                  <FileExplorer roots={opts.roots} fileOnScreen={opts.fileOnScreen} />
                   <LocationProbe />
                 </OpenChangeRequestsContext.Provider>
             </GitContext.Provider>
@@ -2288,6 +2292,106 @@ describe('FileExplorer: delete and move ask first', () => {
       });
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(deleteEntry).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Deleting the file on screen moves the address to the tab the delete
+     * left active, replacing the entry. The workspace closes the tab; without
+     * the address moving too, the file page kept waiting on "Opening…" for
+     * the file that was gone. Whether it was on screen is the workspace's
+     * answer when the delete lands (`closedActive`), not the tree's guess
+     * from when it was asked.
+     */
+    describe('the file on screen', () => {
+      const NDA = `${KB}/KnowledgeBase/Legal/Old/nda.md`;
+      const KEEP = `${KB}/KnowledgeBase/Legal/access.md`;
+      const ON_SCREEN = '/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/Legal/contract.pdf';
+
+      async function deleteRow(
+        row: string,
+        deleteEntry: ReturnType<typeof vi.fn>,
+        openFilePath = CONTRACT,
+        fileOnScreen?: boolean,
+      ) {
+        renderExplorer({ fileTree: TREE, openFilePath, deleteEntry, initialEntries: [ON_SCREEN], fileOnScreen });
+        // The tree reveals the file on screen, so its folders are already open.
+        if (fileOnScreen === false) openLegal();
+        await chooseDelete(row);
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+        });
+      }
+      const pathname = () => screen.getByTestId('location-pathname').textContent;
+      const navigationType = () => screen.getByTestId('location-navigation-type').textContent;
+
+      it('lands on the tab that is left, replacing the entry', async () => {
+        await deleteRow('contract.pdf', vi.fn().mockResolvedValue({ activePath: KEEP, closedActive: true }));
+        await waitFor(() =>
+          expect(pathname()).toBe('/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/Legal/access.md'),
+        );
+        expect(navigationType()).toBe('REPLACE');
+      });
+
+      it('lands on Knowledge home on the same branch when no tab is left', async () => {
+        await deleteRow('contract.pdf', vi.fn().mockResolvedValue({ activePath: null, closedActive: true }));
+        await waitFor(() => expect(pathname()).toBe('/workspace/alice%2Fdraft'));
+        expect(navigationType()).toBe('REPLACE');
+      });
+
+      it('lands when the folder deleted holds the file on screen', async () => {
+        const deleteEntry = vi.fn().mockResolvedValue({ activePath: KEEP, closedActive: true });
+        await deleteRow('Old', deleteEntry, NDA);
+        expect(deleteEntry).toHaveBeenCalledWith(`${KB}/KnowledgeBase/Legal/Old`);
+        await waitFor(() =>
+          expect(pathname()).toBe('/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/Legal/access.md'),
+        );
+      });
+
+      it('leaves the page as it is when the file deleted is not the one on screen', async () => {
+        const deleteEntry = vi.fn().mockResolvedValue({ activePath: CONTRACT, closedActive: false });
+        await deleteRow('Sales', deleteEntry);
+        expect(deleteEntry).toHaveBeenCalledWith(`${KB}/KnowledgeBase/Sales`);
+        expect(pathname()).toBe(ON_SCREEN);
+        expect(navigationType()).toBe('POP');
+      });
+
+      it('lands when the file came on screen while the delete ran', async () => {
+        // Another file was open when the delete was asked; by the time it
+        // landed the person had switched to the one it took.
+        await deleteRow('contract.pdf', vi.fn().mockResolvedValue({ activePath: KEEP, closedActive: true }), NDA);
+        await waitFor(() =>
+          expect(pathname()).toBe('/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/Legal/access.md'),
+        );
+        expect(navigationType()).toBe('REPLACE');
+      });
+
+      it('moves nothing while the app shows a page of its own in place of the file', async () => {
+        const deleteEntry = vi.fn().mockResolvedValue({ activePath: KEEP, closedActive: true });
+        await deleteRow('contract.pdf', deleteEntry, CONTRACT, false);
+        expect(deleteEntry).toHaveBeenCalledWith(CONTRACT);
+        expect(pathname()).toBe(ON_SCREEN);
+        expect(navigationType()).toBe('POP');
+      });
+
+      it('leaves the address as it is when the delete is called off over unsaved edits', async () => {
+        await deleteRow('contract.pdf', vi.fn().mockResolvedValue(false));
+        expect(pathname()).toBe(ON_SCREEN);
+        expect(navigationType()).toBe('POP');
+      });
+
+      it('leaves the address as it is when the delete fails', async () => {
+        const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+          await deleteRow('contract.pdf', vi.fn().mockRejectedValue(new Error('refused')));
+          expect(alert).toHaveBeenCalledWith(expect.stringContaining('refused'));
+          expect(pathname()).toBe(ON_SCREEN);
+          expect(navigationType()).toBe('POP');
+        } finally {
+          alert.mockRestore();
+          error.mockRestore();
+        }
+      });
     });
   });
 

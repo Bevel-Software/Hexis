@@ -4,7 +4,7 @@ import path from 'node:path';
 import { GitRunError, type IGitRunner } from '../../shared/git.contract.js';
 import { logger } from '../../shared/logging.js';
 import type { DraftSave, DraftSavesService } from './draft-saves.service.js';
-import { madeByTrailer } from './made-by.js';
+import { withMadeBy } from './made-by.js';
 
 const log = logger('draft-bundler');
 
@@ -246,7 +246,8 @@ export class DraftBundler {
       // to the placeholder: published as they are, the commits would carry
       // the erased name for good. Asked again just before they are
       // published, and made again from the rows as they are now.
-      if (attempt < PUSH_ATTEMPTS && (await this.authorsChanged(workspaceId, landing))) {
+      if (await this.authorsChanged(workspaceId, landing)) {
+        if (attempt >= PUSH_ATTEMPTS) throw new Error(`${branch}: its saves' authors kept changing while they were bundled; they stay, and the next pass tries again`);
         log.info(`${branch}: a save's author changed while its bundle was made; made again`);
         continue;
       }
@@ -485,12 +486,6 @@ export function commitMessage(paths: readonly string[]): string {
     return `${full.length <= 200 ? full : `Update ${sorted[0]!.split('/').pop()}`}\n`;
   }
   return `Update ${sorted.length} files\n\n${sorted.map((p) => `- ${p}`).join('\n')}\n`;
-}
-
-/** `message` with the trailer naming the person behind a bot's commit; as it is for a person's own. */
-function withMadeBy(message: string, madeBy: { name: string; email: string } | undefined): string {
-  const trailer = madeByTrailer(madeBy);
-  return trailer === null ? message : `${message}\n${trailer}\n`;
 }
 
 /**

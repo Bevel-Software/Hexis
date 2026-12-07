@@ -10,7 +10,12 @@ export type { IExternalApiKeyService, KeyKindSpec, MintedExternalApiKey } from '
 import './external-api-key.interface.js';
 export type { InternalTokenService } from './internal-token.service.js';
 export type { ILlmUsageMeter } from './llm-usage-meter.js';
-export { createTokenVerifier, requireExternalSource, requireInternalSource } from './tool-auth.middleware.js';
+export {
+  BearerRefusedError,
+  createTokenVerifier,
+  requireExternalSource,
+  requireInternalSource,
+} from './tool-auth.middleware.js';
 export type { ConnectionChoices, ConnectionIdentities, ToolAuth } from './tool-auth.middleware.js';
 export { createCallerScope, type ReadCaller } from './caller-scope.js';
 import './tool-auth.middleware.js';

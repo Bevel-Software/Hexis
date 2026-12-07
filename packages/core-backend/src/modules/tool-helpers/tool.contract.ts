@@ -64,8 +64,8 @@ export interface ToolContext {
    * once per call by the credential verifier from whom it was made as. The
    * tool handler refuses a platform tool outside it before the tool runs; a
    * connection that loads nothing is handed nothing by the tools that list.
-   * Absent is Myself (the handler reads the verifier's answer when a context
-   * was built without it).
+   * Absent, the handler reads the verifier's answer for the connection, and
+   * it is Myself only when the verifier recorded none.
    */
   connectionScope?: ConnectionScope;
   abortSignal: AbortSignal;

@@ -113,6 +113,8 @@ describe('a connection made as a bot, at the credential verifier', () => {
     const result = await verify(token);
     if (!result.ok) throw new Error('refused');
     expect(result.auth).toMatchObject({ source: 'external', userId: OPS.id, madeBy: DANA });
+    // The token's own choice is what was resolved, for the person who made the connection.
+    expect(bots.resolveConnection).toHaveBeenCalledWith(DANA, { botUserId: OPS.id, agentPath: null });
   });
 
   it('an exchanged grant follows its connection\'s CURRENT choice', async () => {

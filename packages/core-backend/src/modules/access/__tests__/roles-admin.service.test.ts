@@ -804,6 +804,8 @@ describe('roles the app defines', () => {
     ['a reserved name', 'everyone', /reserved name/],
     ['the other reserved name', 'Deny', /reserved name/],
     ['the name of the built-in every bot holds', 'Agents', /reserved name/],
+    ['that name in lower case', 'agents', /reserved name/],
+    ['that name in capitals', 'AGENTS', /reserved name/],
     ['a group token', 'group/Ops', /reserved 'group\/' prefix/],
     ['a plugin token', 'plugin/Tools', /reserved 'plugin\/' prefix/],
     ["core's Admin, however spelled", ' admin ', /already a role of this deployment/],

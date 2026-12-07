@@ -370,6 +370,10 @@ function rowDb(seed: Partial<Row> = {}) {
   let pendingSet: Row = {};
   let pendingWhere: SQL | undefined;
   const chain = {
+    // The one read an update from the target makes: no reverse request is open.
+    select: () => chain,
+    from: () => chain,
+    limit: async () => [],
     update: () => chain,
     set: (values: Row) => {
       pendingSet = values;

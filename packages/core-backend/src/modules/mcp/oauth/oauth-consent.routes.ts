@@ -112,8 +112,8 @@ export function createOAuthConsentRoutes(deps: OAuthConsentRoutesDeps): express.
     if (!st) return void res.status(400).json({ error: 'Invalid or expired authorization request. Restart the connection from your agent.' });
     if (st.gh && !deps.facade) return void res.status(400).json({ error: NO_FACADE });
     // "Connect as": absent, null or empty is Myself. Anything else must be a
-    // bot the person may act as right now — checked here, at the only place a
-    // choice is made, and again on every call the connection makes.
+    // bot the person may act as right now — checked here, where this
+    // choice is made (the key dialog is the other place one is), and again on every call the connection makes.
     const asked = connectAsAsked(req.body);
     if (!asked.ok) return void res.status(400).json({ error: NOT_A_BOT_CHOICE });
     const choosing = asked.bot !== null;

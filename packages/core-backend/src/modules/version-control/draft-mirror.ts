@@ -360,7 +360,12 @@ export class DraftMirror {
         break;
       }
       for (const { branch, sha, known } of batch) {
-        const answer = answers.get(branch) ?? { ok: false, summary: 'the host said nothing of it' };
+        const answer = answers.get(branch);
+        if (!answer) {
+          // The host said nothing of it: not refused, so it waits for the next pass and no one is told it is stuck.
+          pass.waiting.push(branch);
+          continue;
+        }
         try {
           if (answer.ok) {
             await this.settle(branch, sha);

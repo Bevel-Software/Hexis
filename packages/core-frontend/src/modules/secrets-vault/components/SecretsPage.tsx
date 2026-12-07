@@ -53,15 +53,6 @@ export function SecretsPage() {
    */
   const loadSeq = useRef(0);
 
-  /**
-   * @param quiet keep the panels on screen while they refetch.
-   *
-   * The loud refresh drops the page to "Loading…", which UNMOUNTS every panel
-   * — and a panel row holds the verdict of the probe its own save just
-   * started. Nothing persists a verdict, so a loud refetch after a save throws
-   * away the only copy of the answer the save was waiting for. Same fix
-   * `useToolPage` made for the tool page, for the same reason.
-   */
   // Opened for a bot by a link naming it (`?bot=<id>`): every request this
   // page and what it renders makes reads and writes that bot's secrets — the
   // page passes the bot to its own calls and provides it to its panels
@@ -83,7 +74,16 @@ export function SecretsPage() {
   const [listedFor, setListedFor] = useState<string | null | undefined>(undefined);
   const shownFor = listedFor === undefined ? bot : listedFor;
 
-  const refresh = useCallback(async (quiet = false) => {
+  /**
+   * @param quiet keep the panels on screen while they refetch.
+   *
+   * The loud refresh drops the page to "Loading…", which UNMOUNTS every panel
+   * — and a panel row holds the verdict of the probe its own save just
+   * started. Nothing persists a verdict, so a loud refetch after a save throws
+   * away the only copy of the answer the save was waiting for. Same fix
+   * `useToolPage` made for the tool page, for the same reason.
+   */
+  const refresh =useCallback(async (quiet = false) => {
     const mine = ++loadSeq.current;
     if (!quiet) setLoading(true);
     setRefreshing(true);
@@ -277,7 +277,8 @@ export function SecretsPage() {
             </ul>
           )}
           <Surface tone="sunken" radius="lg" elevation="none" padded>
-            <OAuthSecretForm onSaved={() => void refresh()} onError={setError} />
+            {/* Keyed by whose vault is shown: what was typed for one identity is never saved into another's. */}
+            <OAuthSecretForm key={shownFor ?? ''} onSaved={() => void refresh()} onError={setError} />
           </Surface>
         </div>
       </details>

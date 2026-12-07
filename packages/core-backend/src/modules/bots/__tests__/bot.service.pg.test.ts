@@ -42,7 +42,7 @@ function directory() {
 
 describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
   let db: Database;
-  let closeDb: () => Promise<void>;
+  let closeDb: (() => Promise<void>) | undefined;
 
   beforeAll(async () => {
     ({ db, close: closeDb } = await openMigratedScratchDb('hexis_bots'));
@@ -51,7 +51,8 @@ describe.skipIf(!PG_ADMIN_URL)('bots on a real Postgres', () => {
 
   afterAll(async () => {
     vi.restoreAllMocks();
-    await closeDb();
+    // Unset when the setup itself failed: the scratch databases are still dropped, and that failure is the one shown.
+    await closeDb?.();
     await dropScratchDatabases();
   }, PG_TEST_TIMEOUT);
 

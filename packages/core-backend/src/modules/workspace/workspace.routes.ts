@@ -409,6 +409,9 @@ export function createWorkspaceRoutes(
     return result;
   }
 
+  /** How much of a draft's file the probe reads for its leading block before it reads the rest. */
+  const PROBE_HEAD_BYTES = 64 * 1024;
+
   /**
    * What a listing depends on at `targetPath` as it is on disk now: `null`
    * when there is no file there (nothing, a folder, a link, a path outside
@@ -419,8 +422,6 @@ export function createWorkspaceRoutes(
    * write added and removed nothing and changed nobody's access through this
    * file's own entries.
    */
-  /** How much of a draft's file the probe reads for its leading block before it reads the rest. */
-  const PROBE_HEAD_BYTES = 64 * 1024;
   async function listingProbe(workspaceId: string, targetPath: string): Promise<string | null> {
     try {
       // A draft whose writes are saves is read where they are, with no checkout made.

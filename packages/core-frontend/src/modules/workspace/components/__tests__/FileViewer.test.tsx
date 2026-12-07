@@ -346,6 +346,7 @@ function ViewerHarness({
     dispatchUpload: async () => {},
     clearUploadError: () => {},
     deleteEntry: async () => {},
+    isBeingDeleted: () => false,
     moveEntry: async () => {},
     saveFile: async (relativePath: string, content: string) => {
       onSaveFile?.(relativePath, content);

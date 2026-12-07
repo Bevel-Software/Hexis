@@ -124,7 +124,8 @@ export class DraftWriter {
   /** Whether `abs` is inside the repository folder (the folder itself is not). */
   holds(abs: string): boolean {
     const rel = path.relative(this.place.repoDir, abs);
-    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+    // Outside is the `..` folder itself or a path through it; a file named `..notes.md` is inside.
+    return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
   }
 
   /** `abs` from the repository root, `/`-separated: the key of its save. Refused outside the repository. */
