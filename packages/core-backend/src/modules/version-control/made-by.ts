@@ -43,6 +43,17 @@ export function madeByTrailer(madeBy: { name: string; email: string } | undefine
   return `Made-by: ${clean(madeBy.name)} <${clean(canonicalEmail(madeBy.email))}>`;
 }
 
+/**
+ * `message` with that trailer as its last paragraph, for a commit made in
+ * the repository with no `git commit` to hand the trailer to; `message`,
+ * ending in a newline, for a person's own commit.
+ */
+export function withMadeBy(message: string, madeBy: { name: string; email: string } | undefined): string {
+  const trailer = madeByTrailer(madeBy);
+  const text = message.endsWith('\n') ? message : `${message}\n`;
+  return trailer === null ? text : `${text}\n${trailer}\n`;
+}
+
 /** A transaction handle, as `Database.transaction` hands it to its callback. */
 type RecordTx = Parameters<Parameters<Database['transaction']>[0]>[0];
 

@@ -427,6 +427,24 @@ describe('a tree of the commit with the saves of a draft on it', () => {
     await expect(newTree().withSaves([{ path: 'Plugins/alpha', blobId: blob, mode: '100644' }])).rejects.toThrow(/conflicts/);
   });
 
+  it('leaves such a save out for a reader that asks to be told of it, and lays every other save', async () => {
+    const store = new GitDraftStore(runner, repo);
+    const blob = await store.putContent(Buffer.from('x'));
+    const changed = await store.putContent(Buffer.from('# Readme, saved\n'));
+    const told: string[] = [];
+    const saved = await newTree().withSaves(
+      [
+        { path: 'Plugins/alpha', blobId: blob, mode: '100644' },
+        { path: 'README.md', blobId: changed, mode: '100644' },
+      ],
+      (savePath) => told.push(savePath),
+    );
+    expect(told).toEqual(['Plugins/alpha']);
+    // The folder is still the commit's folder, and the save that fits is read.
+    expect((await saved.lstatOrNull(path.join(storeRoot(), 'Plugins', 'alpha')))?.isDirectory()).toBe(true);
+    expect(await saved.readTextFile(path.join(storeRoot(), 'README.md'))).toBe('# Readme, saved\n');
+  });
+
   it('lays a file saved where a folder was once the same saves removed the folder\'s files, in whatever order they come', async () => {
     const blob = await new GitDraftStore(runner, repo).putContent(Buffer.from('a file now'));
     const folder = path.join(storeRoot(), 'Plugins', 'alpha');

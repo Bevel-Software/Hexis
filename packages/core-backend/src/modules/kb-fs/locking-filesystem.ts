@@ -843,9 +843,12 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // earned. Three shapes (mirroring the three VersionControlService releases):
     //
     //   'discard'   → releaseLockNoCommit: resets the path's working tree to
-    //     HEAD. Only for bytes this batch itself owns — its committed paths
-    //     (clean tree, the discard no-ops), its own failed writes, and a
-    //     failed-restore seed (fail-closed: partial bytes must not land).
+    //     HEAD. Only for bytes this batch itself owns — its own failed
+    //     writes, and a failed-restore seed (fail-closed: partial bytes must
+    //     not land).
+    //   'committed' → `releaseCommitted`: a path the batch's commit holds. On
+    //     a checkout that is the discard (clean tree, it no-ops and announces
+    //     the file); a filesystem with no commit of its own says otherwise.
     //   'enqueue'   → releaseLock: enqueues a commit-on-release row. Only
     //     for the push-retry unwind, and only on the batch's OWN committed
     //     paths — the enqueued row is the vehicle that retries the push.
@@ -861,7 +864,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     //     the user, so any of them would drop the lock its new holder (the same
     //     person's editor too) now holds.
     const releaseAll = async (
-      modeOf: (p: string) => 'discard' | 'enqueue' | 'untouched' | 'keep',
+      modeOf: (p: string) => 'discard' | 'committed' | 'enqueue' | 'untouched' | 'keep',
     ): Promise<void> => {
       // The locks not yet given back are renewed while the loop runs: with
       // thousands of paths it can outlast a lease. A path leaves the
@@ -875,6 +878,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
         }
         try {
           if (mode === 'discard') await this.releaseDiscarding(p);
+          else if (mode === 'committed') await this.releaseCommitted(p);
           else if (mode === 'enqueue') await this.releaseSaved(p);
           else await this.releaseUntouched(p);
         } catch (releaseErr) {
@@ -1173,7 +1177,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // releases untouched: it was never this batch's to discard OR enqueue.
     const committed = new Set(touched);
     await releaseAll((p) =>
-      committed.has(p) || failedSeedDiscards.has(p) ? 'discard' : 'untouched',
+      failedSeedDiscards.has(p) ? 'discard' : committed.has(p) ? 'committed' : 'untouched',
     );
     // The commit, if one landed, was reported by the git layer as it landed
     // (`VersionControlHooks.onCommitLanded`) with the paths it committed —
@@ -1401,6 +1405,14 @@ export class LockingFilesystem extends GitGuardedFilesystem {
   protected releaseSaved(inputPath: string): Promise<void> {
     const { versionControl, workspaceId, branch, user } = this.lockContext;
     return versionControl.releaseLock(workspaceId, branch, inputPath, user);
+  }
+
+  /**
+   * Release a lock whose path a batch's commit holds. The tree is clean there,
+   * so the discard no-ops, and it tells every open page of the file.
+   */
+  protected releaseCommitted(inputPath: string): Promise<void> {
+    return this.releaseDiscarding(inputPath);
   }
 
   /** Release a lock whose path holds bytes that must not land: they are put back. */

@@ -13,11 +13,18 @@ import {
 } from '@bevel-software/platform-shared';
 import { createHmac } from 'node:crypto';
 import { TokenCrypto } from '../../shared/token-crypto.js';
+import { parseEmailDomainList } from '../../shared/email-domains.js';
 import type { Followed, ISignal, SignalTopic } from '../../contracts/state/index.js';
 import { assertKbDirNameFree, hasControlCharacter } from '../kb-fs/index.js';
 import { parseRetentionWindow } from '../audit/index.js';
 import { normalizeIssuerUrl } from './oidc-check.js';
 import { GIT_MODES, isGitMode } from './repository-source.js';
+
+/**
+ * What a save names: each setting's new value, or `null` to remove a
+ * `removable` one (see {@link SettingDef.removable}).
+ */
+export type SettingsBatch = Record<string, string | null>;
 
 /**
  * A setting an admin may set from the setup screen instead of the environment.
@@ -59,6 +66,13 @@ export interface SettingDef {
    * clearing it is the one way back to that default and never a loss.
    */
   blankMeansDefault?: boolean;
+  /**
+   * A save may REMOVE the stored value by naming the setting with `null`.
+   * Not a blank: a blank still leaves the value alone, so a stray Enter or a
+   * secret field left empty never unconfigures anything. `null` is a request
+   * nobody sends by accident — the single sign-on card's Remove control.
+   */
+  removable?: boolean;
   /**
    * What an UNSET setting already means to the code that reads it — the
    * layout's defaults, the pointer consent's "on unless turned off".
@@ -142,6 +156,9 @@ export function parseToolReadOnlyOverrides(raw: string): Record<string, boolean>
   // plain object would send a valid name like `__proto__` to its prototype.
   return Object.fromEntries(entries) as Record<string, boolean>;
 }
+
+/** A lower-case DNS name: dot-separated labels of letters, digits and inner hyphens. */
+const EMAIL_DOMAIN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
 
 export const CORE_SETTINGS: SettingDef[] = [
   {
@@ -362,12 +379,14 @@ export const CORE_SETTINGS: SettingDef[] = [
   /**
    * Single sign-on. Applies without a restart: the OIDC provider is mounted
    * once at boot but reads these on every probe and sign-in, advertising
-   * itself only while issuer, client id and secret are all set.
+   * itself only while issuer, client id and secret are all set. The three
+   * are `removable`: removing them is how an admin takes the provider away.
    */
   {
     key: 'oidcIssuerUrl',
     envVar: 'OIDC_ISSUER_URL',
     section: 'sign-in',
+    removable: true,
     validate: (v) => {
       try {
         return new URL(v).protocol === 'https:' ? null : 'The issuer URL must start with https://';
@@ -380,12 +399,14 @@ export const CORE_SETTINGS: SettingDef[] = [
     key: 'oidcClientId',
     envVar: 'OIDC_CLIENT_ID',
     section: 'sign-in',
+    removable: true,
   },
   {
     key: 'oidcClientSecret',
     envVar: 'OIDC_CLIENT_SECRET',
     section: 'sign-in',
     secret: true,
+    removable: true,
   },
   {
     key: 'oidcScopes',
@@ -401,10 +422,21 @@ export const CORE_SETTINGS: SettingDef[] = [
     // Belongs with SSO because SSO is what makes it load-bearing: sign-in
     // auto-provisions, so against a multi-tenant issuer this list is the only
     // thing between "has an account somewhere" and "has an account here".
+    // Read at every check (see `resolveAllowedEmailDomains`), so it applies
+    // without a restart, like the provider settings it guards. A blank is
+    // its default, no guard: erasing the field clears the list.
     key: 'allowedEmailDomains',
     envVar: 'ALLOWED_EMAIL_DOMAINS',
     section: 'sign-in',
-    restartToApply: true,
+    blankMeansDefault: true,
+    // Judged by the parser the check reads it with, so a saved value that
+    // names no domain cannot pass for a guard while the check reads none.
+    validate: (v) => {
+      const domains = parseEmailDomainList(v);
+      if (domains.length === 0) return 'Name at least one domain, or leave the field empty to allow every domain.';
+      const bad = domains.find((d) => !EMAIL_DOMAIN.test(d));
+      return bad ? `"${bad}" is not a domain.` : null;
+    },
   },
 
   {
@@ -866,7 +898,9 @@ export class DeploymentSettingsService {
   /**
    * Validate and persist. Rejects the whole batch if any field fails, so a
    * half-applied configuration is never written — a KB URL saved without the
-   * token that reads it is a deployment that fails at first clone.
+   * token that reads it is a deployment that fails at first clone. A valid
+   * batch is written in one transaction, so a database failure part-way
+   * through writes none of it either.
    *
    * A setting whose environment variable is set is REFUSED rather than silently
    * stored, because storing it would write a row that can never take effect and
@@ -879,7 +913,7 @@ export class DeploymentSettingsService {
    * completes setup has just applied them, and reports only what remains.
    */
   async save(
-    entries: Record<string, string>,
+    entries: SettingsBatch,
     updatedBy: string | null,
     /** Set by {@link record} alone: the batch is the deployment's own, and may name internal settings. */
     by: 'admin' | 'deployment' = 'admin',
@@ -888,20 +922,6 @@ export class DeploymentSettingsService {
 
     /** The settings this save changed that a running server cannot pick up. */
     const restartKeys: string[] = [];
-    // A blanked blank-means-default setting: its row goes, and its readers
-    // are back on the default from the next read.
-    // Told to the other server-workers ONCE, when the batch is over, and
-    // whether or not it got to its end. Told row by row, a worker reading in
-    // the middle would take half of a save for a configuration (a new
-    // address with the old token). Told only on success, a save that failed
-    // part-way would leave its first rows in the database and in this
-    // worker's copy, and the others never reading them.
-    let changed = false;
-    try {
-    for (const key of toClear) {
-      await this.removeRow(key);
-      changed = true;
-    }
     for (const { key, value, def } of toWrite) {
       // Compared against the EFFECTIVE value: a setting that was unset was
       // already running on whatever its readers make of "unset" — the layout
@@ -909,22 +929,33 @@ export class DeploymentSettingsService {
       // answer changes nothing a restart would pick up.
       const effective = this.resolve(key) || def.unsetMeans || '';
       if (def.restartToApply && effective !== value) restartKeys.push(key);
-      const encrypted = def.secret === true;
-      const stored = encrypted ? this.crypto!.encrypt(value) : value;
-      await this.db
-        .insert(deploymentSettings)
-        .values({ key, value: stored, encrypted, updatedBy })
-        .onConflictDoUpdate({
-          target: deploymentSettings.key,
-          set: { value: stored, encrypted, updatedBy, updatedAt: new Date() },
-        });
-      this.stored.set(key, value);
-      changed = true;
     }
-    } finally {
-      // In effect on this server-worker now; the others read the rows again.
-      if (changed) this.announceChange();
-    }
+    // Every row of the batch lands in ONE transaction, and the cache follows
+    // only once it has committed: a batch that fails part-way leaves the
+    // rows and the cache as they were. So a save that removes the single
+    // sign-on issuer cannot fail with its saved secret left behind.
+    await this.db.transaction(async (tx) => {
+      // A cleared row goes (a removed setting, a blanked blank-means-default
+      // one), and its readers are back on unset from the next read.
+      if (toClear.length > 0) await tx.delete(deploymentSettings).where(inArray(deploymentSettings.key, toClear));
+      for (const { key, value, def } of toWrite) {
+        const encrypted = def.secret === true;
+        const stored = encrypted ? this.crypto!.encrypt(value) : value;
+        await tx
+          .insert(deploymentSettings)
+          .values({ key, value: stored, encrypted, updatedBy })
+          .onConflictDoUpdate({
+            target: deploymentSettings.key,
+            set: { value: stored, encrypted, updatedBy, updatedAt: new Date() },
+          });
+      }
+    });
+    for (const key of toClear) this.stored.delete(key);
+    for (const { key, value } of toWrite) this.stored.set(key, value);
+    // In effect on this server-worker now; the others are told ONCE, after the
+    // batch has committed, and read the rows again. A batch that failed wrote
+    // nothing, so there is nothing to tell.
+    if (toClear.length > 0 || toWrite.length > 0) this.announceChange();
 
     // A token saved here is in effect at once: the git runner's credentials
     // read `resolve('gitToken')` on every call, so nothing is published to
@@ -939,7 +970,7 @@ export class DeploymentSettingsService {
    * checks the values a save would put in effect (the repository connection)
    * before letting the save happen.
    */
-  resolveAfter(entries: Record<string, string>): (key: string) => string {
+  resolveAfter(entries: SettingsBatch): (key: string) => string {
     const { toWrite, toClear } = this.plan(entries);
     return (key) =>
       toClear.includes(key) ? '' : (toWrite.find((w) => w.key === key)?.value ?? this.resolve(key));
@@ -1016,7 +1047,7 @@ export class DeploymentSettingsService {
 
   /** Validate a batch and return the writes (and the clears) it amounts to; throws on any problem. */
   private plan(
-    entries: Record<string, string>,
+    entries: SettingsBatch,
     by: 'admin' | 'deployment' = 'admin',
   ): {
     toWrite: { key: string; value: string; def: SettingDef }[];
@@ -1042,12 +1073,20 @@ export class DeploymentSettingsService {
         problems[key] = `Set by the ${def.envVar} environment variable — change it there.`;
         continue;
       }
+      // `null` removes the stored value — of a setting that says it may be
+      // removed (`SettingDef.removable`), and of no other.
+      if (raw === null) {
+        if (def.removable) toClear.push(key);
+        else problems[key] = 'This setting cannot be removed.';
+        continue;
+      }
       const value = raw.trim();
-      // An empty field means "leave it alone", not "erase it". Clearing a
-      // setting is not something the setup screen offers, and treating a blank
-      // input as a delete would let a stray Enter unconfigure a deployment.
-      // The one exception is a setting that SAYS a blank is its default (see
+      // A blank means "leave it alone", not "erase it": treating a blank input
+      // as a delete would let a stray Enter unconfigure a deployment. The one
+      // exception is a setting that SAYS a blank is its default (see
       // `SettingDef.blankMeansDefault`): for it a blank clears the stored row.
+      // Otherwise a save removes a stored value only when it names the setting
+      // with `null` (above), and only a `removable` setting accepts that.
       if (!value) {
         if (def.blankMeansDefault) toClear.push(key);
         continue;
@@ -1160,6 +1199,16 @@ export class DeploymentSettingsService {
   }
 
   /**
+   * The SSO domain allow-list in effect, as domains (see
+   * `parseEmailDomainList`). Empty means no guard. Answers from the
+   * environment, else the stored row, at the moment it is asked, so a save
+   * is in effect for the next sign-in.
+   */
+  resolveAllowedEmailDomains(): string[] {
+    return parseEmailDomainList(this.resolve('allowedEmailDomains'));
+  }
+
+  /**
    * Whether the single sign-on configuration IN EFFECT is verified.
    *
    * The record names the values it was made about by a keyed digest, so it
@@ -1268,16 +1317,11 @@ export class DeploymentSettingsService {
     return this.resolve(key);
   }
 
-  /** Remove one stored row (used by tests and by `prune`). */
+  /** Remove one stored row and tell the other server-workers. Only tests call it. */
   async clear(key: string): Promise<void> {
-    await this.removeRow(key);
-    this.announceChange();
-  }
-
-  /** {@link clear} without telling the other server-workers: for a batch, which tells them once at its end. */
-  private async removeRow(key: string): Promise<void> {
     await this.db.delete(deploymentSettings).where(eq(deploymentSettings.key, key));
     this.stored.delete(key);
+    this.announceChange();
   }
 }
 
