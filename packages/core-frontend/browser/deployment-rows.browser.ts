@@ -180,7 +180,7 @@ async function mount(page: Page, size: { width: number; height: number }, routes
     if (pathname === '/deployment') {
       return route.fulfill({
         contentType: 'text/html',
-        body: `<!doctype html><html><head><style>${style}</style><style>html,body,#root{height:100%;margin:0}</style></head><body><div id="root"></div></body></html>`,
+        body: `<!doctype html><html><head><meta charset="utf-8"><style>${style}</style><style>html,body,#root{height:100%;margin:0}</style></head><body><div id="root"></div></body></html>`,
       });
     }
     if (pathname === '/deployment.js') return route.fulfill({ contentType: 'text/javascript', body: script });
