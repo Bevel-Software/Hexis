@@ -599,7 +599,9 @@ export interface IVersionControlService {
   /**
    * Decline ONE file of an open change request: restore its merge-base
    * version on the source branch so it drops out of the request's diff.
-   * Same permission as approving the file. When the last file is declined
+   * Takes write on the file's path: the permission to approve it, except
+   * for a moved file, whose previous path's writers may approve it but not
+   * decline it (`viewerCanDecline`). When the last file is declined
    * the request closes itself and its source branch is retired
    * (`closed: true` in the result).
    */

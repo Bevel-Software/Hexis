@@ -297,6 +297,22 @@ export interface FileApprovalState {
    * the file, which is what offering Apply asks.
    */
   viewerApprovalLeavesWaiting?: true;
+  /**
+   * Present on a MOVED file only: may the requesting viewer decline it
+   * (`revertChangeRequestFile`, the app's "Decline this file" and "Revert
+   * file…")? True iff they may write its path at `origin/<baseBranch>`, the
+   * rule that route enforces. It can differ from `viewerCanApprove` either
+   * way: a writer of the previous path alone may approve but not decline, and
+   * a writer of the path alone may decline before the previous path is
+   * settled, when they may not approve yet. For any other file the two
+   * are one rule, and the field is absent: read it through `viewerMayDecline`.
+   */
+  viewerCanDecline?: boolean;
+}
+
+/** May the requesting viewer decline this file — `viewerCanDecline` where set, else `viewerCanApprove`. */
+export function viewerMayDecline(a: Pick<FileApprovalState, 'viewerCanApprove' | 'viewerCanDecline'>): boolean {
+  return a.viewerCanDecline ?? a.viewerCanApprove;
 }
 
 /**

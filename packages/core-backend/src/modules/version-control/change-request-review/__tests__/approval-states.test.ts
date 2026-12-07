@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { viewerFinishesApproval, type PullRequestFile } from '@bevel-software/platform-shared';
+import { viewerFinishesApproval, viewerMayDecline, type PullRequestFile } from '@bevel-software/platform-shared';
 
 // mergePr merges locally through GitService now (no `gh`), so we stub the git
 // seam and spy on it. `mergeChangeRequestMock` stands in for the real
@@ -17,6 +17,7 @@ import { changeRequests, users } from '../../../database/index.js';
 import type { Database } from '../../../database/index.js';
 import type { WorkspaceService } from '../../../workspace/index.js';
 import type { GitService } from '../../git/git.service.js';
+import { computeViewerCanUpdate } from '../../git/pull-request.service.js';
 import type { IAccessControl } from '../../../access/index.js';
 import { hashEmail as hash } from '../../../../shared/email-identity.js';
 import { AccessUnreadableError } from '../../../access-model/index.js';
@@ -1122,6 +1123,45 @@ describe('a move out of a folder the person may not write', () => {
     const [user] = await states(svc, USER.email);
     expect(user.viewerApprovalLeavesWaiting).toBeUndefined();
     expect(viewerFinishesApproval(user)).toBe(true);
+  });
+
+  it('withholds Update from the source owner while their approval leaves the move waiting', async () => {
+    // `updateFromTarget` refuses whoever the detail's `viewerCanUpdate` refuses.
+    const svc = makeMoveService([]);
+    const canUpdate = async (who: typeof USER) =>
+      computeViewerCanUpdate({
+        state: 'open',
+        authorId: AUTHOR_HASH,
+        viewerEmail: who.email,
+        viewerCanBypassMerge: false,
+        approvals: await states(svc, who.email),
+      });
+    expect(await canUpdate(OWNER)).toBe(false);
+    // Not a refusal of everyone: a writer of both ends finishes the move by
+    // approving, so may apply it, so may update it.
+    expect(await canUpdate(ADMIN)).toBe(true);
+    // Once the owner has approved, their own reading still waits on the
+    // destination's owners.
+    await approve(svc, OWNER);
+    expect(await canUpdate(OWNER)).toBe(false);
+  });
+
+  it('lets a moved file be declined by the writers of where it lands, not by the source writer alone', async () => {
+    const svc = makeMoveService([]);
+    const [owner] = await states(svc, OWNER.email);
+    // The route restores the file's path, and asks write on it.
+    expect(owner.viewerCanApprove).toBe(true);
+    expect(owner.viewerCanDecline).toBe(false);
+    expect(viewerMayDecline(owner)).toBe(false);
+    const [user] = await states(svc, USER.email);
+    expect(user.viewerCanApprove).toBe(false);
+    expect(viewerMayDecline(user)).toBe(true);
+    const [admin] = await states(svc, ADMIN.email);
+    expect(viewerMayDecline(admin)).toBe(true);
+    // A file that is not moved carries no separate answer: approve and decline are one rule.
+    const [plain] = await states(svc, USER.email, [file({ path: 'QA-Apply/Open/a.md' })]);
+    expect(plain.viewerCanDecline).toBeUndefined();
+    expect(viewerMayDecline(plain)).toBe(true);
   });
 
   it('lets the source owner finish a move into a folder nobody can approve', async () => {

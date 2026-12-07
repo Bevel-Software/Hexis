@@ -519,6 +519,10 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
         inMergeGate: ends.some((e) => hasApprovers(e.side)),
         viewerCanApprove,
         ...(leavesWaiting ? { viewerApprovalLeavesWaiting: true as const } : {}),
+        // Declining takes the file out at its path, which is what
+        // `revertChangeRequestFile` asks write on: the source's writer alone
+        // may approve the move but not decline it.
+        ...(source ? { viewerCanDecline: writes(file.path) } : {}),
       };
     });
   }

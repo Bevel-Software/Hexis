@@ -463,6 +463,19 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
     expect(approvalsApi.revertPrFile).not.toHaveBeenCalled();
   });
 
+  it('offers a moved file’s source writer Approve but neither Decline nor Revert file…', async () => {
+    // They may approve the move (the source's consent) but not write where it
+    // lands, and declining restores that path: the route would answer 403.
+    detailMock.fetchPrDetail.mockResolvedValue(
+      detailWith([approval({ viewerCanApprove: true, viewerApprovalLeavesWaiting: true, viewerCanDecline: false })]),
+    );
+    render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
+    expect(await screen.findByRole('button', { name: 'Approve this file' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Decline this file' })).not.toBeInTheDocument();
+    fireEvent.contextMenu(screen.getByTitle('Docs/a.md'));
+    expect(screen.queryByRole('menuitem', { name: 'Revert file…' })).not.toBeInTheDocument();
+  });
+
   it('offers no Decline to a viewer who cannot approve the file', async () => {
     detailMock.fetchPrDetail.mockResolvedValue(detailWith([approval({})]));
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);

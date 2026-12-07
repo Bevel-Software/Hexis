@@ -3505,9 +3505,13 @@ export class VersionControlService implements IVersionControlService {
    * reviewer's verb. Accept-or-revert per file is how a reviewer takes the
    * good half of a proposal without rejecting the whole thing.
    *
-   * Authority: exactly the approval predicate — an eligible approver for the
-   * file per the access tree on `origin/<base>`. Declining takes the same
-   * permission as accepting.
+   * Authority: write on the file's path per the access tree on
+   * `origin/<base>` — for a file that is not moved, exactly the approval
+   * predicate, so declining takes the same permission as accepting. A MOVED
+   * file is approved by its previous path's writers too, but declining
+   * restores only its path: the request still deletes the previous path,
+   * gated as any deletion is. The detail's
+   * `viewerCanDecline` reports this rule for a moved file.
    *
    * When the LAST file is reverted the request proposes nothing: it closes
    * itself and its source branch is retired, exactly as a merge would have
@@ -3549,15 +3553,15 @@ export class VersionControlService implements IVersionControlService {
       throw new VersionControlDomainError('That file is not part of this change request.', 422);
     }
 
-    const canApprove = await this.accessControl.canWriteAtRef(
+    const canDecline = await this.accessControl.canWriteAtRef(
       ws.id,
       `origin/${baseBranch}`,
       user.email,
       repoRelPath,
     );
-    if (canApprove !== true) {
+    if (canDecline !== true) {
       throw new VersionControlDomainError(
-        'Only an eligible approver of this file can revert it — declining takes the same permission as accepting.',
+        'Only someone who may write this file can decline it.',
         403,
       );
     }

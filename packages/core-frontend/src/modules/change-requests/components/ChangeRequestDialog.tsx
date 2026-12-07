@@ -6,6 +6,7 @@ import {
   type PullRequestSummary,
   type UpdateChangeRequestInput,
   viewerFinishesApproval,
+  viewerMayDecline,
 } from '@bevel-software/platform-shared';
 import '../change-requests.css';
 import { Banner, Button, Surface, TextAreaField, TextField } from '../../../shared/components';
@@ -817,6 +818,8 @@ export function ChangeRequestDialog({
     : hasOwnApproval(selectedApproval, viewerEmail)
       ? 'undo'
       : 'approve';
+  /** Decline is its own question: a moved file's source writer may approve it, not decline it. */
+  const canDeclineSelected = selectedApproval !== undefined && viewerMayDecline(selectedApproval);
 
   /** Files waiting on THIS viewer — theirs to approve and not yet approved. */
   const mine = useMemo(
@@ -1433,8 +1436,10 @@ export function ChangeRequestDialog({
               {/* Approve's counterpart, beside it: the tree's right-click
                   "Revert file…" was the only way to say no to one file, and
                   nobody found it. Same verb, same gate (a changed file the
-                  viewer may approve), same armed second click. */}
-              {headerVerb && (
+                  viewer may decline: `viewerMayDecline`, which for a moved
+                  file is write on its path, not the approval rule), same
+                  armed second click. */}
+              {canDeclineSelected && (
                 <Button
                   variant="danger"
                   size="tiny"
