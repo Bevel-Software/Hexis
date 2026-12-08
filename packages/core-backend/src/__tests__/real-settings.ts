@@ -25,8 +25,10 @@ import { DeploymentSettingsService } from '../modules/settings/deployment-settin
  * key's, a delete by key (every value the statement binds is taken as a key),
  * the conditional delete and update that match on key AND value, and a
  * transaction, whose statements run on the same table and are undone if
- * one fails. It is not a SQL engine: a statement of another shape is not
- * modelled.
+ * one fails. The undo restores the whole table as it was when the
+ * transaction began, so it matches Postgres only while no other write lands
+ * during the transaction; no suite here runs two at once. It is not a SQL
+ * engine: a statement of another shape is not modelled.
  * `real-settings.test.ts` drives each of these through the service.
  */
 export function realDeploymentSettings(env: NodeJS.ProcessEnv = {}): Settings {
