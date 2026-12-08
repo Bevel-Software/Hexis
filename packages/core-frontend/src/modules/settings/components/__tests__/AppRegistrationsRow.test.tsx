@@ -369,6 +369,8 @@ describe('the menu', () => {
     // The confirm closes on its answer; the registration's line waits, its menu off.
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New secret' })).toBeNull());
     expect(within(row).getByTestId('secret-line')).toHaveTextContent('Working…');
+    // Read out, not only drawn: the dialog that had focus is gone.
+    expect(within(row).getByTestId('secret-line')).toHaveAttribute('role', 'status');
     expect(within(row).getByRole('button', { name: `More actions for ${SOON.name}` })).toBeDisabled();
     await act(async () => answer.resolve(json({ error: 'x' }, 500)));
     expect(within(row).getByRole('alert')).toHaveTextContent('Could not do that. Try again.');

@@ -319,7 +319,8 @@ function RegistrationItem({
           {name}
         </div>
         <div
-          role={failed ? 'alert' : undefined}
+          // A live line: what an action did to it ("Working…", "Extended to…") is read out; a failure at once.
+          role={failed ? 'alert' : 'status'}
           className={cn('text-meta text-ink-muted', tone)}
           data-testid="secret-line"
         >
