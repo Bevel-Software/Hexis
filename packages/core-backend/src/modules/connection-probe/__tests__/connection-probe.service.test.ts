@@ -216,6 +216,23 @@ describe('ConnectionProbeService: what the probe concludes', () => {
       expect(r?.detail).toMatch(/isn't set yet/);
       expect(fetch).not.toHaveBeenCalled();
     });
+
+    it('an empty stored value, for a declared probe and an mcp.json url', async () => {
+      setEnv(utcpNamespacedKey('acme', 'API_KEY'));
+      setEnv(utcpNamespacedKey('acme', 'HOST'));
+      const probe = build({ type: 'http', healthCheck: DECLARED_PROBE }, async () => '');
+      const server = build({ type: 'mcp', callTemplate: TEMPLATED_HOST }, async () => '');
+
+      const r1 = await probe.probe('u1', 'a@b.c', 'acme');
+      const r2 = await server.probe('u1', 'a@b.c', 'acme');
+
+      expect(r1?.status).toBe('unverifiable');
+      expect(r1?.detail).toMatch(/isn't set yet/);
+      expect(r2?.status).toBe('unverifiable');
+      expect(r2?.detail).toMatch(/isn't set yet/);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(registerManualMock).not.toHaveBeenCalled();
+    });
   });
 
   it('is unverifiable, not ok, for an http tool that declares no probe', async () => {
