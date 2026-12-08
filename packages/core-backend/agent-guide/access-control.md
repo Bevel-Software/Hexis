@@ -152,7 +152,13 @@ group source (`synced-groups.yaml` when groups are synced, `groups.yaml`
 otherwise) says who is in each group, the person you are helping included. It
 does not judge one named person for you. Then name the people: who can do it
 now and, for a move or a rule change, who gains and who loses. When they
-already have it, say so and change nothing.
+already have it, say so and stop: offer no change to rules that do what they
+asked.
+
+**Approving a change takes `write`, not `owner`.** One person who may write
+the file is enough: anyone under `write`, group and role members and the
+person you are helping included. A moved file also takes a writer of the
+path it leaves.
 
 ### Direct writes vs change requests
 
@@ -161,7 +167,7 @@ already have it, say so and change nothing.
   request when in doubt, when the change is large, or when it touches content
   they do not own.
 - Without that access, the change goes through a **draft and a change
-  request**, approved by an owner or writer of each affected file that has one.
+  request**, approved by a writer of each affected file that has one.
   Agents carry exactly their user's access, never more.
 - **Check `canWrite` before offering a direct write.** `list_skills` reports
   it for a skill's `SKILL.md`; `get_skill` for every file of the skill (or, with
@@ -170,6 +176,5 @@ already have it, say so and change nothing.
   branch you read. `false` means use a draft and a change request. A read-only
   connection gets `false` everywhere and can do neither. To explain a verdict,
   call `file_stat` on `{{defaultBranch}}` with `explainAccess: true`: it says
-  why, and, when you may manage that path's access, who holds each verb (who
-  can approve). For `roles.yaml`, `false` means an Admin's change, not a
-  request.
+  why, and, when you may manage that path's access, who holds each verb. For
+  `roles.yaml`, `false` means an Admin's change, not a request.
