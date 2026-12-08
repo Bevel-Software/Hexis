@@ -3,6 +3,7 @@
 ```text
 {{kbDirName}}/
 ├── {{knowledgeBaseDir}}/        ← the knowledge itself; organise it however suits you
+│   └── personal/<email part>-<id>/  ← one per person: their private knowledge
 ├── {{skillsDir}}/               ← shared skills, organised by who owns them
 ├── {{pluginsDir}}/              ← one folder per plugin: its tools, and links to skills
 ├── roles.yaml            ← who holds which role
@@ -37,7 +38,7 @@ platform reads:
 {{pluginsDir}}/<Plugin>/mcp.json                     its MCP servers
 {{pluginsDir}}/<Plugin>/software.bevel.hexis/tools/  its `.tool` manuals
 {{pluginsDir}}/<Plugin>/access.md                    who can read and write the plugin
-{{pluginsDir}}/personal-<id>/…                       one per person: private
+{{pluginsDir}}/personal/<email part>-<id>/…          one per person, their skills and tools: private
 ```
 
 **The manifest's `name` is the plugin.** It is a kebab-case identifier
@@ -82,7 +83,7 @@ it is listed only when it also has an `access.md`. Writing files into a new
 name under `{{pluginsDir}}/` makes neither: on a protected branch it is
 refused, and on a draft it makes a folder that is not a plugin. Use:
 
-- `my_plugin`: the user's personal plugin, `{{pluginsDir}}/personal-<id>/`,
+- `my_plugin`: the user's personal plugin, `{{pluginsDir}}/personal/<email part>-<id>/`,
   created on first use. Only its owner can read it, admins included, and it is
   never listed as a plugin. Their own skills go in its `skills/` folder, each in
   a folder with a `SKILL.md`. A note or any other document goes under

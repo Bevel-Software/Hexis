@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { PERSONAL_PLUGIN_PREFIX, pluginManifestName } from '@bevel-software/platform-shared';
+import { PERSONAL_DIR, PERSONAL_PLUGIN_PREFIX, isReservedPersonalPluginName, pluginManifestName } from '@bevel-software/platform-shared';
 import { Banner, Button, Dialog, TextField } from '../../../shared/components';
 import { renamePlugin, type PluginSummary } from '../services/plugins.api';
 import { useLibraryToast } from '../state/toast.context';
@@ -45,8 +45,8 @@ export function RenamePluginDialog({
     ? null
     : !IDENTIFIER_RE.test(trimmedName)
       ? 'Lowercase letters, digits and single hyphens, like sales-team.'
-      : trimmedName.startsWith(PERSONAL_PLUGIN_PREFIX)
-        ? `"${PERSONAL_PLUGIN_PREFIX}" is reserved for personal folders. Pick another identifier.`
+      : isReservedPersonalPluginName(trimmedName)
+        ? `"${PERSONAL_DIR}" and "${PERSONAL_PLUGIN_PREFIX}" are reserved for personal folders. Pick another identifier.`
         : pluginManifestName(trimmedName) !== trimmedName
           ? 'Too long: an identifier is at most 64 characters.'
           : null;

@@ -87,7 +87,12 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
 });
 
 /**
- * Every core section at once: what `section: "all"` returns. 24,225 since
+ * Every core section at once: what `section: "all"` returns. 24,325 since
+ * `where-a-new-file-goes` sends what a person calls private to their personal
+ * knowledge folder without a question, and says the agent chooses every
+ * other place and asks only about the business (about 100: most people do not
+ * know there are folders behind the chat, and the rule it replaces made the
+ * agent ask them for one); 24,225 since
  * `tool-manuals` says how a tool returns a file as text (about 120); 24,100 since
  * `drafts-and-change-requests` said a refused sync names in `stuck` the files
  * whose save never landed (about 25: without a screen for such saves, that
@@ -122,7 +127,7 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
  * README); 23,000 since the `onboarding` section (about 1,200) was added;
  * 21,500 before.
  */
-export const WHOLE_GUIDE_TOKEN_BUDGET = 24_225;
+export const WHOLE_GUIDE_TOKEN_BUDGET = 24_325;
 
 /** One task: the start section plus the sections it routes the task to. */
 export const TASK_TOKEN_BUDGET = 6_000;

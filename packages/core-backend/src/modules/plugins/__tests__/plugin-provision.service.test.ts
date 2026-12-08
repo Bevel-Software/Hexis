@@ -1,14 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { NodeFs } from '../../kb-fs/node-fs.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
 import { KbPluginSource } from '../discovery/kb-plugin-source.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_BRANCH, personalPluginFolderName } from '@bevel-software/platform-shared';
 import type { AuthUser } from '@bevel-software/platform-shared';
-import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import type { IAccessControl } from '../../access/access-control.interface.js';
-import { isPrivateAccessMd } from '../../access-model/access-grammar.js';
+import type { WorkspaceService } from '../../workspace/index.js';
+import type { IAccessControl } from '../../access/index.js';
+import { isPrivateAccessMd } from '../../access-model/index.js';
 import {
   PluginProvisionError,
   PluginProvisionService,
@@ -52,7 +52,7 @@ async function makeHarness() {
   const accessControl = { invalidate: vi.fn() } as unknown as IAccessControl;
   const events = { emit: vi.fn() };
   const kb = testKbContext({ kbDirName: KB });
-  const svc = new PluginProvisionService(workspaceService, commits, accessControl, kb, events, new KbPluginSource(new NodeFs(), kb), new NodeFs());
+  const svc = new PluginProvisionService(workspaceService, commits, accessControl, kb, events, new KbPluginSource(realDisk(), kb), realDisk());
   return { svc, dir, commits, accessControl, events, writeFile };
 }
 
@@ -503,7 +503,7 @@ describe('PluginProvisionService.deletePlugin', () => {
 
   it('never deletes a personal folder through the plugin door', async () => {
     await h.svc.ensurePersonalPlugin(USER);
-    const folder = personalPluginFolderName(USER.id);
+    const folder = 'personal/ali-u1-abcd'; // <plugins root>/personal/<email part>-<id>
     await expect(h.svc.deletePlugin(USER, folder)).rejects.toMatchObject({ status: 404 });
     await expect(fs.stat(path.join(h.dir, KB, 'Plugins', folder))).resolves.toBeDefined();
   });
@@ -530,15 +530,16 @@ describe('PluginProvisionService.deletePlugin', () => {
 describe('PluginProvisionService.ensurePersonalPlugin', () => {
   it('creates the private personal folder once, then reports it as existing', async () => {
     const h = await makeHarness();
-    const folder = personalPluginFolderName(USER.id);
+    const folder = 'personal/ali-u1-abcd'; // <plugins root>/personal/<email part>-<id>
 
     const first = await h.svc.ensurePersonalPlugin(USER);
     expect(first).toEqual({
       folder,
       path: `Plugins/${folder}`,
       skillsDir: `Plugins/${folder}/skills`,
-      name: folder,
-      displayName: folder,
+      // The identifier a personal plugin has always had: the path moved, the identity did not.
+      name: personalPluginFolderName(USER.id),
+      displayName: personalPluginFolderName(USER.id),
       created: true,
     });
     const accessMd = await fs.readFile(
@@ -575,7 +576,7 @@ describe('PluginProvisionService.ensurePersonalPlugin', () => {
 
   it('two concurrent ensures both succeed — one creates, the other reports existing', async () => {
     const h = await makeHarness();
-    const folder = personalPluginFolderName(USER.id);
+    const folder = 'personal/ali-u1-abcd'; // <plugins root>/personal/<email part>-<id>
     const [a, b] = await Promise.all([
       h.svc.ensurePersonalPlugin(USER),
       h.svc.ensurePersonalPlugin(USER),

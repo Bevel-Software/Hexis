@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  PERSONAL_DIR,
   PERSONAL_PLUGIN_PREFIX,
   PLUGIN_MANIFEST_FILE,
+  isReservedPersonalPluginName,
   isPluginIdentifier,
   pluginDisplayNameOf,
   pluginManifestName,
@@ -157,9 +159,9 @@ export class PluginRenameService {
         { kind: 'bad-name' },
       );
     }
-    if (identifierChanges && nextName.startsWith(PERSONAL_PLUGIN_PREFIX)) {
+    if (identifierChanges && isReservedPersonalPluginName(nextName)) {
       throw new PluginRenameError(
-        `The "${PERSONAL_PLUGIN_PREFIX}" namespace is reserved for personal folders. Pick another identifier.`,
+        `The name "${PERSONAL_DIR}" and the "${PERSONAL_PLUGIN_PREFIX}" namespace are reserved for personal folders. Pick another identifier.`,
         422,
         { kind: 'bad-name' },
       );

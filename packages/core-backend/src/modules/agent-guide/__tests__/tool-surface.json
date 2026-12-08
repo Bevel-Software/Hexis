@@ -341,6 +341,13 @@
       "body.src (required)"
     ]
   },
+  "my_knowledge_folder": {
+    "servedTo": [
+      "MCP",
+      "in-app agent"
+    ],
+    "arguments": []
+  },
   "my_plugin": {
     "servedTo": [
       "MCP",

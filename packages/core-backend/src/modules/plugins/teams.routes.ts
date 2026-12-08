@@ -142,5 +142,5 @@ export function createTeamsRoutes(
 
 const accessMdOf = (folder: string) => `${folder}/access.md`;
 const skillMdOf = (skillPath: string) => `${skillPath}/SKILL.md`;
-/** Under `Plugins/personal-<id>/…` — one person's space, whatever it grants. */
+/** Under `Plugins/personal/<leaf>/…` (or a legacy `Plugins/personal-<id>/…`) — one person's space, whatever it grants. */
 const inPersonalPlugin = (repoPath: string, layout: KbLayout) => personalPluginFolderOf(repoPath, layout) !== null;

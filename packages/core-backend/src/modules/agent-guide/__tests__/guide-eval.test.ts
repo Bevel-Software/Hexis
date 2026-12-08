@@ -97,7 +97,7 @@ const TASKS: Task[] = [
       ['a starter layout, one question in one place', /### A team's first project.*One question, one place/],
       ['a folder can be restricted', /Give the team's folder an `access\.md`/],
       ['search before creating', /Search first: when another team already covers a subject, link to its page/],
-      ['ask when the place is unclear', /When the place does not exist, or nothing fits, ask/],
+      ['ask about the business when the place is unclear', /When you cannot tell, ask the person about the business, not the folders/],
     ],
   },
   {

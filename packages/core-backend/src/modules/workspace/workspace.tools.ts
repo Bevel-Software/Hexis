@@ -57,6 +57,7 @@ import {
   isRepositoryOwnFile,
   repositoryOwnFileDeleteRefusal,
   entryExistsMessage,
+  PERSONAL_DIR,
   type ExistingEntryKind,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
@@ -171,8 +172,9 @@ async function assertCanRead(gate: ReadGate, wsPath: string): Promise<void> {
  * read names every subfolder. Whether a folder may be listed at all is
  * decided before this runs, by `list_files`'s read gate on the requested
  * path; a subfolder the caller may not read answers that denial when it is
- * listed itself. This is the AGENT's inclusion policy; the explorer tree
- * keeps its own (`WorkspaceService.buildFileTree`). Uses the FULL `canReadBatch`
+ * listed itself; `list_files` narrows a listing of `<root>/personal/` to
+ * the way to what the caller may read. This is the AGENT's inclusion policy;
+ * the explorer tree keeps its own (`WorkspaceService.buildFileTree`). Uses the FULL `canReadBatch`
  * (per-node frontmatter honoured), via the shared `resolveReadableMap`. One
  * batched ACL load per directory.
  */
@@ -1305,7 +1307,7 @@ export function archiveEntryJudge(
       // corrected-path reason, like any other refused entry.
       assertInsideRepo(wsPath, kb.kbDirName);
       assertNoGitInternalsSegment(wsPath);
-      assertRepoRootNameFree(wsPath, kb.kbDirName);
+      assertRepoRootNameFree(wsPath, kb.kbDirName, kb.layout.pluginsDir);
       if (ruleFileOf(wsPath, wsPath) === 'never') throw neverRefusal(wsPath);
       await also?.(wsPath);
       if (kind === 'file') return;
@@ -2242,7 +2244,7 @@ export function registerWorkspaceTools(
           // CREATES at, never on a source, so an existing reserved folder can
           // still be moved out of or deleted.
           const creates = RESERVED_ROOT_NAME_TARGETS[spec.name];
-          if (creates) assertRepoRootNameFreeArgs(normalized, kbDirName, creates);
+          if (creates) assertRepoRootNameFreeArgs(normalized, kbDirName, creates, kb.layout.pluginsDir);
           // The git folder is refused before the handler — and so before the
           // write-denial wrapper below, which would otherwise offer to propose
           // a change to it.
@@ -2778,12 +2780,29 @@ export function registerWorkspaceTools(
         (await orNotFound(dir, () => fs.readdir(dir || '.'), 'Nothing to list')) as DirEntry[],
       );
       const filtered = await filterReadableEntries(gate, dir, entries);
+      // `<root>/personal/` holds one folder per person, each named by their
+      // email part and id. The caller may read the parent, so without this it
+      // would name every person's folder: who has one, and every id. It shows
+      // only the way to what they may read below it, as the explorer tree does.
+      const rel = toKbRelative(dir, kbDirName);
+      const { knowledgeBaseDir, pluginsDir } = kb.layout;
+      let listed = filtered;
+      if (rel === `${knowledgeBaseDir}/${PERSONAL_DIR}` || rel === `${pluginsDir}/${PERSONAL_DIR}`) {
+        const tree = await ctx.workspaceService.listFilesUnder(gate.workspaceId, dir, {
+          readFilter: async (paths) => {
+            const ok = await readableFiles(gate, paths);
+            return new Map(paths.map((p) => [p, ok.has(p)]));
+          },
+        });
+        const through = new Set((tree?.children ?? []).map((c) => c.name));
+        listed = filtered.filter((e) => through.has(e.name));
+      }
       // One batch for the listing. A folder is judged at its own path, whose
       // rules (its `access.md` and those above it) are what a file added
       // directly inside it would get.
       const wsPathOf = (e: DirEntry): string => (dir ? `${dir}/${e.name}` : e.name);
-      const verdicts = await canWriteAt(ctx, filtered.map(wsPathOf));
-      return { path: a.path ?? '', entries: filtered.map((e) => ({ ...e, canWrite: verdicts.get(wsPathOf(e)) === true })) };
+      const verdicts = await canWriteAt(ctx, listed.map(wsPathOf));
+      return { path: a.path ?? '', entries: listed.map((e) => ({ ...e, canWrite: verdicts.get(wsPathOf(e)) === true })) };
     },
   });
 

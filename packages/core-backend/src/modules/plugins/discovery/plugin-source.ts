@@ -37,7 +37,7 @@ export interface DiscoveredPlugin {
   folder: string;
   /** The same folder relative to the plugins root, e.g. `GTM` or `functional/x/y`. */
   relFolder: string;
-  /** A personal folder (`Plugins/personal-<id>`): a place, not a plugin. */
+  /** A personal folder (`Plugins/personal/<email part>-<id>`, or a legacy `Plugins/personal-<id>`): a place, not a plugin. */
   personal: boolean;
   /**
    * Whether the plugin EXISTS by the index's rule. Native: its folder carries
