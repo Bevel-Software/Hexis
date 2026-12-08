@@ -338,19 +338,19 @@ describe('EmbedService: loading', () => {
   it('shows NOTHING of the file to an identity that does not resolve, but still says so', async () => {
     const { service } = build({ linkedUserId: null });
     const { token } = await service.mintToken({ accountId: 'acc-1', reference: `${REPO}#what` });
-    expect(await service.loadFile(token)).toEqual(gatedView(token, false));
+    expect(await service.loadFile(token)).toEqual(gatedView(false));
   });
 
   it('shows NOTHING of the file to a viewer who may not read it', async () => {
     const { service } = build({ canRead: false });
     const { token } = await service.mintForUser({ userId: USER.id, reference: `${REPO}#what` });
-    expect(await service.loadFile(token)).toEqual(gatedView(token, true));
+    expect(await service.loadFile(token)).toEqual(gatedView(true));
   });
 
   /**
-   * Two pages closed to the viewer answer alike: comparing them tells the
-   * viewer nothing. `linkUrl` is the one field that differs, and it carries
-   * only the token the viewer presented, which is sealed.
+   * Two pages closed to the viewer answer alike, every field of it, `linkUrl`
+   * included: comparing them tells the viewer nothing. The link page carries
+   * no token; the view adds the one it holds.
    */
   it.each([
     ['not linked', { linkedUserId: null }],
@@ -361,9 +361,10 @@ describe('EmbedService: loading', () => {
     const p = await service.mintToken({ accountId: 'acc-1', reference: REPO });
     const q = await service.mintToken({ accountId: 'acc-1', reference: `${other}#intro` });
     const [viewP, viewQ] = [await service.loadFile(p.token), await service.loadFile(q.token)];
-    expect(viewP.linkUrl).toBe(`https://hexis.example/embed/link?token=${encodeURIComponent(p.token)}`);
-    expect(viewQ.linkUrl).toBe(`https://hexis.example/embed/link?token=${encodeURIComponent(q.token)}`);
-    expect({ ...viewP, linkUrl: '' }).toEqual({ ...viewQ, linkUrl: '' });
+    expect(p.token).not.toBe(q.token);
+    expect(viewP).toEqual(viewQ);
+    expect(JSON.stringify(viewP)).toBe(JSON.stringify(viewQ));
+    expect(viewP.linkUrl).toBe('https://hexis.example/embed/link');
   });
 
   it('never reports write access without read access', async () => {
@@ -423,12 +424,12 @@ describe('EmbedService: loading', () => {
 });
 
 /** What a viewer who is not linked, or may not read, is answered — for any page. */
-function gatedView(token: string, linked: boolean) {
+function gatedView(linked: boolean) {
   return {
     linked,
     canRead: false,
     canWrite: false,
-    linkUrl: `https://hexis.example/embed/link?token=${encodeURIComponent(token)}`,
+    linkUrl: 'https://hexis.example/embed/link',
     appUrl: 'https://hexis.example/',
     kbDirName: KB,
     branch: BRANCH,
@@ -591,8 +592,8 @@ describe('EmbedService: a viewer who may not read hears nothing about the page',
       for (const reference of ['hx-merger-target', CLOSED]) {
         const { token } = await service.mintToken({ accountId: 'acc-1', reference });
         const view = await service.loadFile(token);
-        expect(view).toEqual(gatedView(token, opts.linkedUserId !== null));
-        answers.push({ ...view, linkUrl: '' });
+        expect(view).toEqual(gatedView(opts.linkedUserId !== null));
+        answers.push(view);
       }
     }
     expect(answers[0]).toEqual(answers[1]);

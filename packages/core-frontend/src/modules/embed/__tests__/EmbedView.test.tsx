@@ -70,7 +70,7 @@ function gated(linked: boolean): EmbedGatedView {
     linked,
     canRead: false,
     canWrite: false,
-    linkUrl: 'https://hexis.example/embed/link?token=tok',
+    linkUrl: 'https://hexis.example/embed/link',
     appUrl: 'https://hexis.example/',
     kbDirName: KB,
     branch: 'main',
@@ -449,6 +449,11 @@ describe('a viewer without write access', () => {
 });
 
 describe('a viewer who cannot read the page, or is not linked', () => {
+  /**
+   * The gated answer names the link page without a token, so that it is the
+   * same for every page; the link the viewer follows carries the token the
+   * view holds, which the link page needs to know which account to link.
+   */
   it('is sent to sign in, with no content shown', async () => {
     api.loadEmbed.mockResolvedValue(gated(false));
     mount();

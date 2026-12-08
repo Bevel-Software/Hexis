@@ -73,6 +73,17 @@ function absolute(pathOrUrl: string): string {
 }
 
 /**
+ * The account-linking address with the token this view holds. The load's
+ * gated answer names the link page without a token, so that it is the same
+ * for every page the viewer may not see; the token is added here.
+ */
+function linkAddress(linkUrl: string, token: string): string {
+  const url = new URL(absolute(linkUrl));
+  url.searchParams.set('token', token);
+  return url.toString();
+}
+
+/**
  * ONE knowledge-base page, rendered inside somebody else's frame — an MCP
  * App's sandbox in a chat, an Atlassian issue panel.
  *
@@ -575,7 +586,7 @@ export function EmbedView() {
     return (
       <EmbedNotice>
         Sign in to see this page.{' '}
-        <EmbedLink href={view.linkUrl} onOpen={() => setAwaitingLink(true)}>
+        <EmbedLink href={linkAddress(view.linkUrl, token)} onOpen={() => setAwaitingLink(true)}>
           Link your account
         </EmbedLink>
         {awaitingLink && (

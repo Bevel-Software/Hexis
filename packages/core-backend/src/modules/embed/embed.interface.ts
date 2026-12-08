@@ -33,15 +33,15 @@ export interface EmbedTokenResult {
  * What `GET /api/embed/load` answers a viewer who is not linked, or may not
  * read the file: the status the view needs for its prompt and nothing derived
  * from the file — no name, no path, no address of the page, no kind of file.
- * It is the same for every page such a viewer may not read; `linkUrl` carries
- * only the token the viewer presented.
+ * It is the same for every page such a viewer may not read, `linkUrl`
+ * included.
  */
 export interface EmbedGatedView {
   /** Whether the token's identity resolved to a Hexis user at all. */
   linked: boolean;
   canRead: false;
   canWrite: false;
-  /** Where to send an unlinked viewer to link their account. */
+  /** The account-linking page, with no token: the view adds the one it holds. */
   linkUrl: string;
   /** The app's home address, never the page's. */
   appUrl: string;

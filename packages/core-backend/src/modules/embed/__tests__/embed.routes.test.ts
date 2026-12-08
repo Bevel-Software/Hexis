@@ -418,7 +418,7 @@ describe('a viewer who may not read the embedded page, through the routes', () =
       linked: opts.linked,
       canRead: false,
       canWrite: false,
-      linkUrl: `https://hexis.example/embed/link?token=${encodeURIComponent(token)}`,
+      linkUrl: 'https://hexis.example/embed/link',
       appUrl: 'https://hexis.example/',
       kbDirName: KB,
       branch: TEST_BRANCH_MODEL.defaultBranch,
@@ -438,6 +438,7 @@ describe('a viewer who may not read the embedded page, through the routes', () =
       content: '# Merger\n',
       contentIsText: true,
       canRead: true,
+      linkUrl: `https://hexis.example/embed/link?token=${encodeURIComponent(token)}`,
     });
   });
 

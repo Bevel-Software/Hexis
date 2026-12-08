@@ -272,20 +272,22 @@ export class EmbedService implements IEmbedService {
   async loadFile(token: string): Promise<EmbedFileView> {
     const claims = this.verifyToken(token);
     const { linked, canRead, canWrite } = await this.resolveIdentity(claims);
-    const linkUrl = `${this.config.publicFrontendUrl}/embed/link?token=${encodeURIComponent(token)}`;
+    const linkPage = `${this.config.publicFrontendUrl}/embed/link`;
 
     // Default-deny, exactly as the app does: nothing about the file leaves
     // the backend until the token's identity resolves AND may read it — not
     // its text, and not its name, path, address or kind either. The gated
     // view carries only the status the page needs for its prompt, built
     // before anything is derived from the path, so it is the same for every
-    // page this viewer may not read.
+    // page this viewer may not read. That includes `linkUrl`: the link page
+    // without the token (which differs per page); the view adds the token it
+    // already holds when it opens the link.
     if (!linked || !canRead) {
       return {
         linked,
         canRead: false,
         canWrite: false,
-        linkUrl,
+        linkUrl: linkPage,
         appUrl: this.appHomeUrl(),
         kbDirName: this.config.kbDirName,
         branch: this.kb.defaultBranch,
@@ -306,7 +308,7 @@ export class EmbedService implements IEmbedService {
       linked: true,
       canRead: true,
       canWrite,
-      linkUrl,
+      linkUrl: `${linkPage}?token=${encodeURIComponent(token)}`,
     };
 
     // A renderer that reads BYTES is handed none here — it fetches them from

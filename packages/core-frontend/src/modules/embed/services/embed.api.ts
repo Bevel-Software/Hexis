@@ -23,6 +23,7 @@ export interface EmbedGatedView {
   linked: boolean;
   canRead: false;
   canWrite: false;
+  /** The account-linking page, with no token: the view adds the one it holds. */
   linkUrl: string;
   /** The app's home, never the page's address. */
   appUrl: string;
