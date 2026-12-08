@@ -58,10 +58,11 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
   // 2,525 since it says which writes to a path you cannot read get
   // `read_file`'s refusal instead of `write-denied` (`edit_file` and a copy's
   // or move's source): an agent told otherwise reads the wrong answer as a
-  // proposable write. SECTION_TOKEN_BUDGET (2,500) before. 2,575 since it
-  // says outright that approving a change takes `write`, not `owner`: agents
+  // proposable write. SECTION_TOKEN_BUDGET (2,500) before. 2,600 since it
+  // says outright that approving a change takes `write`, not `owner`, and
+  // that a moved file also takes a writer of the path it leaves: agents
   // asked who may approve named the owner alone and left the writers out.
-  'access-control': 2_575,
+  'access-control': 2_600,
   'drafts-and-change-requests': SECTION_TOKEN_BUDGET,
   skills: SECTION_TOKEN_BUDGET,
   tools: SECTION_TOKEN_BUDGET,
@@ -89,11 +90,11 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
 });
 
 /**
- * Every core section at once: what `section: "all"` returns. 24,375 since
+ * Every core section at once: what `section: "all"` returns. 24,400 since
  * `access-control` says that approving a change takes `write`, not `owner`,
- * and that rules which already do what was asked get no change offered (about
- * 50: agents asked who may approve named the owner alone, and left the asking
- * writer out); 24,325 since
+ * with the one more approval a moved file takes, and that rules which already
+ * do what was asked get no change offered (about 65: agents asked who may
+ * approve named the owner alone, and left the asking writer out); 24,325 since
  * `where-a-new-file-goes` sends what a person calls private to their personal
  * knowledge folder without a question, and says the agent chooses every
  * other place and asks only about the business (about 100: most people do not
@@ -133,7 +134,7 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
  * README); 23,000 since the `onboarding` section (about 1,200) was added;
  * 21,500 before.
  */
-export const WHOLE_GUIDE_TOKEN_BUDGET = 24_375;
+export const WHOLE_GUIDE_TOKEN_BUDGET = 24_400;
 
 /** One task: the start section plus the sections it routes the task to. */
 export const TASK_TOKEN_BUDGET = 6_000;

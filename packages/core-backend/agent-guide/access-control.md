@@ -157,7 +157,8 @@ asked.
 
 **Approving a change takes `write`, not `owner`.** One person who may write
 the file is enough: anyone under `write`, group and role members and the
-person you are helping included.
+person you are helping included. A moved file also takes a writer of the
+path it leaves.
 
 ### Direct writes vs change requests
 
