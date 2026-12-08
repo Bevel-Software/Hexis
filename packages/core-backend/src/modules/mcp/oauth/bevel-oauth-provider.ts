@@ -52,7 +52,7 @@ const CODE_TTL_MS = 60_000; // exchanged within seconds of Finish
  * token's later replay fail. Sixty seconds is the window Okta allows at most
  * and Auth0 recommends for exactly this case.
  */
-const REFRESH_REUSE_GRACE_MS = 60_000;
+export const REFRESH_REUSE_GRACE_MS = 60_000;
 /**
  * How often, at most, one process stamps an agent connection's `last_used_at`.
  * The Audit log shows the instant relatively ("4 minutes ago"), so a minute's
@@ -131,7 +131,9 @@ export class BevelOAuthProvider implements OAuthServerProvider {
       .from(oauthClients)
       .where(eq(oauthClients.clientId, clientId))
       .limit(1);
-    if (!row) return undefined;
+    // A registration an admin removed is no client at all: its secret is gone
+    // too, and rebuilt without one it would authenticate by its ID alone.
+    if (!row || isRemovedRegistration(row.metadata)) return undefined;
     // `metadata` snapshots the full registration object minus the secret, so
     // rebuilding is a spread; only the secret needs decrypting back in (the
     // SDK's token-endpoint client auth compares it in plaintext).
@@ -381,6 +383,9 @@ export class BevelOAuthProvider implements OAuthServerProvider {
     // would have every one of them wait out the connect timeout.
     await this.pruneTokenTables(now.getTime());
     const { consumed, tokens, replayed } = await this.deps.db.transaction(async (tx) => {
+      // First, before any token row is touched: the same lock order as a
+      // removal (client, then tokens), so the two cannot deadlock.
+      await this.lockLiveClient(tx, clientId);
       let row = rotatedAgoMs === null ? await this.retireFresh(tx, hash, clientId, now) : undefined;
       let replayed = rotatedAgoMs !== null;
       if (!row) {
@@ -594,8 +599,10 @@ export class BevelOAuthProvider implements OAuthServerProvider {
    * @param connectionId The agent connection the pair belongs to, when the
    *   caller already holds one (a refresh: the consumed token's). Absent on a
    *   first mint, which finds or makes the live connection for (user, client).
-   * @param tx The transaction the insert belongs to, when the mint must land
-   *   with the statement that consumed the token it replaces (a refresh).
+   * @param tx The refresh's transaction, which already holds the client's
+   *   lock (`lockLiveClient`): the insert lands with the statement that
+   *   consumed the token it replaces. Absent on a first mint, which opens
+   *   its own transaction and takes the lock in it.
    * @param choice The consent's "Connect as" choice, recorded on the
    *   connection the pair is bound to (both null: Myself; `agentPath` only
    *   for a code minted before bots). Only a first mint —
@@ -617,22 +624,34 @@ export class BevelOAuthProvider implements OAuthServerProvider {
     const accessToken = this.deps.tokenPrefix + randomBytes(TOKEN_BYTES).toString('base64url');
     const refreshToken = this.refreshPrefix + randomBytes(TOKEN_BYTES).toString('base64url');
     const now = Date.now();
-    // A mint of its own (a sign-in) prunes here; a refresh pruned before its
-    // transaction opened.
-    if (!tx) await this.pruneTokenTables(now);
-    const boundTo = connectionId ?? (await this.ensureConnection(userId, clientId, choice));
-    const sink: Tx | Database = tx ?? this.deps.db;
-    await sink.insert(oauthTokens).values({
-      accessTokenHash: hashToken(accessToken),
-      refreshTokenHash: hashToken(refreshToken),
-      clientId,
-      userId,
-      connectionId: boundTo,
-      scope,
-      resource,
-      expiresAt: new Date(now + ACCESS_TTL_MS),
-      refreshExpiresAt: new Date(now + REFRESH_TTL_MS),
-    });
+    const mint = async (sink: Tx) => {
+      const boundTo = connectionId ?? (await this.ensureConnection(userId, clientId, choice, sink));
+      await sink.insert(oauthTokens).values({
+        accessTokenHash: hashToken(accessToken),
+        refreshTokenHash: hashToken(refreshToken),
+        clientId,
+        userId,
+        connectionId: boundTo,
+        scope,
+        resource,
+        expiresAt: new Date(now + ACCESS_TTL_MS),
+        refreshExpiresAt: new Date(now + REFRESH_TTL_MS),
+      });
+    };
+    if (tx) {
+      // A refresh: its transaction took the client's lock as its first
+      // statement, and it pruned before the transaction opened.
+      await mint(tx);
+    } else {
+      // A mint of its own (a sign-in) prunes here, then locks the client
+      // before it finds or makes the connection: a mint refused for a removed
+      // client leaves no connection behind either.
+      await this.pruneTokenTables(now);
+      await this.deps.db.transaction(async (own) => {
+        await this.lockLiveClient(own, clientId);
+        await mint(own);
+      });
+    }
     return {
       access_token: accessToken,
       token_type: 'Bearer',
@@ -640,6 +659,22 @@ export class BevelOAuthProvider implements OAuthServerProvider {
       refresh_token: refreshToken,
       ...(scope ? { scope } : {}),
     };
+  }
+
+  /**
+   * Every pair is inserted in a transaction that first takes this share lock
+   * on its client's row, and none is inserted for a client an admin removed.
+   * A removal updates that row before it revokes the client's tokens, so it
+   * either waits for a mint in flight and then revokes the pair it made, or
+   * lands first and the mint is refused: no pair outlives the removal.
+   */
+  private async lockLiveClient(tx: Tx, clientId: string): Promise<void> {
+    const [row] = await tx
+      .select({ metadata: oauthClients.metadata })
+      .from(oauthClients)
+      .where(eq(oauthClients.clientId, clientId))
+      .for('share');
+    if (!row || isRemovedRegistration(row.metadata)) throw new InvalidGrantError('The client was removed');
   }
 
   /**
@@ -781,8 +816,13 @@ export class BevelOAuthProvider implements OAuthServerProvider {
    * `undefined` (a refresh of a token from before connections existed)
    * leaves a found row's choice as it is.
    */
-  private async ensureConnection(userId: string, clientId: string, choice?: ConnectionChoiceColumns): Promise<string> {
-    const [client] = await this.deps.db
+  private async ensureConnection(
+    userId: string,
+    clientId: string,
+    choice?: ConnectionChoiceColumns,
+    sink: Tx | Database = this.deps.db,
+  ): Promise<string> {
+    const [client] = await sink
       .select({ clientName: oauthClients.clientName })
       .from(oauthClients)
       .where(eq(oauthClients.clientId, clientId))
@@ -790,7 +830,7 @@ export class BevelOAuthProvider implements OAuthServerProvider {
     const clientName = client?.clientName ?? null;
     const agentKey = agentKeyFor(clientName, clientId);
     const live = () =>
-      this.deps.db
+      sink
         .select({ id: agentConnections.id })
         .from(agentConnections)
         .where(
@@ -803,7 +843,7 @@ export class BevelOAuthProvider implements OAuthServerProvider {
         .limit(1);
     const choose = async (id: string): Promise<string> => {
       if (choice !== undefined) {
-        await this.deps.db
+        await sink
           .update(agentConnections)
           .set({ botUserId: choice.botUserId, agentPath: choice.agentPath })
           .where(eq(agentConnections.id, id));
@@ -812,7 +852,7 @@ export class BevelOAuthProvider implements OAuthServerProvider {
     };
     const [existing] = await live();
     if (existing) return choose(existing.id);
-    const [inserted] = await this.deps.db
+    const [inserted] = await sink
       .insert(agentConnections)
       .values({
         userId,
@@ -849,6 +889,17 @@ interface ConnectionChoiceColumns {
 export function agentKeyFor(clientName: string | null, clientId: string): string {
   const folded = (clientName ?? '').trim().toLowerCase();
   return folded || clientId;
+}
+
+/**
+ * The key in a client's `metadata` that marks it removed by an admin (see
+ * `app-registrations.service.ts`). The row stays, because its connections'
+ * history hangs off it; the client stops existing for sign-in.
+ */
+export const REMOVED_AT_KEY = 'removed_at';
+
+export function isRemovedRegistration(metadata: unknown): boolean {
+  return typeof metadata === 'object' && metadata !== null && REMOVED_AT_KEY in metadata;
 }
 
 function hashToken(plaintext: string): string {

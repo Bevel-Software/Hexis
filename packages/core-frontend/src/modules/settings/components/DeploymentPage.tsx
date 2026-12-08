@@ -6,6 +6,7 @@ import { useSetupStatus } from '../../setup';
 import { SetupScreen } from '../../setup/components/SetupScreen';
 import { useAppRegistry } from '../../../core/registry';
 import { AgentInstructionsCard } from './AgentInstructionsCard';
+import { AppRegistrationsRow } from './AppRegistrationsRow';
 
 /**
  * Deployment settings, routed at `/deployment` — the first-run setup screen
@@ -49,14 +50,20 @@ export function DeploymentPage() {
     );
   }
 
-  // What every connecting agent is told about this knowledge base. A
-  // workspace setting, so it sits with the other workspace settings and not on
-  // the page each member opens to connect their own agent. Core's last row:
-  // only a distribution's panel comes after it. It needs no settings, so it is
-  // there when they cannot be read. It waits for their first answer, though:
-  // shown while they load, it would move into the form's column when they
-  // arrive and start again, losing a row opened or an edit begun meanwhile.
-  const agentInstructions = <AgentInstructionsCard />;
+  // What every connecting agent is told about this knowledge base, then the
+  // app registrations (the clients that sign in with a secret). Workspace
+  // settings, so they sit with the other workspace settings and not on the
+  // page each member opens to connect their own agent. Core's last rows: only
+  // a distribution's panel comes after them. They need no settings, so they
+  // are there when those cannot be read. They wait for their first answer,
+  // though: shown while they load, they would move into the form's column
+  // when it arrives and start again, losing a row opened or an edit begun.
+  const agentInstructions = (
+    <>
+      <AgentInstructionsCard />
+      <AppRegistrationsRow />
+    </>
+  );
 
   // One column of closed rows, no outer card, as on External agent access: the
   // page fits one screen until a row is opened.
@@ -94,7 +101,7 @@ export function DeploymentPage() {
             trailingRows={agentInstructions}
           />
       ) : (
-        loaded && <div className="mt-6">{agentInstructions}</div>
+        loaded && <div className="mt-6 space-y-3">{agentInstructions}</div>
       )}
 
       {/* The distribution's panel, last on the page and outside every

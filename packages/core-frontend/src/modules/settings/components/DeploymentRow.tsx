@@ -68,7 +68,11 @@ export function DeploymentRow({
         if (details.open) details.querySelector('summary')?.scrollIntoView?.({ block: 'nearest' });
       }}
       summary={
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-3">
+        // From `sm` up the status sits at the right of the title while it fits
+        // there. One that does not wraps onto its own line under the title,
+        // from the left (`justify-between` starts a line's only item at its
+        // start), so a long status never squeezes the title.
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-3">
           <span id={titleId} className="min-w-0">
             {title}
           </span>
@@ -76,15 +80,15 @@ export function DeploymentRow({
             <span
               data-testid="row-status"
               className={cn(
-                'flex min-w-0 items-start gap-1.5 text-meta font-normal group-open/more:hidden sm:ml-auto sm:items-center sm:text-right',
-                status.waits ? 'text-ink' : 'text-ink-muted',
+                'flex min-w-0 items-start gap-1.5 text-meta font-normal group-open/more:hidden',
+                status.danger ? 'font-medium text-danger' : status.waits ? 'text-ink' : 'text-ink-muted',
               )}
             >
               {status.waits && (
                 <span
                   aria-hidden
                   data-testid="row-status-dot"
-                  className="mt-1.5 inline-block h-1.5 w-1.5 flex-none rounded-full bg-wait sm:mt-0"
+                  className="mt-1.5 inline-block h-1.5 w-1.5 flex-none rounded-full bg-wait"
                 />
               )}
               <span className="min-w-0 [overflow-wrap:anywhere]">{status.text}</span>

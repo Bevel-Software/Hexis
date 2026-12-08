@@ -217,6 +217,7 @@ import {
 } from '../modules/agent-guide/index.js';
 import { createMcpAuthMiddleware } from '../modules/mcp/mcp-auth.middleware.js';
 import { BevelOAuthProvider } from '../modules/mcp/oauth/bevel-oauth-provider.js';
+import { AppRegistrationsService, type IAppRegistrationsService } from '../modules/mcp/oauth/app-registrations.service.js';
 import { getOAuthProtectedResourceMetadataUrl } from '@modelcontextprotocol/sdk/server/auth/router.js';
 import { ToolRegistry } from '../modules/tool-registry/tool-registry.js';
 import { createToolContextResolver } from '../modules/tool-helpers/tool-context.js';
@@ -541,6 +542,8 @@ export interface CoreServices {
   mcpService: McpService;
   mcpAuthMiddleware: ReturnType<typeof createMcpAuthMiddleware>;
   mcpOAuthProvider: BevelOAuthProvider;
+  /** The clients that sign in with a secret, as the Deployment page lists and changes them. */
+  appRegistrationsService: IAppRegistrationsService;
   /**
    * RFC 9728 protected-resource-metadata URL carried on MCP 401 challenges.
    * Published so the route layer's own challenges (the local-token exchange)
@@ -2015,14 +2018,22 @@ async function buildCoreServices(
   // authorize (PKCE) flow. The authorize step routes the browser to /connect
   // where the user configures their tools; the resulting access token resolves
   // to that user in the MCP auth middleware, like a connection key.
+  const clientSecretCrypto = config.secretsEncKey ? new TokenCrypto(config.secretsEncKey) : null;
   const mcpOAuthProvider = new BevelOAuthProvider({
     db,
-    crypto: config.secretsEncKey ? new TokenCrypto(config.secretsEncKey) : null,
+    crypto: clientSecretCrypto,
     stateSecret: config.jwtSecret,
     publicFrontendUrl: config.publicFrontendUrl,
     tokenPrefix: config.mcpOAuthTokenPrefix,
     // An agent connection's first use tells its owner's open tabs the agent arrived.
     events: eventBus,
+  });
+  // The Deployment page's app registrations: clients with a secret, kept
+  // in the provider's tables, registered through the provider's own store.
+  const appRegistrationsService = new AppRegistrationsService({
+    db,
+    crypto: clientSecretCrypto,
+    clients: mcpOAuthProvider.clientsStore,
   });
   // RFC 9728 pointer carried on every MCP 401 challenge so OAuth-capable
   // clients discover the AS. Single source of truth for the resource id.
@@ -2548,6 +2559,7 @@ async function buildCoreServices(
     mcpService,
     mcpAuthMiddleware,
     mcpOAuthProvider,
+    appRegistrationsService,
     mcpResourceMetadataUrl,
     agentAuditService,
     toolRegistry,

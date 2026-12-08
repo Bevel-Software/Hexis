@@ -131,11 +131,37 @@ const INSTRUCTIONS = {
   unterminatedComment: false,
 };
 
+/**
+ * One registration whose secret expired, under a long name with no place to
+ * break: the closed row's status must wrap it, never cut it.
+ */
+const APP_REGISTRATIONS = {
+  registrations: [
+    {
+      clientId: '7f3a2c1e-58b4-4d0a-9c6e-2b1f0e9d4a77',
+      name: 'acme-copilot-production-tenant-europe-west-3-registered-by-platform-team-2026',
+      createdAt: new Date(Date.now() - 36 * 86_400_000).toISOString(),
+      // Expired six days ago, whenever the suite runs.
+      secretExpiresAt: new Date(Date.now() - 6 * 86_400_000).toISOString(),
+      people: 14,
+      lastUsedAt: new Date(Date.now() - 9 * 86_400_000).toISOString(),
+      forCopilot: true,
+    },
+  ],
+  setup: {
+    baseUrl: 'https://acme.hexis.software',
+    authorizationEndpoint: 'https://acme.hexis.software/authorize',
+    tokenEndpoint: 'https://acme.hexis.software/token',
+    scope: 'mcp',
+  },
+};
+
 /** What the server answers, by path. Anything else is a 404, so a request nobody expected shows. */
 const ROUTES: Record<string, unknown> = {
   '/api/setup/status': STATUS,
   '/api/github-facade/registration': { registered: false },
   '/api/agent/instructions': INSTRUCTIONS,
+  '/api/admin/app-registrations': APP_REGISTRATIONS,
 };
 
 const TITLES = [
@@ -144,6 +170,7 @@ const TITLES = [
   'Audit log',
   'Marketplace',
   'What agents are told',
+  'App registrations',
 ] as const;
 
 async function mount(
@@ -158,7 +185,7 @@ async function mount(
     if (pathname === '/deployment') {
       return route.fulfill({
         contentType: 'text/html',
-        body: `<!doctype html><html><head><style>${style}</style><style>html,body,#root{height:100%;margin:0}</style></head><body><div id="root"></div></body></html>`,
+        body: `<!doctype html><html><head><meta charset="utf-8"><style>${style}</style><style>html,body,#root{height:100%;margin:0}</style></head><body><div id="root"></div></body></html>`,
       });
     }
     if (pathname === '/deployment.js') return route.fulfill({ contentType: 'text/javascript', body: script });
@@ -227,7 +254,81 @@ for (const size of [
     expect(fit.shellSideways).toBe(false);
     expect(fit.documentSideways).toBe(false);
     expect(fit.cut).toEqual([]);
+
+    if (size.width === 1440) {
+      // A status that fits beside its title stays there, at the right.
+      for (const title of TITLES.slice(0, -1)) {
+        const side = await head(page, title).evaluate((summary) => {
+          const title = document.getElementById(summary.parentElement!.getAttribute('aria-labelledby')!)!.getBoundingClientRect();
+          const status = summary.querySelector('[data-testid="row-status"]')!.getBoundingClientRect();
+          return { besideTitle: status.top < title.bottom && status.left > title.right };
+        });
+        expect(side.besideTitle, title).toBe(true);
+      }
+    }
   });
+}
+
+/**
+ * One registration whose secret expires soon, under a long name of words: the
+ * status has a dot and is wider than the room beside the title.
+ */
+const LONG_EXPIRING = {
+  ...APP_REGISTRATIONS,
+  registrations: [
+    {
+      ...APP_REGISTRATIONS.registrations[0],
+      name: 'Acme Corporation Customer Support Copilot for the European Union Region Including Germany France Netherlands Belgium Luxembourg and Austria Production Tenant',
+      secretExpiresAt: new Date(Date.now() + 9.5 * 86_400_000).toISOString(),
+    },
+  ],
+};
+
+for (const [label, registrations] of [
+  ['expired, one unbroken word', APP_REGISTRATIONS],
+  ['expiring soon, many words', LONG_EXPIRING],
+] as const) {
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 700, height: 900 },
+    { width: 375, height: 812 },
+  ]) {
+    test(`a long App registrations status (${label}) goes on its own line under a one-line title at ${size.width}`, async ({ page }) => {
+      await mount(page, size, { routes: { ...ROUTES, '/api/admin/app-registrations': registrations } });
+      const box = await head(page, 'App registrations').evaluate((summary) => {
+        const rect = (el: Element | null) => el!.getBoundingClientRect();
+        const titleId = summary.parentElement!.getAttribute('aria-labelledby')!;
+        const title = document.getElementById(titleId)!;
+        const status = summary.querySelector('[data-testid="row-status"]')!;
+        const text = status.querySelector(':scope > span:last-child')!;
+        const dot = status.querySelector('[data-testid="row-status-dot"]');
+        return {
+          titleLines: title.getClientRects().length === 1 ? Math.round(rect(title).height / parseFloat(getComputedStyle(title).lineHeight)) : -1,
+          titleBottom: rect(title).bottom,
+          titleLeft: rect(title).left,
+          statusTop: rect(status).top,
+          statusLeft: rect(status).left,
+          textLeft: rect(text).left,
+          textTop: rect(text).top,
+          dot: dot ? { right: rect(dot).right, top: rect(dot).top } : null,
+          cut: text.scrollWidth > text.clientWidth + 1,
+        };
+      });
+      expect(box.titleLines).toBe(1);
+      // Under the title, from the same left edge.
+      expect(box.statusTop).toBeGreaterThanOrEqual(box.titleBottom - 1);
+      expect(Math.abs(box.statusLeft - box.titleLeft)).toBeLessThanOrEqual(1);
+      expect(box.cut).toBe(false);
+      if (label.startsWith('expiring')) {
+        // The dot is beside its text, on its first line.
+        expect(box.dot).not.toBeNull();
+        expect(box.textLeft - box.dot!.right).toBeGreaterThanOrEqual(0);
+        expect(box.textLeft - box.dot!.right).toBeLessThanOrEqual(8);
+        expect(box.dot!.top - box.textTop).toBeGreaterThanOrEqual(0);
+        expect(box.dot!.top - box.textTop).toBeLessThanOrEqual(10);
+      }
+    });
+  }
 }
 
 test('each head is one Tab stop; Enter and Space open and close a row, one open at a time, focus kept on the head', async ({ page }) => {
@@ -261,11 +362,11 @@ test('each head is one Tab stop; Enter and Space open and close a row, one open 
   // Enter on the first head, then on the last: still one open at a time.
   await head(page, TITLES[0]).focus();
   await page.keyboard.press('Enter');
-  await head(page, 'What agents are told').focus();
+  await head(page, 'App registrations').focus();
   await page.keyboard.press('Enter');
-  expect(await isOpen(page, 'What agents are told')).toBe(true);
+  expect(await isOpen(page, 'App registrations')).toBe(true);
   for (const title of TITLES.slice(0, -1)) expect(await isOpen(page, title)).toBe(false);
-  expect(await focusedHead(page)).toBe('What agents are told');
+  expect(await focusedHead(page)).toBe('App registrations');
 });
 
 test('back from GitHub, the Knowledge row arrives open and in view on its GitHub tab, saying what came of it; a reload says it no more', async ({ page }) => {

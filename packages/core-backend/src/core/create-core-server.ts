@@ -27,7 +27,8 @@ import { createAccessRequestRoutes } from '../modules/access/access-requests.rou
 import { AccessRequestsService } from '../modules/access/access-requests.service.js';
 import { createMcpRoutes } from '../modules/mcp/mcp.routes.js';
 import { createOAuthConsentRoutes } from '../modules/mcp/oauth/oauth-consent.routes.js';
-import { createMcpAuthRouter } from '../modules/mcp/oauth/mcp-auth-router.js';
+import { createMcpAuthRouter, mcpAuthSetupValues } from '../modules/mcp/oauth/mcp-auth-router.js';
+import { createAppRegistrationsRoutes } from '../modules/mcp/oauth/app-registrations.routes.js';
 import { createManualRoutes } from '../modules/tool-registry/manual.routes.js';
 import {
   createToolHintsAgentRoutes,
@@ -907,6 +908,18 @@ export async function createCoreServer(
     '/api',
     core.authMiddleware,
     createConnectionKeysAdminRoutes(core.externalApiKeyService, core.adminAccess),
+  );
+  // App registrations on the Deployment page: the clients that sign in with
+  // a secret, and the values to paste into the agent, derived from the same
+  // issuer the authorization server above publishes. Admin-gated inside.
+  app.use(
+    '/api',
+    core.authMiddleware,
+    createAppRegistrationsRoutes({
+      service: core.appRegistrationsService,
+      adminAccess: core.adminAccess,
+      setup: mcpAuthSetupValues({ provider: core.mcpOAuthProvider, issuerUrl: new URL(core.config.publicBackendUrl) }),
+    }),
   );
   // The Audit log: a person's agents and keys with what they called (admins:
   // everyone's), and the revoke of either — owner- or admin-gated inside.

@@ -733,7 +733,7 @@ describe('ToolPage: deleted elsewhere', () => {
   const TOOL_FILE = 'knowledge-base/Plugins/GTM/heyreach.tool';
   function makeBus() {
     const handlers: ((e: VersionControlEvent) => void)[] = [];
-    const bus: EventBusContextValue & { emit(e: VersionControlEvent): void } = {
+    const bus: EventBusContextValue & { emit(e: VersionControlEvent): void; listening(): boolean } = {
       subscribe(kind, handler) {
         if (kind !== 'file-changed') return () => {};
         const h = handler as (e: VersionControlEvent) => void;
@@ -743,8 +743,18 @@ describe('ToolPage: deleted elsewhere', () => {
       setFocus() {},
       watchWorkspace: () => () => {},
       emit: (e) => [...handlers].forEach((h) => h(e)),
+      listening: () => handlers.length > 0,
     };
     return bus;
+  }
+  /**
+   * The heading is in the DOM once React commits, which can be before the
+   * effect that subscribes to the bus has run; an event emitted then reaches
+   * nobody. Wait for the page to listen before emitting.
+   */
+  async function pageUp(bus: ReturnType<typeof makeBus>) {
+    await screen.findByRole('heading', { name: 'heyreach', level: 1 });
+    await waitFor(() => expect(bus.listening()).toBe(true));
   }
   const changed = (path: string): VersionControlEvent => ({
     id: 1,
@@ -761,7 +771,7 @@ describe('ToolPage: deleted elsewhere', () => {
   it('says the tool was deleted, by whom, and Close lands on Skills & Tools', async () => {
     const bus = makeBus();
     renderPage({ bus });
-    await screen.findByRole('heading', { name: 'heyreach', level: 1 });
+    await pageUp(bus);
 
     wsMock.readFile.mockRejectedValue(new WorkspaceApiError(404));
     await act(async () => bus.emit(changed(TOOL_FILE)));
@@ -780,7 +790,7 @@ describe('ToolPage: deleted elsewhere', () => {
   it('stays on the tool when its file was changed, not deleted', async () => {
     const bus = makeBus();
     renderPage({ bus });
-    await screen.findByRole('heading', { name: 'heyreach', level: 1 });
+    await pageUp(bus);
 
     await act(async () => bus.emit(changed(TOOL_FILE)));
 

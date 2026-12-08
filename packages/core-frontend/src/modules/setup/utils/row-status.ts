@@ -6,10 +6,11 @@ import { parseRetentionWindow } from '@bevel-software/platform-shared';
  * is pinned line by line in tests; the screen passes in what it already holds.
  */
 
-/** A row's status: the words, and whether they wait on the admin (a dot, dark text). */
+/** A row's status: the words, and whether they wait on the admin (a dot, dark text) or say something is broken (red). */
 export interface RowStatusText {
   text: string;
   waits?: boolean;
+  danger?: boolean;
 }
 
 /** `https://github.com/acme/kb.git` as `github.com/acme/kb`: the host and path, without scheme, credentials or `.git`. */
