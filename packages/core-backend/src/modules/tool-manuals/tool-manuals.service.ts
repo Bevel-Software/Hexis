@@ -1031,10 +1031,13 @@ export class ToolManualService implements IToolManualService {
    * ONE FILE'S FAULT IS ONE FILE'S FAULT. Every per-manual step below is
    * contained — read, parse, validate, and the namespace dedup — so the answer
    * is always "here is every manual that parses, and here is what the rest got
-   * wrong". There is no path through this loop on which a single bad `.tool`
-   * costs the catalog a manual that is fine, and nothing is remembered between
-   * calls: a refusal lives only in the scan it came from, so a fixed file is a
-   * valid manual on the very next scan.
+   * wrong". A bad file costs the catalog no other manual, with one exception:
+   * a namespace claim stands. A shared manual the parse refused but that still
+   * says which manual it is keeps its namespace, so a personal manual of that
+   * namespace is left out, however valid, for as long as the claim stands
+   * (see `inClaimOrder`). Nothing is remembered between calls: a refusal lives
+   * only in the scan it came from, so a fixed file is a valid manual on the
+   * very next scan.
    */
   private async scanDisk(
     branch: string = this.kb.defaultBranch,
