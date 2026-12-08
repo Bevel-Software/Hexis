@@ -699,6 +699,9 @@ export class ConnectionProbeService implements IConnectionProbeService {
       // The key a real call looks up (`utcpNamespacedKey` builds the SDK's
       // `effectiveKey`), in the one place a real call finds it: the vault.
       // A lookup that fails is "not set" as well, as it is for a real call.
+      // The platform-seeded `API_URL`/`CONNECTION_KEY` never get here: the
+      // `.tool` scanner and `mcp.json` discovery refuse a manual that
+      // references them, so no manual this probe can test carries one.
       const key = utcpNamespacedKey(manualName, name);
       const value = await this.secretsVault.resolve(userId, key).catch((err: unknown) => {
         log.warn(`resolve failed for key=${key}: ${err instanceof Error ? err.message : String(err)}`);
