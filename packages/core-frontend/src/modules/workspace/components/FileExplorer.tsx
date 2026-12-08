@@ -1208,6 +1208,11 @@ export function FileTreeNode({
    * Sales.") is the whole message, so it is shown verbatim.
    */
   const [moveError, setMoveError] = useState<string | null>(null);
+  /** Why the personal folder could not be made, so nothing was added under "Personal". */
+  const [personalError, setPersonalError] = useState<string | null>(null);
+  const reportPersonal = useCallback((err: unknown) => {
+    setPersonalError(`Couldn't save to your personal folder: ${err instanceof Error ? err.message : String(err)}`);
+  }, []);
   /**
    * Why the server just failed to read this document's text, pushed as it
    * happened (`document-unreadable`). Transient by design: only a row on
@@ -1302,12 +1307,9 @@ export function FileTreeNode({
         void dispatchUpload(input, dir, uploadTarget);
         return;
       }
-      dir.then(
-        (made) => dispatchUpload(input, made, uploadTarget),
-        (err: unknown) => alert(`Couldn't save to your personal folder:\n${err instanceof Error ? err.message : String(err)}`),
-      );
+      dir.then((made) => dispatchUpload(input, made, uploadTarget), reportPersonal);
     },
-    [beforeWrite, dispatchUpload, uploadTarget],
+    [beforeWrite, dispatchUpload, uploadTarget, reportPersonal],
   );
 
   // Where this row's own writes go. Keyed to the PATH, not to `isRoot`: the
@@ -1399,6 +1401,17 @@ export function FileTreeNode({
       dismissLabel="Dismiss move error"
       paddingLeft={paddingLeft}
       onDismiss={() => setMoveError(null)}
+    />
+  );
+  // Under the row the item was added to, like the notices above: a native
+  // alert is easy to miss and is never in a screenshot of the tree.
+  const personalNotice = personalError && (
+    <RowNotice
+      message={personalError}
+      testId="tree-personal-error"
+      dismissLabel="Dismiss personal folder error"
+      paddingLeft={paddingLeft}
+      onDismiss={() => setPersonalError(null)}
     />
   );
   const unreadableNotice = unreadable && (
@@ -1678,6 +1691,7 @@ export function FileTreeNode({
         </div>
         {downloadNotice}
         {moveNotice}
+        {personalNotice}
         {unreadableNotice}
         {isExpanded && (
           <div>
@@ -1698,9 +1712,16 @@ export function FileTreeNode({
                     // "Failed to create …" popup loop against an unchanging
                     // 403. Unmounting first breaks that cycle.
                     setCreating(null);
+                    setPersonalError(null);
+                    const pending = beforeWrite(fullPath);
+                    let target: string;
                     try {
-                      const pending = beforeWrite(fullPath);
-                      const target = typeof pending === 'string' ? pending : await pending;
+                      target = typeof pending === 'string' ? pending : await pending;
+                    } catch (err) {
+                      reportPersonal(err);
+                      return;
+                    }
+                    try {
                       if (kind === 'file') await createFile(target);
                       else await createDirectory(target);
                     } catch (err) {
@@ -1915,6 +1936,7 @@ export function FileTreeNode({
       </button>
       {downloadNotice}
       {moveNotice}
+      {personalNotice}
       {unreadableNotice}
       {contextMenu && (
         <ContextMenu

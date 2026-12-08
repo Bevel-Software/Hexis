@@ -4670,6 +4670,15 @@ describe('FileExplorer: the Personal entry', () => {
     expect(screen.queryByText('ali.old-u1')).toBeNull();
   });
 
+  it('shows a folder made at a later name (<email part>-<n>-<id>) as Personal, once', () => {
+    const later = dir('ali-2-u1', 'KnowledgeBase/personal/ali-2-u1', [file('diary.md', 'KnowledgeBase/personal/ali-2-u1/diary.md')]);
+    renderExplorer({ fileTree: tree(dir('personal', 'KnowledgeBase/personal', [later])), user: ALI });
+    const row = document.querySelector(`[data-tree-path="${kbPath('KnowledgeBase/personal/ali-2-u1')}"]`) as HTMLElement;
+    expect(within(row).getByText('Personal')).toBeInTheDocument();
+    expect(screen.queryByText('ali-2-u1')).toBeNull();
+    expect(screen.queryByText('personal')).toBeNull();
+  });
+
   it('shows "Personal" to a reader who may read nothing in the knowledge root, and a first page there makes the folder', async () => {
     // The tree the server sends such a reader: the reserved root kept as an
     // empty folder, everything in it withheld (workspace.routes.read-gate.test.ts
@@ -4711,15 +4720,21 @@ describe('FileExplorer: the Personal entry', () => {
     expect(createFile).toHaveBeenCalledWith(kbPath('KnowledgeBase/personal/ali.old-u1/notes.md'));
   });
 
-  it('adds nothing, and says so, when the folder cannot be made', async () => {
-    mockAuthFetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: 'Try again shortly.' }) });
+  it('adds nothing, and says so under Personal, when the folder cannot be made', async () => {
+    mockAuthFetch.mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: 'No free name was found for your personal folder.' }) });
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     try {
       const createFile = vi.fn();
       renderExplorer({ fileTree: tree(), user: ALI, createFile });
       await addPageUnderPersonal('notes.md');
       expect(createFile).not.toHaveBeenCalled();
-      expect(alertSpy.mock.calls[0]?.[0]).toContain('Try again shortly.');
+      // In the tree, under the row, where a screenshot shows it: never a native alert.
+      const notice = await screen.findByTestId('tree-personal-error');
+      expect(notice).toHaveAttribute('role', 'alert');
+      expect(notice).toHaveTextContent("Couldn't save to your personal folder: No free name was found for your personal folder.");
+      expect(alertSpy).not.toHaveBeenCalled();
+      fireEvent.click(within(notice).getByRole('button', { name: 'Dismiss personal folder error' }));
+      expect(screen.queryByTestId('tree-personal-error')).toBeNull();
     } finally {
       alertSpy.mockRestore();
     }
@@ -4739,8 +4754,8 @@ describe('FileExplorer: the Personal entry', () => {
           dataTransfer: { getData: () => '', files: [new File(['x'], 'scan.pdf')] },
         });
       });
-      await waitFor(() => expect(alertSpy).toHaveBeenCalledTimes(2));
-      expect(alertSpy.mock.calls[0]?.[0]).toContain('Your personal notes are kept on');
+      await waitFor(() => expect(screen.getByTestId('tree-personal-error')).toHaveTextContent('Your personal notes are kept on'));
+      expect(alertSpy).not.toHaveBeenCalled();
       expect(createFile).not.toHaveBeenCalled();
       expect(dispatchUpload).not.toHaveBeenCalled();
       expect(mockAuthFetch).not.toHaveBeenCalledWith('/api/knowledge/personal', expect.anything());
@@ -4782,7 +4797,8 @@ describe('FileExplorer: the Personal entry', () => {
       renderExplorer({ fileTree: tree(), user: ALI, createDirectory: refused });
       await newFolder();
       expect(refused).not.toHaveBeenCalled();
-      expect(alertSpy.mock.calls[0]?.[0]).toContain('Try again shortly.');
+      expect(await screen.findByTestId('tree-personal-error')).toHaveTextContent('Try again shortly.');
+      expect(alertSpy).not.toHaveBeenCalled();
     } finally {
       alertSpy.mockRestore();
     }
@@ -4866,8 +4882,8 @@ describe('FileExplorer: the Personal entry', () => {
           dataTransfer: { getData: () => '', files: [new File(['x'], 'scan.pdf')] },
         });
       });
-      await waitFor(() => expect(alertSpy).toHaveBeenCalled());
-      expect(alertSpy.mock.calls[0]?.[0]).toContain('Try again shortly.');
+      expect(await screen.findByTestId('tree-personal-error')).toHaveTextContent('Try again shortly.');
+      expect(alertSpy).not.toHaveBeenCalled();
       expect(mockAuthFetch).toHaveBeenCalledWith('/api/knowledge/personal', expect.objectContaining({ method: 'POST' }));
       expect(dispatchUpload).not.toHaveBeenCalled();
     } finally {

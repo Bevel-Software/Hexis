@@ -416,14 +416,12 @@ describe('list_files in a folder closed to the caller', () => {
     return { status, body: JSON.stringify(body).split(at).join('<path>') };
   };
 
-  it('names the way to what the caller may read below it and nothing else', async () => {
+  it('answers read_file\'s refusal for a closed folder at any depth, and lists a folder opened to the caller inside it', async () => {
     const base = await seeded();
-    expect(await list(base, 'KnowledgeBase/Board')).toEqual({ status: 200, names: ['Projects'] });
-    expect(await list(base, 'KnowledgeBase/Board/Projects')).toEqual({ status: 200, names: ['Shared'] });
-    expect(await list(base, 'KnowledgeBase/Board/Projects/Shared')).toEqual({ status: 200, names: ['access.md', 'agenda.md'] });
-    for (const at of ['KnowledgeBase/Board/Closed', 'KnowledgeBase/Board/Closed/Deeper', 'KnowledgeBase/Board/Projects/Other']) {
-      expect(await list(base, at), at).toEqual({ status: 404, names: null });
+    for (const at of ['KnowledgeBase/Board', 'KnowledgeBase/Board/Projects', 'KnowledgeBase/Board/Closed', 'KnowledgeBase/Board/Closed/Deeper', 'KnowledgeBase/Board/Projects/Other']) {
+      expect(await list(base, at), at).toEqual({ status: 403, names: null });
     }
+    expect(await list(base, 'KnowledgeBase/Board/Projects/Shared')).toEqual({ status: 200, names: ['access.md', 'agenda.md'] });
     // A folder the caller may read is listed as before, closed subfolders included.
     expect((await list(base, 'KnowledgeBase')).names).toEqual(expect.arrayContaining(['Board']));
   }, 120_000);
@@ -435,14 +433,15 @@ describe('list_files in a folder closed to the caller', () => {
     it(`names nothing inside another person's personal folder to ${who.email}, at any depth`, async () => {
       caller = who;
       const base = await seeded();
-      const missing = await listing(base, 'KnowledgeBase/personal/nobody-u9');
-      expect(missing.status).toBe(404);
-      // Nor is the folder itself named by the listing of the one that holds everybody's.
+      // The folder is not named by the listing of the one that holds everybody's.
       expect(await list(base, 'KnowledgeBase/personal')).toEqual({ status: 200, names: [] });
+      // Inside it, one refusal at every depth, the same for a folder there and one that is not.
+      const refused = await listing(base, `${PERSONAL}/Not There`);
+      expect(refused.status).toBe(403);
       for (const at of [PERSONAL, `${PERSONAL}/`, `${PERSONAL}/Project Notes`, `${PERSONAL}/Project Notes/Deep`, `${PERSONAL}/Empty`]) {
         const answer = await listing(base, at);
-        expect(answer, at).toEqual(missing);
-        expect(answer.body, at).not.toContain('Project Notes');
+        expect(answer, at).toEqual(refused);
+        for (const name of ['Project Notes', 'diary', 'Deep', 'Empty', 'access.md']) expect(answer.body, at).not.toContain(name);
       }
     }, 120_000);
   }
