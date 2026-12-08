@@ -22,14 +22,6 @@ import { decorateEveryProtocol } from './every-protocol.js';
  */
 const deadlines = new AsyncLocalStorage<AbortSignal>();
 
-/**
- * The request configs a chain deadline was applied to, with that deadline. A
- * cancelled request is the chain's only when it was one of these and its
- * deadline is what fired: a tool that makes requests of its own, with limits
- * of its own, keeps its own error.
- */
-const bounded = new WeakMap<object, AbortSignal>();
-
 /** Marks a protocol as already carrying the deadline, so installing twice is free. */
 const MARK = Symbol.for('bevel.mcp-core.chainDeadline');
 
@@ -49,15 +41,17 @@ export function withinChainDeadline<T>(deadline: AbortSignal, call: () => T): T 
   return deadlines.run(deadline, call);
 }
 
-/** Whether `err` is a request of a chain's tool call stopped because the chain's time ran out. */
-export function ranOutOfChainTime(err: unknown): boolean {
-  const e = err as { code?: unknown; config?: unknown } | null;
-  return (
-    e?.code === 'ERR_CANCELED' &&
-    typeof e.config === 'object' &&
-    e.config !== null &&
-    bounded.get(e.config)?.aborted === true
-  );
+/**
+ * Whether `err`, what a chain's tool call failed with, is its request
+ * stopped because `deadline`, the chain's, ran out: a cancelled request,
+ * with that deadline gone. Judged by the deadline the caller holds, not by the
+ * error's request config: a failure that carried a substituted value is
+ * served as a snapshot (`substituted-secrets.ts`), never with the config
+ * the request was made with. A request stopped by a signal of its own while
+ * the chain still has time keeps its own error.
+ */
+export function ranOutOfChainTime(err: unknown, deadline: AbortSignal): boolean {
+  return deadline.aborted && (err as { code?: unknown } | null)?.code === 'ERR_CANCELED';
 }
 
 /**
@@ -90,7 +84,6 @@ export function installChainDeadline(): void {
       if (deadline === undefined) return config;
       config.timeout = 0;
       config.signal = config.signal ? AbortSignal.any([config.signal, deadline]) : deadline;
-      bounded.set(config, deadline);
       return config;
     });
   });
