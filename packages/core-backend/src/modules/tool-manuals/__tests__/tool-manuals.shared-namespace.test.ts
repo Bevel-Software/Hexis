@@ -190,9 +190,20 @@ describe('a shared manual and a personal manual of one namespace', () => {
     expect((await reported(svc, OWNER)).map((i) => [i.path, i.reason])).toEqual([[PERSONAL_TOOL, CLASH_REASON]]);
   });
 
+  test('names that differ only in `-` vs `_` are one namespace, and the shared one keeps it', async () => {
+    await land(PERSONAL_TOOL, tool('personal'));
+    await land('Plugins/team/plugin.json', JSON.stringify({ name: 'team' }));
+    await land(SHARED_MCP, mcpJson('shared', 'qa-zen'));
+    const svc = catalog();
+    expect(await served(svc, OWNER)).toEqual([['qa-zen', SHARED_MCP]]);
+    expect(await served(svc, THIRD)).toEqual([['qa-zen', SHARED_MCP]]);
+    expect((await reported(svc, OWNER)).map((i) => [i.path, i.reason])).toEqual([[PERSONAL_TOOL, CLASH_REASON]]);
+  });
+
   describe('two shared manuals of one namespace, as before', () => {
     test('the mcp.json server is served before the .tool', async () => {
       await land(SHARED, tool('shared'));
+      await land('Plugins/team/plugin.json', JSON.stringify({ name: 'team' }));
       await land(SHARED_MCP, mcpJson('server', 'qa_zen'));
       const svc = catalog();
       expect(await served(svc, THIRD)).toEqual([['qa_zen', SHARED_MCP]]);
