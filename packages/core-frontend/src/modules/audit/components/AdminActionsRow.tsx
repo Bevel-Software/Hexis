@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Banner, Button } from '../../../shared/components';
 import { MoreRow } from '../../../shared/mcp';
 import { formatRelativeTime } from '../../../lib/utils';
@@ -46,41 +46,38 @@ export function AdminActionsRow() {
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   // Which read failed: the first page (nothing to show) or a further one (the list stays).
   const [failed, setFailed] = useState<'first' | 'more' | null>(null);
+  // One read at a time: Retry shows only once a read has failed, and
+  // "Show 20 more" is off while its read is out.
   const [loadingMore, setLoadingMore] = useState(false);
-  // Only the newest read may write: a Retry pressed while an older read is
-  // still out must not be overwritten by it.
-  const gen = useRef(0);
 
-  const loadFirst = useCallback(() => {
-    const mine = ++gen.current;
-    setFailed(null);
+  const readFirst = useCallback(() => {
     listAdminActions()
       .then((page) => {
-        if (mine !== gen.current) return;
         setActions(page.actions);
         setNextCursor(page.nextCursor);
       })
-      .catch(() => {
-        if (mine === gen.current) setFailed('first');
-      });
+      .catch(() => setFailed('first'));
   }, []);
 
-  useEffect(loadFirst, [loadFirst]);
+  useEffect(() => {
+    readFirst();
+  }, [readFirst]);
+
+  const retryFirst = () => {
+    setFailed(null);
+    readFirst();
+  };
 
   const loadMore = () => {
     if (!nextCursor || loadingMore) return;
-    const mine = gen.current;
     setLoadingMore(true);
     setFailed(null);
     listAdminActions(nextCursor)
       .then((page) => {
-        if (mine !== gen.current) return;
         setActions((prev) => [...(prev ?? []), ...page.actions]);
         setNextCursor(page.nextCursor);
       })
-      .catch(() => {
-        if (mine === gen.current) setFailed('more');
-      })
+      .catch(() => setFailed('more'))
       .finally(() => setLoadingMore(false));
   };
 
@@ -123,7 +120,7 @@ export function AdminActionsRow() {
       <div className="space-y-3">
         <p className="text-detail text-ink-muted">What admins did to app registrations.</p>
         {failed === 'first' ? (
-          couldNotLoad(loadFirst)
+          couldNotLoad(retryFirst)
         ) : actions === null ? (
           <p className="text-detail text-ink-muted">Loading…</p>
         ) : actions.length === 0 ? (

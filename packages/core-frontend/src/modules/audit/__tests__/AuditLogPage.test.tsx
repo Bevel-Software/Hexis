@@ -471,4 +471,20 @@ describe('AuditLogPage — Admin actions', () => {
     await userEvent.type(screen.getByRole('textbox', { name: 'Filter by person or agent' }), 'zzz');
     expect(within(row()).getAllByRole('listitem')).toHaveLength(45);
   });
+
+  it("keeps the list when a further page cannot be read, and Retry asks for that page again", async () => {
+    vi.mocked(listAdminActions)
+      .mockResolvedValueOnce({ actions: Array.from({ length: 20 }, (_, i) => action(i)), nextCursor: "c20" })
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce({ actions: [action(20)], nextCursor: null });
+    renderPage({ isAdmin: true });
+    await open();
+    await waitFor(() => expect(within(row()).getAllByRole("listitem")).toHaveLength(20));
+    await userEvent.click(within(row()).getByRole("button", { name: "Show 20 more" }));
+    expect(await within(row()).findByText("Could not load the admin actions.")).toBeVisible();
+    expect(within(row()).getAllByRole("listitem")).toHaveLength(20);
+    await userEvent.click(within(row()).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(row()).getAllByRole("listitem")).toHaveLength(21));
+    expect(listAdminActions).toHaveBeenLastCalledWith("c20");
+  });
 });

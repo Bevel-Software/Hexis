@@ -135,6 +135,10 @@ describe('the Deployment page as closed rows', () => {
     show({ settings: settingsWith({ retention: '', provider: '', issuer: '' }), verification: 'not-configured' });
     expect(statusOf('Single sign-on')).toHaveTextContent('Optional, not set up');
     expect(statusOf('Audit log')).toHaveTextContent('Default, records kept forever');
+    // The window covers what admins did to app registrations too, and the row says so.
+    expect(row('Audit log')).toHaveTextContent(
+      'The Audit log records which tools, skills and capabilities each connected agent uses, and what admins did to app registrations. Choose how long those records are kept; unset, they are kept forever.',
+    );
     await waitFor(() => expect(statusOf('Marketplace')).toHaveTextContent(/^On$/));
   });
 
