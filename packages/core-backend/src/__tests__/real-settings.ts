@@ -78,7 +78,12 @@ function statement<T>(run: () => T): PromiseLike<T> {
   return { then: (resolved, rejected) => Promise.resolve().then(run).then(resolved, rejected) };
 }
 
-function settingsTable(rows: Row[] = []): Database {
+/**
+ * The settings table on its own, for a suite that gives it to
+ * {@link realDeploymentSettingsOn} and makes a statement of it fail, as a
+ * database can.
+ */
+export function settingsTable(rows: Row[] = []): Database {
   const copies = (of: Row[]) => of.map((row) => ({ ...row }));
   return {
     select: () => ({
