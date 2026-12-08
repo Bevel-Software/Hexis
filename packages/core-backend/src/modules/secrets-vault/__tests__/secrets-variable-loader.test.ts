@@ -9,6 +9,9 @@ import {
 } from '../secrets-variable-loader.js';
 import type { ISecretsVaultService } from '../secrets-vault.contract.js';
 
+/** What "not set" looks like: the loader ends the lookup with a missing-variable error. */
+const NOT_SET = { name: 'UtcpVariableNotFoundError' };
+
 describe('BevelSecretsVariableLoader', () => {
   // Binds the user id the loader is EXPECTED to forward; the fake fails the test
   // if `resolve` is ever called with a different (or missing) user, so the loader
@@ -35,7 +38,26 @@ describe('BevelSecretsVariableLoader', () => {
     // harvest a secret bound to a different manual.
     registerBevelSecretsVariableLoader(fakeVault('user-1', { weather_WEATHER_KEY: 'sk-123' }));
     const loader = new BevelSecretsVariableLoader('user-1');
-    expect(await loader.get('evil_WEATHER_KEY')).toBeNull();
+    await expect(loader.get('evil_WEATHER_KEY')).rejects.toMatchObject(NOT_SET);
+  });
+
+  test('a failed vault lookup is not set, naming the key', async () => {
+    registerBevelSecretsVariableLoader({
+      resolve: async () => {
+        throw new Error('vault unavailable');
+      },
+    } as unknown as ISecretsVaultService);
+    const loader = new BevelSecretsVariableLoader('user-1');
+    await expect(loader.get('weather_WEATHER_KEY')).rejects.toMatchObject({
+      ...NOT_SET,
+      variableName: 'weather_WEATHER_KEY',
+    });
+  });
+
+  test('an empty secret is not set', async () => {
+    registerBevelSecretsVariableLoader(fakeVault('user-1', { weather_WEATHER_KEY: '' }));
+    const loader = new BevelSecretsVariableLoader('user-1');
+    await expect(loader.get('weather_WEATHER_KEY')).rejects.toMatchObject(NOT_SET);
   });
 
   test('resolves for the correct user (distinct users do not share the lookup)', async () => {
@@ -44,16 +66,16 @@ describe('BevelSecretsVariableLoader', () => {
     expect(await loader.get('weather_WEATHER_KEY')).toBe('sk-2');
   });
 
-  test('returns null for an unknown secret', async () => {
+  test('an unknown secret is not set', async () => {
     registerBevelSecretsVariableLoader(fakeVault('user-1', {}));
     const loader = new BevelSecretsVariableLoader('user-1');
-    expect(await loader.get('weather_MISSING')).toBeNull();
+    await expect(loader.get('weather_MISSING')).rejects.toMatchObject(NOT_SET);
   });
 
-  test('returns null when the loader has no bound user (never calls resolve)', async () => {
+  test('a loader with no bound user is not set (never calls resolve)', async () => {
     registerBevelSecretsVariableLoader(fakeVault('unreachable', { m_X: 'y' }));
     const loader = new BevelSecretsVariableLoader('');
-    expect(await loader.get('m_X')).toBeNull();
+    await expect(loader.get('m_X')).rejects.toMatchObject(NOT_SET);
   });
 
   test('two knowledge bases in one process resolve the same user and key from their own vaults', async () => {
@@ -64,7 +86,7 @@ describe('BevelSecretsVariableLoader', () => {
     registerBevelSecretsVariableLoader(fakeVault('user-1', { weather_WEATHER_KEY: 'sk-globex' }), 'globex');
     expect(await new BevelSecretsVariableLoader('user-1', 'acme').get('weather_WEATHER_KEY')).toBe('sk-acme');
     expect(await new BevelSecretsVariableLoader('user-1', 'globex').get('weather_WEATHER_KEY')).toBe('sk-globex');
-    expect(await new BevelSecretsVariableLoader('user-1', 'nobody').get('weather_WEATHER_KEY')).toBeNull();
+    await expect(new BevelSecretsVariableLoader('user-1', 'nobody').get('weather_WEATHER_KEY')).rejects.toMatchObject(NOT_SET);
   });
 
   test('the descriptor round-trips the scope through the serializer registry', async () => {
@@ -89,6 +111,6 @@ describe('BevelSecretsVariableLoader', () => {
     const loader = new BevelSecretsVariableLoader('user-1', 'evicted');
     expect(await loader.get('weather_WEATHER_KEY')).toBe('sk-acme');
     unregisterBevelSecretsVariableLoader('evicted');
-    expect(await loader.get('weather_WEATHER_KEY')).toBeNull();
+    await expect(loader.get('weather_WEATHER_KEY')).rejects.toMatchObject(NOT_SET);
   });
 });
