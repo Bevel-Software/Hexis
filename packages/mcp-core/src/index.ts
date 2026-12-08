@@ -36,6 +36,8 @@ export {
   flattenDiscoveredTool,
 } from './proxied-tool.js';
 
+export { type EffectHints, effectHints } from './tool-effects.js';
+
 export {
   type SchemaDefect,
   inputSchemaDefect,
@@ -92,6 +94,7 @@ export {
 export {
   CHAIN_RUNTIME_PRELUDE,
   CHAIN_TIMEOUT_DEFAULT_MS,
+  CHAIN_TIMEOUT_DESCRIPTION,
   CHAIN_TIMEOUT_MAX_MS,
   CHAIN_TIMEOUT_MIN_MS,
   type ChainNamespaces,
@@ -133,6 +136,13 @@ export {
 export { installCallGuards, argumentRefusal, ArgumentsDoNotMatchError } from './call-guards.js';
 
 export { installGetHasNoBody, withoutBodyOnGet, NO_BODY_FIELD } from './get-has-no-body.js';
+export {
+  BINARY_RESPONSE_MAX_BYTES,
+  captureBinaryResponse,
+  installBinaryResponses,
+  type BinaryResponseCapture,
+  type BinaryResponseMeta,
+} from './binary-responses.js';
 
 export { EXCLUDE_TOOLS_KEY, excludeListOf } from './excluded-tools.js';
 
@@ -181,6 +191,7 @@ export {
   NOT_AVAILABLE_TO_CONNECTION,
   connectionRefusal,
   connectionWireOf,
+  unlistedToolAnswer,
   describeConnection,
   type ConnectionScopeWire,
   type ScopeAgent,

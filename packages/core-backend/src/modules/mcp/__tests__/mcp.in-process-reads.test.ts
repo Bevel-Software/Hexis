@@ -207,11 +207,11 @@ describe('McpService — the manual list is read in process', () => {
     expect(state.manualListReads).toHaveLength(1);
   });
 
-  it('hands the reader, for a caller with no key, the token minted for the person and the agent of their connection', async () => {
+  it('hands the reader, for a caller with no key, the token minted for the person and the bot of their connection', async () => {
     const { state, mcp } = await harness();
-    await toolNames(await connect(mcp, { tokenId: null, bearer: 'an-oauth-token', agentPath: 'Agents/narrow.agent' }));
+    await toolNames(await connect(mcp, { tokenId: null, bearer: 'an-oauth-token', connectionChoice: { botUserId: 'bot-narrow', agentPath: null } }));
     expect(state.manualListReads).toEqual([
-      { bearer: mintedFor({ userId: 'user-A', externalProxy: true, agentPath: 'Agents/narrow.agent' }), remoteOnly: true },
+      { bearer: mintedFor({ userId: 'user-A', externalProxy: true, botUserId: 'bot-narrow' }), remoteOnly: true },
     ]);
   });
 
@@ -308,12 +308,12 @@ describe('McpService — the skills behind the prompts are read in process', () 
     expect(state.loopbackReads).toEqual([]);
   });
 
-  it('hands the read, for a caller with no key, the token minted for the person and the agent of their connection', async () => {
+  it('hands the read, for a caller with no key, the token minted for the person and the bot of their connection', async () => {
     const { state, mcp } = await harness();
-    await (await connect(mcp, { tokenId: null, bearer: 'an-oauth-token', agentPath: 'Agents/narrow.agent' })).listPrompts();
+    await (await connect(mcp, { tokenId: null, bearer: 'an-oauth-token', connectionChoice: { botUserId: 'bot-narrow', agentPath: null } })).listPrompts();
     await (await connect(mcp, { tokenId: null, bearer: 'a-session' })).listPrompts();
     expect(state.skillBearers).toEqual([
-      mintedFor({ userId: 'user-A', externalProxy: true, agentPath: 'Agents/narrow.agent' }),
+      mintedFor({ userId: 'user-A', externalProxy: true, botUserId: 'bot-narrow' }),
       mintedFor({ userId: 'user-A', externalProxy: true }),
     ]);
   });
@@ -366,7 +366,7 @@ describe('McpService — the skills behind the prompts are read in process', () 
     };
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    const { prompts } = await (await connect(mcp, { agentPath: 'Agents/narrow.agent' })).listPrompts();
+    const { prompts } = await (await connect(mcp, { connectionChoice: { botUserId: 'bot-narrow', agentPath: null } })).listPrompts();
     expect(prompts).toEqual([]);
     const lines = errors.mock.calls.map((c) => c.map(String).join(' '));
     expect(lines.filter((l) => l.includes('skill list_skills refused: HTTP 403 This connection loads nothing.'))).toHaveLength(1);

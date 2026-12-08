@@ -27,7 +27,7 @@ export {
   type ToolSurfaceCtx,
 } from './core/create-core-server.js';
 export type { AppRole } from './modules/access/index.js';
-export { noopRecoveryAgent, type AgentScopeCollaborators, type CorePorts } from './core/core-ports.js';
+export { noopRecoveryAgent, type BotDirectoryCollaborators, type CorePorts } from './core/core-ports.js';
 // Logging: the contract, the slot a shell installs its sink into, and the
 // tagged-logger lookup every module logs through. See shared/logging.ts.
 export { setLogger, logger, createConsoleLogger } from './shared/logging.js';
@@ -47,6 +47,8 @@ export {
   type LeaseLoopHandle,
   type LeasedWorker,
 } from './core/lifecycle.js';
+// The idle keep-alive a shell applies to the server its `app.listen` returns.
+export { applyHttpServerTimeouts, HTTP_KEEP_ALIVE_TIMEOUT_MS } from './core/http-server-timeouts.js';
 
 // Packaged assets (migrations/, kb-template/, agent-guide/, starter-packs/) + the migration runners.
 export { agentGuideDir, coreMigrationsDir, defaultKbTemplateDir, defaultStarterPacksDir } from './assets.js';

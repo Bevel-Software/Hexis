@@ -4,6 +4,7 @@ export {
   PluginProvisionError,
   pluginAccessMd,
   personalAccessMd,
+  PERSONAL_FOLDER_CANDIDATES,
   withCreatorGrants,
 } from './plugin-provision.service.js';
 export { JoinRequestsService, type JoinRequest } from './join-requests.service.js';

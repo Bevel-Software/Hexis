@@ -78,13 +78,6 @@ function mcpEndpointUrl(publicBackendUrl: string): string {
   return url.toString();
 }
 
-/** `a.com, b.com` → `['a.com','b.com']`, tolerating a leading `@` or `.`. */
-function parseDomainList(raw: string): string[] {
-  return raw
-    .split(/[\s,]+/)
-    .map((d) => d.trim().toLowerCase().replace(/^[@.]+/, ''))
-    .filter((d) => d.length > 0);
-}
 import { parkedResultsIn, type ParkedResults } from '../modules/workspace/parked-results.js';
 import { AgentUploadStore, assertUploadsRootOutsideWorkspaces } from '../modules/workspace/agent-upload.store.js';
 import { AgentDownloadStore, type IAgentDownloadStore } from '../modules/workspace/agent-download.store.js';
@@ -127,7 +120,7 @@ import { PendingToolsService } from '../modules/tool-manuals/pending-tools.servi
 import { McpServerEditService } from '../modules/tool-manuals/mcp-server-edit.service.js';
 import { ToolDeleteService } from '../modules/tool-manuals/tool-delete.service.js';
 import { createInlineManualReader, createManualListReader, type ManualListReader } from '../modules/tool-manuals/index.js';
-import { createExternalManualReader } from '../modules/tool-registry/index.js';
+import { createExternalManualReader, createInternalManualReader } from '../modules/tool-registry/index.js';
 import {
   PluginIndexService,
   pluginFolderBelowRoot,
@@ -142,7 +135,9 @@ import {
   MarketplaceCompilerService,
   KbPluginSource,
 } from '../modules/plugins/index.js';
-import { noAgentConfigurations, type IAgentScopeResolver } from '../modules/agent-scope/index.js';
+import { noBots } from '../modules/bots/index.js';
+import { BotAddressBook } from '../modules/bots/bot-address-book.js';
+import { BotService } from '../modules/bots/bot.service.js';
 import { MarketplaceRepoService } from '../modules/marketplace/index.js';
 import {
   GitHubFacadeCredentialsService,
@@ -165,6 +160,7 @@ import { GitService } from '../modules/version-control/git/git.service.js';
 import { NodeGitRunner } from '../modules/version-control/git/node-git-runner.js';
 import { PullRequestService } from '../modules/version-control/git/pull-request.service.js';
 import { WorkspaceIdMutex, WorkspaceMutex } from '../modules/kb-fs/mutex.js';
+import { checkoutUnderRoot, leftoverIndexLockRemover } from '../modules/kb-fs/index.js';
 import { assertGitVersion } from '../modules/version-control/git/git-version.js';
 import { DiffService } from '../modules/diff/diff.service.js';
 import { DraftReviewLedger } from '../modules/diff/draft-review-ledger.js';
@@ -203,7 +199,10 @@ import {
   createTokenVerifier,
   createManualAuthMiddleware,
   createManualTokenVerifier,
+  internalOnlyRefusal,
+  answerOutageAsManualRoute,
 } from '../modules/tool-auth/tool-auth.middleware.js';
+import { ownCopyWithinLoopTime } from '../shared/loop-time-limit.js';
 import { unmeteredLlmUsage, type ILlmUsageMeter } from '../modules/tool-auth/llm-usage-meter.js';
 import { McpService } from '../modules/mcp/mcp.service.js';
 import { ManualInHand } from '../modules/mcp/manual-in-hand.js';
@@ -398,11 +397,11 @@ export interface CoreServices {
   /** Which plugins hold which skills (inline or linked) — see `PluginLinkIndex`. */
   pluginLinkIndex: PluginLinkIndex;
   /**
-   * Connecting as an agent configuration: the choices offered at consent and key
-   * mint, and the scope every agent surface narrows a connection to — see
-   * `modules/agent-scope`.
+   * Bots: identities of their own (`modules/bots`) — the choices offered at
+   * consent and key mint, whom a connection made as a bot acts as on every
+   * call, and the rows the distribution's bots are kept in.
    */
-  agentScopeService: IAgentScopeResolver;
+  botService: BotService;
   /** Link / unlink / repair shared skills into plugins. */
   pluginLinksService: PluginLinksService;
   pluginRenameService: PluginRenameService;
@@ -510,6 +509,37 @@ export interface CoreServices {
    */
   readExternalManual: ReturnType<typeof createExternalManualReader>;
   readInlineManual: ReturnType<typeof createInlineManualReader>;
+  /**
+   * Reads one caller's internal manual: the route `GET /agent/internal/utcp`
+   * answers with it, and {@link readInternalManualForBearer} reads through it.
+   */
+  readInternalManual: ReturnType<typeof createInternalManualReader>;
+  /**
+   * The internal manual for a bearer, read in process, for a deployment that
+   * builds an agent's client in this process: what `GET /agent/internal/utcp`
+   * answers for that bearer, without a request to itself. The bearer is
+   * resolved as the route's auth resolves it, when the read is made, and one
+   * the route refuses is refused by throwing a `BearerRefusedError` with the
+   * route's status and words. An outage behind that check, where the route
+   * answers 500, is thrown the same way, with the route's 500 and words and
+   * the failure as its `cause`: it is no verdict on the bearer, which stays
+   * good for another try. The answer is the caller's own copy, held to the
+   * in-process read limit (`shared/loop-time-limit.ts`); a read that passes
+   * it throws a `LoopTimeLimitError`.
+   */
+  readInternalManualForBearer: (bearer: string) => Promise<Awaited<ReturnType<ReturnType<typeof createInternalManualReader>>>>;
+  /**
+   * The external manual for a bearer, read in process: what
+   * `GET /agent/utcp` answers for that bearer, refused, copied and limited
+   * as {@link readInternalManualForBearer} is, an outage included.
+   */
+  readExternalManualForBearer: (bearer: string) => Promise<Awaited<ReturnType<ReturnType<typeof createExternalManualReader>>>>;
+  /**
+   * Hands a manual read in process to a tool client through the
+   * `direct-call` protocol: the one the hosted MCP endpoint uses. Register a
+   * `direct-call` template naming its `callableName` inside `carry`.
+   */
+  manualInHand: ManualInHand;
   mcpService: McpService;
   mcpAuthMiddleware: ReturnType<typeof createMcpAuthMiddleware>;
   mcpOAuthProvider: BevelOAuthProvider;
@@ -878,7 +908,20 @@ async function buildCoreServices(
   // against each other — a backup-reseed races a concurrent commit otherwise.
   // Keyed by the CANONICAL workspace id: a route's Express-decoded `:id` and
   // a tool's encoded one reserve the same clone (see `WorkspaceIdMutex`).
-  const workspaceMutex = new WorkspaceIdMutex(state.locks);
+  //
+  // Whoever is granted a checkout's lock first removes the `index.lock` a git
+  // process that died mid-write left there (a stop, a crash, a deadline's
+  // SIGKILL), or every later write to that branch would fail until a person
+  // deleted it. Removed only while no git command the runner started is
+  // running in that checkout, in this process or any other: see the
+  // checkout's flock in `kb-fs/git-dir.ts`.
+  const workspaceMutex = new WorkspaceIdMutex(
+    state.locks,
+    leftoverIndexLockRemover({
+      checkoutOf: checkoutUnderRoot(config.workspacesRoot, kbDirName),
+      log: logger('checkout-lock'),
+    }),
+  );
   /**
    * The knowledge base's ONE repository: every branch workspace is a worktree
    * of it (see `kb-repository.ts`). One instance, handed to the workspace
@@ -1032,6 +1075,9 @@ async function buildCoreServices(
     // setup screen after this object exists, and the setup-completion run is
     // the first thing that needs them.
     kbRepoUrl: () => repositorySource.url(),
+    // The phase's own index writes take the lock the git layer takes for its
+    // (see `workspaceMutex` above): one writer of a checkout's index at a time.
+    checkouts: workspaceMutex,
     workspacesRoot: config.workspacesRoot,
     // The same folder the workspace service sets aside into — see
     // `replacedWorkingCopiesRoot` above for why the two must agree.
@@ -1159,6 +1205,10 @@ async function buildCoreServices(
   // gate cannot disagree about who the owner is. They did: the owner could
   // open App roles and then be refused the save, with the UI showing
   // them as an admin and the gate saying "Eligible: Admin".
+  // Which addresses are bots': decided with on every access check, kept
+  // current by the bot service built below (once the distribution's
+  // directory can be), so the two share this one book.
+  const botAddresses = new BotAddressBook();
   const accessControl = new AccessControlService(
     workspaceService,
     kbDirName,
@@ -1186,6 +1236,7 @@ async function buildCoreServices(
     ),
     // So a checkout reported changed to this server-worker is reported to the others.
     state.signal,
+    botAddresses,
   );
   // And checked where it is read: at its commit, with no checkout made to check it.
   accessControl.readCheckoutlessFromStore();
@@ -1241,17 +1292,21 @@ async function buildCoreServices(
     Date.now,
     state.signal,
   );
-  // What "Connect as" offers and what a connection made as an agent loads:
-  // the distribution's resolver (`CorePorts.agentScope`), made HERE with the
-  // core services it reads through — its configurations behind the person's
-  // read gate, `plugins:` expanded through the link index above — or core's
-  // default, which offers no agent and loads nothing for a path it cannot
-  // read. Made once, before anything consults it: the tool-context resolver
-  // below captures it, as the routes the server mounts do, so there is one
-  // resolver in effect and no later assignment to miss. Core owns the
-  // mechanism and no configuration (see `modules/agent-scope`).
-  const agentScopeService: IAgentScopeResolver =
-    ports.agentScope?.({ workspaceService, accessControl, kb, disk, pluginLinkIndex }) ?? noAgentConfigurations();
+  // Bots: the distribution's directory (`CorePorts.bots`), made HERE with the
+  // core services it reads through, or core's default, which supplies none.
+  // The service keeps a users row per bot and the address book the access
+  // checks above decide with; its rows are read now, before anything is
+  // decided. Core owns the mechanism and no bot (see `modules/bots`).
+  const botDirectory = ports.bots?.({ workspaceService, accessControl, kb, disk, pluginLinkIndex }) ?? noBots();
+  // With the deployment's signal, so a bot made on one server-worker is a bot on all;
+  // its rows are read through the state services' time-limited handle, as the settings are.
+  const botService = new BotService(db, botDirectory, botAddresses, state.signal, state.db ?? db);
+  // The rows made so far. A bot the distribution names since the last boot
+  // gets its row on the first look that needs it — a listing of choices or a
+  // connection, each of which syncs first; until then its address is in no
+  // book, and nothing can act as it or sign in at it (the whole bots' domain
+  // is refused to people).
+  await botService.load();
   const pluginIndexService = new PluginIndexService(
     workspaceService,
     accessControl,
@@ -1267,17 +1322,22 @@ async function buildCoreServices(
   // access lookups. (Change requests now store the author email directly, so
   // PullRequestService no longer depends on it for attribution.)
   // The allow-list is resolved, not read off the environment: it is settable
-  // from the setup screen alongside the SSO configuration it guards.
+  // from the setup screen alongside the SSO configuration it guards. A getter,
+  // so every check reads the list in effect and a save applies at the next
+  // sign-in, without a restart.
   const authService = new AuthService(
     db,
     {
       jwtSecret: config.jwtSecret,
       adminEmail: config.adminEmail,
       adminPassword: config.adminPassword,
-      allowedEmailDomains: parseDomainList(settings.resolve('allowedEmailDomains')),
+      get allowedEmailDomains() {
+        return settings.resolveAllowedEmailDomains();
+      },
       loginPasswordEnabled: config.loginPasswordEnabled,
     },
     ports.accountAdmission,
+    botAddresses,
   );
   const authMiddleware = createAuthMiddleware(authService);
   // Who tells an invited person: the composition root of a distribution
@@ -1309,6 +1369,9 @@ async function buildCoreServices(
   // history; the skill service is built before git exists, so git is handed
   // to it here.
   skillService.setHistory(gitService);
+  // Two people's personal tools claiming one secret namespace: the one that
+  // declared it first keeps it, which only git's history can say.
+  toolManualService.setHistory(gitService);
   // A fresh clone has already fetched every ref — let the git layer skip the
   // redundant implicit `git fetch` on the first `listBranches` after bootstrap.
   workspaceService.setWorkspaceClonedListener((id) => gitService.noteWorkspaceFetched(id));
@@ -1422,6 +1485,9 @@ async function buildCoreServices(
     authService,
     // What it keeps beyond a request, shared with the other server-workers.
     { locks: state.locks },
+    // A bot merges only where it may write every changed file: the access
+    // module says who is one.
+    (email) => accessControl.isBot(email),
   );
   // The leftover-branch cleanup asks the Deployment page at every round, so
   // switching it off there applies without a restart.
@@ -1783,8 +1849,12 @@ async function buildCoreServices(
   // agent makes), reads keys through the key service so their shape is
   // defined once, and prunes past the retention setting — read per sweep, so
   // a change on the Deployment page applies without a restart.
-  const agentAuditService = new AgentAuditService(db, externalApiKeyService, () =>
-    retentionDaysFrom(settings.resolve('auditRetentionDays')),
+  const agentAuditService = new AgentAuditService(
+    db,
+    externalApiKeyService,
+    () => retentionDaysFrom(settings.resolve('auditRetentionDays')),
+    Date.now,
+    botService,
   );
   // The embed surface. It reads files through the workspace service and
   // judges them with the same access resolver the app file page uses, so what
@@ -1822,6 +1892,12 @@ async function buildCoreServices(
   // The file a tool call names as its body, read as the caller on the branch
   // people read: a staged file of theirs, or a knowledge-base file their access
   // lets them read (core's single-path read verdict, asked by their email).
+  // A file a tool call answers with, read as `read_file` reads one: the same
+  // extension-to-reader registry over the same extractor, and no extraction
+  // cache: the file is the other service's, not the knowledge base's, so its
+  // text is not kept there and reading it again, or its next part, extracts
+  // it again.
+  const documentResponseReaders = createFileReaderRegistry(new DocExtractService(null, documentExtractor));
   const fileBodies = fileBodyReader({
     workspaces: workspaceService,
     access: accessControl,
@@ -1836,7 +1912,6 @@ async function buildCoreServices(
     toolManuals: toolManualService,
     skills: skillService,
     resolveUserEmail: async (userId) => (await authService.getUserById(userId))?.email,
-    agentScope: agentScopeService,
     // The views move the revision too: a release that changes a view and no
     // manual would otherwise leave a running local server on the old one.
     mcpApps: mcpAppService,
@@ -1846,8 +1921,11 @@ async function buildCoreServices(
   const readManualList = createManualListReader({
     toolManuals: toolManualService,
     resolveUserEmail: async (userId) => (await authService.getUserById(userId))?.email,
-    agentScope: agentScopeService,
   });
+  // The manuals this server reads in process reach a tool client through the
+  // `direct-call` protocol, by one function this graph registers, under a
+  // name of its own: for the MCP endpoint, and for a deployment (core services).
+  const manualInHand = new ManualInHand(registerCallable);
   const mcpService = new McpService(
     {
       // Loopback to our own REST tool surface — 127.0.0.1 (not localhost) to pin
@@ -1873,6 +1951,8 @@ async function buildCoreServices(
       readOnlyOverrides: () => readOnlyHints.overrides(),
       // A tool whose body is declared a file path sends the file's bytes.
       readFileBody: async (userId, ref) => fileBodies.read(await authService.getUserById(userId), ref),
+      // A tool whose response is declared a document answers with its text.
+      readDocumentResponse: (bytes, name) => documentResponseReaders.readerFor(name).read(bytes, name),
       // Each read below is handed the bearer of the request's loopback
       // identity and resolves it as the route it replaces resolves it: every
       // one of those routes runs `manualAuth`, so with the verifier that
@@ -1881,27 +1961,25 @@ async function buildCoreServices(
       // Asked on every request, so answered in process and not over loopback.
       readCatalogRevision: async (bearer) => {
         const caller = await resolveManualCaller(bearer);
-        return readCatalogRevision({ userId: caller.userId, agentPath: caller.agentPath });
+        return readCatalogRevision({ userId: caller.userId, connection: caller.connection });
       },
       // Read for every surface build, in process for the same reason.
       readManualList: async (bearer, opts) => {
         const caller = await resolveManualCaller(bearer);
-        return readManualList({ userId: caller.userId, agentPath: caller.agentPath }, opts);
+        return readManualList({ userId: caller.userId, connection: caller.connection }, opts);
       },
       // The tools of the manuals this server hosts, discovered the same way:
       // the platform's own, and each inline `.tool`'s.
       readPlatformManual: async (bearer) => {
         const caller = await resolveManualCaller(bearer);
-        return readExternalManual({ userId: caller.userId, agentPath: caller.agentPath });
+        return readExternalManual({ userId: caller.userId, connection: caller.connection });
       },
       readInlineManual: async (bearer, slug) => {
         const caller = await resolveManualCaller(bearer);
-        return readInlineManual({ userId: caller.userId, agentPath: caller.agentPath }, slug);
+        return readInlineManual({ userId: caller.userId, connection: caller.connection }, slug);
       },
-      // The manuals those two read reach the tool client through the
-      // `direct-call` protocol, by one function this graph registers, under a
-      // name of its own.
-      manualInHand: new ManualInHand(registerCallable),
+      // The manuals those two read reach the tool client through it.
+      manualInHand,
     },
     // Pre-dispatch per-user credential check: the vault answers "has this caller
     // set it?" and the manual catalog answers "which user-scoped vars does this
@@ -1965,12 +2043,22 @@ async function buildCoreServices(
   mcpResourceUrl.username = '';
   mcpResourceUrl.password = '';
   const mcpResourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(mcpResourceUrl);
+  // Whom a connection made as a bot acts as, resolved on every call by every
+  // verifier from the same two sources.
+  const connectionIdentities = {
+    bots: botService,
+    userOf: async (userId: string) => {
+      const user = await authService.getUserById(userId);
+      return user ? { id: user.id, email: user.email } : null;
+    },
+  };
   const mcpAuthMiddleware = createMcpAuthMiddleware(
     authService,
     externalApiKeyService,
     mcpOAuthProvider,
     mcpResourceMetadataUrl,
     internalTokenService,
+    connectionIdentities,
   );
 
   // ── Unified tool surface ──────────────────────────────────────────────
@@ -1990,12 +2078,14 @@ async function buildCoreServices(
     toolRegistry,
     async (userId) => (await authService.getUserById(userId))?.email,
     readOnlyHints,
-    agentScopeService,
+  );
+  const readInternalManual = createInternalManualReader(
+    toolRegistry,
+    async (userId) => (await authService.getUserById(userId))?.email,
   );
   const readInlineManual = createInlineManualReader({
     toolManuals: toolManualService,
     resolveUserEmail: async (userId) => (await authService.getUserById(userId))?.email,
-    agentScope: agentScopeService,
   });
   // A draft with no checkout: a writer's changes to it are saves held in the
   // database (`draftSaves`), their content in the shared repository, until
@@ -2025,7 +2115,6 @@ async function buildCoreServices(
     kbDirName: kbDirName,
     creatorAccess,
     loadActiveGroups,
-    agentScope: agentScopeService,
     draftWrites,
   });
   const writeAccess = ports.writeAccess ?? alwaysWritable;
@@ -2041,8 +2130,8 @@ async function buildCoreServices(
   // which tools write: those are refused, as the route's write gates do not
   // run there.
   const inProcessTool = createInProcessToolCaller(resolveToolContext, toolRegistry);
-  const toolAuthMiddleware = createToolAuthMiddleware(externalApiKeyService, internalTokenService, authService, mcpOAuthProvider);
-  const verifyToolToken = createTokenVerifier(externalApiKeyService, internalTokenService, authService, mcpOAuthProvider);
+  const toolAuthMiddleware = createToolAuthMiddleware(externalApiKeyService, internalTokenService, authService, mcpOAuthProvider, connectionIdentities);
+  const verifyToolToken = createTokenVerifier(externalApiKeyService, internalTokenService, authService, mcpOAuthProvider, connectionIdentities);
   // The same verifier, for a read of a tool route (the skill reads) this
   // process makes as a function.
   const resolveToolCaller = createCallerResolver(verifyToolToken);
@@ -2056,14 +2145,37 @@ async function buildCoreServices(
   // Read-only manual endpoints accept the above PLUS a browser JWT, so a
   // logged-in user can browse the catalog with their session. Execution routes
   // keep `toolAuthMiddleware` (no JWT), so a session can read but not invoke.
-  const manualAuthMiddleware = createManualAuthMiddleware(externalApiKeyService, internalTokenService, authService, mcpOAuthProvider);
+  const manualAuthMiddleware = createManualAuthMiddleware(externalApiKeyService, internalTokenService, authService, mcpOAuthProvider, connectionIdentities);
   // The verifier that middleware runs, built from the same services, for a
   // read of a manual route (the MCP endpoint's revision, manual list and
   // hosted manuals) this process makes as a function: it accepts what those
   // routes accept, an app session included.
   const resolveManualCaller = createCallerResolver(
-    createManualTokenVerifier(externalApiKeyService, internalTokenService, authService, mcpOAuthProvider),
+    createManualTokenVerifier(externalApiKeyService, internalTokenService, authService, mcpOAuthProvider, connectionIdentities),
   );
+  // The two manual routes' answers for a bearer, offered to a deployment as
+  // functions so that it never sends this process a request to itself: the
+  // bearer resolved as each route's auth resolves it (and, for the internal
+  // route, its source rule), an outage answered as that auth answers it, then
+  // the route's reader; each answer a copy of the caller's own, within the
+  // in-process read limit.
+  const resolveManualCallerAsRoute = answerOutageAsManualRoute(resolveManualCaller);
+  const readInternalManualForBearer = (bearer: string) =>
+    ownCopyWithinLoopTime(
+      (async () => {
+        const caller = await resolveManualCallerAsRoute(bearer);
+        const refused = internalOnlyRefusal(caller);
+        if (refused) throw refused;
+        return readInternalManual({ userId: caller.userId, connection: caller.connection, scope: caller.scope });
+      })(),
+    );
+  const readExternalManualForBearer = (bearer: string) =>
+    ownCopyWithinLoopTime(
+      (async () => {
+        const caller = await resolveManualCallerAsRoute(bearer);
+        return readExternalManual({ userId: caller.userId, connection: caller.connection });
+      })(),
+    );
 
   // Recovery-bot identity: a synthetic `recovery-bot@bevel.local` user
   // backing (a) the recovery agent's commit authorship and (b) the
@@ -2081,12 +2193,21 @@ async function buildCoreServices(
   // runs under the commit-worker lease, right before the worker starts (see
   // `withStartupTask` below). At boot, before the lease, it would reset rows
   // the outgoing process of a redeploy is still committing.
-  const reconcileQueue = () =>
-    pendingCommitsService.startupReconcile(
-      workspaceService.knownWorkspaces(),
-      { scan: (ws) => workspaceService.scanOrphanedPaths(ws.id) },
-      { email: recoveryBot.email, name: recoveryBot.name },
-    );
+  //
+  // Then every save escalated to a person is checked once: one whose bytes the
+  // shared repository already holds is cleared before any merge is asked for
+  // (`clearEscalatedCommits` never throws; what it cannot check it keeps).
+  const reconcileQueue = async () => {
+    try {
+      await pendingCommitsService.startupReconcile(
+        workspaceService.knownWorkspaces(),
+        { scan: (ws) => workspaceService.scanOrphanedPaths(ws.id) },
+        { email: recoveryBot.email, name: recoveryBot.name },
+      );
+    } finally {
+      await versionControlService.clearEscalatedCommits();
+    }
+  };
   const pendingCommitsWorker = new PendingCommitsWorker({
     service: pendingCommitsService,
     // The service IS the driver — passed directly rather than wrapped in a
@@ -2185,7 +2306,9 @@ async function buildCoreServices(
           // An address with no account (erased since the save) has no one for a reaction to act as.
           if (byUser) gitService.reportBundleLanded(workspaceId, branch, byUser, paths);
         },
-        () => undefined,
+        (err: unknown) => {
+          logger('draft-bundler').warn(`${branch}: the author of a landed bundle could not be looked up, so nothing reacts to it:`, { err });
+        },
       );
     },
   });
@@ -2389,7 +2512,7 @@ async function buildCoreServices(
     joinRequestsService,
     pluginJoinRequestJobs,
     pluginLinkIndex,
-    agentScopeService,
+    botService,
     pluginLinksService,
     pluginRenameService,
     marketplaceCompiler,
@@ -2428,6 +2551,10 @@ async function buildCoreServices(
     readManualList,
     readExternalManual,
     readInlineManual,
+    readInternalManual,
+    readInternalManualForBearer,
+    readExternalManualForBearer,
+    manualInHand,
     mcpService,
     mcpAuthMiddleware,
     mcpOAuthProvider,

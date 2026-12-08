@@ -1,27 +1,28 @@
-import { resolveConnectionScope, type ConnectionScope, type IAgentScopeResolver } from '../agent-scope/index.js';
+import { connectionOf, type ConnectionScope } from '../agent-scope/index.js';
 
-/** Who a read is made for: what a request's credential resolved to (a `ToolAuth`'s user and agent). */
+/** Who a read is made for: what a request's credential resolved to (a `ToolAuth`'s user and connection). */
 export interface ReadCaller {
   userId?: string | null;
-  /** The agent configuration the credential connects as; absent or null for Everything. */
-  agentPath?: string | null;
+  /**
+   * What the connection may load, as the verifier resolved it on this call;
+   * absent for Myself (see `ToolAuth.connection`).
+   */
+  connection?: ConnectionScope;
 }
 
 /** What {@link createCallerScope} is built from. */
 export interface CallerScopeSources {
   /** The caller's user id → their email. */
   resolveUserEmail: (userId: string) => Promise<string | undefined>;
-  /** Resolves the scope of a connection made as an agent configuration (`modules/agent-scope`). */
-  agentScope?: Pick<IAgentScopeResolver, 'resolve'>;
 }
 
 /**
- * A caller's email and the scope their connection is narrowed to, for the
- * readers of a caller's manuals (the manual list, the platform manual, an
- * inline manual), so each derives them the same way. The email is resolved
- * from the user id, and is undefined when there is no user id or it cannot be
- * resolved. The scope is `resolveConnectionScope`'s for that email and the
- * credential's agent: Everything when the credential names no agent.
+ * A caller's email and the scope of their connection, for the readers of a
+ * caller's manuals (the manual list, the platform manual, an inline manual),
+ * so each derives them the same way. The email is resolved from the user id
+ * (a bot's row for a connection made as a bot), and is undefined when there is
+ * no user id or it cannot be resolved. The scope is the one the verifier
+ * resolved (`connectionOf`): Myself when the credential names no bot.
  */
 export function createCallerScope(
   deps: CallerScopeSources,
@@ -35,6 +36,6 @@ export function createCallerScope(
         email = undefined;
       }
     }
-    return { email, scope: await resolveConnectionScope(deps.agentScope, email, caller.agentPath) };
+    return { email, scope: connectionOf(caller) };
   };
 }

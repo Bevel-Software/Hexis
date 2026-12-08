@@ -468,7 +468,7 @@ export class EmbedService implements IEmbedService {
     // app's file routes take around a write whose decision spans more than
     // one call — and the write inside takes the same turn, re-entrantly.
     await this.workspaceService.withPathTurn(workspace.id, wsPath, async () => {
-      await this.workspaceService.writeFile(workspace.id, wsPath, content, { author: { email: user.email, name: user.name } });
+      await this.workspaceService.writeFile(workspace.id, wsPath, content, { author: user });
       // Scoped to the one path this proposal is about: the suggestions branch
       // is shared by everything this person has proposed, and a bare commit
       // would sweep in another in-flight write of theirs under this message.

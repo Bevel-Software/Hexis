@@ -1,8 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { AdminContext, type AdminContextValue } from '../../../admin';
 import { AppRegistryContext, EMPTY_REGISTRY, type AppRegistry } from '../../../../core/registry';
 import { DeploymentPage } from '../DeploymentPage';
+import { findSaveButton } from '../../../../__tests__/save-button';
 
 /**
  * Where "What agents are told" sits on Deployment: it is a workspace setting,
@@ -40,6 +41,8 @@ const COMPLETE_STATUS = {
     { key: 'oidcIssuerUrl', section: 'sign-in', source: 'saved', value: '' },
     { key: 'oidcClientId', section: 'sign-in', source: 'saved', value: '' },
     { key: 'oidcClientSecret', section: 'sign-in', source: 'saved', value: '' },
+    // Set by the environment alone: the Audit log row is still there, with what is in force.
+    { key: 'auditRetentionDays', section: 'audit', source: 'env', envVar: 'AUDIT_RETENTION_DAYS', value: '90' },
   ],
 };
 
@@ -71,10 +74,53 @@ describe('DeploymentPage: What agents are told', () => {
         </AdminContext.Provider>
       </AppRegistryContext.Provider>,
     );
-    const save = await screen.findByRole('button', { name: 'Save and continue' });
-    const told = await screen.findByRole('heading', { name: 'What agents are told' });
+    const save = await findSaveButton();
+    const told = await screen.findByRole('group', { name: 'What agents are told' });
     const panel = await screen.findByRole('region', { name: 'Workspace' });
     expect(save.compareDocumentPosition(told) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(told.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('is the fifth closed row of the page’s one group, with its status', async () => {
+    render(
+      <AdminContext.Provider value={{ isAdmin: true } as AdminContextValue}>
+        <DeploymentPage />
+      </AdminContext.Provider>,
+    );
+    const told = await screen.findByRole('group', { name: 'What agents are told' });
+    const rows = screen.getAllByRole('group').filter((el) => el.getAttribute('name') === 'deployment');
+    expect(rows.map((el) => document.getElementById(el.getAttribute('aria-labelledby')!)?.textContent)).toEqual([
+      'Knowledge, skills & tools',
+      'Single sign-on',
+      'Audit log',
+      'Marketplace',
+      'What agents are told',
+    ]);
+    // One group for all five, so opening this one closes the others; closed on arrival.
+    expect(told.tagName).toBe('DETAILS');
+    expect(told).not.toHaveAttribute('open');
+    expect(await within(told).findByTestId('row-status')).toHaveTextContent(
+      'Optional, no description of the knowledge base',
+    );
+    // A section the environment sets whole is a row too, without a Save bar.
+    const audit = screen.getByRole('group', { name: 'Audit log' });
+    expect(within(audit).getByTestId('row-status')).toHaveTextContent('Records kept 90 days');
+    expect(within(audit).queryByTestId('save-bar')).toBeNull();
+    expect(within(audit).getByText(/AUDIT_RETENTION_DAYS/)).toBeInTheDocument();
+  });
+
+  it('asks for what agents are told once, after the settings answer: the row does not start again when they arrive', async () => {
+    authFetchMock.mockClear();
+    render(
+      <AdminContext.Provider value={{ isAdmin: true } as AdminContextValue}>
+        <DeploymentPage />
+      </AdminContext.Provider>,
+    );
+    await screen.findByRole('group', { name: 'What agents are told' });
+    await waitFor(() =>
+      expect(authFetchMock.mock.calls.filter(([url]) => url === '/api/agent/instructions')).toHaveLength(1),
+    );
+    const order = authFetchMock.mock.calls.map(([url]) => url);
+    expect(order.indexOf('/api/setup/status')).toBeLessThan(order.indexOf('/api/agent/instructions'));
   });
 });

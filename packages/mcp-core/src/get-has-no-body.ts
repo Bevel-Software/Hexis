@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { CommunicationProtocol } from '@utcp/sdk';
+import type { CommunicationProtocol } from '@utcp/sdk';
+import { decorateEveryProtocol } from './every-protocol.js';
 
 /**
  * A GET tool never sends a request body — whatever it is called with, and
@@ -61,11 +62,9 @@ type Protocol = {
   callToolStreaming?: (...args: unknown[]) => unknown;
 };
 
-/** Decorate one protocol instance in place. Returns it, decorated or already so. */
-function decorate(protocol: CommunicationProtocol): CommunicationProtocol {
-  const p = protocol as unknown as Protocol & Record<symbol, unknown>;
-  if (!p || p[GUARDED] === true) return protocol;
-  p[GUARDED] = true;
+/** Decorate one protocol instance in place. */
+function decorate(protocol: CommunicationProtocol): void {
+  const p = protocol as unknown as Protocol;
   // The template is the LAST argument of both methods (`caller, toolName,
   // toolArgs, toolCallTemplate`), already variable-substituted by the client.
   // Replacing it here is the last moment before the request is built, and the
@@ -78,7 +77,6 @@ function decorate(protocol: CommunicationProtocol): CommunicationProtocol {
       return original.apply(this, args);
     };
   }
-  return protocol;
 }
 
 /**
@@ -92,19 +90,5 @@ function decorate(protocol: CommunicationProtocol): CommunicationProtocol {
  * builds on top of Hexis.
  */
 export function installGetHasNoBody(): void {
-  const instances = CommunicationProtocol.communicationProtocols;
-  for (const type of Object.keys(instances)) {
-    const instance = instances[type];
-    if (instance) decorate(instance);
-  }
-  const factories = CommunicationProtocol.communicationProtocolFactories;
-  for (const type of Object.keys(factories)) {
-    const factory = factories[type];
-    if (!factory) continue;
-    const marked = factory as typeof factory & Record<symbol, unknown>;
-    if (marked[GUARDED] === true) continue;
-    const wrapped = (() => decorate(factory())) as typeof factory & Record<symbol, unknown>;
-    wrapped[GUARDED] = true;
-    factories[type] = wrapped;
-  }
+  decorateEveryProtocol(GUARDED, decorate);
 }

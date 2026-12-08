@@ -2,6 +2,7 @@ import type { Server as HttpServer } from 'node:http';
 import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createExternalManualReader, createManualRoutes, type IToolRegistry } from '../index.js';
+import { ConnectionScope } from '../../agent-scope/index.js';
 
 /** One tool of the catalog, as the registry holds it. */
 function tool(name: string, description: string): Record<string, unknown> {
@@ -83,7 +84,8 @@ describe('createManualRoutes', () => {
   it('answers GET /agent/utcp with the reader it is handed, for the caller its auth resolved', async () => {
     const asked: unknown[] = [];
     const manual = { utcp_version: '1.1.0', manual_version: '1.0.0', tools: [{ name: 'from-the-shared-reader' }] };
-    const reader = async (caller: { userId?: string; agentPath?: string }) => {
+    const connection = ConnectionScope.asBot({ path: 'a@agent.hexis', name: 'a' }, null, 'bot-a');
+    const reader = async (caller: { userId?: string | null; connection?: ConnectionScope }) => {
       asked.push(caller);
       return manual as never;
     };
@@ -94,10 +96,9 @@ describe('createManualRoutes', () => {
       createManualRoutes(
         registry,
         (req, _res, next) => {
-          req.toolAuth = { source: 'external', scope: 'read', userId: 'ada', agentPath: 'Agents/a.agent' };
+          req.toolAuth = { source: 'external', scope: 'read', userId: 'ada', connection };
           next();
         },
-        undefined,
         undefined,
         undefined,
         reader,
@@ -109,6 +110,6 @@ describe('createManualRoutes', () => {
     const res = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/agent/utcp`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(manual);
-    expect(asked).toEqual([{ userId: 'ada', agentPath: 'Agents/a.agent' }]);
+    expect(asked).toEqual([{ userId: 'ada', connection }]);
   });
 });

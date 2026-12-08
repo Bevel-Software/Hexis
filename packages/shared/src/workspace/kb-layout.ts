@@ -693,19 +693,25 @@ export function isReservedPersonalPluginName(name: string): boolean {
  * reads in the person's branch names). An email with nothing usable before
  * the `@` gives `user-<id>`: `branchSegment` answers `user` for it.
  *
+ * `n` from 2 gives the next name to try, `<email part>-<n>-<id>`, for when
+ * the first is held by a folder that is not the person's by its rules (one
+ * made under an earlier address with the same email part, or somebody
+ * else's). Every candidate still ends in the id.
+ *
  * The WHOLE id, never a slice: a folder is looked for by the id
  * ({@link personalLeafHoldsId}). The email part is a label, taken when the
  * folder is made and never updated. The name narrows the search and proves
  * nothing, since anyone who may write there can make a folder so named:
  * whose folder it is, its rules say.
  */
-export function personalFolderLeaf(user: { id: string; email: string }): string {
-  return `${branchSegment(user.email.split('@')[0] ?? '')}-${branchSegment(user.id)}`;
+export function personalFolderLeaf(user: { id: string; email: string }, n = 1): string {
+  const part = branchSegment(user.email.split('@')[0] ?? '');
+  return `${part}-${n >= 2 ? `${n}-` : ''}${branchSegment(user.id)}`;
 }
 
-/** `<root>/personal/<leaf>`: the repo-relative folder a NEW personal folder of `user` is made at. */
-export function personalFolderPath(root: string, user: { id: string; email: string }): string {
-  return `${root}/${PERSONAL_DIR}/${personalFolderLeaf(user)}`;
+/** `<root>/personal/<leaf>`: the repo-relative folder a NEW personal folder of `user` is made at (the `n`th candidate). */
+export function personalFolderPath(root: string, user: { id: string; email: string }, n = 1): string {
+  return `${root}/${PERSONAL_DIR}/${personalFolderLeaf(user, n)}`;
 }
 
 /**
@@ -752,6 +758,21 @@ export function isPersonalPluginDir(repoRelDir: string, layout: KbLayout): boole
   if (segments[0] !== layout.pluginsDir) return false;
   if (segments.length === 2) return segments[1]!.startsWith(PERSONAL_PLUGIN_PREFIX);
   return segments.length === 3 && segments[1] === PERSONAL_DIR;
+}
+
+/**
+ * The personal plugin folder a repo-root-relative path sits in, below the
+ * plugins root (`personal/<leaf>`, or a legacy `personal-<id>`), or null for
+ * anything outside one. The folder names its one owner, so two paths with
+ * different answers belong to two different people.
+ */
+export function personalPluginFolderOf(repoRelativePath: string, layout: KbLayout): string | null {
+  const segments = repoRelativePath.split('/').filter(Boolean);
+  for (const depth of [2, 3]) {
+    const dir = segments.slice(0, depth);
+    if (segments.length > depth && isPersonalPluginDir(dir.join('/'), layout)) return dir.slice(1).join('/');
+  }
+  return null;
 }
 
 /**

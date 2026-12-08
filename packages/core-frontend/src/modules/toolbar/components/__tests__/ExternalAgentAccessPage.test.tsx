@@ -68,10 +68,10 @@ vi.mock('../../../../lib/api', async (importOriginal) => ({
   authFetch: authFetchMock,
 }));
 
-// The agents a key may be minted as ("Connect as").
+// The bots a key may be minted as ("Connect as").
 vi.mock('../../../agents', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../agents')>()),
-  listAgentChoices: agentChoicesMock,
+  listBotChoices: agentChoicesMock,
 }));
 
 // "Did an agent connect?": the page asks the onboarding module's hook.
@@ -409,7 +409,7 @@ describe('API keys', () => {
     const list = await screen.findByRole('list', { name: 'Your API keys' });
     const items = within(list).getAllByRole('listitem');
     expect(items[0]).toHaveTextContent('Nightly pipeline');
-    expect(items[0]).toHaveTextContent('Never used');
+    expect(items[0]).toHaveTextContent('No calls on record');
     expect(within(list).getByText(/Revoked by an admin/)).toBeInTheDocument();
     expect(within(list).getByText(/· Disconnected/)).toBeInTheDocument();
   });
@@ -548,6 +548,7 @@ describe('Claude connections: always listed, always disconnectable', () => {
 
     const list = await within(row('keys-section')).findByRole('list', { name: 'Your Claude connections' });
     expect(list).toHaveTextContent('Claude: Ada');
+    expect(list).toHaveTextContent('No calls on record');
     // A Claude connection is not an API key: told apart by its stored kind, never its label.
     expect(screen.queryByRole('list', { name: 'Your API keys' })).not.toBeInTheDocument();
 
@@ -577,10 +578,11 @@ describe('Claude connections: always listed, always disconnectable', () => {
   });
 });
 
-describe('minting a key as an agent ("Connect as")', () => {
-  const AGENTS = [{ path: 'Agents/Support.agent', name: 'Support', description: 'Answers customers.' }];
+describe('minting a key as a bot ("Connect as")', () => {
+  const OPS = { id: 'ops', name: 'ops', description: 'Watches the dashboards.', address: 'ops@agent.hexis', unavailable: null };
+  const TWIN = { id: 'twin', name: 'twin', description: '', address: 'twin@agent.hexis', unavailable: 'two files share the id twin' };
 
-  it('asks nothing when there is no agent to mint as', async () => {
+  it('asks nothing when there is no bot to mint as: the key is the person\'s, as it always was', async () => {
     const user = userEvent.setup();
     mount(PUBLIC_URL);
     await createAKey(user);
@@ -588,8 +590,31 @@ describe('minting a key as an agent ("Connect as")', () => {
     expect(createMock).toHaveBeenCalledWith('CI', null);
   });
 
-  it('puts the choice before the button, and mints as the agent when one is picked', async () => {
-    agentChoicesMock.mockResolvedValue(AGENTS);
+  it('offers Myself, selected by default, then each bot by name as "Bot · description", and an unusable one disabled', async () => {
+    agentChoicesMock.mockResolvedValue([OPS, TWIN]);
+    const user = userEvent.setup();
+    mount(PUBLIC_URL);
+    await user.click(within(row('keys-section')).getByText('API keys'));
+    const group = await within(row('keys-section')).findByRole('group', { name: 'Connect as' });
+    expect(within(group).getByRole('radio', { name: /Myself/ })).toBeChecked();
+    expect(within(group).getByRole('radio', { name: /ops.*Bot · Watches the dashboards\./ })).not.toBeChecked();
+    expect(within(group).getByRole('radio', { name: /twin.*Cannot be used: two files share the id twin/ })).toBeDisabled();
+    expect(within(group).queryByText(/Everything/)).toBeNull();
+  });
+
+  it('says whom the key acts as: you for Myself, the bot once a bot is picked', async () => {
+    agentChoicesMock.mockResolvedValue([OPS]);
+    const user = userEvent.setup();
+    mount(PUBLIC_URL);
+    await user.click(within(row('keys-section')).getByText('API keys'));
+    expect(within(row('keys-section')).getByText(/A key acts as you\./)).toBeInTheDocument();
+    await user.click(await within(row('keys-section')).findByRole('radio', { name: /ops/ }));
+    expect(within(row('keys-section')).queryByText(/A key acts as you\./)).toBeNull();
+    expect(within(row('keys-section')).getByText(/acts as the bot, not as you/)).toBeInTheDocument();
+  });
+
+  it('puts the choice before the button, and mints as the bot when one is picked', async () => {
+    agentChoicesMock.mockResolvedValue([OPS]);
     const user = userEvent.setup();
     mount(PUBLIC_URL);
     await user.click(within(row('keys-section')).getByText('API keys'));
@@ -597,11 +622,27 @@ describe('minting a key as an agent ("Connect as")', () => {
     const create = within(row('keys-section')).getByRole('button', { name: 'Create key' });
     expect(choice.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    await user.click(within(choice).getByRole('radio', { name: /Support/ }));
+    await user.click(within(choice).getByRole('radio', { name: /ops/ }));
     await user.type(screen.getByRole('textbox', { name: 'Name of the new API key' }), 'CI');
     await user.click(create);
     await screen.findByRole('dialog', { name: 'Save this key now' });
-    expect(createMock).toHaveBeenCalledWith('CI', 'Agents/Support.agent');
+    expect(createMock).toHaveBeenCalledWith('CI', 'ops');
+  });
+
+  it('shows each key beside whom it connects as, and why one stopped', async () => {
+    listMock.mockResolvedValue([
+      { ...KEY_ROW, id: 'k1', label: 'Laptop', connectedAs: { kind: 'myself' } },
+      { ...KEY_ROW, id: 'k2', label: 'Pipeline', connectedAs: { kind: 'bot', name: 'ops', stopped: null } },
+      { ...KEY_ROW, id: 'k3', label: 'Old script', connectedAs: { kind: 'bot', name: 'release-helper', stopped: 'you may no longer edit this bot' } },
+    ]);
+    const user = userEvent.setup();
+    mount(PUBLIC_URL);
+    await user.click(within(row('keys-section')).getByText('API keys'));
+    await screen.findByText('Pipeline');
+    const rowOf = (label: string) => screen.getByText(label).closest('li') as HTMLElement;
+    expect(rowOf('Laptop')).toHaveTextContent('Connected as you');
+    expect(rowOf('Pipeline')).toHaveTextContent('Connected as ops');
+    expect(rowOf('Old script')).toHaveTextContent('Connected as release-helper · stopped: you may no longer edit this bot');
   });
 });
 
@@ -640,10 +681,10 @@ describe('skills as native plugins: optional, and never a command that cannot ru
 
   /**
    * The plugin key is made the way every key here is: through the "Connect
-   * as" gate. It waits for the agents to answer, and when they could not be
-   * loaded, for Everything to be confirmed.
+   * as" gate. It waits for the bots to answer, and when they could not be
+   * loaded, for Myself to be confirmed.
    */
-  it('makes no plugin key before the agents answer', async () => {
+  it('makes no plugin key before the bots answer', async () => {
     agentChoicesMock.mockReturnValue(new Promise(() => {}));
     const user = userEvent.setup();
     mount(PUBLIC_URL);
@@ -654,12 +695,12 @@ describe('skills as native plugins: optional, and never a command that cannot ru
     expect(createMock).not.toHaveBeenCalled();
   });
 
-  it('asks for Everything to be confirmed when the agents could not be loaded, then makes the key for it', async () => {
-    agentChoicesMock.mockRejectedValue(new Error('agents down'));
+  it('asks for Myself to be confirmed when the bots could not be loaded, then makes the key for it', async () => {
+    agentChoicesMock.mockRejectedValue(new Error('bots down'));
     const user = userEvent.setup();
     mount(PUBLIC_URL);
     await user.click(within(row('plugins-row')).getByText('Install skills as native plugins'));
-    const confirm = await within(row('plugins-row')).findByRole('checkbox', { name: 'Connect as Everything anyway' });
+    const confirm = await within(row('plugins-row')).findByRole('checkbox', { name: 'Connect as Myself anyway' });
     const create = within(row('plugins-row')).getByRole('button', { name: 'Create install command' });
     expect(create).toBeDisabled();
 
@@ -670,8 +711,10 @@ describe('skills as native plugins: optional, and never a command that cannot ru
     expect(createMock).toHaveBeenCalledWith(expect.stringMatching(/^Plugins, /), null);
   });
 
-  it('makes the plugin key as the agent picked before its button', async () => {
-    agentChoicesMock.mockResolvedValue([{ path: 'Agents/Support.agent', name: 'Support', description: 'Answers customers.' }]);
+  it('makes the plugin key as the bot picked before its button', async () => {
+    agentChoicesMock.mockResolvedValue([
+      { id: 'support', name: 'Support', description: 'Answers customers.', address: 'support@agent.hexis', unavailable: null },
+    ]);
     const user = userEvent.setup();
     mount(PUBLIC_URL);
     await user.click(within(row('plugins-row')).getByText('Install skills as native plugins'));
@@ -682,7 +725,7 @@ describe('skills as native plugins: optional, and never a command that cannot ru
     await user.click(within(choice).getByRole('radio', { name: /Support/ }));
     await user.click(create);
     await screen.findByRole('dialog', { name: 'Install your skills' });
-    expect(createMock).toHaveBeenCalledWith(expect.stringMatching(/^Plugins, /), 'Agents/Support.agent');
+    expect(createMock).toHaveBeenCalledWith(expect.stringMatching(/^Plugins, /), 'support');
   });
 
   it('keeps a failed install command beside its own button', async () => {

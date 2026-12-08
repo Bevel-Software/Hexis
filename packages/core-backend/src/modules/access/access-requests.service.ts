@@ -195,7 +195,7 @@ export class AccessRequestsService {
         return null;
       });
     if (onBranch !== spliced.text) {
-      await workspaceService.writeFile(ws.id, wsRulesPath, spliced.text, { author: { email: user.email, name: user.name } });
+      await workspaceService.writeFile(ws.id, wsRulesPath, spliced.text, { author: user });
       await versionControl.commitChanges(
         ws.id,
         user,

@@ -13,8 +13,10 @@ import {
 } from './results.js';
 import { withCallExample } from './tool-interface.js';
 import { toolTitle } from './tool-title.js';
+import { effectHints } from './tool-effects.js';
 import {
   CHAIN_TIMEOUT_DEFAULT_MS,
+  CHAIN_TIMEOUT_DESCRIPTION,
   CHAIN_TIMEOUT_MAX_MS,
   CHAIN_TIMEOUT_MIN_MS,
   runToolChain,
@@ -215,7 +217,7 @@ export function codeModeMetaTools(
             type: 'integer',
             minimum: CHAIN_TIMEOUT_MIN_MS,
             maximum: CHAIN_TIMEOUT_MAX_MS,
-            description: `Timeout in ms (default ${CHAIN_TIMEOUT_DEFAULT_MS}, max ${CHAIN_TIMEOUT_MAX_MS}).`,
+            description: CHAIN_TIMEOUT_DESCRIPTION,
           },
           max_output_size: { type: 'integer', minimum: 1000, maximum: 1000000, description: 'Max result+logs size in chars before it is saved instead of returned (default 200000, max 1000000).' },
         },
@@ -224,12 +226,14 @@ export function codeModeMetaTools(
       } as McpTool['inputSchema'],
     },
   ]);
-  // The one annotation the platform emits (see `toListedTool`): the
-  // deployment's override where it has one, the built-in value otherwise.
+  // The effect hints, as every listed tool carries them (see `toListedTool`): read-only
+  // is the deployment's override where it has one, the built-in value otherwise. The
+  // platform declared these three itself, so `call_tool_chain`, which can call any tool,
+  // is an open-world writer, and the two that describe the registry stay closed.
   return metaTools.map((t) => {
     const override = options.readOnly && Object.hasOwn(options.readOnly, t.name) ? options.readOnly[t.name] : undefined;
     const readOnlyHint = typeof override === 'boolean' ? override : META_TOOL_READ_ONLY[t.name] === true;
-    return { ...t, title: toolTitle(t.name), annotations: { readOnlyHint } };
+    return { ...t, title: toolTitle(t.name), annotations: effectHints(readOnlyHint, true) };
   });
 }
 

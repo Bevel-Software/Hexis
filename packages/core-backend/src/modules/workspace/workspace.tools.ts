@@ -82,6 +82,7 @@ import { planMoveLinks } from './move-links.js';
 import { rethrowAsWriteDenial } from './write-denial.js';
 import type { IChangeReadGate } from '../access-model/index.js';
 import { notFound, orDeclaredNotFound, orNotFound } from './not-found.js';
+import { sliceContent } from './content-slice.js';
 import { logger } from '../../shared/logging.js';
 import { printable } from '../../shared/printable.js';
 import { DestinationTakenError, inspectDestination } from '../../shared/rename-no-replace.js';
@@ -166,9 +167,14 @@ async function assertCanRead(gate: ReadGate, wsPath: string): Promise<void> {
 
 /**
  * Drop the file entries the caller may not read from a directory listing.
- * Directory entries and non-KB files are kept here; `list_files` then narrows
- * a listing of a folder the caller may not read to the way to what they may
- * read below it, by the explorer tree's own walk. Uses the FULL `canReadBatch`
+ * Directory ENTRIES and non-KB files are always kept: an entry that is a
+ * directory is not judged here, so the listing of a folder the caller may
+ * read names every subfolder. Whether a folder may be listed at all is
+ * decided before this runs, by `list_files`'s read gate on the requested
+ * path; a subfolder the caller may not read answers that denial when it is
+ * listed itself; `list_files` narrows a listing of `<root>/personal/` to
+ * the way to what the caller may read. This is the AGENT's inclusion policy;
+ * the explorer tree keeps its own (`WorkspaceService.buildFileTree`). Uses the FULL `canReadBatch`
  * (per-node frontmatter honoured), via the shared `resolveReadableMap`. One
  * batched ACL load per directory.
  */
@@ -185,14 +191,6 @@ async function filterReadableEntries(
   if (fileWsPaths.length === 0) return entries;
   const readable = await readableFiles(gate, fileWsPaths);
   return entries.filter((e) => e.type === 'directory' || readable.has(dir ? `${dir}/${e.name}` : e.name));
-}
-
-/**
- * May the caller read the folder (or file) `wsPath` itself? A path outside the
- * repository, the repository folder and the workspace root carry no rules.
- */
-async function readableAt(gate: ReadGate, wsPath: string): Promise<boolean> {
-  return (await readableFiles(gate, [wsPath])).has(wsPath);
 }
 
 /**
@@ -480,10 +478,9 @@ async function assertNotBinaryOverwrite(
 }
 
 /**
- * The same refusal, over bytes the caller already holds. Split out so a tool
- * that reads the file more than once — `edit_file`, before the lock and again
- * under it — judges EVERY reading with the one rule, and the bytes it replaces
- * are always bytes this gate has seen.
+ * The same refusal, over bytes the caller already holds. Split out for a tool
+ * that reads the file itself — `edit_file`, once, under the path's lock — so
+ * the bytes it replaces are judged by the one rule the gate above applies.
  */
 function assertBytesTextEditable(readers: FileReaderRegistry, path: string, existing: Buffer): void {
   const refusal = readers.readerFor(path).editRefusalForExisting?.(existing, path) ?? null;
@@ -2298,7 +2295,7 @@ export function registerWorkspaceTools(
   const startSessionDef = toolDef({
     name: 'start_session',
     description:
-      'Mint this conversation\'s id: the `sessionId` KnowledgeBase tools take. Call this ONCE, at the start of your work: a new id mid-run starts a second conversation. Pass the returned id as `sessionId` to every tool whose arguments list it, inside `call_tool_chain` too; the others refuse it. Where there is an `ask` tool, hand it the SAME id: reads and questions are then one conversation. RETRYING IS SAFE: a call that fails created nothing, so retry it. If a retry lands after a success you hold two ids, which is harmless: keep the one you already used. Returns `{ sessionId, defaultBranch, connectedAs }`: `connectedAs` is the agent this connection was made as (`{ path, name }`), null for Everything. Plus `firstRun` while the knowledge base is empty: a note to act on.',
+      'Mint this conversation\'s id: the `sessionId` KnowledgeBase tools take. Call this ONCE, at the start of your work: a new id mid-run starts a second conversation. Pass the returned id as `sessionId` to every tool whose arguments list it, inside `call_tool_chain` too; the others refuse it. Where there is an `ask` tool, hand it the SAME id: reads and questions are then one conversation. RETRYING IS SAFE: a call that fails created nothing, so retry it. If a retry lands after a success you hold two ids, which is harmless: keep the one you already used. Returns `{ sessionId, defaultBranch, connectedAs }`: `connectedAs` is the bot this connection acts as (`{ path, name }`), null for Myself. Plus `firstRun` while the knowledge base is empty: a note to act on.',
     path: '/api/agent/tools/start_session',
     inputs: { type: 'object', properties: {}, additionalProperties: false },
     outputs: {
@@ -2311,10 +2308,12 @@ export function registerWorkspaceTools(
         connectedAs: {
           type: ['object', 'null'],
           description:
-            'The agent configuration this connection was made as: its `path` and `name`. Null when the connection was made as Everything.',
+            'The bot this connection was made as, `{ path, name }`. Null when it was made as Myself.',
           properties: {
-            path: str('Repository-relative path of the agent configuration.'),
-            name: str('Its name, or the path when the file cannot be read.'),
+            path: str(
+              "The bot's address (`<id>@agent.hexis`). For a bot that cannot be used, the id or legacy path it was made with.",
+            ),
+            name: str("The bot's name; `unknown` when no bot answers to the connection any more."),
           },
           required: ['path', 'name'],
         },
@@ -2577,12 +2576,7 @@ export function registerWorkspaceTools(
       const p = a.path as string;
       const offset = typeof a.offset === 'number' ? a.offset : undefined;
       const limit = typeof a.limit === 'number' ? a.limit : undefined;
-      const slice = (content: string): string => {
-        const start = offset && offset > 0 ? offset : 0;
-        return offset !== undefined || limit !== undefined
-          ? content.slice(start, limit !== undefined ? start + limit : undefined)
-          : content;
-      };
+      const slice = (content: string): string => sliceContent(content, offset, limit);
       const branch = a.branch as string;
       // A tmp ref is no repository path, so the `canWrite` below is false for
       // it by the same rule as for any path outside the repository.
@@ -2771,32 +2765,29 @@ export function registerWorkspaceTools(
     handler: async (a, ctx: ToolContext) => {
       const dir = (a.path as string) || '';
       await notifyAgentRead(agentAccessGate, ctx, a.branch as string, dir);
+      const gate = readGateFor(a.branch as string, ctx);
+      // `read_file`'s own gate, on the requested path, BEFORE the filesystem
+      // is touched: under a folder the caller may not read, a folder, a
+      // subfolder, a file and nothing at all answer the same 403, so the
+      // listing discloses neither names nor existence (see not-found.ts).
+      await assertCanRead(gate, dir);
       const fs = await readFilesystem(ctx, a.branch as string);
       // A missing folder (ENOENT) and a file named as one (ENOTDIR) are both
       // the caller's path to correct: the one not_found answer, not a 500.
-      // The folder itself is judged after the read, below: one the caller
-      // may not read answers this same 404 when nothing readable lies
-      // beneath it.
+      // The read gate above has already admitted the path, so the 404 tells
+      // nothing a listing of the readable folder above it does not.
       const entries = withoutPlaceholder(
         (await orNotFound(dir, () => fs.readdir(dir || '.'), 'Nothing to list')) as DirEntry[],
       );
-      const gate = readGateFor(a.branch as string, ctx);
       const filtered = await filterReadableEntries(gate, dir, entries);
-      // A folder the caller may not read shows only the way to what they may
-      // read below it, as the explorer tree does; with nothing on that way it
-      // answers what a path that is not there answers, so another person's
-      // personal folder names nothing of what is inside.
-      const readable = await readableAt(gate, dir);
       // `<root>/personal/` holds one folder per person, each named by their
       // email part and id. The caller may read the parent, so without this it
-      // would name every person's folder: who has one, and every id.
+      // would name every person's folder: who has one, and every id. It shows
+      // only the way to what they may read below it, as the explorer tree does.
       const rel = toKbRelative(dir, kbDirName);
       const { knowledgeBaseDir, pluginsDir } = kb.layout;
-      const holdsPersonalFolders = rel === `${knowledgeBaseDir}/${PERSONAL_DIR}` || rel === `${pluginsDir}/${PERSONAL_DIR}`;
       let listed = filtered;
-      if (!readable || holdsPersonalFolders) {
-        // The explorer tree's walk of this folder, with the same read filter:
-        // what it keeps directly inside is the way through.
+      if (rel === `${knowledgeBaseDir}/${PERSONAL_DIR}` || rel === `${pluginsDir}/${PERSONAL_DIR}`) {
         const tree = await ctx.workspaceService.listFilesUnder(gate.workspaceId, dir, {
           readFilter: async (paths) => {
             const ok = await readableFiles(gate, paths);
@@ -2806,7 +2797,6 @@ export function registerWorkspaceTools(
         const through = new Set((tree?.children ?? []).map((c) => c.name));
         listed = filtered.filter((e) => through.has(e.name));
       }
-      if (!readable && listed.length === 0) throw notFound(dir, 'Nothing to list');
       // One batch for the listing. A folder is judged at its own path, whose
       // rules (its `access.md` and those above it) are what a file added
       // directly inside it would get.
@@ -3562,11 +3552,9 @@ export function registerWorkspaceTools(
       const path = a.path as string;
       const oldStr = a.old_string as string;
       const newStr = a.new_string as string;
-      // Everything the tool decides about ONE reading of the file: may these
-      // bytes be edited as text at all, is `old_string` there, is it unique,
-      // and what the file becomes. One function, because the file is read
-      // twice — before the lock and under it — and a reading that skipped any
-      // of these questions would let bytes land that were never judged.
+      // Everything the tool decides about the file, asked of the one reading
+      // taken under the lock (below): may these bytes be edited as text at
+      // all, is `old_string` there, is it unique, and what the file becomes.
       // `split`/`join`, not `String.replace`, which reads `$&`, `$'`, `` $` ``
       // and `$$` in `new_string` as patterns and writes something the caller
       // never sent.
@@ -3581,29 +3569,30 @@ export function registerWorkspaceTools(
         }
         return { updated: pieces.join(newStr), replaced: count };
       };
-      // A first verdict before any lock is taken, so an ordinary refusal costs
-      // no lock cycle. It is a verdict about a file anyone may still change.
-      let result = edit(await orNotFound(path, async () => asBytes(await fs.readFile(path))));
-      // The one the answer carries is taken again with the path's lock HELD,
-      // over the bytes read there (the locking filesystem: see
-      // `batchLandingOf`): read, verdict and write are one step nobody can get
-      // between. Taken before the lock only, two callers replacing the same
-      // text — two runners claiming a work item by filling its empty owner
-      // field — were BOTH told their edit landed, and the second silently
-      // overwrote the first. A filesystem without the method has no lock to
-      // read under, so the first verdict stands.
+      // The verdict is taken ONLY with the path's lock HELD, over the bytes
+      // read there (the locking filesystem: see `batchLandingOf`). Two
+      // reasons, one per thing the lock does first:
+      // - Acquiring it is the write gate. A caller it refuses gets that one
+      //   refusal whatever `old_string` is, and a caller who finds the path
+      //   locked is told so, not whether the text is there. (A caller who may
+      //   not read the file was refused above, before any read.)
+      // - Read, verdict and write are one step nobody can get between. Taken
+      //   before the lock, two callers replacing the same text — two runners
+      //   claiming a work item by filling its empty owner field — were BOTH
+      //   told their edit landed, and the second overwrote the first.
+      // No path reads without the lock: the method is called unconditionally,
+      // as `write_file` and `write_files` call theirs, so a filesystem without
+      // it fails before anything is read.
       const locking = fs as unknown as {
-        rewriteFile?(path: string, rewrite: (current: Buffer | null) => string): Promise<void>;
+        rewriteFile(path: string, rewrite: (current: Buffer | null) => string): Promise<void>;
       };
-      if (typeof locking.rewriteFile === 'function') {
-        await locking.rewriteFile(path, (current) => {
-          if (current === null) throw notFound(path);
-          result = edit(current);
-          return result.updated;
-        });
-      } else {
-        await fs.writeFile(path, result.updated);
-      }
+      // Assigned inside the rewrite, which runs before it returns.
+      let result!: { updated: string; replaced: number };
+      await locking.rewriteFile(path, (current) => {
+        if (current === null) throw notFound(path);
+        result = edit(current);
+        return result.updated;
+      });
       return { path, replaced: result.replaced, ...(await saveWarnings(ctx, path, result.updated)) };
     },
   });

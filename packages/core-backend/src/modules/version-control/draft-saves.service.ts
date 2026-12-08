@@ -3,6 +3,7 @@ import type { Database } from '../database/index.js';
 import { draftSaves } from '../database/index.js';
 import { canonicalEmail } from '../../shared/email-identity.js';
 import { canonicalWorkspaceId } from '../../shared/workspace-id.js';
+import { madeByColumns } from './made-by.js';
 
 /** A file's git mode: a file, an executable file, or a link. */
 export type DraftFileMode = '100644' | '100755' | '120000';
@@ -15,6 +16,8 @@ export interface DraftSave {
   readonly mode: DraftFileMode | null;
   readonly authorEmail: string;
   readonly authorName: string;
+  /** The person behind the author, when the author is a bot (`draft_saves.made_by_email`). */
+  readonly madeBy?: { name: string; email: string };
   readonly savedAt: Date;
   /** New with every save of the file: what a bundle names to remove only the save it committed. */
   readonly saveId: string;
@@ -33,6 +36,8 @@ export interface RecordDraftSaveInput {
   readonly mode: DraftFileMode | null;
   readonly authorEmail: string;
   readonly authorName: string;
+  /** The person behind the author, when the author is a bot. */
+  readonly madeBy?: { name: string; email: string };
   /** Whether the save changed the access rules; false when not said. */
   readonly touchesAccess?: boolean;
   /** What the file held when it was saved (`draft_saves.base_blob_id`); null, or absent, when no file was there. */
@@ -63,6 +68,7 @@ export class DraftSavesService {
       authorEmail: email,
       authorEmailBidx: email,
       authorName: input.authorName,
+      ...madeByColumns(input.madeBy),
       // The database's clock, which also judges the save's age (`draftsWithSavesOlderThan`): several server-workers' clocks need not agree.
       savedAt: sql`now()`,
       saveId: sql`gen_random_uuid()`,
@@ -153,6 +159,9 @@ function toSave(row: typeof draftSaves.$inferSelect): DraftSave {
     mode: row.mode as DraftFileMode | null,
     authorEmail: row.authorEmail,
     authorName: row.authorName,
+    ...(row.madeByEmail !== null && row.madeByName !== null
+      ? { madeBy: { name: row.madeByName, email: row.madeByEmail } }
+      : {}),
     savedAt: row.savedAt,
     saveId: row.saveId,
     touchesAccess: row.touchesAccess,

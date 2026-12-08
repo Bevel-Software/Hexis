@@ -26,6 +26,7 @@ import {
 import { SourceHeadMovedError } from '../source-head-moved-error.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import { canonicalEmail, hashEmail } from '../../../shared/email-identity.js';
+import { holdMaker, madeByColumns, writeNamingActor } from '../made-by.js';
 import type {
   IChangeRequestReviewService,
   MergeGateInput,
@@ -135,8 +136,8 @@ class ApprovalAuthError extends VersionControlDomainError {
  * made then are that new person's.
  */
 class ApprovalAccountGoneError extends VersionControlDomainError {
-  constructor() {
-    super('This account no longer exists — sign in again to approve.', 401, {
+  constructor(message = 'This account no longer exists — sign in again to approve.') {
+    super(message, 401, {
       kind: 'approval-account-erased',
     });
     this.name = 'ApprovalAccountGoneError';
@@ -181,22 +182,6 @@ function assertValidPrNumber(n: number): void {
   }
 }
 
-/**
- * Approval enforcement binds every touched file that has someone eligible to
- * approve it per the access tree — Markdown notes, the access-config files
- * (`roles.yaml`, `access.md`), extensionless and binary files alike. The
- * extension plays no part: a `report.pdf` or a `Makefile` in an owned folder
- * is as much its owners' decision as a note beside it, and an extension check
- * let a request touching only such files merge with no approval at all. Files
- * with no eligible approvers are outside the gate — nobody could approve them,
- * so counting them would deadlock the request. Shared between the gate and
- * any call-site that needs the "does this participate in approvals" question
- * answered consistently.
- */
-function isGateRelevant(a: Pick<FileApprovalState, 'eligibleApprovers'>): boolean {
-  return a.eligibleApprovers.roles.length > 0 || a.eligibleApprovers.users.length > 0;
-}
-
 /** Human-friendly label for the eligible-approver set, used in gate warnings. */
 function eligibleLabel(a: FileApprovalState): string {
   const parts: string[] = [];
@@ -235,11 +220,12 @@ function evaluateGateParts(input: MergeGateInput): { hardReasons: string[]; warn
   }
 
   // Ownership enforcement binds every file with an eligible approver,
-  // whatever its extension; files nobody can approve are silent. For the
-  // gate-relevant files, "owner hasn't approved the current head" is a
+  // whatever its extension; files nobody can approve are silent. Which files
+  // those are is `inMergeGate`, decided by `getApprovalStates` from every
+  // end's eligibility. For the gate-relevant files, "owner hasn't approved the current head" is a
   // missing approval — it blocks, and only an admin bypass merges past it.
   for (const a of input.approvals) {
-    if (!isGateRelevant(a)) continue;
+    if (!a.inMergeGate) continue;
     if (a.isApproved) continue;
 
     const hasStale = a.approvedBy.some((e) => e.isStale);
@@ -253,6 +239,96 @@ function evaluateGateParts(input: MergeGateInput): { hardReasons: string[]; warn
   }
 
   return { hardReasons: reasons, warnings, waitingPaths };
+}
+
+/** Who may write one path at `origin/<base>`, as the access tree resolves it. */
+interface PathEligibility {
+  roles: string[];
+  users: { name: string; email: string }[];
+  emails: Set<string>;
+  excludedEmails?: Set<string>;
+}
+
+const NO_ELIGIBILITY: PathEligibility = { roles: [], users: [], emails: new Set<string>() };
+
+/**
+ * The path a file LEAVES, when the request moves it: its `previousPath`, and
+ * null for any other change. A move takes the file out of that folder exactly
+ * as a deletion would, so the folder's owners are asked about it as they are
+ * about a deletion — see {@link mayApproveFile}.
+ */
+function sourceOf(file: Pick<PullRequestFile, 'path' | 'previousPath'>): string | null {
+  return file.previousPath && file.previousPath !== file.path ? file.previousPath : null;
+}
+
+/** Does any rule grant write on the path — is there anyone who could approve it? */
+function hasApprovers(e: PathEligibility): boolean {
+  return e.roles.length > 0 || e.users.length > 0;
+}
+
+/**
+ * Is there an approval of the CURRENT head by someone `eligible` names? A
+ * `write: everyone` grant lets any signed-in approver qualify, except those a
+ * denial at any tier carves out (`excludedEmails`); otherwise only the
+ * explicitly eligible writers count. False when nobody is eligible.
+ */
+function approvedByEligible(
+  eligible: PathEligibility,
+  rows: readonly { approverEmail: string; headSha: string }[],
+  headSha: string,
+  botWrites: (approver: string) => boolean | null,
+): boolean {
+  const everyoneCanApprove = eligible.roles.includes(EVERYONE_CANONICAL);
+  const excluded = eligible.excludedEmails ?? new Set<string>();
+  return rows.some((r) => {
+    if (r.headSha !== headSha) return false;
+    const approver = r.approverEmail.toLowerCase();
+    // A bot is usually granted through `everyone` or `Agents`, which name
+    // nobody: the resolver's own answer for this path decides, alone
+    // (`botWrites`: null for a person).
+    const asBot = botWrites(approver);
+    if (asBot !== null) return asBot;
+    return everyoneCanApprove ? !excluded.has(approver) : eligible.emails.has(approver);
+  });
+}
+
+/** The approvers of a moved file: its destination's, then its source's not already named. */
+function unionApprovers(
+  destination: PathEligibility,
+  source: PathEligibility,
+): FileApprovalState['eligibleApprovers'] {
+  const roles = [...new Set([...destination.roles, ...source.roles])];
+  const seen = new Set(destination.users.map((u) => u.email.toLowerCase()));
+  const users = [...destination.users];
+  for (const u of source.users) {
+    if (seen.has(u.email.toLowerCase())) continue;
+    seen.add(u.email.toLowerCase());
+    users.push(u);
+  }
+  return { roles, users };
+}
+
+/**
+ * May this person approve this file — the one rule `approveFile` enforces and
+ * `viewerCanApprove` reports.
+ *
+ * A file that is not moved: whoever may write it. A MOVED file is two changes
+ * in one — an addition at its new path and a deletion at its previous one —
+ * and the deletion is gated as every deletion is, on the source folder's
+ * owners. So a person who may write the source approves it (their approval
+ * counts for each side they are eligible on); a person who may write only the
+ * destination approves it once the source side is settled — nobody could
+ * approve the source anyway, or one of its approvers has approved the current
+ * head. Before that,
+ * the destination writer's click would take the file out of a folder they may
+ * not write with nobody's consent but their own.
+ */
+function mayApproveFile(input: {
+  writesDestination: boolean;
+  source: { writes: boolean; settled: boolean } | null;
+}): boolean {
+  if (!input.source) return input.writesDestination;
+  return input.source.writes || (input.writesDestination && input.source.settled);
 }
 
 function assertValidPath(p: unknown): asserts p is string | undefined {
@@ -293,16 +369,17 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     // Without a workspace we can't do the git-show lookup, so return
     // entries with empty eligibility and let the caller decide.
     const baseRef = `origin/${baseBranch}`;
-    const paths = files.map((f) => f.path);
-    let eligibilityByPath: Map<
-      string,
-      {
-        roles: string[];
-        users: { name: string; email: string }[];
-        emails: Set<string>;
-        excludedEmails?: Set<string>;
-      }
-    > = new Map();
+    // A moved file is asked about at both ends: where it lands and where it
+    // leaves (see `mayApproveFile`). One batch for all of them.
+    const paths = [
+      ...new Set(
+        files.flatMap((f) => {
+          const source = sourceOf(f);
+          return source ? [f.path, source] : [f.path];
+        }),
+      ),
+    ];
+    let eligibilityByPath: Map<string, PathEligibility> = new Map();
     // Viewer-can-approve runs the same gate the Approve route applies, but
     // batched per PR. Default is false — both when the access tree can't be
     // resolved (no workspace, fetch failure, no roles.yaml on base) and when
@@ -353,13 +430,47 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       .from(prFileApprovals)
       .where(eq(prFileApprovals.prNumber, prNumber));
 
+    // A bot's approval is judged by the resolver itself, on the same base ref:
+    // the eligible lists name people, and a bot is usually granted through
+    // `everyone` or `Agents`, which name nobody. Unresolved means not counted.
+    const botCanWriteByPath = new Map<string, Map<string, boolean>>();
+    if (workspaceId) {
+      const botApprovers = new Set(
+        rows
+          .filter((r) => r.headSha === headSha)
+          .map((r) => r.approverEmail.toLowerCase())
+          .filter((email) => this.accessControl.isBot(email)),
+      );
+      for (const email of botApprovers) {
+        try {
+          const batch = await this.accessControl.canWriteBatchAtRef(workspaceId, baseRef, email, paths);
+          if (batch) botCanWriteByPath.set(email, batch);
+        } catch (err) {
+          if (err instanceof AccessUnreadableError) throw err;
+          log.warn(`canWriteBatchAtRef failed for PR #${prNumber} (for a bot's approval):`, { err });
+        }
+      }
+    }
+
     return files.map((file): FileApprovalState => {
-      const eligible = eligibilityByPath.get(file.path) ?? {
-        roles: [],
-        users: [] as { name: string; email: string }[],
-        emails: new Set<string>(),
-      };
-      const pathRows = rows.filter((r) => r.path === file.path);
+      const destination = eligibilityByPath.get(file.path) ?? NO_ELIGIBILITY;
+      const sourcePath = sourceOf(file);
+      const source = sourcePath ? (eligibilityByPath.get(sourcePath) ?? NO_ELIGIBILITY) : null;
+      // In a fixed order, never the one the query happened to return (Postgres
+      // may answer from the unique index, which runs by head sha): approvals
+      // given at earlier heads first, then those at the current head, each by
+      // when it was given. `approvedAt` alone cannot order them: a carried
+      // approval keeps its original time. Ties go by approver, then head: the
+      // row's unique key, so no two rows compare equal.
+      const pathRows = rows
+        .filter((r) => r.path === file.path)
+        .sort(
+          (a, b) =>
+            Number(a.headSha === headSha) - Number(b.headSha === headSha) ||
+            a.approvedAt.getTime() - b.approvedAt.getTime() ||
+            a.approverEmail.localeCompare(b.approverEmail) ||
+            a.headSha.localeCompare(b.headSha),
+        );
 
       const approvedBy: FileApprovalEntry[] = pathRows.map((r) => ({
         email: r.approverEmail,
@@ -369,37 +480,50 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
         isSelfApproval: prAuthorIdHash ? hashEmail(r.approverEmail) === prAuthorIdHash : false,
       }));
 
-      // A file is approved when any eligible writer (per the access tree on
-      // `origin/<baseBranch>`) has a non-stale approval against the current
-      // head SHA. Files with no eligible writers can't be approved and are
-      // silently excluded from the merge gate by `isGateRelevant`.
-      // `everyone` write grant means any signed-in approver qualifies — except
-      // those carved out by a denial at any tier (`deny email` / `deny role` /
-      // `deny everyone`), captured in `excludedEmails`. Otherwise only the
-      // explicitly-eligible writers in `emails` can approve.
-      const everyoneCanApprove = eligible.roles.includes(EVERYONE_CANONICAL);
-      const excludedEmails = eligible.excludedEmails ?? new Set<string>();
-      const hasEligibleApproval =
-        (everyoneCanApprove || eligible.emails.size > 0) &&
-        pathRows.some(
-          (r) => {
-            const approverEmail = r.approverEmail.toLowerCase();
-            if (r.headSha !== headSha) return false;
-            return everyoneCanApprove
-              ? !excludedEmails.has(approverEmail)
-              : eligible.emails.has(approverEmail);
-          },
+      // A file is approved when, for each side of it anyone could approve, an
+      // eligible writer of THAT side (per the access tree on
+      // `origin/<baseBranch>`) has an approval of the current head. A file
+      // that is not moved has one side. A moved file has two, the destination
+      // and the source it is taken out of, whose owners must have approved as
+      // surely as for a deletion of it. Files nobody can approve at any end
+      // are outside the merge gate (`inMergeGate`).
+      const writes = (p: string) => viewerCanApproveByPath.get(p) === true;
+      const ends: { side: PathEligibility; path: string; viewerWrites: boolean }[] = [
+        { side: destination, path: file.path, viewerWrites: writes(file.path) },
+        ...(source && sourcePath ? [{ side: source, path: sourcePath, viewerWrites: writes(sourcePath) }] : []),
+      ];
+      // A bot's approval is judged for the end it is asked about: the resolver's
+      // own answer for that path (`botCanWriteByPath`), never the lists of people.
+      const settled = (end: { side: PathEligibility; path: string }) =>
+        !hasApprovers(end.side) ||
+        approvedByEligible(end.side, pathRows, headSha, (approver) =>
+          this.accessControl.isBot(approver) ? botCanWriteByPath.get(approver)?.get(end.path) === true : null,
         );
+      const isApproved = ends.some((e) => hasApprovers(e.side)) && ends.every((e) => settled(e));
 
-      const state = {
+      const viewerCanApprove = mayApproveFile({
+        writesDestination: writes(file.path),
+        source: source && sourcePath ? { writes: writes(sourcePath), settled: settled({ side: source, path: sourcePath }) } : null,
+      });
+      // An approval counts for each end its giver may write, so it finishes
+      // the file only when every other end is already settled.
+      const leavesWaiting = !isApproved && viewerCanApprove && !ends.every((e) => e.viewerWrites || settled(e));
+      return {
         path: file.path,
-        eligibleApprovers: { roles: eligible.roles, users: eligible.users },
+        eligibleApprovers: source
+          ? unionApprovers(destination, source)
+          : { roles: destination.roles, users: destination.users },
         approvedBy,
         eligibilityResolved,
-        isApproved: hasEligibleApproval,
-        viewerCanApprove: viewerCanApproveByPath.get(file.path) === true,
+        isApproved,
+        inMergeGate: ends.some((e) => hasApprovers(e.side)),
+        viewerCanApprove,
+        ...(leavesWaiting ? { viewerApprovalLeavesWaiting: true as const } : {}),
+        // Declining takes the file out at its path, which is what
+        // `revertChangeRequestFile` asks write on: the source's writer alone
+        // may approve the move but not decline it.
+        ...(source ? { viewerCanDecline: writes(file.path) } : {}),
       };
-      return { ...state, inMergeGate: isGateRelevant(state) };
     });
   }
 
@@ -418,9 +542,11 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     if (!headSha) throw new VersionControlValidationError('head sha is required');
     if (!baseBranch) throw new VersionControlValidationError('base branch is required');
 
-    if (!files.some((f) => f.path === path)) {
+    const file = files.find((f) => f.path === path);
+    if (!file) {
       throw new ApprovalAuthError('path-not-in-pr');
     }
+    const sourcePath = sourceOf(file);
 
     // Resolve eligibility against `origin/<baseBranch>` — the canonical
     // access tree for the PR's target. Reading from the PR head or the
@@ -428,15 +554,30 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     // local edits to access.md. Fetch remotes first so the ref resolves
     // on a clone that hasn't seen recent base updates.
     await this.workspaceService.ensureRemotesFetched(workspaceId).catch(() => undefined);
-    const canApprove = await this.accessControl.canWriteAtRef(
-      workspaceId,
-      `origin/${baseBranch}`,
-      user.email,
-      path,
-    );
-    if (canApprove === null) throw new ApprovalAuthError('no-eligible-approvers');
-    if (!canApprove) throw new ApprovalAuthError('not-eligible');
-    const callerEmail = canonicalEmail(user.email);
+    const baseRef = `origin/${baseBranch}`;
+    const [canApprove, canApproveSource] = await Promise.all([
+      this.accessControl.canWriteAtRef(workspaceId, baseRef, user.email, path),
+      sourcePath ? this.accessControl.canWriteAtRef(workspaceId, baseRef, user.email, sourcePath) : null,
+    ]);
+    if (canApprove === null && canApproveSource === null) throw new ApprovalAuthError('no-eligible-approvers');
+    const allowed = mayApproveFile({
+      writesDestination: canApprove === true,
+      source: sourcePath
+        ? {
+            writes: canApproveSource === true,
+            // Read only when it decides the answer — a destination writer who
+            // may not write the source — and before the insert, not under its
+            // lock. Safely so: the gate re-derives each side from the rows when
+            // it is read, so a source approval withdrawn in between leaves this
+            // one counting for the destination alone.
+            settled:
+              canApprove === true && canApproveSource !== true
+                ? await this.sourceSettled(prNumber, path, sourcePath, headSha, workspaceId, baseRef)
+                : false,
+          }
+        : null,
+    });
+    if (!allowed) throw new ApprovalAuthError('not-eligible');
 
     // Unique index on (prNumber, path, approverEmail, headSha) makes this
     // idempotent — `onConflictDoNothing` turns a double-click into a no-op.
@@ -467,14 +608,22 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
         .where(eq(users.id, user.id))
         .limit(1);
       if (!account) throw new ApprovalAccountGoneError();
+      // A bot's approval names the person behind it too, and their erasure
+      // rewrites that name under this same lock: asked here as well
+      // (`holdMaker`, as every record that names them asks), so an erasure
+      // that committed first is not undone by this insert.
+      await holdMaker(tx, user.madeBy);
+      const approver = canonicalEmail(user.email);
       await tx
         .insert(prFileApprovals)
         .values({
           prNumber,
           path,
-          approverEmail: callerEmail,
-          approverEmailBidx: callerEmail,
+          approverEmail: approver,
+          approverEmailBidx: approver,
           approverName: user.name,
+          // A bot approving: the person behind the bot is in the approval too.
+          ...madeByColumns(user.madeBy),
           headSha,
         })
         .onConflictDoNothing();
@@ -485,6 +634,39 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     // `viewerCanApprove` as false — one approval made the apply button and
     // every remaining approve control vanish until a fresh detail fetch.
     return this.getApprovalStates(prNumber, files, headSha, baseBranch, prAuthorIdHash, workspaceId, user.email);
+  }
+
+  /**
+   * Is the source side of a moved file settled: nobody could approve its
+   * previous path, or one of that path's eligible writers has approved the
+   * file at `headSha`? An access tree that cannot be resolved settles nothing.
+   */
+  private async sourceSettled(
+    prNumber: number,
+    path: string,
+    sourcePath: string,
+    headSha: string,
+    workspaceId: string,
+    baseRef: string,
+  ): Promise<boolean> {
+    const resolved = await this.accessControl.eligibleWritersForPathsAtRef(workspaceId, baseRef, [sourcePath]);
+    if (!resolved) return false;
+    const source = resolved.get(sourcePath) ?? NO_ELIGIBILITY;
+    if (!hasApprovers(source)) return true;
+    const rows = await this.db
+      .select()
+      .from(prFileApprovals)
+      .where(and(eq(prFileApprovals.prNumber, prNumber), eq(prFileApprovals.path, path)));
+    // A bot's approval of the source is the resolver's answer for it, as in `getApprovalStates`.
+    const botWritesSource = new Map<string, boolean>();
+    for (const r of rows) {
+      const approver = r.approverEmail.toLowerCase();
+      if (r.headSha !== headSha || !this.accessControl.isBot(approver) || botWritesSource.has(approver)) continue;
+      botWritesSource.set(approver, (await this.accessControl.canWriteAtRef(workspaceId, baseRef, approver, sourcePath)) === true);
+    }
+    return approvedByEligible(source, rows, headSha, (approver) =>
+      this.accessControl.isBot(approver) ? botWritesSource.get(approver) === true : null,
+    );
   }
 
   /**
@@ -506,6 +688,11 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       .update(prFileApprovals)
       .set({ approverEmail: erased.email, approverEmailBidx: erased.email, approverName: erased.name })
       .where(eq(prFileApprovals.approverEmailBidx, email));
+    // The person behind a bot's approvals, erased the same way.
+    await tx
+      .update(prFileApprovals)
+      .set({ madeByEmail: erased.email, madeByEmailBidx: erased.email, madeByName: erased.name })
+      .where(eq(prFileApprovals.madeByEmailBidx, email));
   }
 
   /**
@@ -531,7 +718,21 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     prTitle: string,
     baseBranch: string,
     workspaceId: string,
-    opts: { bypass?: boolean } = {},
+    opts: {
+      bypass?: boolean;
+      /**
+       * A further check of the merge, run where the git layer runs its own:
+       * inside the merge's reservation, against the target and source commits
+       * this attempt actually merges (see `GitService.mergeChangeRequest`), in
+       * the clone the merge runs in (`workspaceId`), which holds both commits.
+       * Throwing a domain error refuses the merge, and the refusal reaches
+       * the caller as it was thrown; any other error is a failed merge.
+       * Not called when this attempt merges nothing because an earlier one
+       * already merged and failed to record it (`finalizeAlreadyApplied`):
+       * that merge passed the check when it ran.
+       */
+      authorize?: (target: { sha: string; sourceSha: string; changedPaths: string[]; workspaceId: string }) => Promise<void>;
+    } = {},
   ): Promise<MergePrResult> {
     assertValidPrNumber(prNumber);
     if (!headSha) throw new VersionControlValidationError('head sha is required');
@@ -595,19 +796,23 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       ]);
     }
 
-    const triggeredByEmail = canonicalEmail(user.email);
-    const [logRow] = await this.db
-      .insert(prMergeLog)
-      .values({
-        prNumber,
-        triggeredByEmail,
-        triggeredByEmailBidx: triggeredByEmail,
-        triggeredByName: user.name,
-        headShaAtMerge: headSha,
-        mergeMethod: MERGE_METHOD,
-        succeeded: false,
-      })
-      .returning({ id: prMergeLog.id });
+    // Who started it (`writeNamingActor`: a bot at the address its row has now).
+    const [logRow] = await writeNamingActor(this.db, user, async (q, triggeredByEmail) =>
+      q
+        .insert(prMergeLog)
+        .values({
+          prNumber,
+          triggeredByEmail,
+          triggeredByEmailBidx: triggeredByEmail,
+          triggeredByName: user.name,
+          // A bot merging: the person behind the bot is in the merge's history too.
+          ...madeByColumns(user.madeBy),
+          headShaAtMerge: headSha,
+          mergeMethod: MERGE_METHOD,
+          succeeded: false,
+        })
+        .returning({ id: prMergeLog.id })
+    );
 
     // Attribution lives on the merge commit itself (authored as the human
     // triggerer). When bypass is used, the bypassed warnings are appended so the
@@ -627,6 +832,9 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     // caller-resolvable precondition (ChangeRequestConflictsError, 409).
     const baseWorkspace = await this.workspaceService.getOrCreateForBranch(cr.targetBranch);
     let mergeResult: Awaited<ReturnType<GitService['mergeChangeRequest']>>;
+    // A refusal from the check below is the caller's answer, not a failed
+    // merge: kept apart so it is not rewrapped as one.
+    let refusal: unknown = null;
     try {
       mergeResult = await this.git.mergeChangeRequest(
         baseWorkspace.id,
@@ -636,11 +844,28 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
         user,
         // Named so a merge that finds nothing to merge can tell an empty request
         // apart from one a previous attempt already merged and failed to record
-        // (see `ownMergeCommitOn`).
+        // (see `ownMergeCommitOn`),
         // and pinned to the head the gate above judged: the approvals are for
         // that commit, so a push that lands after the caller read the request
         // is refused here, never merged on their strength.
-        { appliedChangeNumber: prNumber, appliedChangeTitle: cr.title, expectedSourceHead: headSha },
+        {
+          appliedChangeNumber: prNumber,
+          appliedChangeTitle: cr.title,
+          expectedSourceHead: headSha,
+          // The caller's own check, asked inside the merge's reservation at
+          // the commits this attempt merges.
+          authorize: async (target) => {
+            try {
+              await opts.authorize?.({ ...target, workspaceId: baseWorkspace.id });
+            } catch (err) {
+              // Only a refusal is the caller's answer. A git or infrastructure
+              // failure inside the check takes the redacted path below, like
+              // any other failure of the merge.
+              if (err instanceof VersionControlDomainError) refusal = err;
+              throw err;
+            }
+          },
+        },
       );
     } catch (err) {
       if (err instanceof SourceHeadMovedError) {
@@ -649,6 +874,13 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
           .set({ succeeded: false, completedAt: new Date(), error: 'the source branch moved after the gate read it' })
           .where(eq(prMergeLog.id, logRow.id));
         throw new MergeBlockedError([REQUEST_CHANGED_SINCE_GATE]);
+      }
+      if (err === refusal) {
+        await this.db
+          .update(prMergeLog)
+          .set({ succeeded: false, completedAt: new Date(), error: err instanceof Error ? err.message : String(err) })
+          .where(eq(prMergeLog.id, logRow.id));
+        throw err;
       }
       const redacted = redactTokens(err instanceof Error ? err.message : String(err), this.git.credentials?.token());
       await this.db
@@ -795,23 +1027,27 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     // merge path logs its own: a log write that fails must not leave a request
     // recorded as merged with no attempt behind it, and failing here fails
     // before anything is committed, so the retry is clean (cubic P2 on #347).
-    const triggeredByEmail = canonicalEmail(user.email);
-    const [logRow] = await this.db
-      .insert(prMergeLog)
-      .values({
-        prNumber,
-        triggeredByEmail,
-        triggeredByEmailBidx: triggeredByEmail,
-        triggeredByName: user.name,
-        headShaAtMerge: headSha,
-        mergeMethod: MERGE_METHOD,
-        succeeded: false,
-        // Not an error — the one thing a reader of this row has to know is that
-        // no merge was performed under it, because it had already been
-        // performed. Written at the start so it survives a crash in between.
-        error: `Finalizing an earlier attempt's merge commit ${own}; nothing is merged by this one.`,
-      })
-      .returning({ id: prMergeLog.id });
+    // Who started it (`writeNamingActor`: a bot at the address its row has now).
+    const [logRow] = await writeNamingActor(this.db, user, async (q, triggeredByEmail) =>
+      q
+        .insert(prMergeLog)
+        .values({
+          prNumber,
+          triggeredByEmail,
+          triggeredByEmailBidx: triggeredByEmail,
+          triggeredByName: user.name,
+          // A bot merging: the person behind the bot is in the merge's history too.
+          ...madeByColumns(user.madeBy),
+          headShaAtMerge: headSha,
+          mergeMethod: MERGE_METHOD,
+          succeeded: false,
+          // Not an error — the one thing a reader of this row has to know is that
+          // no merge was performed under it, because it had already been
+          // performed. Written at the start so it survives a crash in between.
+          error: `Finalizing an earlier attempt's merge commit ${own}; nothing is merged by this one.`,
+        })
+        .returning({ id: prMergeLog.id })
+    );
 
     // Same CAS as the merge path: a concurrent finalization wins and we say so
     // rather than overwriting its terminal state.
@@ -991,6 +1227,10 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
           // column is written with what it is the index of.
           approverEmailBidx: r.approverEmail,
           approverName: r.approverName,
+          // A bot's approval keeps the person behind it (as above for the index).
+          madeByEmail: r.madeByEmail,
+          madeByEmailBidx: r.madeByEmail,
+          madeByName: r.madeByName,
           headSha: toHeadSha,
           approvedAt: r.approvedAt,
         }));
@@ -1056,8 +1296,6 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     assertValidPath(path);
     if (!headSha) throw new VersionControlValidationError('head sha is required');
 
-    const callerEmail = canonicalEmail(user.email);
-
     // Only revoke the caller's OWN approval — never someone else's. Filter on
     // (PR, path, approverEmail) without pinning the SHA so a user revoking
     // after a force-push can drop their stale row in one click.
@@ -1067,6 +1305,7 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     // the new one, and a delete that interleaved with that copy would be
     // undone by it — the revoked approval would come back at the new head.
     await this.withApprovalLock(prNumber, async (tx) => {
+      const callerEmail = canonicalEmail(user.email);
       await tx
         .delete(prFileApprovals)
         .where(

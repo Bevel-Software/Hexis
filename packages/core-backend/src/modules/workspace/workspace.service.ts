@@ -48,7 +48,7 @@ import { StoreWorkspaceView } from './store-workspace-view.js';
 import type { FloatingReads } from './floating-reads.js';
 import type { DraftSearchFolders, DraftSearchPlace } from './draft-search.js';
 import { StoreReadFilesystem } from './store-read-filesystem.js';
-import { DraftWriter, EXECUTABLE_MODE, FILE_MODE, type DraftAuthor, type DraftChange, type DraftWriteDeps } from './draft-writer.js';
+import { DraftWriter, EXECUTABLE_MODE, FILE_MODE, draftAuthorOf, type DraftAuthor, type DraftChange, type DraftWriteDeps } from './draft-writer.js';
 import type { LocalFilesystem } from '@mastra/core/workspace';
 import {
   BranchNotFoundError,
@@ -990,7 +990,10 @@ export class WorkspaceService implements IWorkspaceService {
     const saves = rows.map((r) => r.saveId).join(',');
     const kept = this.savedTrees.get(branch);
     if (kept && kept.base === commitTree && kept.saves === saves) return { tree: kept.tree, accessSaved, savesKey: saves };
-    const tree = await commitTree.withSaves(rows);
+    // A save that no longer fits the draft's commit is left out of what is read, never a reason the draft cannot be read.
+    const tree = await commitTree.withSaves(rows, (savePath, other) => {
+      log.warn(`${branch}: a save of ${savePath} does not fit the draft's commit any more (${other} is there); the draft is read without it`);
+    });
     this.savedTrees.set(branch, { base: commitTree, saves, tree });
     return { tree, accessSaved, savesKey: saves };
   }
@@ -3355,11 +3358,12 @@ export class WorkspaceService implements IWorkspaceService {
    * the lock `author` holds), so the person need not be passed down by hand.
    */
   writingAs<T>(author: DraftAuthor, op: () => Promise<T>): Promise<T> {
-    return this.writer.run({ email: author.email, name: author.name }, op);
+    return this.writer.run(draftAuthorOf(author), op);
   }
 
+  /** A caller may hand its whole account: only the author's own fields are kept. */
   private authorOf(given: DraftAuthor | undefined): DraftAuthor | undefined {
-    return given ?? this.writer.getStore();
+    return given ? draftAuthorOf(given) : this.writer.getStore();
   }
 
   private besideMirror: FetchBesideMirror | null = null;
@@ -3872,6 +3876,34 @@ export class WorkspaceService implements IWorkspaceService {
       return false;
     }
     return this.hasWorkingCopy(path.join(workspaceDir, this.kbDirName)).catch(() => false);
+  }
+
+  /**
+   * See `IWorkspaceService.workingCopyOf`. Absent means ENOENT or ENOTDIR
+   * (a file where one of the folders on the way should be); EACCES, EIO
+   * and the like throw. A workspace this server holds the branch folder of is
+   * answered live from that record, with no read of the disk. The folder asked about is the checkout's own
+   * (`<workspace>/<knowledge base>`), not the workspace's: a draft worked on
+   * with no checkout keeps a workspace folder for its staged files, and has
+   * no working copy all the same.
+   */
+  async workingCopyOf(workspaceId: string): Promise<'live' | 'gone'> {
+    if (!workspaceId) throw new Error('Invalid workspace ID');
+    const workspaceDir = this.workspaceDirWithinRoot(workspaceId);
+    if (this.branchDirs.has(branchForWorkspaceId(workspaceId))) return 'live';
+    const checkout = this.repoRoot(workspaceDir);
+    const there = await fs.stat(checkout).then(
+      () => true,
+      (err: unknown) => {
+        if (isAbsence(err)) return false;
+        throw err;
+      },
+    );
+    if (!there) return 'gone';
+    if (!(await this.hasWorkingCopy(checkout))) {
+      throw new Error(`Workspace "${workspaceId}" has a checkout folder that is not a working copy.`);
+    }
+    return 'live';
   }
 
   /**

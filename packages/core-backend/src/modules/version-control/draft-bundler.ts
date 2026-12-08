@@ -4,6 +4,7 @@ import path from 'node:path';
 import { GitRunError, type IGitRunner } from '../../shared/git.contract.js';
 import { logger } from '../../shared/logging.js';
 import type { DraftSave, DraftSavesService } from './draft-saves.service.js';
+import { withMadeBy } from './made-by.js';
 
 const log = logger('draft-bundler');
 
@@ -143,12 +144,21 @@ export class DraftBundler {
     }
   }
 
-  /** Whether any of `saves` is still the same save in the table and now names another author (its account was erased). */
+  /**
+   * Whether any of `saves` is still the same save in the table and now names
+   * another author, or another person behind a bot (an account was erased).
+   */
   private async authorsChanged(workspaceId: string, saves: readonly DraftSave[]): Promise<boolean> {
     const now = new Map((await this.opts.saves.savesOf(workspaceId)).map((s) => [s.saveId, s]));
     return saves.some((s) => {
       const row = now.get(s.saveId);
-      return row !== undefined && (row.authorEmail !== s.authorEmail || row.authorName !== s.authorName);
+      return (
+        row !== undefined &&
+        (row.authorEmail !== s.authorEmail ||
+          row.authorName !== s.authorName ||
+          row.madeBy?.email !== s.madeBy?.email ||
+          row.madeBy?.name !== s.madeBy?.name)
+      );
     });
   }
 
@@ -236,7 +246,8 @@ export class DraftBundler {
       // to the placeholder: published as they are, the commits would carry
       // the erased name for good. Asked again just before they are
       // published, and made again from the rows as they are now.
-      if (attempt < PUSH_ATTEMPTS && (await this.authorsChanged(workspaceId, landing))) {
+      if (await this.authorsChanged(workspaceId, landing)) {
+        if (attempt >= PUSH_ATTEMPTS) throw new Error(`${branch}: its saves' authors kept changing while they were bundled; they stay, and the next pass tries again`);
         log.info(`${branch}: a save's author changed while its bundle was made; made again`);
         continue;
       }
@@ -400,7 +411,7 @@ export class DraftBundler {
     return (
       await this.git(['commit-tree', tree, '-p', head, '-p', main, '-F', '-'], {
         env: { GIT_AUTHOR_NAME: by.authorName, GIT_AUTHOR_EMAIL: by.authorEmail },
-        input: `Merge branch '${name}' into ${branch}\n`,
+        input: withMadeBy(`Merge branch '${name}' into ${branch}\n`, by.madeBy),
       })
     ).trim();
   }
@@ -408,15 +419,17 @@ export class DraftBundler {
   /**
    * The commits of `saves` over `tip`, one per person in the order of each
    * person's first save, each over the one before; a person whose saves
-   * change nothing gets no commit.
+   * change nothing gets no commit. A bot's saves are one commit per person
+   * behind it, each naming that person in its `Made-by:` trailer.
    */
   private async commitsFor(tip: string, saves: readonly DraftSave[]): Promise<BundledCommit[]> {
     if (saves.length === 0) return [];
     const byPerson = new Map<string, DraftSave[]>();
     for (const save of [...saves].sort((a, b) => a.savedAt.getTime() - b.savedAt.getTime())) {
-      const own = byPerson.get(save.authorEmail);
+      const who = `${save.authorEmail}\0${save.madeBy?.email ?? ''}`;
+      const own = byPerson.get(who);
       if (own) own.push(save);
-      else byPerson.set(save.authorEmail, [save]);
+      else byPerson.set(who, [save]);
     }
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'draft-bundle-'));
     try {
@@ -431,8 +444,8 @@ export class DraftBundler {
         await this.git(['update-index', '-z', '--index-info'], { env: index, input: `${lines.join('\0')}\0` });
         const tree = (await this.git(['write-tree'], { env: index })).trim();
         if (tree === before) continue;
-        const { authorName, authorEmail } = own[own.length - 1]!;
-        const message = commitMessage(own.map((s) => s.path));
+        const { authorName, authorEmail, madeBy } = own[own.length - 1]!;
+        const message = withMadeBy(commitMessage(own.map((s) => s.path)), madeBy);
         parent = (
           await this.git(['commit-tree', tree, '-p', parent, '-F', '-'], {
             env: { ...index, GIT_AUTHOR_NAME: authorName, GIT_AUTHOR_EMAIL: authorEmail },

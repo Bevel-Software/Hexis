@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const api = vi.hoisted(() => ({
@@ -18,12 +18,12 @@ vi.mock('../services/setup.api', async () => {
   const actual = await vi.importActual<typeof import('../services/setup.api')>('../services/setup.api');
   return { ...actual, ...api };
 });
-vi.mock('../../settings/services/github-facade.api', () => ({
-  fetchGitHubFacade: vi.fn(),
-  rotateGitHubFacade: vi.fn(),
-  fetchMarketplaceRegistration: vi.fn(async () => false),
-  setMarketplaceRegistration: vi.fn(),
-}));
+// The Marketplace row's requests, answered at the network layer.
+vi.mock('../../../lib/api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../lib/api')>();
+  const { answeringMarketplace } = await import('../../../__tests__/marketplace-server');
+  return { ...real, authFetch: answeringMarketplace(real.authFetch) };
+});
 
 import { SetupScreen } from '../components/SetupScreen';
 import {
@@ -33,6 +33,7 @@ import {
   type RepositoryStatus,
   type SettingStatus,
 } from '../services/setup.api';
+import { saveButton } from '../../../__tests__/save-button';
 
 const setting = (key: string, extra: Partial<SettingStatus> = {}): SettingStatus => ({
   key,
@@ -81,7 +82,7 @@ function show(opts: { mode?: GitMode | null; stored?: string; variant?: 'setup' 
 }
 
 const openGitHub = () => userEvent.click(screen.getByRole('tab', { name: 'GitHub' }));
-const save = () => userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+const save = () => userEvent.click(saveButton());
 
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
@@ -347,17 +348,30 @@ describe('saving a repository on GitHub', () => {
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ gitMode: 'managed' }));
   });
 
-  it('shows a refusal beside the repository, with its tab opened', async () => {
+  it('shows a refusal above the row’s Save bar, the repository marked and its tab opened', async () => {
     const refusal = 'The GitHub App cannot reach that repository. Add the repository to the app’s installation on GitHub.';
     api.saveSettings.mockRejectedValue(new SettingsProblems({ githubRepository: refusal }));
     show({ mode: 'github-app', stored: 'acme/gone', variant: 'settings' });
     await screen.findByRole('combobox', { name: 'Repository' });
     await userEvent.click(screen.getByRole('tab', { name: 'Hexis takes care of it' }));
     await userEvent.click(screen.getByRole('tab', { name: 'GitHub' }));
+    // Something for the row's Save to send: it is off with nothing edited.
+    const picker = screen.getByRole('combobox', { name: 'Repository' });
+    await waitFor(() => expect(picker).toBeEnabled());
+    await userEvent.selectOptions(picker, 'acme/kb');
     await save();
     expect(await screen.findByText(refusal)).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('combobox', { name: 'Repository' })).toHaveAttribute('aria-invalid', 'true');
+    const marked = screen.getByRole('combobox', { name: 'Repository' });
+    expect(marked).toHaveAttribute('aria-invalid', 'true');
+    // Said once, in the row's notice; the picker points at it, and keeps its help.
+    expect(screen.getAllByText(refusal)).toHaveLength(1);
+    const [reason, help, ...rest] = marked.getAttribute('aria-describedby')!.split(' ');
+    expect(document.getElementById(reason)).toHaveTextContent(refusal);
+    expect(help).toBe('github-repository-help');
+    expect(document.getElementById(help)).toHaveTextContent('Where your knowledge, skills and tools are kept.');
+    expect(rest).toEqual([]);
+    expect(screen.getByTestId('row-problems-knowledge-base')).toHaveTextContent(refusal);
   });
 
   it('keeps showing a stored repository the installation no longer reaches, so it is not replaced unseen', async () => {
@@ -412,5 +426,121 @@ describe('coming back from GitHub', () => {
     standAt('?github=connected');
     show({ modes: ['managed', 'token'] });
     expect(screen.getByRole('tab', { name: 'Hexis takes care of it' })).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+describe('coming back from GitHub to the Deployment page', () => {
+  const KNOWLEDGE = 'Knowledge, skills & tools';
+  /** Every outcome the panel has words for, and what it says; an unknown one gets the refusal's. */
+  const SAID: Array<[string, string]> = [
+    ['connected', 'GitHub is connected. Choose the repository below.'],
+    ['refreshed', 'The list of repositories is up to date.'],
+    ['not-installed', 'The app is not installed anywhere your GitHub account can reach. Install it from here.'],
+    ['several', 'The app is installed in more than one place you can reach. Install it from here and choose the one to connect.'],
+    ['requested', 'You asked an owner of the organisation to install the app. Come back here once they have.'],
+    ['not-yours', 'That installation is not one your GitHub account can reach, so it was not connected. Install the app on an account or organisation you belong to.'],
+    ['nothing-to-write', 'The app reaches no repository your own GitHub account can write to, so nothing was connected. Add a repository you can write to, or ask someone who can to connect it.'],
+    ['state', 'The round trip to GitHub could not be verified. Start it again from here.'],
+    ['refused', 'GitHub did not complete the connection. Start it again from here.'],
+    ['unreachable', 'GitHub could not be reached. Try again shortly.'],
+    ['not-registered', 'This deployment has no GitHub App yet. Create it first.'],
+    ['already-registered', 'This deployment already has its GitHub App. Install it to go on.'],
+    ['something-unknown', 'GitHub did not complete the connection. Start it again from here.'],
+  ];
+  const rowNamed = (title: string) => screen.getByRole('group', { name: title });
+  const rows = () => [...document.querySelectorAll('details[name="deployment"]')];
+
+  /** A deployment that is set up on its address, so the GitHub tab is not the one it opens on. */
+  function showPage(opts: { modes?: GitMode[]; pinned?: boolean } = {}) {
+    const repository: RepositoryStatus = {
+      mode: 'token',
+      chosen: 'token',
+      modes: opts.modes ?? MODES,
+      ...(opts.pinned ? { pinned: 'KB_REPO_URL' } : {}),
+    };
+    const settings = settingsOf().map((s) =>
+      s.key === 'kbRepoUrl' ? { ...s, source: 'stored' as const, configured: true, value: 'https://github.com/acme/kb.git' } : s,
+    );
+    return render(<SetupScreen settings={settings} onSaved={() => {}} variant="settings" repository={repository} />);
+  }
+
+  /** An anchor on the address, as a link to a row puts it there. */
+  const nameInAddress = (hash: string) =>
+    Object.assign(window.location, { hash, href: `${window.location.href}${hash}` });
+
+  /** The address as the browser keeps it: taking the outcome off is what a reload then finds. */
+  function keepAddress() {
+    return vi.spyOn(window.history, 'replaceState').mockImplementation((_state, _title, url) => {
+      const next = new URL(String(url), 'https://kb.acme.test');
+      standAt(next.search);
+      window.location.hash = next.hash;
+    });
+  }
+
+  it.each(SAID)('arrives at ?github=%s with the Knowledge row open, in view, on its GitHub tab, saying it', async (outcome, said) => {
+    const replace = keepAddress();
+    const scrolled = vi.fn();
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      standAt(`?github=${outcome}`);
+      showPage();
+      const knowledge = rowNamed(KNOWLEDGE);
+      expect(knowledge).toHaveAttribute('open');
+      expect(rows().filter((el) => el.hasAttribute('open'))).toEqual([knowledge]);
+      expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveAttribute('aria-selected', 'true');
+      expect(await screen.findByText(said)).toBeInTheDocument();
+      expect(knowledge).toContainElement(screen.getByText(said));
+      expect(scrolled.mock.contexts).toContain(knowledge);
+    } finally {
+      Element.prototype.scrollIntoView = scrollIntoView;
+      replace.mockRestore();
+    }
+  });
+
+  it('arrives with every row closed and nothing said on the reload after it', async () => {
+    const replace = keepAddress();
+    try {
+      standAt('?github=refused');
+      const first = showPage();
+      expect(await screen.findByText('GitHub did not complete the connection. Start it again from here.')).toBeInTheDocument();
+      expect(window.location.search).toBe('');
+      first.unmount();
+
+      showPage();
+      expect(rows().filter((el) => el.hasAttribute('open'))).toEqual([]);
+      expect(screen.queryByText('GitHub did not complete the connection. Start it again from here.')).toBeNull();
+      expect(screen.getByRole('tab', { name: 'Address and token' })).toHaveAttribute('aria-selected', 'true');
+    } finally {
+      replace.mockRestore();
+    }
+  });
+
+  it('opens the Knowledge row rather than the row the address also names by its anchor', async () => {
+    const replace = keepAddress();
+    try {
+      standAt('?github=connected');
+      nameInAddress('#marketplace');
+      showPage();
+      expect(rowNamed(KNOWLEDGE)).toHaveAttribute('open');
+      expect(await screen.findByTestId('marketplace-deployment-section')).not.toHaveAttribute('open');
+    } finally {
+      replace.mockRestore();
+    }
+  });
+
+  it.each([
+    ['whose repository the environment sets', { pinned: true }],
+    ['that does not offer GitHub', { modes: ['managed', 'token'] as GitMode[] }],
+  ])('opens no row for it on a deployment %s', async (_case, opts) => {
+    standAt('?github=connected');
+    showPage(opts);
+    expect(rows().filter((el) => el.hasAttribute('open'))).toEqual([]);
+    // An anchor still opens its row, as it does without the outcome.
+    cleanup();
+    standAt('?github=connected');
+    nameInAddress('#marketplace');
+    showPage(opts);
+    expect(await screen.findByTestId('marketplace-deployment-section')).toHaveAttribute('open');
   });
 });

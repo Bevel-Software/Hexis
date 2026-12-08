@@ -133,6 +133,13 @@ export interface PersonalKnowledgeFolder {
   created: boolean;
 }
 
+/**
+ * How many names a personal knowledge folder is tried at before the request
+ * is refused: the first, then `-2-` up to this. Each taken name is one
+ * earlier address with the same email part, or a folder somebody else made.
+ */
+export const PERSONAL_FOLDER_CANDIDATES = 20;
+
 /** A refusal the route can pass through: message + HTTP status. */
 export class PluginProvisionError extends Error {
   constructor(
@@ -382,33 +389,38 @@ export class PluginProvisionService {
    * narrows the search and proves nothing: anyone who may write under
    * `personal/` can make a folder carrying somebody's id, with rules that
    * read as private and name themselves a reader. So a folder holding the
-   * id that is not the caller's by its rules is left alone: theirs is made
-   * beside it, or, when it sits at the name theirs would have, the request
-   * is refused (409). Grants spell an email: a person whose address changed is
-   * no longer the owner the old folder names, and gets a new one.
+   * id that is not the caller's by its rules is neither handed over nor
+   * changed, and never keeps the caller from a folder: theirs is made at the
+   * first free name, `<email part>-<id>` and then `<email part>-<n>-<id>`
+   * from n = 2 ({@link personalFolderLeaf}). Grants spell an email: a person
+   * whose address changed is no longer the owner the old folder names, and
+   * gets a new one, also when the email part stayed the same. Past
+   * {@link PERSONAL_FOLDER_CANDIDATES} names the request is refused (409).
    */
   async ensurePersonalKnowledgeFolder(user: AuthUser): Promise<PersonalKnowledgeFolder> {
     const root = this.kb.layout.knowledgeBaseDir;
     return this.creations.run(`personal-knowledge:${user.id}`, async () => {
       const found = await this.findOwnKnowledgeFolder(root, user);
       if (found !== null) return { path: found, created: false };
-      // A folder at the target with no rules of its own gets the private ones
-      // here, before anything of the owner's goes in.
-      const target = personalFolderPath(root, user);
-      try {
-        await this.provision(user, target, personalAccessMd(user), null);
-      } catch (err) {
-        if (!(err instanceof PluginProvisionError && err.status === 409)) throw err;
-        // Made by a racing call, or rules somebody else wrote there: only the
-        // first is the person's folder.
-        const raced = await this.findOwnKnowledgeFolder(root, user);
-        if (raced !== null) return { path: raced, created: false };
-        throw new PluginProvisionError(
-          `${target}/ is already there with rules that do not keep it private, so it was not used as your personal folder. Ask an admin to move it.`,
-          409,
-        );
+      for (let n = 1; n <= PERSONAL_FOLDER_CANDIDATES; n++) {
+        // A folder at the name with no rules of its own gets the private ones
+        // here, before anything of the owner's goes in.
+        const target = personalFolderPath(root, user, n);
+        try {
+          await this.provision(user, target, personalAccessMd(user), null);
+          return { path: target, created: true };
+        } catch (err) {
+          if (!(err instanceof PluginProvisionError && err.status === 409)) throw err;
+          // Made by a racing call, or rules that are not the caller's: only
+          // the first is the person's folder; the other keeps its name.
+          const raced = await this.findOwnKnowledgeFolder(root, user);
+          if (raced !== null) return { path: raced, created: false };
+        }
       }
-      return { path: target, created: true };
+      throw new PluginProvisionError(
+        `No free name was found for your personal folder under ${root}/${PERSONAL_DIR}/: the first ${PERSONAL_FOLDER_CANDIDATES} names for it are taken. Ask an admin to remove the folders that are no longer used.`,
+        409,
+      );
     });
   }
 

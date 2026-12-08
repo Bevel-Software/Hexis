@@ -390,7 +390,7 @@ export interface ToolManualDetail extends Omit<ToolManualSummary, 'description'>
  * `definitionPath` (a `.tool` file, or the MCP server definition a server
  * entry came from) is one the connection loads. Applied AFTER the caller's
  * read gate, so it can only take manuals away. The agent surfaces pass the
- * connection scope's `allowsConnector` (`modules/agent-scope`); absent is the
+ * connection scope's `connectorFilter` (`modules/agent-scope`); absent is the
  * whole readable catalog.
  */
 export type ConnectorScope = (definitionPath: string) => boolean;
@@ -399,6 +399,19 @@ export type ConnectorScope = (definitionPath: string) => boolean;
 export type LiveDeclaration =
   | { manual: ToolManualSummary; variable?: ToolVariable; refused?: undefined }
   | { refused: string; manual?: undefined; variable?: undefined };
+
+/**
+ * The one question the catalog asks of git: since where, on the scanned
+ * branch's first-parent chain (lower is earlier), a file's committed versions
+ * have all held what `holds` asks of their content, or null when the version
+ * on the branch does not. It settles which of two people's personal tools
+ * keeps a secret namespace both claim: the one whose file has declared that
+ * namespace longest, so a later write never takes an earlier tool, or the
+ * secrets set for it, away from its owner.
+ */
+export interface ToolManualHistorySource {
+  heldSince(workspaceId: string, repoRelativePath: string, holds: (content: string) => boolean): Promise<number | null>;
+}
 
 export interface IToolManualService {
   /** The `.tool` manuals the user can read, as summaries. */
@@ -454,6 +467,13 @@ export interface IToolManualService {
    * tool, which is the honest answer for a deployment with no MCP surface.
    */
   setHiddenTools(source: HiddenToolSource): void;
+
+  /**
+   * Wire the history a personal-tool namespace clash is settled from (git is
+   * constructed after this service). Without it such a clash cannot be
+   * settled, and every manual in it is refused rather than one picked by path.
+   */
+  setHistory(history: ToolManualHistorySource): void;
 
   /**
    * One line per manual the caller can read, each carrying the manual's

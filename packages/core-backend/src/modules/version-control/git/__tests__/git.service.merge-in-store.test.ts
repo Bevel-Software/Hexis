@@ -270,8 +270,13 @@ describe('a merge into a draft with no checkout', () => {
     // Files that go back to DIFFERENT commits still go in one commit.
     const split = await world('split', { 'shared.md': 'line 1\nline 2, by the draft\nline 3\n', 'other.md': 'other, by the draft\n' }, { 'other.md': 'other, changed on main\n' });
     const splitBase = (await git(split.seed, ['merge-base', DRAFT, 'main'])).trim();
-    const one = await split.gitService.restorePathsInStore(WS, (p) => (p === 'other.md' ? split.theirs : splitBase), ['shared.md', 'other.md'], ANN, 'Revert two files');
+    // Made as a bot here: the commit names the person behind the bot in its trailer, as a checkout's commit does.
+    const asBot = { ...ANN, madeBy: { name: 'Dana', email: 'dana@x.io' } };
+    const one = await split.gitService.restorePathsInStore(WS, (p) => (p === 'other.md' ? split.theirs : splitBase), ['shared.md', 'other.md'], asBot, 'Revert two files');
     expect((await git(split.upstream, ['show', '-s', '--format=%P', one!])).trim()).toBe(split.ours);
+    expect((await git(split.upstream, ['show', '-s', '--format=%(trailers:key=Made-by,valueonly)', one!])).trim()).toBe('Dana <dana@x.io>');
+    // A person's own commit carries none.
+    expect((await git(store.upstream, ['show', '-s', '--format=%(trailers:key=Made-by,valueonly)', sha!])).trim()).toBe('');
     expect(await split.published('shared.md')).toBe('line 1\nline 2\nline 3\n');
     expect(await split.published('other.md')).toBe('other, changed on main\n');
 

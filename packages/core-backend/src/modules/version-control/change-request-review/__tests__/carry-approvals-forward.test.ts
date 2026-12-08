@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { PullRequestFile } from '@bevel-software/platform-shared';
 import { ChangeRequestReviewService } from '../change-request-review.service.js';
-import type { Database } from '../../../database/connection.js';
-import type { WorkspaceService } from '../../../workspace/workspace.service.js';
+import type { Database } from '../../../database/index.js';
+import type { WorkspaceService } from '../../../workspace/index.js';
 import type { GitService } from '../../git/git.service.js';
-import type { IAccessControl } from '../../../access/access-control.interface.js';
+import type { IAccessControl } from '../../../access/index.js';
 
 /**
  * A change request brings itself up to date when someone who may update it
@@ -387,6 +387,7 @@ describe('ChangeRequestReviewService.approveFile: written under the same lock', 
             ]),
           ),
         canWriteBatchAtRef: async () => null,
+        isBot: () => false,
       } as unknown as IAccessControl,
       { ensureRemotesFetched: vi.fn(async () => undefined) } as unknown as WorkspaceService,
       {} as unknown as GitService,
@@ -487,6 +488,7 @@ describe('a carried approval still counts at the new head', () => {
         ]),
       ),
     canWriteBatchAtRef: async () => null,
+    isBot: () => false,
   } as unknown as IAccessControl;
 
   it('and the file the merge changed goes stale, exactly as before', async () => {

@@ -41,8 +41,9 @@ import {
   toListedResource,
   toReadResourceResult,
   CONNECTION_META_KEY,
-  connectionRefusal,
+  unlistedToolAnswer,
   describeConnection,
+  effectHints,
   type ConnectionScopeWire,
   type McpAppManifest,
   type ProxiedTool,
@@ -432,7 +433,7 @@ export function discoveryNoticeTool(reason: string): McpTool {
       'Fix the cause and restart this server; the same sentence is on its stderr log.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     // This diagnostic only reports the existing discovery failure.
-    annotations: { readOnlyHint: true },
+    annotations: effectHints(true, true),
   };
 }
 
@@ -1313,7 +1314,7 @@ export async function createHexisMcpServer(
         // On a narrowed connection, a tool off the surface is one its agent
         // does not load: refused by name and agent, never "unknown" — the tool
         // may well exist, for this person, on another connection.
-        if (!tool) return toolError(connection ? connectionRefusal(name, connection) : `Unknown tool "${name}".`);
+        if (!tool) return toolError(unlistedToolAnswer(name, connection));
         const progressToken = request.params._meta?.progressToken;
         return await dispatchToolCall(
           live,

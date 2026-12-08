@@ -30,8 +30,9 @@ import { ConnectionScope, NOT_AVAILABLE_TO_CONNECTION } from '../../agent-scope/
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { ArchiveRefusedError, type ArchiveEntryJudge, type ArchiveLanding, type WorkspaceService } from '../workspace.service.js';
 import { DEFAULT_KB_LAYOUT, isBranchAuthoredBy, isOwnSuggestionsBranch } from '@bevel-software/platform-shared';
-import { normalizeWorkspacePath } from '../../kb-fs/index.js';
+import { LockingFilesystem, normalizeWorkspacePath } from '../../kb-fs/index.js';
 import { GIT_INTERNALS_MESSAGE, PathNotFoundError } from '../../../shared/domain-errors.js';
+import { isAbsence } from '../../../shared/fs.contract.js';
 import { setLogger } from '../../../shared/logging.js';
 import type { ILogger } from '../../../shared/logger.contract.js';
 import { AccessDeniedError } from '../../access-model/index.js';
@@ -248,8 +249,7 @@ async function start(
     const current = await fs.readFile(path).then(
       (c) => (Buffer.isBuffer(c) ? c : Buffer.from(String(c), 'utf8')),
       (err: unknown) => {
-        const code = (err as NodeJS.ErrnoException).code;
-        if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+        if (isAbsence(err)) return null;
         throw err;
       },
     );
@@ -500,8 +500,8 @@ describe('workspace file primitives', () => {
   /**
    * An edit is a promise about the text it replaces, so that text has to be
    * found in the file as it is when the write lands — read with the path's
-   * lock held, not at a preflight anybody may invalidate. `raceHook` is the
-   * other writer, running exactly where the real filesystem acquires the lock.
+   * lock held, never before it. `raceHook` is the other writer, running
+   * exactly where the real filesystem acquires the lock.
    */
   describe('edit_file looks for old_string in the file the write actually lands on', () => {
     const EMPTY_OWNER = '# Assignee\n\n# Log';
@@ -512,7 +512,7 @@ describe('workspace file primitives', () => {
         new_string: `# Assignee\n${who}\n\n# Log`,
       });
 
-    it('refuses when another writer replaced that text after the preflight, and keeps their write', async () => {
+    it('refuses when another writer replaced that text while the edit waited for the lock, and keeps their write', async () => {
       const base = await start();
       await fs.writeFile(`${KB_DIR}/ticket.md`, '# Assignee\n\n# Log\n- filed\n');
       raceHook = async () => { await fs.writeFile(`${KB_DIR}/ticket.md`, '# Assignee\ncoder1\n\n# Log\n- filed\n'); };
@@ -532,7 +532,7 @@ describe('workspace file primitives', () => {
       expect(String(await fs.readFile(`${KB_DIR}/ticket.md`))).toBe('# Assignee\ncoder2\n\n# Log\n- filed\n- a line added meanwhile\n');
     });
 
-    it('refuses when the text became ambiguous after the preflight', async () => {
+    it('refuses when the text became ambiguous while the edit waited for the lock', async () => {
       const base = await start();
       await fs.writeFile(`${KB_DIR}/ticket.md`, '# Assignee\n\n# Log\n- filed\n');
       raceHook = async () => { await fs.writeFile(`${KB_DIR}/ticket.md`, `${EMPTY_OWNER}\n${EMPTY_OWNER}\n`); };
@@ -542,7 +542,7 @@ describe('workspace file primitives', () => {
       expect(String(await fs.readFile(`${KB_DIR}/ticket.md`))).toBe(`${EMPTY_OWNER}\n${EMPTY_OWNER}\n`);
     });
 
-    it('answers not found when the file was deleted after the preflight, and does not recreate it', async () => {
+    it('answers not found when the file was deleted while the edit waited for the lock, and does not recreate it', async () => {
       const base = await start();
       await fs.writeFile(`${KB_DIR}/ticket.md`, '# Assignee\n\n# Log\n- filed\n');
       raceHook = async () => { await fs.deleteFile(`${KB_DIR}/ticket.md`); };
@@ -553,10 +553,10 @@ describe('workspace file primitives', () => {
 
     // Every question the tool asks of the file is asked of the bytes it is
     // about to replace. An extensionless file may hold anything, and the app's
-    // own upload can swap it for a binary between the preflight and the lock.
+    // own upload can swap it for a binary while the edit waits for the lock.
     // The binary still CONTAINS `old_string` here, so nothing but the
     // "may these bytes be edited as text" question can refuse it.
-    it('refuses when the file became binary after the preflight, and leaves those bytes alone', async () => {
+    it('refuses when the file became binary while the edit waited for the lock, and leaves those bytes alone', async () => {
       const base = await start();
       await fs.writeFile(`${KB_DIR}/TICKET`, '# Assignee\n\n# Log\n- filed\n');
       const binary = Buffer.concat([Buffer.from([0x00, 0xff, 0xfe, 0x00]), Buffer.from(`${EMPTY_OWNER}\n`, 'utf8')]);
@@ -571,6 +571,37 @@ describe('workspace file primitives', () => {
       const after = await fs.readFile(`${KB_DIR}/TICKET`);
       expect(Buffer.from(after as Buffer).equals(binary)).toBe(true);
     });
+
+    // While someone else holds the lock, the answer is the contention and
+    // nothing about the text: the real `LockingFilesystem` gives up before it
+    // reads, so a present, an absent and a repeated `old_string` all get it.
+    it('answers a contended lock the same whatever old_string is, and writes nothing', async () => {
+      const base = await start();
+      await fs.writeFile(`${KB_DIR}/ticket.md`, '# Assignee\n\n# Log\n- filed\n');
+      const contended = new LockingFilesystem(
+        { basePath: tempDir, contained: true },
+        {
+          versionControl: { acquireLock: async () => ({ acquired: false, lock: { holderName: 'Ana' } }) } as never,
+          workspaceId: 'ws',
+          branch: 'main',
+          user: { id: 'u', email: 'e@x', name: 'N' } as never,
+          kbDirName: KB_DIR,
+        },
+      );
+      (fs as unknown as Record<string, unknown>).rewriteFile = contended.rewriteFile.bind(contended);
+      const edit = (old_string: string) =>
+        post(`${base}/api/agent/tools/edit_file`, { path: `${KB_DIR}/ticket.md`, old_string, new_string: 'x' });
+
+      // In parallel: each call waits out the real filesystem's acquire retries.
+      const [present, absent, repeated] = await Promise.all([edit(EMPTY_OWNER), edit('QA-MARKER-9999'), edit('#')]);
+      const presentText = await present.text();
+      expect(presentText).toMatch(/locked by Ana/);
+      for (const other of [absent, repeated]) {
+        expect(other.status).toBe(present.status);
+        expect(await other.text()).toBe(presentText);
+      }
+      expect(String(await fs.readFile(`${KB_DIR}/ticket.md`))).toBe('# Assignee\n\n# Log\n- filed\n');
+    }, 15_000);
 
     it('counts replace_all over the file as it is under the lock', async () => {
       const base = await start();
@@ -1199,6 +1230,50 @@ describe('read-permission gating', () => {
     const names = list.entries.map((e) => e.name);
     expect(names).toContain('Public.md');
     expect(names).not.toContain('Secret.md');
+  });
+
+  it('list_files answers every path under a denied folder with read_file\'s 403, and nothing else', async () => {
+    // `Vault/` denies the caller, as an `access.md` there would: the folder
+    // and everything under it.
+    const vaultGate = {
+      canRead: async (_w: string, _u: string, rel: string) => rel !== 'Vault' && !rel.startsWith('Vault/'),
+      canReadBatch: async (_w: string, _u: string, paths: string[]) =>
+        new Map(paths.map((p) => [p, p !== 'Vault' && !p.startsWith('Vault/')])),
+    } as unknown as IAccessControl;
+    const seed = async (): Promise<void> => {
+      await fs.writeFile(`${KB_DIR}/Vault/top.md`, 'top\n');
+      await fs.writeFile(`${KB_DIR}/Vault/Inner/plan.md`, 'plan\n');
+    };
+    const paths = ['Vault', 'Vault/Inner', 'Vault/NoSuchDir', 'Vault/top.md'].map((p) => `${KB_DIR}/${p}`);
+
+    const denied = await start('read', vaultGate);
+    await seed();
+    for (const path of paths) {
+      const listed = await post(`${denied}/api/agent/tools/list_files`, { path });
+      const read = await post(`${denied}/api/agent/tools/read_file`, { path });
+      expect(listed.status, path).toBe(403);
+      const body = await listed.text();
+      expect(body, path).toBe(await read.text());
+      expect(body, path).toContain(`You don't have permission to read \\"${path}\\"`);
+    }
+    // The folder above the denied one still lists, and names the denied
+    // folder (it is an entry of a folder the caller may read).
+    const above = (await (await post(`${denied}/api/agent/tools/list_files`, { path: KB_DIR })).json()) as {
+      entries: { name: string }[];
+    };
+    expect(above.entries.map((e) => e.name)).toContain('Vault');
+
+    // A caller the folder admits lists it as before.
+    const admitted = await start('read', denyReads(new Set()));
+    await seed();
+    const vault = (await (await post(`${admitted}/api/agent/tools/list_files`, { path: paths[0] })).json()) as {
+      entries: { name: string; type: string }[];
+    };
+    expect(vault.entries.map((e) => [e.name, e.type]).sort()).toEqual([
+      ['Inner', 'directory'],
+      ['top.md', 'file'],
+    ]);
+    expect((await post(`${admitted}/api/agent/tools/list_files`, { path: paths[1] })).status).toBe(200);
   });
 
   it('grep never returns a line from an unreadable KB node', async () => {
@@ -2622,8 +2697,8 @@ describe('start_session', () => {
     sessionExtractor = undefined;
   });
 
-  describe('connectedAs: what the connection was made as', () => {
-    const SHIP_IT = { path: 'Agents/ship-it-reviewer.agent', name: 'Ship It reviewer' };
+  describe('connectedAs: the bot the connection acts as', () => {
+    const SHIP_IT = { path: 'ship-it@agent.hexis', name: 'Ship It reviewer' };
     const startAs = async (connectionScope?: ConnectionScope) => {
       const base = await startSessionApp('external', undefined, undefined, undefined, allowAll, connectionScope);
       const res = await postRaw(`${base}/api/agent/tools/start_session`);
@@ -2631,24 +2706,24 @@ describe('start_session', () => {
       return (await res.json()) as { sessionId: string; connectedAs: unknown };
     };
 
-    it('is null for a connection made as Everything', async () => {
+    it('is null for a connection made as Myself', async () => {
       expect(await startAs()).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
-      expect(await startAs(ConnectionScope.everything())).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
+      expect(await startAs(ConnectionScope.myself())).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
     });
 
-    it('is the path and name of the agent configuration a narrowed connection was made as', async () => {
-      const scope = ConnectionScope.narrowed(SHIP_IT, { skills: [], connectors: [], platformTools: null }, 'fp');
+    it('is the address and name of the bot a connection was made as', async () => {
+      const scope = ConnectionScope.asBot(SHIP_IT, null, 'fp');
       expect(await startAs(scope)).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: SHIP_IT });
     });
 
-    it('is never answered to a connection whose configuration cannot be used: it is served nothing, start_session included', async () => {
-      // Connect-As-An-Agent's rule, not reopened for this field: the refusal
+    it('is never answered to a connection whose bot cannot be used: it is served nothing, start_session included', async () => {
+      // Bots-Are-Identities' rule, not reopened for this field: the refusal
       // carries why, and no session (so no `connectedAs`) is minted.
-      const unusable = ConnectionScope.unavailable(SHIP_IT, 'It cannot be read.', 'fp');
+      const unusable = ConnectionScope.unavailable(SHIP_IT, 'Its definition is gone.', 'fp');
       const base = await startSessionApp('external', undefined, undefined, undefined, allowAll, unusable);
       const res = await postRaw(`${base}/api/agent/tools/start_session`);
       expect(res.status).toBe(403);
-      expect(await res.json()).toEqual({ error: 'It cannot be read.', code: NOT_AVAILABLE_TO_CONNECTION });
+      expect(await res.json()).toEqual({ error: 'Its definition is gone.', code: NOT_AVAILABLE_TO_CONNECTION });
       expect(created).toHaveLength(0);
     });
 
@@ -4626,6 +4701,34 @@ describe('a write refused for permissions says whether and how to propose it', (
     expect(forDraft).toEqual([]);
   });
 
+  // The refusal must not depend on the file: matched before the gate, a
+  // present `old_string` answered `write-denied` and an absent one `not
+  // found` — a yes/no oracle on a file the caller may neither write nor read.
+  // A reader gets the write refusal; a caller who cannot read the file gets
+  // `read_file`'s, asked before any read. Either way it is one answer.
+  it.each([
+    ['a reader', true],
+    ['a caller who cannot read the file', false],
+  ] as const)('edit_file answers %s the same refusal whether old_string is in the file or not', async (_who, readable) => {
+    const base = await start('write', readVerdict(readable).ac);
+    await fs.mkdir(`${KB_DIR}/Sales`, { recursive: true });
+    await fs.writeFile(DENIED, 'old text QA-MARKER-7731\n');
+    denyWrites();
+
+    const present = await call(base, 'edit_file', { branch: TARGET, path: DENIED, old_string: 'QA-MARKER-7731', new_string: 'x' });
+    const absent = await call(base, 'edit_file', { branch: TARGET, path: DENIED, old_string: 'QA-MARKER-9999', new_string: 'x' });
+    const repeated = await call(base, 'edit_file', { branch: TARGET, path: DENIED, old_string: 't', new_string: 'x' });
+
+    expect(present.status).toBe(403);
+    if (readable) expect(present.json).toMatchObject({ kind: 'write-denied', path: DENIED, canPropose: true });
+    else expect(present.json.error).toContain(`permission to read "${DENIED}"`);
+    for (const other of [absent, repeated]) {
+      expect(other.status).toBe(present.status);
+      expect(other.text).toBe(present.text);
+    }
+    expect(await readFile(join(tempDir, DENIED), 'utf8')).toBe('old text QA-MARKER-7731\n');
+  });
+
   it('the suggested draft is a branch the caller owns, for an address the convention rewrites', async () => {
     // `john.doe@` is the common corporate shape, and the one that catches a
     // prefix derived by a second spelling of the rule: the platform judges
@@ -4971,9 +5074,11 @@ describe('a path with nothing at it answers 404 not_found on every file tool', (
 
   // The old 500s told the two apart ("Path is not a directory" against
   // "Directory not found"), which confirmed a file the caller may not read
-  // exists. Listing a denied file and a missing path is now ONE answer.
-  it('list_files on a file the caller may not read answers exactly as on a missing path', async () => {
-    const base = await start('write', denyReads(new Set(['Knowledge/Secret.md'])));
+  // exists. The read gate now answers first, as on every other read tool: a
+  // denied file and a denied path with nothing at it are ONE answer, the
+  // denial, and neither says whether anything is there.
+  it('list_files on a file the caller may not read answers exactly as on a missing denied path', async () => {
+    const base = await start('write', denyReads(new Set(['Knowledge/Secret.md', 'Knowledge/Ghost.md'])));
     await fs.mkdir(FOLDER, { recursive: true });
     await fs.writeFile(`${FOLDER}/Secret.md`, 'real content\n');
     const ask = async (name: string): Promise<{ status: number; body: string }> => {
@@ -4981,13 +5086,13 @@ describe('a path with nothing at it answers 404 not_found on every file tool', (
       return { status: res.status, body: (await res.text()).replaceAll(name, '<name>') };
     };
     const present = await ask('Secret.md');
-    expect(present.status).toBe(404);
+    expect(present.status).toBe(403);
     expect(await ask('Ghost.md')).toEqual(present);
+    expect(present.body).not.toContain('not_found');
   });
 
-  // Folders are never gated in a listing, so a folder whose files the caller
-  // may not read still lists — empty — and its denial is never turned into
-  // a not_found.
+  // A folder the caller may read whose files they may not read still lists,
+  // empty, and its files' denial is never turned into a not_found.
   it('list_files on a folder whose files are all denied lists it empty, not 404', async () => {
     const base = await start('write', denyReads(new Set(['Knowledge/Secret.md'])));
     await fs.mkdir(FOLDER, { recursive: true });

@@ -91,6 +91,16 @@ function makeDb() {
         }),
       }),
     }),
+    // A transaction's statements run on this same table, and are undone if it fails.
+    async transaction(run: (tx: unknown) => unknown) {
+      const before = rows.map((r) => ({ ...r }));
+      try {
+        return await run(this);
+      } catch (err) {
+        rows.splice(0, rows.length, ...before);
+        throw err;
+      }
+    },
   } as unknown as Database;
   return { db, rows };
 }
@@ -421,6 +431,25 @@ describe('DeploymentSettingsService — KB layout', () => {
   });
 
   /**
+   * The page decides from this answer whether an emptied field is an edit:
+   * a blank is sent only for a setting whose blank puts its default back.
+   */
+  it('says which settings take a blank as their default, and that the rest leave a blank alone', async () => {
+    const { db } = makeDb();
+    const settings = new DeploymentSettingsService(db, ENC_KEY);
+    await settings.save({ kbRepoUrl: 'https://git.example.com/acme/kb.git', auditRetentionDays: '30' }, null);
+    const flag = (key: string) => settings.describe().find((s) => s.key === key)?.blankMeansDefault;
+    expect(flag('auditRetentionDays')).toBe(true);
+    expect(flag('allowedEmailDomains')).toBe(true);
+    expect(flag('kbRepoUrl')).toBe(false);
+    expect(flag('gitToken')).toBe(false);
+    // What the flag says is what a blank save does.
+    await settings.save({ kbRepoUrl: '', auditRetentionDays: '' }, null);
+    expect(settings.resolve('kbRepoUrl')).toBe('https://git.example.com/acme/kb.git');
+    expect(settings.describe().find((s) => s.key === 'auditRetentionDays')?.source).toBe('unset');
+  });
+
+  /**
    * A restart is owed for a CHANGE, and saving what a deployment is already
    * running on is not one. A root name means something while unset — the
    * default — so the first save of that same answer changes nothing the
@@ -611,15 +640,57 @@ describe('DeploymentSettingsService — validation', () => {
       null,
     );
     expect(changed.restartRequired).toBe(false);
+    // The allow-list is read at every sign-in too.
+    const domains = await settings.save({ allowedEmailDomains: 'example.org' }, null);
+    expect(domains).toEqual({ restartRequired: false, restartKeys: [] });
     // …while one that genuinely needs it, saved alongside, still says so.
     const mixed = await settings.save(
-      { oidcClientId: 'hexis-2', allowedEmailDomains: 'example.com' },
+      { oidcClientId: 'hexis-2', allowedEmailDomains: 'example.com', kbDirName: 'company-brain' },
       null,
     );
-    expect(mixed.restartKeys).toEqual(['allowedEmailDomains']);
-    expect(
-      settings.describe().filter((s) => s.key.startsWith('oidc') && s.restartToApply),
-    ).toEqual([]);
+    expect(mixed.restartKeys).toEqual(['kbDirName']);
+    // Nothing on the Single sign-on card waits for a restart.
+    expect(settings.describe().filter((s) => s.section === 'sign-in' && s.restartToApply)).toEqual([]);
+  });
+
+  /** What the auth service reads at every SSO sign-in: the saved list, as domains, at once. */
+  it('answers the allow-list in effect at the moment it is asked', async () => {
+    const { db } = makeDb();
+    const settings = new DeploymentSettingsService(db, ENC_KEY, undefined, { env: {} });
+    expect(settings.resolveAllowedEmailDomains()).toEqual([]);
+    await settings.save({ allowedEmailDomains: 'Email.COM , @example.org .eu.example.net' }, null);
+    expect(settings.resolveAllowedEmailDomains()).toEqual(['email.com', 'example.org', 'eu.example.net']);
+    await settings.save({ allowedEmailDomains: '' }, null);
+    expect(settings.resolveAllowedEmailDomains()).toEqual([]);
+  });
+
+  it('keeps the environment ahead of a saved allow-list', async () => {
+    const { db, rows } = makeDb();
+    rows.push({ key: 'allowedEmailDomains', value: 'saved.example', encrypted: false });
+    const saved = new DeploymentSettingsService(db, ENC_KEY, undefined, { env: {} });
+    await saved.load();
+    expect(saved.resolveAllowedEmailDomains()).toEqual(['saved.example']);
+    const settings = new DeploymentSettingsService(db, ENC_KEY, undefined, {
+      env: { ALLOWED_EMAIL_DOMAINS: 'bevel.software' },
+    });
+    await settings.load();
+    expect(settings.resolveAllowedEmailDomains()).toEqual(['bevel.software']);
+  });
+
+  /** A value the check would read as no guard is never saved as a guard. */
+  it('refuses an allow-list that names no domain, or a token that is not one', async () => {
+    const { db } = makeDb();
+    const settings = new DeploymentSettingsService(db, ENC_KEY, undefined, { env: {} });
+    await settings.save({ allowedEmailDomains: 'example.org' }, null);
+    for (const value of [',', '@', '.', ' , @ ; ', 'example.org, exa mple!.com', 'bad_domain.com', '-x.com', 'a..b']) {
+      await expect(settings.save({ allowedEmailDomains: value }, null)).rejects.toMatchObject({
+        problems: { allowedEmailDomains: expect.any(String) },
+      });
+    }
+    // Every refusal left the saved list in effect.
+    expect(settings.resolveAllowedEmailDomains()).toEqual(['example.org']);
+    await settings.save({ allowedEmailDomains: '@Example.COM, .eu.example.net xn--bcher-kva.example' }, null);
+    expect(settings.resolveAllowedEmailDomains()).toEqual(['example.com', 'eu.example.net', 'xn--bcher-kva.example']);
   });
 });
 
@@ -819,12 +890,15 @@ describe('DeploymentSettingsService — with several server-workers', () => {
   });
 
   /**
-   * The rows a failed save did write are in the database, and in the copy of
-   * the worker that wrote them. Said only on success, the other workers would
-   * never read them and the two would disagree until something else was saved.
+   * A save is one transaction: one that fails part-way wrote no row, and the
+   * worker's copy is as it was. There is nothing for the others to read, so
+   * nothing is told, and the workers agree on what was there before.
    */
-  it('a save that fails part-way is still told to the others, which read what it did write', async () => {
+  it('a save that fails part-way writes none of it, on this worker or the others', async () => {
     const { a, b, table, announced, settled } = twoWorkers();
+    await a.save({ kbRepoUrl: 'https://example.com/zero.git' }, null);
+    await settled();
+    announced.count = 0;
     const insert = table.db.insert.bind(table.db);
     (table.db as unknown as { insert: unknown }).insert = (...args: unknown[]) => {
       const builder = (insert as (...a: unknown[]) => { values(v: { key: string }): unknown })(...args);
@@ -838,10 +912,11 @@ describe('DeploymentSettingsService — with several server-workers', () => {
     await expect(
       a.save({ kbRepoUrl: 'https://example.com/one.git', gitUsername: 'x-access-token' }, null),
     ).rejects.toThrow('the database went away');
-    expect(announced.count).toBe(1);
+    expect(announced.count).toBe(0);
+    expect(table.rows.map((r) => r.key)).toEqual(['kbRepoUrl']);
     await settled();
-    expect(b.resolve('kbRepoUrl')).toBe(a.resolve('kbRepoUrl'));
-    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
+    expect(a.resolve('kbRepoUrl')).toBe('https://example.com/zero.git');
+    expect(b.resolve('kbRepoUrl')).toBe('https://example.com/zero.git');
   });
 
   /**

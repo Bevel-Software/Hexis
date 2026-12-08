@@ -27,7 +27,7 @@ import { createAccessRequestRoutes } from '../modules/access/access-requests.rou
 import { AccessRequestsService } from '../modules/access/access-requests.service.js';
 import { createMcpRoutes } from '../modules/mcp/mcp.routes.js';
 import { createOAuthConsentRoutes } from '../modules/mcp/oauth/oauth-consent.routes.js';
-import { mcpAuthRouter } from '@modelcontextprotocol/sdk/server/auth/router.js';
+import { createMcpAuthRouter } from '../modules/mcp/oauth/mcp-auth-router.js';
 import { createManualRoutes } from '../modules/tool-registry/manual.routes.js';
 import {
   createToolHintsAgentRoutes,
@@ -58,6 +58,7 @@ import {
   registerPluginsTools,
 } from '../modules/plugins/index.js';
 import { keyOrSessionAuth } from '../modules/tool-auth/key-or-session.middleware.js';
+import { actingUser } from '../modules/tool-auth/index.js';
 import { ToolDescriptionNotes, type AgentAccessGate } from '../modules/workspace/agent-access.gate.js';
 import {
   createSecretsVaultRoutes,
@@ -422,7 +423,8 @@ export async function createCoreServer(
     core.internalTokenService,
     core.mcpOAuthProvider,
     core.mcpResourceMetadataUrl,
-    core.agentScopeService,
+    core.agentAuditService,
+    core.botService,
   ));
 
   // Remote sync — `POST /api/sync`, called by a git host's webhook or a
@@ -443,12 +445,10 @@ export async function createCoreServer(
   // navigations; the user attaches to the flow at the JWT/cookie-authed
   // consent routes below. Must sit before the prod SPA catch-all or the
   // .well-known documents would be swallowed by index.html.
-  app.use(mcpAuthRouter({
+  app.use(createMcpAuthRouter({
     provider: core.mcpOAuthProvider,
     issuerUrl: new URL(core.config.publicBackendUrl),
     resourceServerUrl: mcpResourceUrl,
-    scopesSupported: ['mcp'],
-    resourceName: 'Bevel MCP',
   }));
 
   // Un-authed overlay surfaces (e.g. connector OAuth callbacks hit by a
@@ -463,7 +463,11 @@ export async function createCoreServer(
     toolManualService: core.toolManualService,
     accessControl: core.accessControl,
     connectionProbe: core.connectionProbeService,
-    agents: core.agentScopeService,
+    bots: core.botService,
+    userOf: async (userId: string) => {
+      const user = await core.authService.getUserById(userId);
+      return user ? { id: user.id, email: user.email } : null;
+    },
     stateSecret: core.config.jwtSecret,
     publicBackendUrl: core.config.publicBackendUrl,
     publicFrontendUrl: core.config.publicFrontendUrl,
@@ -608,9 +612,9 @@ export async function createCoreServer(
     core.manualAuthMiddleware,
     async (userId) => (await core.authService.getUserById(userId))?.email,
     readOnlyHints,
-    core.agentScopeService,
-    // The reader the MCP endpoint calls in process: one reader, two callers.
+    // The readers core services also offer in process: one reader, two callers.
     core.readExternalManual,
+    core.readInternalManual,
   ));
   toolsRouter.use(createToolHintsAgentRoutes(readOnlyHints, core.manualAuthMiddleware));
   // The aggregated manual list (KB + the caller's accessible `.tool`s) + inline
@@ -627,7 +631,6 @@ export async function createCoreServer(
       disk: core.disk,
       pluginIndex: core.pluginIndexService,
     },
-    core.agentScopeService,
     // The readers the MCP endpoint calls in process: one each, two callers.
     core.readManualList,
     core.readInlineManual,
@@ -652,7 +655,7 @@ export async function createCoreServer(
   toolsRouter.use(createCatalogRevisionRoutes({
     manualAuth: core.manualAuthMiddleware,
     // The reader the MCP endpoint calls in process: one computation, two
-    // callers. What it reads (the two catalogs, the caller's agent scope and
+    // callers. What it reads (the two catalogs, the caller's connection and
     // the views) is wired where it is made, in `createCoreServices`.
     read: core.readCatalogRevision,
   }));
@@ -666,7 +669,6 @@ export async function createCoreServer(
     core.secretsVaultService,
     core.manualAuthMiddleware,
     async (userId) => (await core.authService.getUserById(userId))?.email,
-    core.agentScopeService,
   ));
   app.use('/api', toolsRouter);
 
@@ -706,11 +708,16 @@ export async function createCoreServer(
         core.internalTokenService.looksLikeInternalToken(token) ||
         core.externalApiKeyService.looksLikeExternalApiKey(token),
     }),
-    createPluginCreationRoutes(
-      core.pluginProvisionService,
-      async (req) => (req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null),
-      core.agentScopeService,
-    ),
+    createPluginCreationRoutes(core.pluginProvisionService, async (req) => {
+      // A connection key acts as its account, a bot's with its maker beside
+      // it, as every tool call does, and is refused with the same sentence;
+      // a session is its own user.
+      if (req.toolAuth) {
+        const acting = await actingUser((id) => core.authService.getUserById(id), req.toolAuth);
+        return 'user' in acting ? acting.user : acting;
+      }
+      return req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null;
+    }),
   );
 
   // Protected routes
@@ -1000,7 +1007,7 @@ export async function createCoreServer(
       clientNameFor: (st) => core.githubFacade.clientNameFor(st),
       completeConsent: (userId, st) => core.githubFacade.completeConsent(userId, st),
     },
-    agents: core.agentScopeService,
+    bots: core.botService,
   }));
 
   // What an Owner pastes into Claude's admin settings to register this

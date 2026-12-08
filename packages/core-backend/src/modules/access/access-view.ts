@@ -10,7 +10,7 @@ import type {
 } from './access-control.interface.js';
 import {
   canonicalRoleName,
-  EVERYONE_CANONICAL,
+  isBuiltInPrincipal,
   KNOWN_VERBS,
   ROLE_TOKEN_PREFIX,
   GROUP_TOKEN_PREFIX,
@@ -56,7 +56,7 @@ export async function resolveAccessView(
   // vs the bare name and `role/<name>`), and one shared `r:` entry could only
   // describe one of them. Each kind resolves through the explicit token that
   // IS that principal — a group through `group/<name>`, a role through
-  // `role/<name>` (the built-in `everyone` keeps its bare spelling, it has no
+  // `role/<name>` (the built-ins `everyone` and `Agents` keep their bare spelling, they have no
   // alias); the bare spelling counts toward whichever kind owns it. A row whose verbs resolve only via a
   // group/everyone/rescue has no source (the verb is absent) and renders
   // non-actionable. Built over the union of every principal in the four
@@ -98,7 +98,7 @@ export async function resolveAccessView(
       const token =
         p.kind === 'group'
           ? `${GROUP_TOKEN_PREFIX}${p.name}`
-          : p.kind === 'role' && canonicalRoleName(p.name) !== EVERYONE_CANONICAL
+          : p.kind === 'role' && !isBuiltInPrincipal(canonicalRoleName(p.name))
             ? `${ROLE_TOKEN_PREFIX}${p.name}`
             : p.name;
       const principal = { kind: 'role' as const, role: token };

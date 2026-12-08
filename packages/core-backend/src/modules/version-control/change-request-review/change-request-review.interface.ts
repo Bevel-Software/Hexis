@@ -84,10 +84,16 @@ export interface IChangeRequestReviewService {
   ): Promise<FileApprovalState[]>;
 
   /**
-   * Approve one file. Requires the caller to hold `write` on the path per
-   * the access tree on `origin/<baseBranch>` (403 otherwise). Idempotent —
-   * approving twice on the same headSha is a no-op. Returns the fresh
-   * composite state for all files.
+   * Approve one file, under the access tree on `origin/<baseBranch>`. A
+   * caller who does not qualify gets 403; 422 (`no-eligible-approvers`) when
+   * write cannot be resolved at that ref for any of the file's paths, so
+   * nobody can be judged eligible; 404 when the path is not in the request.
+   * For a file that is not moved, the caller qualifies iff they hold `write`
+   * on its path. A MOVED file is also a deletion of its `previousPath`, and
+   * the caller qualifies iff they write the previous path, or they write the
+   * new path and the previous path is settled: it has no approvers, or one of
+   * them has approved the current head. Idempotent — approving twice on the same headSha is a no-op.
+   * Returns the fresh composite state for all files.
    */
   approveFile(
     prNumber: number,
@@ -192,8 +198,20 @@ export interface IChangeRequestReviewService {
      * recorded in the merge commit body for audit. Bypass requires admin
      * write access at `origin/<baseBranch>` (i.e. write on `roles.yaml`) —
      * non-admins get a 403 even when warnings would otherwise be skippable.
+     *
+     * `authorize` is a further check of the merge, run inside its reservation
+     * against the target and source commits it merges, in the clone it runs
+     * in (`workspaceId`). Throwing a domain error refuses the merge; the
+     * refusal reaches the caller as it was thrown, and any other error is a
+     * failed merge. The merge itself also refuses when the source moved past
+     * `headSha`, the head its approvals were read at. A call that only
+     * records a merge an earlier attempt already made, and failed to record,
+     * returns without running `authorize`: that attempt ran it.
      */
-    opts?: { bypass?: boolean },
+    opts?: {
+      bypass?: boolean;
+      authorize?: (target: { sha: string; sourceSha: string; changedPaths: string[]; workspaceId: string }) => Promise<void>;
+    },
   ): Promise<MergePrResult>;
 
   /**

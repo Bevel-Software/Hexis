@@ -4,40 +4,7 @@ import type { Server } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SkillSummary } from '../../modules/skills/index.js';
 import { catalogRevision, createCatalogRevisionReader, createCatalogRevisionRoutes } from '../catalog-revision.js';
-import { ConnectionScope, type IAgentScopeResolver } from '../../modules/agent-scope/index.js';
-
-/**
- * One agent configuration as a distribution would resolve it: what it loads,
- * and anything else its file says. Core does not own what a configuration is,
- * so the tests below stand one in through the agent-scope module's contract.
- */
-interface AgentConfiguration {
-  name?: string;
-  connectors?: string[];
-  skills?: string[];
-  description?: string;
-}
-
-/**
- * A resolver over `agents`, by path. A path with no configuration is gone. The
- * fingerprint is the whole configuration, as a distribution's is a digest of
- * the whole file: any edit moves it. Change `agents` and the next resolve sees it.
- */
-function agentScopeOver(agents: Map<string, AgentConfiguration>): Pick<IAgentScopeResolver, 'resolve'> {
-  return {
-    async resolve(_userEmail, agentPath) {
-      if (!agentPath) return ConnectionScope.everything();
-      const agent = agents.get(agentPath);
-      if (!agent) return ConnectionScope.gone(agentPath);
-      const fileName = agentPath.slice(agentPath.lastIndexOf('/') + 1).replace(/\.agent$/, '');
-      return ConnectionScope.narrowed(
-        { path: agentPath, name: agent.name ?? fileName },
-        { skills: agent.skills ?? [], connectors: agent.connectors ?? [], platformTools: null },
-        `agent\u0000${agentPath}\u0000${JSON.stringify(agent)}`,
-      );
-    },
-  };
-}
+import { ConnectionScope } from '../../modules/agent-scope/index.js';
 
 /**
  * The fingerprint a long-lived client polls to learn that the released catalog
@@ -222,11 +189,12 @@ describe('GET /agent/catalog-revision', () => {
 
   it('serves the reader it is handed, asked for the caller its auth resolved', async () => {
     const read = vi.fn(async () => ({ revision: 'from-the-reader', tools: 3, skills: 4 }));
+    const connection = ConnectionScope.asBot({ path: 'support@agent.hexis', name: 'support' }, null, 'bot-support');
     const app = express();
     app.use(
       createCatalogRevisionRoutes({
         manualAuth: (req, _res, next) => {
-          req.toolAuth = { userId: 'u1', agentPath: 'Agents/support.agent' } as never;
+          req.toolAuth = { userId: 'u1', connection } as never;
           next();
         },
         read,
@@ -241,7 +209,7 @@ describe('GET /agent/catalog-revision', () => {
       tools: 3,
       skills: 4,
     });
-    expect(read).toHaveBeenCalledWith({ userId: 'u1', agentPath: 'Agents/support.agent' });
+    expect(read).toHaveBeenCalledWith({ userId: 'u1', connection });
   });
 
   it("answers the caller's own fingerprint, with the counts behind it", async () => {
@@ -334,28 +302,27 @@ describe('GET /agent/catalog-revision, for a connection made as an .agent file',
   const paths = ['Plugins/Ops/ops.tool', 'Plugins/Sales/crm.tool'];
   const skills = [skill({ name: 'notes', path: 'Skills/Release/notes' }), skill({ name: 'pitch', path: 'Skills/Sales/pitch' })];
 
-  async function mount(agents: Map<string, AgentConfiguration>, agentPath: string | undefined) {
-    // The two services narrow by the predicate they are handed, AFTER their
-    // own read gate — stood in for here by the lists above, all readable.
+  async function mount(connection: ConnectionScope | undefined, userId = 'u1') {
+    // The two services judge by the caller they are handed, AFTER their own
+    // read gate — stood in for here by the lists above, all readable.
     const catalogFingerprints = vi.fn(async (_email: string, within?: (p: string) => boolean) =>
       lines.filter((_, i) => !within || within(paths[i]!)),
     );
     const listSkills = vi.fn(async (_email: string, opts?: { within?: (p: string) => boolean }) =>
       skills.filter((s) => !opts?.within || opts.within(s.path)),
     );
-    const agentScope = agentScopeOver(agents);
-    const resolve = vi.spyOn(agentScope, 'resolve');
     const app = express();
     app.use(
       createCatalogRevisionRoutes({
         toolManuals: { catalogFingerprints } as never,
         skills: { listSkills } as never,
         manualAuth: (req, _res, next) => {
-          req.toolAuth = { userId: 'u1', ...(agentPath ? { agentPath } : {}) } as never;
+          req.toolAuth = { userId, ...(connection ? { connection } : {}) } as never;
           next();
         },
-        resolveUserEmail: async () => 'ada@example.com',
-        agentScope,
+        // The bot's row has an address of its own: a read judged for the
+        // person instead would show up as `ada@example.com` below.
+        resolveUserEmail: async (id: string) => (id === 'u-ops' ? 'ops@agent.hexis' : 'ada@example.com'),
       }),
     );
     http = app.listen(0);
@@ -363,46 +330,35 @@ describe('GET /agent/catalog-revision, for a connection made as an .agent file',
     const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/agent/catalog-revision`;
     const read = async () =>
       (await (await fetch(url)).json()) as { revision: string; tools: number; skills: number; connection?: unknown };
-    return { read, catalogFingerprints, listSkills, resolve };
+    return { read, catalogFingerprints, listSkills };
   }
 
-  it('Everything is the revision it always was: nothing resolved, nothing narrowed, no `connection`', async () => {
-    const { read, catalogFingerprints, listSkills, resolve } = await mount(new Map(), undefined);
+  it('Myself is the revision it always was: nothing narrowed, no `connection`', async () => {
+    const { read, catalogFingerprints, listSkills } = await mount(undefined);
     expect(await read()).toEqual({ revision: catalogRevision(lines, skills), tools: 2, skills: 2 });
     expect(catalogFingerprints).toHaveBeenCalledWith('ada@example.com');
     expect(listSkills).toHaveBeenCalledWith('ada@example.com');
-    expect(resolve).not.toHaveBeenCalled();
   });
 
-  it("is the fingerprint of what the agent loads, and names the agent", async () => {
-    const agents = new Map([['Agents/ops.agent', { name: 'ops', connectors: ['Plugins/Ops'], skills: ['Skills/Release'] }]]);
-    const { read } = await mount(agents, 'Agents/ops.agent');
+  it('a bot is fingerprinted over what it may read (the caller is the bot), names the bot, and moves with whom it acts as', async () => {
+    const asBot = ConnectionScope.asBot({ path: 'ops@agent.hexis', name: 'ops' }, null, 'bot-ops');
+    // The verifier puts the bot's row on the call.
+    const { read, catalogFingerprints, listSkills } = await mount(asBot, 'u-ops');
     const body = await read();
-    expect(body.tools).toBe(1);
-    expect(body.skills).toBe(1);
-    expect(body.connection).toEqual({ agent: { path: 'Agents/ops.agent', name: 'ops' } });
+    expect(body.tools).toBe(2);
+    expect(catalogFingerprints.mock.calls.every((c) => c[0] === 'ops@agent.hexis')).toBe(true);
+    expect(listSkills.mock.calls.every((c) => c[0] === 'ops@agent.hexis')).toBe(true);
+    expect(catalogFingerprints).toHaveBeenCalled();
+    expect(listSkills).toHaveBeenCalled();
+    expect(body.connection).toEqual({ agent: { path: 'ops@agent.hexis', name: 'ops' } });
     expect(body.revision).not.toBe(catalogRevision(lines, skills));
   });
 
-  it('moves at the next read after the .agent file is edited — no reconnect', async () => {
-    const agents = new Map<string, AgentConfiguration>([['Agents/ops.agent', { connectors: ['Plugins/Ops'] }]]);
-    const { read } = await mount(agents, 'Agents/ops.agent');
-    const before = await read();
-    expect(await read()).toEqual(before);
-    agents.set('Agents/ops.agent', { connectors: ['Plugins/Ops'], skills: ['Skills/Sales'] });
-    const after = await read();
-    expect(after.revision).not.toBe(before.revision);
-    expect(after.skills).toBe(1);
-    // Even an edit that changes nothing listed moves it: the file is the configuration.
-    agents.set('Agents/ops.agent', { connectors: ['Plugins/Ops'], skills: ['Skills/Sales'], description: 'now described' });
-    expect((await read()).revision).not.toBe(after.revision);
-  });
-
-  it('a deleted file is an empty catalog with the reason, never Everything', async () => {
-    const { read } = await mount(new Map(), 'Agents/gone.agent');
+  it('a connection whose bot cannot be used is an empty catalog with the reason, never the person', async () => {
+    const { read } = await mount(ConnectionScope.unavailable({ path: 'gone', name: 'gone' }, 'It loads nothing.', 'gone'));
     const body = await read();
     expect(body.tools).toBe(0);
     expect(body.skills).toBe(0);
-    expect((body.connection as { unavailable?: string }).unavailable).toMatch(/no longer exists or which you can no longer read/);
+    expect((body.connection as { unavailable?: string }).unavailable).toBe('It loads nothing.');
   });
 });

@@ -29,6 +29,7 @@ import { SourceHeadMovedError } from '../source-head-moved-error.js';
 import { frontmatterHead, frontmatterHeadOfBytes, type IAccessControl } from '../../access/index.js';
 import { AccessDeniedError, PushAccessRefusedError, fencedHead } from '../../access-model/index.js';
 import { canonicalEmail } from '../../../shared/email-identity.js';
+import { madeByTrailer, withMadeBy } from '../made-by.js';
 import { MirrorDoesNotHoldError, type DraftMirror } from '../draft-mirror.js';
 import { ORIGIN_FETCH_REFSPEC, WorkspaceIdMutex, type WorkspaceMutex, assertInsideRepo, cloneTrackingConfigArgs, fetchEveryBranchArgs, readRefSha } from '../../kb-fs/index.js';
 import { isAbsence } from '../../../shared/fs.contract.js';
@@ -283,6 +284,16 @@ async function existsForCommitCheck(absolutePath: string): Promise<boolean> {
     if (isAbsence(err)) return false;
     throw err;
   }
+}
+
+/**
+ * The trailer paragraph a BOT's commit carries (`Made-by: <person>`), so
+ * the change names the person behind the bot beside the bot as its author;
+ * nothing for a person's own commit.
+ */
+function madeByArgs(madeBy: { name: string; email: string } | undefined): string[] {
+  const trailer = madeByTrailer(madeBy);
+  return trailer ? ['-m', trailer] : [];
 }
 
 /**
@@ -1277,6 +1288,7 @@ export class GitService implements IGitService {
       if (req.description && req.description.trim()) {
         args.push('-m', req.description.trim());
       }
+      args.push(...madeByArgs(user.madeBy));
       await this.git(cwd, args);
       // The commit exists from here on: reported now, before the attribution
       // read, which can fail without unmaking it — with the files the commit
@@ -1451,6 +1463,7 @@ export class GitService implements IGitService {
         'commit',
         `--author=${user.name} <${user.email}>`,
         '-m', subject,
+        ...madeByArgs(user.madeBy),
         '--', repoRelativePath,
       ]);
       // The commit exists from here on: reported now, before the attribution
@@ -1618,12 +1631,12 @@ export class GitService implements IGitService {
         }
         await this.git(
           cwd,
-          ['commit', `--author=${user.name} <${user.email}>`, '-m', subject, ...pathspecArgs],
+          ['commit', `--author=${user.name} <${user.email}>`, '-m', subject, ...madeByArgs(user.madeBy), ...pathspecArgs],
           { input: pathspecInput },
         );
       } else {
         await this.git(cwd, ['add', '-A']);
-        await this.git(cwd, ['commit', `--author=${user.name} <${user.email}>`, '-m', subject]);
+        await this.git(cwd, ['commit', `--author=${user.name} <${user.email}>`, '-m', subject, ...madeByArgs(user.madeBy)]);
       }
 
       // CONTRACT: past this point the commit EXISTS, so this method must not
@@ -2095,7 +2108,7 @@ export class GitService implements IGitService {
       tree,
       [ours, theirs],
       { author: { name: user.name, email: user.email }, committer: { name: BOT_NAME, email: BOT_EMAIL } },
-      `${opts.subject}\n\n${opts.body}\n`,
+      withMadeBy(`${opts.subject}\n\n${opts.body}\n`, user.madeBy),
     );
     // Published only onto the tip the merge was made on: the remote refuses
     // it when the draft moved meanwhile, and nothing is merged.
@@ -2247,7 +2260,7 @@ export class GitService implements IGitService {
         tree,
         [ours],
         { author: { name: user.name, email: user.email }, committer: { name: BOT_NAME, email: BOT_EMAIL } },
-        message.endsWith('\n') ? message : `${message}\n`,
+        withMadeBy(message, user.madeBy),
       );
       const busy = (): VersionControlDomainError =>
         new VersionControlDomainError(`"${own.branch}" changed while this was being saved. Nothing was changed; try again.`, 409, { kind: 'branch-busy', branch: own.branch });
@@ -2346,7 +2359,7 @@ export class GitService implements IGitService {
     // NUL-delimited and with renames as a delete plus an add, so every path is
     // named verbatim, both ends of a rename included.
     const { stdout: merged } = await this.git(cwd, ['diff', '--cached', '--name-only', '--no-renames', '-z']);
-    await this.git(cwd, ['commit', `--author=${user.name} <${user.email}>`, '-m', opts.subject, '-m', opts.body]);
+    await this.git(cwd, ['commit', `--author=${user.name} <${user.email}>`, '-m', opts.subject, '-m', opts.body, ...madeByArgs(user.madeBy)]);
     this.accessControl?.invalidate(workspaceId);
     this.landed(workspaceId, branch, user, merged.split('\0').filter(Boolean));
     // The publish runs here, inside the reservation the merge was made in,
@@ -2529,7 +2542,8 @@ export class GitService implements IGitService {
       requireCleanTarget?: boolean;
       /**
        * Decide whether `user` may land this merge, given the target commit it
-       * is actually built on and every path it writes. Throwing refuses, and
+       * is actually built on (`sha`), the source commit it merges
+       * (`sourceSha`) and every path it writes. Throwing refuses, and
        * refuses before anything is committed or pushed.
        *
        * Also here rather than in the caller, and for the same reason: the
@@ -2539,7 +2553,7 @@ export class GitService implements IGitService {
        * below is what makes the ref current, and a fetch that fails throws
        * instead of falling back to the stale one.
        */
-      authorize?: (target: { sha: string; changedPaths: string[] }) => Promise<void>;
+      authorize?: (target: { sha: string; sourceSha: string; changedPaths: string[] }) => Promise<void>;
       /**
        * The change request this merge applies, when it is one (the agent
        * `merge_branch` path merges no request and leaves it unset).
@@ -2648,13 +2662,16 @@ export class GitService implements IGitService {
           // that tip. Re-read every attempt: a retry happens BECAUSE the
           // target moved, which can move its roles and its file set too.
           const { stdout: targetSha } = await this.git(cwd, ['rev-parse', `origin/${targetBranch}`]);
+          // And the source commit this attempt merges, so a caller that read
+          // the request at one head can refuse when the source moved since.
+          const { stdout: sourceSha } = await this.git(cwd, ['rev-parse', `origin/${sourceBranch}`]);
           const changedPaths = await this.prChangedPathsAt(
             cwd,
             `origin/${targetBranch}`,
             sourceTip,
             { forAccessCheck: true },
           );
-          await opts.authorize({ sha: targetSha.trim(), changedPaths });
+          await opts.authorize({ sha: targetSha.trim(), sourceSha: sourceSha.trim(), changedPaths });
         }
 
         // `--no-commit --no-ff` so we author the merge commit as the human and
@@ -2707,6 +2724,7 @@ export class GitService implements IGitService {
           `--author=${user.name} <${user.email}>`,
           '-m', commit.subject,
           '-m', commit.body,
+          ...madeByArgs(user.madeBy),
         ]);
         const { stdout: sha } = await this.git(cwd, ['rev-parse', 'HEAD']);
 
@@ -3413,6 +3431,63 @@ export class GitService implements IGitService {
    */
   async hasUnpushedCommits(workspaceId: string): Promise<boolean> {
     return this.mutex.run(workspaceId, async () => this.hasUnpushedCommitsAt(await this.repoDir(workspaceId)));
+  }
+
+  /**
+   * Of `paths` (workspace-relative, as a save names them), the ones this
+   * clone of `branch` may still hold something of that the shared repository
+   * lacks: the working copy differs from HEAD there (an ignored or untracked
+   * file counts; a file absent from both does not), or HEAD's version of it
+   * is not what `origin/<branch>` holds while HEAD is not on `origin/<branch>`
+   * either. A path that names something beside the clone, and finds bytes
+   * there, counts too, as does a path that is not a valid relative path.
+   *
+   * Publication PROOF for the caller, so it never answers on a guess: the
+   * branch is fetched first, everything runs in ONE reservation of the
+   * workspace (no commit or push can land between the reads), and anything
+   * that cannot be asked — the remote unreachable, the branch not checked
+   * out here or not on the remote, a git failure — throws.
+   */
+  async unpublishedPaths(
+    workspaceId: string,
+    branch: string,
+    paths: readonly string[],
+  ): Promise<Set<string>> {
+    assertValidBranchName(branch);
+    return this.mutex.run(workspaceId, async () => {
+      const cwd = await this.repoDir(workspaceId);
+      const checkedOut = await this.currentBranch(cwd);
+      if (checkedOut !== branch) {
+        throw new Error(`workspace "${workspaceId}" has "${checkedOut}" checked out, not "${branch}"`);
+      }
+      const remoteRef = await this.refreshRemoteBranchRef(cwd, branch);
+      const { stdout: status } = await this.git(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching']);
+      // A folder git reports whole (an ignored one) ends in `/`: it covers every path under it. A staged
+      // rename's OLD path is a change too (gone from the working copy, still in HEAD).
+      const { paths: changed, renameOldByNew } = parsePorcelainZDetailed(status);
+      const dirty = [...changed, ...renameOldByNew.values()];
+      const isDirty = (p: string) => dirty.some((d) => d === p || (d.endsWith('/') && p.startsWith(d)));
+      const head = (await this.git(cwd, ['rev-parse', '--verify', 'HEAD^{commit}'])).stdout.trim();
+      const remote = (await this.git(cwd, ['rev-parse', '--verify', `${remoteRef}^{commit}`])).stdout.trim();
+      const changedSincePush = (await this.isAncestorUnlocked(cwd, head, remote))
+        ? new Set<string>()
+        : new Set((await this.git(cwd, ['diff', '--no-renames', '-z', '--name-only', head, remote])).stdout.split('\0'));
+      const workspaceDir = await this.workspaceService.getWorkspacePath(workspaceId);
+      const unpublished = new Set<string>();
+      for (const p of paths) {
+        const repoRelative = path.posix.normalize(this.stripRepoPrefix(p));
+        try {
+          assertValidRelativePath(p);
+          assertValidRelativePath(repoRelative);
+        } catch {
+          unpublished.add(p);
+          continue;
+        }
+        const beside = p === this.stripRepoPrefix(p) && (await existsForCommitCheck(path.join(workspaceDir, p)));
+        if (beside || isDirty(repoRelative) || changedSincePush.has(repoRelative)) unpublished.add(p);
+      }
+      return unpublished;
+    });
   }
 
   /**
@@ -4360,6 +4435,31 @@ export class GitService implements IGitService {
       const at = pinned ?? (await this.publishedPrEnds(cwd, baseBranch, headBranch));
       return flattenChangedPaths(await this.prChangedEntriesBetweenCommits(cwd, at.base, at.head), opts);
     });
+  }
+
+  /**
+   * Every path a change request's merge WRITES, between the two commits a
+   * caller already holds (a detail's `baseSha` and `headSha`): the
+   * authorizing set (`forAccessCheck`) — `roles.yaml` kept, both sides of
+   * every rename — so a reader judging "may this be applied" asks about
+   * exactly the paths the merge's own check will. Read through
+   * `prChangedEntriesBetweenCommits`, which memoizes per pair of commits: a
+   * second reading of the same pair runs no second `git diff`, while the
+   * detail's displayed file list (`changedFilesForPr`) runs a diff of its own.
+   * Both ends must be FULL object names (40 hex characters, or 64 in a
+   * SHA-256 repository): they are the memo's key, and an abbreviation would
+   * key one pair of commits two ways.
+   */
+  async writtenPathsBetweenCommits(workspaceId: string, baseSha: string, headSha: string): Promise<string[]> {
+    for (const sha of [baseSha, headSha]) {
+      if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) {
+        throw new VersionControlValidationError(`invalid commit sha: ${sha}`);
+      }
+    }
+    const cwd = await this.repoDir(workspaceId);
+    return this.mutex.run(workspaceId, async () =>
+      flattenChangedPaths(await this.prChangedEntriesBetweenCommits(cwd, baseSha, headSha), { forAccessCheck: true }),
+    );
   }
 
   /**
@@ -5358,6 +5458,79 @@ export class GitService implements IGitService {
       repoRelativePath,
     ]);
     return stdout.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
+  }
+
+  /**
+   * Since where on HEAD's first-parent chain `repoRelativePath` has held what
+   * `holds` asks of its content, without a break: the position (lower is
+   * earlier) of the oldest commit in the unbroken run of the file's committed
+   * versions, newest back, that satisfy `holds`. Null when the version on HEAD
+   * does not: absent, deleted, or not committed yet. What decides which of two
+   * people's personal tools keeps a secret namespace both claim: the one whose
+   * file has DECLARED it longest, so a server added to an old `mcp.json`, or an
+   * id edited into an old `.tool`, counts from that commit, not from the
+   * file's. A version that stopped holding starts the run over, and so does a
+   * move: renames are not followed, as in `pathHistory`. A position,
+   * not a commit date: two commits in the same second, or under a clock that
+   * went back, keep their order; one commit is one position.
+   *
+   * First-parent: a change made on a draft reached HEAD when the draft was
+   * merged (merges are `--no-ff`), not when the draft's own commit was made.
+   * The path is literal (`git()` sets `GIT_LITERAL_PATHSPECS`), never a glob.
+   *
+   * Lock-free, like `pathHistory`: a read of history that a concurrent commit
+   * can only extend, and a change committed a moment after this read is the
+   * newer claim either way, which is what null already says.
+   */
+  async heldSince(
+    workspaceId: string,
+    repoRelativePath: string,
+    holds: (content: string) => boolean,
+  ): Promise<number | null> {
+    // The checkout, or the repository at the branch's commit for a branch read
+    // with no checkout (`atRefPlace`), as `pathHistory` asks.
+    const { cwd, ref: head } = await this.atRefPlace(workspaceId, 'HEAD');
+    // Newest first: the newest commit that touched the file holds HEAD's
+    // version. `--raw` names each version's blob from the commit's own tree
+    // diff, so absence is git's TREE answer (a deletion's zero id), never the
+    // object store's: a version whose blob cannot be read is a broken history
+    // and throws, rather than reading as a claim that ended.
+    const { stdout } = await this.git(cwd, [
+      'log', '--first-parent', '--diff-merges=first-parent', '--no-renames', '--raw', '--no-abbrev',
+      '--format=%H', head, '--', repoRelativePath,
+    ]);
+    const touches: { sha: string; blobId: string | null }[] = [];
+    for (const line of stdout.split('\n')) {
+      if (line.startsWith(':')) {
+        // `:<old mode> <new mode> <old id> <new id> <status>\t<path>`: the path
+        // is the literal one asked for. Only a regular file or a link holds
+        // content; a deletion (mode 000000) and a submodule (160000) do not.
+        const [, mode, , blobId] = line.slice(1).split(' ');
+        const touch = touches.at(-1);
+        if (touch) touch.blobId = mode === '100644' || mode === '100755' || mode === '120000' ? blobId ?? null : null;
+      } else if (line.trim() !== '') {
+        touches.push({ sha: line.trim(), blobId: null });
+      }
+    }
+    // The versions back to the newest one where the file was not there.
+    const gap = touches.findIndex((t) => t.blobId === null);
+    const run = gap < 0 ? touches : touches.slice(0, gap);
+    if (run.length === 0) return null;
+    // Every version in one process: a long-edited file costs three git calls,
+    // not one per edit.
+    const versions = await catFileBatchBytes(this.gitRunner, cwd, run.map((t) => t.blobId as string));
+    let since: string | null = null;
+    for (const [k, { sha }] of run.entries()) {
+      const version = versions[k];
+      if (version?.kind !== 'blob') throw new Error(`git history of ${repoRelativePath} names a version at ${sha} that cannot be read`);
+      if (!holds(version.bytes.toString('utf-8'))) break;
+      since = sha;
+    }
+    if (since === null) return null;
+    // That commit is on HEAD's first-parent chain, so its own first-parent
+    // depth is its position on the chain.
+    const { stdout: depth } = await this.git(cwd, ['rev-list', '--first-parent', '--count', since]);
+    return Number(depth.trim());
   }
 
   /**
