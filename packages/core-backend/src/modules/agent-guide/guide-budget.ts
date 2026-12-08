@@ -71,7 +71,10 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
   // 2,825 since it says how a service that signs in with two values is
   // declared (Basic, the platform encodes): agents wrote such a tool with one
   // token field, and the person's plain token was then refused by the service.
-  'tool-manuals': 2_825,
+  // 2,950 since it says how a tool returns a file as text (`format: document`
+  // on `outputs`, the paging inputs and the size limit): a tool author has no
+  // other place to learn the declaration.
+  'tool-manuals': 2_950,
   // The page contract is long by nature (the frame, the bridge, the link
   // rules, pages that load live data), and an agent fetches it only to build
   // a page. 5,650 since `uploadFile` lists the refusal of a whole zip, what
@@ -84,7 +87,8 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
 });
 
 /**
- * Every core section at once: what `section: "all"` returns. 24,100 since
+ * Every core section at once: what `section: "all"` returns. 24,225 since
+ * `tool-manuals` says how a tool returns a file as text (about 120); 24,100 since
  * `drafts-and-change-requests` said a refused sync names in `stuck` the files
  * whose save never landed (about 25: without a screen for such saves, that
  * answer is the one place a person learns which file to save again); 24,075 since
@@ -118,7 +122,7 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
  * README); 23,000 since the `onboarding` section (about 1,200) was added;
  * 21,500 before.
  */
-export const WHOLE_GUIDE_TOKEN_BUDGET = 24_100;
+export const WHOLE_GUIDE_TOKEN_BUDGET = 24_225;
 
 /** One task: the start section plus the sections it routes the task to. */
 export const TASK_TOKEN_BUDGET = 6_000;

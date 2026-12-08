@@ -257,13 +257,13 @@ const annotationsOf = async (client: Client) =>
   Object.fromEntries((await client.listTools()).tools.map((t) => [t.name, t.annotations]));
 
 describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint lists the read-only hint', () => {
-  it('on every platform tool and every meta-tool, and no other annotation', async () => {
+  it('on every platform tool and every meta-tool, each effect hint said outright, and no other annotation', async () => {
     const { baseUrl, key } = await startPlatform();
     const tools = (await (await connect(baseUrl, key)).listTools()).tools;
     for (const tool of tools) {
       expect(tool.title).toEqual(expect.any(String));
       expect(tool.title!.trim()).not.toBe('');
-      expect(tool.annotations).toEqual({ readOnlyHint: expect.any(Boolean) });
+      expect(tool.annotations).toEqual({ readOnlyHint: expect.any(Boolean), destructiveHint: expect.any(Boolean), openWorldHint: expect.any(Boolean) });
     }
     expect(Object.fromEntries(tools.map((t) => [t.name, t.title]))).toMatchObject({
       list_tools: 'List tools',
@@ -273,11 +273,11 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint lists the read-only hint
       write_file: 'Write file',
     });
     expect(Object.fromEntries(tools.map((t) => [t.name, t.annotations]))).toMatchObject({
-      list_tools: { readOnlyHint: true },
-      tools_info: { readOnlyHint: true },
-      call_tool_chain: { readOnlyHint: false },
-      read_file: { readOnlyHint: true },
-      write_file: { readOnlyHint: false },
+      list_tools: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      tools_info: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      call_tool_chain: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+      read_file: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      write_file: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     });
   });
 
@@ -288,21 +288,21 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint lists the read-only hint
   it("lists an admin's change on the client's NEXT tools/list, with no reconnect and from the cached surface, and a reset undoes it", async () => {
     const { baseUrl, key, setHint, manualLists } = await startPlatform();
     const client = await connect(baseUrl, key);
-    expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: true });
+    expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
 
     await setHint('read_file', false);
     await setHint('write_file', true);
     await setHint('call_tool_chain', true);
     let listed = await annotationsOf(client);
-    expect(listed.read_file).toEqual({ readOnlyHint: false });
-    expect(listed.write_file).toEqual({ readOnlyHint: true });
-    expect(listed.call_tool_chain).toEqual({ readOnlyHint: true });
+    expect(listed.read_file).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+    expect(listed.write_file).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+    expect(listed.call_tool_chain).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
 
     for (const name of ['read_file', 'write_file', 'call_tool_chain']) await setHint(name, null);
     listed = await annotationsOf(client);
-    expect(listed.read_file).toEqual({ readOnlyHint: true });
-    expect(listed.write_file).toEqual({ readOnlyHint: false });
-    expect(listed.call_tool_chain).toEqual({ readOnlyHint: false });
+    expect(listed.read_file).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+    expect(listed.write_file).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+    expect(listed.call_tool_chain).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
     expect(manualLists).toHaveLength(1);
   });
 
@@ -310,10 +310,10 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint lists the read-only hint
     const { baseUrl, key, setHint, manualLists } = await startPlatform();
     await setHint('read_file', false);
     const client = await connect(baseUrl, key);
-    expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: false });
+    expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
 
     await setHint('read_file', null);
-    expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: true });
+    expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
     expect(manualLists).toHaveLength(1);
   });
 
@@ -324,7 +324,7 @@ describe.skipIf(!PG_ADMIN_URL)('the hosted MCP endpoint lists the read-only hint
     const tools = (await (await connect(baseUrl, key)).listTools()).tools;
     const proxied = tools.find((t) => t.name.endsWith('echo'));
     expect(proxied).toBeDefined();
-    expect(proxied?.annotations).toEqual({ readOnlyHint: false });
+    expect(proxied?.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
   });
 });
 

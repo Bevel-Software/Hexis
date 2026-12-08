@@ -10,7 +10,7 @@ import {
   FileX2,
   Lock,
 } from 'lucide-react';
-import type { FileApprovalState, PrFileStatus } from '@bevel-software/platform-shared';
+import { viewerMayDecline, type FileApprovalState, type PrFileStatus } from '@bevel-software/platform-shared';
 import { cn } from '../../../lib/utils';
 import { hasOwnApproval } from '../utils/approval';
 import { displayFileName } from '../../workspace';
@@ -63,7 +63,7 @@ interface CrFileTreeProps {
   /** The viewer — whose own current confirmation the status mark reads. */
   currentUserEmail: string;
   onSelect(path: string): void;
-  /** Revert `path` on the source branch. Only called when approvable+changed. */
+  /** Revert `path` on the source branch. Only called when changed and the viewer may decline it (`viewerMayDecline`). */
   onRevert(path: string): void;
   /** Disables the revert verb while one is in flight. */
   busy: boolean;
@@ -209,6 +209,9 @@ function Level({
         const name = displayFileName(file.path);
         const on = selected === file.path;
         const eligible = file.changed && file.approval?.viewerCanApprove === true;
+        // "Revert file…" asks the decline rule, which for a moved file is
+        // write on its path — not the approval rule a source writer holds.
+        const mayDecline = file.changed && file.approval !== undefined && viewerMayDecline(file.approval);
         // The viewer's own state wins the slot when there is one: approved
         // by them, or still waiting on them. Otherwise the general badge.
         // "Waiting" means the gate needs them: one eligible approval satisfies
@@ -233,7 +236,7 @@ function Level({
             )}
             style={{ paddingLeft: indentFor(depth) + 17 }}
             onContextMenu={(e) => {
-              if (eligible) onContextMenu(file.path, e);
+              if (mayDecline) onContextMenu(file.path, e);
             }}
           >
             <KindIcon status={file.changed ? file.status : undefined} />

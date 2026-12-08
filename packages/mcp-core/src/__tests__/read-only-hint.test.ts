@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Tool as UtcpTool } from '@utcp/sdk';
 import {
   codeModeMetaTools,
+  effectHints,
   flattenDiscoveredTool,
   flattenManualTool,
   META_TOOL_READ_ONLY,
@@ -36,22 +37,22 @@ function utcpTool(name: string, tags: string[]): UtcpTool {
 describe('a platform tool lists its read-only hint', () => {
   it('lists `readOnlyHint: true` for a tool the manual tags read-only', () => {
     const entry = toListedTool(flattenManualTool(utcpTool(`${KB}.read_file`, ['workspace', READ_ONLY_TAG]), KB));
-    expect(entry?.annotations).toEqual({ readOnlyHint: true });
+    expect(entry?.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
   });
 
   it('lists `readOnlyHint: false` for a platform tool without the tag (a writer)', () => {
     const entry = toListedTool(flattenManualTool(utcpTool(`${KB}.write_file`, ['workspace', 'write']), KB));
-    expect(entry?.annotations).toEqual({ readOnlyHint: false });
+    expect(entry?.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
   });
 
   it('changes nothing else about the entry: name, description and schema are what they were without a hint', () => {
     const tagged = toListedTool(flattenManualTool(utcpTool(`${KB}.read_file`, [READ_ONLY_TAG]), KB))!;
     const untagged = toListedTool({ ...flattenManualTool(utcpTool(`${KB}.read_file`, []), KB), readOnly: undefined })!;
     const { annotations, ...rest } = tagged;
-    expect(annotations).toEqual({ readOnlyHint: true });
+    expect(annotations).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
     const { annotations: unknownHint, ...unknownRest } = untagged;
     expect(rest).toEqual(unknownRest);
-    expect(unknownHint).toEqual({ readOnlyHint: false });
+    expect(unknownHint).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
   });
 });
 
@@ -59,12 +60,12 @@ describe('a tool with unknown effects lists the conservative MCP default', () =>
   it('does not trust a third-party manual author\'s read-only tag', () => {
     const entry = toListedTool(flattenManualTool(utcpTool('serper.search', [READ_ONLY_TAG]), KB));
     expect(entry?.name).toBe('serper_search');
-    expect(entry?.annotations).toEqual({ readOnlyHint: false });
+    expect(entry?.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
   });
 
   it('does not infer that a directly discovered tool is read-only from its name', () => {
     const entry = toListedTool(flattenDiscoveredTool('github.', utcpTool('github.list_repos', [READ_ONLY_TAG])));
-    expect(entry?.annotations).toEqual({ readOnlyHint: false });
+    expect(entry?.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
   });
 });
 
@@ -74,21 +75,23 @@ describe('the code-mode meta-tools carry the hint', () => {
 
   it('lists `list_tools` and `tools_info` read-only and `call_tool_chain` not, by default', () => {
     expect(hintsOf(codeModeMetaTools(KB))).toEqual({
-      list_tools: { readOnlyHint: true },
-      tools_info: { readOnlyHint: true },
-      call_tool_chain: { readOnlyHint: false },
+      list_tools: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      tools_info: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      call_tool_chain: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     });
     expect(META_TOOL_READ_ONLY).toEqual({ list_tools: true, tools_info: true, call_tool_chain: false });
   });
 
   it("applies the deployment's override, and only to the tool it names", () => {
     expect(hintsOf(codeModeMetaTools(KB, [], { readOnly: { call_tool_chain: true, read_file: false } }))).toEqual({
-      list_tools: { readOnlyHint: true },
-      tools_info: { readOnlyHint: true },
-      call_tool_chain: { readOnlyHint: true },
+      list_tools: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      tools_info: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      call_tool_chain: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     });
     expect(hintsOf(codeModeMetaTools(KB, [], { readOnly: { list_tools: false } })).list_tools).toEqual({
       readOnlyHint: false,
+      destructiveHint: true,
+      openWorldHint: true,
     });
   });
 
@@ -107,24 +110,26 @@ describe("the deployment's override, joined on at listing time", () => {
     const reader = flattenManualTool(utcpTool(`${KB}.read_file`, [READ_ONLY_TAG]), KB);
     const writer = flattenManualTool(utcpTool(`${KB}.write_file`, ['write']), KB);
     const overrides = { read_file: false, write_file: true };
-    expect(hintOf(withReadOnlyOverride(reader, overrides))).toEqual({ readOnlyHint: false });
-    expect(hintOf(withReadOnlyOverride(writer, overrides))).toEqual({ readOnlyHint: true });
+    expect(hintOf(withReadOnlyOverride(reader, overrides))).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+    expect(hintOf(withReadOnlyOverride(writer, overrides))).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
   });
 
   it('leaves a tool it does not name, or none at all, on its built-in hint', () => {
     const reader = flattenManualTool(utcpTool(`${KB}.read_file`, [READ_ONLY_TAG]), KB);
-    expect(hintOf(withReadOnlyOverride(reader, { write_file: true }))).toEqual({ readOnlyHint: true });
-    expect(hintOf(withReadOnlyOverride(reader, undefined))).toEqual({ readOnlyHint: true });
+    expect(hintOf(withReadOnlyOverride(reader, { write_file: true }))).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+    expect(hintOf(withReadOnlyOverride(reader, undefined))).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
     // An inherited key is no override.
     expect(hintOf(withReadOnlyOverride(flattenManualTool(utcpTool(`${KB}.toString`, []), KB), {}))).toEqual({
       readOnlyHint: false,
+      destructiveHint: true,
+      openWorldHint: true,
     });
   });
 
   it('cannot mark a tool from another manual read-only through a platform override', () => {
     const plugin = flattenManualTool(utcpTool('notion.read_file', [READ_ONLY_TAG]), KB);
     expect(toListedTool(withReadOnlyOverride(plugin, { notion_read_file: true, read_file: true }))?.annotations)
-      .toEqual({ readOnlyHint: false });
+      .toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
   });
 });
 
@@ -150,5 +155,30 @@ describe('connector tool discovery includes human-readable titles', () => {
     const tools = codeModeMetaTools(KB);
     expect(tools.map(t => t.title)).toEqual(['List tools', 'Tools info', 'Call tool chain']);
     expect(tools.find(t => t.name === 'call_tool_chain')?.annotations?.readOnlyHint).toBe(false);
+  });
+});
+
+describe('every listed tool says each effect outright', () => {
+  it('derives the destructive and open-world hints from what the platform knows', () => {
+    // One of the platform's own readers: stays in the workspace and changes nothing.
+    expect(effectHints(true, true)).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+    // One of its writers: may overwrite, and may message people or start a workflow.
+    expect(effectHints(false, true)).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+    // A tool the platform only relays: MCP's conservative defaults, said outright.
+    expect(effectHints(false, false)).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+  });
+
+  it('lists all three as booleans on platform tools, relayed tools and meta-tools alike', () => {
+    const entries = [
+      toListedTool(flattenManualTool(utcpTool(`${KB}.read_file`, [READ_ONLY_TAG]), KB)),
+      toListedTool(flattenManualTool(utcpTool(`${KB}.write_file`, ['write']), KB)),
+      toListedTool(flattenManualTool(utcpTool('serper.search', [READ_ONLY_TAG]), KB)),
+      toListedTool(flattenDiscoveredTool('github.', utcpTool('github.list_repos', []))),
+      ...codeModeMetaTools(KB),
+    ];
+    for (const entry of entries) {
+      expect(Object.keys(entry!.annotations ?? {}).sort(), entry!.name).toEqual(['destructiveHint', 'openWorldHint', 'readOnlyHint']);
+      for (const value of Object.values(entry!.annotations ?? {})) expect(typeof value, entry!.name).toBe('boolean');
+    }
   });
 });

@@ -431,6 +431,25 @@ describe('DeploymentSettingsService — KB layout', () => {
   });
 
   /**
+   * The page decides from this answer whether an emptied field is an edit:
+   * a blank is sent only for a setting whose blank puts its default back.
+   */
+  it('says which settings take a blank as their default, and that the rest leave a blank alone', async () => {
+    const { db } = makeDb();
+    const settings = new DeploymentSettingsService(db, ENC_KEY);
+    await settings.save({ kbRepoUrl: 'https://git.example.com/acme/kb.git', auditRetentionDays: '30' }, null);
+    const flag = (key: string) => settings.describe().find((s) => s.key === key)?.blankMeansDefault;
+    expect(flag('auditRetentionDays')).toBe(true);
+    expect(flag('allowedEmailDomains')).toBe(true);
+    expect(flag('kbRepoUrl')).toBe(false);
+    expect(flag('gitToken')).toBe(false);
+    // What the flag says is what a blank save does.
+    await settings.save({ kbRepoUrl: '', auditRetentionDays: '' }, null);
+    expect(settings.resolve('kbRepoUrl')).toBe('https://git.example.com/acme/kb.git');
+    expect(settings.describe().find((s) => s.key === 'auditRetentionDays')?.source).toBe('unset');
+  });
+
+  /**
    * A restart is owed for a CHANGE, and saving what a deployment is already
    * running on is not one. A root name means something while unset — the
    * default — so the first save of that same answer changes nothing the

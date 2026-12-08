@@ -75,7 +75,7 @@ describe('toListedTool', () => {
       title: 'Gmail send email',
       description: 'Call: m.t({})\n\na tool',
       inputSchema: { type: 'object', properties: {} },
-      annotations: { readOnlyHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     });
   });
 
