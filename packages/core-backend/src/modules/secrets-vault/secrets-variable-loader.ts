@@ -9,11 +9,15 @@ const log = logger('secrets-vault');
  * UTCP client resolve `${VAR}` placeholders from the Secrets Vault at tool-call
  * time (lazily, so OAuth tokens are refreshed on demand).
  *
- * UTCP resolves a variable in three tiers (see `DefaultVariableSubstitutor`):
- * `config.variables` (exact) → each `config.load_variables_from` loader's
- * async `get()` → `process.env`. We seed a per-user loader instance here so any
- * tool var not already in `config.variables` (the reserved `API_URL` /
- * `CONNECTION_KEY`) is resolved from this user's secrets.
+ * UTCP's `DefaultVariableSubstitutor` looks a variable up in
+ * `config.variables` (exact), then in each `config.load_variables_from`
+ * loader's async `get()`, and last in `process.env`. Tool variables resolve
+ * from the values the platform seeds into `config.variables` (the reserved
+ * `API_URL` / `CONNECTION_KEY`) and from the vault ONLY, so this loader ends
+ * the lookup: a key the vault does not hold, or cannot answer for, throws
+ * {@link ToolVariableNotSetError}, and the substitutor never reaches its last
+ * tier. Every server-side client is built with this loader, which is why the
+ * rule lives here rather than at each client.
  *
  * The `UtcpClient.create` path re-validates the whole config through the
  * serializer registry, so a loader can't be handed in as a bare live object — it
@@ -45,6 +49,24 @@ export const DEFAULT_SECRETS_SCOPE = 'default';
  */
 const vaults = new Map<string, ISecretsVaultService>();
 
+/**
+ * A tool variable with no value in the vault. Shaped like the SDK's own
+ * missing-variable error (same `name`, same `variableName`), which the SDK
+ * does not export, so a caller reads both the same way.
+ */
+export class ToolVariableNotSetError extends Error {
+  readonly variableName: string;
+
+  constructor(variableName: string) {
+    super(
+      `Variable '${variableName}' referenced in call template configuration not found. ` +
+        'Set it for this tool in the app.',
+    );
+    this.name = 'UtcpVariableNotFoundError';
+    this.variableName = variableName;
+  }
+}
+
 export class BevelSecretsVariableLoader implements VariableLoader {
   readonly variable_loader_type = BEVEL_SECRETS_LOADER_TYPE;
   readonly user_id: string;
@@ -64,18 +86,25 @@ export class BevelSecretsVariableLoader implements VariableLoader {
    * key and misses. This is the per-manual isolation UTCP's namespacing gives us
    * — we intentionally do NOT strip the prefix, so a malicious `.tool` can't
    * harvest a secret the user configured for a different manual.
+   *
+   * Never answers "nothing": a key without a value (no vault bound, no user,
+   * an absent or empty secret, or a lookup that failed) throws
+   * {@link ToolVariableNotSetError}, which ends the substitutor's lookup here.
    */
-  async get(effectiveKey: string): Promise<string | null> {
+  async get(effectiveKey: string): Promise<string> {
     const vault = vaults.get(this.scope);
-    if (!vault || !this.user_id) return null;
+    if (!vault || !this.user_id) throw new ToolVariableNotSetError(effectiveKey);
+    let value: string | null;
     try {
-      return await vault.resolve(this.user_id, effectiveKey);
+      value = await vault.resolve(this.user_id, effectiveKey);
     } catch (err) {
       // Log the fault so a backend failure is distinguishable from a merely
-      // unset secret (resolve returning null) when troubleshooting.
+      // unset secret when troubleshooting; the caller sees "not set" either way.
       log.error(`resolve failed for user=${this.user_id} key=${effectiveKey}:`, { err });
-      return null;
+      throw new ToolVariableNotSetError(effectiveKey);
     }
+    if (!value) throw new ToolVariableNotSetError(effectiveKey);
+    return value;
   }
 }
 
@@ -99,9 +128,8 @@ class BevelSecretsVariableLoaderSerializer extends Serializer<VariableLoader> {
 // Register the serializer on module load so a `{ variable_loader_type:
 // 'bevel_secrets' }` descriptor round-trips through `UtcpClient.create` as soon
 // as this module is imported — independent of whether a vault has been bound
-// yet. Until `registerBevelSecretsVariableLoader` binds a vault, loaders simply
-// resolve to null (no secrets available), so `create` never throws for lack of
-// registration. Idempotent (safe under tsx hot-reload).
+// yet. Until `registerBevelSecretsVariableLoader` binds a vault, every lookup
+// is "not set"; `create` itself never throws for lack of registration. Idempotent (safe under tsx hot-reload).
 VariableLoaderSerializer.registerVariableLoader(
   BEVEL_SECRETS_LOADER_TYPE,
   new BevelSecretsVariableLoaderSerializer(),
@@ -110,8 +138,8 @@ VariableLoaderSerializer.registerVariableLoader(
 
 /**
  * Bind the vault the loaders of `scope` read through. Called once per
- * knowledge base at composition time; before it runs, loaders of that scope
- * resolve to null.
+ * knowledge base at composition time; before it runs, every lookup of that
+ * scope is "not set".
  */
 export function registerBevelSecretsVariableLoader(
   secretsVault: ISecretsVaultService,
