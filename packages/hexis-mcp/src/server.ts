@@ -43,6 +43,7 @@ import {
   CONNECTION_META_KEY,
   unlistedToolAnswer,
   describeConnection,
+  effectHints,
   type ConnectionScopeWire,
   type McpAppManifest,
   type ProxiedTool,
@@ -432,7 +433,7 @@ export function discoveryNoticeTool(reason: string): McpTool {
       'Fix the cause and restart this server; the same sentence is on its stderr log.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     // This diagnostic only reports the existing discovery failure.
-    annotations: { readOnlyHint: true },
+    annotations: effectHints(true, true),
   };
 }
 

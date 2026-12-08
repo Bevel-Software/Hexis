@@ -13,6 +13,7 @@ import {
 } from './results.js';
 import { withCallExample } from './tool-interface.js';
 import { toolTitle } from './tool-title.js';
+import { effectHints } from './tool-effects.js';
 import {
   CHAIN_TIMEOUT_DEFAULT_MS,
   CHAIN_TIMEOUT_DESCRIPTION,
@@ -225,12 +226,14 @@ export function codeModeMetaTools(
       } as McpTool['inputSchema'],
     },
   ]);
-  // The one annotation the platform emits (see `toListedTool`): the
-  // deployment's override where it has one, the built-in value otherwise.
+  // The effect hints, as every listed tool carries them (see `toListedTool`): read-only
+  // is the deployment's override where it has one, the built-in value otherwise. The
+  // platform declared these three itself, so `call_tool_chain`, which can call any tool,
+  // is an open-world writer, and the two that describe the registry stay closed.
   return metaTools.map((t) => {
     const override = options.readOnly && Object.hasOwn(options.readOnly, t.name) ? options.readOnly[t.name] : undefined;
     const readOnlyHint = typeof override === 'boolean' ? override : META_TOOL_READ_ONLY[t.name] === true;
-    return { ...t, title: toolTitle(t.name), annotations: { readOnlyHint } };
+    return { ...t, title: toolTitle(t.name), annotations: effectHints(readOnlyHint, true) };
   });
 }
 
