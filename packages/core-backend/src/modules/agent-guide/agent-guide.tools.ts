@@ -1,6 +1,7 @@
 import type { Router, RequestHandler } from 'express';
+import { GET_AGENT_GUIDE_TOOL } from '../agent-instructions/index.js';
 import type { IToolRegistry, UtcpTool } from '../tool-registry/index.js';
-import { GET_AGENT_GUIDE_TOOL, TOOL_DESCRIPTION_CAP } from '../tool-registry/index.js';
+import { TOOL_DESCRIPTION_CAP } from '../tool-registry/index.js';
 import { ToolError, toolDef } from '../tool-helpers/index.js';
 import type { ToolHandlerFactory } from '../tool-helpers/index.js';
 import {
@@ -16,9 +17,9 @@ export { GET_AGENT_GUIDE_TOOL };
 /**
  * The one tool that returns the guide on its own: the start section when no
  * section is named, one section by id, or the whole guide (`all`). Start
- * section by default because this is the call every tool description tells
- * an agent, and each sub-agent it starts, to make first: answering it with
- * the whole guide made the most-read text the platform has also its longest.
+ * section by default because this is the call an agent, and each sub-agent
+ * it starts, makes first: answering it with the whole guide made the
+ * most-read text the platform has also its longest.
  * It takes nothing else: the guide is the platform's text for this
  * deployment, the same for every caller and every branch, and reading it
  * touches no file — so no `branch`, no `sessionId`, and no access gate. The
@@ -29,9 +30,10 @@ export { GET_AGENT_GUIDE_TOOL };
  * Registered as a PROVIDER on both surfaces, so the description names the
  * sections the guide has NOW — a distribution's hook may add its own — and
  * the in-process agent and an external one are told the same thing to read
- * first. This is the one tool the catalog does not open with "call
- * get_agent_guide first" (see `tool-registry/guide-first.ts`): it is what
- * that sentence points at, and says so itself.
+ * first. This description is the ONE tool description that says when to read
+ * the guide: once, at the start of work in a workspace. No other tool's
+ * description sends an agent here (a description says what its own tool does),
+ * so a client that drops the handshake instructions learns it from this text.
  */
 export function registerAgentGuideTool(
   registry: IToolRegistry,
@@ -43,8 +45,8 @@ export function registerAgentGuideTool(
   const build = async (): Promise<UtcpTool> => {
     const list = await sections();
     const describe = (sectionList: string) =>
-      "The platform's guide to this knowledge base. ALWAYS call this first, before anything else in the " +
-      'platform. With no `section` it returns the start section: the default branch every file tool takes, the ' +
+      "The platform's guide to this knowledge base. Call it once at the start of work in a workspace, before " +
+      'the first read or change. With no `section` it returns the start section: the default branch every file tool takes, the ' +
       'first-call rules, and which section answers which question. Then fetch only the section a task needs, by ' +
       '`section`; only `"' +
       WHOLE_GUIDE_SECTION +

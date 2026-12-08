@@ -123,11 +123,9 @@ export function registerToolManualsTools(
     // so the first thing a client cut. The description says what the tool
     // answers and the four things an agent cannot read off a field.
     //
-    // It sits a few characters under `TOOL_DESCRIPTION_CAP` WITH the guide-first
-    // sentence the registry puts in front of it (`tool-registry/guide-first.ts`)
-    // and the `Call:` line generated ahead of everything,
-    // which is why every sentence here is the short form: the `hiddenTools`
-    // clause and that opener both came out of the same budget, and what a
+    // It sits under `TOOL_DESCRIPTION_CAP` WITH the `Call:` line generated
+    // ahead of everything, which is why every sentence here is the short
+    // form: the `hiddenTools` clause came out of the same budget, and what a
     // hidden tool's entry CONTAINS is on the field below rather than here.
     description:
       'Configuration status of every `.tool` the current user can access: what each needs set up and what is ' +

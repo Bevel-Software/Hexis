@@ -9,8 +9,7 @@ import { createAuthMiddleware } from '../../../__tests__/tool-wiring.js';
 import { DEFAULT_KB_LAYOUT, validateKbLayout } from '@bevel-software/platform-shared';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { TOOL_DESCRIPTION_CAP } from '../../tool-registry/index.js';
-import { CLIENT_SHORT_CUT, clientVisibleLength } from '../../../__tests__/tool-description.js';
-import { GUIDE_FIRST_SENTENCE } from '../../tool-registry/index.js';
+import { CLIENT_SHORT_CUT, clientVisibleLength, ordersTheGuideFirst } from '../../../__tests__/tool-description.js';
 import { registerPluginsTools, CREATE_PLUGIN, myPluginDef, myPluginDescription } from '../plugins.tools.js';
 import { createPluginCreationRoutes } from '../plugins.routes.js';
 import { PluginProvisionError } from '../plugin-provision.service.js';
@@ -114,16 +113,17 @@ describe('what my_plugin tells an agent about the personal plugin', () => {
   });
 
   /**
-   * claude.ai cuts a tool description near `CLIENT_SHORT_CUT` characters, and
-   * it counts from the guide-first sentence the registry puts in front of every
-   * listed tool. So the rule has to be inside that window of the text A CLIENT
-   * IS HANDED, with the `skillsDir` mechanics — which the guide states in full
-   * anyway — as what a short client loses instead.
+   * claude.ai cuts a tool description near `CLIENT_SHORT_CUT` characters. So
+   * the rule has to be inside that window of the text A CLIENT IS HANDED,
+   * which is the tool's own from its first word. What a short client loses
+   * instead is the `skillsDir` mechanics, which the guide states in full
+   * anyway.
    */
   it(`states the whole rule within the first ${CLIENT_SHORT_CUT} characters a client is handed`, async () => {
     for (const layout of [DEFAULT_KB_LAYOUT, { knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' }]) {
       const { description } = await listedMyPlugin(layout);
-      expect(description.startsWith(`${GUIDE_FIRST_SENTENCE} `), 'the opener is counted too').toBe(true);
+      expect(description.startsWith("The caller's personal plugin"), 'the listing puts nothing ahead of the tool\'s own text').toBe(true);
+      expect(ordersTheGuideFirst(description)).toBe(false);
       const cut = description.slice(0, CLIENT_SHORT_CUT);
       const root = layout.knowledgeBaseDir;
       for (const phrase of [...RULE, `The knowledge root here is \`${root}/\`.`]) {

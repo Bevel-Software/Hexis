@@ -31,4 +31,3 @@ export {
   TOOL_LIST_TOKEN_BUDGET,
   WHOLE_GUIDE_TOKEN_BUDGET,
 } from './guide-budget.js';
-export { GUIDE_FIRST_SENTENCE, withGuideFirst } from '../tool-registry/index.js';

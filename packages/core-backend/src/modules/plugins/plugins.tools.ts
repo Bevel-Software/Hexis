@@ -72,8 +72,8 @@ const PROVISIONED_OUTPUT = {
  *
  * Stated ahead of the mechanics of writing a skill, not after them, because
  * claude.ai cuts a tool description near `CLIENT_SHORT_CUT` characters (see
- * `tool-registry/description-length.ts`) counted from the guide-first sentence
- * the registry puts in front of every listed tool. What survives that cut is
+ * `tool-registry/description-length.ts`) counted from the `Call:` line
+ * generated ahead of every listed tool. What survives that cut is
  * decided by ORDER, so the rule sits inside it and the `skillsDir` detail —
  * which the guide states in full anyway — is what a short client loses.
  * The root is named ONCE, after the rule rather than inside it: a folder name

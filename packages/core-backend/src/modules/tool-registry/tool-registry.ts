@@ -5,7 +5,6 @@ import type {
   ToolProvider,
   UtcpTool,
 } from './tool.contract.js';
-import { withGuideFirst } from './guide-first.js';
 
 /**
  * The tool catalog. Modules call `registerExternalTool` / `registerInternalTool`
@@ -15,11 +14,10 @@ import { withGuideFirst } from './guide-first.js';
  * each list per request. Insertion order is preserved (static tools first, then
  * provider-built ones); a duplicate static name within a surface throws.
  *
- * Every listed tool but the guide's own (`get_agent_guide`, which is what the
- * sentence points at) opens with the one sentence saying what to do before
- * any of them (`guide-first.ts`): applied here, at the one place both
- * surfaces list from, so no module that registers a tool has to remember it
- * and no surface can serve a tool without it.
+ * A tool is listed with the description its module registered, unchanged: a
+ * description says what its own tool does and when to call it. When to read
+ * the platform's guide is said by the guide's own tool (`get_agent_guide`)
+ * and by the handshake instructions, not by every other tool.
  */
 export class ToolRegistry implements IToolRegistry {
   private readonly external = new Map<string, UtcpTool>();
@@ -44,13 +42,13 @@ export class ToolRegistry implements IToolRegistry {
 
   async listExternal(ctx: ToolManualContext = {}): Promise<UtcpTool[]> {
     const dynamic = await Promise.all(this.externalProviders.map((p) => p(ctx)));
-    return [...this.external.values(), ...dynamic].map(withGuideFirst);
+    return [...this.external.values(), ...dynamic].map(listed);
   }
 
   async listInternal(ctx: ToolManualContext = {}): Promise<UtcpTool[]> {
     const dynamic = await Promise.all(this.internalProviders.map((p) => p(ctx)));
     const lists = await Promise.all(this.internalListProviders.map((p) => p(ctx)));
-    return [...this.internal.values(), ...dynamic, ...lists.flat()].map(withGuideFirst);
+    return [...this.internal.values(), ...dynamic, ...lists.flat()].map(listed);
   }
 
   private add(into: Map<string, UtcpTool>, tool: UtcpTool, surface: string): void {
@@ -59,4 +57,16 @@ export class ToolRegistry implements IToolRegistry {
     }
     into.set(tool.name, tool);
   }
+}
+
+/**
+ * A tool as a listing hands it out: a deep copy of its own, nested data
+ * (`tags`, `inputs`, `outputs`, `tool_call_template`) included. A caller joins
+ * things onto what it is given (a tag, a prefix on the description, a schema
+ * property), per request and per surface; done to the registered object, or
+ * to one a provider hands out again, that would show in every later listing
+ * and on the other surface too. A tool def is plain data, so it clones whole.
+ */
+function listed(tool: UtcpTool): UtcpTool {
+  return structuredClone(tool);
 }

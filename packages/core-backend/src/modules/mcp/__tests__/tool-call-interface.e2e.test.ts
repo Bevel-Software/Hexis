@@ -278,7 +278,7 @@ describe('every description opens with its call', () => {
     // `read_file`, one of the prefixed four, included — carries the purpose
     // prefix; that is exercised in the composer's own tests and in
     // mcp.service.test.ts. What this pins is that nothing in the listing path
-    // (the guide-first opening included) puts text ahead of the line.
+    // puts text ahead of the line.
     for (const tool of tools) expect(tool.description?.indexOf('Call: '), tool.name).toBe(0);
   });
 

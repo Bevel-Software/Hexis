@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import express, { type RequestHandler } from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LocalFilesystem } from '@mastra/core/workspace';
-import { ToolRegistry, createManualRoutes, GUIDE_FIRST_SENTENCE } from '../../tool-registry/index.js';
+import { ToolRegistry, createManualRoutes } from '../../tool-registry/index.js';
+import { ordersTheGuideFirst } from '../../../__tests__/tool-description.js';
 import { createToolHandlerFactory, VersionControlHooks, createMcpRoutes, McpService } from '../../../__tests__/tool-wiring.js';
 import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 import type { ToolContext } from '../../tool-helpers/index.js';
@@ -383,9 +384,11 @@ describe('what the write tools tell an agent about escape sequences', () => {
       .filter(([, d]) => d.includes('decode escape sequences in arguments before sending') || d.includes('some clients decode them in arguments'))
       .map(([n]) => n);
     expect(carrying).toEqual([]);
-    // Each of the three still opens by sending the agent to the guide, where the warning is.
+    // Each of the three says what it does and nothing about the guide: the
+    // warning reaches an agent through the two shared places above.
     for (const name of ['write_file', 'write_files', 'edit_file']) {
-      expect(served[name]!.startsWith(GUIDE_FIRST_SENTENCE), name).toBe(true);
+      expect(served[name], `${name} is served`).toEqual(expect.any(String));
+      expect(ordersTheGuideFirst(served[name]), name).toBe(false);
     }
   });
 });

@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { GUIDE_FIRST_SENTENCE, ToolRegistry } from '../../tool-registry/index.js';
+import { ToolRegistry } from '../../tool-registry/index.js';
+import { ordersTheGuideFirst } from '../../../__tests__/tool-description.js';
 import { VersionControlHooks, createToolHandlerFactory } from '../../../__tests__/tool-wiring.js';
 import type { ToolAuth } from '../../tool-auth/index.js';
 import type { IAccessControl } from '../../access/index.js';
@@ -26,10 +27,10 @@ afterAll(() => patternMatcher.close());
  * The conventions reminder and the platform-file list are SHARED RULES —
  * stated in the handshake instructions and in the guide, once each — so their
  * wording is asserted against that one text. What each tool description has
- * to get right is its OPENING: the one sentence saying to call
- * `get_agent_guide` first, which the catalog puts at the front of every tool
- * (see tool-registry/guide-first.ts); a remote agent has no checkout, so that
- * sentence and the rule are the only places it learns what to read first.
+ * to get right is that it does NOT repeat it: a description says what its own
+ * tool does, and no tool but the guide's own says when to read the guide. A
+ * remote agent has no checkout, so the rule and that one description are the
+ * places it learns what to read first.
  */
 const KB_DIR = 'knowledge-base';
 /** The context the tools read; a case applies a deployment's own names to it. */
@@ -86,12 +87,13 @@ describe('what tells an agent to read the guide first', () => {
     expect(rules).not.toContain('HEXIS.md');
   });
 
-  it('opens every entrypoint with the guide-first sentence, reads included', async () => {
+  it('orders the reader to the guide from no entrypoint, reads included', async () => {
     const byName = await descriptions();
     for (const name of ['grep', 'list_files', 'file_stat', 'read_file', 'write_file', 'move_file', 'start_session']) {
-      expect(byName.get(name)!.startsWith(`${GUIDE_FIRST_SENTENCE} `), name).toBe(true);
-      // Once, at the front — never again further down.
-      expect(byName.get(name)!.split(GUIDE_FIRST_SENTENCE), name).toHaveLength(2);
+      expect(byName.get(name), name).toBeTruthy();
+      // Not at the front, and not further down either.
+      expect(ordersTheGuideFirst(byName.get(name)), name).toBe(false);
+      expect(byName.get(name), name).not.toContain('get_agent_guide');
     }
   });
 
@@ -106,7 +108,7 @@ describe('what tells an agent to read the guide first', () => {
   /**
    * First-run setup on a fresh deployment: the tools are mounted at boot, under
    * the defaults, and the save that COMPLETES setup applies the admin's names
-   * in that same request — without a restart. Nothing in the opening sentence
+   * in that same request, without a restart. Nothing in these descriptions
    * moves with a name, so what the catalog said at boot is what it says after.
    */
   it('says the same thing after a layout is applied as it did at the mount', async () => {
@@ -115,7 +117,7 @@ describe('what tells an agent to read the guide first', () => {
     kb.applyLayout({ ...DEFAULT_KB_LAYOUT, knowledgeBaseDir: 'Docs' });
     const now = await listed(registry);
     for (const name of ['grep', 'file_stat', 'delete_file', 'move_file']) {
-      expect(now.get(name)!.startsWith(GUIDE_FIRST_SENTENCE), name).toBe(true);
+      expect(now.get(name), name).toBeTruthy();
       expect(now.get(name), name).toBe(atMount.get(name));
     }
   });

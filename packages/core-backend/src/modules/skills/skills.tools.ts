@@ -1,7 +1,7 @@
 import type { Router, RequestHandler } from 'express';
 import { callLine } from '@bevel-software/platform-mcp-core';
 import type { IToolRegistry, JsonSchema, UtcpTool } from '../tool-registry/index.js';
-import { TOOL_DESCRIPTION_CAP, GUIDE_FIRST_SENTENCE } from '../tool-registry/index.js';
+import { TOOL_DESCRIPTION_CAP } from '../tool-registry/index.js';
 import { ToolError, type ToolContext, toolDef, bodyEnvelope, declareRouteTool, CAN_WRITE_CLAUSE, defaultBranchWriteVerdicts, type DefaultBranchWriteDeps } from '../tool-helpers/index.js';
 import type { HostedRead, ToolHandlerFactory } from '../tool-helpers/index.js';
 import type { ISkillService, SkillScope } from './skills.contract.js';
@@ -251,8 +251,8 @@ function branchArg(args: Record<string, unknown>): string | undefined {
  * fit, then a count of the rest. The names are a convenience — `list_skills`
  * is the complete answer — and a description a client cuts from the end
  * would lose the tool's own tail to a catalog that grew; the budget is what
- * the tool's fixed text leaves under {@link TOOL_DESCRIPTION_CAP} once the
- * guide-first sentence the registry puts in front is counted.
+ * the tool's fixed text and its `Call:` line leave under
+ * {@link TOOL_DESCRIPTION_CAP}.
  */
 async function availableSkillsLine(
   skillService: ISkillService,
@@ -292,13 +292,13 @@ async function availableSkillsLine(
 
 /**
  * What the fixed part of a description leaves the skills line, with the
- * `Call:` line ahead of everything (and the blank line after it) and the
- * guide-first sentence counted. The call line is generated from the schema
- * the tool advertises: its flat `inputs` inside the `body` envelope.
+ * `Call:` line ahead of everything (and the blank line after it) counted.
+ * The call line is generated from the schema the tool advertises: its flat
+ * `inputs` inside the `body` envelope.
  */
 function skillsLineBudget(name: string, inputs: JsonSchema, fixed: string): number {
   const call = callLine(`${EXTERNAL_KB_MANUAL_NAME}.${name}`, bodyEnvelope(inputs)).length + 2;
-  return TOOL_DESCRIPTION_CAP - call - GUIDE_FIRST_SENTENCE.length - 1 - fixed.length;
+  return TOOL_DESCRIPTION_CAP - call - fixed.length;
 }
 
 const LIST_SKILLS_DESCRIPTION =

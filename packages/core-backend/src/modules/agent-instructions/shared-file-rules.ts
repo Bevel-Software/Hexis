@@ -23,8 +23,10 @@
  * Both places get the SAME string, from {@link sharedFileRulesSection} — not
  * two hand-mirrored copies. A rule written twice is a rule that drifts, and a
  * drifted rule is worse than a repeated one, because the agent cannot tell
- * which copy is current. Each description opens instead with the one
- * sentence sending the agent to the guide (`tool-registry/guide-first.ts`).
+ * which copy is current. No other tool description carries these rules or
+ * an order to read the guide: the handshake's first line and the guide tool's
+ * own description say when to read it. (Four knowledge-base tools still open
+ * with the deployment's purpose prefix and preamble, see `PREFIXED_TOOLS`.)
  *
  * Pure text, a function of the layout and the default branch: both are
  * deployment settings, so every caller passes the values in effect when it
