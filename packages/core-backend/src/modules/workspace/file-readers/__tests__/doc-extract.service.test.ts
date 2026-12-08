@@ -173,3 +173,25 @@ describe('DocExtractService — how long a failure is remembered', () => {
     expect(await service.extract('a.pdf', Buffer.from('x'), ORIGIN)).toEqual({ ok: false, message: TIMEOUT.message });
   });
 });
+
+describe('DocExtractService — given no folder to keep extractions in', () => {
+  it('extracts on every read, and has nothing for the cheap lookup', async () => {
+    const extractor = scriptedExtractor(() => ({ ok: true, summary: '1 page', text: '[page 1]\nfetched' }));
+    const service = new DocExtractService(null, extractor, { now });
+    const bytes = Buffer.from('bytes of a file that is not ours to keep');
+    const first = await service.extract('a.pdf', bytes);
+    expect(first).toEqual({ ok: true, marker: '[extracted text of a.pdf — 1 page]', text: '[page 1]\nfetched' });
+    expect(await service.extract('a.pdf', bytes)).toEqual(first);
+    expect(extractor.calls).toBe(2);
+    expect(await service.getCached('a.pdf', bytes)).toBeUndefined();
+  });
+
+  it('remembers no failure either: damaged bytes are tried again on the next read', async () => {
+    const extractor = scriptedExtractor(() => ({ ok: false, failure: 'parser', message: 'could not be parsed as a PDF (x)' }));
+    const service = new DocExtractService(null, extractor, { now });
+    const bytes = Buffer.from('damaged');
+    await service.extract('a.pdf', bytes);
+    expect(await service.extract('a.pdf', bytes)).toEqual({ ok: false, message: 'could not be parsed as a PDF (x)' });
+    expect(extractor.calls).toBe(2);
+  });
+});

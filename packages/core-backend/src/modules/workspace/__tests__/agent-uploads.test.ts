@@ -806,6 +806,22 @@ describe('the upload route', () => {
     expect(await json<{ filename: string }>(res)).toMatchObject({ filename: 'résumé.md' });
   });
 
+  it('reads the first of the two forms when a content-disposition carries both, as an upload always has', async () => {
+    const base = await start();
+    for (const [disposition, filename] of [
+      [`attachment; filename="resume_.md"; filename*=UTF-8''r%C3%A9sum%C3%A9.md`, 'resume_.md'],
+      [`attachment; filename*=UTF-8''r%C3%A9sum%C3%A9.md; filename="resume_.md"`, 'résumé.md'],
+    ] as const) {
+      const { token } = await request(base);
+      const res = await fetch(`${base}/api/agent/uploads/${encodeURIComponent(token)}`, {
+        method: 'POST',
+        headers: { 'content-disposition': disposition },
+        body: Buffer.from('r'),
+      });
+      expect(await json<{ filename: string }>(res), disposition).toMatchObject({ filename });
+    }
+  });
+
   it('reads a plain content-disposition name as the name itself, percent signs and all', async () => {
     const base = await start();
     const { token } = await request(base);

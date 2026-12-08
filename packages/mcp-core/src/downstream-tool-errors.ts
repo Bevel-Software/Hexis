@@ -94,10 +94,9 @@ const KEEPS_FAILURES = Symbol.for('bevel.mcp-core.keepsDownstreamToolErrors');
  * protocol factory registered in this process is wrapped in place, as
  * `installGetHasNoBody` wraps the factories it guards, so each client still
  * gets an instance of its own from the same factory as before. Called again
- * right away it does nothing; called after something else has wrapped the
- * factory in between (`installGetHasNoBody` does, at the first registration)
- * it wraps once more, which changes no answer: the inner wrap has already
- * thrown the failure by the time the outer one looks.
+ * it does nothing, also after something else has wrapped the factory in
+ * between (`installGetHasNoBody` does, at the first registration): that
+ * wrapper carries this one's marker on (`decorateEveryProtocol`).
  *
  * Called by a surface after its own `import '@utcp/mcp'`, which is what
  * registers the factory, and before it builds a client: a client creates its

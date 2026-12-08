@@ -3,6 +3,7 @@ import type { JsonSchema, Tool as UtcpTool } from '@utcp/sdk';
 import { withCallExample } from './tool-interface.js';
 import { toolUiMeta, type McpAppToolUi } from './mcp-app.js';
 import { toolTitle } from './tool-title.js';
+import { effectHints } from './tool-effects.js';
 
 /** A tool discovered from a UTCP manual, flattened into what an MCP surface advertises. */
 export interface ProxiedTool {
@@ -133,9 +134,10 @@ export function toListedTool(tool: ProxiedTool): McpTool | null {
     // every client is required to tolerate, so a client without the
     // extension reads the tool exactly as it did before.
     ...(tool.ui ? { _meta: toolUiMeta(tool.ui) } : {}),
-    // Microsoft's federated connector submission requires a hint on every tool.
-    // Unknown effects remain conservative, matching MCP's omitted-field default.
-    annotations: { readOnlyHint: tool.readOnly === true },
+    // Every hint said outright, as the agent apps' directories require. Unknown
+    // effects remain conservative, matching MCP's omitted-field defaults; only a
+    // platform tool carries a hint at all (`readOnly` set).
+    annotations: effectHints(tool.readOnly === true, tool.readOnly !== undefined),
   };
 }
 

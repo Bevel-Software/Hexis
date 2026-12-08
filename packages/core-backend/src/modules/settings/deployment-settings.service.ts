@@ -565,6 +565,8 @@ export interface ResolvedSetting {
   configured: boolean;
   secret: boolean;
   restartToApply: boolean;
+  /** A blank on save puts the default back; for every other setting a blank is left alone. */
+  blankMeansDefault: boolean;
 }
 
 /**
@@ -891,6 +893,7 @@ export class DeploymentSettingsService {
         configured: source !== 'unset',
         secret: def.secret === true,
         restartToApply: def.restartToApply === true,
+        blankMeansDefault: def.blankMeansDefault === true,
       };
       return def.secret ? base : { ...base, value: this.resolve(def.key) };
     });
