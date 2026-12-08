@@ -35,6 +35,22 @@ describe('realDeploymentSettings', () => {
     expect(await settings.reload('oidcScopes')).toBe('openid email');
   });
 
+  it('a save that fails part-way leaves the table as it was', async () => {
+    const settings = realDeploymentSettings();
+    await settings.save({ oidcProviderLabel: 'Company SSO' }, null);
+    // The secret is sealed inside the save's transaction, after the label's row
+    // is written: a sealing that fails there undoes the label's row too.
+    const sealing = (settings as unknown as { crypto: { encrypt: (v: string) => string } }).crypto;
+    sealing.encrypt = () => {
+      throw new Error('sealing failed');
+    };
+    await expect(settings.save({ oidcProviderLabel: 'Other SSO', oidcClientSecret: 'secret-1' }, null)).rejects.toThrow(
+      'sealing failed',
+    );
+    expect(await settings.reload('oidcProviderLabel')).toBe('Company SSO');
+    expect(await settings.reload('oidcClientSecret')).toBe('');
+  });
+
   it('claims a value once: the second claim yields to the row already there', async () => {
     const settings = realDeploymentSettings();
     expect(await settings.recordIfAbsent('oidcProviderLabel', 'first', null)).toBe(true);

@@ -24,8 +24,9 @@ import { DeploymentSettingsService } from '../modules/settings/deployment-settin
  * insert that yields to a row already there, a read of every row or of one
  * key's, a delete by key (every value the statement binds is taken as a key),
  * the conditional delete and update that match on key AND value, and a
- * transaction, whose statements run on the same table. It is
- * not a SQL engine: a statement of another shape is not modelled.
+ * transaction, whose statements run on the same table and are undone if
+ * one fails. It is not a SQL engine: a statement of another shape is not
+ * modelled.
  * `real-settings.test.ts` drives each of these through the service.
  */
 export function realDeploymentSettings(env: NodeJS.ProcessEnv = {}): Settings {
@@ -140,9 +141,15 @@ function settingsTable(rows: Row[] = []): Database {
         }),
       }),
     }),
-    // A transaction's statements run on this same table.
-    transaction(run: (tx: unknown) => unknown) {
-      return run(this);
+    // A transaction's statements run on this same table, and are undone if it fails.
+    async transaction(run: (tx: unknown) => unknown) {
+      const before = rows.map((row) => ({ ...row }));
+      try {
+        return await run(this);
+      } catch (err) {
+        rows.splice(0, rows.length, ...before);
+        throw err;
+      }
     },
   } as unknown as Database;
 }
