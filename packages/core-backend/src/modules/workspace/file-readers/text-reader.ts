@@ -62,6 +62,11 @@ export function extensionMime(path: string): string | undefined {
   return MIME_BY_EXT[fileExtension(path)];
 }
 
+/** The extension the table names `mime` by (the first, where it has several), or undefined when it has none. */
+export function extensionForMime(mime: string): string | undefined {
+  return Object.keys(MIME_BY_EXT).find((ext) => MIME_BY_EXT[ext] === mime);
+}
+
 /**
  * Text is what the fallback reader may hand to the text tools: no NUL byte
  * AND valid UTF-8 — the one policy in `shared/utf8-text.ts`, which the

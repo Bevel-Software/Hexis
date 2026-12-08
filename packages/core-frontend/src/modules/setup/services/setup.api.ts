@@ -18,6 +18,12 @@ export interface SettingStatus {
   secret: boolean;
   /** The running server cannot pick this one up; it takes a restart. */
   restartToApply: boolean;
+  /**
+   * A blank on save puts the default back. For every other setting the
+   * server leaves a blank alone, so emptying its field changes nothing.
+   * Absent is read as false.
+   */
+  blankMeansDefault?: boolean;
 }
 
 /** One branch's part in a remote sync, as `POST /api/sync` reports it — the shared union, so this cannot drift from the server. */

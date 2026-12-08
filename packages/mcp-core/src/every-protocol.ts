@@ -8,7 +8,11 @@ import { CommunicationProtocol } from '@utcp/sdk';
  * covered without being told to be.
  *
  * Idempotent per `marker`: a protocol or factory already carrying it is left
- * alone, so installing on every registration (or every chain) is free.
+ * alone, so installing on every registration (or every chain) is free. A
+ * wrapped factory carries the markers of the factory it wraps as well as its
+ * own, so that stays true when several decorators are installed in turn: each
+ * finds its marker on whichever wrapper is outermost, and a factory is wrapped
+ * once per decorator however many registrations follow.
  */
 export function decorateEveryProtocol(marker: symbol, decorate: (protocol: CommunicationProtocol) => void): void {
   const once = (protocol: CommunicationProtocol | undefined): void => {
@@ -30,6 +34,7 @@ export function decorateEveryProtocol(marker: symbol, decorate: (protocol: Commu
       once(protocol);
       return protocol;
     }) as typeof factory & Record<symbol, unknown>;
+    for (const carried of Object.getOwnPropertySymbols(marked)) wrapped[carried] = marked[carried];
     wrapped[marker] = true;
     factories[type] = wrapped;
   }

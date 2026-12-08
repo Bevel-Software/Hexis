@@ -173,7 +173,11 @@ const TITLES = [
   'App registrations',
 ] as const;
 
-async function mount(page: Page, size: { width: number; height: number }, routes: Record<string, unknown> = ROUTES) {
+async function mount(
+  page: Page,
+  size: { width: number; height: number },
+  { at = '/deployment', routes = ROUTES }: { at?: string; routes?: Record<string, unknown> } = {},
+) {
   await page.setViewportSize(size);
   const [script, style] = await Promise.all([bundle(), css()]);
   await page.route(`${ORIGIN}/**`, async (route) => {
@@ -188,7 +192,7 @@ async function mount(page: Page, size: { width: number; height: number }, routes
     if (pathname in routes) return route.fulfill({ contentType: 'application/json', body: JSON.stringify(routes[pathname]) });
     return route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
   });
-  await page.goto(`${ORIGIN}/deployment`);
+  await page.goto(`${ORIGIN}${at}`);
   await page.addScriptTag({ url: `${ORIGIN}/deployment.js` });
   await page.evaluate(() => window.mountDeploymentPage());
   // Every row has said its status: the page is as it settles.
@@ -290,7 +294,7 @@ for (const [label, registrations] of [
     { width: 375, height: 812 },
   ]) {
     test(`a long App registrations status (${label}) goes on its own line under a one-line title at ${size.width}`, async ({ page }) => {
-      await mount(page, size, { ...ROUTES, '/api/admin/app-registrations': registrations });
+      await mount(page, size, { routes: { ...ROUTES, '/api/admin/app-registrations': registrations } });
       const box = await head(page, 'App registrations').evaluate((summary) => {
         const rect = (el: Element | null) => el!.getBoundingClientRect();
         const titleId = summary.parentElement!.getAttribute('aria-labelledby')!;
@@ -363,4 +367,32 @@ test('each head is one Tab stop; Enter and Space open and close a row, one open 
   expect(await isOpen(page, 'App registrations')).toBe(true);
   for (const title of TITLES.slice(0, -1)) expect(await isOpen(page, title)).toBe(false);
   expect(await focusedHead(page)).toBe('App registrations');
+});
+
+test('back from GitHub, the Knowledge row arrives open and in view on its GitHub tab, saying what came of it; a reload says it no more', async ({ page }) => {
+  // A deployment on its address that also offers GitHub. At a phone's size
+  // the opened row runs past the window, and the answer inside it is on screen.
+  const routes = {
+    ...ROUTES,
+    '/api/setup/status': { ...STATUS, repository: { mode: 'token', chosen: 'token', modes: ['managed', 'github-app', 'token'] } },
+    '/api/setup/github-app': { registeredBy: null, app: null, installation: null, repository: null },
+  };
+  const said = 'GitHub did not complete the connection. Start it again from here.';
+  await mount(page, { width: 375, height: 812 }, { at: '/deployment?github=refused', routes });
+
+  expect(await isOpen(page, 'Knowledge, skills & tools')).toBe(true);
+  for (const title of TITLES.slice(1)) expect(await isOpen(page, title)).toBe(false);
+  await expect(page.getByRole('tab', { name: 'GitHub' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText(said)).toBeVisible();
+  await expect(page.getByText(said)).toBeInViewport();
+  await expect(head(page, 'Knowledge, skills & tools')).toBeInViewport();
+  // Said once: the outcome is off the address.
+  expect(new URL(page.url()).searchParams.has('github')).toBe(false);
+
+  // The reload, at the address the page left.
+  const { pathname, search } = new URL(page.url());
+  expect(`${pathname}${search}`).toBe('/deployment');
+  await mount(page, { width: 375, height: 812 }, { at: `${pathname}${search}`, routes });
+  for (const title of TITLES) expect(await isOpen(page, title)).toBe(false);
+  await expect(page.getByText(said)).toHaveCount(0);
 });

@@ -173,11 +173,11 @@ describe('hexis-mcp lists the read-only hint the deployment serves', () => {
         write_file: 'Write file',
       });
       expect(Object.fromEntries(tools.map((t) => [t.name, t.annotations]))).toEqual({
-        list_tools: { readOnlyHint: true },
-        tools_info: { readOnlyHint: true },
-        call_tool_chain: { readOnlyHint: false },
-        read_file: { readOnlyHint: true },
-        write_file: { readOnlyHint: false },
+        list_tools: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+        tools_info: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+        call_tool_chain: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+        read_file: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+        write_file: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       });
     } finally {
       await shutdown();
@@ -188,12 +188,12 @@ describe('hexis-mcp lists the read-only hint the deployment serves', () => {
     hints = { ...BUILT_IN };
     const { client, shutdown } = await start();
     try {
-      expect((await annotationsOf(client)).write_file).toEqual({ readOnlyHint: false });
+      expect((await annotationsOf(client)).write_file).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
       hints = { ...BUILT_IN, write_file: true, read_file: false, call_tool_chain: true };
       const listed = await annotationsOf(client);
-      expect(listed.write_file).toEqual({ readOnlyHint: true });
-      expect(listed.read_file).toEqual({ readOnlyHint: false });
-      expect(listed.call_tool_chain).toEqual({ readOnlyHint: true });
+      expect(listed.write_file).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+      expect(listed.read_file).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+      expect(listed.call_tool_chain).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
     } finally {
       await shutdown();
     }
@@ -203,9 +203,9 @@ describe('hexis-mcp lists the read-only hint the deployment serves', () => {
     hints = { ...BUILT_IN, read_file: false };
     const { client, shutdown } = await start();
     try {
-      expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: false });
+      expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
       hintsUnavailable = true;
-      expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: false });
+      expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
     } finally {
       await shutdown();
     }
@@ -217,10 +217,10 @@ describe('hexis-mcp lists the read-only hint the deployment serves', () => {
     const { client, shutdown } = await start();
     try {
       const listed = await annotationsOf(client);
-      expect(listed.read_file).toEqual({ readOnlyHint: false });
-      expect(listed.write_file).toEqual({ readOnlyHint: false });
-      expect(listed.call_tool_chain).toEqual({ readOnlyHint: false });
-      expect(listed.list_tools).toEqual({ readOnlyHint: true });
+      expect(listed.read_file).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+      expect(listed.write_file).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+      expect(listed.call_tool_chain).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+      expect(listed.list_tools).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
     } finally {
       await shutdown();
     }
@@ -250,7 +250,7 @@ describe('hexis-mcp lists the read-only hint the deployment serves', () => {
     hints = { ...BUILT_IN };
     const { client, shutdown } = await start();
     try {
-      expect((await annotationsOf(client)).write_file).toEqual({ readOnlyHint: false });
+      expect((await annotationsOf(client)).write_file).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
       // Two overlapping listings: the first read is held back until the
       // second (which already sees the admin's change) has answered.
       const realFetch = globalThis.fetch;
@@ -269,12 +269,12 @@ describe('hexis-mcp lists the read-only hint the deployment serves', () => {
       const older = annotationsOf(client);
       await vi.waitFor(() => expect(held).toBe(true));
       hints = { ...BUILT_IN, write_file: true };
-      expect((await annotationsOf(client)).write_file).toEqual({ readOnlyHint: true });
+      expect((await annotationsOf(client)).write_file).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
       releaseFirst();
-      expect((await older).write_file).toEqual({ readOnlyHint: false });
+      expect((await older).write_file).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
       // The route now fails: the hints kept are the newer read's, not the older one's.
       hintsUnavailable = true;
-      expect((await annotationsOf(client)).write_file).toEqual({ readOnlyHint: true });
+      expect((await annotationsOf(client)).write_file).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
     } finally {
       await shutdown();
     }
@@ -288,7 +288,7 @@ describe('hexis-mcp lists the read-only hint the deployment serves', () => {
       const tools = (await client.listTools()).tools;
       const local = tools.find((t) => t.name === 'localbox_ping');
       expect(local).toBeDefined();
-      expect(local?.annotations).toEqual({ readOnlyHint: false });
+      expect(local?.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
     } finally {
       await shutdown();
     }
@@ -301,8 +301,8 @@ describe('deployment hints through the public MCP listing', () => {
     const { client, shutdown } = await start();
     try {
       const listed = await annotationsOf(client);
-      expect(listed.read_file).toEqual({ readOnlyHint: true });
-      expect(listed.write_file).toEqual({ readOnlyHint: false });
+      expect(listed.read_file).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+      expect(listed.write_file).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
       expect(hintAuthorization).toBe('Bearer bevel_test');
     } finally {
       await shutdown();
@@ -313,11 +313,11 @@ describe('deployment hints through the public MCP listing', () => {
     hints = { read_file: true };
     const { client, shutdown } = await start();
     try {
-      expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: true });
+      expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
       hints = null;
-      expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: false });
+      expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
       hintsUnavailable = true;
-      expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: false });
+      expect((await annotationsOf(client)).read_file).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
     } finally {
       await shutdown();
     }

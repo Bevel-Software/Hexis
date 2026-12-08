@@ -1362,6 +1362,9 @@ async function buildCoreServices(
   // history; the skill service is built before git exists, so git is handed
   // to it here.
   skillService.setHistory(gitService);
+  // Two people's personal tools claiming one secret namespace: the one that
+  // declared it first keeps it, which only git's history can say.
+  toolManualService.setHistory(gitService);
   // A fresh clone has already fetched every ref — let the git layer skip the
   // redundant implicit `git fetch` on the first `listBranches` after bootstrap.
   workspaceService.setWorkspaceClonedListener((id) => gitService.noteWorkspaceFetched(id));
@@ -1882,6 +1885,12 @@ async function buildCoreServices(
   // The file a tool call names as its body, read as the caller on the branch
   // people read: a staged file of theirs, or a knowledge-base file their access
   // lets them read (core's single-path read verdict, asked by their email).
+  // A file a tool call answers with, read as `read_file` reads one: the same
+  // extension-to-reader registry over the same extractor, and no extraction
+  // cache: the file is the other service's, not the knowledge base's, so its
+  // text is not kept there and reading it again, or its next part, extracts
+  // it again.
+  const documentResponseReaders = createFileReaderRegistry(new DocExtractService(null, documentExtractor));
   const fileBodies = fileBodyReader({
     workspaces: workspaceService,
     access: accessControl,
@@ -1935,6 +1944,8 @@ async function buildCoreServices(
       readOnlyOverrides: () => readOnlyHints.overrides(),
       // A tool whose body is declared a file path sends the file's bytes.
       readFileBody: async (userId, ref) => fileBodies.read(await authService.getUserById(userId), ref),
+      // A tool whose response is declared a document answers with its text.
+      readDocumentResponse: (bytes, name) => documentResponseReaders.readerFor(name).read(bytes, name),
       // Each read below is handed the bearer of the request's loopback
       // identity and resolves it as the route it replaces resolves it: every
       // one of those routes runs `manualAuth`, so with the verifier that

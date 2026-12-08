@@ -1,7 +1,8 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useState, type ReactNode } from 'react';
 import { MoreRow } from '../../../shared/mcp';
 import { cn } from '../../../lib/utils';
 import type { RowStatusText } from '../../setup';
+import { RowArrival } from '../row-arrival';
 
 /**
  * One section of the Deployment page as a closed row: its title and one
@@ -12,7 +13,8 @@ import type { RowStatusText } from '../../setup';
  * While a row is open its head is the title and the arrow only: the status
  * describes what is saved, and beside the fields that change it, it read as
  * a menu of that value. A row whose `id` the address names (`#marketplace`)
- * arrives open and in view.
+ * arrives open and in view, as does a row its page opens on arrival
+ * (`arrivesOpen`), which then wins over the anchor.
  */
 export function DeploymentRow({
   id,
@@ -20,6 +22,7 @@ export function DeploymentRow({
   status,
   children,
   testId,
+  arrivesOpen = false,
 }: {
   /** The anchor that opens this row from a link. */
   id?: string;
@@ -28,18 +31,26 @@ export function DeploymentRow({
   status?: RowStatusText | null;
   children: ReactNode;
   testId?: string;
+  /**
+   * The page opens this row on arrival, whatever the address names: what the
+   * address carries is answered here. Its rows are told by `RowArrival`.
+   */
+  arrivesOpen?: boolean;
 }) {
   // Read once, at mount: the address names a row on arrival, not on every render.
   /** The row is named by its title alone: the status is what it says, not what it is. */
   const titleId = useId();
-  const [named] = useState(() => id !== undefined && window.location.hash === `#${id}`);
+  const claimed = useContext(RowArrival);
+  const [named] = useState(
+    () => arrivesOpen || (!claimed && id !== undefined && window.location.hash === `#${id}`),
+  );
 
   useEffect(() => {
     // The row mounts after the page's data loads, long after the browser would
     // have looked for the anchor, so it brings itself into view. By id: the
-    // row takes no ref, and the id is the anchor anyway.
-    if (named && id) document.getElementById(id)?.scrollIntoView?.({ block: 'start' });
-  }, [named, id]);
+    // row takes no ref; by its title's, since a row opened by its page has no anchor.
+    if (named) document.getElementById(titleId)?.closest('details')?.scrollIntoView?.({ block: 'start' });
+  }, [named, titleId]);
 
   return (
     <MoreRow
