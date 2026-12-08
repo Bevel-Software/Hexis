@@ -13,6 +13,8 @@ import {
 } from './results.js';
 import { installCallGuards } from './call-guards.js';
 import { installGetHasNoBody } from './get-has-no-body.js';
+import { inSubstitutionScope, openSubstitutionScope, redactSubstitutedText } from './substituted-secrets.js';
+import { installBinaryResponses } from './binary-responses.js';
 import { DownstreamToolError } from './downstream-tool-errors.js';
 import { EXCLUDE_TOOLS_KEY, excludedTools, removeExcludedTools } from './excluded-tools.js';
 
@@ -27,7 +29,10 @@ import { EXCLUDE_TOOLS_KEY, excludedTools, removeExcludedTools } from './exclude
  *
  * Never throws: a registration failure is a runtime problem (network, dead
  * credential), not a schema one — the templates were validated before they got
- * here — so it comes back as `{ ok: false }` for the caller to police. The one
+ * here — so it comes back as `{ ok: false }` for the caller to police. So does
+ * a client whose guards cannot be installed (one that substitutes templates in
+ * a way the redaction cannot record, `recordSubstitutions`): its tools would
+ * be called unguarded, so none of them is registered. The one
  * thing read from the template here is its `exclude_tools`, because here is
  * where it is applied; a list of the wrong shape comes back the same way.
  */
@@ -39,15 +44,23 @@ export async function registerManual(
   // one point every tool of every surface passes through — and therefore where
   // the client's guards are installed. A deployment that registers manuals of
   // its own gets the argument check and the GET-sends-no-body rule for its
-  // tools without writing a line for either. Both are idempotent.
+  // tools without writing a line for either. All three are idempotent, and the
+  // third (an http response kept as bytes) acts only inside a caller's
+  // `captureBinaryResponse`.
   //
   // The client checks the tools with no route HERE — a connected server's, and
   // an http tool that calls another service. A tool this server hosts as a
   // route is checked in that route's own handler instead, so every caller gets
   // the same answer and the route's answer is what comes back
   // (`call-guards.ts`).
-  installGetHasNoBody();
-  installCallGuards(client);
+  try {
+    installGetHasNoBody();
+    installBinaryResponses();
+    installCallGuards(client);
+  } catch (err) {
+    // Nothing of the manual has been substituted yet, so there is nothing to redact.
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
   // The same one point is where the tools a manual leaves out (`excludeTools`)
   // come off the client: a session recovery or a catalog refresh registers
   // through here too, so none of them can bring one back. The list is read
@@ -60,11 +73,14 @@ export async function registerManual(
       error: `The \`${EXCLUDE_TOOLS_KEY}\` of a server of "${String(manual.name ?? '')}" must be a list of tool names, so the server is not registered.`,
     };
   }
+  // Registration substitutes the manual's own template, so its failure is
+  // redacted against those values exactly as a call's is.
+  const scope = openSubstitutionScope();
   try {
-    const result = await client.registerManual(manual);
+    const result = await inSubstitutionScope(scope, () => client.registerManual(manual));
     if (result && result.success === false) {
       const errors = Array.isArray(result.errors) ? result.errors.join('; ') : 'unknown error';
-      return { ok: false, error: errors };
+      return { ok: false, error: redactSubstitutedText(errors, scope) };
     }
     // UTCP wrote the name it registered the manual under onto the template,
     // so the tools are taken off under that name and not one worked out here.
@@ -80,7 +96,7 @@ export async function registerManual(
     }
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return { ok: false, error: redactSubstitutedText(err instanceof Error ? err.message : String(err), scope) };
   }
 }
 

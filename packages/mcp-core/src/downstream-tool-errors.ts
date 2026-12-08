@@ -27,6 +27,19 @@ export class DownstreamToolError extends Error {
   }
 
   /**
+   * A new failure keeping what `snapshot` makes of this one's answer, so
+   * everything it serves, its message included, comes from that alone
+   * (`substituted-secrets.ts` passes a redacted copy). `stack` is the stack
+   * it carries, so it still points at where this one was thrown
+   * (`substituted-secrets.ts` passes this one's, redacted).
+   */
+  withAnswer(snapshot: (answer: unknown) => unknown, stack?: string): DownstreamToolError {
+    const copy = new DownstreamToolError(snapshot(this.#answer));
+    if (stack !== undefined) copy.stack = stack;
+    return copy;
+  }
+
+  /**
    * The failed call as a proxy answers it: the result the same answer made
    * before the flag was kept (`toCallToolResult` of the unwrapped value, with
    * the same `options`), marked `isError`. So a direct call reads what it
@@ -85,10 +98,9 @@ const KEEPS_FAILURES = Symbol.for('bevel.mcp-core.keepsDownstreamToolErrors');
  * protocol factory registered in this process is wrapped in place, as
  * `installGetHasNoBody` wraps the factories it guards, so each client still
  * gets an instance of its own from the same factory as before. Called again
- * right away it does nothing; called after something else has wrapped the
- * factory in between (`installGetHasNoBody` does, at the first registration)
- * it wraps once more, which changes no answer: the inner wrap has already
- * thrown the failure by the time the outer one looks.
+ * it does nothing, also after something else has wrapped the factory in
+ * between (`installGetHasNoBody` does, at the first registration): that
+ * wrapper carries this one's marker on (`decorateEveryProtocol`).
  *
  * Called by a surface after its own `import '@utcp/mcp'`, which is what
  * registers the factory, and before it builds a client: a client creates its

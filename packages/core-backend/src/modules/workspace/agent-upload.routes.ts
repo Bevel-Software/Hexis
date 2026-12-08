@@ -2,6 +2,7 @@ import express from 'express';
 import { validateFilename } from '@bevel-software/platform-shared';
 import { logger } from '../../shared/logging.js';
 import { AgentUploadStore, UploadTokenError, overLimit } from './agent-upload.store.js';
+import { dispositionFilename } from './content-disposition.js';
 
 const log = logger('agent-uploads');
 
@@ -192,42 +193,5 @@ function fileNameOf(req: express.Request): string | null {
   if (typeof header === 'string' && header.trim() !== '') return header.trim();
   const disposition = req.headers['content-disposition'];
   if (typeof disposition === 'string') return dispositionFilename(disposition);
-  return null;
-}
-
-/**
- * The `filename` a `content-disposition` names, or null when it names none.
- *
- * A QUOTED value is read to its closing quote, not to the first semicolon: a
- * semicolon separates the header's parameters only OUTSIDE the quotes, and
- * `filename="report;final.md"` is one perfectly ordinary name that a
- * semicolon-first reading landed as `report`. An unquoted value ends at the
- * next parameter, as it must.
- *
- * Percent-decoded only in the extended `filename*=UTF-8''…` form, which is the
- * only one where the encoding is part of the grammar. A plain `filename=` value
- * is the name itself, so `50%20off.md` stays `50%20off.md` rather than losing
- * its `%20` to a decode nobody asked for.
- *
- * The parameter name is matched at a boundary — the start of the header or a
- * `;` — because `filename` is a suffix of other perfectly legal parameter
- * names: without it, `inline; xfilename=wrong.md` read `wrong.md` as the name
- * the sender gave, from a parameter that says nothing of the kind.
- */
-export function dispositionFilename(disposition: string): string | null {
-  const match = /(?:^|;)\s*filename(\*?)\s*=\s*(?:"([^"]*)"|([^;]*))/i.exec(disposition);
-  if (!match) return null;
-  const extended = match[1] === '*';
-  const raw = (match[2] ?? match[3] ?? '').trim();
-  if (!extended) return raw === '' ? null : raw;
-  // `UTF-8''name`, or any other charset and language the sender declares.
-  const encoded = raw.replace(/^[^']*'[^']*'/, '');
-  try {
-    const decoded = decodeURIComponent(encoded).trim();
-    if (decoded !== '') return decoded;
-  } catch {
-    const kept = encoded.trim();
-    if (kept !== '') return kept;
-  }
   return null;
 }
