@@ -499,7 +499,9 @@ describe('EmbedService: the token carries no readable path', () => {
     const { token } = await service.mintToken({ accountId: 'acc-1', reference: REPO });
     const elsewhere = build({ config: { jwtSecret: 'another-secret' } }).service;
     const foreign = payloadOf((await elsewhere.mintToken({ accountId: 'acc-1', reference: REPO })).token);
-    const { iat: _iat, exp: _exp, ...claims } = payloadOf(token);
+    const claims = payloadOf(token);
+    delete claims.iat;
+    delete claims.exp;
     const forged = jwt.sign({ ...claims, seal: tamper(claims.seal as string, foreign.seal as string) }, SIGNING_KEY, {
       expiresIn: 60,
     });

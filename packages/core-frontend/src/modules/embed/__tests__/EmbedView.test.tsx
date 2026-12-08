@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRegistryContext, type AppRegistry } from '../../../core/registry';
-import type { EmbedFileView } from '../services/embed.api';
+import type { EmbedGatedView, EmbedPageView } from '../services/embed.api';
 import { useContext, useEffect, useState } from 'react';
 import { EMBED_EXPIRED, EMBED_HEIGHT_MESSAGE } from '../embed-host';
 import { configureEmbed, resetEmbedConfig } from '../embed-config';
@@ -46,7 +46,7 @@ import { EmbedView } from '../components/EmbedView';
 const KB = 'knowledge-base';
 const PAGE = '# Thing\n\nWhat it is.\n';
 
-function view(overrides: Partial<EmbedFileView> = {}): EmbedFileView {
+function view(overrides: Partial<EmbedPageView> = {}): EmbedPageView {
   return {
     nodeName: 'Thing',
     repoRelative: 'Data/Thing.md',
@@ -61,6 +61,20 @@ function view(overrides: Partial<EmbedFileView> = {}): EmbedFileView {
     canWrite: true,
     linkUrl: 'https://hexis.example/embed/link?token=tok',
     ...overrides,
+  };
+}
+
+/** What the load answers a viewer who is not linked or may not read: the status, nothing about the page. */
+function gated(linked: boolean): EmbedGatedView {
+  return {
+    linked,
+    canRead: false,
+    canWrite: false,
+    linkUrl: 'https://hexis.example/embed/link?token=tok',
+    appUrl: 'https://hexis.example/',
+    kbDirName: KB,
+    branch: 'main',
+    content: '',
   };
 }
 
@@ -371,7 +385,7 @@ describe('a writer', () => {
    */
   it('keeps the draft on screen but sends nothing when a heartbeat finds read access withdrawn', async () => {
     const ticks = await editThenLoseWrite();
-    api.loadEmbed.mockResolvedValue(view({ canRead: false, canWrite: false }));
+    api.loadEmbed.mockResolvedValue(gated(true));
     ticks.at(-1)!();
 
     expect(await screen.findByText(/You no longer have access to this page/)).toBeTruthy();
@@ -436,17 +450,30 @@ describe('a viewer without write access', () => {
 
 describe('a viewer who cannot read the page, or is not linked', () => {
   it('is sent to sign in, with no content shown', async () => {
-    api.loadEmbed.mockResolvedValue(view({ linked: false, canRead: false, content: '' }));
+    api.loadEmbed.mockResolvedValue(gated(false));
     mount();
-    expect(await screen.findByRole('link', { name: 'Link your account' })).toBeTruthy();
+    expect(await screen.findByText(/Sign in to see this page/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Link your account' }).getAttribute('href')).toBe(
+      'https://hexis.example/embed/link?token=tok',
+    );
     expect(screen.queryByText(/What it is/)).toBeNull();
   });
 
-  it('is told to ask an owner, with no content shown', async () => {
-    api.loadEmbed.mockResolvedValue(view({ canRead: false, canWrite: false, content: '' }));
-    mount();
-    expect(await screen.findByText(/don't have access to this page/i)).toBeTruthy();
-    expect(screen.queryByText(/What it is/)).toBeNull();
+  /**
+   * The no-access state names no page: the viewer is told to ask the person
+   * who shared it, and the way into the knowledge base opens its home, whose
+   * address carries no page.
+   */
+  it('is told to ask the person who shared it, with nothing that names the page', async () => {
+    api.loadEmbed.mockResolvedValue(gated(true));
+    const { container } = mount();
+    expect(
+      await screen.findByText(/You don't have access to this page\. Ask the person who shared it for access\./),
+    ).toBeTruthy();
+    const link = screen.getByRole('link', { name: 'Open the knowledge base' });
+    expect(link.getAttribute('href')).toBe('https://hexis.example/');
+    expect(container.textContent).not.toMatch(/Thing|Data\/|knowledge-base\//);
+    expect(container.innerHTML).not.toMatch(/Thing|Data\//);
   });
 });
 
