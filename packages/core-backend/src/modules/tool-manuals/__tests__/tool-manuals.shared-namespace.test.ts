@@ -200,6 +200,33 @@ describe('a shared manual and a personal manual of one namespace', () => {
     expect((await reported(svc, OWNER)).map((i) => [i.path, i.reason])).toEqual([[PERSONAL_TOOL, CLASH_REASON]]);
   });
 
+  describe.each(PERSONAL_KINDS)('a shared manual the parse refuses still holds its namespace (personal: $kind)', (personal) => {
+    // Refused, but still saying which manual it is: a `.tool` whose type is
+    // not one the parser accepts, an mcp.json server whose entry is not an object.
+    const brokenShared = [
+      { kind: 'a .tool', write: () => land(SHARED, '---\nid: qa_zen\ntype: nonsense\n---\n'), path: SHARED },
+      {
+        kind: 'an mcp.json server',
+        write: async () => {
+          await land('Plugins/team/plugin.json', JSON.stringify({ name: 'team' }));
+          await land(SHARED_MCP, JSON.stringify({ mcpServers: { qa_zen: 'not an entry' } }));
+        },
+        path: SHARED_MCP,
+      },
+    ];
+    test.each(brokenShared)('the shared one is $kind: nobody is served the namespace, the personal one is refused', async (shared) => {
+      await shared.write();
+      await personal.write(land);
+      const svc = catalog();
+      expect(await served(svc, OWNER)).toEqual([]);
+      expect(await served(svc, THIRD)).toEqual([]);
+      const told = await reported(svc, OWNER);
+      expect(told.find((i) => i.path === personal.path)?.reason).toBe(CLASH_REASON);
+      expect(JSON.stringify(await svc.toManualCallTemplates(OWNER))).not.toContain('personal.example');
+      expect(await svc.probeTargetFor(OWNER, 'qa_zen')).toBeNull();
+    });
+  });
+
   describe('two shared manuals of one namespace, as before', () => {
     test('the mcp.json server is served before the .tool', async () => {
       await land(SHARED, tool('shared'));
