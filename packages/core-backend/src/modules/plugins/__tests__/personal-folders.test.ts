@@ -9,6 +9,7 @@ import {
   personalFolderPath,
   personalLeafHoldsId,
   personalPluginFolderName,
+  personalPluginFolderOf,
   DEFAULT_KB_LAYOUT,
   type AuthUser,
 } from '@bevel-software/platform-shared';
@@ -97,6 +98,16 @@ describe('the name rule', () => {
     expect(isPersonalPluginDir('Plugins/personal/ali-u1/skills', layout)).toBe(false);
     expect(isPersonalPluginDir('Plugins/Teams/personal-u1', layout)).toBe(false);
     expect(isPersonalPluginDir('KnowledgeBase/personal/ali-u1', layout)).toBe(false);
+  });
+
+  it('names the one person a path under a personal plugin belongs to, so two people\'s paths are told apart', () => {
+    const layout = DEFAULT_KB_LAYOUT;
+    expect(personalPluginFolderOf('Plugins/personal/ali-u1/skills/a/SKILL.md', layout)).toBe('personal/ali-u1');
+    expect(personalPluginFolderOf('Plugins/personal/bo-u2/skills/a/SKILL.md', layout)).toBe('personal/bo-u2');
+    expect(personalPluginFolderOf('Plugins/personal-u1/skills/a/SKILL.md', layout)).toBe('personal-u1');
+    for (const shared of ['Plugins/GTM/skills/a/SKILL.md', 'Plugins/personal/README.md', 'Plugins/personal/ali-u1', 'KnowledgeBase/personal/ali-u1/x.md']) {
+      expect(personalPluginFolderOf(shared, layout), shared).toBeNull();
+    }
   });
 });
 
