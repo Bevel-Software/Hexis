@@ -78,7 +78,7 @@ function absolute(pathOrUrl: string): string {
  * for every page the viewer may not see; the token is added here.
  */
 function linkAddress(linkUrl: string, token: string): string {
-  const url = new URL(absolute(linkUrl));
+  const url = new URL(absolute(linkUrl), window.location.href);
   url.searchParams.set('token', token);
   return url.toString();
 }

@@ -732,6 +732,17 @@ describe('a chat view whose token runs out', () => {
     expect(screen.queryByText(EMBED_EXPIRED)).toBeNull();
   });
 
+  it('links the account under the renewed token, not the refused one', async () => {
+    inChat(async () => 'tok-2');
+    api.loadEmbed.mockImplementation(async (token: string) => {
+      if (token === 'tok') throw expired();
+      return gated(false);
+    });
+    mount();
+    const link = await screen.findByRole('link', { name: 'Link your account' });
+    expect(link.getAttribute('href')).toBe('https://hexis.example/embed/link?token=tok-2');
+  });
+
   it('takes the edit lock with a renewed token when Edit is refused for it', async () => {
     inChat(async () => 'tok-2');
     api.loadEmbed.mockResolvedValue(view());
