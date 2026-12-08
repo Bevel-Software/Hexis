@@ -242,6 +242,14 @@ describe('SetupScreen — removing single sign-on', () => {
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ oidcIssuerUrl: null, oidcClientSecret: null }));
   });
 
+  it('removes an application id and secret saved without a provider address', async () => {
+    api.saveSettings.mockResolvedValue({ restartRequired: false, complete: true, settings: SETTINGS, oidcVerification: 'not-configured' });
+    const noAddress = SAVED.map((s) => (s.key === 'oidcIssuerUrl' ? SETTINGS.find((d) => d.key === s.key)! : s));
+    render(card(noAddress));
+    await userEvent.click(within(await askToRemove()).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ oidcClientId: null, oidcClientSecret: null }));
+  });
+
   it('shows a refused removal against its field', async () => {
     api.saveSettings.mockRejectedValue(new SettingsProblems({ oidcClientSecret: 'Remove the application secret along with the provider address.' }));
     render(card(SAVED));
