@@ -27,6 +27,19 @@ export class DownstreamToolError extends Error {
   }
 
   /**
+   * A new failure keeping what `snapshot` makes of this one's answer, so
+   * everything it serves, its message included, comes from that alone
+   * (`substituted-secrets.ts` passes a redacted copy). `stack` is the stack
+   * it carries, so it still points at where this one was thrown
+   * (`substituted-secrets.ts` passes this one's, redacted).
+   */
+  withAnswer(snapshot: (answer: unknown) => unknown, stack?: string): DownstreamToolError {
+    const copy = new DownstreamToolError(snapshot(this.#answer));
+    if (stack !== undefined) copy.stack = stack;
+    return copy;
+  }
+
+  /**
    * The failed call as a proxy answers it: the result the same answer made
    * before the flag was kept (`toCallToolResult` of the unwrapped value, with
    * the same `options`), marked `isError`. So a direct call reads what it
