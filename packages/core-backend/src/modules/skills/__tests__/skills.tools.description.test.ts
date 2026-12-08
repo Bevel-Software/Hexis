@@ -1,10 +1,10 @@
 import { callLine } from '@bevel-software/platform-mcp-core';
 import express from 'express';
 import { describe, expect, it } from 'vitest';
-import { ToolRegistry } from '../../tool-registry/tool-registry.js';
-import { TOOL_DESCRIPTION_CAP, clientVisibleLength } from '../../tool-registry/description-length.js';
-import { createToolHandlerFactory } from '../../tool-helpers/tool-handler.js';
-import type { ToolAuth } from '../../tool-auth/tool-auth.middleware.js';
+import { TOOL_DESCRIPTION_CAP, ToolRegistry } from '../../tool-registry/index.js';
+import type { ToolAuth } from '../../tool-auth/index.js';
+import { clientVisibleLength } from '../../../__tests__/tool-description.js';
+import { createToolHandlerFactory } from '../../../__tests__/tool-wiring.js';
 import { registerSkillsTools } from '../skills.tools.js';
 import type { ISkillService, Skill } from '../skills.contract.js';
 
