@@ -299,8 +299,7 @@ describe('FileRoute: the canonical id URL', () => {
       expect(screen.getByLabelText('pathname')).toHaveTextContent('/workspace/main/web_search'),
     );
     expect(screen.getByLabelText('search')).toHaveTextContent('?fullscreen=1');
-    await settle();
-    expect(screen.getByTestId('exit-full-screen')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('exit-full-screen')).toBeInTheDocument());
   });
 
   it('keeps the path URL when canonicalising is off — the Library frame renders it there, and an id URL is no library location', async () => {
