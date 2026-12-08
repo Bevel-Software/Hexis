@@ -843,6 +843,25 @@ describe('WorkspaceItemRoute', () => {
       expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
     });
 
+    it('keeps the confirmed id when the whole folder of a skill whose id is not its folder name goes', async () => {
+      // The skill declares `deck-builder`; its folder is `create-sales-deck`.
+      dataMock.useLibraryData.mockReturnValue({
+        ...CATALOG,
+        skills: [{ name: 'deck-builder', description: '', path: 'Plugins/Sales/create-sales-deck' }],
+      });
+      const url = itemUrl('Plugins/Sales/create-sales-deck/SKILL.md');
+      const update = mount(url, treeWith('SKILL.md'));
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('deck-builder::SKILL.md');
+
+      // Folder and all gone: the address now reads as a guess named after the
+      // folder, and the confirmed id must win over it.
+      dataMock.useLibraryData.mockReturnValue(GONE);
+      update(d('.', [d(KB, [d(`${KB}/Plugins`, [d(`${KB}/Plugins/Sales`, [])])])]));
+
+      expect(screen.getByLabelText('skill-page')).toHaveTextContent('deck-builder::SKILL.md');
+      expect(screen.getByLabelText('pathname')).toHaveTextContent(url);
+    });
+
     it('never keeps a provisional guess the catalog then corrects', async () => {
       // No catalog yet: the folder name is a guess. Once the catalog answers
       // with no such skill and the tree shows no SKILL.md, the guess goes.

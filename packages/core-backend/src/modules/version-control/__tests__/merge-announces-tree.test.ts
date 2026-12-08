@@ -370,4 +370,39 @@ describe('a merge announces every path it changed', () => {
       expect(events).toEqual([]);
     });
   });
+
+  /**
+   * The other road through `mergeBranch`: the merge made in the target's own
+   * checkout (a protected branch, or a draft whose saves are not held in the
+   * database), announced through `pullMergeTarget` with the merge commit.
+   */
+  describe('merge_branch into a checkout', () => {
+    function checkoutHarness(mergeCommit: string | null) {
+      const h = makeSvc({ merged: ['MergeGone.md'] });
+      (h.git as unknown as { mergeChangeRequest: unknown }).mergeChangeRequest = vi
+        .fn()
+        .mockResolvedValue({ kind: 'merged', sha: mergeCommit ?? 'tip', mergeCommit });
+      return h;
+    }
+
+    it.each([TRUNK, 'qa/checked-out'])('names the paths the merge brought into %s, after the person who merged', async (target) => {
+      const { svc, git, treeEvents, fileEvents } = checkoutHarness(MERGE);
+
+      expect(await svc.mergeBranch(USER, 'qa/child', target)).toEqual({ kind: 'merged', sha: MERGE });
+
+      expect(git.pathsChangedByCommit).toHaveBeenCalledWith(encodeURIComponent(target), MERGE);
+      expect(treeEvents()).toEqual([{ kind: 'fs-tree-changed', workspaceId: encodeURIComponent(target), branch: target }]);
+      expect(fileEvents()).toEqual([fileChanged(target, 'MergeGone.md')]);
+    });
+
+    it('announces no path when there was nothing to merge', async () => {
+      const { svc, git, fileEvents, treeEvents } = checkoutHarness(null);
+
+      expect(await svc.mergeBranch(USER, 'qa/child', 'qa/checked-out')).toEqual({ kind: 'nothing-to-merge', sha: 'tip' });
+
+      expect(git.pathsChangedByCommit).not.toHaveBeenCalled();
+      expect(fileEvents()).toEqual([]);
+      expect(treeEvents()).toEqual([]);
+    });
+  });
 });

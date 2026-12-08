@@ -67,17 +67,16 @@ export function WorkspaceItemRoute() {
    * address resolves to its folder or its plugin instead; the page it showed
    * stays, so it can say "This file was deleted" (`useDeletedElsewhere`)
    * rather than turn into another page. A new address drops it, so coming
-   * back to this one later is a fresh visit, and a provisional guess is never
-   * kept: the catalog may yet correct it.
+   * back to this one later is a fresh visit. Only the catalog's answer is
+   * kept, and a provisional guess never replaces it: once the skill's whole
+   * folder is gone, a `SKILL.md` address reads as a guess named after the
+   * folder, which is not the skill's id when it declares its own.
    */
   const [confirmed, setConfirmed] = useState<{ splat: string; name: string; file: string } | null>(null);
   if (confirmed !== null && confirmed.splat !== splat) setConfirmed(null);
   const keepConfirmed = (resolved: SkillPathResolution): SkillPathResolution => {
-    if (resolved.kind === 'skill') {
-      if (
-        !resolved.provisional &&
-        (confirmed?.splat !== splat || confirmed.name !== resolved.name || confirmed.file !== resolved.file)
-      ) {
+    if (resolved.kind === 'skill' && !resolved.provisional) {
+      if (confirmed?.splat !== splat || confirmed.name !== resolved.name || confirmed.file !== resolved.file) {
         setConfirmed({ splat, name: resolved.name, file: resolved.file });
       }
       return resolved;
