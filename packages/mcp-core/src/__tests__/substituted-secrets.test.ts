@@ -226,6 +226,19 @@ describe('redactSubstitutedFailure', () => {
     expectNoSecret(out.message);
   });
 
+  // The copy keeps the stack of the failure it replaces, redacted, so it
+  // still points at where the server's failure was thrown.
+  it('keeps the original stack of a downstream server failure, redacted', async () => {
+    const scope = await scopeWithSecret();
+    const err = new DownstreamToolError({ error: `bad key ${SECRET}` });
+    err.stack = `DownstreamToolError: bad key ${SECRET}\n    at thrownHere (unwrap.js:1:1)`;
+    const out = redactSubstitutedFailure(err, scope) as DownstreamToolError;
+    expect(out).toBeInstanceOf(DownstreamToolError);
+    expect(out.stack).toContain('at thrownHere (unwrap.js:1:1)');
+    expect(out.stack).toContain('${KEY}');
+    expectNoSecret(out.stack ?? '');
+  });
+
   it('leaves a failure alone when nothing was substituted', () => {
     const err = new Error(`refused ${SECRET}`);
     expect(redactSubstitutedFailure(err, openSubstitutionScope())).toBe(err);

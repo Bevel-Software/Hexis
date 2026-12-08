@@ -133,7 +133,8 @@ export function redactSubstitutedText(text: string, scope: SubstitutionScope): s
  * snapshot in turn. Every string in it, and every number or boolean read as
  * the text it is served as, goes through the same redaction, masked echoes
  * included. A `DownstreamToolError` stays one, built anew from a snapshot of
- * the answer it keeps. A thrown string, number, boolean or bigint comes back
+ * the answer it keeps, with its own stack redacted; any other failure comes
+ * back as a plain `Error`, whatever its class. A thrown string, number, boolean or bigint comes back
  * as its text redacted, or as it was when it holds no value.
  */
 export function redactSubstitutedFailure(err: unknown, scope: SubstitutionScope): unknown {
@@ -159,8 +160,11 @@ function snapshotFailure(err: unknown, redact: (text: string) => string, depth: 
   if (err === undefined || err === null) return err;
   if (typeof err !== 'object') return redact(String(err)); // a symbol or a function: its text is all a surface shows
   if (depth >= MAX_FAILURE_DEPTH) return undefined;
-  if (err instanceof DownstreamToolError) return err.withAnswer((answer) => plainSnapshot(answer, redact));
   const record = err as Record<string, unknown>;
+  if (err instanceof DownstreamToolError) {
+    const stack = read(record, 'stack');
+    return err.withAnswer((answer) => plainSnapshot(answer, redact), typeof stack === 'string' ? redact(stack) : undefined);
+  }
   const failure = new Error(redact(messageOf(err))) as Error & Record<string, unknown>;
   const fields: Record<string, unknown> = {};
   for (const field of PLAIN_FIELDS) fields[field] = plainSnapshot(read(record, field), redact);
