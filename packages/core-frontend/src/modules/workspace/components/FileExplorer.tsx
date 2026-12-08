@@ -1302,6 +1302,7 @@ export function FileTreeNode({
    */
   const uploadAfterGate = useCallback(
     (input: UploadInput, targetDir: string) => {
+      setPersonalError(null);
       const dir = beforeWrite(targetDir);
       if (typeof dir === 'string') {
         void dispatchUpload(input, dir, uploadTarget);

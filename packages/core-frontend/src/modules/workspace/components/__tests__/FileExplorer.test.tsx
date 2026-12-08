@@ -4740,6 +4740,26 @@ describe('FileExplorer: the Personal entry', () => {
     }
   });
 
+  it('an upload under Personal that succeeds after a failed one clears the failure notice', async () => {
+    mockAuthFetch.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ error: 'No free name was found for your personal folder.' }) });
+    mockAuthFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ path: 'KnowledgeBase/personal/ali-u1', created: true }) });
+    const dispatchUpload = vi.fn();
+    renderExplorer({ fileTree: tree(), user: ALI, dispatchUpload });
+    const drop = async () => {
+      await act(async () => {
+        fireEvent.drop(within(personalRow()!).getByText('Personal'), {
+          dataTransfer: { getData: () => '', files: [new File(['x'], 'scan.pdf')] },
+        });
+      });
+    };
+    await drop();
+    expect(await screen.findByTestId('tree-personal-error')).toHaveTextContent('No free name was found');
+    expect(dispatchUpload).not.toHaveBeenCalled();
+    await drop();
+    await waitFor(() => expect(dispatchUpload).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('tree-personal-error')).toBeNull();
+  });
+
   it('adds nothing on another branch, says so, and never asks the server: the folder and its rules are made on the default branch', async () => {
     // A draft forked before the folder was made has no rules there, so a page
     // written into it would be read under the knowledge root's rules.
