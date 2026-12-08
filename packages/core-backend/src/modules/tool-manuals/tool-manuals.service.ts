@@ -219,9 +219,9 @@ const emptyScan = (): ScanResult => ({ manuals: [], invalid: [], refused: [] });
 /**
  * What a manual that lost a namespace clash is told. That the namespace is
  * taken, possibly by a manual the writer cannot see, is the one thing this
- * says, and is a decided exception to "A Guard's Answer Is a Disclosure" (Juan
- * Viera, 2026-12-07): no owner, folder, path, name or content of the other
- * manual. Neither the manual's name nor the namespace it resolved to is
+ * says, and is a decided exception to "A Guard's Answer Is a Disclosure"
+ * (2026-12-07): no owner, folder, path, name or content of the other manual.
+ * Neither the manual's name nor the namespace it resolved to is
  * repeated: both are the author's text put through a transform, and a reason
  * carries none of it (see `describeManualFault`). `path` says which file, and
  * the rule says what to look for in it.
