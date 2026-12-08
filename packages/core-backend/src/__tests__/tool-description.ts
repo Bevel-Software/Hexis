@@ -11,10 +11,12 @@ export { CLIENT_SHORT_CUT, clientVisibleLength } from '../modules/tool-registry/
  * The ways a description can tell its reader to call the guide's tool before
  * its own: the sentence every listed tool used to open with ("Call
  * `get_agent_guide` first and read the platform's guide before anything else
- * here."), and the same order in the handshake line's words.
+ * here."), the ordinary "First, call `get_agent_guide`", and the same order
+ * in the handshake line's words.
  */
 const GUIDE_ORDERS: readonly RegExp[] = [
   /get_agent_guide`?,? first/i,
+  /\bfirst\b[^.]*\b(?:call|use)\s+`?get_agent_guide\b/i,
   /\bguide\b[^.]*\bbefore anything else\b/i,
   /\bbefore anything else\b[^.]*\bguide\b/i,
 ];

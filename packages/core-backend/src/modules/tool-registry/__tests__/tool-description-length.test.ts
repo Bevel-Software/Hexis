@@ -93,6 +93,7 @@ describe('no Hexis tool description is long enough to be cut', () => {
     // description.
     expect(ordersTheGuideFirst("Call `get_agent_guide` first and read the platform's guide before anything else here. Read a file.")).toBe(true);
     expect(ordersTheGuideFirst(platformInstructions(testKbContext().layout).split('\n')[0])).toBe(true);
+    expect(ordersTheGuideFirst('First, call `get_agent_guide` and read the guide. Read a file.')).toBe(true);
     expect(ordersTheGuideFirst('Read a file.')).toBe(false);
     const ordering = served.filter((s) => ordersTheGuideFirst(s.tool.description)).map((s) => `${s.surface}: ${s.tool.name}`);
     expect(ordering, 'a description says what its own tool does, not to call the guide first').toEqual([]);

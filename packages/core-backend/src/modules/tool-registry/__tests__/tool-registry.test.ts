@@ -71,26 +71,49 @@ describe('declaresWrite', () => {
 });
 
 describe('a listing hands out copies', () => {
-  const tool = (name: string): UtcpTool => ({ name, description: `the ${name} tool`, tags: ['workspace'] }) as UtcpTool;
+  const tool = (name: string): UtcpTool =>
+    ({
+      name,
+      description: `the ${name} tool`,
+      tags: ['workspace'],
+      inputs: { type: 'object', properties: { path: { type: 'string' } } },
+    }) as unknown as UtcpTool;
 
-  it('keeps what a caller does to a listed tool out of later listings and off the other surface', async () => {
+  /** What a per-request caller does to a listed tool: a prefix, a tag pushed on, a schema property added. */
+  const mutate = (t: UtcpTool): void => {
+    t.description = `prefixed for one caller. ${t.description}`;
+    t.tags!.push('read-only');
+    (t.inputs as { properties: Record<string, unknown> }).properties.extra = { type: 'string' };
+  };
+
+  const expectPristine = (t: UtcpTool | undefined, name: string): void => {
+    expect(t!.description).toBe(`the ${name} tool`);
+    expect(t!.tags).toEqual(['workspace']);
+    expect(Object.keys((t!.inputs as { properties: Record<string, unknown> }).properties)).toEqual(['path']);
+  };
+
+  it('keeps what a caller does to a listed tool, nested data included, out of later listings and off the other surface', async () => {
     const registry = new ToolRegistry();
     const shared = tool('read_file');
     registry.registerExternalTool(shared);
     registry.registerInternalTool(shared);
-    registry.registerExternalTool(async () => tool('provided'));
+    // A provider that hands out the SAME object on every call, on both surfaces.
+    const provided = tool('provided');
+    registry.registerExternalTool(async () => provided);
+    registry.registerInternalTool(async () => provided);
+    const listedOnce = tool('listed');
+    registry.registerInternalTools(async () => [listedOnce]);
 
-    const [first] = await registry.listExternal();
-    // What a per-request caller does: a prefix on the description, a tag joined on.
-    first!.description = `prefixed for one caller. ${first!.description}`;
-    first!.tags = [...(first!.tags ?? []), 'read-only'];
+    // Mutate every tool of one listing of each surface.
+    for (const t of [...(await registry.listExternal()), ...(await registry.listInternal())]) mutate(t);
 
     for (const again of [await registry.listExternal(), await registry.listInternal()]) {
-      const read = again.find((t) => t.name === 'read_file')!;
-      expect(read.description).toBe('the read_file tool');
-      expect(read.tags).toEqual(['workspace']);
+      for (const name of ['read_file', 'provided']) expectPristine(again.find((t) => t.name === name), name);
     }
-    expect(shared.description).toBe('the read_file tool');
+    expectPristine((await registry.listInternal()).find((t) => t.name === 'listed'), 'listed');
+    expectPristine(shared, 'read_file');
+    expectPristine(provided, 'provided');
+    expectPristine(listedOnce, 'listed');
     // Two listings never hand out the same object.
     expect((await registry.listExternal())[0]).not.toBe((await registry.listExternal())[0]);
   });

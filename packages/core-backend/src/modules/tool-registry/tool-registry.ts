@@ -60,11 +60,13 @@ export class ToolRegistry implements IToolRegistry {
 }
 
 /**
- * A tool as a listing hands it out: a copy of its own. A caller joins things
- * onto what it is given (a tag, a prefix on the description), per request and
- * per surface; done to the registered object, that would show in every later
- * listing and on the other surface too.
+ * A tool as a listing hands it out: a deep copy of its own, nested data
+ * (`tags`, `inputs`, `outputs`, `tool_call_template`) included. A caller joins
+ * things onto what it is given (a tag, a prefix on the description, a schema
+ * property), per request and per surface; done to the registered object, or
+ * to one a provider hands out again, that would show in every later listing
+ * and on the other surface too. A tool def is plain data, so it clones whole.
  */
 function listed(tool: UtcpTool): UtcpTool {
-  return { ...tool };
+  return structuredClone(tool);
 }

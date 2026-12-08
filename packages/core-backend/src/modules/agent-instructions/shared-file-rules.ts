@@ -23,8 +23,8 @@
  * Both places get the SAME string, from {@link sharedFileRulesSection} — not
  * two hand-mirrored copies. A rule written twice is a rule that drifts, and a
  * drifted rule is worse than a repeated one, because the agent cannot tell
- * which copy is current. No tool description carries these rules or an
- * order to read the guide: the handshake's first line and the guide tool's
+ * which copy is current. No other tool description carries these rules or
+ * an order to read the guide: the handshake's first line and the guide tool's
  * own description say when to read it. (Four knowledge-base tools still open
  * with the deployment's purpose prefix and preamble, see `PREFIXED_TOOLS`.)
  *
