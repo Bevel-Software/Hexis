@@ -1,7 +1,6 @@
 import express from 'express';
 import { logger } from '../../shared/logging.js';
 import type { IAdminAccessService } from '../admin/index.js';
-import { pgErrorCode } from '../database/index.js';
 import { TokenNotFoundError } from '../tool-auth/index.js';
 import type { IExternalApiKeyService } from '../tool-auth/index.js';
 import {
@@ -126,7 +125,9 @@ export function createAuditRoutes(
         res.status(400).json({ error: 'Invalid cursor — reload the admin actions from the start' });
         return;
       }
-      log.error('list admin actions failed:', { code: pgErrorCode(err) });
+      // The read binds only the cursor and the page size, so the error is
+      // logged whole, as the routes beside it log theirs.
+      log.error('list admin actions failed:', { err });
       res.status(500).json({ error: 'Failed to load the admin actions' });
     }
   });

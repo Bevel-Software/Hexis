@@ -185,7 +185,8 @@ export class AgentAuditService
     try {
       await this.db.delete(adminActions).where(lt(adminActions.at, cutoff));
     } catch (err) {
-      log.warn('admin-action prune failed (non-fatal):', { code: pgErrorCode(err) });
+      // Binds only the cutoff: logged whole, as the agent-event prune above.
+      log.warn('admin-action prune failed (non-fatal):', { err });
     }
   }
 

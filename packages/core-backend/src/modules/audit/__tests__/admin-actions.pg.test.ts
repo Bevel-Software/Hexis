@@ -119,6 +119,7 @@ describe.skipIf(!PG_ADMIN_URL)('admin actions in the Audit log, on a real Postgr
     const first = await service.listAdminActions({ limit: 2 });
     const rest = await service.listAdminActions({ limit: 2, before: first.nextCursor! });
     const all = [...first.actions, ...rest.actions].map((a) => a.target);
+    expect(all).toHaveLength(3);
     expect(new Set(all).size).toBe(3);
     expect(rest.nextCursor).toBeNull();
   });

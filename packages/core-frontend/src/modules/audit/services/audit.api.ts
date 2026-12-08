@@ -115,7 +115,7 @@ export interface AdminAction {
   action: AdminActionKind;
   /** The admin's name, or their address when they had none. */
   actor: string;
-  /** The registration's name. */
+  /** The registration's name as it was, or its client ID when it had none. */
   target: string;
   /** Epoch ms. */
   at: number;

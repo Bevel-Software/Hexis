@@ -54,6 +54,7 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
   let provider: BevelOAuthProvider;
   let restoreLogger: ILogger;
   let audit: AgentAuditService;
+  let auditClock = Date.UTC(2026, 11, 8, 12, 0, 0);
 
   beforeAll(async () => {
     ({ db, close } = await openMigratedScratchDb('hexis_app_reg'));
@@ -69,6 +70,10 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
       db,
       { listForUser: async () => [], listForDeployment: async () => [], ownerOf: async () => null },
       () => null,
+      // A clock a second further on at each read, so "newest first" is
+      // decided by the time, never by the random ids of two rows written in
+      // the same millisecond.
+      () => (auditClock += 1000),
     );
     const crypto = new TokenCrypto(randomBytes(32).toString('base64'));
     provider = new BevelOAuthProvider({
