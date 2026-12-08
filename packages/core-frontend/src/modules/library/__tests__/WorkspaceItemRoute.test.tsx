@@ -1,14 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
-import {
-  WorkspaceContext,
-  type WorkspaceContextValue,
-} from '../../workspace/state/workspace.context';
-import { makeWorkspaceFixture } from '../../workspace/__tests__/testFixtures';
-import { AdminContext } from '../../admin/state/admin.context';
+import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
+import { makeWorkspaceFixture } from '../../../__tests__/workspace-fixture';
+import { AdminContext } from '../../admin';
 import type { LibraryData } from '../hooks/useLibraryData';
 
 /**
@@ -756,6 +753,126 @@ describe('WorkspaceItemRoute', () => {
       await waitFor(() => expect(screen.getByRole('button', { name: /^Everything/ })).toBeInTheDocument());
       expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
       expect(screen.getByLabelText('pathname')).toHaveTextContent(itemUrl('Skills/Sales'));
+    });
+  });
+
+  /**
+   * Someone deletes the skill on screen (a merge into the default branch).
+   * The catalog and the tree then drop it, and its folder, left holding a
+   * `.gitkeep`, reads as a container whose page is the plugin's. The skill's
+   * page stays, so it can show "This file was deleted"; landing on the plugin
+   * page instead ("This plugin doesn't exist yet") was the staging finding.
+   */
+  describe('a skill deleted while its page is up', () => {
+    const SKILL_DIR = `${KB}/Plugins/Sales/create-sales-deck`;
+    const d = (rel: string, children: FileTreeEntry[]): FileTreeEntry => ({
+      name: rel.split('/').pop() ?? rel,
+      relativePath: rel,
+      type: 'directory',
+      children,
+    });
+    const f = (rel: string): FileTreeEntry => ({ name: rel.split('/').pop() ?? rel, relativePath: rel, type: 'file' });
+    const treeWith = (file: string) =>
+      d('.', [d(KB, [d(`${KB}/Plugins`, [d(`${KB}/Plugins/Sales`, [d(SKILL_DIR, [f(`${SKILL_DIR}/${file}`)])])])])]);
+    const GONE: LibraryData = { ...CATALOG, skills: [] };
+
+    // Navigates from an event handler, as a link would: a hook result copied
+    // out of render is a side effect the react-hooks lint rejects.
+    function NavigateProbe() {
+      const navigate = useNavigate();
+      return (
+        <input
+          aria-label="navigate-to"
+          onChange={(e) => {
+            void navigate(e.target.value);
+          }}
+        />
+      );
+    }
+    const go = (to: string) => fireEvent.change(screen.getByLabelText('navigate-to'), { target: { value: to } });
+
+    function mount(url: string, tree: FileTreeEntry) {
+      const ui = (t: FileTreeEntry) => (
+        <MemoryRouter initialEntries={[url]}>
+          {wrap(
+            <Routes>
+              <Route path="/workspace/*" element={<LibraryRoutes />} />
+            </Routes>,
+            t,
+          )}
+          <LocationProbe />
+          <NavigateProbe />
+        </MemoryRouter>
+      );
+      const view = render(ui(tree));
+      return (next: FileTreeEntry) => view.rerender(ui(next));
+    }
+
+    it('keeps the skill page at its address once the catalog and the tree drop it', async () => {
+      const url = itemUrl('Plugins/Sales/create-sales-deck');
+      const update = mount(url, treeWith('SKILL.md'));
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('create-sales-deck::SKILL.md');
+
+      dataMock.useLibraryData.mockReturnValue(GONE);
+      update(treeWith('.gitkeep'));
+
+      expect(screen.getByLabelText('skill-page')).toHaveTextContent('create-sales-deck::SKILL.md');
+      expect(screen.getByLabelText('pathname')).toHaveTextContent(url);
+    });
+
+    it('a fresh visit to that address resolves as it always did: the skill is not kept across mounts', async () => {
+      dataMock.useLibraryData.mockReturnValue(GONE);
+      mount(itemUrl('Plugins/Sales/create-sales-deck'), treeWith('.gitkeep'));
+      await waitFor(() => expect(screen.getByLabelText('pathname')).not.toHaveTextContent('create-sales-deck'));
+      expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
+    });
+
+    it('leaving the address drops the kept skill: coming back after it was deleted is a fresh visit', async () => {
+      const url = itemUrl('Plugins/Sales/create-sales-deck');
+      const update = mount(url, treeWith('SKILL.md'));
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('create-sales-deck::SKILL.md');
+
+      // Away to another page this same route renders, then the skill goes.
+      go(itemUrl('Plugins/Support/notion.tool'));
+      expect(await screen.findByLabelText('tool-page')).toBeInTheDocument();
+      dataMock.useLibraryData.mockReturnValue(GONE);
+      update(treeWith('.gitkeep'));
+
+      go(url);
+      await waitFor(() => expect(screen.getByLabelText('pathname')).not.toHaveTextContent('create-sales-deck'));
+      expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
+    });
+
+    it('keeps the confirmed id when the whole folder of a skill whose id is not its folder name goes', async () => {
+      // The skill declares `deck-builder`; its folder is `create-sales-deck`.
+      dataMock.useLibraryData.mockReturnValue({
+        ...CATALOG,
+        skills: [{ name: 'deck-builder', description: '', path: 'Plugins/Sales/create-sales-deck' }],
+      });
+      const url = itemUrl('Plugins/Sales/create-sales-deck/SKILL.md');
+      const update = mount(url, treeWith('SKILL.md'));
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('deck-builder::SKILL.md');
+
+      // Folder and all gone: the address now reads as a guess named after the
+      // folder, and the confirmed id must win over it.
+      dataMock.useLibraryData.mockReturnValue(GONE);
+      update(d('.', [d(KB, [d(`${KB}/Plugins`, [d(`${KB}/Plugins/Sales`, [])])])]));
+
+      expect(screen.getByLabelText('skill-page')).toHaveTextContent('deck-builder::SKILL.md');
+      expect(screen.getByLabelText('pathname')).toHaveTextContent(url);
+    });
+
+    it('never keeps a provisional guess the catalog then corrects', async () => {
+      // No catalog yet: the folder name is a guess. Once the catalog answers
+      // with no such skill and the tree shows no SKILL.md, the guess goes.
+      dataMock.useLibraryData.mockReturnValue({ ...CATALOG, loading: true, skills: [], tools: [] });
+      const update = mount(itemUrl('Plugins/Sales/create-sales-deck/SKILL.md'), null as unknown as FileTreeEntry);
+      expect(await screen.findByLabelText('skill-page')).toBeInTheDocument();
+
+      dataMock.useLibraryData.mockReturnValue(GONE);
+      update(treeWith('.gitkeep'));
+
+      await waitFor(() => expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument());
     });
   });
 

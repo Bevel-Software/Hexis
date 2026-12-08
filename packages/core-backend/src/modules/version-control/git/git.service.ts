@@ -4673,11 +4673,26 @@ export class GitService implements IGitService {
         throw new VersionControlValidationError(`invalid commit sha: ${sha}`);
       }
     }
+    return this.namesChanged(workspaceId, fromSha, toSha);
+  }
+
+  /**
+   * Every repo-relative path a commit changed against its FIRST parent. For a
+   * merge commit that is what the merge brought into the branch it landed on:
+   * the paths a page open on that branch has to read again. Rename-blind, as
+   * `pathsChangedBetween` is, so a file the merge renamed away is reported too.
+   */
+  async pathsChangedByCommit(workspaceId: string, sha: string): Promise<string[]> {
+    if (!/^[0-9a-f]{40,64}$/.test(sha)) {
+      throw new VersionControlValidationError(`invalid commit sha: ${sha}`);
+    }
+    return this.namesChanged(workspaceId, `${sha}^1`, sha);
+  }
+
+  private async namesChanged(workspaceId: string, from: string, to: string): Promise<string[]> {
     const cwd = await this.refsCwd(workspaceId);
     return this.mutex.run(workspaceId, async () => {
-      const { stdout } = await this.git(cwd, [
-        'diff', '--no-renames', '-z', '--name-only', fromSha, toSha,
-      ]);
+      const { stdout } = await this.git(cwd, ['diff', '--no-renames', '-z', '--name-only', from, to]);
       // `-z` terminates each name with NUL, so the trailing field is empty —
       // and a tracked name may legally carry leading or trailing spaces, so
       // nothing is trimmed here.

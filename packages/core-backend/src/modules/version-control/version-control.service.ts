@@ -1174,7 +1174,7 @@ export class VersionControlService implements IVersionControlService {
   }
 
   /**
-   * Cap on per-path `file-changed` events one sync announces for a branch.
+   * Cap on per-path `file-changed` events one sync or one merge announces for a branch.
    * Past it the tree event alone carries the news — a bulk import that
    * rewrote hundreds of files would otherwise fan hundreds of events out to
    * every open browser to say what one refresh says.
@@ -1397,19 +1397,7 @@ export class VersionControlService implements IVersionControlService {
       // this sync's — never a save that landed alongside. Capped: a bulk
       // import would otherwise fan hundreds of events out to say what one
       // refresh says.
-      if (announce.changedPaths.length <= VersionControlService.SYNC_FILE_EVENT_CAP) {
-        for (const p of announce.changedPaths) {
-          this.events?.emit({
-            kind: 'file-changed',
-            workspaceId: id,
-            branch,
-            path: `${this.kbDirName}/${p}`,
-            newSha: announce.after,
-            byUserId: 'system',
-            byUserName: 'Git sync',
-          });
-        }
-      }
+      this.announcePaths(id, branch, announce.changedPaths, announce.after, { id: 'system', name: 'Git sync' });
     } catch (err) {
       // The pull landed, so origin is fine and no banner is raised — but the
       // caller must hear that this branch's announcement did not happen, and
@@ -5076,7 +5064,7 @@ export class VersionControlService implements IVersionControlService {
     // holding a cached list would keep serving the request as open while a
     // worker without one already reads it as merged.
     this.prs.invalidateDetailCache(number);
-    await this.pullMergeTarget(baseBranch, user);
+    await this.pullMergeTarget(baseBranch, user, result.mergeCommit ?? null);
     // Again after the pull: a list read in between resolved its touched paths
     // against the tree as it was before the merge arrived in it.
     this.prs.invalidateDetailCache(number);
@@ -5100,7 +5088,7 @@ export class VersionControlService implements IVersionControlService {
    * succeeded on origin, so a pull hiccup must not fail the response (a later
    * fetch/pull reconciles).
    */
-  private async pullMergeTarget(targetBranch: string, user: AuthUser): Promise<void> {
+  private async pullMergeTarget(targetBranch: string, user: AuthUser, mergeCommit: string | null): Promise<void> {
     let targetWorkspaceId: string | undefined;
     /** Whether the pull below already announced the new tree. See the emit after it. */
     let announced = false;
@@ -5152,8 +5140,74 @@ export class VersionControlService implements IVersionControlService {
     // outright if it disagrees with the request's own base.) The failure the
     // pull reports is about OTHER people's commits not arriving, which leaves
     // the catalogs no staler than they were.
-    if (!announced && targetWorkspaceId && targetBranch === this.kb.defaultBranch) {
+    //
+    // With the merge commit known, the announcement is the merge's own, on
+    // any branch: the tree and every path it changed (`announceMerge`), so a
+    // page open on a file the merge deleted says so. Without one (nothing was
+    // merged, or the caller could not tell) only the default branch's tree is
+    // announced, for the catalogs.
+    if (!targetWorkspaceId) return;
+    if (mergeCommit) {
+      await this.announceMerge(targetWorkspaceId, targetBranch, mergeCommit, user, { treeAnnounced: announced });
+    } else if (!announced && targetBranch === this.kb.defaultBranch) {
       this.events?.emit({ kind: 'fs-tree-changed', workspaceId: targetWorkspaceId, branch: targetBranch });
+    }
+  }
+
+  /**
+   * A merge commit landed on `branch`: say so to everyone watching it, as a
+   * sync says a pull. The tree event refreshes every file explorer (and, on the
+   * default branch, drops the catalogs); one `file-changed` per path the merge
+   * changed makes a page open on one of them read it again, so a file the
+   * merge DELETED shows "This file was deleted" instead of its old content,
+   * named after the person who merged. Capped as a sync is: past the cap the
+   * tree event alone carries the news.
+   *
+   * The merge has landed whatever happens here, so a failure to list its paths
+   * does not fail the merge: it is logged, and the tree event still goes.
+   */
+  private async announceMerge(
+    workspaceId: string,
+    branch: string,
+    mergeCommit: string,
+    user: AuthUser,
+    opts: { treeAnnounced?: boolean } = {},
+  ): Promise<void> {
+    let paths: string[] = [];
+    try {
+      paths = await this.git.pathsChangedByCommit(workspaceId, mergeCommit);
+    } catch (err) {
+      mergeLog.warn(`could not list the paths merge ${mergeCommit} changed on "${branch}"; announcing its tree only`, {
+        err: sanitizeError(err),
+      });
+    }
+    if (!opts.treeAnnounced) this.events?.emit({ kind: 'fs-tree-changed', workspaceId, branch });
+    this.announcePaths(workspaceId, branch, paths, mergeCommit, user);
+  }
+
+  /**
+   * One `file-changed` per repo-relative path a sync or a merge brought onto
+   * `branch`, so a page open on one reads it again, or says it was deleted.
+   * Nothing past the cap: the tree event the caller sent carries that news.
+   */
+  private announcePaths(
+    workspaceId: string,
+    branch: string,
+    paths: readonly string[],
+    newSha: string,
+    by: { id: string; name: string },
+  ): void {
+    if (paths.length > VersionControlService.SYNC_FILE_EVENT_CAP) return;
+    for (const p of paths) {
+      this.events?.emit({
+        kind: 'file-changed',
+        workspaceId,
+        branch,
+        path: `${this.kbDirName}/${p}`,
+        newSha,
+        byUserId: by.id,
+        byUserName: by.name,
+      });
     }
   }
 
@@ -5430,6 +5484,7 @@ export class VersionControlService implements IVersionControlService {
           });
           if (outcome.kind === 'conflicts') return { kind: 'conflicts-need-resolution', conflictedPaths: outcome.unresolved };
           if (outcome.kind === 'nothing-to-merge') return { kind: 'nothing-to-merge', sha: outcome.sha };
+          await this.announceMerge(read.id, targetBranch, outcome.sha, user);
           return { kind: 'merged', sha: outcome.sha };
         }
       }
@@ -5512,7 +5567,7 @@ export class VersionControlService implements IVersionControlService {
       if (result.kind === 'conflicts') {
         return { kind: 'conflicts-need-resolution', conflictedPaths: result.paths };
       }
-      await this.pullMergeTarget(targetBranch, user);
+      await this.pullMergeTarget(targetBranch, user, result.mergeCommit);
       // No merge commit: the target already held everything on the source, and
       // `sha` is its unchanged tip. Reported as such — a `merged` that applied
       // nothing is what sent agents on as if their write had landed.

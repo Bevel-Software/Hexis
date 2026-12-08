@@ -290,12 +290,16 @@ describe('FileRoute: the canonical id URL', () => {
 
   it('keeps the query across the swap, so a link that asked for full screen still has it on the id URL', async () => {
     routesMock.fetchNodeId.mockResolvedValue('web_search');
+    // The id names the open file both ways, as the backend answers it: without
+    // this the id URL never resolves back, and the page leaves the viewer for
+    // "Opening web_search…" at a moment that depends on the machine's speed.
+    routesMock.fetchNodeWorkspacePath.mockResolvedValue(PATH);
     renderAt(`/workspace/main/${PATH}?fullscreen=1`, openOn());
     await waitFor(() =>
       expect(screen.getByLabelText('pathname')).toHaveTextContent('/workspace/main/web_search'),
     );
     expect(screen.getByLabelText('search')).toHaveTextContent('?fullscreen=1');
-    expect(screen.getByTestId('exit-full-screen')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('exit-full-screen')).toBeInTheDocument());
   });
 
   it('keeps the path URL when canonicalising is off — the Library frame renders it there, and an id URL is no library location', async () => {
