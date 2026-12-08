@@ -15,8 +15,27 @@ import { embedApiBase } from '../embed-config';
  * routes to any origin (they carry no cookie to protect).
  */
 
+/**
+ * What `GET /api/embed/load` answers a viewer who is not linked, or may not
+ * read the page: the status for the prompt, and nothing about the page.
+ */
+export interface EmbedGatedView {
+  linked: boolean;
+  canRead: false;
+  canWrite: false;
+  linkUrl: string;
+  /** The app's home, never the page's address. */
+  appUrl: string;
+  kbDirName: string;
+  branch: string;
+  content: '';
+}
+
 /** What the embed page renders, as `GET /api/embed/load` answers it. */
-export interface EmbedFileView {
+export type EmbedFileView = EmbedGatedView | EmbedPageView;
+
+/** The page, for a viewer who may read it. */
+export interface EmbedPageView {
   nodeName: string;
   repoRelative: string;
   /** Workspace-relative path (`<kbDir>/<repoRelative>`) — what the app's renderers take. */
@@ -30,8 +49,8 @@ export interface EmbedFileView {
   content: string;
   /** False for a file whose renderer fetches its own bytes (an image, a PDF). */
   contentIsText: boolean;
-  linked: boolean;
-  canRead: boolean;
+  linked: true;
+  canRead: true;
   canWrite: boolean;
   linkUrl: string;
 }

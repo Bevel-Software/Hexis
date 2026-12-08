@@ -105,9 +105,9 @@ function absolute(pathOrUrl: string): string {
  */
 function embedRawPath(
   path: string,
-  view: Pick<EmbedFileView, 'workspacePath' | 'kbDirName'>,
+  view: EmbedFileView,
 ): string | undefined {
-  if (path === view.workspacePath) return undefined;
+  if (view.canRead && path === view.workspacePath) return undefined;
   const prefix = `${view.kbDirName}/`;
   return path.startsWith(prefix) ? `/${path.slice(prefix.length)}` : '/..';
 }
@@ -227,7 +227,7 @@ export function EmbedView() {
   // none — so the heading is put there, once, before that effect runs.
   const location = useLocation();
   const navigate = useNavigate();
-  const heading = view?.heading;
+  const heading = view?.canRead ? view.heading : undefined;
   useEffect(() => {
     if (!heading || location.hash) return;
     navigate({ search: location.search, hash: `#${encodeURIComponent(heading)}` }, { replace: true });
@@ -591,8 +591,8 @@ export function EmbedView() {
   if (!view.canRead) {
     return (
       <EmbedNotice>
-        You don&apos;t have access to this page.{' '}
-        <EmbedLink href={view.appUrl}>Open the knowledge base</EmbedLink> to ask an owner for it.
+        You don&apos;t have access to this page. Ask the person who shared it for access.{' '}
+        <EmbedLink href={view.appUrl}>Open the knowledge base</EmbedLink>
       </EmbedNotice>
     );
   }

@@ -29,8 +29,34 @@ export interface EmbedTokenResult {
   embedUrl: string;
 }
 
-/** How the embed should render a file: with the app's renderer for its type. */
-export interface EmbedFileView {
+/**
+ * What `GET /api/embed/load` answers a viewer who is not linked, or may not
+ * read the file: the status the view needs for its prompt and nothing derived
+ * from the file — no name, no path, no address of the page, no kind of file.
+ * It is the same for every page such a viewer may not read; `linkUrl` carries
+ * only the token the viewer presented.
+ */
+export interface EmbedGatedView {
+  /** Whether the token's identity resolved to a Hexis user at all. */
+  linked: boolean;
+  canRead: false;
+  canWrite: false;
+  /** Where to send an unlinked viewer to link their account. */
+  linkUrl: string;
+  /** The app's home address, never the page's. */
+  appUrl: string;
+  kbDirName: string;
+  /** The deployment's default branch. */
+  branch: string;
+  /** Always empty: no content leaves the backend for this viewer. */
+  content: '';
+}
+
+/** What `GET /api/embed/load` answers: the page for a reader, the gated status for anyone else. */
+export type EmbedFileView = EmbedGatedView | EmbedPageView;
+
+/** How the embed renders a file the viewer may read: with the app's renderer for its type. */
+export interface EmbedPageView {
   /** Display name — file basename without its extension. */
   nodeName: string;
   /** Repo-relative path of the embedded file. */
@@ -58,10 +84,8 @@ export interface EmbedFileView {
    * picture, which the view must not confuse.
    */
   contentIsText: boolean;
-  /** Whether the token's identity resolved to a Hexis user at all. */
-  linked: boolean;
-  /** Whether that user may READ this file. Always false when unlinked. */
-  canRead: boolean;
+  linked: true;
+  canRead: true;
   /** Whether that user may WRITE this file on the default branch. */
   canWrite: boolean;
   /** Where to send an unlinked viewer to link their account. */

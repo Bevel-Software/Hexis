@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import { ACCOUNT_DEACTIVATED_MESSAGE, timingSafeStringEqual } from '../auth/index.js';
 import jwt from 'jsonwebtoken';
 import type { AuthUser, IGitService, IVersionControlService } from '@bevel-software/platform-shared';
@@ -14,6 +14,7 @@ import type {
   EmbedAuthPort,
   EmbedFileView,
   EmbedLinkedAccount,
+  EmbedPageView,
   EmbedLockResult,
   EmbedNodeIdResolver,
   EmbedWorkspacePort,
@@ -63,9 +64,11 @@ export interface EmbedConfig {
 }
 
 /**
- * Signed claims carried by an embed token. Deliberately pseudonymous — the
- * token travels as an iframe URL parameter, so it must never carry a direct
- * identifier (an address, a name). An id is the whole of the identity, and
+ * An embed token's claims as the service works with them, once verified.
+ * The token itself is deliberately pseudonymous and placeless — it travels as
+ * an iframe URL parameter, so it never carries a direct identifier (an
+ * address, a name), and the file's path travels only SEALED (see
+ * {@link SignedEmbedClaims}). An id is the whole of the identity, and
  * everything human-readable is resolved server-side from it.
  */
 interface EmbedClaims {
@@ -76,6 +79,22 @@ interface EmbedClaims {
   sub: string;
   repoRelative: string;
   /** Heading anchor the view should open at; absent = the top of the file. */
+  slug?: string;
+}
+
+/**
+ * What a token's payload carries. A JWT is signed, not encrypted, and anyone
+ * holding the frame's address can decode it, so the path is in it only as
+ * `seal`: encrypted and authenticated under a key of its own, opened by the
+ * server alone. A viewer who may not read the page learns nothing about it
+ * from the token.
+ */
+interface SignedEmbedClaims {
+  scope: 'embed';
+  kind: 'user' | 'atlassian';
+  sub: string;
+  /** The repo-relative path, sealed: base64url of IV, GCM tag and ciphertext. */
+  seal: string;
   slug?: string;
 }
 
@@ -98,6 +117,12 @@ export class EmbedService implements IEmbedService {
    * token, so it does not change.
    */
   private readonly signingKey: string;
+  /**
+   * The key that seals the path inside a token, derived the same way under a
+   * label of its own, so it is never the signing key nor the session secret.
+   * Part of the token format, like the signing label.
+   */
+  private readonly sealKey: Buffer;
 
   constructor(
     private readonly config: EmbedConfig,
@@ -122,6 +147,7 @@ export class EmbedService implements IEmbedService {
     this.signingKey = createHmac('sha256', config.jwtSecret)
       .update('bevel-embed-token-v1')
       .digest('hex');
+    this.sealKey = createHmac('sha256', config.jwtSecret).update('bevel-embed-path-seal-v1').digest();
   }
 
   // ── mint ───────────────────────────────────────────────────────────────────
@@ -189,22 +215,25 @@ export class EmbedService implements IEmbedService {
         // graph, which core does not have; a deployment that does registers a
         // resolver (see `EmbedNodeIdResolver`).
         const resolved = this.resolveNodeId ? await this.resolveNodeId(ref.nodeId) : null;
-        if (!resolved) throw new EmbedRefParseError(`No file at the reference '${ref.nodeId}'`);
+        if (!resolved) throw new EmbedRefParseError(noFileAt(ref.nodeId));
+        // The resolver runs for no viewer in particular, so what it resolved
+        // to is not said back: a dead id is refused naming the id as given.
+        if (!(await this.fileExists(resolved))) throw new EmbedNodeNotFoundError(noFileAt(ref.nodeId));
         repoRelative = resolved;
       }
     } else {
       repoRelative = ref.repoRelative;
+      // Existence at mint time, so a dead reference fails where the caller can
+      // still say something about it rather than inside a rendered iframe. A
+      // stat, not a read: a deck or a workbook can be hundreds of megabytes,
+      // and the view fetches its bytes later, from `/raw`, if at all.
+      await this.assertExists(repoRelative);
     }
-    // Existence at mint time, so a dead reference fails where the caller can
-    // still say something about it rather than inside a rendered iframe. A
-    // stat, not a read: a deck or a workbook can be hundreds of megabytes,
-    // and the view fetches its bytes later, from `/raw`, if at all.
-    await this.assertExists(repoRelative);
-    const claims: EmbedClaims = {
+    const claims: SignedEmbedClaims = {
       scope: 'embed',
       kind: subject.kind,
       sub: subject.kind === 'user' ? subject.userId : subject.accountId,
-      repoRelative,
+      seal: this.sealPath(repoRelative),
       slug: ref.slug,
     };
     const expiresIn =
@@ -223,6 +252,11 @@ export class EmbedService implements IEmbedService {
     return `${this.config.publicFrontendUrl}/embed?token=${encodeURIComponent(token)}${sizing}`;
   }
 
+  /** The app's home: where a viewer who may not read the page is pointed. */
+  private appHomeUrl(): string {
+    return `${this.config.publicFrontendUrl}/`;
+  }
+
   /** A file's address in the app — what a link opens in a new tab. */
   appUrlFor(repoRelative: string, slug?: string): string {
     const wsPath = [this.config.kbDirName, ...repoRelative.split('/')]
@@ -238,9 +272,28 @@ export class EmbedService implements IEmbedService {
   async loadFile(token: string): Promise<EmbedFileView> {
     const claims = this.verifyToken(token);
     const { linked, canRead, canWrite } = await this.resolveIdentity(claims);
-    const reader = this.readers.readerFor(claims.repoRelative);
+    const linkUrl = `${this.config.publicFrontendUrl}/embed/link?token=${encodeURIComponent(token)}`;
 
-    const base: EmbedFileView = {
+    // Default-deny, exactly as the app does: nothing about the file leaves
+    // the backend until the token's identity resolves AND may read it — not
+    // its text, and not its name, path, address or kind either. The gated
+    // view carries only the status the page needs for its prompt, built
+    // before anything is derived from the path, so it is the same for every
+    // page this viewer may not read.
+    if (!linked || !canRead) {
+      return {
+        linked,
+        canRead: false,
+        canWrite: false,
+        linkUrl,
+        appUrl: this.appHomeUrl(),
+        kbDirName: this.config.kbDirName,
+        branch: this.kb.defaultBranch,
+        content: '',
+      };
+    }
+    const reader = this.readers.readerFor(claims.repoRelative);
+    const base: EmbedPageView = {
       nodeName: nodeNameFor(claims.repoRelative),
       repoRelative: claims.repoRelative,
       workspacePath: this.wsPathFor(claims.repoRelative),
@@ -250,16 +303,12 @@ export class EmbedService implements IEmbedService {
       ...(claims.slug ? { heading: claims.slug } : {}),
       content: '',
       contentIsText: reader.textEditable,
-      linked,
-      canRead,
+      linked: true,
+      canRead: true,
       canWrite,
-      linkUrl: `${this.config.publicFrontendUrl}/embed/link?token=${encodeURIComponent(token)}`,
+      linkUrl,
     };
 
-    // Default-deny, exactly as the app does: no content leaves the backend
-    // until the token's identity resolves AND may read this file. The gated
-    // view still carries the status so the page can show the right prompt.
-    if (!linked || !canRead) return base;
     // A renderer that reads BYTES is handed none here — it fetches them from
     // `/api/embed/raw` under this same token, which keeps a document or an
     // image out of a JSON payload and off the base64 round trip.
@@ -294,8 +343,12 @@ export class EmbedService implements IEmbedService {
 
   async readBytes(token: string, path?: string): Promise<{ bytes: Buffer; path: string }> {
     const claims = this.verifyToken(token);
-    const { linked, user } = await this.resolveIdentity(claims);
+    const { linked, user, canRead } = await this.resolveIdentity(claims);
     if (!linked || !user) throw new EmbedAccessError('This view is not linked to an account');
+    // A viewer who may not read the embedded page is refused before `path`
+    // is even looked at, in one sentence that names nothing: the refusal of
+    // a picture beside the page would otherwise name the page's folder.
+    if (!canRead) throw new EmbedAccessError(NO_ACCESS_TO_PAGE);
     // A path beside the embedded file — the pictures a markdown page shows.
     // Resolved relative to the embedded file's own folder, then gated on the
     // viewer's read access for THAT file: the token scopes the view to one
@@ -430,7 +483,7 @@ export class EmbedService implements IEmbedService {
     // Read access is the floor for proposing: a change request quotes the
     // file's new text beside its old, so proposing on a file you may not read
     // would publish what you were not allowed to see.
-    if (!canRead) throw new EmbedAccessError(`You don't have permission to read "${claims.repoRelative}".`);
+    if (!canRead) throw new EmbedAccessError(NO_ACCESS_TO_PAGE);
     // The guard a save runs: a proposal is text, so what it proposes over
     // has to be text too — a PDF, an image or bytes under a markdown name
     // are refused here as they are on Save, not committed as text.
@@ -652,22 +705,71 @@ export class EmbedService implements IEmbedService {
     } catch {
       throw new EmbedTokenError();
     }
-    const c = decoded as Partial<EmbedClaims> & { accountId?: unknown };
-    if (c?.scope !== 'embed' || typeof c.repoRelative !== 'string' || !c.repoRelative) {
-      throw new EmbedTokenError();
-    }
+    const c = decoded as Partial<SignedEmbedClaims> & { accountId?: unknown; repoRelative?: unknown };
+    if (c?.scope !== 'embed') throw new EmbedTokenError();
+    // The path, opened from its seal. A token minted before the path was
+    // sealed carries it in the clear as `repoRelative`; those live an hour
+    // at most, so an upgrade would otherwise expire every open panel on the
+    // spot, and reading the old spelling keeps them working until then.
+    const repoRelative =
+      typeof c.seal === 'string'
+        ? this.openPath(c.seal)
+        : typeof c.repoRelative === 'string'
+          ? c.repoRelative
+          : null;
+    if (!repoRelative) throw new EmbedTokenError();
     // A token minted by the release BEFORE the subject was generalised keyed
     // the identity on `accountId` alone. Those were minted for two hours, so an upgrade
     // would otherwise expire every open Atlassian panel on the spot; reading
     // the old spelling costs one branch and keeps them working.
     if (typeof c.accountId === 'string' && c.accountId) {
-      return { scope: 'embed', kind: 'atlassian', sub: c.accountId, repoRelative: c.repoRelative, slug: c.slug };
+      return { scope: 'embed', kind: 'atlassian', sub: c.accountId, repoRelative, slug: c.slug };
     }
     if ((c.kind !== 'user' && c.kind !== 'atlassian') || typeof c.sub !== 'string' || !c.sub) {
       throw new EmbedTokenError();
     }
-    return { scope: 'embed', kind: c.kind, sub: c.sub, repoRelative: c.repoRelative, slug: c.slug };
+    return { scope: 'embed', kind: c.kind, sub: c.sub, repoRelative, slug: c.slug };
   }
+
+  /** Seal a path for a token: AES-256-GCM under the seal key, a fresh IV each time. */
+  private sealPath(repoRelative: string): string {
+    const iv = randomBytes(SEAL_IV_BYTES);
+    const cipher = createCipheriv('aes-256-gcm', this.sealKey, iv);
+    const sealed = Buffer.concat([cipher.update(repoRelative, 'utf8'), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64url');
+  }
+
+  /** Open a sealed path, or null when it does not open: altered, truncated, or sealed under another key. */
+  private openPath(seal: string): string | null {
+    const raw = Buffer.from(seal, 'base64url');
+    if (raw.length <= SEAL_IV_BYTES + SEAL_TAG_BYTES) return null;
+    try {
+      const decipher = createDecipheriv('aes-256-gcm', this.sealKey, raw.subarray(0, SEAL_IV_BYTES));
+      decipher.setAuthTag(raw.subarray(SEAL_IV_BYTES, SEAL_IV_BYTES + SEAL_TAG_BYTES));
+      const plain = Buffer.concat([
+        decipher.update(raw.subarray(SEAL_IV_BYTES + SEAL_TAG_BYTES)),
+        decipher.final(),
+      ]);
+      return plain.toString('utf8');
+    } catch {
+      // Authentication failed: the token is not one this server sealed.
+      return null;
+    }
+  }
+}
+
+const SEAL_IV_BYTES = 12;
+const SEAL_TAG_BYTES = 16;
+
+/**
+ * The one refusal a viewer who may not read the embedded page gets from raw
+ * and propose. Fixed, so it names no path and is the same for every page.
+ */
+const NO_ACCESS_TO_PAGE = "You don't have access to this page.";
+
+/** A mint's refusal of a reference by id: the id as given, never a path it resolved to. */
+function noFileAt(nodeId: string): string {
+  return `No file at the reference '${nodeId}'`;
 }
 
 /** Display name = file basename without its extension. */
