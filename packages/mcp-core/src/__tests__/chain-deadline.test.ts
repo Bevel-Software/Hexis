@@ -218,23 +218,28 @@ describe('a request a chain bounds', () => {
     })._axiosInstance;
     const own = new AbortController();
     const started = Date.now();
-    const request = withinChainDeadline(AbortSignal.timeout(5_000), () =>
+    const deadline = AbortSignal.timeout(5_000);
+    const request = withinChainDeadline(deadline, () =>
       requests.request({ method: 'POST', url: `${base}/wait`, data: { ms: 5_000 }, signal: own.signal }),
     );
     setTimeout(() => own.abort(), 100);
     const err = await request.catch((e: unknown) => e);
     expect(Date.now() - started).toBeLessThan(1_000);
     expect(err).toMatchObject({ code: 'ERR_CANCELED' });
-    expect(ranOutOfChainTime(err)).toBe(false);
+    expect(ranOutOfChainTime(err, deadline)).toBe(false);
   });
 });
 
 describe('ranOutOfChainTime', () => {
-  it('does not claim a stop of a request no chain bounded', () => {
-    expect(ranOutOfChainTime({ code: 'ERR_CANCELED', config: { signal: AbortSignal.abort() } })).toBe(false);
-    expect(ranOutOfChainTime({ code: 'ECONNABORTED', config: { timeout: 10_000 } })).toBe(false);
-    expect(ranOutOfChainTime(new Error('canceled'))).toBe(false);
-    expect(ranOutOfChainTime(null)).toBe(false);
+  it('claims a cancelled request only once the deadline of its chain is gone', () => {
+    const running = new AbortController().signal;
+    const gone = AbortSignal.abort();
+    expect(ranOutOfChainTime({ code: 'ERR_CANCELED', config: { signal: AbortSignal.abort() } }, running)).toBe(false);
+    expect(ranOutOfChainTime({ code: 'ECONNABORTED', config: { timeout: 10_000 } }, gone)).toBe(false);
+    expect(ranOutOfChainTime(new Error('canceled'), gone)).toBe(false);
+    expect(ranOutOfChainTime(null, gone)).toBe(false);
+    // A snapshot of the failure, with no request config, is judged the same.
+    expect(ranOutOfChainTime({ code: 'ERR_CANCELED' }, gone)).toBe(true);
   });
 });
 

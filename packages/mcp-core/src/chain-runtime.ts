@@ -256,7 +256,7 @@ function withCallDeadlines(client: CodeModeUtcpClient, timeoutMs: number): CodeM
     try {
       return await withinChainDeadline(deadline, () => client.callTool(toolName, toolArgs));
     } catch (err) {
-      if (!ranOutOfChainTime(err)) throw err;
+      if (!ranOutOfChainTime(err, deadline)) throw err;
       throw new Error(chainCallTimeoutMessage(utcpNameToTsInterfaceName(toolName), allowedMs, timeoutMs));
     }
   };
