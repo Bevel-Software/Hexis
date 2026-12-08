@@ -1,6 +1,6 @@
 // The workspace a page reads, for a suite that renders it inside
 // `WorkspaceContext.Provider`: a composition fixture standing in for the
-// root's workspace provider, so suites of any module build the value here
+// root's workspace provider, so a suite of any module can build the value here
 // instead of reaching into the workspace module's files. Avoids the trap where
 // each test file ad-hocs its own object literal — the moment the interface
 // gains a required field, every one of those literals fails type-checking.
