@@ -101,3 +101,35 @@ export async function revokeKey(id: string): Promise<void> {
   const res = await authFetch(`/api/audit/keys/${encodeURIComponent(id)}`, { method: 'DELETE' });
   if (!res.ok) throw new Error(await readError(res, 'Could not revoke this key'));
 }
+
+/** The four things an admin does to an app registration that the Audit log records. */
+export type AdminActionKind =
+  | 'app_registration.registered'
+  | 'app_registration.extended'
+  | 'app_registration.secret_replaced'
+  | 'app_registration.removed';
+
+/** One thing an admin did, with the names as they were when it was done. */
+export interface AdminAction {
+  id: string;
+  action: AdminActionKind;
+  /** The admin's name, or their address when they had none. */
+  actor: string;
+  /** The registration's name. */
+  target: string;
+  /** Epoch ms. */
+  at: number;
+}
+
+export interface AdminActionPage {
+  actions: AdminAction[];
+  /** Pass back as `before` for the next (older) page; null on the last. */
+  nextCursor: string | null;
+}
+
+/** What admins did to app registrations, newest first, twenty at a time (admins only). */
+export async function listAdminActions(before?: string): Promise<AdminActionPage> {
+  const res = await authFetch(`/api/audit/admin-actions${before ? `?before=${encodeURIComponent(before)}` : ''}`);
+  if (!res.ok) throw new Error(await readError(res, 'Could not load the admin actions'));
+  return (await res.json()) as AdminActionPage;
+}

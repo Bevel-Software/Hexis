@@ -1,6 +1,7 @@
 import express from 'express';
 import { logger } from '../../../shared/logging.js';
 import type { IAdminAccessService } from '../../admin/index.js';
+import type { AdminActionKind, IAdminActionLog } from '../../audit/index.js';
 import { pgErrorCode } from '../../database/index.js';
 import '../../auth/index.js'; // Express Request augmentation
 import {
@@ -15,6 +16,14 @@ import type { McpAuthSetupValues } from './mcp-auth-router.js';
 
 const log = logger('app-registrations');
 
+/** Each action's server-log word, and the kind the Audit log records it as. */
+const RECORDED_AS = {
+  register: 'app_registration.registered',
+  extend: 'app_registration.extended',
+  'new-secret': 'app_registration.secret_replaced',
+  remove: 'app_registration.removed',
+} as const satisfies Record<string, AdminActionKind>;
+
 /**
  * The Deployment page's "App registrations" row: the clients that sign in
  * with a client ID and secret (Microsoft Copilot's kind), and the four things
@@ -27,8 +36,10 @@ export function createAppRegistrationsRoutes(deps: {
   service: IAppRegistrationsService;
   adminAccess: IAdminAccessService;
   setup: McpAuthSetupValues;
+  /** The Audit log's record of what admins did. */
+  adminActions: Pick<IAdminActionLog, 'recordAdminAction'>;
 }): express.Router {
-  const { service, adminAccess, setup } = deps;
+  const { service, adminAccess, setup, adminActions } = deps;
   const router = express.Router();
 
   const requireAdmin: express.RequestHandler = async (req, res, next) => {
@@ -40,13 +51,25 @@ export function createAppRegistrationsRoutes(deps: {
   };
 
   /**
-   * One line per action: who, what, which client. Never the secret. The admin
-   * is named by their user id, as the other admin actions' lines name theirs:
-   * log lines carry no names or email addresses. `name` is the registered
-   * app's, not a person's.
+   * A successful action, recorded twice: one server-log line (who, what, which
+   * client), and one entry in the Audit log's admin actions, awaited so the
+   * page shows it as soon as the admin's answer arrives. Never the secret:
+   * neither takes one. The log line names the admin by their user id, as the
+   * other admin actions' lines name theirs: log lines carry no names or
+   * email addresses. `name` is the registered app's, not a person's.
    */
-  const record = (req: express.Request, action: string, r: Pick<AppRegistration, 'clientId' | 'name'>) =>
+  const record = async (
+    req: express.Request,
+    action: keyof typeof RECORDED_AS,
+    r: Pick<AppRegistration, 'clientId' | 'name'>,
+  ) => {
     log.info('app registration:', { action, actorUserId: req.userId, clientId: r.clientId, name: r.name });
+    await adminActions.recordAdminAction({
+      actorUserId: req.userId!,
+      action: RECORDED_AS[action],
+      target: { id: r.clientId, label: r.name },
+    });
+  };
 
   /** The answer for a refusal the service names; anything else is a 500 with a fixed message. */
   const fail = (res: express.Response, err: unknown, what: string) => {
@@ -88,7 +111,7 @@ export function createAppRegistrationsRoutes(deps: {
       if (typeof body.name !== 'string') throw new AppNameInvalidError();
       if (body.redirectUrl != null && typeof body.redirectUrl !== 'string') throw new RedirectUrlInvalidError();
       const issued = await service.register({ name: body.name, redirectUrl: body.redirectUrl });
-      record(req, 'register', issued.registration);
+      await record(req, 'register', issued.registration);
       res.status(201).json(issued);
     } catch (err) {
       fail(res, err, 'register the app');
@@ -98,7 +121,7 @@ export function createAppRegistrationsRoutes(deps: {
   router.post('/admin/app-registrations/:clientId/extend', requireAdmin, async (req, res) => {
     try {
       const registration = await service.extend(String(req.params.clientId));
-      record(req, 'extend', registration);
+      await record(req, 'extend', registration);
       res.json({ registration });
     } catch (err) {
       fail(res, err, 'extend the secret');
@@ -108,7 +131,7 @@ export function createAppRegistrationsRoutes(deps: {
   router.post('/admin/app-registrations/:clientId/secret', requireAdmin, async (req, res) => {
     try {
       const issued = await service.replaceSecret(String(req.params.clientId));
-      record(req, 'new-secret', issued.registration);
+      await record(req, 'new-secret', issued.registration);
       res.json(issued);
     } catch (err) {
       fail(res, err, 'issue a new secret');
@@ -118,7 +141,7 @@ export function createAppRegistrationsRoutes(deps: {
   router.delete('/admin/app-registrations/:clientId', requireAdmin, async (req, res) => {
     try {
       const registration = await service.remove(String(req.params.clientId));
-      record(req, 'remove', registration);
+      await record(req, 'remove', registration);
       res.json({ status: 'removed' });
     } catch (err) {
       fail(res, err, 'remove the registration');

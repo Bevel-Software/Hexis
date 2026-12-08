@@ -7,15 +7,18 @@ import { groupByAccount } from '../components/principal-grouping';
 import { AdminContext } from '../../admin';
 import { AuthContext } from '../../auth';
 import {
+  listAdminActions,
   listPrincipals,
   listEvents,
   revokeAgent,
   revokeKey,
+  type AdminAction,
   type AgentEvent,
   type AuditPrincipal,
 } from '../services/audit.api';
 
 vi.mock('../services/audit.api', () => ({
+  listAdminActions: vi.fn(),
   listPrincipals: vi.fn(),
   listEvents: vi.fn(),
   revokeAgent: vi.fn(),
@@ -122,6 +125,7 @@ beforeEach(() => {
   vi.mocked(listEvents).mockReset().mockResolvedValue({ events: EVENTS, total: 4, nextCursor: null });
   vi.mocked(revokeAgent).mockReset().mockResolvedValue(undefined);
   vi.mocked(revokeKey).mockReset().mockResolvedValue(undefined);
+  vi.mocked(listAdminActions).mockReset().mockResolvedValue({ actions: [], nextCursor: null });
 });
 
 describe('groupByAccount', () => {
@@ -163,6 +167,9 @@ describe('AuditLogPage', () => {
     // A member sees no per-account header: the page is theirs alone.
     expect(screen.queryByText('alice@example.com')).not.toBeInTheDocument();
     expect(screen.getByText(/2 live/)).toBeInTheDocument();
+    // What admins did is for admins: no row, and nothing asked for.
+    expect(screen.queryByText('Admin actions')).not.toBeInTheDocument();
+    expect(listAdminActions).not.toHaveBeenCalled();
   });
 
   it('asks for every account for an admin, grouped per person, hiding revoked rows by default', async () => {
@@ -362,5 +369,106 @@ describe('AuditLogPage', () => {
     renderPage();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Could not load the audit log'));
     expect(screen.queryByText(/Nothing connected/)).not.toBeInTheDocument();
+  });
+});
+
+describe('AuditLogPage — Admin actions', () => {
+  const action = (i: number, over: Partial<AdminAction> = {}): AdminAction => ({
+    id: `a${i}`,
+    action: 'app_registration.registered',
+    actor: 'Dana Admin',
+    target: `App ${i}`,
+    at: NOW - (i + 1) * 60 * 60 * 1000,
+    ...over,
+  });
+  const row = () => screen.getByTestId('admin-actions-row');
+  const open = async () => userEvent.click(within(row()).getByText('Admin actions'));
+
+  it('sits closed under the opening line, above the counts and the filter, saying when the latest action was', async () => {
+    vi.mocked(listAdminActions).mockResolvedValue({ actions: [action(0, { at: NOW - 2 * 60 * 60 * 1000 })], nextCursor: null });
+    renderPage({ isAdmin: true });
+    await waitFor(() => expect(within(row()).getByTestId('admin-actions-status')).toHaveTextContent('Latest 2h ago'));
+    expect(row().tagName).toBe('DETAILS');
+    expect(row()).not.toHaveAttribute('open');
+    // Order on the page: the opening line, this row, then the counts and the filter.
+    const intro = screen.getByText(/Every agent and connection key on this deployment/);
+    const counts = await screen.findByText(/2 accounts/);
+    const filter = screen.getByRole('textbox', { name: 'Filter by person or agent' });
+    expect(intro.compareDocumentPosition(row()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row().compareDocumentPosition(counts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row().compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(intro.nextElementSibling).toBe(row());
+  });
+
+  it('says "None yet" closed and "Nothing yet." open when no admin has done anything', async () => {
+    renderPage({ isAdmin: true });
+    await waitFor(() => expect(within(row()).getByTestId('admin-actions-status')).toHaveTextContent('None yet'));
+    await open();
+    expect(within(row()).getByText('What admins did to app registrations.')).toBeVisible();
+    expect(within(row()).getByText('Nothing yet.')).toBeVisible();
+  });
+
+  it('says in red that it could not load, offers Retry, and the rest of the page still works', async () => {
+    vi.mocked(listAdminActions).mockRejectedValueOnce(new Error('boom'));
+    renderPage({ isAdmin: true });
+    const status = await within(row()).findByText('Could not load');
+    expect(status).toHaveClass('text-danger');
+    // The agents and keys below load and work.
+    expect(await screen.findByText('CI pipeline')).toBeInTheDocument();
+    await open();
+    expect(within(row()).getByText('Could not load the admin actions.')).toBeVisible();
+    vi.mocked(listAdminActions).mockResolvedValueOnce({ actions: [action(0)], nextCursor: null });
+    await userEvent.click(within(row()).getByRole('button', { name: 'Retry' }));
+    expect(await within(row()).findByText('App 0')).toBeInTheDocument();
+    expect(within(row()).queryByText('Could not load the admin actions.')).not.toBeInTheDocument();
+  });
+
+  it('lists one sentence per action, newest first, the names in dark text and the exact time on hover', async () => {
+    const at = NOW - 3 * 24 * 60 * 60 * 1000;
+    vi.mocked(listAdminActions).mockResolvedValue({
+      actions: [
+        action(0, { action: 'app_registration.removed', actor: 'Sam Ops', target: 'Acme Copilot (old tenant)' }),
+        action(1, { action: 'app_registration.secret_replaced', target: 'Helpdesk assistant', at }),
+        action(2, { action: 'app_registration.extended', target: 'Acme Copilot' }),
+        action(3, { action: 'app_registration.registered', target: 'Acme Copilot (test)' }),
+      ],
+      nextCursor: null,
+    });
+    renderPage({ isAdmin: true });
+    await open();
+    const items = await within(row()).findAllByRole('listitem');
+    expect(items.map((li) => li.firstElementChild!.textContent)).toEqual([
+      'Sam Ops removed the registration Acme Copilot (old tenant)',
+      'Dana Admin issued a new secret for Helpdesk assistant',
+      'Dana Admin extended the secret of Acme Copilot by a year',
+      'Dana Admin registered the app Acme Copilot (test)',
+    ]);
+    expect(within(items[0]!).getByText('Sam Ops')).toHaveClass('text-ink', 'font-medium');
+    expect(within(items[0]!).getByText('Acme Copilot (old tenant)')).toHaveClass('text-ink', 'font-medium');
+    expect(items[0]!.firstElementChild).toHaveClass('text-ink-muted');
+    const time = within(items[1]!).getByText('3d ago');
+    expect(time).toHaveAttribute('title', new Date(at).toLocaleString());
+    // Open, the head carries no status.
+    expect(within(row()).getByTestId('admin-actions-status')).toHaveClass('group-open/more:hidden');
+  });
+
+  it('shows twenty, and "Show 20 more" while older ones exist', async () => {
+    const all = Array.from({ length: 45 }, (_, i) => action(i));
+    vi.mocked(listAdminActions).mockImplementation(async (before) => {
+      const from = before ? Number(before) : 0;
+      return { actions: all.slice(from, from + 20), nextCursor: from + 20 < all.length ? String(from + 20) : null };
+    });
+    renderPage({ isAdmin: true });
+    await open();
+    await waitFor(() => expect(within(row()).getAllByRole('listitem')).toHaveLength(20));
+    await userEvent.click(within(row()).getByRole('button', { name: 'Show 20 more' }));
+    await waitFor(() => expect(within(row()).getAllByRole('listitem')).toHaveLength(40));
+    await userEvent.click(within(row()).getByRole('button', { name: 'Show 20 more' }));
+    await waitFor(() => expect(within(row()).getAllByRole('listitem')).toHaveLength(45));
+    expect(within(row()).queryByRole('button', { name: 'Show 20 more' })).not.toBeInTheDocument();
+    expect(listAdminActions).toHaveBeenLastCalledWith('40');
+    // The page's filter is about agents and keys, not this row.
+    await userEvent.type(screen.getByRole('textbox', { name: 'Filter by person or agent' }), 'zzz');
+    expect(within(row()).getAllByRole('listitem')).toHaveLength(45);
   });
 });

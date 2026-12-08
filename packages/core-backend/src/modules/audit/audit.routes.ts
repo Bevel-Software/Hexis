@@ -1,6 +1,7 @@
 import express from 'express';
 import { logger } from '../../shared/logging.js';
 import type { IAdminAccessService } from '../admin/index.js';
+import { pgErrorCode } from '../database/index.js';
 import { TokenNotFoundError } from '../tool-auth/index.js';
 import type { IExternalApiKeyService } from '../tool-auth/index.js';
 import {
@@ -9,6 +10,7 @@ import {
   isUuid,
   parsePagePrincipalId,
   type AuditPrincipalRef,
+  type IAdminActionLog,
   type IAgentAuditService,
 } from './audit.contract.js';
 import { MAX_EVENT_PAGE } from './agent-audit.service.js';
@@ -17,12 +19,15 @@ import '../auth/index.js'; // Express Request augmentation (req.userId / req.use
 const log = logger('audit');
 
 const DEFAULT_EVENT_PAGE = 50;
+/** The page shows twenty admin actions at a time. */
+const DEFAULT_ADMIN_ACTION_PAGE = 20;
 
 /**
  * The Audit log's routes, JWT-only (mounted behind the session middleware):
  *
  *   GET    /api/audit/principals?scope=me|all           — agents, keys and pages, with owners and event counts
  *   GET    /api/audit/principals/:kind/:id/events        — one principal's events, newest first, cursor-paged
+ *   GET    /api/audit/admin-actions                      — what admins did to app registrations (admins only)
  *   DELETE /api/audit/agents/:id                         — revoke an agent (owner or admin)
  *   DELETE /api/audit/keys/:id                           — revoke a key (owner or admin)
  *
@@ -33,7 +38,7 @@ const DEFAULT_EVENT_PAGE = 50;
  * the one here exists so the page has a single client for both kinds.
  */
 export function createAuditRoutes(
-  audit: IAgentAuditService,
+  audit: IAgentAuditService & Pick<IAdminActionLog, 'listAdminActions'>,
   keys: Pick<IExternalApiKeyService, 'revoke' | 'revokeAny'>,
   adminAccess: IAdminAccessService,
 ): express.Router {
@@ -63,6 +68,14 @@ export function createAuditRoutes(
     return isAdmin(req);
   };
 
+  /** A page size from the query: a positive number, clamped; anything else the default. */
+  const limitOf = (req: express.Request, fallback: number): number => {
+    const raw = Number(req.query.limit);
+    return Number.isFinite(raw) && raw > 0 ? Math.min(raw, MAX_EVENT_PAGE) : fallback;
+  };
+  const beforeOf = (req: express.Request): string | undefined =>
+    typeof req.query.before === 'string' && req.query.before ? req.query.before : undefined;
+
   router.get('/audit/principals', async (req, res) => {
     try {
       const all = req.query.scope === 'all';
@@ -89,10 +102,7 @@ export function createAuditRoutes(
         res.status(404).json({ error: 'No such agent, key or page' });
         return;
       }
-      const rawLimit = Number(req.query.limit);
-      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, MAX_EVENT_PAGE) : DEFAULT_EVENT_PAGE;
-      const before = typeof req.query.before === 'string' && req.query.before ? req.query.before : undefined;
-      res.json(await audit.listEvents(principal, { before, limit }));
+      res.json(await audit.listEvents(principal, { before: beforeOf(req), limit: limitOf(req, DEFAULT_EVENT_PAGE) }));
     } catch (err) {
       if (err instanceof InvalidCursorError) {
         res.status(400).json({ error: 'Invalid cursor — reload the events from the start' });
@@ -100,6 +110,24 @@ export function createAuditRoutes(
       }
       log.error('list events failed:', { err });
       res.status(500).json({ error: 'Failed to load events' });
+    }
+  });
+
+  router.get('/audit/admin-actions', async (req, res) => {
+    try {
+      // Refused before anything is read: what an admin did is for admins.
+      if (!(await isAdmin(req))) {
+        res.status(403).json({ error: 'Admins only' });
+        return;
+      }
+      res.json(await audit.listAdminActions({ before: beforeOf(req), limit: limitOf(req, DEFAULT_ADMIN_ACTION_PAGE) }));
+    } catch (err) {
+      if (err instanceof InvalidCursorError) {
+        res.status(400).json({ error: 'Invalid cursor — reload the admin actions from the start' });
+        return;
+      }
+      log.error('list admin actions failed:', { code: pgErrorCode(err) });
+      res.status(500).json({ error: 'Failed to load the admin actions' });
     }
   });
 

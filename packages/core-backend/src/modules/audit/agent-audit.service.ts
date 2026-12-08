@@ -2,7 +2,7 @@ import { and, count, desc, eq, isNotNull, isNull, lt, max, min, or, type SQL } f
 import { parseRetentionWindow } from '@bevel-software/platform-shared';
 import { logger } from '../../shared/logging.js';
 import type { Database } from '../database/index.js';
-import { agentConnections, agentEvents, externalApiKeys, oauthTokens, users } from '../database/index.js';
+import { adminActions, agentConnections, agentEvents, externalApiKeys, oauthTokens, pgErrorCode, users } from '../database/index.js';
 import type { IExternalApiKeyService } from '../tool-auth/index.js';
 import { describeConnectionChoices, type ConnectedAs, type IBots } from '../bots/index.js';
 import {
@@ -11,6 +11,9 @@ import {
   isUuid,
   pagePrincipalId,
   parsePagePrincipalId,
+  type AdminActionInput,
+  type AdminActionKind,
+  type AdminActionPage,
   type AgentEventInput,
   type AgentEventPage,
   type AgentEventView,
@@ -18,6 +21,7 @@ import {
   type AuditPrincipal,
   type AuditPrincipalRef,
   type AuditScope,
+  type IAdminActionLog,
   type IAgentAuditService,
   type IAgentConnectionStatus,
   type IAgentEventRecorder,
@@ -46,7 +50,7 @@ const PRUNE_INTERVAL_MS = 60 * 60_000;
  * so their summary shape (kind, revoked-by, …) has exactly one definition.
  */
 export class AgentAuditService
-  implements IAgentAuditService, IAgentEventRecorder, IAgentConnectionStatus, IAgentLastCalls
+  implements IAgentAuditService, IAgentEventRecorder, IAgentConnectionStatus, IAgentLastCalls, IAdminActionLog
 {
   private lastPruneAt = 0;
 
@@ -87,9 +91,84 @@ export class AgentAuditService
   }
 
   /**
-   * Sweep events older than the retention window — at most once per hour per
-   * process, best-effort, never awaited by a caller. A deployment that keeps
-   * events forever sweeps nothing.
+   * The admin and the registration are read and written as they are now, so
+   * the entry keeps both names after either is gone. Resolves once written;
+   * never rejects (see {@link IAdminActionLog}).
+   */
+  async recordAdminAction(entry: AdminActionInput): Promise<void> {
+    try {
+      const [actor] = await this.db
+        .select({ email: users.email, name: users.name })
+        .from(users)
+        .where(eq(users.id, entry.actorUserId))
+        .limit(1);
+      if (!actor) {
+        log.warn('recording an admin action failed: the admin has no account', { action: entry.action });
+        return;
+      }
+      await this.db.insert(adminActions).values({
+        actorName: actor.name,
+        actorEmail: actor.email,
+        action: entry.action,
+        targetId: entry.target.id,
+        targetLabel: entry.target.label?.trim() ? entry.target.label : entry.target.id,
+        at: new Date(this.now()),
+      });
+    } catch (err) {
+      // The kind and code only: a driver error quotes the statement's
+      // parameters, and these carry the admin's name and address.
+      const code = pgErrorCode(err);
+      log.warn('recording an admin action failed:', {
+        action: entry.action,
+        error: err instanceof Error ? err.name : typeof err,
+        ...(code ? { code } : {}),
+      });
+      return;
+    }
+    void this.maybePrune();
+  }
+
+  async listAdminActions(page: { before?: string; limit: number }): Promise<AdminActionPage> {
+    const limit = Math.max(1, Math.min(MAX_EVENT_PAGE, Math.floor(page.limit)));
+    const cursor = page.before ? parseCursor(page.before) : null;
+    if (page.before && !cursor) throw new InvalidCursorError();
+    const rows = await this.db
+      .select({
+        id: adminActions.id,
+        action: adminActions.action,
+        actorName: adminActions.actorName,
+        actorEmail: adminActions.actorEmail,
+        target: adminActions.targetLabel,
+        at: adminActions.at,
+      })
+      .from(adminActions)
+      .where(
+        cursor
+          ? or(lt(adminActions.at, cursor.at), and(eq(adminActions.at, cursor.at), lt(adminActions.id, cursor.id)))
+          : undefined,
+      )
+      .orderBy(desc(adminActions.at), desc(adminActions.id))
+      .limit(limit + 1);
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const last = pageRows[pageRows.length - 1];
+    return {
+      actions: pageRows.map((r) => ({
+        id: r.id,
+        action: r.action as AdminActionKind,
+        actor: r.actorName.trim() ? r.actorName : r.actorEmail,
+        target: r.target,
+        at: r.at.getTime(),
+      })),
+      nextCursor: hasMore && last ? formatCursor(last.at, last.id) : null,
+    };
+  }
+
+  /**
+   * Sweep the Audit log's records older than the retention window — agent
+   * events and admin actions alike, by the one window — at most once per hour
+   * per process, best-effort, never awaited by a caller. A deployment that
+   * keeps records forever sweeps nothing.
    */
   private async maybePrune(): Promise<void> {
     const now = this.now();
@@ -102,6 +181,11 @@ export class AgentAuditService
       await this.db.delete(agentEvents).where(lt(agentEvents.at, cutoff));
     } catch (err) {
       log.warn('agent-event prune failed (non-fatal):', { err });
+    }
+    try {
+      await this.db.delete(adminActions).where(lt(adminActions.at, cutoff));
+    } catch (err) {
+      log.warn('admin-action prune failed (non-fatal):', { code: pgErrorCode(err) });
     }
   }
 

@@ -303,7 +303,7 @@ const SECTIONS: { id: SettingStatus['section']; title: string; blurb: string }[]
     id: 'audit',
     title: 'Audit log',
     blurb:
-      'The Audit log records which tools, skills and capabilities each connected agent uses. Choose how long those records are kept; unset, they are kept forever.',
+      'The Audit log records which tools, skills and capabilities each connected agent uses, and what admins did to app registrations. Choose how long those records are kept; unset, they are kept forever.',
   },
 ];
 

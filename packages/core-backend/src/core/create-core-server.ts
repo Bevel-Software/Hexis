@@ -918,6 +918,7 @@ export async function createCoreServer(
     createAppRegistrationsRoutes({
       service: core.appRegistrationsService,
       adminAccess: core.adminAccess,
+      adminActions: core.agentAuditService,
       setup: mcpAuthSetupValues({ provider: core.mcpOAuthProvider, issuerUrl: new URL(core.config.publicBackendUrl) }),
     }),
   );
