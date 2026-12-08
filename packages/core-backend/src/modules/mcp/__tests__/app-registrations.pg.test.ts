@@ -37,6 +37,8 @@ import {
 
 const ADMIN = 'admin@example.com';
 const MEMBER = 'member@example.com';
+/** The user id each of them is signed in with. */
+const USER_IDS: Record<string, string> = { [ADMIN]: 'u-1', [MEMBER]: 'u-2' };
 const DAY = 24 * 60 * 60_000;
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -69,7 +71,10 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
     app.use('/api', express.json(), (req, _res, next) => {
       // The signed-in person, as the auth middleware would set them.
       const who = req.header('x-test-user');
-      if (who) req.userEmail = who;
+      if (who) {
+        req.userEmail = who;
+        req.userId = USER_IDS[who];
+      }
       next();
     });
     const adminAccess = { isAdmin: async (email: string | undefined) => email === ADMIN };
@@ -78,6 +83,7 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
     app.use('/api', createAppRegistrationsRoutes({ service, adminAccess, setup }));
     app.use('/nokey/api', express.json(), (req, _res, next) => {
       req.userEmail = ADMIN;
+      req.userId = USER_IDS[ADMIN];
       next();
     });
     app.use('/nokey/api', createAppRegistrationsRoutes({ service: noKey, adminAccess, setup }));
@@ -505,7 +511,7 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
     }
   });
 
-  it('logs one line per action with the admin, the action, the client ID and name, and never a secret', async () => {
+  it("logs one line per action with the admin's user id, the action, the client ID and name, and never a secret or an email address", async () => {
     const made = await registerHere('Logged');
     const clientId = made.registration.clientId;
     await call('POST', `/admin/app-registrations/${clientId}/extend`);
@@ -516,12 +522,14 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
     await call('POST', `/admin/app-registrations/${clientId}/extend`, { as: MEMBER });
 
     const ours = lines.filter((l) => l.fields.module === 'app-registrations');
-    expect(ours.map((l) => [l.level, l.fields.action, l.fields.admin, l.fields.clientId, l.fields.name])).toEqual([
-      ['info', 'register', ADMIN, clientId, 'Logged'],
-      ['info', 'extend', ADMIN, clientId, 'Logged'],
-      ['info', 'new-secret', ADMIN, clientId, 'Logged'],
-      ['info', 'remove', ADMIN, clientId, 'Logged'],
+    expect(ours.map((l) => [l.level, l.fields.action, l.fields.actorUserId, l.fields.clientId, l.fields.name])).toEqual([
+      ['info', 'register', 'u-1', clientId, 'Logged'],
+      ['info', 'extend', 'u-1', clientId, 'Logged'],
+      ['info', 'new-secret', 'u-1', clientId, 'Logged'],
+      ['info', 'remove', 'u-1', clientId, 'Logged'],
     ]);
+    // Log lines carry no names or email addresses: the admin is their id.
+    expect(JSON.stringify(ours)).not.toContain('@');
     const all = JSON.stringify(lines);
     expect(all).not.toContain(made.secret);
     expect(all).not.toContain(replaced.secret);

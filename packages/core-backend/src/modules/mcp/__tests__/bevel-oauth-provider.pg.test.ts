@@ -252,6 +252,54 @@ describe.skipIf(!PG_ADMIN_URL)('refresh-token rotation, on a real Postgres', () 
     expect(loser.refresh_token).not.toBe(winner.refresh_token);
   }, PG_TEST_TIMEOUT);
 
+  it('a first sign-in whose token insert fails leaves no connection behind, and the next sign-in makes it', async () => {
+    // A sign-in finds or makes its connection in the transaction that inserts
+    // its pair. The database refuses the insert as in the case above (the
+    // minted access token's hash is one a seeded row already holds), and the
+    // connection made a statement earlier is rolled back with it.
+    const [person] = await db
+      .insert(users)
+      .values({ email: 'first@example.com', emailBidx: 'first@example.com', name: 'first' })
+      .returning({ id: users.id });
+    const client: OAuthClientInformationFull = {
+      client_id: 'client-first',
+      redirect_uris: ['https://agent.example.com/callback'],
+      token_endpoint_auth_method: 'none',
+    };
+    await db.insert(oauthClients).values({ clientId: client.client_id, redirectUris: client.redirect_uris });
+    const collider = Buffer.alloc(32, 9);
+    const { client: other, refresh: otherRefresh } = await seed('first-collider');
+    await db.insert(oauthTokens).values({
+      accessTokenHash: sha256(PREFIX + collider.toString('base64url')),
+      refreshTokenHash: sha256(`${PREFIX}r_first-collider-pair`),
+      clientId: other.client_id,
+      userId: (await rowOf(otherRefresh))!.userId,
+      scope: 'mcp',
+      expiresAt: new Date(Date.now() + HOUR),
+    });
+    /** A code as the consent step issues one, and its exchange at the token endpoint. */
+    const signIn = async () => {
+      const { redirectTo } = await provider.issueAuthCode(person!.id, { c: client.client_id, r: client.redirect_uris[0]!, cc: 'challenge' });
+      const code = new URL(redirectTo).searchParams.get('code')!;
+      return () => provider.exchangeAuthorizationCode(client, code);
+    };
+    const connections = () => db.select().from(agentConnections).where(eq(agentConnections.userId, person!.id));
+
+    const failing = await signIn();
+    forcedRandom.bytes = collider;
+    try {
+      await expectRefusedByUniqueIndex(failing());
+    } finally {
+      forcedRandom.bytes = null;
+    }
+    expect(await connections()).toEqual([]);
+    expect(await db.select().from(oauthTokens).where(eq(oauthTokens.userId, person!.id))).toEqual([]);
+
+    // The same sign-in with nothing in its way makes the one connection.
+    await expect((await signIn())()).resolves.toMatchObject({ token_type: 'Bearer' });
+    expect(await connections()).toHaveLength(1);
+  }, PG_TEST_TIMEOUT);
+
   it("a revoke ends a retired pair's access token at once, hour or no hour", async () => {
     const { client, access, refresh } = await seed('revoke');
     await provider.exchangeRefreshToken(client, refresh);

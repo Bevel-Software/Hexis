@@ -39,9 +39,14 @@ export function createAppRegistrationsRoutes(deps: {
     next();
   };
 
-  /** One line per action: who, what, which client. Never the secret. */
+  /**
+   * One line per action: who, what, which client. Never the secret. The admin
+   * is named by their user id, as the other admin actions' lines name theirs:
+   * log lines carry no names or email addresses. `name` is the registered
+   * app's, not a person's.
+   */
   const record = (req: express.Request, action: string, r: Pick<AppRegistration, 'clientId' | 'name'>) =>
-    log.info('app registration:', { admin: req.userEmail, action, clientId: r.clientId, name: r.name });
+    log.info('app registration:', { action, actorUserId: req.userId, clientId: r.clientId, name: r.name });
 
   /** The answer for a refusal the service names; anything else is a 500 with a fixed message. */
   const fail = (res: express.Response, err: unknown, what: string) => {
