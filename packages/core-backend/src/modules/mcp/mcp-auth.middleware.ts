@@ -46,6 +46,17 @@ declare global {
 }
 
 /**
+ * The MCP endpoint's 401: a `WWW-Authenticate` challenge carrying
+ * `resource_metadata` (RFC 9728), so an OAuth-capable client discovers the
+ * authorization server and starts the flow. Every 401 an MCP route answers
+ * with that invitation is sent through here.
+ */
+export function sendMcpUnauthorized(res: Response, resourceMetadataUrl: string, error: string): void {
+  res.setHeader('WWW-Authenticate', `Bearer realm="bevel-mcp", resource_metadata="${resourceMetadataUrl}"`);
+  res.status(401).json({ error });
+}
+
+/**
  * Auth middleware for the MCP endpoint. Accepts any of:
  *
  *   1. A connection key (Bearer `bevel_…`) — minted from the settings UI,
@@ -93,11 +104,7 @@ export function createMcpAuthMiddleware(
    */
   identities?: ConnectionIdentities,
 ) {
-  const wwwAuthenticate = `Bearer realm="bevel-mcp", resource_metadata="${resourceMetadataUrl}"`;
-  const unauthorized = (res: Response, error: string) => {
-    res.setHeader('WWW-Authenticate', wwwAuthenticate);
-    res.status(401).json({ error });
-  };
+  const unauthorized = (res: Response, error: string) => sendMcpUnauthorized(res, resourceMetadataUrl, error);
 
   /**
    * Hand the request on as whom its connection acts as: the person, or the

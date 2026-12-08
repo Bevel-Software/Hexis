@@ -14,7 +14,7 @@ import type { IExternalApiKeyService, InternalTokenService, ILlmUsageMeter } fro
 import { MCP_LOOPBACK_TOKEN_TTL_MS, type McpService } from './mcp.service.js';
 import type { BevelOAuthProvider } from './oauth/bevel-oauth-provider.js';
 import '../tool-auth/index.js'; // req.externalApiKeyId augmentation
-import './mcp-auth.middleware.js'; // req.mcpCallerKind augmentation
+import { sendMcpUnauthorized } from './mcp-auth.middleware.js'; // also req.mcpCallerKind augmentation
 import { isPagePath, type IAgentLastCalls } from '../audit/index.js';
 import type { IBots } from '../bots/index.js';
 import { describeConnectionChoices } from '../bots/index.js';
@@ -74,53 +74,19 @@ function pageOf(req: Request): { page: string | null } | { error: string } {
 }
 
 /**
- * Routes for the remote MCP server + the connection-key management endpoints.
+ * The MCP endpoint itself, relative to the router's mount point:
  *
- * Layout:
- *   POST   /mcp           — every client→server MCP message, each request on its own
- *   GET    /mcp           — 405: no standalone server→client stream (stateless)
- *   DELETE /mcp           — 405: there is no session to terminate (stateless)
+ *   POST   /mcp  — every client→server MCP message, each request on its own
+ *   GET    /mcp  — 405: no standalone server→client stream (stateless)
+ *   DELETE /mcp  — 405: there is no session to terminate (stateless)
  *
- *   GET    /mcp/external-api-keys         — list this user's connection keys
- *   POST   /mcp/external-api-keys         — mint a new key (returns plaintext ONCE)
- *   DELETE /mcp/external-api-keys/:id     — revoke
- *
- *   POST   /mcp/local-token               — exchange an MCP OAuth access token
- *                                           for a loopback internal token
- *   POST   /mcp/page-refusals             — record a page's call its viewer
- *                                           refused (session only)
- *
- * The `/mcp` POST accepts either a connection key or a JWT/OAuth token (see
- * McpAuthMiddleware). The `/mcp/external-api-keys/*` endpoints accept only the JWT —
- * minting/revoking via a connection key would let a leaked key roll itself
- * over and stay alive forever. `/mcp/local-token` accepts ONLY an MCP OAuth
- * access token — every other credential already opens the surface it bridges to.
+ * `auth` runs ahead of the POST handler and must leave `req.userId` set
+ * (McpAuthMiddleware, plus whatever a mount narrows it with). The one
+ * implementation behind both core's own `/api/mcp` ({@link createMcpRoutes})
+ * and the remote callers' ({@link createRemoteMcpRoutes}).
  */
-export function createMcpRoutes(
-  mcpService: McpService,
-  externalApiKeyService: IExternalApiKeyService,
-  mcpAuthMiddleware: RequestHandler,
-  jwtAuthMiddleware: RequestHandler,
-  llmUsageService: ILlmUsageMeter,
-  internalTokens: InternalTokenService,
-  oauthProvider: BevelOAuthProvider,
-  // RFC 9728 pointer carried on this router's own 401 challenges (the
-  // local-token exchange), same value McpAuthMiddleware advertises.
-  resourceMetadataUrl: string,
-  /**
-   * Each key's last recorded call (`modules/audit`), which the key list
-   * shows as its "last used", computed as the Audit log computes it.
-   */
-  lastCalls: IAgentLastCalls,
-  /**
-   * The "Connect as" choices a key may be minted as (`modules/bots`).
-   * Absent: keys are minted as Myself only, and no choices are listed.
-   */
-  bots?: Pick<IBots, 'choicesFor' | 'actAs' | 'resolveConnections'>,
-): express.Router {
+export function createMcpEndpointRoutes(mcpService: McpService, ...auth: RequestHandler[]): express.Router {
   const router = express.Router();
-
-  // ── MCP transport (stateless) ──────────────────────────────────────────
 
   /**
    * One request, one MCP server, one transport — and nothing kept afterwards.
@@ -141,7 +107,7 @@ export function createMcpRoutes(
    * response stream. The server and transport are closed when the response
    * closes — finished, or abandoned by the client mid-call.
    */
-  router.post('/mcp', mcpAuthMiddleware, async (req, res) => {
+  router.post('/mcp', ...auth, async (req, res) => {
     const named = pageOf(req);
     if ('error' in named) {
       jsonRpcError(res, 400, TRANSPORT_ERROR, named.error);
@@ -220,6 +186,57 @@ export function createMcpRoutes(
   };
   router.get('/mcp', methodNotAllowed);
   router.delete('/mcp', methodNotAllowed);
+
+  return router;
+}
+
+/**
+ * Routes for the remote MCP server + the connection-key management endpoints,
+ * as core's own server mounts them under `/api`.
+ *
+ * Layout:
+ *   POST/GET/DELETE /mcp                 — the endpoint ({@link createMcpEndpointRoutes})
+ *
+ *   GET    /mcp/external-api-keys        — list this user's connection keys
+ *   POST   /mcp/external-api-keys         — mint a new key (returns plaintext ONCE)
+ *   DELETE /mcp/external-api-keys/:id     — revoke
+ *
+ *   POST   /mcp/local-token               — exchange an MCP OAuth access token
+ *                                           for a loopback internal token
+ *   POST   /mcp/page-refusals             — record a page's call its viewer
+ *                                           refused (session only)
+ *
+ * The `/mcp` POST accepts either a connection key or a JWT/OAuth token (see
+ * McpAuthMiddleware). The `/mcp/external-api-keys/*` endpoints accept only the JWT —
+ * minting/revoking via a connection key would let a leaked key roll itself
+ * over and stay alive forever. `/mcp/local-token` accepts ONLY an MCP OAuth
+ * access token — every other credential already opens the surface it bridges to.
+ */
+export function createMcpRoutes(
+  mcpService: McpService,
+  externalApiKeyService: IExternalApiKeyService,
+  mcpAuthMiddleware: RequestHandler,
+  jwtAuthMiddleware: RequestHandler,
+  llmUsageService: ILlmUsageMeter,
+  internalTokens: InternalTokenService,
+  oauthProvider: BevelOAuthProvider,
+  // RFC 9728 pointer carried on this router's own 401 challenges (the
+  // local-token exchange), same value McpAuthMiddleware advertises.
+  resourceMetadataUrl: string,
+  /**
+   * Each key's last recorded call (`modules/audit`), which the key list
+   * shows as its "last used", computed as the Audit log computes it.
+   */
+  lastCalls: IAgentLastCalls,
+  /**
+   * The "Connect as" choices a key may be minted as (`modules/bots`).
+   * Absent: keys are minted as Myself only, and no choices are listed.
+   */
+  bots?: Pick<IBots, 'choicesFor' | 'actAs' | 'resolveConnections'>,
+): express.Router {
+  const router = express.Router();
+
+  router.use(createMcpEndpointRoutes(mcpService, mcpAuthMiddleware));
 
   /**
    * A call a page asked to make and its viewer refused. It never ran, so it
@@ -418,11 +435,7 @@ export function createMcpRoutes(
    * Response: `{ token, expiresInMs }`.
    */
   router.post('/mcp/local-token', async (req, res) => {
-    const wwwAuthenticate = `Bearer realm="bevel-mcp", resource_metadata="${resourceMetadataUrl}"`;
-    const unauthorized = (error: string) => {
-      res.setHeader('WWW-Authenticate', wwwAuthenticate);
-      res.status(401).json({ error });
-    };
+    const unauthorized = (error: string) => sendMcpUnauthorized(res, resourceMetadataUrl, error);
 
     const header = req.headers.authorization;
     if (!header || !header.toLowerCase().startsWith('bearer ')) {

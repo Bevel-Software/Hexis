@@ -23,9 +23,10 @@ import '../auth/index.js'; // Express Request augmentation
  * panel. Two routers, with deliberately different auth stories:
  *
  *  - {@link createEmbedRoutes} (mounted at the app root, ahead of the JWT
- *    middleware): the connector's shared-secret mint, and the TOKEN-ONLY data
- *    routes the SPA `/embed` page calls. Also stamps the framing headers on
- *    the two SPA routes.
+ *    middleware): the connector's shared-secret mint
+ *    ({@link createEmbedTokenRoutes}, which a host may also mount alone), and
+ *    the TOKEN-ONLY data routes the SPA `/embed` page calls. Also stamps the
+ *    framing headers on the two SPA routes.
  *  - {@link createEmbedLinkRoutes} (mounted under the JWT middleware): links
  *    the viewer's outside account to their just-authenticated Hexis user.
  *
@@ -94,32 +95,7 @@ export function createEmbedRoutes(embedService: IEmbedService): express.Router {
   });
 
   // ── the connector's mint (server-to-server, shared secret) ───────────────
-  router.post('/api/embed/token', async (req, res) => {
-    if (!embedService.sharedSecretConfigured()) {
-      res.status(404).json({ error: 'The shared-secret mint is not configured' });
-      return;
-    }
-    if (!embedService.verifySharedSecret(req.header('x-embed-secret') ?? undefined)) {
-      res.status(401).json({ error: 'Invalid embed secret' });
-      return;
-    }
-    const b = req.body as { accountId?: unknown; email?: unknown; reference?: unknown };
-    if (typeof b?.accountId !== 'string' || typeof b?.reference !== 'string') {
-      res.status(400).json({ error: 'accountId and reference are required' });
-      return;
-    }
-    try {
-      res.json(
-        await embedService.mintToken({
-          accountId: b.accountId,
-          email: typeof b.email === 'string' ? b.email : undefined,
-          reference: b.reference,
-        }),
-      );
-    } catch (err) {
-      sendJsonError(res, err);
-    }
-  });
+  router.use(createEmbedTokenRoutes({ embedService }));
 
   // ── token-only data routes ───────────────────────────────────────────────
 
@@ -194,6 +170,50 @@ export function createEmbedRoutes(embedService: IEmbedService): express.Router {
   router.post('/api/embed/propose', contentHandler(async (token, content) =>
     embedService.propose(token, content),
   ));
+
+  return router;
+}
+
+/**
+ * The connector's mint, and nothing else: `POST /api/embed/token`, which the
+ * Atlassian connector's SERVER calls with the shared secret. 404 while no
+ * secret is configured, 401 on a wrong one. A host may mount it alone at the
+ * root of an app of its own (a public entry, say, in front of a private app);
+ * the embed page and its data routes, which the person's browser calls, stay
+ * in {@link createEmbedRoutes}, which serves this one too. Parses its own JSON
+ * body. Takes `core` as a host has it.
+ */
+export function createEmbedTokenRoutes(core: {
+  embedService: Pick<IEmbedService, 'sharedSecretConfigured' | 'verifySharedSecret' | 'mintToken'>;
+}): express.Router {
+  const { embedService } = core;
+  const router = express.Router();
+  router.post('/api/embed/token', express.json(), async (req, res) => {
+    if (!embedService.sharedSecretConfigured()) {
+      res.status(404).json({ error: 'The shared-secret mint is not configured' });
+      return;
+    }
+    if (!embedService.verifySharedSecret(req.header('x-embed-secret') ?? undefined)) {
+      res.status(401).json({ error: 'Invalid embed secret' });
+      return;
+    }
+    const b = req.body as { accountId?: unknown; email?: unknown; reference?: unknown };
+    if (typeof b?.accountId !== 'string' || typeof b?.reference !== 'string') {
+      res.status(400).json({ error: 'accountId and reference are required' });
+      return;
+    }
+    try {
+      res.json(
+        await embedService.mintToken({
+          accountId: b.accountId,
+          email: typeof b.email === 'string' ? b.email : undefined,
+          reference: b.reference,
+        }),
+      );
+    } catch (err) {
+      sendJsonError(res, err);
+    }
+  });
 
   return router;
 }

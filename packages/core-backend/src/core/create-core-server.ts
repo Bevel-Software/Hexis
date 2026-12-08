@@ -27,7 +27,7 @@ import { createAccessRequestRoutes } from '../modules/access/access-requests.rou
 import { AccessRequestsService } from '../modules/access/access-requests.service.js';
 import { createMcpRoutes } from '../modules/mcp/mcp.routes.js';
 import { createOAuthConsentRoutes } from '../modules/mcp/oauth/oauth-consent.routes.js';
-import { createMcpAuthRouter } from '../modules/mcp/oauth/mcp-auth-router.js';
+import { createMcpAuthRouter, mcpAuthServerUrls } from '../modules/mcp/oauth/mcp-auth-router.js';
 import { createManualRoutes } from '../modules/tool-registry/manual.routes.js';
 import {
   createToolHintsAgentRoutes,
@@ -321,17 +321,12 @@ export async function createCoreServer(
    * A constant rather than the same expression written twice. The frontend
    * carried the two-places version of this bug for a long time — six inline
    * sites each rebuilding the address, held together by a docstring asserting
-   * they could not diverge — and a comment is not a mechanism.
-   *
-   * Userinfo is STRIPPED: a `PUBLIC_BACKEND_URL` spelled with `user:pass@`
-   * (a basic-auth proxy in front of the deployment, say) would otherwise be
-   * republished verbatim by the unauthenticated `/api/config` below — a
-   * credential handed to any caller. The address is ours to publish; the
-   * credential never was.
+   * they could not diverge — and a comment is not a mechanism. It comes from
+   * `mcpAuthServerUrls`, the derivation a host's remote-caller app uses too
+   * (it strips userinfo; see there).
    */
-  const mcpResourceUrl = new URL('/api/mcp', core.config.publicBackendUrl);
-  mcpResourceUrl.username = '';
-  mcpResourceUrl.password = '';
+  const mcpAuthUrls = mcpAuthServerUrls(core.config.publicBackendUrl);
+  const mcpResourceUrl = mcpAuthUrls.resourceServerUrl;
   /** The remote-sync address the setup status publishes for admins to paste into a hook. */
   const syncUrl = new URL('/api/sync', core.config.publicBackendUrl);
   syncUrl.username = '';
@@ -445,11 +440,7 @@ export async function createCoreServer(
   // navigations; the user attaches to the flow at the JWT/cookie-authed
   // consent routes below. Must sit before the prod SPA catch-all or the
   // .well-known documents would be swallowed by index.html.
-  app.use(createMcpAuthRouter({
-    provider: core.mcpOAuthProvider,
-    issuerUrl: new URL(core.config.publicBackendUrl),
-    resourceServerUrl: mcpResourceUrl,
-  }));
+  app.use(createMcpAuthRouter({ provider: core.mcpOAuthProvider, ...mcpAuthUrls }));
 
   // Un-authed overlay surfaces (e.g. connector OAuth callbacks hit by a
   // provider's browser redirect with no Authorization header).

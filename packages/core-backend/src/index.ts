@@ -9,6 +9,24 @@
  *   - `createCoreServices(config, ports)`    — construct every core service
  *   - `createCoreServer(core, ext, opts)`    — the Express app (fixed mount order)
  *
+ * Routes a host may mount ALONE, on an app of its own, for callers that are
+ * another service's servers (a public entry in front of a private app).
+ * Each takes the `core` from `createCoreServices`, is built from the same
+ * handlers `createCoreServer` serves, and is mounted at the app root:
+ *   - `createRemoteMcpRoutes(core)` — a remote MCP client's calls:
+ *     `POST /api/mcp` (OAuth access token or connection key; a browser
+ *     session is refused 401), `GET`/`DELETE /api/mcp` (405), the two OAuth
+ *     metadata documents under `/.well-known/`, and `/register`, `/token`,
+ *     `/revoke`. NOT `/authorize`, the consent routes, the connection-key
+ *     routes or any other `/api/mcp/*` route: those run in the person's
+ *     browser and stay on `createCoreServer`'s app, which must answer under
+ *     the same host name (the metadata names one address for all of them).
+ *     Behind a proxy, set `trust proxy` on the host's app as core does: the
+ *     OAuth endpoints rate-limit per `req.ip`.
+ *   - `createEmbedTokenRoutes(core)` — the Atlassian connector's
+ *     `POST /api/embed/token` (shared secret), and nothing else: the embed
+ *     page and its data routes stay on `createCoreServer`'s app.
+ *
  * Importing this package ALSO applies the global Express `Request`
  * augmentation (`req.userId` / `req.userEmail` / token payloads) — the
  * middleware modules re-exported below carry the `declare global` blocks, so
@@ -26,6 +44,8 @@ export {
   type ServerExtensions,
   type ToolSurfaceCtx,
 } from './core/create-core-server.js';
+export { createRemoteMcpRoutes, type RemoteMcpRoutesDeps } from './modules/mcp/remote-mcp.routes.js';
+export { createEmbedTokenRoutes } from './modules/embed/embed.routes.js';
 export type { AppRole } from './modules/access/index.js';
 export { noopRecoveryAgent, type BotDirectoryCollaborators, type CorePorts } from './core/core-ports.js';
 // Logging: the contract, the slot a shell installs its sink into, and the
