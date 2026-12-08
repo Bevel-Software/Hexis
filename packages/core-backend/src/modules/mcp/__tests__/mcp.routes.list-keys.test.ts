@@ -77,7 +77,11 @@ describe('GET /mcp/external-api-keys', () => {
     expect(keys.listForUser).toHaveBeenCalledWith('user-A');
     expect(fake.where).toHaveLength(1);
     const { sql, params } = new PgDialect().sqlToQuery(fake.where[0]!);
-    expect({ sql, params }).toEqual({ sql: '"agent_events"."user_id" = $1', params: ['user-A'] });
+    // ... and of the listed keys only, not every event of their history.
+    expect({ sql, params }).toEqual({
+      sql: '("agent_events"."user_id" = $1 and "agent_events"."key_id" in ($2, $3))',
+      params: ['user-A', 'k-called', 'k-pulled'],
+    });
   });
 
   it("answers a failed read with a fixed error, never the database's own message", async () => {

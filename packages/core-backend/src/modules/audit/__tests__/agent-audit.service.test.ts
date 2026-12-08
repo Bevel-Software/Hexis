@@ -351,31 +351,40 @@ describe('AgentAuditService: last used is the last recorded call', () => {
     expect(rows.map((r) => r.id)).toEqual(['c-busy', 'k-1', 'c-chatty']);
   });
 
-  it("lastCalls answers each key's and connection's newest event, the instant the list shows", async () => {
+  it("lastCalls answers each named key's newest event, the instant the list shows, and reads no other events", async () => {
     const events = [
       { keyId: 'k-1', connectionId: null, n: 2, last: new Date(FOUR_DAYS_AGO) },
+      { keyId: 'k-2', connectionId: null, n: 1, last: new Date(NOW - DAY) },
+      // A connection's and a page's events are not a key's: never answered.
       { keyId: null, connectionId: 'c-1', n: 3, last: new Date(NOW - DAY) },
-      // A page's events carry neither id.
       { keyId: null, connectionId: null, n: 4, last: new Date(NOW) },
     ];
     const { service, captured } = makeService([events]);
-    const last = await service.lastCalls(ALICE.id);
+    const last = await service.lastCalls(ALICE.id, ['k-1', 'k-2']);
     // A Map compares by its entries, whatever order the database grouped them in.
     expect(last).toEqual(
       new Map([
-        ['c-1', NOW - DAY],
         ['k-1', FOUR_DAYS_AGO],
+        ['k-2', NOW - DAY],
       ]),
     );
-    // Only the asking person's events are read.
-    expect(render(captured.where[0])).toEqual({ sql: '"agent_events"."user_id" = $1', params: [ALICE.id] });
+    // Only the asking person's events of the named keys are read, not their whole history.
+    expect(render(captured.where[0])).toEqual({
+      sql: '("agent_events"."user_id" = $1 and "agent_events"."key_id" in ($2, $3))',
+      params: [ALICE.id, 'k-1', 'k-2'],
+    });
 
     const rows = await listWith({
-      connections: [{ connection: connection({ id: 'c-1' }), user: ALICE }],
-      keys: [key({ id: 'k-1' })],
+      keys: [key({ id: 'k-1' }), key({ id: 'k-2' })],
       events,
     });
     for (const row of rows) expect(row.lastUsedAt).toBe(last.get(row.id));
+  });
+
+  it('lastCalls with no keys answers nothing and reads nothing', async () => {
+    const { service, captured } = makeService([]);
+    expect(await service.lastCalls(ALICE.id, [])).toEqual(new Map());
+    expect(captured.where).toHaveLength(0);
   });
 });
 
