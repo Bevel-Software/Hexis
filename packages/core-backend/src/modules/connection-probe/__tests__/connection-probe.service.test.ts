@@ -6,6 +6,7 @@ import type {
   ToolProbeTarget,
 } from '../../tool-manuals/index.js';
 import type { ISecretsVaultService } from '../../secrets-vault/index.js';
+import { utcpNamespacedKey } from '../../../shared/utcp-namespace.js';
 
 /**
  * The three-way verdict is the whole point of this module, and the line that
@@ -164,6 +165,57 @@ describe('ConnectionProbeService: what the probe concludes', () => {
     expect(r?.status).toBe('unverifiable');
     expect(r?.detail).toMatch(/isn't set yet/);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  describe('a variable the vault does not hold is not set, whatever the environment holds', () => {
+    const MADE_UP = 'made-up-value-7f3a';
+    const saved = new Map<string, string | undefined>();
+    const setEnv = (key: string) => {
+      if (!saved.has(key)) saved.set(key, process.env[key]);
+      process.env[key] = MADE_UP;
+    };
+    afterEach(() => {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      saved.clear();
+    });
+
+    it.each(['acme', 'ACME', 'acme_remote'])('a declared probe of %s', async (name) => {
+      setEnv(utcpNamespacedKey(name, 'API_KEY'));
+      const svc = build({ name, type: 'http', healthCheck: DECLARED_PROBE }, async () => null);
+
+      const r = await svc.probe('u1', 'a@b.c', name);
+
+      expect(r?.status).toBe('unverifiable');
+      expect(r?.detail).toMatch(/isn't set yet/);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("an mcp.json server's url", async () => {
+      setEnv(utcpNamespacedKey('acme', 'HOST'));
+      const svc = build({ type: 'mcp', callTemplate: TEMPLATED_HOST }, async () => null);
+
+      const r = await svc.probe('u1', 'a@b.c', 'acme');
+
+      expect(r?.status).toBe('unverifiable');
+      expect(r?.detail).toMatch(/isn't set yet/);
+      expect(registerManualMock).not.toHaveBeenCalled();
+    });
+
+    it('a vault lookup that fails', async () => {
+      setEnv(utcpNamespacedKey('acme', 'API_KEY'));
+      const svc = build({ type: 'http', healthCheck: DECLARED_PROBE }, async () => {
+        throw new Error('vault unavailable');
+      });
+
+      const r = await svc.probe('u1', 'a@b.c', 'acme');
+
+      expect(r?.status).toBe('unverifiable');
+      expect(r?.detail).toMatch(/isn't set yet/);
+      expect(fetch).not.toHaveBeenCalled();
+    });
   });
 
   it('is unverifiable, not ok, for an http tool that declares no probe', async () => {

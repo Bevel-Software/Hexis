@@ -696,20 +696,15 @@ export class ConnectionProbeService implements IConnectionProbeService {
 
     const values = new Map<string, string>();
     for (const name of names) {
-      let value = await this.secretsVault.resolve(userId, utcpNamespacedKey(manualName, name));
-      if (value === null) {
-        // UTCP keeps `process.env` as its LAST resolution tier, so a real
-        // call can resolve what the vault does not hold (a deployment-level
-        // variable). The probe must test the request the call would send —
-        // and the SDK's `_getVariable` builds ONE `effectiveKey` (the
-        // namespace with doubled underscores plus the variable, exactly
-        // `utcpNamespacedKey`) and consults every tier, env included, under
-        // that single spelling. No bare-name lookup here: an env var under a
-        // spelling the call never reads would have the probe testing a
-        // request no call sends.
-        value = process.env[utcpNamespacedKey(manualName, name)] ?? null;
-      }
-      if (value === null) throw new Error(`\${${name}} isn't set yet, so there was nothing to test.`);
+      // The key a real call looks up (`utcpNamespacedKey` builds the SDK's
+      // `effectiveKey`), in the one place a real call finds it: the vault.
+      // A lookup that fails is "not set" as well, as it is for a real call.
+      const key = utcpNamespacedKey(manualName, name);
+      const value = await this.secretsVault.resolve(userId, key).catch((err: unknown) => {
+        log.warn(`resolve failed for key=${key}: ${err instanceof Error ? err.message : String(err)}`);
+        return null;
+      });
+      if (!value) throw new Error(`\${${name}} isn't set yet, so there was nothing to test.`);
       values.set(name, value);
       redactor?.remember(value);
     }
