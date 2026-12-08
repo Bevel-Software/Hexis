@@ -216,6 +216,20 @@ interface RefusedManual {
  */
 const emptyScan = (): ScanResult => ({ manuals: [], invalid: [], refused: [] });
 
+/**
+ * What a manual that lost a namespace clash is told. That the namespace is
+ * taken, possibly by a manual the writer cannot see, is the one thing this
+ * says, and is a decided exception to "A Guard's Answer Is a Disclosure" (Juan
+ * Viera, 2026-12-07): no owner, folder, path, name or content of the other
+ * manual. Neither the manual's name nor the namespace it resolved to is
+ * repeated: both are the author's text put through a transform, and a reason
+ * carries none of it (see `describeManualFault`). `path` says which file, and
+ * the rule says what to look for in it.
+ */
+const NAMESPACE_TAKEN =
+  'this manual resolves to a secret-variable namespace another manual already uses, ' +
+  'possibly one you cannot see — rename this one. Names differing only in `-` vs `_` share one namespace.';
+
 const manualSerializer = new UtcpManualSerializer();
 const callTemplateSerializer = new CallTemplateSerializer();
 // `findRequiredVariables` is a pure walk — one shared instance is fine.
@@ -1017,10 +1031,13 @@ export class ToolManualService implements IToolManualService {
    * ONE FILE'S FAULT IS ONE FILE'S FAULT. Every per-manual step below is
    * contained — read, parse, validate, and the namespace dedup — so the answer
    * is always "here is every manual that parses, and here is what the rest got
-   * wrong". There is no path through this loop on which a single bad `.tool`
-   * costs the catalog a manual that is fine, and nothing is remembered between
-   * calls: a refusal lives only in the scan it came from, so a fixed file is a
-   * valid manual on the very next scan.
+   * wrong". A bad file costs the catalog no other manual, with one exception:
+   * a namespace claim stands. A shared manual the parse refused but that still
+   * says which manual it is keeps its namespace, so a personal manual of that
+   * namespace is left out, however valid, for as long as the claim stands
+   * (see `inClaimOrder`). Nothing is remembered between calls: a refusal lives
+   * only in the scan it came from, so a fixed file is a valid manual on the
+   * very next scan.
    */
   private async scanDisk(
     branch: string = this.kb.defaultBranch,
@@ -1122,8 +1139,8 @@ export class ToolManualService implements IToolManualService {
     // The manual name (= its id) is the UTCP variable namespace secrets bind to, so
     // it must be unique. A collision is REFUSED — not auto-suffixed, which would
     // silently rebind a configured secret to a different file. The winner is
-    // deterministic (files scanned in sorted path order); the shared `dedupeById`
-    // is the one dedup rule across tools and skills.
+    // deterministic (see `inClaimOrder`); the shared `dedupeById` is the one
+    // dedup rule across tools and skills.
     // Deduped by NAMESPACE, not by name. The comment below has always said the
     // id is the secret-variable namespace and must be unique — but the check
     // compared raw names, and the two are not the same function. Namespacing
@@ -1132,24 +1149,11 @@ export class ToolManualService implements IToolManualService {
     // cannot contain a hyphen, but an mcp.json server name can, so the pair is
     // reachable — and the consequence is that two manuals share one set of
     // vault keys, with either able to resolve the other's secrets.
-    const manuals = dedupeById(await this.firstLandedFirst(wsId, parsed, invalid), (m) => utcpNamespacePrefix(m.name), (m) =>
+    const manuals = dedupeById(await this.inClaimOrder(wsId, parsed, refused, invalid), (m) => utcpNamespacePrefix(m.name), (m) =>
       // A collision drops a manual from every surface just as surely as a parse
       // error does, so it is reported the same way rather than only reaching a
       // log that nobody browsing the catalog can see.
-      invalid.push({
-        path: m.path,
-        // That the namespace is taken, possibly by a manual the writer cannot
-        // see, is the one thing this says, and is a decided exception to "A
-        // Guard's Answer Is a Disclosure" (Juan Viera, 2026-12-07): no owner,
-        // folder, path, name or content of the other manual.
-        // Neither the manual's name nor the namespace it resolved to is
-        // repeated: both are the author's text put through a transform, and a
-        // reason carries none of it (see `describeManualFault`). `path` says
-        // which file, and the rule says what to look for in it.
-        reason:
-          'this manual resolves to a secret-variable namespace another manual already uses, ' +
-          'possibly one you cannot see — rename this one. Names differing only in `-` vs `_` share one namespace.',
-      }),
+      invalid.push({ path: m.path, reason: NAMESPACE_TAKEN }),
     );
     // Sorted so the refused set is a stable VALUE: the change-detecting log
     // below compares one scan against the last, and two orderings of the same
@@ -1163,37 +1167,67 @@ export class ToolManualService implements IToolManualService {
   }
 
   /**
-   * `parsed`, with every namespace clash between two PEOPLE's personal
-   * folders settled by who claimed it first, ready for the first-wins dedup.
+   * `parsed`, with every namespace clash put in the order the first-wins
+   * dedup keeps, ready for it.
    *
    * The namespace is global — the vault keys a manual's secrets by it — so
-   * two such manuals cannot both be served: the second would resolve the
-   * secrets the first one's owner set. Path order used to pick, and a
-   * newcomer whose folder sorted first took an existing tool away from its
-   * owner. Now the manual whose file has declared the namespace longest keeps
-   * it, and the newcomer is refused, reported at its own path only (see the
-   * dedup's reason), which names nobody. The claim is dated, not the file: a
-   * server added to an old `mcp.json`, or an id edited into an old `.tool`,
-   * is a newcomer from that commit on. Personal manuals change places only
-   * among themselves: a clash involving a shared manual keeps its path order.
+   * two manuals of one namespace cannot both be served: the one served
+   * resolves the secrets set under it. Two rules pick it:
    *
-   * When the history cannot be read, every manual of such a clash is refused
-   * for this scan: serving the wrong one would hand it the other's secrets.
+   * - A manual outside every personal plugin keeps its namespace against
+   *   every personal manual, whatever the file kinds, the paths, or which
+   *   landed first. Among shared manuals the walk's order stands (every
+   *   `mcp.json` server before every `.tool`, then path order). A shared
+   *   manual the parse refused but that still says which manual it is (in
+   *   `refused`) keeps it too: a typo in the shared file takes its tool
+   *   offline, never hands its namespace, and the secrets set under it, to
+   *   a personal manual. A shared file that no longer says which manual it
+   *   is (not readable, not parseable at all) claims nothing.
+   * - Among personal manuals of two or more PEOPLE, the one whose file has
+   *   declared the namespace longest keeps it. The claim is dated, not the
+   *   file: a server added to an old `mcp.json`, or an id edited into an old
+   *   `.tool`, is a newcomer from that commit on. Within one person's plugin
+   *   the walk's order stands.
+   *
+   * Every manual not kept is refused, reported at its own path only (see the
+   * dedup's reason), which names nobody.
+   *
+   * When the history cannot be read, every manual of a clash between people
+   * is refused for this scan: serving the wrong one would hand it the other's
+   * secrets. A clash with a shared manual needs no history.
    */
-  private async firstLandedFirst(
+  private async inClaimOrder(
     wsId: string,
     parsed: ToolManualDescriptor[],
+    refused: RefusedManual[],
     invalid: InvalidToolManual[],
   ): Promise<ToolManualDescriptor[]> {
-    const ownerOf = (m: ToolManualDescriptor) => personalPluginFolderOf(m.path, this.kb.layout);
+    const ownerOf = (m: { path: string }) => personalPluginFolderOf(m.path, this.kb.layout);
+    const heldByRefusedShared = new Set(
+      refused.filter((r) => ownerOf(r) === null).map((r) => utcpNamespacePrefix(r.slug)),
+    );
     const clashes = new Map<string, number[]>();
     parsed.forEach((m, i) => {
-      if (ownerOf(m) === null) return;
       const key = utcpNamespacePrefix(m.name);
       clashes.set(key, [...(clashes.get(key) ?? []), i]);
     });
     const out: (ToolManualDescriptor | null)[] = [...parsed];
     for (const [namespace, slots] of clashes) {
+      const shared = slots.filter((i) => ownerOf(parsed[i]!) === null);
+      if (shared.length === 0 && heldByRefusedShared.has(namespace)) {
+        for (const slot of slots) {
+          out[slot] = null;
+          invalid.push({ path: parsed[slot]!.path, reason: NAMESPACE_TAKEN });
+        }
+        continue;
+      }
+      if (shared.length > 0) {
+        const ordered = [...shared, ...slots.filter((i) => ownerOf(parsed[i]!) !== null)];
+        slots.forEach((slot, k) => {
+          out[slot] = parsed[ordered[k]!]!;
+        });
+        continue;
+      }
       const members = slots.map((i) => parsed[i]!);
       if (new Set(members.map(ownerOf)).size < 2) continue;
       let landed: (number | null)[];
