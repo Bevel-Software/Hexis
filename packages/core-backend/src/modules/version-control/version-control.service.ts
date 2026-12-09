@@ -307,10 +307,10 @@ class OutOfTime extends Error {
  * given, and is dropped otherwise. With `late`, an answer is returned or
  * handed to it, never both. A late failure is dropped.
  *
- * The wait is never longer than the time left when it began, plus a moment
- * (`EARLY_TIMER_GRACE_MS`), counted on the monotonic clock. So when the clock
- * is set back meanwhile, the wait runs out with the clock still short of the
- * deadline.
+ * A clock set back while waiting does not stretch the wait: the timer is
+ * re-armed for no more than a moment (`EARLY_TIMER_GRACE_MS`) past the time
+ * left when it was first set, counted on the monotonic clock. The wait can
+ * then run out with the clock still short of the deadline.
  */
 async function beforeDeadline<T>(start: () => Promise<T>, deadline: number, late?: (answer: T) => void): Promise<T> {
   if (deadline === Number.POSITIVE_INFINITY) return start();
@@ -330,8 +330,8 @@ async function beforeDeadline<T>(start: () => Promise<T>, deadline: number, late
     // A timer can fire a moment before the clock reads the deadline. A caller
     // that then asks whether the deadline has passed should get the same
     // answer, so wait the rest out. Only that moment, counted on the monotonic
-    // clock: a clock set back meanwhile does not stretch the wait, which then
-    // runs out with the clock still short of the deadline.
+    // clock: a clock set back meanwhile does not stretch the wait, which can
+    // then run out with the clock still short of the deadline.
     const expire = (): void => {
       const left = deadline - Date.now();
       const spare = budget + EARLY_TIMER_GRACE_MS - (performance.now() - started);
