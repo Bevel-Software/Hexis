@@ -73,6 +73,17 @@ function absolute(pathOrUrl: string): string {
 }
 
 /**
+ * The account-linking address with the token this view holds. The load's
+ * gated answer names the link page without a token, so that it is the same
+ * for every page the viewer may not see; the token is added here.
+ */
+function linkAddress(linkUrl: string, token: string): string {
+  const url = new URL(absolute(linkUrl), window.location.href);
+  url.searchParams.set('token', token);
+  return url.toString();
+}
+
+/**
  * ONE knowledge-base page, rendered inside somebody else's frame — an MCP
  * App's sandbox in a chat, an Atlassian issue panel.
  *
@@ -105,9 +116,9 @@ function absolute(pathOrUrl: string): string {
  */
 function embedRawPath(
   path: string,
-  view: Pick<EmbedFileView, 'workspacePath' | 'kbDirName'>,
+  view: EmbedFileView,
 ): string | undefined {
-  if (path === view.workspacePath) return undefined;
+  if (view.canRead && path === view.workspacePath) return undefined;
   const prefix = `${view.kbDirName}/`;
   return path.startsWith(prefix) ? `/${path.slice(prefix.length)}` : '/..';
 }
@@ -227,7 +238,7 @@ export function EmbedView() {
   // none — so the heading is put there, once, before that effect runs.
   const location = useLocation();
   const navigate = useNavigate();
-  const heading = view?.heading;
+  const heading = view?.canRead ? view.heading : undefined;
   useEffect(() => {
     if (!heading || location.hash) return;
     navigate({ search: location.search, hash: `#${encodeURIComponent(heading)}` }, { replace: true });
@@ -575,7 +586,7 @@ export function EmbedView() {
     return (
       <EmbedNotice>
         Sign in to see this page.{' '}
-        <EmbedLink href={view.linkUrl} onOpen={() => setAwaitingLink(true)}>
+        <EmbedLink href={linkAddress(view.linkUrl, token)} onOpen={() => setAwaitingLink(true)}>
           Link your account
         </EmbedLink>
         {awaitingLink && (
@@ -591,8 +602,8 @@ export function EmbedView() {
   if (!view.canRead) {
     return (
       <EmbedNotice>
-        You don&apos;t have access to this page.{' '}
-        <EmbedLink href={view.appUrl}>Open the knowledge base</EmbedLink> to ask an owner for it.
+        You don&apos;t have access to this page. Ask the person who shared it for access.{' '}
+        <EmbedLink href={view.appUrl}>Open the knowledge base</EmbedLink>
       </EmbedNotice>
     );
   }

@@ -1,4 +1,9 @@
+import { createHmac } from 'node:crypto';
 import type { Server } from 'node:http';
+import jwt from 'jsonwebtoken';
+import { realFileReaders } from '../../../__tests__/real-readers.js';
+import { testKbContext, TEST_BRANCH_MODEL } from '../../../__tests__/kb-context.js';
+import { EmbedService, createEmbedSealCrypto } from '../embed.service.js';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import cors from 'cors';
@@ -358,5 +363,115 @@ describe('a cross-origin caller reaches the token routes through the app-wide CO
     const res = await client.get('/api/embed/load', FOREIGN);
     expect(res.status).toBe(401);
     expect((await res.json()).error).toBe(TOKEN_REQUIRED);
+  });
+});
+
+/**
+ * The load and raw answers a viewer who may not read the page gets, through
+ * the router and the REAL service: the router must neither add to the gated
+ * answer nor let the refusal name the page.
+ */
+describe('a viewer who may not read the embedded page, through the routes', () => {
+  const KB = 'knowledge-base';
+  const PAGE = 'Secret-Plans/Merger-Target.md';
+  const files: Record<string, Buffer> = {
+    [`${KB}/${PAGE}`]: Buffer.from('# Merger\n'),
+    [`${KB}/Secret-Plans/chart.png`]: Buffer.from([1]),
+  };
+
+  function realService(opts: { linked: boolean; canRead: boolean }) {
+    return new EmbedService(
+      { jwtSecret: 'test-jwt-secret', embedSharedSecret: 'shh', publicFrontendUrl: 'https://hexis.example', kbDirName: KB },
+      testKbContext({ kbDirName: KB }),
+      {
+        getOrCreateForBranch: async (branch: string) => ({ id: encodeURIComponent(branch) }),
+        isFile: async (_id: string, wsPath: string) => files[wsPath] !== undefined,
+        readFileBinary: async (_id: string, wsPath: string) => files[wsPath]!,
+        writeFile: async () => undefined,
+        withPathTurn: async <T,>(_id: string, _p: string, op: () => Promise<T>) => op(),
+      },
+      { canRead: async () => opts.canRead, canWrite: async () => opts.canRead } as never,
+      {
+        getUserById: async () => ({ id: 'u-1', email: 'alice@bevel.software', name: 'Alice' }) as never,
+        isEmailDomainAllowed: () => true,
+        isActive: async () => true,
+      },
+      {} as never,
+      {} as never,
+      { getUserId: async () => (opts.linked ? 'u-1' : null) } as never,
+      realFileReaders(),
+      async () => undefined,
+      createEmbedSealCrypto('test-jwt-secret'),
+    );
+  }
+
+  it.each([
+    ['not linked', { linked: false, canRead: false }],
+    ['linked without read', { linked: true, canRead: false }],
+  ])('answers the load with the status alone (%s)', async (_label, opts) => {
+    const service = realService(opts);
+    const { token } = await service.mintToken({ accountId: 'acc-1', reference: `${PAGE}#terms` });
+    const client = await serve(service as never);
+    const res = await client.get(`/api/embed/load?token=${encodeURIComponent(token)}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store, private');
+    expect(await res.json()).toEqual({
+      linked: opts.linked,
+      canRead: false,
+      canWrite: false,
+      linkUrl: 'https://hexis.example/embed/link',
+      appUrl: 'https://hexis.example/',
+      kbDirName: KB,
+      branch: TEST_BRANCH_MODEL.defaultBranch,
+      content: '',
+    });
+  });
+
+  it('answers the load with the page to a viewer who may read it, as before', async () => {
+    const service = realService({ linked: true, canRead: true });
+    const { token } = await service.mintToken({ accountId: 'acc-1', reference: PAGE });
+    const client = await serve(service as never);
+    const res = await client.get(`/api/embed/load?token=${encodeURIComponent(token)}`);
+    expect(await res.json()).toMatchObject({
+      nodeName: 'Merger-Target',
+      repoRelative: PAGE,
+      workspacePath: `${KB}/${PAGE}`,
+      content: '# Merger\n',
+      contentIsText: true,
+      canRead: true,
+      linkUrl: `https://hexis.example/embed/link?token=${encodeURIComponent(token)}`,
+    });
+  });
+
+  it('refuses raw bytes with 403 in one sentence that names no path, with or without one', async () => {
+    const service = realService({ linked: true, canRead: false });
+    const { token } = await service.mintToken({ accountId: 'acc-1', reference: PAGE });
+    const client = await serve(service as never);
+    const bodies: string[] = [];
+    for (const query of ['', '&path=chart.png', '&path=%2FSecret-Plans%2Fchart.png']) {
+      const res = await client.get(`/api/embed/raw?token=${encodeURIComponent(token)}${query}`);
+      expect(res.status).toBe(403);
+      expect(res.headers.get('cache-control')).toBe('no-store, private');
+      bodies.push(await res.text());
+    }
+    expect(new Set(bodies).size).toBe(1);
+    expect(JSON.parse(bodies[0]!)).toEqual({ error: "You don't have access to this page." });
+  });
+
+  it('refuses a token whose sealed path does not open with 401 on every token route', async () => {
+    const service = realService({ linked: true, canRead: true });
+    const { token } = await service.mintToken({ accountId: 'acc-1', reference: PAGE });
+    const claims = JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString('utf8')) as Record<string, unknown>;
+    const key = createHmac('sha256', 'test-jwt-secret').update('bevel-embed-token-v1').digest('hex');
+    const forged = jwt.sign({ ...claims, seal: 'not-a-seal' }, key);
+    const client = await serve(service as never, { session: true });
+    for (const [method, path] of DATA_ROUTES) {
+      const res =
+        method === 'GET'
+          ? await client.get(`${path}?token=${encodeURIComponent(forged)}`)
+          : await client.post(path, { token: forged, content: 'x' });
+      expect(res.status, `${method} ${path}`).toBe(401);
+    }
+    expect((await client.post('/api/embed/link', { token: forged })).status).toBe(401);
   });
 });

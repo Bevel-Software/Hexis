@@ -6,7 +6,7 @@ import type { FileReaderRegistry } from '../modules/workspace/index.js';
 import type { CorePorts } from './core-ports.js';
 import type { IAccountLinkService } from '../modules/embed/account-link.service.js';
 import type { EmbedAuthPort, EmbedWorkspacePort } from '../modules/embed/embed.interface.js';
-import { EmbedService, type EmbedConfig } from '../modules/embed/embed.service.js';
+import { EmbedService, createEmbedSealCrypto, type EmbedConfig } from '../modules/embed/embed.service.js';
 
 /** What the composition root hands the embed: the services it reads and writes through. */
 export interface EmbedComposition {
@@ -45,6 +45,7 @@ export function composeEmbedService(deps: EmbedComposition, ports: Pick<CorePort
     deps.accountLinks,
     deps.readers,
     deps.validateWrite,
+    createEmbedSealCrypto(deps.config.jwtSecret),
     ports.embedNodeIdResolver ?? null,
   );
 }
