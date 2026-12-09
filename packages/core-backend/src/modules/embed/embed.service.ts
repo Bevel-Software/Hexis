@@ -94,7 +94,7 @@ interface SignedEmbedClaims {
   scope: 'embed';
   kind: 'user' | 'atlassian';
   sub: string;
-  /** The place, sealed: a {@link SealedPlace} as JSON, encrypted by {@link TokenCrypto} under the seal key. */
+  /** The place, sealed: a {@link SealedPlace} as JSON, encrypted by the seal cipher ({@link createEmbedSealCrypto}). */
   seal: string;
 }
 
@@ -114,6 +114,17 @@ interface ResolvedIdentity {
   canWrite: boolean;
 }
 
+/**
+ * The cipher that seals a token's path and heading: TokenCrypto under a key
+ * derived from the JWT secret (HMAC under a label of its own), so it is never
+ * the signing key nor the session secret. The label is part of the token
+ * format, like the signing label. The composition root builds it and hands it
+ * to {@link EmbedService}.
+ */
+export function createEmbedSealCrypto(jwtSecret: string): TokenCrypto {
+  return new TokenCrypto(createHmac('sha256', jwtSecret).update('bevel-embed-path-seal-v1').digest('hex'));
+}
+
 export class EmbedService implements IEmbedService {
   /**
    * Embed tokens are signed with a key DERIVED from the JWT secret (HMAC with
@@ -123,12 +134,6 @@ export class EmbedService implements IEmbedService {
    * token, so it does not change.
    */
   private readonly signingKey: string;
-  /**
-   * The key that seals the path and heading inside a token, derived the same way under a
-   * label of its own, so it is never the signing key nor the session secret.
-   * Part of the token format, like the signing label.
-   */
-  private readonly sealKey: TokenCrypto;
 
   constructor(
     private readonly config: EmbedConfig,
@@ -147,15 +152,14 @@ export class EmbedService implements IEmbedService {
      * puts bytes on disk without one, so the gate is asked here first.
      */
     private readonly validateWrite: WriteValidator,
+    /** Seals the path and heading inside a token: {@link createEmbedSealCrypto}. */
+    private readonly sealCrypto: TokenCrypto,
     /** See {@link EmbedNodeIdResolver} — core has none, so core refuses an id reference. */
     private readonly resolveNodeId: EmbedNodeIdResolver | null = null,
   ) {
     this.signingKey = createHmac('sha256', config.jwtSecret)
       .update('bevel-embed-token-v1')
       .digest('hex');
-    this.sealKey = new TokenCrypto(
-      createHmac('sha256', config.jwtSecret).update('bevel-embed-path-seal-v1').digest('hex'),
-    );
   }
 
   // ── mint ───────────────────────────────────────────────────────────────────
@@ -746,15 +750,15 @@ export class EmbedService implements IEmbedService {
     return { scope: 'embed', kind: c.kind, sub: c.sub, repoRelative, slug };
   }
 
-  /** Seal a token's place under the seal key (AES-256-GCM, a fresh IV each time). */
+  /** Seal a token's place with the seal cipher (AES-256-GCM, a fresh IV each time). */
   private seal(place: SealedPlace): string {
-    return this.sealKey.encrypt(JSON.stringify(place));
+    return this.sealCrypto.encrypt(JSON.stringify(place));
   }
 
   /** Open a seal, or null when it does not open: altered, malformed, or sealed under another key. */
   private open(seal: string): SealedPlace | null {
     try {
-      const place = JSON.parse(this.sealKey.decrypt(seal)) as Partial<SealedPlace> | null;
+      const place = JSON.parse(this.sealCrypto.decrypt(seal)) as Partial<SealedPlace> | null;
       if (typeof place?.repoRelative !== 'string' || !place.repoRelative) return null;
       return { repoRelative: place.repoRelative, slug: typeof place.slug === 'string' ? place.slug : undefined };
     } catch {

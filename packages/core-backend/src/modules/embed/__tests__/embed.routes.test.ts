@@ -3,7 +3,7 @@ import type { Server } from 'node:http';
 import jwt from 'jsonwebtoken';
 import { realFileReaders } from '../../../__tests__/real-readers.js';
 import { testKbContext, TEST_BRANCH_MODEL } from '../../../__tests__/kb-context.js';
-import { EmbedService } from '../embed.service.js';
+import { EmbedService, createEmbedSealCrypto } from '../embed.service.js';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import cors from 'cors';
@@ -401,6 +401,7 @@ describe('a viewer who may not read the embedded page, through the routes', () =
       { getUserId: async () => (opts.linked ? 'u-1' : null) } as never,
       realFileReaders(),
       async () => undefined,
+      createEmbedSealCrypto('test-jwt-secret'),
     );
   }
 

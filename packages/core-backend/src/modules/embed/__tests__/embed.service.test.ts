@@ -6,7 +6,7 @@ import { realFileReaders } from '../../../__tests__/real-readers.js';
 import { makeRolesYamlWriteValidator } from '../../access-model/index.js';
 import { ACCOUNT_DEACTIVATED_MESSAGE } from '../../auth/index.js';
 import { testKbContext, TEST_BRANCH_MODEL } from '../../../__tests__/kb-context.js';
-import { EmbedService, type EmbedConfig } from '../embed.service.js';
+import { EmbedService, createEmbedSealCrypto, type EmbedConfig } from '../embed.service.js';
 import {
   EmbedAccessError,
   EmbedLockedError,
@@ -116,8 +116,9 @@ function build(opts: Opts = {}) {
     listForUser: vi.fn(async () => [{ atlassianAccountId: 'acc-1', createdAt: new Date(0) }]),
     unlink: vi.fn(async () => true),
   };
+  const embedConfig = config(opts.config);
   const service = new EmbedService(
-    config(opts.config),
+    embedConfig,
     testKbContext({ kbDirName: KB }),
     workspaceService as never,
     accessControl as never,
@@ -129,6 +130,7 @@ function build(opts: Opts = {}) {
     // The real gate: the property under test is that an embed write cannot
     // put on disk what the app's editor would refuse.
     makeRolesYamlWriteValidator(KB),
+    createEmbedSealCrypto(embedConfig.jwtSecret),
     opts.resolveNodeId ?? null,
   );
   return { service, workspaceService, accessControl, authService, versionControlService, gitService, accountLinks };
