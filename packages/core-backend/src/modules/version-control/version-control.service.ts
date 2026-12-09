@@ -302,9 +302,10 @@ class OutOfTime extends Error {
  * The answer of the work `start` begins, if it comes before `deadline` (epoch
  * ms), else an `OutOfTime` rejection. Nothing is started once the deadline
  * has passed: `start` is then not called. Work started in time is not stopped
- * when the wait runs out, only no longer waited for. Its answer then goes to
- * `late`, when one is given, and is dropped otherwise; its failure is dropped.
- * An answer is returned or handed to `late`, never both and never neither.
+ * when the wait runs out, only no longer waited for. An answer that comes at
+ * or after the deadline is never returned: it goes to `late`, when one is
+ * given, and is dropped otherwise. With `late`, an answer is returned or
+ * handed to it, never both. A late failure is dropped.
  */
 async function beforeDeadline<T>(start: () => Promise<T>, deadline: number, late?: (answer: T) => void): Promise<T> {
   if (deadline === Number.POSITIVE_INFINITY) return start();
@@ -338,11 +339,19 @@ async function beforeDeadline<T>(start: () => Promise<T>, deadline: number, late
     };
     timer = setTimeout(expire, budget);
   });
+  let answer: T;
   try {
-    return await Promise.race([work, expiry]);
+    answer = await Promise.race([work, expiry]);
   } finally {
     clearTimeout(timer);
   }
+  // An answer can settle the race with the clock already at the deadline,
+  // ahead of the timer: that one is late too.
+  if (Date.now() >= deadline) {
+    late?.(answer);
+    throw new OutOfTime();
+  }
+  return answer;
 }
 
 /** `Docs/Sub` and `Docs/Sub/` both → `Docs/Sub/`: a prefix that cannot match `Docs/Subway`. */
