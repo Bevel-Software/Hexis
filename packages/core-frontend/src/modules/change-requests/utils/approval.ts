@@ -13,3 +13,30 @@ export function hasOwnApproval(approval: FileApprovalState | undefined, viewerEm
   );
 }
 
+
+/** A file's approval as the box under it shows it. */
+export interface FileApproval {
+  /** The viewer's own current approval is on it — the box offers Undo. */
+  byYou: boolean;
+  /** Files of the same request the merge gate still waits on, this one aside. */
+  otherFilesWaiting: number;
+}
+
+/**
+ * `path`'s approval in a request's `approvals`: `null` when it is not
+ * approved (by anyone, the viewer included), else whether the approval is the
+ * viewer's own and what the request still waits on besides.
+ */
+export function fileApprovalOf(
+  approvals: FileApprovalState[],
+  path: string,
+  viewerEmail: string,
+): FileApproval | null {
+  const own = approvals.find((a) => a.path === path);
+  const byYou = hasOwnApproval(own, viewerEmail);
+  if (!own || (!own.isApproved && !byYou)) return null;
+  const otherFilesWaiting = approvals.filter(
+    (a) => a.path !== path && a.inMergeGate && !a.isApproved,
+  ).length;
+  return { byYou, otherFilesWaiting };
+}

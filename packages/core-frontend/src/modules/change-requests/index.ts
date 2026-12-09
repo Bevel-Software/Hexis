@@ -5,6 +5,7 @@
  */
 export { refusalLine, useApplyChangeRequest } from './hooks/useApplyChangeRequest';
 export { useCrFileDiffs } from './hooks/useCrFileDiffs';
+export { useFileApprovals } from './hooks/useFileApprovals';
 export { useDefaultBranchFile, useFileOnBranch } from './hooks/useFileOnBranch';
 export { listChangeRequestsUnderFolder, listMyChangeRequests, listOpenChangeRequests, readFileOnBranch, removeFolderFromChangeRequests } from './services/change-requests.api';
 export { branchSegment, ensureKnowledgeChangeRequest, ensureKnowledgeSuggestionWorkspace, knowledgeSuggestionBranchFor, proposeKnowledgeChange } from './services/propose.api';

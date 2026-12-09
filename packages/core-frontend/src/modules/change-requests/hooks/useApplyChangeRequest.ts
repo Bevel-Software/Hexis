@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PullRequestSummary } from '@bevel-software/platform-shared';
+import type { FileApprovalState, PullRequestSummary } from '@bevel-software/platform-shared';
 import { useEventBus } from '../../version-control';
 import { fetchPrDetail, approvePrFile, mergePullRequest } from '../../pr';
 import { friendlyGitError, friendlyGitMessage } from '../../git';
@@ -65,15 +65,6 @@ export interface ApplyChangeRequest {
   /** Refusals by change-request number, from the attempt that produced them. */
   refusals: Map<number, ApplyRefusal>;
   /**
-   * What this tab's last `apply(cr, path)` found for `path` when it stopped
-   * short of applying: how many other files the gate still waited on. `null`
-   * for every other file, and for a request this tab has not stopped on. It
-   * records that press and is never a verdict: the server may have moved
-   * since, so a box shows it as a note and keeps its button, and the next
-   * press reads the server again.
-   */
-  waitingOn(crNumber: number, path: string): number | null;
-  /**
    * Without `path`: approve every file the gate binds that this viewer may
    * approve, then apply. That is the dialog's Apply, offered only when the
    * viewer's authority covers the whole request. With `path`: approve THAT
@@ -121,13 +112,19 @@ export function useApplyChangeRequest(opts: {
    * which a conflicted change request still offers the button that just failed.
    */
   onFailed?(number: number, refusal: ApplyRefusal): void;
+  /**
+   * The request's per-file approvals as the server answered them during an
+   * apply with a `path`: the fresh read, then the list the approval returned.
+   * A press that stops short of applying leaves its approval recorded, and
+   * this is how the box under the file learns so (see `useFileApprovals`).
+   */
+  onApprovals?(number: number, approvals: FileApprovalState[]): void;
 }): ApplyChangeRequest {
-  const { onApplied, onFailed } = opts;
+  const { onApplied, onFailed, onApprovals } = opts;
   const bus = useEventBus();
   const [activeCr, setActiveCr] = useState<number | null>(null);
   const [phase, setPhase] = useState<ApplyPhase>('idle');
   const [refusals, setRefusals] = useState<Map<number, ApplyRefusal>>(new Map());
-  const [awaiting, setAwaiting] = useState<Map<number, { path: string; others: number }>>(new Map());
 
   /**
    * The in-flight change-request number, as a ref as well as state. Merging is
@@ -148,9 +145,11 @@ export function useApplyChangeRequest(opts: {
    */
   const onAppliedRef = useRef(onApplied);
   const onFailedRef = useRef(onFailed);
+  const onApprovalsRef = useRef(onApprovals);
   useEffect(() => {
     onAppliedRef.current = onApplied;
     onFailedRef.current = onFailed;
+    onApprovalsRef.current = onApprovals;
   });
 
   const stop = useCallback(() => {
@@ -215,7 +214,6 @@ export function useApplyChangeRequest(opts: {
       setActiveCr(cr.number);
       setPhase('approving');
       setRefusals((m) => without(m, cr.number));
-      setAwaiting((m) => without(m, cr.number));
 
       void (async () => {
         try {
@@ -229,15 +227,17 @@ export function useApplyChangeRequest(opts: {
             // The one file on screen, approved only when the gate binds it, as
             // in the loop below. A refusal here is about the file the person
             // asked to approve, so it reaches them instead of being skipped.
+            onApprovalsRef.current?.(cr.number, approvals);
             const own = approvals.find((a) => a.path === path);
             if (own?.inMergeGate && !own.isApproved) {
               approvals = await approvePrFile(cr.number, path);
               if (runningRef.current !== cr.number) return;
+              onApprovalsRef.current?.(cr.number, approvals);
             }
-            const pending = approvals.filter((a) => a.inMergeGate && !a.isApproved).length;
-            if (pending > 0) {
+            // Another file still waits: this file's approval stays recorded
+            // (reported above), and nothing merges.
+            if (approvals.some((a) => a.inMergeGate && !a.isApproved)) {
               stop();
-              setAwaiting((m) => new Map(m).set(cr.number, { path, others: pending }));
               return;
             }
           } else {
@@ -302,15 +302,7 @@ export function useApplyChangeRequest(opts: {
     [fail, succeed, stop],
   );
 
-  const waitingOn = useCallback(
-    (crNumber: number, path: string) => {
-      const w = awaiting.get(crNumber);
-      return w && w.path === path ? w.others : null;
-    },
-    [awaiting],
-  );
-
-  return { activeCr, phase, refusals, waitingOn, apply };
+  return { activeCr, phase, refusals, apply };
 }
 
 /** `m` without `key`; the same map when it had none, so nothing re-renders. */
