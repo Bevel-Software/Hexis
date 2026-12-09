@@ -1,17 +1,14 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import {
-  WorkspaceContext,
-  type WorkspaceContextValue,
-} from '../../workspace/state/workspace.context';
-import { AdminContext } from '../../admin/state/admin.context';
-import { AuthContext, type AuthContextValue } from '../../auth/state/auth.context';
-import type { ToolSecrets } from '../../secrets-vault/services/tool-secrets.api';
+import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
+import { AdminContext } from '../../admin';
+import { AuthContext, type AuthContextValue } from '../../auth';
+import type { ToolSecrets } from '../../secrets-vault';
 import type { ToolDependents, ToolManualDetail } from '../services/tools.api';
-import type { VersionControlEvent } from '@bevel-software/platform-shared';
-import { EventBusContext, type EventBusContextValue } from '../../version-control/state/event-bus.context';
+import { EventBusProvider } from '../../version-control';
+import { standInEventStream, type EventStream } from '../../../__tests__/event-stream';
 
 /**
  * Deleting a tool from its page: who is offered it, what the confirmation says
@@ -29,7 +26,11 @@ const secretsMock = vi.hoisted(() => ({
   deleteAdminVar: vi.fn(),
   setOAuthClientSecret: vi.fn(),
 }));
-vi.mock('../../secrets-vault/services/tool-secrets.api', () => secretsMock);
+vi.mock('../../secrets-vault', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../secrets-vault')>()),
+  ...secretsMock,
+  startToolOAuth: vi.fn(),
+}));
 
 const toolsMock = vi.hoisted(() => ({
   getToolDetail: vi.fn(),
@@ -76,15 +77,11 @@ vi.mock('../state/library-data', () => ({
   }),
 }));
 
-vi.mock('../../change-requests/services/change-requests.api', () => ({ readFileOnBranch: vi.fn() }));
-vi.mock('../../secrets-vault/services/connect.api', () => ({ startToolOAuth: vi.fn() }));
+vi.mock('../../change-requests', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../change-requests')>()),
+  readFileOnBranch: vi.fn(),
+}));
 vi.mock('../utils/navigate-external', () => ({ navigateExternal: vi.fn() }));
-// The re-read behind "deleted elsewhere": the tool's file is gone once the
-// delete has run.
-vi.mock('../../workspace/services/workspace.api', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../workspace/services/workspace.api')>();
-  return { ...real, readFile: vi.fn(async () => { throw new real.WorkspaceApiError(404); }) };
-});
 
 import { ToolPage } from '../components/tool-page/ToolPage';
 import { DeleteToolDialog } from '../components/tool-page/DeleteToolDialog';
@@ -152,25 +149,31 @@ function LocationProbe() {
   return <div aria-label="pathname">{location.pathname}</div>;
 }
 
-/** The live-update bus, so a test can deliver the delete's own file-changed. */
-const fileChanged: ((e: VersionControlEvent) => void)[] = [];
-const BUS: EventBusContextValue = {
-  subscribe(kind, handler) {
-    if (kind !== 'file-changed') return () => {};
-    const h = handler as (e: VersionControlEvent) => void;
-    fileChanged.push(h);
-    return () => fileChanged.splice(fileChanged.indexOf(h), 1);
-  },
-  setFocus() {},
-  watchWorkspace: () => () => {},
-};
+/**
+ * The server's event stream, so a test can deliver the delete's own
+ * file-changed. The re-read behind "deleted elsewhere" is answered 404: the
+ * tool's file is gone once the delete has run.
+ */
+let stream: EventStream;
+/** The file-changed the server sends when `byUserName` deletes the tool's file. */
+function toolFileDeleted(byUserId: string, byUserName: string) {
+  stream.emit({
+    kind: 'file-changed',
+    workspaceId: 'target-company-state',
+    branch: 'target-company-state',
+    path: 'knowledge-base/Plugins/GTM/heyreach.tool',
+    newSha: 'abc',
+    byUserId,
+    byUserName,
+  });
+}
 
 function wrap(children: ReactNode) {
   return (
     <AuthContext.Provider value={AUTH}>
       <AdminContext.Provider value={ADMIN}>
         <WorkspaceContext.Provider value={workspace}>
-          <EventBusContext.Provider value={BUS}>{children}</EventBusContext.Provider>
+          <EventBusProvider>{children}</EventBusProvider>
         </WorkspaceContext.Provider>
       </AdminContext.Provider>
     </AuthContext.Provider>
@@ -204,7 +207,12 @@ async function openMenu() {
   return screen.queryByRole('menuitem', { name: /Delete tool/ });
 }
 
+afterEach(() => vi.unstubAllGlobals());
+
 beforeEach(() => {
+  stream = standInEventStream((url) =>
+    new URL(url, 'http://kb.test').pathname.endsWith('/file') ? new Response('', { status: 404 }) : undefined,
+  );
   window.history.replaceState(null, '', '/skills-and-tools/tools/heyreach');
   libraryData.isOwner = true;
   libraryData.linksAreManaged = true;
@@ -344,19 +352,7 @@ describe('confirming', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete tool' }));
     await waitFor(() => expect(toolsMock.deleteTool).toHaveBeenCalled());
 
-    await act(async () => {
-      [...fileChanged].forEach((h) => h({
-        id: 1,
-        ts: '',
-        kind: 'file-changed',
-        workspaceId: 'target-company-state',
-        branch: 'target-company-state',
-        path: 'knowledge-base/Plugins/GTM/heyreach.tool',
-        newSha: 'abc',
-        byUserId: 'u1',
-        byUserName: 'Ola',
-      }));
-    });
+    await act(async () => toolFileDeleted('u1', 'Ola'));
     expect(screen.queryByText('This file was deleted')).toBeNull();
 
     await act(async () => answer({ plugin: 'gtm' }));
@@ -368,19 +364,7 @@ describe('confirming', () => {
     fireEvent.click((await openMenu())!);
     await screen.findByText('outreach, follow-up');
     // Someone else deletes the tool while this page asks whether to.
-    await act(async () => {
-      [...fileChanged].forEach((h) => h({
-        id: 1,
-        ts: '',
-        kind: 'file-changed',
-        workspaceId: 'target-company-state',
-        branch: 'target-company-state',
-        path: 'knowledge-base/Plugins/GTM/heyreach.tool',
-        newSha: 'abc',
-        byUserId: 'u2',
-        byUserName: 'Dana',
-      }));
-    });
+    await act(async () => toolFileDeleted('u2', 'Dana'));
     expect(screen.queryByText('This file was deleted')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
