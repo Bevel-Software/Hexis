@@ -505,6 +505,33 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
   );
 
   it(
+    'gives a check its time and no more when the clock is set back while it waits',
+    async () => {
+      const w = world;
+      await laterSave(w, 'a.md', '# a, saved again\n');
+      await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
+      const realNow = Date.now;
+      const clock = vi.spyOn(Date, 'now');
+      // The check hangs, and the clock goes back a minute while it is waited for.
+      vi.spyOn(w.git, 'unpublishedPaths').mockImplementation(() => {
+        setTimeout(() => clock.mockImplementation(() => realNow() - 60_000), 50);
+        return new Promise(() => {});
+      });
+      const started = performance.now();
+      try {
+        await w.svc.clearEscalatedCommits(undefined, realNow() + 300);
+      } finally {
+        clock.mockRestore();
+      }
+
+      expect(performance.now() - started).toBeLessThan(5_000);
+      expect(w.logs.some((l) => l.startsWith('could not check 1 stuck save(s)'))).toBe(true);
+      expect((await rowsLeft(w)).map((r) => r.status)).toEqual(['needs_attention']);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
     'checks nothing when the deadline has already passed',
     async () => {
       const w = world;
