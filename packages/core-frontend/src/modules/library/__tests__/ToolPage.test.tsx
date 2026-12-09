@@ -2,16 +2,13 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import {
-  WorkspaceContext,
-  type WorkspaceContextValue,
-} from '../../workspace/state/workspace.context';
-import { AdminContext } from '../../admin/state/admin.context';
-import { AuthContext, type AuthContextValue } from '../../auth/state/auth.context';
-import type { ToolSecrets } from '../../secrets-vault/services/tool-secrets.api';
+import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
+import { AdminContext } from '../../admin';
+import { AuthContext, type AuthContextValue } from '../../auth';
+import type { ToolSecrets } from '../../secrets-vault';
 import type { ToolManualDetail } from '../services/tools.api';
-import type { VersionControlEvent } from '@bevel-software/platform-shared';
-import { EventBusContext, type EventBusContextValue } from '../../version-control/state/event-bus.context';
+import { EventBusProvider } from '../../version-control';
+import { standInEventStream, type EventStream } from '../../../__tests__/event-stream';
 
 /**
  * The page as a whole: what each URL state renders, the three signals that gate
@@ -29,7 +26,11 @@ const secretsMock = vi.hoisted(() => ({
   deleteAdminVar: vi.fn(),
   setOAuthClientSecret: vi.fn(),
 }));
-vi.mock('../../secrets-vault/services/tool-secrets.api', () => secretsMock);
+vi.mock('../../secrets-vault', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../secrets-vault')>()),
+  ...secretsMock,
+  startToolOAuth: vi.fn(),
+}));
 
 const toolsMock = vi.hoisted(() => ({
   getToolDetail: vi.fn(),
@@ -56,18 +57,12 @@ vi.mock('../state/library-data', () => ({
   useLibrary: () => ({ pluginSummaries: [], reload: libraryReload }),
 }));
 
-// The re-read that tells an edit of the tool's file from its delete.
-const wsMock = vi.hoisted(() => ({ readFile: vi.fn() }));
-vi.mock('../../workspace/services/workspace.api', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  readFile: wsMock.readFile,
-}));
-import { WorkspaceApiError } from '../../workspace/services/workspace.api';
-
 const sourceMock = vi.hoisted(() => ({ readFileOnBranch: vi.fn() }));
-vi.mock('../../change-requests/services/change-requests.api', () => sourceMock);
+vi.mock('../../change-requests', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../change-requests')>()),
+  ...sourceMock,
+}));
 
-vi.mock('../../secrets-vault/services/connect.api', () => ({ startToolOAuth: vi.fn() }));
 vi.mock('../utils/navigate-external', () => ({ navigateExternal: vi.fn() }));
 
 import { ToolPage } from '../components/tool-page/ToolPage';
@@ -166,7 +161,7 @@ function wrap(children: ReactNode, isAdmin: boolean) {
   );
 }
 
-function renderPage({ slug = 'heyreach', isAdmin = false, bus }: { slug?: string; isAdmin?: boolean; bus?: EventBusContextValue } = {}) {
+function renderPage({ slug = 'heyreach', isAdmin = false, live = false }: { slug?: string; isAdmin?: boolean; live?: boolean } = {}) {
   const routes = (
     <Routes>
       <Route path="/skills-and-tools/tools/:slug" element={<ToolPage />} />
@@ -175,7 +170,7 @@ function renderPage({ slug = 'heyreach', isAdmin = false, bus }: { slug?: string
   );
   return render(
     <MemoryRouter initialEntries={[`/skills-and-tools/tools/${slug}`]}>
-      {wrap(bus ? <EventBusContext.Provider value={bus}>{routes}</EventBusContext.Provider> : routes, isAdmin)}
+      {wrap(live ? <EventBusProvider>{routes}</EventBusProvider> : routes, isAdmin)}
       <LocationProbe />
     </MemoryRouter>,
   );
@@ -189,7 +184,6 @@ beforeEach(() => {
   libraryMock.listSkills.mockReset().mockResolvedValue([]);
   libraryMock.getSkill.mockReset().mockResolvedValue({ allowedTools: [] });
   sourceMock.readFileOnBranch.mockReset().mockResolvedValue(SOURCE);
-  wsMock.readFile.mockReset().mockResolvedValue(SOURCE);
   libraryReload.mockClear();
 });
 
@@ -731,56 +725,56 @@ describe('ToolPage: source', () => {
  */
 describe('ToolPage: deleted elsewhere', () => {
   const TOOL_FILE = 'knowledge-base/Plugins/GTM/heyreach.tool';
-  function makeBus() {
-    const handlers: ((e: VersionControlEvent) => void)[] = [];
-    const bus: EventBusContextValue & { emit(e: VersionControlEvent): void; listening(): boolean } = {
-      subscribe(kind, handler) {
-        if (kind !== 'file-changed') return () => {};
-        const h = handler as (e: VersionControlEvent) => void;
-        handlers.push(h);
-        return () => handlers.splice(handlers.indexOf(h), 1);
-      },
-      setFocus() {},
-      watchWorkspace: () => () => {},
-      emit: (e) => [...handlers].forEach((h) => h(e)),
-      listening: () => handlers.length > 0,
-    };
-    return bus;
-  }
-  /**
-   * The heading is in the DOM once React commits, which can be before the
-   * effect that subscribes to the bus has run; an event emitted then reaches
-   * nobody. Wait for the page to listen before emitting.
-   */
-  async function pageUp(bus: ReturnType<typeof makeBus>) {
-    await screen.findByRole('heading', { name: 'heyreach', level: 1 });
-    await waitFor(() => expect(bus.listening()).toBe(true));
-  }
-  const changed = (path: string): VersionControlEvent => ({
-    id: 1,
-    ts: '',
-    kind: 'file-changed',
-    workspaceId: 'target-company-state',
-    branch: 'target-company-state',
-    path,
-    newSha: 'abc',
-    byUserId: 'u2',
-    byUserName: 'Dana',
+  /** What the server answers to the re-read of the tool's file, and each re-read the page asked for. */
+  let fileStatus = 200;
+  const fileReads: string[] = [];
+  let stream: EventStream;
+  beforeEach(() => {
+    fileStatus = 200;
+    fileReads.length = 0;
+    stream = standInEventStream((url) => {
+      const { pathname, searchParams } = new URL(url, 'http://kb.test');
+      if (!pathname.endsWith('/file')) return undefined;
+      fileReads.push(`${pathname}?path=${searchParams.get('path')}`);
+      return new Response(JSON.stringify({ content: SOURCE }), { status: fileStatus });
+    });
   });
+  afterEach(() => vi.unstubAllGlobals());
+
+  /**
+   * Someone else's change to the tool's file, sent until the page has re-read
+   * it. The heading is in the DOM once React commits, which can be before the
+   * effect that subscribes to the stream has run; an event sent then reaches
+   * nobody.
+   */
+  async function changedElsewhere() {
+    await screen.findByRole('heading', { name: 'heyreach', level: 1 });
+    await waitFor(async () => {
+      await act(async () =>
+        stream.emit({
+          kind: 'file-changed',
+          workspaceId: 'target-company-state',
+          branch: 'target-company-state',
+          path: TOOL_FILE,
+          newSha: 'abc',
+          byUserId: 'u2',
+          byUserName: 'Dana',
+        }),
+      );
+      expect(fileReads).not.toHaveLength(0);
+    });
+  }
 
   it('says the tool was deleted, by whom, and Close lands on Skills & Tools', async () => {
-    const bus = makeBus();
-    renderPage({ bus });
-    await pageUp(bus);
-
-    wsMock.readFile.mockRejectedValue(new WorkspaceApiError(404));
-    await act(async () => bus.emit(changed(TOOL_FILE)));
+    fileStatus = 404;
+    renderPage({ live: true });
+    await changedElsewhere();
 
     expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
     expect(screen.getByRole('alert').closest('p')).toHaveTextContent(
       'heyreach.tool was deleted from target-company-state by Dana just now.',
     );
-    expect(wsMock.readFile).toHaveBeenCalledWith('target-company-state', TOOL_FILE);
+    expect(fileReads).toContain(`/api/workspace/target-company-state/file?path=${TOOL_FILE}`);
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(libraryReload).toHaveBeenCalled();
@@ -788,13 +782,9 @@ describe('ToolPage: deleted elsewhere', () => {
   });
 
   it('stays on the tool when its file was changed, not deleted', async () => {
-    const bus = makeBus();
-    renderPage({ bus });
-    await pageUp(bus);
+    renderPage({ live: true });
+    await changedElsewhere();
 
-    await act(async () => bus.emit(changed(TOOL_FILE)));
-
-    await waitFor(() => expect(wsMock.readFile).toHaveBeenCalled());
     expect(screen.queryByText('This file was deleted')).toBeNull();
     expect(screen.getByRole('heading', { name: 'heyreach', level: 1 })).toBeInTheDocument();
   });

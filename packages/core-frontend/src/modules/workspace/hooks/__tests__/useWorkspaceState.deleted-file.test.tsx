@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, renderHook, act, waitFor, screen, within, fireEvent } from '@testing-library/react';
 import { useEffect, useRef, type ReactNode } from 'react';
-import type { VersionControlEvent, VersionControlEventPayload } from '@bevel-software/platform-shared';
 import { ConfirmProvider } from '../../../../shared/components';
+import { standInEventStream, type EventStream } from '../../../../__tests__/event-stream';
 
 const apiMocks = vi.hoisted(() => {
   class FakeWorkspaceApiError extends Error {
@@ -29,7 +29,7 @@ const apiMocks = vi.hoisted(() => {
 vi.mock('../../services/workspace.api', () => apiMocks);
 
 import { useWorkspaceState } from '../useWorkspaceState';
-import { EventBusContext, type EventBusContextValue } from '../../../version-control/state/event-bus.context';
+import { EventBusProvider } from '../../../version-control';
 
 const WorkspaceApiError = apiMocks.WorkspaceApiError;
 const TREE = { name: '.', relativePath: '.', type: 'directory' as const, children: [] };
@@ -46,9 +46,12 @@ const TREE = { name: '.', relativePath: '.', type: 'directory' as const, childre
 describe('useWorkspaceState: an open file that is deleted', () => {
   /** Files that are gone: a read answers 404. */
   let gone: Set<string>;
+  /** The server's event stream, which the mounted provider listens to. */
+  let stream: EventStream;
 
   beforeEach(() => {
     gone = new Set();
+    stream = standInEventStream();
     apiMocks.getOrCreateWorkspace.mockResolvedValue({ workspace: { id: 'ws-1', kbDirName: 'kb' }, fileTree: TREE });
     apiMocks.listFiles.mockResolvedValue(TREE);
     apiMocks.readFile.mockImplementation(async (_ws: string, path: string) => {
@@ -64,48 +67,28 @@ describe('useWorkspaceState: an open file that is deleted', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.clearAllMocks();
+    vi.unstubAllGlobals();
     localStorage.clear();
   });
 
-  function fakeBus() {
-    const handlers = new Map<string, Set<(e: VersionControlEvent) => void>>();
-    const value: EventBusContextValue = {
-      subscribe: (kind, handler) => {
-        const set = handlers.get(kind) ?? new Set();
-        set.add(handler as (e: VersionControlEvent) => void);
-        handlers.set(kind, set);
-        return () => set.delete(handler as (e: VersionControlEvent) => void);
-      },
-      setFocus: () => {},
-      watchWorkspace: () => () => {},
-    };
-    const emit = (event: VersionControlEventPayload) => {
-      for (const h of handlers.get(event.kind) ?? []) {
-        h({ id: 1, ts: new Date().toISOString(), ...event } as VersionControlEvent);
-      }
-    };
-    return { value, emit };
-  }
-
   async function mount(...paths: string[]) {
-    const bus = fakeBus();
     const { result } = renderHook(() => useWorkspaceState(), {
       wrapper: ({ children }: { children: ReactNode }) => (
-        <EventBusContext.Provider value={bus.value}>
+        <EventBusProvider>
           <ConfirmProvider>{children}</ConfirmProvider>
-        </EventBusContext.Provider>
+        </EventBusProvider>
       ),
     });
     await waitFor(() => expect(result.current.workspaceId).toBe('ws-1'));
     for (const path of paths) {
       await act(async () => { await result.current.addTab(path); });
     }
-    return { result, bus };
+    return { result, bus: stream };
   }
 
   /** Someone else deletes `path`: the server's event, then any read 404s. */
   function deletedElsewhere(
-    bus: ReturnType<typeof fakeBus>,
+    bus: EventStream,
     path: string,
     by: { id: string; name: string } = { id: 'u-sam', name: 'Sam Rivera' },
   ) {
@@ -225,9 +208,9 @@ describe('useWorkspaceState: an open file that is deleted', () => {
           : null;
       }
       render(
-        <EventBusContext.Provider value={fakeBus().value}>
+        <EventBusProvider>
           <ConfirmProvider><Page /></ConfirmProvider>
-        </EventBusContext.Provider>,
+        </EventBusProvider>,
       );
       await waitFor(() => expect(ws.workspaceId).toBe('ws-1'));
       await act(async () => { await ws.addTab('Keep.md'); });
