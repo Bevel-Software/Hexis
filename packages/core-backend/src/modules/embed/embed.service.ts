@@ -1,9 +1,10 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { ACCOUNT_DEACTIVATED_MESSAGE, timingSafeStringEqual } from '../auth/index.js';
 import jwt from 'jsonwebtoken';
 import type { AuthUser, IGitService, IVersionControlService } from '@bevel-software/platform-shared';
 import { suggestionsBranchPrefixFor } from '@bevel-software/platform-shared';
 import { logger } from '../../shared/logging.js';
+import { TokenCrypto } from '../../shared/token-crypto.js';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { IAccessControl } from '../access/index.js';
@@ -93,7 +94,7 @@ interface SignedEmbedClaims {
   scope: 'embed';
   kind: 'user' | 'atlassian';
   sub: string;
-  /** The place, sealed: base64url of IV, GCM tag and the ciphertext of a {@link SealedPlace}. */
+  /** The place, sealed: a {@link SealedPlace} as JSON, encrypted by {@link TokenCrypto} under the seal key. */
   seal: string;
 }
 
@@ -127,7 +128,7 @@ export class EmbedService implements IEmbedService {
    * label of its own, so it is never the signing key nor the session secret.
    * Part of the token format, like the signing label.
    */
-  private readonly sealKey: Buffer;
+  private readonly sealKey: TokenCrypto;
 
   constructor(
     private readonly config: EmbedConfig,
@@ -152,7 +153,9 @@ export class EmbedService implements IEmbedService {
     this.signingKey = createHmac('sha256', config.jwtSecret)
       .update('bevel-embed-token-v1')
       .digest('hex');
-    this.sealKey = createHmac('sha256', config.jwtSecret).update('bevel-embed-path-seal-v1').digest();
+    this.sealKey = new TokenCrypto(
+      createHmac('sha256', config.jwtSecret).update('bevel-embed-path-seal-v1').digest('hex'),
+    );
   }
 
   // ── mint ───────────────────────────────────────────────────────────────────
@@ -743,26 +746,15 @@ export class EmbedService implements IEmbedService {
     return { scope: 'embed', kind: c.kind, sub: c.sub, repoRelative, slug };
   }
 
-  /** Seal a token's place: AES-256-GCM under the seal key, a fresh IV each time. */
+  /** Seal a token's place under the seal key (AES-256-GCM, a fresh IV each time). */
   private seal(place: SealedPlace): string {
-    const iv = randomBytes(SEAL_IV_BYTES);
-    const cipher = createCipheriv('aes-256-gcm', this.sealKey, iv);
-    const sealed = Buffer.concat([cipher.update(JSON.stringify(place), 'utf8'), cipher.final()]);
-    return Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64url');
+    return this.sealKey.encrypt(JSON.stringify(place));
   }
 
-  /** Open a seal, or null when it does not open: altered, truncated, or sealed under another key. */
+  /** Open a seal, or null when it does not open: altered, malformed, or sealed under another key. */
   private open(seal: string): SealedPlace | null {
-    const raw = Buffer.from(seal, 'base64url');
-    if (raw.length <= SEAL_IV_BYTES + SEAL_TAG_BYTES) return null;
     try {
-      const decipher = createDecipheriv('aes-256-gcm', this.sealKey, raw.subarray(0, SEAL_IV_BYTES));
-      decipher.setAuthTag(raw.subarray(SEAL_IV_BYTES, SEAL_IV_BYTES + SEAL_TAG_BYTES));
-      const plain = Buffer.concat([
-        decipher.update(raw.subarray(SEAL_IV_BYTES + SEAL_TAG_BYTES)),
-        decipher.final(),
-      ]);
-      const place = JSON.parse(plain.toString('utf8')) as Partial<SealedPlace> | null;
+      const place = JSON.parse(this.sealKey.decrypt(seal)) as Partial<SealedPlace> | null;
       if (typeof place?.repoRelative !== 'string' || !place.repoRelative) return null;
       return { repoRelative: place.repoRelative, slug: typeof place.slug === 'string' ? place.slug : undefined };
     } catch {
@@ -772,9 +764,6 @@ export class EmbedService implements IEmbedService {
     }
   }
 }
-
-const SEAL_IV_BYTES = 12;
-const SEAL_TAG_BYTES = 16;
 
 /**
  * The one refusal a viewer who may not read the embedded page gets from raw

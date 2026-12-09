@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
-import { createCipheriv, createHmac, randomBytes } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
+import { TokenCrypto } from '../../../shared/token-crypto.js';
 import { realFileReaders } from '../../../__tests__/real-readers.js';
 import { makeRolesYamlWriteValidator } from '../../access-model/index.js';
 import { ACCOUNT_DEACTIVATED_MESSAGE } from '../../auth/index.js';
@@ -440,11 +441,8 @@ function gatedView(linked: boolean) {
 
 /** Seal `contents` as JSON, as the service seals a place, under the seal key `build()`'s secret derives. */
 function sealWithServerKey(contents: unknown): string {
-  const key = createHmac('sha256', 'test-jwt-secret').update('bevel-embed-path-seal-v1').digest();
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
-  const sealed = Buffer.concat([cipher.update(JSON.stringify(contents), 'utf8'), cipher.final()]);
-  return Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64url');
+  const key = createHmac('sha256', 'test-jwt-secret').update('bevel-embed-path-seal-v1').digest('hex');
+  return new TokenCrypto(key).encrypt(JSON.stringify(contents));
 }
 
 /** The decoded payload of a token, without verifying it — what anyone holding the frame's address can read. */
@@ -499,11 +497,13 @@ describe('EmbedService: the token carries no readable path', () => {
   /** A seal that does not open is a token this server did not mint: refused as one, everywhere. */
   it.each([
     ['garbage', () => 'not-a-seal'],
-    ['too short to hold an IV and a tag', () => Buffer.alloc(20).toString('base64url')],
+    ['missing its IV and tag', (seal: string) => seal.split(':')[2]!],
+    ['an IV and a tag with no ciphertext', (seal: string) => `${seal.split(':').slice(0, 2).join(':')}:`],
     ['altered by one byte', (seal: string) => {
-      const raw = Buffer.from(seal, 'base64url');
+      const [iv, tag, ct] = seal.split(':');
+      const raw = Buffer.from(ct!, 'base64');
       raw[raw.length - 1] ^= 0x01;
-      return raw.toString('base64url');
+      return `${iv}:${tag}:${raw.toString('base64')}`;
     }],
     ['sealed under another secret', (_seal: string, other: string) => other],
     ['not a string', () => 42 as unknown as string],
