@@ -5978,7 +5978,6 @@ export class VersionControlService implements IVersionControlService {
             user,
             'Preserve official roles.yaml (not editable via change request)',
           );
-          this.accessControl.invalidate(ws.id);
           return { replacedHead };
         }
         const repoDir = path.join(await this.workspaceService.getWorkspacePath(ws.id), this.kbDirName);
@@ -6036,7 +6035,7 @@ export class VersionControlService implements IVersionControlService {
           );
         }
         await this.pushWithRecovery(ws.id, headBranch, ROLES_YAML, user);
-        this.accessControl.invalidate(ws.id);
+        this.accessControl.filesChanged(ws.id, [ROLES_YAML]);
         return { replacedHead };
       } finally {
         // We already committed inline, so drop the lock row directly rather than

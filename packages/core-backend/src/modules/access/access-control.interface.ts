@@ -625,11 +625,32 @@ export interface IAccessControl {
   ): Promise<Record<'read' | 'write' | 'download' | 'owner', AccessDecision>>;
 
   /**
-   * Drop a workspace's cached model. Call after operations that mutate
-   * `roles.yaml` / `access.md` (commit, push, pull) or change which copy of
-   * those files the working tree sees (branch switch).
+   * Drop a workspace's model: something changed its files and nobody can
+   * name what. The next question builds the model in full. A caller that
+   * knows the paths reports them ({@link filesChanged}) instead.
    */
   invalidate(workspaceId: string): void;
+
+  /**
+   * Report that the files at `repoRelativePaths` (relative to the
+   * knowledge-base folder) changed on `workspaceId`'s branch: written,
+   * deleted, moved away or arrived. Call it once their bytes have landed
+   * (and again when bytes are taken back), before the write answers. The
+   * branch's model applies them before it answers its next question: an
+   * ordinary file costs nothing, an `access.md` one read of that file, a
+   * roles, groups or plugin manifest change one read and a derivation from
+   * the rule files already held. Every server-worker is told.
+   */
+  filesChanged(workspaceId: string, repoRelativePaths: readonly string[]): void;
+
+  /**
+   * Report that `workspaceId`'s branch moved from commit `from` to commit
+   * `to` by something other than a write reported to {@link filesChanged}
+   * (a pull, a reset, a recovery, a sync). The model applies the paths git
+   * says differ between the two. A `from` that is null or unknown drops the
+   * model. Every server-worker is told.
+   */
+  headMoved(workspaceId: string, from: string | null, to: string): void;
 
   /**
    * Validate a candidate `roles.yaml` text against the resolver's OWN loader,

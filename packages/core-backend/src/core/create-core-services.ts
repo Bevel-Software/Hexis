@@ -103,8 +103,6 @@ import { authCookieSecure, createAuthMiddleware, readAuthCookie } from '../modul
 import { AccessControlService, loadActiveGroups, type AccessModel } from '../modules/access/access-control.service.js';
 import { OwnEntriesMemo, OWN_ENTRIES_LIMITS } from '../modules/access/own-entries-memo.js';
 import { TreeIndexer } from '../modules/access/tree-index.js';
-import { ACCESS_READING_VERSION, HEAD_MAP_LIMITS, HeadMaps } from '../modules/access/head-access-map.js';
-import { DbHeadSeedStore } from '../modules/access/head-seed-store.js';
 import { AccessMutationService } from '../modules/access/access-mutation.service.js';
 import { CreatorAccessService } from '../modules/access/creator-access.js';
 import { ChangeReadGate } from '../modules/access/change-read-gate.js';
@@ -230,6 +228,7 @@ import { UpdateCheckService } from '../modules/update-check/update-check.service
 import { GIT_SHA, resolveAppVersion } from '../version.js';
 import { noopRecoveryAgent, type CorePorts } from './core-ports.js';
 import { registerCatalogCacheInvalidation } from './catalog-cache-invalidation.js';
+import { registerAccessChangeReports } from './access-change-reports.js';
 import { createCatalogRevisionReader, type CatalogRevisionReader } from './catalog-revision.js';
 import { createWorkerState, type WorkerState } from './worker-state.js';
 import { LOCKS } from '../contracts/locks.js';
@@ -1227,17 +1226,7 @@ async function buildCoreServices(
     // per active tenant, each within the bounds, and drops them with the graph.
     new TreeIndexer(),
     new OwnEntriesMemo(Date.now, OWN_ENTRIES_LIMITS),
-    // The maps a branch's reads are answered from: their own tree indexer
-    // (a map keeps its commit's whole tree), the deployment's bounds, and
-    // the row a restart begins from, read only by the build that wrote it.
-    new HeadMaps<AccessModel>(
-      gitRunner,
-      new TreeIndexer(),
-      HEAD_MAP_LIMITS,
-      new DbHeadSeedStore(db, { reading: ACCESS_READING_VERSION, sha: GIT_SHA }),
-      Date.now,
-    ),
-    // So a checkout reported changed to this server-worker is reported to the others.
+    // So a change reported to this server-worker's branch models is applied by the others.
     state.signal,
     botAddresses,
   );
@@ -1668,8 +1657,9 @@ async function buildCoreServices(
     fileChangeNotifier,
     kb,
     catalogs: [toolManualService, skillService, pluginIndexService, pluginLinkIndex],
-    accessControl,
   });
+  // Every branch's access model follows each landed write and commit, path by path.
+  registerAccessChangeReports({ eventBus, fileChangeNotifier, kb, accessControl });
 
   // Admin = `Admin` role in roles.yaml, resolved through the access model on the
   // default branch (no env allow-list).

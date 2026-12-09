@@ -341,9 +341,8 @@ export class AccessMutationService {
         this.toWorkspaceRelative(editPath),
         result.text,
       );
-      // Drop the resolver cache so any same-request re-resolve reads the new
-      // bytes (mirrors revoke()'s post-write invalidation).
-      this.accessControl.invalidate(workspaceId);
+      // The rules apply from now: any re-resolve, in this request or the next, reads the new bytes.
+      this.accessControl.filesChanged(workspaceId, [editPath]);
     }
     return { changed: result.changed, editPath };
   }
@@ -413,7 +412,7 @@ export class AccessMutationService {
 
     const wsRelative = this.toWorkspaceRelative(editPath);
     await this.workspaceService.writeFile(workspaceId, wsRelative, next);
-    this.accessControl.invalidate(workspaceId);
+    this.accessControl.filesChanged(workspaceId, [editPath]);
 
     return { changed: true, editPath };
   }
@@ -501,7 +500,7 @@ export class AccessMutationService {
 
     const wsRelative = this.toWorkspaceRelative(editPath);
     await this.workspaceService.writeFile(workspaceId, wsRelative, next);
-    this.accessControl.invalidate(workspaceId);
+    this.accessControl.filesChanged(workspaceId, [editPath]);
 
     // (3) Assert the deny actually removed effective access on the targeted
     // verb(s) — else roll back. The check evaluates the SAME token identity
@@ -517,7 +516,7 @@ export class AccessMutationService {
     );
     if (stillHas) {
       await this.workspaceService.writeFile(workspaceId, wsRelative, original);
-      this.accessControl.invalidate(workspaceId);
+      this.accessControl.filesChanged(workspaceId, [editPath]);
       throw new AccessMutationError(
         'The restriction had no effect — this person still has access here. Remove the grant at its source instead.',
         409,

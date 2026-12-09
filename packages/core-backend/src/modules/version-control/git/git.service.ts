@@ -1302,8 +1302,6 @@ export class GitService implements IGitService {
       ]);
       const [sha, authorName, authorEmail, subj, committedAt] = stdout.split('\x00');
 
-      // The commit may have changed roles.yaml or access.md — drop cached state.
-      this.accessControl?.invalidate(workspaceId);
 
       return {
         sha: sha?.trim() ?? '',
@@ -1477,7 +1475,6 @@ export class GitService implements IGitService {
         '--pretty=format:%H%x00%an%x00%ae%x00%s%x00%aI',
       ]);
       const [sha, authorName, authorEmail, subj, committedAt] = stdout.split('\x00');
-      this.accessControl?.invalidate(workspaceId);
       return {
         sha: sha?.trim() ?? '',
         authorName: authorName ?? '',
@@ -1667,7 +1664,6 @@ export class GitService implements IGitService {
           sha = stdout;
         } catch { /* keep the fallback attribution */ }
       }
-      this.accessControl?.invalidate(workspaceId);
       return {
         sha: sha?.trim() ?? '',
         authorName: authorName ?? '',
@@ -2129,7 +2125,6 @@ export class GitService implements IGitService {
       await this.noteDraftTip(cwd, branch, sha, ours);
     }
     const { stdout: changed } = await this.git(cwd, ['diff-tree', '-r', '--name-only', '--no-renames', '-z', ours, sha]);
-    this.accessControl?.invalidate(workspaceId);
     this.landed(workspaceId, branch, user, changed.split('\0').filter(Boolean));
     return { kind: 'merged', sha, from: fromBranch, resolvedPaths: conflicted };
   }
@@ -2276,7 +2271,6 @@ export class GitService implements IGitService {
         }
         await this.noteDraftTip(cwd, own.branch, sha, ours);
       }
-      this.accessControl?.invalidate(workspaceId);
       this.landed(workspaceId, own.branch, user, [...repoRelativePaths]);
       return sha;
     });
@@ -2360,7 +2354,6 @@ export class GitService implements IGitService {
     // named verbatim, both ends of a rename included.
     const { stdout: merged } = await this.git(cwd, ['diff', '--cached', '--name-only', '--no-renames', '-z']);
     await this.git(cwd, ['commit', `--author=${user.name} <${user.email}>`, '-m', opts.subject, '-m', opts.body, ...madeByArgs(user.madeBy)]);
-    this.accessControl?.invalidate(workspaceId);
     this.landed(workspaceId, branch, user, merged.split('\0').filter(Boolean));
     // The publish runs here, inside the reservation the merge was made in,
     // over this checkout's own push and pull-rebase (the merge kept as a
@@ -2734,7 +2727,6 @@ export class GitService implements IGitService {
           // push resets the checkout and the next attempt commits anew. So it
           // is reported here, once, for the attempt that landed on the target.
           this.landed(baseWorkspaceId, targetBranch, user, staged.split('\0').filter(Boolean));
-          this.accessControl?.invalidate(baseWorkspaceId);
           // A commit of this request's own, with the subject the reader verifies.
           return { kind: 'merged' as const, sha: sha.trim(), mergeCommit: sha.trim() };
         } catch (err) {
@@ -3369,8 +3361,8 @@ export class GitService implements IGitService {
       // flatten that merge before the push ever ran, and the branch would be
       // "behind" its target again however many times it was updated.
       await this.rebaseOntoRemote(cwd, branch, remoteRef, { preserveMerges: true });
-      this.accessControl?.invalidate(workspaceId);
       const after = await this.revParseOrNull(cwd, 'HEAD');
+      if (after !== null) this.accessControl?.headMoved(workspaceId, before, after);
       const treeAfter = (await this.revParseOrNull(cwd, 'HEAD^{tree}')) ?? '';
       const treeChanged = treeAfter !== treeBefore;
       const changedPaths =
@@ -3401,11 +3393,13 @@ export class GitService implements IGitService {
     // clone of an empty upstream): "" before + a tree after correctly
     // reads as changed, "" both sides as not.
     const treeBefore = (await this.revParseOrNull(cwd, 'HEAD^{tree}')) ?? '';
+    const headBefore = await this.revParseOrNull(cwd, 'HEAD');
     // Refresh WITHOUT `git pull`, and without touching `FETCH_HEAD` — see
     // `refreshRemoteBranchRef` for why both halves are load-bearing.
     const remoteRef = await this.refreshRemoteBranchRef(cwd, branch);
     await this.rebaseOntoRemote(cwd, branch, remoteRef, opts);
-    this.accessControl?.invalidate(workspaceId);
+    const headAfter = await this.revParseOrNull(cwd, 'HEAD');
+    if (headAfter !== null) this.accessControl?.headMoved(workspaceId, headBefore, headAfter);
     const treeAfter = (await this.revParseOrNull(cwd, 'HEAD^{tree}')) ?? '';
     return { treeChanged: treeAfter !== treeBefore };
   }
@@ -3667,8 +3661,14 @@ export class GitService implements IGitService {
       // other fetch happened to write. Deliberately no rebase — a divergent
       // local commit can never conflict.
       const remoteRef = await this.refreshRemoteBranchRef(cwd, branch);
+      // A hard reset also takes back bytes no commit holds: those paths are
+      // reported with the ones between the two heads.
+      const headBefore = await this.revParseOrNull(cwd, 'HEAD');
+      const { stdout: dirty } = headBefore === null ? { stdout: '' } : await this.git(cwd, ['diff', '--name-only', '--no-renames', '-z', 'HEAD']);
       await this.git(cwd, ['reset', '--hard', remoteRef]);
-      this.accessControl?.invalidate(workspaceId);
+      const headAfter = await this.revParseOrNull(cwd, 'HEAD');
+      this.accessControl?.filesChanged(workspaceId, dirty.split('\0').filter(Boolean));
+      if (headAfter !== null) this.accessControl?.headMoved(workspaceId, headBefore, headAfter);
     });
   }
 
