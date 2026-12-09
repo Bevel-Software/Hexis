@@ -145,7 +145,7 @@ function closeness(s: DenialSource): number {
   return s.kind === 'direct' ? Number.MAX_SAFE_INTEGER : s.path.split('/').length;
 }
 
-/** The rules of one tree: what a head map holds as its model, opaque to everything but this file. */
+/** The rules of one tree: what a branch model (or a model at a commit) holds, opaque to everything but this file. */
 export interface AccessModel {
   roles: RolesIndex;
   accessFilesByDir: Map<string, AccessFile>;
@@ -1739,8 +1739,8 @@ export class AccessControlService implements IAccessControl {
   private readonly deploymentOwners: ReadonlySet<string>;
 
   /**
-   * Four collaborators below have defaults this constructor builds itself
-   * (`gitRunner`, `treeIndexer`, `ownEntriesMemo`, `headMaps`): an exception
+   * Three collaborators below have defaults this constructor builds itself
+   * (`gitRunner`, `treeIndexer`, `ownEntriesMemo`): an exception
    * to constructor injection, kept because many suites construct this service
    * without them. The composition root passes every one, so in this
    * repository only those suites run the defaults.
@@ -1794,15 +1794,13 @@ export class AccessControlService implements IAccessControl {
      * Per-workspace memo of what files declare for themselves (keyed by
      * repo-relative path), for the BATCH checks: the explorer tree resolves
      * every KB file on each load, which would otherwise cost one
-     * `fs.readFile` per node per tree build. Dropped by `invalidate()`, which
-     * fires on every commit / pull / branch switch, so that is the PRIMARY
-     * freshness mechanism; its age limit is only a backstop. Single-file
-     * gates (`canRead` / `canWrite`, through `rulesOf` and `ownCopiesOf`)
-     * keep out of it: where the checkout answers them, a file's own entries
-     * are read disk-fresh, on purpose for the write gate; where a head map
-     * answers, a file the commit holds is judged under the map's copy of its
-     * own entries and under a copy read disk-fresh, and a file the commit
-     * does not hold under the disk-fresh copy alone.
+     * `fs.readFile` per node per tree build. A reported path is forgotten
+     * when it is reported (`filesChanged`, a moved head's paths) and the
+     * whole workspace by `invalidate()`, so those are the PRIMARY freshness
+     * mechanism; its age limit is only a backstop. Single-file gates
+     * (`canRead` / `canWrite`, through `rulesOf` and `ownCopiesOf`) keep
+     * out of it: a file's own entries are read disk-fresh, on purpose for the
+     * write gate.
      *
      * The memo keeps entries only for paths in the access-frontmatter
      * extension set; a batch reads any other path as before, without keeping
