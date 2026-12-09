@@ -34,6 +34,7 @@ import { useSkillDetail } from '../../hooks/useSkillDetail';
 import {
   refusalLine,
   useApplyChangeRequest,
+  useFileApprovals,
 } from '../../../change-requests';
 import { useCrFileDiffs, useDefaultBranchFile, useFileOnBranch, changeAuthorName, formatWhen, conflictResolutionPrompt } from '../../../change-requests';
 import { useLibrary } from '../../state/library-data';
@@ -400,7 +401,11 @@ export function SkillPage({
    * actually happen. All three matter and none of them are the POST returning:
    * see `useApplyChangeRequest`.
    */
+  /** Each request's approval of the file on screen, the request dialog's own data. */
+  const fileApprovals = useFileApprovals(skillCrs, fileRepoPath);
+
   const applying = useApplyChangeRequest({
+    onApprovals: fileApprovals.record,
     onApplied() {
       toast('Approved: the skill now reads with that change.');
       setRevision((r) => r + 1);
@@ -623,6 +628,17 @@ export function SkillPage({
     }
   }
 
+  async function undoApproval(cr: PullRequestSummary) {
+    setBusyCr(cr.number);
+    try {
+      await fileApprovals.undo(cr.number);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Couldn't undo your approval.", 'danger');
+    } finally {
+      setBusyCr(null);
+    }
+  }
+
   async function withdraw(cr: PullRequestSummary) {
     setBusyCr(cr.number);
     try {
@@ -696,7 +712,11 @@ export function SkillPage({
       <ChangeRequestDialog
         cr={compareCr}
         scope={{ prefix: skill.path, baseFiles: files }}
-        onClose={() => setCompareCr(null)}
+        onClose={() => {
+          setCompareCr(null);
+          // The dialog approves and undoes files itself; the boxes read again.
+          fileApprovals.reload();
+        }}
         onResolved={(outcome) => {
           toast(changeRequestOutcomeMessage(outcome));
           setCompareCr(null);
@@ -1036,7 +1056,7 @@ export function SkillPage({
               blocked={blockedCrs.has(cr.number)}
               conflictPrompt={conflictResolutionPrompt(cr)}
               refusal={refusalLine(cr, applying.refusals)}
-              awaitingOthers={applying.waitingOn(cr.number, fileRepoPath)}
+              approval={fileApprovals.approvalOf(cr.number)}
               owner={ownerName}
               busy={busyCr === cr.number || applying.activeCr === cr.number}
               phase={applying.activeCr === cr.number ? applying.phase : 'idle'}
@@ -1048,6 +1068,7 @@ export function SkillPage({
                 fileAccess.canWrite === true ? () => applying.apply(cr, fileRepoPath) : undefined
               }
               onDecline={() => void decline(cr)}
+              onUndo={() => void undoApproval(cr)}
               onWithdraw={() => void withdraw(cr)}
               onOpenFull={canWrite ? () => setCompareCr(cr) : undefined}
             />

@@ -4,6 +4,7 @@ import { Button, Surface } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
 import { collapseUnchanged, type DiffLine } from '../utils/diff';
 import { waitingOnViewerLabel } from '../utils/author';
+import type { FileApproval } from '../utils/approval';
 import { ConflictHelp } from './ConflictHelp';
 
 export interface ChangeBoxProps {
@@ -62,12 +63,16 @@ export interface ChangeBoxProps {
    */
   refusal?: string | null;
   /**
-   * The viewer pressed Approve on this file and the request then still waited
-   * on this many other files, so it did not apply. A note about that press,
-   * not the request's state now: the button stays, as Apply, and pressing it
-   * checks again and applies if nothing waits any more.
+   * This file's approval as the server records it (see `useFileApprovals`):
+   * `undefined` when it is not known, so the box claims neither approved nor
+   * waiting; `null` when it is not approved; else approved, by the viewer or
+   * somebody else. Every viewer sees it; to a viewer who can decide, an
+   * approved file offers Apply instead of Approve: the
+   * request may still wait on other files, another viewer may approve them
+   * meanwhile, and only a press can tell. The viewer's own approval also
+   * offers Undo, as the request dialog's "Approved – Undo" does.
    */
-  awaitingOthers?: number | null;
+  approval?: FileApproval | null;
   /** Who the decision is waiting on, for the non-owner's footer. */
   owner?: string;
   /**
@@ -85,6 +90,8 @@ export interface ChangeBoxProps {
   phase?: 'idle' | 'approving' | 'applying';
   onApprove?(): void;
   onDecline?(): void;
+  /** Take back the viewer's own approval of this file. */
+  onUndo?(): void;
   onWithdraw?(): void;
   /** Owner-side: read the whole change request, not just this file's part. */
   onOpenFull?(): void;
@@ -126,16 +133,20 @@ export function ChangeBox({
   blocked = false,
   conflictPrompt = null,
   refusal = null,
-  awaitingOthers = null,
+  approval,
   owner,
   othersPending,
   busy,
   phase = 'idle',
   onApprove,
   onDecline,
+  onUndo,
   onWithdraw,
   onOpenFull,
 }: ChangeBoxProps) {
+  // Shown to every viewer: whether the file is approved is a fact about the
+  // request, not a right. Only the actions below ask `canDecide`.
+  const approved = approval ?? null;
   const who = mine ? 'You' : author;
   // Name the step. "Approving…" and "Applying…" are different waits with
   // different lengths, and a single "Working…" over both makes the slower one
@@ -218,26 +229,47 @@ export function ChangeBox({
             <span
               role="status"
               aria-live="polite"
-              className="flex items-center gap-1.5 text-detail font-semibold text-wait"
+              className={cn(
+                'flex items-center gap-1.5 text-detail font-semibold',
+                approved && !busy ? 'text-ok' : 'text-wait',
+              )}
             >
-              <span className={cn('size-1.5 rounded-full bg-wait-dot', busy && 'animate-pulse')} />
+              <span
+                className={cn(
+                  'size-1.5 rounded-full',
+                  approved && !busy ? 'bg-ok' : 'bg-wait-dot',
+                  busy && 'animate-pulse',
+                )}
+              />
+              {/* A wait the box was not told the step of (an Undo, a Decline,
+                  a Withdraw) is named as no step rather than as an apply. */}
               {busy
                 ? phase === 'approving'
                   ? 'Recording your approval…'
-                  : 'Applying the change…'
-                : awaitingOthers !== null
-                  ? 'Waiting on other files'
-                  : 'Pending approval'}
+                  : phase === 'applying'
+                    ? 'Applying the change…'
+                    : 'Working…'
+                : approval === undefined
+                  ? 'Open proposal'
+                  : approved
+                    ? approved.byYou
+                      ? 'Approved by you'
+                      : 'Approved'
+                    : 'Pending approval'}
             </span>
             {!busy && (
               <span className="text-meta text-ink-faint">
-                {awaitingOthers !== null
-                  ? `When you last pressed, ${awaitingOthers} other ${awaitingOthers === 1 ? 'file' : 'files'} still needed approval.`
+                {approved
+                  ? approved.filesWaiting > 0
+                    ? `The request still waits on ${approved.filesWaiting} ${approved.filesWaiting === 1 ? 'file' : 'files'}.`
+                    : 'No file of the request waits.'
                   : canDecide
-                  ? othersPending === undefined
-                    ? 'You can decide this.'
-                    : waitingOnViewerLabel(othersPending)
-                  : `Waiting on ${owner ?? 'the owner'}`}
+                    ? othersPending === undefined || approval === undefined
+                      ? 'You can decide this.'
+                      : waitingOnViewerLabel(othersPending)
+                    : approval === undefined
+                      ? `For ${owner ?? 'the owner'} to decide.`
+                      : `Waiting on ${owner ?? 'the owner'}`}
               </span>
             )}
             {/* What the server said, verbatim. The gate names the files and the
@@ -271,9 +303,15 @@ export function ChangeBox({
               and approving consents to a change this panel is not displaying.
               "Read the whole change" is the honest route to that decision.
               Approve binds this file only;
-              the request applies once no other file waits. After a press that
-              found other files waiting it reads Apply: another viewer may
-              approve them meanwhile, and only a new press can tell. */}
+              the request applies once no other file waits. On an approved
+              file it reads Apply: another viewer may approve the other files
+              meanwhile, and only a new press can tell. Undo takes back the
+              viewer's own approval, as the dialog's "Approved – Undo" does. */}
+          {approved?.byYou && !upToDate && onUndo && (
+            <Button variant="outline" size="tiny" onClick={onUndo} disabled={busy}>
+              Undo
+            </Button>
+          )}
           {canDecide && !upToDate && onDecline && (
             <Button variant="quiet" size="tiny" onClick={onDecline} disabled={busy}>
               Decline
@@ -281,7 +319,7 @@ export function ChangeBox({
           )}
           {canDecide && !upToDate && !blocked && onApprove && (
             <Button variant="primary" size="tiny" onClick={onApprove} disabled={busy}>
-              {busy ? busyLabel : awaitingOthers !== null ? 'Apply' : 'Approve'}
+              {busy ? busyLabel : approved ? 'Apply' : 'Approve'}
             </Button>
           )}
         </span>

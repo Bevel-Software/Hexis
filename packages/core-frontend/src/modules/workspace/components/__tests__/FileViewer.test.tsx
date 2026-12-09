@@ -92,6 +92,13 @@ vi.mock('../../../change-requests/services/change-requests.api', () => ({
   // what these tests diff against.
   readFileAtForkPoint: vi.fn(async () => ({ content: null, forkSha: null })),
 }));
+// Each request's per-file approvals, which the boxes read for whether the
+// viewer already approved: nobody has, so a box waits on its approvers. The pr
+// module through its entry, as the boxes import it; the rest of it stays real.
+vi.mock('../../../pr', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../pr')>()),
+  fetchPrDetail: vi.fn(async () => ({ approvals: [] })),
+}));
 
 // The access sheet is a 1200-line dialog with its own suite and its own
 // endpoints. Here it only has to prove WHICH entry the page handed it — a file

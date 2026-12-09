@@ -6,6 +6,7 @@ import { useOpenChangeRequests, displayFileName, fileNameTooltip, isBinaryFile }
 import { PR_STALE_EVENT } from '../../../core/events';
 import { refusalLine, useApplyChangeRequest } from '../hooks/useApplyChangeRequest';
 import { useCrFileDiffs } from '../hooks/useCrFileDiffs';
+import { useFileApprovals } from '../hooks/useFileApprovals';
 import { changeAuthorName, formatWhen } from '../utils/author';
 import { conflictResolutionPrompt } from '../utils/conflict';
 import { ChangeBox } from './ChangeBox';
@@ -68,6 +69,7 @@ export function FileChangeBoxes({
   // and decode their default-branch bytes either.
   const binary = isBinaryFile(repoRelativePath);
   const crDiffs = useCrFileDiffs(requests, repoRelativePath, revision);
+  const approvals = useFileApprovals(requests, repoRelativePath);
 
   const resolved = useCallback(() => {
     setApplied(true);
@@ -83,6 +85,7 @@ export function FileChangeBoxes({
         setBlockedCrs((s) => (s.has(number) ? s : new Set(s).add(number)));
       }
     },
+    onApprovals: approvals.record,
   });
 
   /** Withdraw: the author takes back their whole request. */
@@ -98,6 +101,22 @@ export function FileChangeBoxes({
       setBusyCr(null);
     }
   }, []);
+
+  /** Undo: take back the viewer's own approval of THIS file, as the dialog's "Approved – Undo". */
+  const undo = useCallback(
+    async (cr: PullRequestSummary) => {
+      setBusyCr(cr.number);
+      setActionError(null);
+      try {
+        await approvals.undo(cr.number);
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : "Couldn't undo your approval.");
+      } finally {
+        setBusyCr(null);
+      }
+    },
+    [approvals],
+  );
 
   /**
    * Decline: an owner's no to THIS file, which is what the box sits under and
@@ -167,13 +186,14 @@ export function FileChangeBoxes({
             blocked={blockedCrs.has(cr.number)}
             conflictPrompt={conflictResolutionPrompt(cr)}
             refusal={refusalLine(cr, applying.refusals)}
-            awaitingOthers={applying.waitingOn(cr.number, repoRelativePath)}
+            approval={approvals.approvalOf(cr.number)}
             owner={ownersLabel}
             othersPending={othersPending}
             busy={busyCr === cr.number || applying.activeCr === cr.number}
             phase={applying.activeCr === cr.number ? applying.phase : 'idle'}
             onApprove={() => applying.apply(cr, repoRelativePath)}
             onDecline={() => void decline(cr)}
+            onUndo={() => void undo(cr)}
             onWithdraw={() => void cancel(cr)}
             onOpenFull={() => setOpenCr(cr)}
           />
@@ -183,7 +203,11 @@ export function FileChangeBoxes({
       {openCr && (
         <ChangeRequestDialog
           cr={openCr}
-          onClose={() => setOpenCr(null)}
+          // The dialog approves and undoes files itself; the boxes read again.
+          onClose={() => {
+            setOpenCr(null);
+            approvals.reload();
+          }}
           // Applied: published, the same banner the box's own Approve shows.
           // Closed (its last file declined, or the request deleted): nothing
           // was published, so the lists refresh and no banner says otherwise.
