@@ -301,7 +301,15 @@ async function beforeDeadline<T>(work: Promise<T>, deadline: number): Promise<T>
   if (Date.now() >= deadline) throw new Error('the check ran out of time');
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expiry = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('the check ran out of time')), Math.max(0, deadline - Date.now()));
+    // A timer can fire a moment before the clock reads the deadline. Running
+    // out of time must mean the clock reached it, so a caller that then asks
+    // whether the deadline has passed gets the same answer: wait the rest out.
+    const expire = (): void => {
+      const left = deadline - Date.now();
+      if (left > 0) timer = setTimeout(expire, left);
+      else reject(new Error('the check ran out of time'));
+    };
+    timer = setTimeout(expire, Math.max(0, deadline - Date.now()));
   });
   try {
     return await Promise.race([work, expiry]);
