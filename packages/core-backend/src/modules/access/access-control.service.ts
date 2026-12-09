@@ -1,5 +1,5 @@
 import { refAtCommit } from '../../shared/ref-at-commit.js';
-import { workspaceIdForBranch } from '../../shared/workspace-id.js';
+import { canonicalWorkspaceId, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -1608,6 +1608,15 @@ interface BranchHolder {
 }
 
 /**
+ * The one key a branch's model and memo are held under. A workspace id
+ * reaches the service in two spellings, a route's `:id` decoded by Express
+ * (`alice/x`) and `workspaceIdForBranch` (`alice%2Fx`); keyed apart they
+ * would be two models of one branch, and a write reported under one
+ * spelling would not reach a question asked under the other.
+ */
+const branchKey = canonicalWorkspaceId;
+
+/**
  * The branch whose present state `ref` may name, asked of `workspaceId`:
  * its own `HEAD` (`head`), or the branch of a plain `origin/<branch>`
  * (`remote`, which names it only when the ref resolves: `rulesAtRef`).
@@ -1657,15 +1666,6 @@ function groupsFromTexts(texts: ReadonlyMap<string, RuleText>): {
 }
 
 export class AccessControlService implements IAccessControl {
-  /**
-   * Per-workspace cache: `model` is the resolved access tree and `loadedAt`
-   * is when we computed it. We re-load on a TTL — the validator runs on
-   * every commit so stale state surfaces quickly anyway, and the read cost
-   * is small (a few small files).
-   */
-  private readonly cache = new Map<string, { model: AccessModel; loadedAt: number; commit: string | null }>();
-  private static readonly CACHE_TTL_MS = 5_000;
-
   /**
    * At-ref models keyed by workspace + the COMMIT the ref resolved to. The
    * tree at a commit is immutable, so an entry can never go stale: a push
@@ -1914,7 +1914,9 @@ export class AccessControlService implements IAccessControl {
    * own-entries memo forgets the named paths at once, so a batch that read
    * them before stores nothing it read.
    */
-  private receive({ workspaceId, change }: BranchReport): void {
+  private receive(report: BranchReport): void {
+    const { change } = report;
+    const workspaceId = branchKey(report.workspaceId);
     if (change.kind === 'unknown') {
       this.branches.delete(workspaceId);
       this.ownEntriesMemo.drop(workspaceId);
@@ -1931,7 +1933,8 @@ export class AccessControlService implements IAccessControl {
    * it was. A build or an update that fails drops the holder, so the next
    * question builds in full; a partial model is never kept.
    */
-  private rulesNow(workspaceId: string, place: AccessPlace): Promise<BranchRules> {
+  private rulesNow(asked: string, place: AccessPlace): Promise<BranchRules> {
+    const workspaceId = branchKey(asked);
     let holder = this.branches.get(workspaceId);
     if (holder) {
       // Most recently asked last: the first entry is the one to drop.
@@ -2097,7 +2100,7 @@ export class AccessControlService implements IAccessControl {
     if (!needsPaths(model)) return { model, owns: [], place };
     // A branch read with no checkout is read at its commit each time: the
     // memo is a checkout's.
-    const memo = fresh || place.commit !== null ? null : this.ownEntriesMemo.open(workspaceId);
+    const memo = fresh || place.commit !== null ? null : this.ownEntriesMemo.open(branchKey(workspaceId));
     // A few files at a time: a batch may name thousands of paths.
     const owns = await mapPooled(relativePaths, OWN_READS_AT_ONCE, (p) => this.cachedOwnEntries(memo, place, p));
     return { model, owns, place };

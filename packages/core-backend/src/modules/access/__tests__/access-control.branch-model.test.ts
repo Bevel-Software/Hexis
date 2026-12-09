@@ -367,6 +367,35 @@ describe('AccessControlService: one live model for each branch', () => {
     expect((await svc.eligibleWriters(WS, 'Sales/Plan.md')).roles).not.toContain('Sales');
   });
 
+  it('holds one model for a draft branch whichever spelling of its id asks, so a grant creating a folder rule applies at once', async () => {
+    // A route's `:id` arrives decoded (`alice/x`); the agent tools ask with
+    // `workspaceIdForBranch` (`alice%2Fx`). Both name the one checkout.
+    const decoded = 'alice/x';
+    const encoded = 'alice%2Fx';
+    const { svc, walks } = service({ workspacePath: () => path.join(root, WS) });
+    await put('Fresh/Note.md', '# note\n');
+    // Both spellings asked before the grant, as the dialog and the tools are in a running server.
+    expect(await svc.canWrite(decoded, BOB, 'Fresh/Note.md')).toBe(false);
+    expect(await svc.canRead(encoded, BOB, 'Fresh/Note.md')).toBe(true);
+    expect(await svc.canWrite(encoded, BOB, 'Fresh/Note.md')).toBe(false);
+
+    // The dialog's grant creates the folder's first access.md and reports it under the decoded id.
+    await put('Fresh/access.md', rules(`read:\n  - everyone\nwrite:\n  - Bob <${BOB}>\n`));
+    svc.filesChanged(decoded, ['Fresh/access.md']);
+    expect((await svc.eligibleWriters(decoded, 'Fresh/Note.md')).users.map((u) => u.email)).toContain(BOB);
+    // The tools' first call agrees, with no commit and no second build.
+    expect(await svc.canWrite(encoded, BOB, 'Fresh/Note.md')).toBe(true);
+    expect(await svc.canWrite(encoded, BOB, 'Fresh/New.md')).toBe(true);
+    expect(walks()).toBe(1);
+
+    // A revoke reported under the encoded id refuses the next write asked under the decoded one.
+    await put('Fresh/access.md', rules('read:\n  - everyone\n'));
+    svc.filesChanged(encoded, ['Fresh/access.md']);
+    expect(await svc.canWrite(decoded, BOB, 'Fresh/Note.md')).toBe(false);
+    expect((await svc.eligibleWriters(encoded, 'Fresh/Note.md')).users.map((u) => u.email)).not.toContain(BOB);
+    expect(walks()).toBe(1);
+  });
+
   it('applies a write whose bytes are taken back like any other change', async () => {
     const { svc } = service();
     await put('Sales/access.md', rules('read:\n  - everyone\n'));
