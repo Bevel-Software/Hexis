@@ -24,8 +24,11 @@ import { DeploymentSettingsService } from '../modules/settings/deployment-settin
  * insert that yields to a row already there, a read of every row or of one
  * key's, a delete by key (every value the statement binds is taken as a key),
  * the conditional delete and update that match on key AND value, and a
- * transaction, whose statements run on the same table. It is
- * not a SQL engine: a statement of another shape is not modelled.
+ * transaction, whose statements run on the same table and are undone if
+ * one fails. The undo restores the whole table as it was when the
+ * transaction began, so it matches Postgres only while no other write lands
+ * during the transaction; no suite here runs two at once. It is not a SQL
+ * engine: a statement of another shape is not modelled.
  * `real-settings.test.ts` drives each of these through the service.
  */
 export function realDeploymentSettings(env: NodeJS.ProcessEnv = {}): Settings {
@@ -75,7 +78,12 @@ function statement<T>(run: () => T): PromiseLike<T> {
   return { then: (resolved, rejected) => Promise.resolve().then(run).then(resolved, rejected) };
 }
 
-function settingsTable(rows: Row[] = []): Database {
+/**
+ * The settings table on its own, for a suite that gives it to
+ * {@link realDeploymentSettingsOn} and makes a statement of it fail, as a
+ * database can.
+ */
+export function settingsTable(rows: Row[] = []): Database {
   const copies = (of: Row[]) => of.map((row) => ({ ...row }));
   return {
     select: () => ({
@@ -140,9 +148,15 @@ function settingsTable(rows: Row[] = []): Database {
         }),
       }),
     }),
-    // A transaction's statements run on this same table.
-    transaction(run: (tx: unknown) => unknown) {
-      return run(this);
+    // A transaction's statements run on this same table, and are undone if it fails.
+    async transaction(run: (tx: unknown) => unknown) {
+      const before = rows.map((row) => ({ ...row }));
+      try {
+        return await run(this);
+      } catch (err) {
+        rows.splice(0, rows.length, ...before);
+        throw err;
+      }
     },
   } as unknown as Database;
 }

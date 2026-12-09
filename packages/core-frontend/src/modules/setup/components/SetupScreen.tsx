@@ -603,10 +603,13 @@ export function SetupScreen({
    * environment sets the provider address, since removing the rest would not
    * take the provider away, or the secret, which stays paired with the saved
    * address and is changed only there, so the server refuses the removal.
+   * A saved application id or secret with no provider address saved is
+   * offered too: a blank field leaves a saved value alone, and a secret left
+   * behind would be paired with whichever address is saved next.
    */
   const sourceOf = (key: string) => settings.find((s) => s.key === key)?.source;
   const removableOidc =
-    sourceOf('oidcIssuerUrl') === 'stored' && sourceOf('oidcClientSecret') !== 'env'
+    sourceOf('oidcIssuerUrl') !== 'env' && sourceOf('oidcClientSecret') !== 'env'
       ? settings.filter((s) => OIDC_KEYS.includes(s.key) && s.source === 'stored').map((s) => s.key)
       : [];
 

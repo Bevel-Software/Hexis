@@ -265,10 +265,8 @@ export function createMcpRoutes(
 
   router.get('/mcp/external-api-keys', jwtAuthMiddleware, async (req, res) => {
     try {
-      const [tokens, last] = await Promise.all([
-        externalApiKeyService.listForUser(req.userId!),
-        lastCalls.lastCalls(req.userId!),
-      ]);
+      const tokens = await externalApiKeyService.listForUser(req.userId!);
+      const last = await lastCalls.lastCalls(req.userId!, tokens.map((t) => t.id));
       // Enrich each key with its LLM-proxy usage today + the daily cap, so the
       // settings UI can show how much of the model budget the key has spent.
       const usage = await llmUsageService.usageForTokens(tokens.map((t) => t.id));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { realDeploymentSettings } from './real-settings.js';
+import { realDeploymentSettings, realDeploymentSettingsOn, settingsTable } from './real-settings.js';
 
 /**
  * The fixture's table answers each statement the settings service sends, so a
@@ -33,6 +33,29 @@ describe('realDeploymentSettings', () => {
     // `reload` asks the table again.
     expect(await settings.reload('oidcProviderLabel')).toBe('');
     expect(await settings.reload('oidcScopes')).toBe('openid email');
+  });
+
+  it('a save that fails part-way leaves the table as it was', async () => {
+    const table = settingsTable();
+    const settings = realDeploymentSettingsOn(table);
+    await settings.save({ oidcProviderLabel: 'Company SSO' }, null);
+    // The database refuses the secret's row, which the save writes after the
+    // label's: the label's row is undone with it.
+    const insert = table.insert.bind(table) as unknown as (...args: unknown[]) => { values(v: { key: string }): unknown };
+    (table as unknown as { insert: unknown }).insert = (...args: unknown[]) => {
+      const builder = insert(...args);
+      return {
+        values: (v: { key: string }) => {
+          if (v.key === 'oidcClientSecret') throw new Error('the database went away');
+          return builder.values(v);
+        },
+      };
+    };
+    await expect(settings.save({ oidcProviderLabel: 'Other SSO', oidcClientSecret: 'secret-1' }, null)).rejects.toThrow(
+      'the database went away',
+    );
+    expect(await settings.reload('oidcProviderLabel')).toBe('Company SSO');
+    expect(await settings.reload('oidcClientSecret')).toBe('');
   });
 
   it('claims a value once: the second claim yields to the row already there', async () => {

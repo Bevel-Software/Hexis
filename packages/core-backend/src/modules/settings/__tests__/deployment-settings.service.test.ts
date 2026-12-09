@@ -913,7 +913,7 @@ describe('DeploymentSettingsService — with several server-workers', () => {
       a.save({ kbRepoUrl: 'https://example.com/one.git', gitUsername: 'x-access-token' }, null),
     ).rejects.toThrow('the database went away');
     expect(announced.count).toBe(0);
-    expect(table.rows.map((r) => r.key)).toEqual(['kbRepoUrl']);
+    expect(table.rows.map((r) => [r.key, r.value])).toEqual([['kbRepoUrl', 'https://example.com/zero.git']]);
     await settled();
     expect(a.resolve('kbRepoUrl')).toBe('https://example.com/zero.git');
     expect(b.resolve('kbRepoUrl')).toBe('https://example.com/zero.git');

@@ -221,13 +221,16 @@ export interface IAgentConnectionStatus {
 }
 
 /**
- * When each of one person's keys and agent connections last made a recorded
- * call, computed as the Audit log computes its "last used", for a page
- * outside this module that lists the same keys.
+ * When each of one person's keys last made a recorded call, computed as the
+ * Audit log computes its "last used", for a page outside this module that
+ * lists the same keys.
  */
 export interface IAgentLastCalls {
-  /** Newest event instant (epoch ms) by key or connection id; an id with no event on record is absent. */
-  lastCalls(userId: string): Promise<Map<string, number>>;
+  /**
+   * Newest event instant (epoch ms) of each named key of that person; a key
+   * with no event on record is absent. Only those keys' events are read.
+   */
+  lastCalls(userId: string, keyIds: readonly string[]): Promise<Map<string, number>>;
 }
 
 export class AuditPrincipalNotFoundError extends Error {

@@ -1,4 +1,4 @@
-import { and, count, desc, eq, isNotNull, isNull, lt, max, min, or, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNotNull, isNull, lt, max, min, or, type SQL } from 'drizzle-orm';
 import { parseRetentionWindow } from '@bevel-software/platform-shared';
 import { logger } from '../../shared/logging.js';
 import type { Database } from '../database/index.js';
@@ -212,9 +212,11 @@ export class AgentAuditService
     return principals;
   }
 
-  async lastCalls(userId: string): Promise<Map<string, number>> {
+  async lastCalls(userId: string, keyIds: readonly string[]): Promise<Map<string, number>> {
     const last = new Map<string, number>();
-    for (const [id, t] of totalsById(await this.eventTotals(userId))) {
+    if (keyIds.length === 0) return last;
+    const keyRows = (await this.eventTotals(userId, keyIds)).filter((row) => row.keyId !== null);
+    for (const [id, t] of totalsById(keyRows)) {
       if (t.last !== null) last.set(id, t.last);
     }
     return last;
@@ -222,7 +224,9 @@ export class AgentAuditService
 
   /**
    * Events on record per key and per connection, with the newest one's
-   * instant: one person's, or the deployment's when `mine` is null. The one
+   * instant: one person's, or the deployment's when `mine` is null, and only
+   * the named keys' when `keyIds` is given (the key list reads no more than
+   * its own rows, through the index on each key's events). The one
    * query behind both the count and "last used", for the Audit log and for a
    * person's own key list, so both compute the date the same way. Each page
    * runs it on its own, so a call recorded or pruned between the two reads
@@ -233,7 +237,8 @@ export class AgentAuditService
    * client that connects and lists its tools whenever a chat opens moves the
    * stamp while calling nothing the log shows.
    */
-  private eventTotals(mine: string | null) {
+  private eventTotals(mine: string | null, keyIds?: readonly string[]) {
+    const person = mine === null ? undefined : eq(agentEvents.userId, mine);
     return this.db
       .select({
         keyId: agentEvents.keyId,
@@ -242,7 +247,7 @@ export class AgentAuditService
         last: max(agentEvents.at),
       })
       .from(agentEvents)
-      .where(mine === null ? undefined : eq(agentEvents.userId, mine))
+      .where(keyIds === undefined ? person : and(person, inArray(agentEvents.keyId, [...keyIds])))
       .groupBy(agentEvents.keyId, agentEvents.connectionId);
   }
 
