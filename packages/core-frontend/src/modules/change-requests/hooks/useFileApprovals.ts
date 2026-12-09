@@ -24,9 +24,11 @@ export interface FileApprovals {
 /**
  * Each open request's per-file approvals, read for the file a page shows —
  * the same `approvals` the request dialog renders "Approved – Undo" from, so
- * the box under the file and the dialog never disagree about whether the
- * viewer already said yes. Read when the page opens, and again whenever
- * something moved a request ({@link subscribePrStale}); an approval recorded
+ * the box under the file answers whether the viewer already said yes from the
+ * dialog's own data. Read when the page opens, and again whenever something
+ * moved a request ({@link subscribePrStale}) or the caller asks (`reload`,
+ * after the dialog closes); an approval given in another tab shows at the
+ * next of those. An approval recorded
  * from the page is folded in from the server's own answer.
  */
 export function useFileApprovals(crs: PullRequestSummary[], path: string): FileApprovals {
