@@ -7,10 +7,10 @@ import { fileApprovalOf, type FileApproval } from '../utils/approval';
 
 export interface FileApprovals {
   /**
-   * Where `path` stands in request `crNumber`, as the server records it:
-   * `undefined` while the read is in flight or after it failed (nothing is
-   * known, so a box claims nothing), `null` when the file is not approved,
-   * else who approved it and how many other files the request still waits on.
+   * Where `path` stands in request `crNumber`, as the server last answered:
+   * `undefined` until a first read of the request lands, or when it failed
+   * (nothing is known, so a box claims nothing); `null` when the file is not
+   * approved; else who approved it and how many files the request still waits on.
    */
   approvalOf(crNumber: number): FileApproval | null | undefined;
   /** A fresher list the caller got from the server (an approval it recorded). */
@@ -47,15 +47,14 @@ export function useFileApprovals(crs: PullRequestSummary[], path: string): FileA
   const key = `${epoch}|${path}|${wanted}`;
 
   /**
-   * The lists are held with the generation they belong to, so a list read for
-   * another file or before a reload is never shown as this one's.
+   * Each request's latest list, by request. A request's `approvals` cover all
+   * of its files, so a list holds for any file of that request, and a re-read
+   * replaces it only when it lands: the box keeps what it knew meanwhile
+   * instead of falling back to claiming nothing.
    */
-  const [held, setHeld] = useState<{ key: string; lists: Map<number, FileApprovalState[]> }>({
-    key: '',
-    lists: new Map(),
-  });
-  const put = useCallback((k: string, crNumber: number, approvals: FileApprovalState[]) => {
-    setHeld((h) => ({ key: k, lists: new Map(h.key === k ? h.lists : []).set(crNumber, approvals) }));
+  const [lists, setLists] = useState<ReadonlyMap<number, FileApprovalState[]>>(new Map());
+  const put = useCallback((crNumber: number, approvals: FileApprovalState[]) => {
+    setLists((m) => new Map(m).set(crNumber, approvals));
   }, []);
 
   /**
@@ -72,10 +71,10 @@ export function useFileApprovals(crs: PullRequestSummary[], path: string): FileA
       fetchPrDetail(n)
         .then((detail) => {
           if (liveKey.current !== key || recorded.current.has(n)) return;
-          put(key, n, detail.approvals);
+          put(n, detail.approvals);
         })
-        // A failed read leaves the request unknown — the box then claims
-        // neither approved nor waiting, and its press reads the server afresh.
+        // A failed read changes nothing: a request never read stays unknown
+        // (the box claims neither approved nor waiting), else the last list stays.
         .catch(() => undefined);
     }
   }, [key, wanted, put]);
@@ -83,7 +82,7 @@ export function useFileApprovals(crs: PullRequestSummary[], path: string): FileA
   const record = useCallback(
     (crNumber: number, approvals: FileApprovalState[]) => {
       recorded.current.add(crNumber);
-      put(liveKey.current, crNumber, approvals);
+      put(crNumber, approvals);
     },
     [put],
   );
@@ -97,10 +96,10 @@ export function useFileApprovals(crs: PullRequestSummary[], path: string): FileA
 
   const approvalOf = useCallback(
     (crNumber: number) => {
-      const list = held.key === key ? held.lists.get(crNumber) : undefined;
+      const list = lists.get(crNumber);
       return list === undefined ? undefined : fileApprovalOf(list, path, viewerEmail);
     },
-    [held, key, path, viewerEmail],
+    [lists, path, viewerEmail],
   );
 
   const reload = useCallback(() => setEpoch((e) => e + 1), []);

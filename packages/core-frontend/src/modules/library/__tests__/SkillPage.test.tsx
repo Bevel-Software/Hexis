@@ -599,6 +599,7 @@ beforeEach(() => {
     ],
   });
   apiMock.approvePrFile.mockReset().mockResolvedValue([]);
+  apiMock.unapprovePrFile.mockReset().mockResolvedValue([]);
   accessMock.result = {
     canWrite: false,
     eligible: { roles: [], users: [] },
@@ -1264,7 +1265,7 @@ describe('SkillPage: deciding on a change', () => {
     renderPage(false, [foreignCr]);
 
     expect(await screen.findByText(/proposed a change/)).toBeInTheDocument();
-    expect(screen.getByText('Pending approval')).toBeInTheDocument();
+    expect(await screen.findByText('Pending approval')).toBeInTheDocument();
     expect(screen.getByText(/Waiting on/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Decline' })).toBeNull();

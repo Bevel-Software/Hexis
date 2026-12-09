@@ -298,7 +298,7 @@ describe('FileChangeBoxes: Approve binds the file on screen', () => {
     // The server's answer to the approval, not a note about the press: the
     // box shows the viewer's approval and offers Undo, never "Waiting on you".
     expect(await screen.findByText('Approved by you')).toBeInTheDocument();
-    expect(screen.getByText('The request still waits on 1 other file.')).toBeInTheDocument();
+    expect(screen.getByText('The request still waits on 1 file.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Apply' })).toBeInTheDocument();
     expect(screen.queryByText(/Waiting on you/)).not.toBeInTheDocument();
@@ -412,7 +412,7 @@ describe('FileChangeBoxes: Approve binds the file on screen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 
     await waitFor(() => expect(api.fetchPrDetail).toHaveBeenCalledWith(CR.number, { fresh: true }));
-    expect(await screen.findByText('The request still waits on 1 other file.')).toBeInTheDocument();
+    expect(await screen.findByText('The request still waits on 1 file.')).toBeInTheDocument();
     expect(api.approvePrFile).not.toHaveBeenCalled();
     expect(api.mergePullRequest).not.toHaveBeenCalled();
   });
@@ -465,7 +465,7 @@ describe("FileChangeBoxes: the viewer's own approval", () => {
 
     expect(await screen.findByText('Approved by you')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
-    expect(screen.getByText('The request still waits on 1 other file.')).toBeInTheDocument();
+    expect(screen.getByText('The request still waits on 1 file.')).toBeInTheDocument();
     expect(screen.queryByText(/Waiting on you/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
     expect(api.fetchPrDetail).toHaveBeenCalledWith(CR.number);
@@ -509,8 +509,74 @@ describe("FileChangeBoxes: the viewer's own approval", () => {
     renderBoxes({ mine: false, canDecide: true, othersPending: 0 });
 
     expect(await screen.findByText('You can decide this.')).toBeInTheDocument();
+    expect(screen.getByText('Open proposal')).toBeInTheDocument();
+    expect(screen.queryByText('Pending approval')).not.toBeInTheDocument();
     expect(screen.queryByText(/Waiting on you/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+  });
+
+  /**
+   * A moved file the viewer approved can still wait on its other end's
+   * writers: it reads as theirs, as the dialog marks it, and the count names
+   * it among the files the request waits on.
+   */
+  it('counts a file the viewer approved but the gate still waits on', async () => {
+    api.fetchPrDetail.mockResolvedValue(detail({ ...approval(PATH, [MY_APPROVAL]), isApproved: false }));
+    renderBoxes({ mine: false, canDecide: true, othersPending: 0 });
+
+    expect(await screen.findByText('Approved by you')).toBeInTheDocument();
+    expect(screen.getByText('The request still waits on 1 file.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  });
+
+  it('shows a viewer who cannot decide that somebody approved the file, with no verdict', async () => {
+    api.fetchPrDetail.mockResolvedValue(detail(approval(PATH, [ITS_APPROVAL]), approval(OTHER, [])));
+    renderBoxes({ mine: false, canDecide: false });
+
+    expect(await screen.findByText('Approved')).toBeInTheDocument();
+    expect(screen.getByText('The request still waits on 1 file.')).toBeInTheDocument();
+    expect(screen.queryByText(/Waiting on/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Approve|Apply|Undo/ })).not.toBeInTheDocument();
+  });
+
+  it('names an Undo in flight as no apply', async () => {
+    api.fetchPrDetail.mockResolvedValue(detail(approval(PATH, [MY_APPROVAL])));
+    api.unapprovePrFile.mockReturnValue(new Promise(() => {}));
+    renderBoxes({ mine: false, canDecide: true, othersPending: 0 });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Working…'));
+    expect(screen.queryByText('Applying the change…')).not.toBeInTheDocument();
+  });
+
+  /** A re-read replaces what the box knew only when it lands; it never blanks it meanwhile. */
+  it('keeps showing the approval while the read after the dialog closes is in flight', async () => {
+    api.fetchPrDetail.mockResolvedValue(detail(approval(PATH, [MY_APPROVAL])));
+    renderBoxes({ mine: false, canDecide: true, othersPending: 0 });
+    expect(await screen.findByText('Approved by you')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Read the whole change' }));
+    const close = await screen.findByRole('button', { name: 'Close change request' });
+    let landReRead: (d: unknown) => void = () => {};
+    api.fetchPrDetail.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          landReRead = resolve;
+        }),
+    );
+    const readsBefore = api.fetchPrDetail.mock.calls.length;
+    fireEvent.click(close);
+
+    await waitFor(() => expect(api.fetchPrDetail.mock.calls.length).toBeGreaterThan(readsBefore));
+    expect(screen.getByText('Approved by you')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    expect(screen.queryByText(/Waiting on you|Open proposal/)).not.toBeInTheDocument();
+
+    await act(async () => {
+      landReRead(detail(approval(PATH, [])));
+    });
+    expect(screen.getByText('Waiting on you')).toBeInTheDocument();
   });
 
   /** A read started before the approval must not put the older state back when it lands. */

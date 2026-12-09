@@ -66,7 +66,8 @@ export interface ChangeBoxProps {
    * This file's approval as the server records it (see `useFileApprovals`):
    * `undefined` when it is not known, so the box claims neither approved nor
    * waiting; `null` when it is not approved; else approved, by the viewer or
-   * somebody else. An approved file offers Apply instead of Approve: the
+   * somebody else. Every viewer sees it; to a viewer who can decide, an
+   * approved file offers Apply instead of Approve: the
    * request may still wait on other files, another viewer may approve them
    * meanwhile, and only a press can tell. The viewer's own approval also
    * offers Undo, as the request dialog's "Approved – Undo" does.
@@ -143,7 +144,9 @@ export function ChangeBox({
   onWithdraw,
   onOpenFull,
 }: ChangeBoxProps) {
-  const approved = canDecide && approval ? approval : null;
+  // Shown to every viewer: whether the file is approved is a fact about the
+  // request, not a right. Only the actions below ask `canDecide`.
+  const approved = approval ?? null;
   const who = mine ? 'You' : author;
   // Name the step. "Approving…" and "Applying…" are different waits with
   // different lengths, and a single "Working…" over both makes the slower one
@@ -238,27 +241,35 @@ export function ChangeBox({
                   busy && 'animate-pulse',
                 )}
               />
+              {/* A wait the box was not told the step of (an Undo, a Decline,
+                  a Withdraw) is named as no step rather than as an apply. */}
               {busy
                 ? phase === 'approving'
                   ? 'Recording your approval…'
-                  : 'Applying the change…'
-                : approved
-                  ? approved.byYou
-                    ? 'Approved by you'
-                    : 'Approved'
-                  : 'Pending approval'}
+                  : phase === 'applying'
+                    ? 'Applying the change…'
+                    : 'Working…'
+                : approval === undefined
+                  ? 'Open proposal'
+                  : approved
+                    ? approved.byYou
+                      ? 'Approved by you'
+                      : 'Approved'
+                    : 'Pending approval'}
             </span>
             {!busy && (
               <span className="text-meta text-ink-faint">
                 {approved
-                  ? approved.otherFilesWaiting > 0
-                    ? `The request still waits on ${approved.otherFilesWaiting} other ${approved.otherFilesWaiting === 1 ? 'file' : 'files'}.`
-                    : 'No other file of the request waits.'
+                  ? approved.filesWaiting > 0
+                    ? `The request still waits on ${approved.filesWaiting} ${approved.filesWaiting === 1 ? 'file' : 'files'}.`
+                    : 'No file of the request waits.'
                   : canDecide
-                  ? othersPending === undefined || approval === undefined
-                    ? 'You can decide this.'
-                    : waitingOnViewerLabel(othersPending)
-                  : `Waiting on ${owner ?? 'the owner'}`}
+                    ? othersPending === undefined || approval === undefined
+                      ? 'You can decide this.'
+                      : waitingOnViewerLabel(othersPending)
+                    : approval === undefined
+                      ? `For ${owner ?? 'the owner'} to decide.`
+                      : `Waiting on ${owner ?? 'the owner'}`}
               </span>
             )}
             {/* What the server said, verbatim. The gate names the files and the
