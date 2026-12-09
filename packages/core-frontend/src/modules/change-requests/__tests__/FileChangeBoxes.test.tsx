@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, renderHook, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import type { PullRequestSummary, VersionControlEvent } from '@bevel-software/platform-shared';
 import type { useEventBus } from '../../version-control';
@@ -47,6 +47,7 @@ vi.mock('../../workspace', async (importOriginal) => ({
 }));
 
 import { FileChangeBoxes } from '../components/FileChangeBoxes';
+import { useFileApprovals } from '../hooks/useFileApprovals';
 import { AuthContext } from '../../auth';
 import { othersPendingBesides, waitingOnViewerLabel } from '../utils/author';
 import { PR_STALE_EVENT } from '../../../core/events';
@@ -600,6 +601,37 @@ describe("FileChangeBoxes: the viewer's own approval", () => {
     });
     expect(screen.getByText('Approved by you')).toBeInTheDocument();
     expect(screen.queryByText(/Waiting on you/)).not.toBeInTheDocument();
+  });
+
+  /**
+   * A reload drops the reads before it when it is asked, not when the re-read
+   * starts: a page read landing in between does not show the older state.
+   */
+  it('drops a read that lands after a reload was asked, before the re-read starts', async () => {
+    const lands: ((d: unknown) => void)[] = [];
+    api.fetchPrDetail.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          lands.push(resolve);
+        }),
+    );
+    const { result } = renderHook(() => useFileApprovals([CR], PATH), {
+      wrapper: ({ children }) => asViewer(<>{children}</>),
+    });
+    expect(lands).toHaveLength(1);
+
+    await act(async () => {
+      result.current.reload();
+      lands[0](detail(approval(PATH, [MY_APPROVAL])));
+      await Promise.resolve();
+    });
+    expect(lands).toHaveLength(2);
+    expect(result.current.approvalOf(CR.number)).toBeUndefined();
+
+    await act(async () => {
+      lands[1](detail(approval(PATH, [])));
+    });
+    expect(result.current.approvalOf(CR.number)).toBeNull();
   });
 
   /** The dialog approves files itself; closing it brings the box up to what it recorded. */
