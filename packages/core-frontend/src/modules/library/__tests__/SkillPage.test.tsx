@@ -21,6 +21,7 @@ const apiMock = vi.hoisted(() => ({
   cancelPullRequest: vi.fn(),
   fetchPrDetail: vi.fn(),
   approvePrFile: vi.fn(),
+  unapprovePrFile: vi.fn(),
   getOrCreateWorkspace: vi.fn(),
   writeFile: vi.fn(),
   listSkillAccessRequests: vi.fn(async (): Promise<unknown[]> => []),
@@ -154,6 +155,7 @@ vi.mock('../../pr', async (importOriginal) => ({
   cancelPullRequest: apiMock.cancelPullRequest,
   fetchPrDetail: apiMock.fetchPrDetail,
   approvePrFile: apiMock.approvePrFile,
+  unapprovePrFile: apiMock.unapprovePrFile,
 }));
 
 // The file bar's Edit-or-Propose decision asks the per-file access resolver.
@@ -1321,6 +1323,34 @@ describe('SkillPage: deciding on a change', () => {
     // Fresh detail, because an approval pins to the current head: approving off
     // a cached one records consent to a revision nobody read.
     expect(apiMock.fetchPrDetail).toHaveBeenCalledWith(7, { fresh: true });
+  });
+
+  /**
+   * The viewer's approval, recorded in the request dialog or before a reload,
+   * shows on the box as theirs, with Undo, as the dialog shows it.
+   */
+  it("shows the viewer's own approval of the file with Undo, and Undo takes it back", async () => {
+    const approved = {
+      path: 'Skills/newsletter/SKILL.md',
+      isApproved: true,
+      approvedBy: [{ email: 'razvan@bevel.software', name: 'Razvan', approvedAt: '2026-12-01T00:00:00.000Z', isStale: false, isSelfApproval: false }],
+      eligibleApprovers: { roles: ['Newsroom'], users: [] },
+      inMergeGate: true,
+      viewerCanApprove: true,
+    };
+    apiMock.fetchPrDetail.mockResolvedValue({ number: 7, state: 'open', approvals: [approved] });
+    apiMock.unapprovePrFile.mockResolvedValue([{ ...approved, isApproved: false, approvedBy: [] }]);
+    renderPage(true, [foreignCr]);
+
+    expect(await screen.findByText('Approved by you')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+
+    await waitFor(() =>
+      expect(apiMock.unapprovePrFile).toHaveBeenCalledWith(7, 'Skills/newsletter/SKILL.md'),
+    );
+    expect(await screen.findByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(screen.queryByText('Approved by you')).toBeNull();
   });
 
   /**

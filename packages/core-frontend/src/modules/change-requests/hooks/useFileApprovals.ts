@@ -33,7 +33,6 @@ export function useFileApprovals(crs: PullRequestSummary[], path: string): FileA
   // Tolerant read (not useAuth), as the dialog does: the email only decides
   // whether an approval is the viewer's own.
   const viewerEmail = useContext(AuthContext)?.user?.email ?? '';
-  const [lists, setLists] = useState<Map<number, FileApprovalState[]>>(new Map());
   const [epoch, setEpoch] = useState(0);
   useEffect(() => subscribePrStale(() => setEpoch((e) => e + 1)), []);
 
@@ -42,34 +41,50 @@ export function useFileApprovals(crs: PullRequestSummary[], path: string): FileA
     .filter((c) => c.touchedNodePaths.includes(path))
     .map((c) => c.number)
     .join(',');
+  /** One generation of reads: another file, other requests, or a reload start a new one. */
+  const key = `${epoch}|${path}|${wanted}`;
 
   /**
-   * Reads of an earlier generation (another file, an older epoch) must not
-   * land, nor a read that started before the server's answer to an approval
-   * or an Undo was recorded: it would put the older state back.
+   * The lists are held with the generation they belong to, so a list read for
+   * another file or before a reload is never shown as this one's.
    */
-  const generation = useRef(0);
+  const [held, setHeld] = useState<{ key: string; lists: Map<number, FileApprovalState[]> }>({
+    key: '',
+    lists: new Map(),
+  });
+  const put = useCallback((k: string, crNumber: number, approvals: FileApprovalState[]) => {
+    setHeld((h) => ({ key: k, lists: new Map(h.key === k ? h.lists : []).set(crNumber, approvals) }));
+  }, []);
+
+  /**
+   * A read of an earlier generation must not land, nor a read that started
+   * before the server's answer to an approval or an Undo was recorded: it
+   * would put the older state back.
+   */
+  const liveKey = useRef(key);
   const recorded = useRef<Set<number>>(new Set());
   useEffect(() => {
-    const gen = ++generation.current;
+    liveKey.current = key;
     recorded.current = new Set();
-    setLists(new Map());
     for (const n of wanted ? wanted.split(',').map(Number) : []) {
       fetchPrDetail(n)
         .then((detail) => {
-          if (generation.current !== gen || recorded.current.has(n)) return;
-          setLists((m) => new Map(m).set(n, detail.approvals));
+          if (liveKey.current !== key || recorded.current.has(n)) return;
+          put(key, n, detail.approvals);
         })
         // A failed read leaves the request unknown — the box then claims
         // neither approved nor waiting, and its press reads the server afresh.
         .catch(() => undefined);
     }
-  }, [wanted, path, epoch]);
+  }, [key, wanted, put]);
 
-  const record = useCallback((crNumber: number, approvals: FileApprovalState[]) => {
-    recorded.current.add(crNumber);
-    setLists((m) => new Map(m).set(crNumber, approvals));
-  }, []);
+  const record = useCallback(
+    (crNumber: number, approvals: FileApprovalState[]) => {
+      recorded.current.add(crNumber);
+      put(liveKey.current, crNumber, approvals);
+    },
+    [put],
+  );
 
   const undo = useCallback(
     async (crNumber: number) => {
@@ -80,10 +95,10 @@ export function useFileApprovals(crs: PullRequestSummary[], path: string): FileA
 
   const approvalOf = useCallback(
     (crNumber: number) => {
-      const list = lists.get(crNumber);
+      const list = held.key === key ? held.lists.get(crNumber) : undefined;
       return list === undefined ? undefined : fileApprovalOf(list, path, viewerEmail);
     },
-    [lists, path, viewerEmail],
+    [held, key, path, viewerEmail],
   );
 
   const reload = useCallback(() => setEpoch((e) => e + 1), []);
