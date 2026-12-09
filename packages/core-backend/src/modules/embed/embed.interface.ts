@@ -161,6 +161,17 @@ export interface EmbedWorkspacePort {
   withPathTurn<T>(workspaceId: string, wsPath: string, op: () => Promise<T>): Promise<T>;
 }
 
+/**
+ * What the embed service needs to seal a token's path and heading: text in,
+ * authenticated ciphertext out, and back. `decrypt` throws on a seal this
+ * cipher did not make (another key, a tampered or malformed seal). The
+ * composition root hands in `createEmbedSealCrypto`'s cipher.
+ */
+export interface EmbedSealCipher {
+  encrypt(plaintext: string): string;
+  decrypt(sealed: string): string;
+}
+
 /** What the embed service needs of authentication: a user by id, and the email-domain rule. */
 export interface EmbedAuthPort {
   getUserById(userId: string): Promise<AuthUser | null>;

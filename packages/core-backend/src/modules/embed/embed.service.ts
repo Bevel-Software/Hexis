@@ -20,6 +20,7 @@ import type {
   EmbedNodeIdResolver,
   EmbedWorkspacePort,
   EmbedProposalResult,
+  EmbedSealCipher,
   EmbedSubject,
   EmbedTokenResult,
   EmbedViewer,
@@ -121,7 +122,7 @@ interface ResolvedIdentity {
  * format, like the signing label. The composition root builds it and hands it
  * to {@link EmbedService}.
  */
-export function createEmbedSealCrypto(jwtSecret: string): TokenCrypto {
+export function createEmbedSealCrypto(jwtSecret: string): EmbedSealCipher {
   return new TokenCrypto(createHmac('sha256', jwtSecret).update('bevel-embed-path-seal-v1').digest('hex'));
 }
 
@@ -153,7 +154,7 @@ export class EmbedService implements IEmbedService {
      */
     private readonly validateWrite: WriteValidator,
     /** Seals the path and heading inside a token: {@link createEmbedSealCrypto}. */
-    private readonly sealCrypto: TokenCrypto,
+    private readonly sealCrypto: EmbedSealCipher,
     /** See {@link EmbedNodeIdResolver} — core has none, so core refuses an id reference. */
     private readonly resolveNodeId: EmbedNodeIdResolver | null = null,
   ) {

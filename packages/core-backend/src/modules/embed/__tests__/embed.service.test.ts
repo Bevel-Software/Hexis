@@ -7,6 +7,7 @@ import { makeRolesYamlWriteValidator } from '../../access-model/index.js';
 import { ACCOUNT_DEACTIVATED_MESSAGE } from '../../auth/index.js';
 import { testKbContext, TEST_BRANCH_MODEL } from '../../../__tests__/kb-context.js';
 import { EmbedService, createEmbedSealCrypto, type EmbedConfig } from '../embed.service.js';
+import type { EmbedSealCipher } from '../embed.interface.js';
 import {
   EmbedAccessError,
   EmbedLockedError,
@@ -52,6 +53,8 @@ interface Opts {
   remoteBranchExists?: boolean;
   config?: Partial<EmbedConfig>;
   resolveNodeId?: ((id: string) => Promise<string | null>) | null;
+  /** The seal cipher the composition root would hand in; the real one by default. */
+  sealCipher?: EmbedSealCipher;
 }
 
 function build(opts: Opts = {}) {
@@ -130,7 +133,7 @@ function build(opts: Opts = {}) {
     // The real gate: the property under test is that an embed write cannot
     // put on disk what the app's editor would refuse.
     makeRolesYamlWriteValidator(KB),
-    createEmbedSealCrypto(embedConfig.jwtSecret),
+    opts.sealCipher ?? createEmbedSealCrypto(embedConfig.jwtSecret),
     opts.resolveNodeId ?? null,
   );
   return { service, workspaceService, accessControl, authService, versionControlService, gitService, accountLinks };
@@ -494,6 +497,24 @@ describe('EmbedService: the token carries no readable path', () => {
     const { token } = await service.mintForUser({ userId: USER.id, reference: REPO });
     expect(Object.keys(payloadOf(token)).sort()).toEqual(['exp', 'iat', 'kind', 'scope', 'seal', 'sub']);
     expect(await service.loadFile(token)).not.toHaveProperty('heading');
+  });
+
+  it('seals and opens through the cipher it is handed, and refuses a token that cipher cannot open', async () => {
+    // A stand-in for the contract, not for TokenCrypto: the service holds no cipher of its own.
+    const sealCipher: EmbedSealCipher = {
+      encrypt: vi.fn((plain: string) => `stand-in:${Buffer.from(plain).toString('base64')}`),
+      decrypt: vi.fn((sealed: string) => {
+        if (!sealed.startsWith('stand-in:')) throw new Error('not sealed by this cipher');
+        return Buffer.from(sealed.slice('stand-in:'.length), 'base64').toString();
+      }),
+    };
+    const { service } = build({ sealCipher });
+    const { token } = await service.mintForUser({ userId: USER.id, reference: `${REPO}#terms` });
+    expect(payloadOf(token).seal).toMatch(/^stand-in:/);
+    expect(await service.loadFile(token)).toMatchObject({ repoRelative: REPO, heading: 'terms' });
+    expect(sealCipher.decrypt).toHaveBeenCalled();
+    const { token: foreign } = await build().service.mintForUser({ userId: USER.id, reference: REPO });
+    await expect(service.viewerOf(foreign)).rejects.toBeInstanceOf(EmbedTokenError);
   });
 
   /** A seal that does not open is a token this server did not mint: refused as one, everywhere. */
