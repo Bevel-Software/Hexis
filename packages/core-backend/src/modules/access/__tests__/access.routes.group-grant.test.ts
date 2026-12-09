@@ -37,7 +37,7 @@ async function makeHarness(opts: {
   admin?: boolean;
   /** The groups the caller is a member of — all a non-admin is offered, or may grant to. */
   memberOf?: string[];
-}): Promise<{ server: Server; baseUrl: string; files: Map<string, string> }> {
+}): Promise<{ server: Server; baseUrl: string; files: Map<string, string>; accessControl: { invalidate: ReturnType<typeof vi.fn>; filesChanged: ReturnType<typeof vi.fn> } }> {
   const files = new Map<string, string>(Object.entries(opts.files ?? {}));
 
   const accessControl = {
@@ -111,7 +111,7 @@ async function makeHarness(opts: {
     const s = app.listen(0, () => resolve(s));
   });
   const addr = server.address() as AddressInfo;
-  return { server, baseUrl: `http://127.0.0.1:${addr.port}`, files };
+  return { server, baseUrl: `http://127.0.0.1:${addr.port}`, files, accessControl };
 }
 
 function close(s: Server): Promise<void> {
@@ -144,6 +144,9 @@ describe('group principals on the share surface', () => {
     const md = h.files.get(`${KB}/Sales/access.md`)!;
     expect(md.split('\n')).toContain('  - group/GTM Team'); // never the bare name
     expect(md).not.toContain('role/');
+    // The model reads that one access.md again; it is never dropped for a full build.
+    expect(h.accessControl.filesChanged).toHaveBeenCalledWith(expect.any(String), ['Sales/access.md']);
+    expect(h.accessControl.invalidate).not.toHaveBeenCalled();
   });
 
   it('grants a ROLE as the explicit role/<Name> token', async () => {
@@ -313,6 +316,8 @@ describe('group principals on the share surface', () => {
     });
     expect(res.status).toBe(200);
     expect(h.files.get(`${KB}/Sales/access.md`)).not.toContain('Vanished Team');
+    expect(h.accessControl.filesChanged).toHaveBeenCalledWith(expect.any(String), ['Sales/access.md']);
+    expect(h.accessControl.invalidate).not.toHaveBeenCalled();
   });
 
   it('revoking a ROLE strips both spellings (legacy bare + role/ token)', async () => {
