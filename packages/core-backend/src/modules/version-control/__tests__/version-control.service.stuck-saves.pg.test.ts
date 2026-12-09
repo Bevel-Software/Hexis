@@ -532,17 +532,113 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
   );
 
   it(
+    'starts no git check when the answer to where the working copy is comes with the deadline already passed',
+    async () => {
+      const w = world;
+      await laterSave(w, 'a.md', '# a, saved again\n');
+      await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
+      const realNow = Date.now;
+      const clock = vi.spyOn(Date, 'now');
+      // The answer comes while it is waited for, and the clock then reads past the deadline.
+      const whereIs = w.workspaces.workingCopyOf.bind(w.workspaces);
+      vi.spyOn(w.workspaces, 'workingCopyOf').mockImplementation(async (id) => {
+        const copy = await whereIs(id);
+        clock.mockImplementation(() => realNow() + 60_000);
+        return copy;
+      });
+      const checked = vi.spyOn(w.git, 'unpublishedPaths');
+      const removed = vi.spyOn(w.queue, 'removeEscalated');
+      try {
+        await w.svc.clearEscalatedCommits(undefined, realNow() + 5_000);
+      } finally {
+        clock.mockRestore();
+      }
+
+      expect(checked).not.toHaveBeenCalled();
+      expect(removed).not.toHaveBeenCalled();
+      expect(w.logs.some((l) => l.startsWith('could not check 1 stuck save(s)'))).toBe(true);
+      expect(await rowsLeft(w)).toEqual([{ path: `${KB}/Data/QA/a.md`, status: 'needs_attention' }]);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'logs a removal that lands after its wait ran out, like any other',
+    async () => {
+      const w = world;
+      await laterSave(w, 'a.md', '# a, saved again\n');
+      await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
+      // The removal is sent in time and lands only when the test lets it.
+      const remove = w.queue.removeEscalated.bind(w.queue);
+      let land: () => Promise<void> = async () => {};
+      vi.spyOn(w.queue, 'removeEscalated').mockImplementation(
+        (ids) =>
+          new Promise((resolve, reject) => {
+            land = () => remove(ids).then(resolve, reject);
+          }),
+      );
+
+      await w.svc.clearEscalatedCommits(undefined, Date.now() + 300);
+
+      // Not waited for: the row is still there, and nothing says it was cleared.
+      expect(await rowsLeft(w)).toEqual([{ path: `${KB}/Data/QA/a.md`, status: 'needs_attention' }]);
+      expect(w.logs.some((l) => l.startsWith('could not remove the stuck saves found settled in time'))).toBe(true);
+      expect(w.logs.some((l) => l.startsWith('cleared a stuck save'))).toBe(false);
+
+      await land();
+
+      expect(await rowsLeft(w)).toEqual([]);
+      await vi.waitFor(() =>
+        expect(w.logs.filter((l) => l.startsWith('cleared a stuck save'))).toEqual([
+          expect.stringContaining(`path="${KB}/Data/QA/a.md"`),
+        ]),
+      );
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'counts a removal answered with the clock already at the deadline as late: logged, and said to be out of time',
+    async () => {
+      const w = world;
+      await laterSave(w, 'a.md', '# a, saved again\n');
+      await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
+      const realNow = Date.now;
+      const clock = vi.spyOn(Date, 'now');
+      // The removal answers while it is waited for, and the clock then reads past the deadline.
+      const remove = w.queue.removeEscalated.bind(w.queue);
+      vi.spyOn(w.queue, 'removeEscalated').mockImplementation(async (ids) => {
+        const removed = await remove(ids);
+        clock.mockImplementation(() => realNow() + 60_000);
+        return removed;
+      });
+      try {
+        await w.svc.clearEscalatedCommits(undefined, realNow() + 5_000);
+      } finally {
+        clock.mockRestore();
+      }
+
+      expect(await rowsLeft(w)).toEqual([]);
+      expect(w.logs.filter((l) => l.startsWith('cleared a stuck save'))).toHaveLength(1);
+      expect(w.logs.some((l) => l.startsWith('could not remove the stuck saves found settled in time'))).toBe(true);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
     'checks nothing when the deadline has already passed',
     async () => {
       const w = world;
       await laterSave(w, 'a.md', '# a, saved again\n');
       await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
+      const read = vi.spyOn(w.queue, 'listNeedsAttention');
       const asked = vi.spyOn(w.workspaces, 'workingCopyOf');
       const removed = vi.spyOn(w.queue, 'removeEscalated');
       const gitBefore = w.gitCalls.length;
 
       await w.svc.clearEscalatedCommits(undefined, Date.now() - 1);
 
+      expect(read).not.toHaveBeenCalled();
       expect(asked).not.toHaveBeenCalled();
       expect(removed).not.toHaveBeenCalled();
       expect(w.gitCalls).toHaveLength(gitBefore);
@@ -558,11 +654,47 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
       const w = world;
       await stuckRow(w, { path: `${KB}/Data/QA/a.md`, workspaceId: 'deleted-branch', branch: 'deleted' });
       const deadline = Date.now() + 60_000;
+      // The clock passes the deadline once the answer (nothing left to push: settled) has been taken, in time.
+      let late = false;
+      const realNow = Date.now.bind(Date);
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => (late ? deadline + 1 : realNow()));
+      class NothingLeft extends Set<string> {
+        override has(p: string): boolean {
+          late = true;
+          return super.has(p);
+        }
+      }
+      const asked = vi.spyOn(w.workspaces, 'workingCopyOf').mockResolvedValue('live');
+      const checked = vi.spyOn(w.git, 'unpublishedPaths').mockResolvedValue(new NothingLeft());
+      const removed = vi.spyOn(w.queue, 'removeEscalated');
+      try {
+        await w.svc.clearEscalatedCommits(undefined, deadline);
+      } finally {
+        clock.mockRestore();
+      }
+      expect(removed).not.toHaveBeenCalled();
+      expect(await rowsLeft(w)).toEqual([{ path: `${KB}/Data/QA/a.md`, status: 'needs_attention' }]);
+      expect(w.logs.some((l) => l.startsWith('ran out of time before removing 1 stuck save(s)'))).toBe(true);
+
+      asked.mockRestore();
+      checked.mockRestore();
+      await w.svc.clearEscalatedCommits();
+      expect(await rowsLeft(w)).toEqual([]);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'does not use an answer that comes with the clock already at the deadline: the row is not counted settled',
+    async () => {
+      const w = world;
+      await stuckRow(w, { path: `${KB}/Data/QA/a.md`, workspaceId: 'deleted-branch', branch: 'deleted' });
+      const deadline = Date.now() + 60_000;
       // The clock passes the deadline just as the answer (no checkout: settled) comes back.
       let late = false;
       const realNow = Date.now.bind(Date);
       const clock = vi.spyOn(Date, 'now').mockImplementation(() => (late ? deadline + 1 : realNow()));
-      const asked = vi.spyOn(w.workspaces, 'workingCopyOf').mockImplementation(() => {
+      vi.spyOn(w.workspaces, 'workingCopyOf').mockImplementation(() => {
         const answer = Promise.resolve<'live' | 'gone'>('gone');
         void answer.then(() => {
           late = true;
@@ -577,11 +709,8 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
       }
       expect(removed).not.toHaveBeenCalled();
       expect(await rowsLeft(w)).toEqual([{ path: `${KB}/Data/QA/a.md`, status: 'needs_attention' }]);
-      expect(w.logs.some((l) => l.startsWith('ran out of time before removing 1 stuck save(s)'))).toBe(true);
-
-      asked.mockRestore();
-      await w.svc.clearEscalatedCommits();
-      expect(await rowsLeft(w)).toEqual([]);
+      expect(w.logs.some((l) => l.startsWith('could not check 1 stuck save(s)'))).toBe(true);
+      expect(w.logs.some((l) => l.startsWith('ran out of time before removing'))).toBe(false);
     },
     PG_TEST_TIMEOUT,
   );

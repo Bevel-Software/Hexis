@@ -290,40 +290,73 @@ const basenameOf = (repoRelPath: string): string => repoRelPath.split('/').pop()
 /** The longest `beforeDeadline` waits past its own timer for the clock to reach the deadline. */
 const EARLY_TIMER_GRACE_MS = 50;
 
+/** What `beforeDeadline` rejects with when the wait ran out: not the work's own failure. */
+class OutOfTime extends Error {
+  constructor() {
+    super('the check ran out of time');
+    this.name = 'OutOfTime';
+  }
+}
+
 /**
- * `work`'s answer if it comes before `deadline` (epoch ms), else a rejection
- * saying it ran out of time. The work is not stopped, only no longer waited
- * for: its late answer (or failure) is dropped. Work handed over once the
- * deadline has passed is refused whatever it answers, an answer it already
- * holds included: the caller starts nothing after the deadline, and uses
- * nothing that was.
+ * The answer of the work `start` begins, if it comes before `deadline` (epoch
+ * ms), else an `OutOfTime` rejection. Nothing is started once the deadline
+ * has passed: `start` is then not called. Work started in time is not stopped
+ * when the wait runs out, only no longer waited for. An answer that comes at
+ * or after the deadline is never returned: it goes to `late`, when one is
+ * given, and is dropped otherwise. With `late`, an answer is returned or
+ * handed to it, never both. A late failure is dropped.
+ *
+ * A clock set back while waiting does not stretch the wait: the timer is
+ * re-armed for no more than a moment (`EARLY_TIMER_GRACE_MS`) past the time
+ * left when it was first set, counted on the monotonic clock. The wait can
+ * then run out with the clock still short of the deadline.
  */
-async function beforeDeadline<T>(work: Promise<T>, deadline: number): Promise<T> {
-  if (deadline === Number.POSITIVE_INFINITY) return work;
-  work.catch(() => undefined);
+async function beforeDeadline<T>(start: () => Promise<T>, deadline: number, late?: (answer: T) => void): Promise<T> {
+  if (deadline === Number.POSITIVE_INFINITY) return start();
   const budget = deadline - Date.now();
-  if (budget <= 0) throw new Error('the check ran out of time');
+  if (budget <= 0) throw new OutOfTime();
+  const work = start();
+  let gaveUp = false;
+  work.then(
+    (answer) => {
+      if (gaveUp) late?.(answer);
+    },
+    () => undefined,
+  );
   const started = performance.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expiry = new Promise<never>((_, reject) => {
-    // A timer can fire a moment before the clock reads the deadline. Running
-    // out of time must mean the clock reached it, so a caller that then asks
-    // whether the deadline has passed gets the same answer: wait the rest out.
-    // Only that moment, counted on the monotonic clock, so a clock set back
-    // meanwhile does not stretch the wait.
+    // A timer can fire a moment before the clock reads the deadline. A caller
+    // that then asks whether the deadline has passed should get the same
+    // answer, so wait the rest out. Only that moment, counted on the monotonic
+    // clock: a clock set back meanwhile does not stretch the wait, which can
+    // then run out with the clock still short of the deadline.
     const expire = (): void => {
       const left = deadline - Date.now();
       const spare = budget + EARLY_TIMER_GRACE_MS - (performance.now() - started);
-      if (left > 0 && spare > 0) timer = setTimeout(expire, Math.min(left, spare));
-      else reject(new Error('the check ran out of time'));
+      if (left > 0 && spare > 0) {
+        timer = setTimeout(expire, Math.min(left, spare));
+        return;
+      }
+      gaveUp = true;
+      reject(new OutOfTime());
     };
     timer = setTimeout(expire, budget);
   });
+  let answer: T;
   try {
-    return await Promise.race([work, expiry]);
+    answer = await Promise.race([work, expiry]);
   } finally {
     clearTimeout(timer);
   }
+  // An answer can settle the race with the clock already at the deadline,
+  // ahead of the timer: that one is late too.
+  if (Date.now() >= deadline) {
+    late?.(answer);
+    throw new OutOfTime();
+  }
+  return answer;
 }
 
 /** `Docs/Sub` and `Docs/Sub/` both → `Docs/Sub/`: a prefix that cannot match `Docs/Subway`. */
@@ -5306,12 +5339,14 @@ export class VersionControlService implements IVersionControlService {
    * rows and is logged, and so does one not checked by `deadline` (epoch ms;
    * the merge's wait passes its own). Every wait in here ends at the
    * deadline, not the git check alone: reading the rows, asking where a
-   * working copy is, and removing the rows found settled. Whatever one of
-   * them was waiting for may finish later, and its answer is not used. No
-   * working copy's check is started once the deadline has passed, and
-   * neither is the removal: the rows of a copy not reached are kept, and so
-   * are rows found settled too late to remove (the next check finds them
-   * settled again). Each removal is one log line
+   * working copy is, checking it, and removing the rows found settled. None
+   * of these is started once the deadline has passed: the rows of a copy not
+   * reached are kept, and so are rows found settled too late for their
+   * removal to start (the next check finds them settled again). One started
+   * in time may finish after its wait. A late answer to a read or a check is
+   * not used. A removal that lands late has removed its rows all the same,
+   * and each is logged then as it would have been; one that never lands
+   * leaves them for the next check. Each removal is one log line
    * and no notice; the notice went out when the row was marked. `pending`
    * and `running` rows are never read or touched here.
    *
@@ -5323,7 +5358,7 @@ export class VersionControlService implements IVersionControlService {
   async clearEscalatedCommits(branch?: string, deadline = Number.POSITIVE_INFINITY): Promise<void> {
     let rows: PendingCommit[];
     try {
-      rows = await beforeDeadline(this.pendingCommits.listNeedsAttention(branch), deadline);
+      rows = await beforeDeadline(() => this.pendingCommits.listNeedsAttention(branch), deadline);
     } catch (err) {
       log.warn('could not read the stuck saves; none cleared:', { err: sanitizeError(err) });
       return;
@@ -5346,10 +5381,13 @@ export class VersionControlService implements IVersionControlService {
         continue;
       }
       try {
-        const copy = await beforeDeadline(workingCopies.workingCopyOf(workspaceId), deadline);
+        const copy = await beforeDeadline(() => workingCopies.workingCopyOf(workspaceId), deadline);
         const unpublished = copy === 'gone'
           ? new Set<string>()
-          : await beforeDeadline(published.unpublishedPaths(workspaceId, rowBranch, group.map((r) => r.path)), deadline);
+          : await beforeDeadline(
+              () => published.unpublishedPaths(workspaceId, rowBranch, group.map((r) => r.path)),
+              deadline,
+            );
         done.push(...group.filter((r) => !unpublished.has(r.path)).map((r) => r.id));
       } catch (err) {
         log.warn(
@@ -5364,15 +5402,25 @@ export class VersionControlService implements IVersionControlService {
       log.warn(`ran out of time before removing ${done.length} stuck save(s) found settled; kept`);
       return;
     }
-    try {
-      for (const row of await beforeDeadline(this.pendingCommits.removeEscalated(done), deadline)) {
+    const logCleared = (removed: PendingCommit[]): void => {
+      for (const row of removed) {
         log.info(
           `cleared a stuck save with nothing left to push: branch=${printable(row.branch)} ` +
             `path=${printable(row.path)} queued=${row.queuedAt.toISOString()}`,
         );
       }
+    };
+    try {
+      logCleared(await beforeDeadline(() => this.pendingCommits.removeEscalated(done), deadline, logCleared));
     } catch (err) {
-      log.warn('could not remove the stuck saves found settled; kept:', { err: sanitizeError(err) });
+      if (err instanceof OutOfTime) {
+        log.warn(
+          `could not remove the stuck saves found settled in time (${done.length}); ` +
+            'not waited for, and logged like any other if the removal still lands',
+        );
+      } else {
+        log.warn('could not remove the stuck saves found settled; kept:', { err: sanitizeError(err) });
+      }
     }
   }
 
