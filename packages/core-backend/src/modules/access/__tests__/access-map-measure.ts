@@ -9,15 +9,13 @@ import type { IGitRunner } from '../../../shared/git.contract.js';
 import { accessSourceOf } from '../../access-model/index.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import type { WorkspaceService } from '../../workspace/index.js';
-import { AccessControlService, type AccessModel } from '../access-control.service.js';
-import { HEAD_MAP_LIMITS, HeadMaps, type HeadSeed, type IHeadSeedStore } from '../head-access-map.js';
-import { TreeIndexer } from '../tree-index.js';
+import { AccessControlService } from '../access-control.service.js';
 
 /**
  * The measurement of the access service on a large knowledge base: a seeded
  * generator of a synthetic knowledge base as a git repository, and a run of
  * the access service over it through its public gates, which reports what
- * the head maps and the gates at a ref cost.
+ * the branch model and the gates at a ref cost.
  *
  * The full size is started by hand (`pnpm --filter
  * @bevel-software/platform-core-backend measure:access-map`, see
@@ -106,15 +104,16 @@ export interface MeasureReport {
   readonly headCommit: string;
   readonly places: DeclaringPlaces;
   readonly generateMs: number;
-  /** Heap retained by the first head map (its model, tree and what each file version declares). */
-  readonly headMapBytes: number;
-  /** The seed the head maps hand their store, as the JSON the row keeps. */
-  readonly seedRowBytes: number;
-  readonly seedDeclaring: number;
+  /** Heap retained by the branch's model after its first question (its rules and the texts they are derived from). */
+  readonly modelBytes: number;
   readonly singleRead: Timing;
   readonly batchRead: Timing & { readonly entries: number };
-  /** A fresh service's first read, which waits for the head map built from nothing. */
-  readonly coldMap: Timing;
+  /** A fresh service's first read, which builds the branch's model in full. */
+  readonly coldBuild: Timing;
+  /** A read check after an ordinary file was written and reported. */
+  readonly afterOrdinaryWrite: Timing;
+  /** A read check after an `access.md` was written and reported. */
+  readonly afterAccessWrite: Timing;
   readonly atRefUnchanged: AtRefPhase;
   readonly atRefAccessChanged: AtRefPhase;
   /** Whether the heap figures were taken after a forced collection (`node --expose-gc`). */
@@ -393,31 +392,13 @@ class CountingGit {
   }
 }
 
-/** The seed store double: keeps the last seed it was handed, as the row would. */
-class RecordingSeedStore implements IHeadSeedStore {
-  saved: HeadSeed | null = null;
-  async load(): Promise<HeadSeed | null> {
-    return null;
-  }
-  async save(seed: HeadSeed): Promise<void> {
-    this.saved = seed;
-  }
-}
-
-/**
- * The service as the composition root wires it, over the workspace `ws`
- * under `root`, with the deployment's head-map limits but one: the first
- * read waits for the head map however many bytes it reads, so a cold read
- * times the map's build.
- */
-function service(root: string, git: CountingGit, store?: IHeadSeedStore): AccessControlService {
+/** The service as the composition root wires it, over the workspace `ws` under `root`. */
+function service(root: string, git: CountingGit): AccessControlService {
   const workspaces = {
     getWorkspacePath: async (id: string) => path.join(root, id),
     ensureRemotesFetched: async () => undefined,
   } as unknown as WorkspaceService;
-  const limits = { ...HEAD_MAP_LIMITS, waitBytes: Number.POSITIVE_INFINITY };
-  const headMaps = new HeadMaps<AccessModel>(git.runner, new TreeIndexer(), limits, store);
-  return new AccessControlService(workspaces, KB, realDisk(), [], git.runner, undefined, {}, undefined, undefined, headMaps);
+  return new AccessControlService(workspaces, KB, realDisk(), [], git.runner);
 }
 
 const gc = (globalThis as { gc?: () => void }).gc;
@@ -442,13 +423,6 @@ async function timed(fn: () => Promise<unknown>): Promise<number> {
   return performance.now() - start;
 }
 
-/** Wait, a bounded time, for the head maps to hand their store a seed (they do it without being awaited). */
-async function seedSaved(store: RecordingSeedStore): Promise<HeadSeed> {
-  for (let i = 0; i < 200 && !store.saved; i++) await new Promise((r) => setTimeout(r, 10));
-  if (!store.saved) throw new Error('no head map was built: the first read was answered from the checkout');
-  return store.saved;
-}
-
 /** Build the knowledge base in a temporary folder, measure, and remove the folder. */
 export async function measureAccessMap(opts: MeasureOptions): Promise<MeasureReport> {
   await requireGit();
@@ -461,22 +435,18 @@ export async function measureAccessMap(opts: MeasureOptions): Promise<MeasureRep
     const rand = prng(opts.seed ^ 0xc0ffee);
     const plainPage = () => kb.plainPages[Math.floor(rand() * kb.plainPages.length)]!;
 
-    // A first map built cold, in fresh services; the first also gives the map's size and its seed.
+    // A first model built cold, in fresh services; the first also gives the model's size.
     const git = new CountingGit();
-    const store = new RecordingSeedStore();
-    const svc = service(root, git, store);
+    const svc = service(root, git);
     const before = heapUsed();
     const cold = [await timed(() => svc.canRead(WORKSPACE, READER, plainPage()))];
-    const seed = await seedSaved(store);
-    const headMapBytes = heapUsed() - before;
+    const modelBytes = heapUsed() - before;
     for (let i = 1; i < 3; i++) {
-      const fresh = new RecordingSeedStore();
-      const other = service(root, new CountingGit(), fresh);
+      const other = service(root, new CountingGit());
       cold.push(await timed(() => other.canRead(WORKSPACE, READER, plainPage())));
-      await seedSaved(fresh);
     }
 
-    // Warm checks, answered from the map the first service holds.
+    // Warm checks, answered from the model the first service holds.
     const single: number[] = [];
     for (let i = 0; i < opts.rounds; i++) single.push(await timed(() => svc.canRead(WORKSPACE, READER, plainPage())));
     const bulkPaths = Array.from({ length: opts.bulk }, (_, i) => `${kb.bulkFolder}/Entry-${pad(i + 1, 5)}.md`);
@@ -489,6 +459,24 @@ export async function measureAccessMap(opts: MeasureOptions): Promise<MeasureRep
         }),
       );
     }
+
+    // A read check after each reported write: an ordinary page, then an access.md
+    // rewritten as it was (a change the model must read, which changes no answer).
+    const afterWrite = async (paths: () => string): Promise<number[]> => {
+      const out: number[] = [];
+      for (let i = 0; i < Math.max(3, Math.floor(opts.rounds / 10)); i++) {
+        const p = paths();
+        out.push(
+          await timed(async () => {
+            svc.filesChanged(WORKSPACE, [p]);
+            await svc.canRead(WORKSPACE, READER, plainPage());
+          }),
+        );
+      }
+      return out;
+    };
+    const afterOrdinaryWrite = await afterWrite(plainPage);
+    const afterAccessWrite = await afterWrite(() => 'access.md');
 
     // Gates at a ref, one per commit, each asked of the file its commit changed.
     const atRef = async (commits: Array<{ commit: string; path: string }>): Promise<AtRefPhase> => {
@@ -512,12 +500,12 @@ export async function measureAccessMap(opts: MeasureOptions): Promise<MeasureRep
       headCommit: kb.headCommit,
       places: kb.places,
       generateMs,
-      headMapBytes,
-      seedRowBytes: Buffer.byteLength(JSON.stringify({ commit: seed.commit, declaring: seed.declaring })),
-      seedDeclaring: seed.declaring.length,
+      modelBytes,
       singleRead: timing(single),
       batchRead: { ...timing(batch), entries: bulkPaths.length },
-      coldMap: timing(cold),
+      coldBuild: timing(cold),
+      afterOrdinaryWrite: timing(afterOrdinaryWrite),
+      afterAccessWrite: timing(afterAccessWrite),
       atRefUnchanged,
       atRefAccessChanged,
       gcForced: gc !== undefined,
@@ -529,7 +517,6 @@ export async function measureAccessMap(opts: MeasureOptions): Promise<MeasureRep
 }
 
 const mb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-const kib = (bytes: number) => `${(bytes / 1024).toFixed(1)} KiB`;
 
 /** The report as the lines a person reads, and copies into a pull request. */
 export function formatReport(r: MeasureReport): string {
@@ -541,11 +528,12 @@ export function formatReport(r: MeasureReport): string {
     `Access map measured on a synthetic knowledge base (seed ${r.options.seed})`,
     `  files                         ${r.files} (bulk folder of ${r.options.bulk}), head ${r.headCommit.slice(0, 12)}, built in ${r.generateMs} ms`,
     `  R, places that declare access ${p.total} = ${p.rolesFile} roles file + ${p.groupsFile} groups file + ${p.accessFiles} access.md + ${p.ownEntryFiles} files with own entries + ${p.pluginManifests} plugin manifest`,
-    `  head map in memory            ${mb(r.headMapBytes)}${r.gcForced ? '' : ' (no forced collection: run under node --expose-gc)'}`,
-    `  stored seed row               ${kib(r.seedRowBytes)} (${r.seedDeclaring} declaring file versions)`,
+    `  branch model in memory        ${mb(r.modelBytes)}${r.gcForced ? '' : ' (no forced collection: run under node --expose-gc)'}`,
     `  single read check             ${t(r.singleRead)}`,
     `  batch check, ${r.batchRead.entries} entries     ${t(r.batchRead)}`,
-    `  first map built cold          ${t(r.coldMap)}`,
+    `  first model built cold        ${t(r.coldBuild)}`,
+    `  read after an ordinary write  ${t(r.afterOrdinaryWrite)}`,
+    `  read after an access.md write ${t(r.afterAccessWrite)}`,
     `  gates at a ref, no access change   ${phase(r.atRefUnchanged)}`,
     `  gates at a ref, one access change  ${phase(r.atRefAccessChanged)}`,
     `  machine                       node ${r.machine.node}, ${r.machine.platform}, ${r.machine.cpus} × ${r.machine.cpu}`,

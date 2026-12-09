@@ -47,6 +47,8 @@ async function makeHarness(opts: {
     canOwner: vi.fn(async () => false),
     grantSources: vi.fn(async () => ({})),
     invalidate: vi.fn(),
+    filesChanged: vi.fn(),
+    headMoved: vi.fn(),
     kbPrincipals: vi.fn(async () => ({
       roles: opts.roles ?? [],
       groups: opts.groups ?? [],

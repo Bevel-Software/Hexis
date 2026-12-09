@@ -71,6 +71,8 @@ async function makeHarness(
     canWrite: vi.fn(async () => isAdmin),
     eligibleWriters: vi.fn(async () => ({ roles: ['Admin'], users: [] })),
     invalidate: vi.fn(),
+    filesChanged: vi.fn(),
+    headMoved: vi.fn(),
     validateRolesYaml: (t: string) => realAccess.validateRolesYaml(t),
   } as unknown as IAccessControl;
 

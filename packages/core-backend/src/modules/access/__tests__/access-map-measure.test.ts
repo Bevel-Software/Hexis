@@ -45,10 +45,8 @@ describe('access-map measurement, at a small size', () => {
     // The 8 access.md the options ask for, plus the plugin folder's own, which R counts with its manifest.
     expect(r.places).toEqual({ total: 1 + 1 + 9 + 12 + 1, rolesFile: 1, groupsFile: 1, accessFiles: 9, ownEntryFiles: 12, pluginManifests: 1 });
     // The seed lists every file version that declares something: the rules files and the pages with own entries.
-    expect(r.seedDeclaring).toBeGreaterThanOrEqual(12);
-    expect(r.seedRowBytes).toBeGreaterThan(0);
-    expect(Number.isFinite(r.headMapBytes)).toBe(true);
-    for (const t of [r.singleRead, r.batchRead, r.coldMap]) {
+    expect(Number.isFinite(r.modelBytes)).toBe(true);
+    for (const t of [r.singleRead, r.batchRead, r.coldBuild, r.afterOrdinaryWrite, r.afterAccessWrite]) {
       expect(t.rounds).toBeGreaterThan(0);
       expect(t.medianMs).toBeGreaterThan(0);
       expect(t.p95Ms).toBeGreaterThanOrEqual(t.medianMs);
@@ -62,7 +60,7 @@ describe('access-map measurement, at a small size', () => {
     for (const phase of [r.atRefUnchanged, r.atRefAccessChanged]) expect(Number.isFinite(phase.heapGrowthBytes)).toBe(true);
 
     const text = formatReport(r);
-    for (const label of ['R, places that declare access', 'head map in memory', 'stored seed row', 'single read check', 'batch check', 'first map built cold', 'no access change', 'one access change']) {
+    for (const label of ['R, places that declare access', 'branch model in memory', 'single read check', 'batch check', 'first model built cold', 'read after an ordinary write', 'read after an access.md write', 'no access change', 'one access change']) {
       expect(text).toContain(label);
     }
   });

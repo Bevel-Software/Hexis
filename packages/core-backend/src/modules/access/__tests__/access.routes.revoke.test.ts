@@ -81,6 +81,8 @@ async function makeHarness(opts: {
     canWrite,
     grantSources,
     invalidate: vi.fn(),
+    filesChanged: vi.fn(),
+    headMoved: vi.fn(),
     // The mutation service consults the merged principal index to decide
     // exact-vs-name token matching on revoke (group shadowing). No groups in
     // these fixtures; no roles (the default) reads as a failed load → exact.

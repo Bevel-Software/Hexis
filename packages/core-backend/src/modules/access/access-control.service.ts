@@ -1635,7 +1635,7 @@ type AtRefModel = {
 type AtRefBuild = AtRefModel | 'no-roles' | 'malformed';
 
 /** How many files a batch reads for their own entries at once. */
-const OWN_READS_AT_ONCE = 32;
+const OWN_READS_AT_ONCE = 16;
 
 /**
  * One branch's rules as they stand: the rule files' texts by repo-relative
@@ -1669,6 +1669,8 @@ interface BranchHolder {
   readonly pending: BranchChange[];
   /** For a branch read with no checkout: the commit (with its saves) the state was last brought to. */
   snapshot: string | null;
+  /** Whether that snapshot held a save that changed access rules. */
+  accessSaved: boolean;
 }
 
 /** The commit a store snapshot (`<commit>` or `<commit>+<saves>`) stands on. */
@@ -1986,7 +1988,7 @@ export class AccessControlService implements IAccessControl {
       this.branches.delete(workspaceId);
       this.branches.set(workspaceId, holder);
     } else {
-      holder = { state: this.buildRules(place), pending: [], snapshot: place.snapshot };
+      holder = { state: this.buildRules(place), pending: [], snapshot: place.snapshot, accessSaved: place.fromFiles };
       this.branches.set(workspaceId, holder);
       while (this.branches.size > AccessControlService.MAX_BRANCHES) {
         const oldest = this.branches.keys().next().value;
@@ -1995,14 +1997,19 @@ export class AccessControlService implements IAccessControl {
       }
       this.dropOnFailure(workspaceId, holder);
     }
-    // A branch read with no checkout stands on a commit the workspace service
-    // names with each read: when that commit moved, the paths between the two
-    // are applied like any other move of the head.
+    // A branch read with no checkout stands on a commit, with its saves, that
+    // the workspace service names with each read. When the commit moved, the
+    // paths between the two are applied like any other move of the head. When
+    // saves that change access rules came or went (the store says which
+    // snapshots hold one, not which files), the model is built again.
     if (place.snapshot !== holder.snapshot) {
       const from = holder.snapshot === null ? null : commitOfSnapshot(holder.snapshot);
       const to = place.commit;
+      const accessSaves = holder.accessSaved || place.fromFiles;
       holder.snapshot = place.snapshot;
-      if (to !== null && from !== to) holder.pending.push(from === null ? { kind: 'unknown' } : { kind: 'head', from, to });
+      holder.accessSaved = place.fromFiles;
+      if (to !== null && (accessSaves || from === null)) holder.pending.push({ kind: 'unknown' });
+      else if (to !== null && from !== null && from !== to) holder.pending.push({ kind: 'head', from, to });
     }
     if (holder.pending.length > 0) {
       const changes = holder.pending.splice(0);

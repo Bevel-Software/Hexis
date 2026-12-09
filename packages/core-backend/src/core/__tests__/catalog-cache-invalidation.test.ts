@@ -3,7 +3,6 @@ import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { FileChangeNotifier } from '../../modules/kb-fs/file-change-notifier.js';
 import { VersionControlEventBus } from '../../modules/version-control/index.js';
 import { registerCatalogCacheInvalidation } from '../catalog-cache-invalidation.js';
-import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { testKbContext } from '../../__tests__/kb-context.js';
 import { MemorySignalHub } from '../../__tests__/memory-signal-hub.js';
 
@@ -27,23 +26,20 @@ function setup() {
     { invalidateLocal: vi.fn(), invalidate: vi.fn() },
     { invalidateLocal: vi.fn(), invalidate: vi.fn() },
   ];
-  const accessControl = { invalidateLocal: vi.fn(), invalidate: vi.fn() };
   const off = registerCatalogCacheInvalidation({
     eventBus,
     fileChangeNotifier,
     kb: testKbContext({ kbDirName: KB_DIR }),
     catalogs,
-    accessControl,
   });
   /** How many times EVERY catalog was dropped — they are only ever dropped together. */
   const drops = () => {
     for (const c of catalogs) expect(c.invalidate).not.toHaveBeenCalled();
-    expect(accessControl.invalidate).not.toHaveBeenCalled();
     const counts = catalogs.map((c) => c.invalidateLocal.mock.calls.length);
     expect(new Set(counts).size).toBe(1);
     return counts[0];
   };
-  return { eventBus, fileChangeNotifier, drops, off, accessControl };
+  return { eventBus, fileChangeNotifier, drops, off };
 }
 
 describe('registerCatalogCacheInvalidation', () => {
@@ -191,33 +187,6 @@ describe('registerCatalogCacheInvalidation', () => {
     });
   });
 
-  /**
-   * The read gate goes with them. Every catalog here is ACL-filtered, and a
-   * skill's or a manual's own `read:` frontmatter lives in the very file the
-   * commit rewrote — but the batch gate memoizes those own-entry rules per
-   * workspace for five minutes. A fresh catalog resolved through a stale gate
-   * is the pair disagreeing: a revoked skill still loadable by name, a
-   * just-granted one still missing from the listing, for the rest of the memo.
-   */
-  it('drops the access gate for the default workspace with them', () => {
-    const { fileChangeNotifier, eventBus, drops, accessControl } = setup();
-    fileChangeNotifier.emit({
-      workspaceId: 'ws',
-      branch: DEFAULT_BRANCH,
-      paths: [`${KB_DIR}/Skills/Ops/rfi/SKILL.md`],
-      byUser: USER,
-    });
-    expect(drops()).toBe(1);
-    expect(accessControl.invalidateLocal).toHaveBeenCalledExactlyOnceWith(workspaceIdForBranch(DEFAULT_BRANCH));
-
-    eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws', branch: DEFAULT_BRANCH });
-    expect(accessControl.invalidateLocal).toHaveBeenCalledTimes(2);
-
-    // And not for a branch these catalogs never read.
-    eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws2', branch: 'agent/draft' });
-    expect(accessControl.invalidateLocal).toHaveBeenCalledTimes(2);
-  });
-
   it('with several server-workers, a change on one drops the catalogs of every one, once each', async () => {
     const hub = new MemorySignalHub();
     const worker = (name: string) => {
@@ -225,15 +194,13 @@ describe('registerCatalogCacheInvalidation', () => {
       const eventBus = new VersionControlEventBus(signal);
       const fileChangeNotifier = new FileChangeNotifier(signal);
       const catalog = { invalidateLocal: vi.fn() };
-      const accessControl = { invalidateLocal: vi.fn() };
       registerCatalogCacheInvalidation({
         eventBus,
         fileChangeNotifier,
         kb: testKbContext({ kbDirName: KB_DIR }),
         catalogs: [catalog],
-        accessControl,
       });
-      return { eventBus, fileChangeNotifier, catalog, accessControl };
+      return { eventBus, fileChangeNotifier, catalog };
     };
     const a = worker('a');
     const b = worker('b');
@@ -249,7 +216,6 @@ describe('registerCatalogCacheInvalidation', () => {
     expect(b.catalog.invalidateLocal).not.toHaveBeenCalled();
     await hub.settled();
     expect(b.catalog.invalidateLocal).toHaveBeenCalledTimes(1);
-    expect(b.accessControl.invalidateLocal).toHaveBeenCalledTimes(1);
 
     // Bytes hit the default tree through worker b.
     b.eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws', branch: DEFAULT_BRANCH });
