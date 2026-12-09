@@ -287,6 +287,9 @@ function commitSubject(full: string, short: string): string {
 
 const basenameOf = (repoRelPath: string): string => repoRelPath.split('/').pop() ?? repoRelPath;
 
+/** The longest `beforeDeadline` waits past its own timer for the clock to reach the deadline. */
+const EARLY_TIMER_GRACE_MS = 50;
+
 /**
  * `work`'s answer if it comes before `deadline` (epoch ms), else a rejection
  * saying it ran out of time. The work is not stopped, only no longer waited
@@ -298,10 +301,23 @@ const basenameOf = (repoRelPath: string): string => repoRelPath.split('/').pop()
 async function beforeDeadline<T>(work: Promise<T>, deadline: number): Promise<T> {
   if (deadline === Number.POSITIVE_INFINITY) return work;
   work.catch(() => undefined);
-  if (Date.now() >= deadline) throw new Error('the check ran out of time');
+  const budget = deadline - Date.now();
+  if (budget <= 0) throw new Error('the check ran out of time');
+  const started = performance.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expiry = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('the check ran out of time')), Math.max(0, deadline - Date.now()));
+    // A timer can fire a moment before the clock reads the deadline. Running
+    // out of time must mean the clock reached it, so a caller that then asks
+    // whether the deadline has passed gets the same answer: wait the rest out.
+    // Only that moment, counted on the monotonic clock, so a clock set back
+    // meanwhile does not stretch the wait.
+    const expire = (): void => {
+      const left = deadline - Date.now();
+      const spare = budget + EARLY_TIMER_GRACE_MS - (performance.now() - started);
+      if (left > 0 && spare > 0) timer = setTimeout(expire, Math.min(left, spare));
+      else reject(new Error('the check ran out of time'));
+    };
+    timer = setTimeout(expire, budget);
   });
   try {
     return await Promise.race([work, expiry]);

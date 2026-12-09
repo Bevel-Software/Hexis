@@ -479,6 +479,59 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
   );
 
   it(
+    'starts no further check when a timer fires a moment before the clock reaches the deadline',
+    async () => {
+      const w = world;
+      await laterSave(w, 'a.md', '# a, saved again\n');
+      await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
+      await stuckRow(w, { path: `${KB}/Data/QA/clean.md`, branch: DRAFT });
+      const asked = vi.spyOn(w.workspaces, 'workingCopyOf');
+      vi.spyOn(w.git, 'unpublishedPaths').mockImplementation(() => new Promise(() => {}));
+      // Every timer fires a little early, as one sometimes does on its own.
+      const realSetTimeout = globalThis.setTimeout;
+      const early = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) =>
+        realSetTimeout(fn, Math.max(0, (ms ?? 0) - 5))) as typeof setTimeout);
+      try {
+        await w.svc.clearEscalatedCommits(undefined, Date.now() + 300);
+      } finally {
+        early.mockRestore();
+      }
+
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(w.logs.some((l) => l.startsWith('ran out of time before checking 1 stuck save(s)'))).toBe(true);
+      expect((await rowsLeft(w)).map((r) => r.status)).toEqual(['needs_attention', 'needs_attention']);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
+    'gives a check its time and no more when the clock is set back while it waits',
+    async () => {
+      const w = world;
+      await laterSave(w, 'a.md', '# a, saved again\n');
+      await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
+      const realNow = Date.now;
+      const clock = vi.spyOn(Date, 'now');
+      // The check hangs, and the clock goes back a minute while it is waited for.
+      vi.spyOn(w.git, 'unpublishedPaths').mockImplementation(() => {
+        setTimeout(() => clock.mockImplementation(() => realNow() - 60_000), 50);
+        return new Promise(() => {});
+      });
+      const started = performance.now();
+      try {
+        await w.svc.clearEscalatedCommits(undefined, realNow() + 300);
+      } finally {
+        clock.mockRestore();
+      }
+
+      expect(performance.now() - started).toBeLessThan(5_000);
+      expect(w.logs.some((l) => l.startsWith('could not check 1 stuck save(s)'))).toBe(true);
+      expect((await rowsLeft(w)).map((r) => r.status)).toEqual(['needs_attention']);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
     'checks nothing when the deadline has already passed',
     async () => {
       const w = world;
