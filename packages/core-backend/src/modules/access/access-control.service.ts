@@ -1,4 +1,5 @@
 import { refAtCommit } from '../../shared/ref-at-commit.js';
+import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -85,7 +86,7 @@ import {
 } from './directory-sync-bot.js';
 import { OwnEntriesMemo, type IOwnEntriesMemo, type WorkspaceOwnEntries } from './own-entries-memo.js';
 import { TreeIndexer, type CommitPaths, type ITreeIndexer } from './tree-index.js';
-import { visitTreeListing, type ListedFile } from './commit-listing.js';
+import { visitTreeListing } from './commit-listing.js';
 import { frontmatterHead, frontmatterHeadByStarts } from './frontmatter-head.js';
 import { mapPooled } from '../../shared/map-pooled.js';
 
@@ -218,50 +219,31 @@ export type GroupsHealth = { ok: true } | { ok: false; file: string; reason: str
 export async function loadActiveGroups(
   read: (filename: string) => Promise<string | null>,
 ): Promise<{ groups: GroupsIndex; sourceFile: string; warnings: string[]; health: GroupsHealth }> {
-  const broken = (file: string, reason: string) => ({
-    groups: new Map() as GroupsIndex,
-    sourceFile: file,
-    warnings: [],
-    health: { ok: false as const, file, reason },
-  });
-
-  let syncedText: string | null;
-  try {
-    syncedText = await read(SYNCED_GROUPS_YAML);
-  } catch (err) {
-    // An at-ref `read` throws this when git itself failed — the file's
-    // existence is UNKNOWN, not absent and not broken. That must propagate:
-    // swallowing it into a broken-groups marker builds a model with no groups
-    // in it and caches that model for the commit, so every group-based grant
-    // and denial at that commit is wrong on the strength of a flaky
-    // subprocess. roles.yaml and access.md already fail the build closed on
-    // the same error; groups cannot be the one input that does not.
-    if (err instanceof AccessUnreadableError) throw err;
-    // A read error on the SYNCED source must NOT fall back to groups.yaml —
-    // the synced file may exist and its manual predecessor is retired.
-    // Broken-groups instead.
-    return broken(SYNCED_GROUPS_YAML, err instanceof Error ? err.message : String(err));
-  }
-
-  const sourceFile = syncedText !== null ? SYNCED_GROUPS_YAML : GROUPS_YAML;
-  let text: string | null;
-  if (syncedText !== null) {
-    text = syncedText;
-  } else {
+  const texts = new Map<string, RuleText>();
+  // The synced source first: there (even unreadable), the manual one is retired and not read.
+  for (const name of [SYNCED_GROUPS_YAML, GROUPS_YAML]) {
+    let text: string | null;
     try {
-      text = await read(GROUPS_YAML);
+      text = await read(name);
     } catch (err) {
-      if (err instanceof AccessUnreadableError) throw err; // see above
-      return broken(GROUPS_YAML, err instanceof Error ? err.message : String(err));
+      // An at-ref `read` throws this when git itself failed — the file's
+      // existence is UNKNOWN, not absent and not broken. That must propagate:
+      // swallowing it into a broken-groups marker builds a model with no groups
+      // in it and caches that model for the commit, so every group-based grant
+      // and denial at that commit is wrong on the strength of a flaky
+      // subprocess. roles.yaml and access.md already fail the build closed on
+      // the same error; groups cannot be the one input that does not.
+      if (err instanceof AccessUnreadableError) throw err;
+      texts.set(name, { unreadable: err instanceof Error ? err.message : String(err) });
+      break;
+    }
+    if (text !== null) {
+      texts.set(name, text);
+      break;
     }
   }
-  if (text === null) return { groups: new Map(), sourceFile, warnings: [], health: { ok: true } };
-
-  const parsed = parseGroupsFile(text, sourceFile);
-  if (!parsed.ok) return broken(sourceFile, parsed.errors.join('; '));
-  return { groups: parsed.groups, sourceFile, warnings: parsed.warnings, health: { ok: true } };
+  return groupsFromTexts(texts);
 }
-
 
 // ---------------------------------------------------------------------------
 // Resolver — walks repo root → file dir, accumulating per-principal state.
@@ -323,56 +305,6 @@ interface AccessScope {
  * `hasPermissionResolved`). `collapseScopes` flattens this into the
  * closest-wins-per-principal view the display helpers use.
  */
-/**
- * The rules listener on the one walk of the checkout: every `access.md` at
- * any depth (the access tree is structure-agnostic — the root's included),
- * plus every plugin manifest under the plugins root, for principal
- * synthesis. A reader: a folder the walk could not list is simply not in
- * the model (a writer that needs completeness asks the walk for its holes).
- *
- * Per-file failures (malformed YAML, bad role refs, unknown verbs) are
- * logged and the offending file is dropped from the model — they do NOT
- * throw. A typo in one nested access.md must not 500 the entire editor;
- * admins can still write `access.md` / `roles.yaml` because
- * `hasPermissionResolved` admin-rescues those paths, so the bad config
- * remains fixable from inside the app.
- */
-function accessFileListener(
-  repoDir: string,
-  pluginsDir: string,
-  out: Map<string, AccessFile>,
-  pluginDirs: Map<string, string>,
-  readText: (file: string) => Promise<string>,
-): WalkListener {
-  return {
-    async onFile(dir, name) {
-      const rel = dir ? `${dir}/${name}` : name;
-      const source = accessSourceOf(rel, pluginsDir);
-      if (source === 'manifest') {
-        const text = await readText(path.join(repoDir, rel)).catch(() => null);
-        pluginDirs.set(dir, pluginIdentityOf(parseManifestText(text), path.posix.basename(dir)));
-        return;
-      }
-      // The fixed-name sources are read by name (`loadCheckoutModel`).
-      if (source !== 'rules') return;
-      const text = await readText(path.join(repoDir, rel));
-      const parsed = parseAccessFile(text, rel);
-      if (!parsed.ok) {
-        // Treat as if the file didn't exist for resolution purposes.
-        // Admin-rescue on access.md paths still lets an admin fix it.
-        for (const e of parsed.errors) log.warn(`${e} — file ignored`);
-        return;
-      }
-      for (const w of parsed.warnings) log.warn(w);
-      if (out.has(parsed.file.dir)) {
-        log.warn(`${rel}: duplicate access.md for directory '${parsed.file.dir}' — keeping the first one seen`);
-        return;
-      }
-      out.set(parsed.file.dir, parsed.file);
-    },
-  };
-}
-
 /** How the access check reads the files of a workspace, at absolute paths under its repository folder. */
 interface PlaceFiles {
   /** A file's text; throws as the disk does (`isAbsence` for a file that is not there). */
@@ -1637,15 +1569,17 @@ type AtRefBuild = AtRefModel | 'no-roles' | 'malformed';
 /** How many files a batch reads for their own entries at once. */
 const OWN_READS_AT_ONCE = 16;
 
+/** A rule file's text, or why one that is there could not be read (a groups source or a manifest: either degrades). */
+type RuleText = string | { readonly unreadable: string };
+
 /**
  * One branch's rules as they stand: the rule files' texts by repo-relative
  * path (`roles.yaml`, the groups sources, every `access.md`, every plugin
- * manifest; null for one that is there but could not be read) and the model
- * derived from them. Never changed once made: an update makes a new one, so
- * a request that took it answers wholly from it.
+ * manifest) and the model derived from them. Never changed once made: an
+ * update makes a new one, so a request that took it answers wholly from it.
  */
 interface BranchRules {
-  readonly texts: ReadonlyMap<string, string | null>;
+  readonly texts: ReadonlyMap<string, RuleText>;
   readonly model: AccessModel;
 }
 
@@ -1673,6 +1607,18 @@ interface BranchHolder {
   accessSaved: boolean;
 }
 
+/**
+ * The workspace whose present state `ref` names, asked of `workspaceId`:
+ * its own `HEAD`, or the branch of `origin/<branch>`. Null for any other
+ * ref (a commit, a relative or peeled ref), which is answered at its commit.
+ */
+function presentBranchOf(workspaceId: string, ref: string): string | null {
+  if (ref === 'HEAD' || ref === '@') return workspaceId;
+  const remote = /^(?:refs\/remotes\/)?origin\/(.+)$/.exec(ref);
+  if (!remote || remote[1] === 'HEAD' || /[~^:@{}]/.test(remote[1]!)) return null;
+  return workspaceIdForBranch(remote[1]!);
+}
+
 /** The commit a store snapshot (`<commit>` or `<commit>+<saves>`) stands on. */
 function commitOfSnapshot(snapshot: string): string {
   const cut = snapshot.indexOf('+');
@@ -1680,12 +1626,12 @@ function commitOfSnapshot(snapshot: string): string {
 }
 
 /**
- * The active groups source from the held texts, by the rule `loadActiveGroups`
- * states: `synced-groups.yaml` there (even unreadable) means IdP mode and
+ * The active groups source from the rule files' texts (see `loadActiveGroups`):
+ * `synced-groups.yaml` there (even unreadable) means IdP mode and
  * `groups.yaml` is not read; a source that is there but could not be read
- * (null) or does not parse is broken, and groups contribute nothing.
+ * or does not parse is broken, and groups contribute nothing.
  */
-function groupsFromTexts(texts: ReadonlyMap<string, string | null>): {
+function groupsFromTexts(texts: ReadonlyMap<string, RuleText>): {
   groups: GroupsIndex;
   sourceFile: string;
   warnings: string[];
@@ -1701,7 +1647,7 @@ function groupsFromTexts(texts: ReadonlyMap<string, string | null>): {
     health: { ok: false as const, file: sourceFile, reason },
   });
   if (text === undefined) return { groups: new Map(), sourceFile, warnings: [], health: { ok: true } };
-  if (text === null) return broken('the file could not be read');
+  if (typeof text !== 'string') return broken(text.unreadable);
   const parsed = parseGroupsFile(text, sourceFile);
   if (!parsed.ok) return broken(parsed.errors.join('; '));
   return { groups: parsed.groups, sourceFile, warnings: parsed.warnings, health: { ok: true } };
@@ -1911,6 +1857,7 @@ export class AccessControlService implements IAccessControl {
    * was derived from (the rule files' texts), never anything per commit, so
    * its size follows the rule files and not the commits the branch receives.
    */
+  // eslint-disable-next-line bevel/no-worker-local-state -- each worker's own copy of each branch's rules, kept for speed; every change reaches every worker through `branchChanged`, and a missed one drops them all.
   private readonly branches = new Map<string, BranchHolder>();
   /** At most this many branch models are held; each is a few hundred rule files at most. */
   private static readonly MAX_BRANCHES = 256;
@@ -2076,7 +2023,7 @@ export class AccessControlService implements IAccessControl {
    * it out when nothing (or nothing a fresh build would read: a link, a
    * folder) is there. Whether that changed what `texts` held.
    */
-  private async readRuleInto(texts: Map<string, string | null>, place: AccessPlace, relativePath: string): Promise<boolean> {
+  private async readRuleInto(texts: Map<string, RuleText>, place: AccessPlace, relativePath: string): Promise<boolean> {
     const before = texts.get(relativePath);
     const now = await this.readRuleSource(place, relativePath);
     if (now === undefined) texts.delete(relativePath);
@@ -2087,10 +2034,11 @@ export class AccessControlService implements IAccessControl {
   /**
    * One rule file's text as a full build reads it: `undefined` when the walk
    * would not see it (absent, a link, a folder, below a skipped folder), and
-   * `null` for a manifest that could not be read. Any other failure to read
-   * is thrown: the update cannot be completed.
+   * why for a manifest that could not be read (it degrades, as in a full
+   * build). Any other failure to read is thrown: the update cannot be
+   * completed.
    */
-  private async readRuleSource(place: AccessPlace, relativePath: string): Promise<string | null | undefined> {
+  private async readRuleSource(place: AccessPlace, relativePath: string): Promise<RuleText | undefined> {
     const kind = this.ruleSourceOf(relativePath);
     if (kind === null) return undefined;
     const file = path.join(place.repoDir, relativePath);
@@ -2100,7 +2048,7 @@ export class AccessControlService implements IAccessControl {
       return await place.files.readText(file);
     } catch (err) {
       if (isAbsence(err)) return undefined;
-      if (kind === 'manifest') return null;
+      if (kind === 'manifest') return { unreadable: err instanceof Error ? err.message : String(err) };
       throw err;
     }
   }
@@ -2847,11 +2795,9 @@ export class AccessControlService implements IAccessControl {
   ): Promise<boolean | null> {
     const machineOwned = this.machineOwnedWriteRule(userEmail, relativePath);
     if (machineOwned !== null) return machineOwned;
-    const loaded = await this.loadModelAtRef(workspaceId, ref);
-    if (!loaded) return null;
-    const repoDir = (await this.place(workspaceId)).gitDir;
-    const own = await this.readOwnEntriesAtRef(repoDir, loaded.resolvedRef, relativePath, loaded.tree);
-    return hasPermissionResolved(loaded.model, 'write', userEmail, relativePath, own);
+    const at = await this.rulesAtRef(workspaceId, ref, [relativePath]);
+    if (!at) return null;
+    return hasPermissionResolved(at.model, 'write', userEmail, relativePath, at.owns.get(relativePath) ?? null);
   }
 
   async canReadAtRef(
@@ -2860,11 +2806,9 @@ export class AccessControlService implements IAccessControl {
     userEmail: string,
     relativePath: string,
   ): Promise<boolean | null> {
-    const loaded = await this.loadModelAtRef(workspaceId, ref);
-    if (!loaded) return null;
-    const repoDir = (await this.place(workspaceId)).gitDir;
-    const own = await this.readOwnEntriesAtRef(repoDir, loaded.resolvedRef, relativePath, loaded.tree);
-    return canReadResolved(loaded.model, userEmail, relativePath, own);
+    const at = await this.rulesAtRef(workspaceId, ref, [relativePath]);
+    if (!at) return null;
+    return canReadResolved(at.model, userEmail, relativePath, at.owns.get(relativePath) ?? null);
   }
 
   async canWriteBatchAtRef(
@@ -2881,19 +2825,12 @@ export class AccessControlService implements IAccessControl {
       if (machineOwned !== null) machineAnswers.set(p, machineOwned);
     }
     if (machineAnswers.size === relativePaths.length) return machineAnswers;
-    const loaded = await this.loadModelAtRef(workspaceId, ref);
-    if (!loaded) return null;
-    const repoDir = (await this.place(workspaceId)).gitDir;
-    // One `git cat-file --batch` for the whole path set — a per-path `git
-    // show` spawn made CR owner-routing take minutes on large change sets.
-    const owns = await this.readOwnEntriesAtRefBatch(repoDir, loaded.resolvedRef, relativePaths, loaded.tree);
+    const at = await this.rulesAtRef(workspaceId, ref, relativePaths);
+    if (!at) return null;
     const result = new Map<string, boolean>();
     for (const p of relativePaths) {
       const machineOwned = machineAnswers.get(p);
-      result.set(
-        p,
-        machineOwned ?? hasPermissionResolved(loaded.model, 'write', userEmail, p, owns.get(p) ?? null),
-      );
+      result.set(p, machineOwned ?? hasPermissionResolved(at.model, 'write', userEmail, p, at.owns.get(p) ?? null));
     }
     return result;
   }
@@ -2907,14 +2844,11 @@ export class AccessControlService implements IAccessControl {
     // No shortcut for an empty path set: the null-semantics are the contract,
     // so an unresolvable ref must answer null however many paths were asked
     // about. Returning an empty map early would tell a caller the ref resolved.
-    const loaded = await this.loadModelAtRef(workspaceId, ref);
-    if (!loaded) return null;
-    const repoDir = (await this.place(workspaceId)).gitDir;
-    // One `git cat-file --batch` for the whole set — see canWriteBatchAtRef.
-    const owns = await this.readOwnEntriesAtRefBatch(repoDir, loaded.resolvedRef, relativePaths, loaded.tree);
+    const at = await this.rulesAtRef(workspaceId, ref, relativePaths);
+    if (!at) return null;
     const result = new Map<string, boolean>();
     for (const p of relativePaths) {
-      result.set(p, canReadResolved(loaded.model, userEmail, p, owns.get(p) ?? null));
+      result.set(p, canReadResolved(at.model, userEmail, p, at.owns.get(p) ?? null));
     }
     return result;
   }
@@ -2931,11 +2865,9 @@ export class AccessControlService implements IAccessControl {
         users: [{ name: DIRECTORY_SYNC_BOT_NAME, email: DIRECTORY_SYNC_BOT_EMAIL }],
       };
     }
-    const loaded = await this.loadModelAtRef(workspaceId, ref);
-    if (!loaded) return null;
-    const repoDir = (await this.place(workspaceId)).gitDir;
-    const own = await this.readOwnEntriesAtRef(repoDir, loaded.resolvedRef, relativePath, loaded.tree);
-    return eligibleHoldersResolved(loaded.model, 'write', relativePath, own);
+    const at = await this.rulesAtRef(workspaceId, ref, [relativePath]);
+    if (!at) return null;
+    return eligibleHoldersResolved(at.model, 'write', relativePath, at.owns.get(relativePath) ?? null);
   }
 
   isBot(email: string): boolean {
@@ -3046,20 +2978,52 @@ export class AccessControlService implements IAccessControl {
     // whole request: an EMPTY request must still answer null for an
     // unresolvable ref, as documented.
     if (relativePaths.length > 0 && result.size === relativePaths.length) return result;
-    const loaded = await this.loadModelAtRef(workspaceId, ref);
-    if (!loaded) return null;
-    const repoDir = (await this.place(workspaceId)).gitDir;
-    // One `git cat-file --batch` for the whole path set — see canWriteBatchAtRef.
-    const owns = await this.readOwnEntriesAtRefBatch(repoDir, loaded.resolvedRef, relativePaths, loaded.tree);
+    const at = await this.rulesAtRef(workspaceId, ref, relativePaths);
+    if (!at) return null;
     for (const p of relativePaths) {
       if (result.has(p)) continue;
-      const own = owns.get(p) ?? null;
-      const display = eligibleHoldersResolved(loaded.model, verb, p, own);
-      const emails = new Set(eligibleHolderEmailsResolved(loaded.model, verb, p, own).keys());
-      const excludedEmails = ineligibleNamedEmailsResolved(loaded.model, verb, p, own);
+      const own = at.owns.get(p) ?? null;
+      const display = eligibleHoldersResolved(at.model, verb, p, own);
+      const emails = new Set(eligibleHolderEmailsResolved(at.model, verb, p, own).keys());
+      const excludedEmails = ineligibleNamedEmailsResolved(at.model, verb, p, own);
       result.set(p, { roles: display.roles, users: display.users, emails, excludedEmails });
     }
     return result;
+  }
+
+  /**
+   * What every gate at a ref resolves against: the rules and `relativePaths`'
+   * own entries. A ref that names a branch as it is now (`HEAD` of this
+   * workspace, `origin/<branch>` of that branch) is answered from that
+   * branch's one model, as its reads are, so a grant or a revoke applies to
+   * the gates from the moment its save has answered; a write is judged
+   * before its own bytes land, on the rules as they were. Any other ref (a
+   * commit, a history or compare view) is answered at its commit, as always.
+   * Null where the ref has no usable rules: no roles file, one that does not
+   * parse, or a ref that does not resolve.
+   */
+  private async rulesAtRef(
+    workspaceId: string,
+    ref: string,
+    relativePaths: readonly string[],
+  ): Promise<{ model: AccessModel; owns: ReadonlyMap<string, OwnEntries | null> } | null> {
+    const present = presentBranchOf(workspaceId, ref);
+    if (present !== null) {
+      try {
+        const { model, owns } = await this.batchRules(present, relativePaths, () => true, true);
+        return { model, owns: new Map(relativePaths.map((p, i) => [p, owns[i] ?? null])) };
+      } catch (err) {
+        if (err instanceof AccessConfigError) return null;
+        throw err;
+      }
+    }
+    const loaded = await this.loadModelAtRef(workspaceId, ref);
+    if (!loaded) return null;
+    const repoDir = (await this.place(workspaceId)).gitDir;
+    // One `git cat-file --batch` for the whole path set: a per-path `git
+    // show` spawn made CR owner-routing take minutes on large change sets.
+    const owns = await this.readOwnEntriesAtRefBatch(repoDir, loaded.resolvedRef, [...relativePaths], loaded.tree);
+    return { model: loaded.model, owns };
   }
 
   // -------------------------------------------------------------------------
@@ -3085,7 +3049,7 @@ export class AccessControlService implements IAccessControl {
   private async buildRules(place: AccessPlace): Promise<BranchRules> {
     const { repoDir, files } = place;
     const pluginsDir = this.kb.layout.pluginsDir;
-    const texts = new Map<string, string | null>();
+    const texts = new Map<string, RuleText>();
     try {
       texts.set('roles.yaml', await files.readText(path.join(repoDir, 'roles.yaml')));
     } catch {
@@ -3098,7 +3062,7 @@ export class AccessControlService implements IAccessControl {
       try {
         texts.set(name, await files.readText(path.join(repoDir, name)));
       } catch (err) {
-        if (!isAbsence(err)) texts.set(name, null);
+        if (!isAbsence(err)) texts.set(name, { unreadable: err instanceof Error ? err.message : String(err) });
       }
     }
     await files.walkKb(repoDir, [
@@ -3106,7 +3070,9 @@ export class AccessControlService implements IAccessControl {
         async onFile(dir, name) {
           const rel = dir ? `${dir}/${name}` : name;
           const source = accessSourceOf(rel, pluginsDir);
-          if (source === 'manifest') texts.set(rel, await files.readText(path.join(repoDir, rel)).catch(() => null));
+          if (source === 'manifest') {
+            texts.set(rel, await files.readText(path.join(repoDir, rel)).catch((err: unknown) => ({ unreadable: String(err) })));
+          }
           else if (source === 'rules') texts.set(rel, await files.readText(path.join(repoDir, rel)));
         },
       },
@@ -3128,9 +3094,9 @@ export class AccessControlService implements IAccessControl {
    * those paths. Files are taken in path order, so a model derived again
    * equals one built fresh over the same files.
    */
-  private deriveModel(texts: ReadonlyMap<string, string | null>): AccessModel {
+  private deriveModel(texts: ReadonlyMap<string, RuleText>): AccessModel {
     const rolesYaml = texts.get('roles.yaml');
-    if (rolesYaml === undefined || rolesYaml === null) {
+    if (typeof rolesYaml !== 'string') {
       throw new AccessConfigError([`roles.yaml not found in ${this.kbDirName}/`]);
     }
     const rolesParsed = parseRolesYaml(rolesYaml);
@@ -3149,7 +3115,8 @@ export class AccessControlService implements IAccessControl {
     const pluginDirs = new Map<string, string>();
     const pluginsDir = this.kb.layout.pluginsDir;
     for (const rel of [...texts.keys()].sort()) {
-      const text = texts.get(rel) ?? null;
+      const held = texts.get(rel);
+      const text = typeof held === 'string' ? held : null;
       const source = accessSourceOf(rel, pluginsDir);
       if (source === 'manifest') {
         const dir = path.posix.dirname(rel);
@@ -3358,31 +3325,7 @@ export class AccessControlService implements IAccessControl {
   }
 
   /**
-   * Same as `readOwnEntries` but reads the file at a specific git ref. The ref
-   * MUST be the same one the dir model was loaded at — otherwise a user could
-   * grant themselves rights by editing a file's frontmatter in a branch the
-   * gate isn't reading from.
-   */
-  private async readOwnEntriesAtRef(
-    repoDir: string,
-    ref: string,
-    relativePath: string,
-    tree: CommitPaths | null = null,
-  ): Promise<OwnEntries | null> {
-    if (relativePath === 'roles.yaml') return null;
-    // At a commit (what every gate passes: `resolvedRef`), the batched read
-    // and its memo answer; a single `git show` stays for a symbolic ref.
-    if (isCommitSha(ref)) {
-      return (await this.readOwnEntriesAtRefBatch(repoDir, ref, [relativePath], tree)).get(relativePath) ?? null;
-    }
-    const text = await this.showAtRef(repoDir, ref, relativePath);
-    if (text === null) return null;
-    if (isAccessMdPath(relativePath)) return accessMdSelfEntries(text);
-    return parseOwnAccessEntries(text);
-  }
-
-  /**
-   * Batched `readOwnEntriesAtRef`: ONE `git cat-file --batch` process reads
+   * What each path declares for itself at `ref`: ONE `git cat-file --batch` process reads
    * every path's blob at `ref`, instead of one `git show` SPAWN per path —
    * the difference between minutes and sub-second when a change request
    * touches hundreds of files. Paths missing at the ref, non-blob paths, and
@@ -3458,18 +3401,6 @@ export class AccessControlService implements IAccessControl {
   }
 
   /**
-   * Read a file's content at a specific ref via `git show <ref>:<path>`.
-   * Returns null when the file is absent on that ref (or the ref doesn't
-   * resolve) and also on any other git failure: the single-path gates that
-   * call this have always treated the two alike. The at-ref model build
-   * needs them told apart, so it reads through `showAtRefOutcome` instead.
-   */
-  private async showAtRef(repoDir: string, ref: string, relativePath: string): Promise<string | null> {
-    const outcome = await this.showAtRefOutcome(repoDir, ref, relativePath);
-    return outcome.kind === 'text' ? outcome.text : null;
-  }
-
-  /**
    * `git show <ref>:<path>`, telling "not there" apart from "git failed".
    * Absence is what git reports as `path '<p>' does not exist in '<ref>'`
    * (or `exists on disk, but not in`), plus an unresolvable ref; anything
@@ -3509,13 +3440,6 @@ export class AccessControlService implements IAccessControl {
   private async listAccessFilesAtRef(
     repoDir: string,
     ref: string,
-    /**
-     * `checkout`: list what a walk of the checkout would find, which skips
-     * dot-entries and vendored dependencies (`isSkippedEntry`), so an
-     * `access.md` or a plugin manifest under one is no source. `visit` sees
-     * every file of the listing.
-     */
-    opts: { checkout?: boolean; visit?: (path: string, file: ListedFile) => void } = {},
   ): Promise<
     | { accessFiles: string[]; pluginDirs: string[]; named: Set<string>; all: string[]; sourcesKey: string }
     | 'error'
@@ -3525,15 +3449,11 @@ export class AccessControlService implements IAccessControl {
       // below is a string of its own. Cut from one decoded listing, each
       // would be a view onto it, and a cached model keeping any of them
       // would keep the commit's whole listing alive.
-      // Sizes only for a head map, which reads file versions by them. Asking
-      // for them makes git open every object, so one lost object anywhere
-      // would fail the listing; a gate at a ref must not depend on that.
-      const args = opts.checkout ? ['ls-tree', '-r', '-t', '-z', '-l', ref] : ['ls-tree', '-r', '-t', '-z', ref];
+      const args = ['ls-tree', '-r', '-t', '-z', ref];
       // Outside the workspace's git turn, on purpose, in both modes: `ref` is
       // the commit id `buildModelAtCommit` was given, and this reads its
       // objects, which no write to the checkout changes.
       const { stdout } = await this.gitRunner.run(repoDir, args, { encoding: 'buffer' });
-      const walked = (p: string) => !opts.checkout || !p.split('/').some(isSkippedEntry);
       const out: string[] = [];
       const pluginDirs: string[] = [];
       const all: string[] = [];
@@ -3546,7 +3466,7 @@ export class AccessControlService implements IAccessControl {
       // reads, by path and object id, in the order git lists them, and the
       // plugins root that decides which manifests count. Two commits with
       // the same key hold the same rules (see `modelsBySources`).
-      const sources = createHash('sha256').update(`${pluginsDir}\0${opts.checkout ? 'checkout' : 'commit'}\0`);
+      const sources = createHash('sha256').update(`${pluginsDir}\0commit\0`);
       // A fixed-name source that is a FOLDER at this commit: the build
       // refuses it (roles) or the model is none (a groups source), so it is
       // part of what the model is derived from. Without it in the key, a
@@ -3561,12 +3481,10 @@ export class AccessControlService implements IAccessControl {
           if (source === 'fixed-name') sources.update(`${p}/\0folder\n`);
           return;
         }
-        opts.visit?.(p, file);
         // One past the cap is enough to know the tree is not kept.
         if (all.length <= this.treeIndexMaxPaths) all.push(p);
         if (source === null) return;
         if (source === 'fixed-name') named.add(p);
-        else if (!walked(p)) return;
         else if (source === 'rules') out.push(p);
         else pluginDirs.push(p.slice(0, -(PLUGIN_MANIFEST_FILE.length + 1)));
         sources.update(`${p}\0${file.objectId()}\n`);
@@ -3750,12 +3668,6 @@ export class AccessControlService implements IAccessControl {
     repoDir: string,
     commit: string,
     label: string,
-    /**
-     * For a head map (`checkoutModelAt`): the model as the checkout reads
-     * it, every listed file shown to `visit`, and no tree kept here (the map
-     * keeps its own).
-     */
-    opts: { checkout?: boolean; visit?: (path: string, file: ListedFile) => void } = {},
   ): Promise<AtRefBuild> {
     // Every read below tells "absent" apart from "git failed". A failure
     // refuses the whole build: a model missing one access.md could grant what
@@ -3764,13 +3676,13 @@ export class AccessControlService implements IAccessControl {
     // retry reads the tree in full.
     const tag = `${label}@${commit.slice(0, 7)}`;
 
-    const listed = await this.listAccessFilesAtRef(repoDir, commit, opts);
+    const listed = await this.listAccessFilesAtRef(repoDir, commit);
     if (listed === 'error') {
       logger(`access@${tag}`).warn('listing access.md files failed; refusing to decide from a partial tree');
       throw new AccessUnreadableError(label, 'access.md (ls-tree)');
     }
     const treeOf = () =>
-      !opts.checkout && listed.all.length <= this.treeIndexMaxPaths ? this.treeIndexer.index(listed.all) : null;
+      listed.all.length <= this.treeIndexMaxPaths ? this.treeIndexer.index(listed.all) : null;
     // The same sources as a commit already cached: the same rules, so the
     // model that commit holds is this one's too, and nothing more is read.
     const shared = this.modelsBySources.get(listed.sourcesKey);
