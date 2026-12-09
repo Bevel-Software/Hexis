@@ -113,6 +113,8 @@ function recordingAccessControl(opts: {
     eligibleOwnerEmails: async () => new Map(),
     grantSources: async () => ({}),
     invalidate: () => {},
+    filesChanged: () => {},
+    headMoved: () => {},
     canWriteAtRef: async (_w, ref, userEmail, p) => {
       calls.push({ method: 'canWriteAtRef', ref, userEmail, paths: [p] });
       return opts.canWriteAtRef?.(ref, userEmail, p) ?? true;
