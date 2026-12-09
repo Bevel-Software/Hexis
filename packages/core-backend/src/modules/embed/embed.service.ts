@@ -84,17 +84,22 @@ interface EmbedClaims {
 
 /**
  * What a token's payload carries. A JWT is signed, not encrypted, and anyone
- * holding the frame's address can decode it, so the path is in it only as
- * `seal`: encrypted and authenticated under a key of its own, opened by the
- * server alone. A viewer who may not read the page learns nothing about it
- * from the token.
+ * holding the frame's address can decode it, so the place it opens (the path
+ * and the heading) is in it only as `seal`: encrypted and authenticated under
+ * a key of its own, opened by the server alone. A viewer who may not read the
+ * page learns nothing about it from the token.
  */
 interface SignedEmbedClaims {
   scope: 'embed';
   kind: 'user' | 'atlassian';
   sub: string;
-  /** The repo-relative path, sealed: base64url of IV, GCM tag and ciphertext. */
+  /** The place, sealed: base64url of IV, GCM tag and the ciphertext of a {@link SealedPlace}. */
   seal: string;
+}
+
+/** What a token's `seal` opens to. */
+interface SealedPlace {
+  repoRelative: string;
   slug?: string;
 }
 
@@ -118,7 +123,7 @@ export class EmbedService implements IEmbedService {
    */
   private readonly signingKey: string;
   /**
-   * The key that seals the path inside a token, derived the same way under a
+   * The key that seals the path and heading inside a token, derived the same way under a
    * label of its own, so it is never the signing key nor the session secret.
    * Part of the token format, like the signing label.
    */
@@ -233,8 +238,7 @@ export class EmbedService implements IEmbedService {
       scope: 'embed',
       kind: subject.kind,
       sub: subject.kind === 'user' ? subject.userId : subject.accountId,
-      seal: this.sealPath(repoRelative),
-      slug: ref.slug,
+      seal: this.seal({ repoRelative, slug: ref.slug }),
     };
     const expiresIn =
       subject.kind === 'user' ? EMBED_USER_TOKEN_TTL_SECONDS : EMBED_CONNECTOR_TOKEN_TTL_SECONDS;
@@ -707,42 +711,48 @@ export class EmbedService implements IEmbedService {
     } catch {
       throw new EmbedTokenError();
     }
-    const c = decoded as Partial<SignedEmbedClaims> & { accountId?: unknown; repoRelative?: unknown };
+    const c = decoded as Partial<SignedEmbedClaims> & {
+      accountId?: unknown;
+      repoRelative?: unknown;
+      slug?: unknown;
+    };
     if (c?.scope !== 'embed') throw new EmbedTokenError();
-    // The path, opened from its seal. A token minted before the path was
-    // sealed carries it in the clear as `repoRelative`; those live an hour
-    // at most, so an upgrade would otherwise expire every open panel on the
-    // spot, and reading the old spelling keeps them working until then.
-    const repoRelative =
+    // The path and heading, opened from the seal. A token minted before they
+    // were sealed carries them in the clear as `repoRelative` and `slug`;
+    // those live an hour at most, so an upgrade would otherwise expire every
+    // open panel on the spot, and reading the old spelling keeps them working
+    // until then.
+    const place =
       typeof c.seal === 'string'
-        ? this.openPath(c.seal)
-        : typeof c.repoRelative === 'string'
-          ? c.repoRelative
+        ? this.open(c.seal)
+        : typeof c.repoRelative === 'string' && c.repoRelative
+          ? { repoRelative: c.repoRelative, slug: typeof c.slug === 'string' ? c.slug : undefined }
           : null;
-    if (!repoRelative) throw new EmbedTokenError();
+    if (!place) throw new EmbedTokenError();
+    const { repoRelative, slug } = place;
     // A token minted by the release BEFORE the subject was generalised keyed
     // the identity on `accountId` alone. Those were minted for two hours, so an upgrade
     // would otherwise expire every open Atlassian panel on the spot; reading
     // the old spelling costs one branch and keeps them working.
     if (typeof c.accountId === 'string' && c.accountId) {
-      return { scope: 'embed', kind: 'atlassian', sub: c.accountId, repoRelative, slug: c.slug };
+      return { scope: 'embed', kind: 'atlassian', sub: c.accountId, repoRelative, slug };
     }
     if ((c.kind !== 'user' && c.kind !== 'atlassian') || typeof c.sub !== 'string' || !c.sub) {
       throw new EmbedTokenError();
     }
-    return { scope: 'embed', kind: c.kind, sub: c.sub, repoRelative, slug: c.slug };
+    return { scope: 'embed', kind: c.kind, sub: c.sub, repoRelative, slug };
   }
 
-  /** Seal a path for a token: AES-256-GCM under the seal key, a fresh IV each time. */
-  private sealPath(repoRelative: string): string {
+  /** Seal a token's place: AES-256-GCM under the seal key, a fresh IV each time. */
+  private seal(place: SealedPlace): string {
     const iv = randomBytes(SEAL_IV_BYTES);
     const cipher = createCipheriv('aes-256-gcm', this.sealKey, iv);
-    const sealed = Buffer.concat([cipher.update(repoRelative, 'utf8'), cipher.final()]);
+    const sealed = Buffer.concat([cipher.update(JSON.stringify(place), 'utf8'), cipher.final()]);
     return Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64url');
   }
 
-  /** Open a sealed path, or null when it does not open: altered, truncated, or sealed under another key. */
-  private openPath(seal: string): string | null {
+  /** Open a seal, or null when it does not open: altered, truncated, or sealed under another key. */
+  private open(seal: string): SealedPlace | null {
     const raw = Buffer.from(seal, 'base64url');
     if (raw.length <= SEAL_IV_BYTES + SEAL_TAG_BYTES) return null;
     try {
@@ -752,9 +762,12 @@ export class EmbedService implements IEmbedService {
         decipher.update(raw.subarray(SEAL_IV_BYTES + SEAL_TAG_BYTES)),
         decipher.final(),
       ]);
-      return plain.toString('utf8');
+      const place = JSON.parse(plain.toString('utf8')) as Partial<SealedPlace> | null;
+      if (typeof place?.repoRelative !== 'string' || !place.repoRelative) return null;
+      return { repoRelative: place.repoRelative, slug: typeof place.slug === 'string' ? place.slug : undefined };
     } catch {
-      // Authentication failed: the token is not one this server sealed.
+      // Authentication failed (the token is not one this server sealed), or
+      // what opened is not a place.
       return null;
     }
   }

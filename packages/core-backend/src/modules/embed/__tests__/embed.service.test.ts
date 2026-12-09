@@ -1,5 +1,5 @@
 import jwt from 'jsonwebtoken';
-import { createHmac } from 'node:crypto';
+import { createCipheriv, createHmac, randomBytes } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { realFileReaders } from '../../../__tests__/real-readers.js';
 import { makeRolesYamlWriteValidator } from '../../access-model/index.js';
@@ -202,8 +202,9 @@ describe('EmbedService: minting', () => {
       email: 'alice@bevel.software',
       reference: `content: ${KB}/${REPO}#what`,
     });
-    expect(claimsOf(token)).toMatchObject({ kind: 'atlassian', sub: 'acc-1', slug: 'what' });
+    expect(claimsOf(token)).toMatchObject({ kind: 'atlassian', sub: 'acc-1' });
     expect((await service.viewerOf(token)).repoRelative).toBe(REPO);
+    expect(await service.loadFile(token)).toMatchObject({ repoRelative: REPO, heading: 'what' });
   });
 
   it('keeps the token PSEUDONYMOUS — no address, no name', async () => {
@@ -437,6 +438,15 @@ function gatedView(linked: boolean) {
   };
 }
 
+/** Seal `plain` exactly as the service does, under the seal key `build()`'s secret derives. */
+function sealWithServerKey(plain: string): string {
+  const key = createHmac('sha256', 'test-jwt-secret').update('bevel-embed-path-seal-v1').digest();
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const sealed = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64url');
+}
+
 /** The decoded payload of a token, without verifying it — what anyone holding the frame's address can read. */
 function payloadOf(token: string): Record<string, unknown> {
   return JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString('utf8')) as Record<string, unknown>;
@@ -451,7 +461,7 @@ describe('EmbedService: the token carries no readable path', () => {
     ['the connector, by path', 'atlassian', CLOSED, null],
     ['open_page, by id', 'user', 'hx-merger-target', CLOSED],
     ['the connector, by id', 'atlassian', 'hx-merger-target', CLOSED],
-  ] as const)('seals the path in a token minted by %s', async (_label, kind, reference, resolvesTo) => {
+  ] as const)('seals the path and heading in a token minted by %s', async (_label, kind, reference, resolvesTo) => {
     const { service } = build({
       files: { [CLOSED_WS]: '# Merger\n' },
       resolveNodeId: resolvesTo ? async (id) => (id === 'hx-merger-target' ? resolvesTo : null) : null,
@@ -461,14 +471,15 @@ describe('EmbedService: the token carries no readable path', () => {
         ? await service.mintForUser({ userId: USER.id, reference: `${reference}#terms` })
         : await service.mintToken({ accountId: 'acc-1', reference: `${reference}#terms` });
     const payload = payloadOf(token);
-    expect(Object.keys(payload).sort()).toEqual(['exp', 'iat', 'kind', 'scope', 'seal', 'slug', 'sub']);
-    expect(payload).toMatchObject({ scope: 'embed', kind, slug: 'terms' });
+    expect(Object.keys(payload).sort()).toEqual(['exp', 'iat', 'kind', 'scope', 'seal', 'sub']);
+    expect(payload).toMatchObject({ scope: 'embed', kind });
     const raw = JSON.stringify(payload);
-    for (const part of [CLOSED, 'Secret-Plans', 'Merger-Target', 'Merger', 'Secret', '.md', KB]) {
+    for (const part of [CLOSED, 'Secret-Plans', 'Merger-Target', 'Merger', 'Secret', '.md', KB, 'terms']) {
       expect(raw).not.toContain(part);
     }
-    // Only the server opens it, and every operation still finds the page.
+    // Only the server opens it, and every operation still finds the page and its heading.
     expect((await service.viewerOf(token)).repoRelative).toBe(CLOSED);
+    expect(await service.loadFile(token)).toMatchObject({ repoRelative: CLOSED, heading: 'terms' });
   });
 
   it('seals the same path differently every time, so two tokens cannot be compared for it', async () => {
@@ -478,10 +489,11 @@ describe('EmbedService: the token carries no readable path', () => {
     expect(a.seal).not.toBe(b.seal);
   });
 
-  it('carries no slug when the reference named no heading', async () => {
+  it('opens to no heading when the reference named none', async () => {
     const { service } = build();
     const { token } = await service.mintForUser({ userId: USER.id, reference: REPO });
     expect(Object.keys(payloadOf(token)).sort()).toEqual(['exp', 'iat', 'kind', 'scope', 'seal', 'sub']);
+    expect(await service.loadFile(token)).not.toHaveProperty('heading');
   });
 
   /** A seal that does not open is a token this server did not mint: refused as one, everywhere. */
@@ -495,6 +507,8 @@ describe('EmbedService: the token carries no readable path', () => {
     }],
     ['sealed under another secret', (_seal: string, other: string) => other],
     ['not a string', () => 42 as unknown as string],
+    // Authentic under this server's seal key, but a bare path rather than a place.
+    ['a bare path, not a place', () => sealWithServerKey(REPO)],
   ])('refuses a token whose sealed path is %s, on every operation', async (_label, tamper) => {
     const { service, accountLinks } = build();
     const { token } = await service.mintToken({ accountId: 'acc-1', reference: REPO });
