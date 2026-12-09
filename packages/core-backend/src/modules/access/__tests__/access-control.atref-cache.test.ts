@@ -204,13 +204,20 @@ describe('AccessControlService — at-ref model cache', () => {
   const DOC = 'Team/Doc.md';
   const QUOTED_DIR = 'Équipe';
   const QUOTED_DOC = `${QUOTED_DIR}/Doc.md`;
+  /**
+   * The published tip this suite asks at, through a second remote on the
+   * same bare repository: answered at its commit, which is what this suite
+   * pins. `origin/<branch>` names the branch as the platform holds it and
+   * is answered from that branch's model (access-control.branch-model.test.ts).
+   */
+  const BASE = 'upstream/main';
 
   async function git(cwd: string, ...args: string[]): Promise<string> {
     const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], { encoding: 'utf-8' });
     return stdout.trim();
   }
 
-  /** Commit + push a change to origin/main from the OTHER clone. */
+  /** Commit + push a change to main on the bare remote from the OTHER clone. */
   async function pushFromOther(message: string, write: () => Promise<void>): Promise<void> {
     await write();
     await git(other, 'add', '-A');
@@ -246,6 +253,8 @@ describe('AccessControlService — at-ref model cache', () => {
     await git(repo, 'commit', '-qm', 'seed');
     await git(repo, 'remote', 'add', 'origin', origin);
     await git(repo, 'push', '-q', '-u', 'origin', 'main');
+    await git(repo, 'remote', 'add', 'upstream', origin);
+    await git(repo, 'fetch', '-q', 'upstream');
 
     await execFileAsync('git', ['clone', '-q', origin, other]);
     await git(other, 'config', 'user.email', 'other@example.com');
@@ -256,7 +265,7 @@ describe('AccessControlService — at-ref model cache', () => {
       // The real service TTLs this at 30s; the stub always fetches so a push
       // from `other` is visible on the next gate call.
       ensureRemotesFetched: async () => {
-        await git(repo, 'fetch', '-q', 'origin');
+        await git(repo, 'fetch', '-q', 'upstream');
       },
     } as unknown as WorkspaceService;
     svc = new AccessControlService(stub, PROCESS_MAP_DIR, realDisk());
@@ -281,7 +290,7 @@ describe('AccessControlService — at-ref model cache', () => {
     // file's own frontmatter at that commit (always one).
     const gate = async () => {
       const before = { listings: lsTreeBuilds(), batches: catFileBatches() };
-      const allowed = await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC);
+      const allowed = await svc.canWriteAtRef(workspaceId, BASE, admin, DOC);
       return { allowed, listings: lsTreeBuilds() - before.listings, batches: catFileBatches() - before.batches };
     };
     const MODEL_AND_OWN = 2;
@@ -317,7 +326,7 @@ describe('AccessControlService — at-ref model cache', () => {
 
   it('does not take the model of a commit without a groups file for one whose groups file is a folder', async () => {
     // No groups file at this commit: the model is built and held.
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
 
     // The next commit holds a FOLDER named `groups.yaml`. Every file the
     // model is read from is unchanged, and the build must still refuse: a
@@ -327,12 +336,12 @@ describe('AccessControlService — at-ref model cache', () => {
       await fs.writeFile(path.join(other, 'groups.yaml', 'note.md'), '# not a groups file\n');
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await expect(svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).rejects.toBeInstanceOf(AccessUnreadableError);
+    await expect(svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).rejects.toBeInstanceOf(AccessUnreadableError);
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/groups\.yaml is a tree, not a file/));
   });
 
   it('does not take that model for a commit whose groups file is an empty folder object either', async () => {
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
 
     // A folder with nothing in it has no file to show it by: only git's
     // plumbing makes one, as an entry for the empty tree. The commit's files
@@ -346,23 +355,23 @@ describe('AccessControlService — at-ref model cache', () => {
     await git(other, 'push', '-q', 'origin', `${commit}:refs/heads/main`);
 
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await expect(svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).rejects.toBeInstanceOf(AccessUnreadableError);
+    await expect(svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).rejects.toBeInstanceOf(AccessUnreadableError);
   });
 
   it('refuses to decide from a listing it cannot read whole, and decides once git answers again', async () => {
     // One record without the tab that separates the object id from the path.
     injected.rewriteNext = (argv) =>
       argv.includes('ls-tree') ? (stdout) => Buffer.concat([stdout, Buffer.from('100644 blob not-a-record\0')]) : null;
-    await expect(svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).rejects.toBeInstanceOf(AccessUnreadableError);
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
+    await expect(svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).rejects.toBeInstanceOf(AccessUnreadableError);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
     expect(lsTreeBuilds()).toBe(2);
 
     // Output cut short after a whole record: git ends every record with a
     // NUL, so a listing without its last one is not the whole listing.
     await pushFromOther('one more note', () => fs.writeFile(path.join(other, 'Team/Cut.md'), '# cut\n'));
     injected.rewriteNext = (argv) => (argv.includes('ls-tree') ? (stdout) => stdout.subarray(0, stdout.length - 1) : null);
-    await expect(svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).rejects.toBeInstanceOf(AccessUnreadableError);
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
+    await expect(svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).rejects.toBeInstanceOf(AccessUnreadableError);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
   });
 
   it('builds the model once for the six gate calls an approval click makes', async () => {
@@ -370,13 +379,13 @@ describe('AccessControlService — at-ref model cache', () => {
     // roles.yaml bypass check, concurrently), then the gate, then the
     // response's detail.
     const [eligible, batch, bypass] = await Promise.all([
-      svc.eligibleWritersForPathsAtRef(workspaceId, 'origin/main', [DOC]),
-      svc.canWriteBatchAtRef(workspaceId, 'origin/main', admin, [DOC]),
-      svc.canWriteAtRef(workspaceId, 'origin/main', admin, 'roles.yaml'),
+      svc.eligibleWritersForPathsAtRef(workspaceId, BASE, [DOC]),
+      svc.canWriteBatchAtRef(workspaceId, BASE, admin, [DOC]),
+      svc.canWriteAtRef(workspaceId, BASE, admin, 'roles.yaml'),
     ]);
-    const gate = await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC);
-    const again = await svc.eligibleWritersForPathsAtRef(workspaceId, 'origin/main', [DOC]);
-    const batchAgain = await svc.canWriteBatchAtRef(workspaceId, 'origin/main', admin, [DOC]);
+    const gate = await svc.canWriteAtRef(workspaceId, BASE, admin, DOC);
+    const again = await svc.eligibleWritersForPathsAtRef(workspaceId, BASE, [DOC]);
+    const batchAgain = await svc.canWriteBatchAtRef(workspaceId, BASE, admin, [DOC]);
 
     expect(eligible!.get(DOC)!.roles).toContain('Admin');
     expect(batch!.get(DOC)).toBe(true);
@@ -389,24 +398,24 @@ describe('AccessControlService — at-ref model cache', () => {
   });
 
   it('sees a push that moves the base ref on the next call, and caches the new tip', async () => {
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
     expect(lsTreeBuilds()).toBe(1);
 
-    // Revoke razvan on origin/main from the other clone: roles.yaml is part
+    // Revoke razvan on the remote's main from the other clone: roles.yaml is part
     // of the MODEL (not the per-file own-entries read), so a stale cache
     // would keep answering true.
     await pushFromOther('revoke razvan', () =>
       fs.writeFile(path.join(other, 'roles.yaml'), 'roles:\n  Admin:\n    - someone-else@bevel.software\n'),
     );
 
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(false);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(false);
     expect(lsTreeBuilds()).toBe(2);
 
     // The new tip is cached like the old one was.
-    expect(await svc.canWriteBatchAtRef(workspaceId, 'origin/main', admin, [DOC])).toEqual(
+    expect(await svc.canWriteBatchAtRef(workspaceId, BASE, admin, [DOC])).toEqual(
       new Map([[DOC, false]]),
     );
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', 'someone-else@bevel.software', DOC)).toBe(true);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, 'someone-else@bevel.software', DOC)).toBe(true);
     expect(lsTreeBuilds()).toBe(2);
   });
 
@@ -449,7 +458,7 @@ describe('AccessControlService — at-ref model cache', () => {
     // AccessUnreadableError...
     injected.failNext = (argv) => argv.includes('cat-file');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await expect(svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).rejects.toBeInstanceOf(
+    await expect(svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).rejects.toBeInstanceOf(
       AccessUnreadableError,
     );
     expect(injected.failNext).toBeNull();
@@ -459,9 +468,9 @@ describe('AccessControlService — at-ref model cache', () => {
 
     // Nothing was pinned: the next call rebuilds, answers correctly, and
     // that healthy build is the one that gets cached.
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(false);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(false);
     expect(lsTreeBuilds()).toBe(2);
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(false);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(false);
     expect(lsTreeBuilds()).toBe(2);
   });
 
@@ -472,8 +481,8 @@ describe('AccessControlService — at-ref model cache', () => {
     await git(other, 'push', '-q', '-u', 'origin', 'bare');
 
     spawnLog.length = 0;
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/bare', admin, DOC)).toBeNull();
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/bare', admin, DOC)).toBeNull();
+    expect(await svc.canWriteAtRef(workspaceId, 'upstream/bare', admin, DOC)).toBeNull();
+    expect(await svc.canWriteAtRef(workspaceId, 'upstream/bare', admin, DOC)).toBeNull();
     // Git said "missing" for roles.yaml at that commit once, which is as
     // final as the commit; the second call read nothing.
     expect(lsTreeBuilds()).toBe(1);
@@ -487,7 +496,7 @@ describe('AccessControlService — at-ref model cache', () => {
     // cannot afford.
     // One listing and one batch build the model; a second batch reads the
     // asked path's own entries, once per commit and path (see the memo test).
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
     expect(lsTreeBuilds()).toBe(1);
     expect(catFileBatches()).toBe(2);
     expect(fileShows()).toBe(0);
@@ -495,7 +504,7 @@ describe('AccessControlService — at-ref model cache', () => {
     await pushFromOther('deny Admin in Team', () =>
       fs.writeFile(path.join(other, 'Team/access.md'), '---\nwrite:\n  - deny Admin\n---\n'),
     );
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(false);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(false);
     expect(lsTreeBuilds()).toBe(2);
     expect(catFileBatches()).toBe(4);
     expect(fileShows()).toBe(0);
@@ -504,8 +513,8 @@ describe('AccessControlService — at-ref model cache', () => {
   it('honours an access.md under a folder git would quote in its listing', async () => {
     // `git ls-tree` prints "\303\211quipe/access.md" unless told `-z`; read
     // under that spelling nothing comes back, and a denial would be missed.
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, QUOTED_DOC)).toBe(false);
-    expect(await svc.canWriteBatchAtRef(workspaceId, 'origin/main', admin, [QUOTED_DOC, DOC])).toEqual(
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, QUOTED_DOC)).toBe(false);
+    expect(await svc.canWriteBatchAtRef(workspaceId, BASE, admin, [QUOTED_DOC, DOC])).toEqual(
       new Map([
         [QUOTED_DOC, false],
         [DOC, true],
@@ -581,14 +590,14 @@ describe('AccessControlService — at-ref model cache', () => {
         }
         await fs.writeFile(path.join(other, 'groups.yaml'), 'groups:\n  Retired Team:\n    - ghost@x.io\n');
       });
-      await git(repo, 'fetch', '-q', 'origin');
-      const lost = await git(repo, 'rev-parse', `origin/main:${file}`);
+      await git(repo, 'fetch', '-q', 'upstream');
+      const lost = await git(repo, 'rev-parse', `${BASE}:${file}`);
       await fs.rm(path.join(repo, '.git/objects', lost.slice(0, 2), lost.slice(2)));
 
       spawnLog.length = 0;
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       for (const attempt of [1, 2]) {
-        await expect(svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).rejects.toBeInstanceOf(
+        await expect(svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).rejects.toBeInstanceOf(
           AccessUnreadableError,
         );
         expect(lsTreeBuilds()).toBe(attempt);
@@ -606,7 +615,7 @@ describe('AccessControlService — at-ref model cache', () => {
       await fs.writeFile(path.join(other, 'groups.yaml/README.md'), 'not groups\n');
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await expect(svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).rejects.toBeInstanceOf(
+    await expect(svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).rejects.toBeInstanceOf(
       AccessUnreadableError,
     );
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/groups\.yaml is a tree, not a file; refusing to decide/));
@@ -627,14 +636,14 @@ describe('AccessControlService — at-ref model cache', () => {
       argv.includes('cat-file') ? rewriteBatchRecord(spec, how === 'missing' ? 'missing' : 'tree') : null;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const batchesBefore = catFileBatches();
-    await expect(svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).rejects.toBeInstanceOf(
+    await expect(svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).rejects.toBeInstanceOf(
       AccessUnreadableError,
     );
     expect(injected.rewriteNext).toBeNull();
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(warned));
     // ...and nothing was pinned: the next call, with git answering in full,
     // builds again and answers.
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
     // Three batches: the refused build, then the build that answered and the
     // asked path's own entries.
     expect(catFileBatches()).toBe(batchesBefore + 3);
@@ -645,7 +654,7 @@ describe('AccessControlService — at-ref model cache', () => {
     // asked path's own entries are read (one batch). The refs themselves —
     // `origin/main`, and the candidates a short name tries — come from the
     // ref files, so no `rev-parse` runs at all.
-    expect(await svc.canWriteBatchAtRef(workspaceId, 'origin/main', admin, [DOC])).toEqual(new Map([[DOC, true]]));
+    expect(await svc.canWriteBatchAtRef(workspaceId, BASE, admin, [DOC])).toEqual(new Map([[DOC, true]]));
     expect(revParses()).toBe(0);
     expect(lsTreeBuilds()).toBe(1);
     expect(catFileBatches()).toBe(2);
@@ -654,14 +663,14 @@ describe('AccessControlService — at-ref model cache', () => {
     // model and the own entries are both remembered, so apart from the
     // fixture's own fetch nothing is started.
     spawnLog.length = 0;
-    expect(await svc.canWriteBatchAtRef(workspaceId, 'origin/main', admin, [DOC])).toEqual(new Map([[DOC, true]]));
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
+    expect(await svc.canWriteBatchAtRef(workspaceId, BASE, admin, [DOC])).toEqual(new Map([[DOC, true]]));
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
     expect(await svc.canWriteAtRef(workspaceId, 'main', admin, DOC)).toBe(true);
     expect(spawnLog.filter((argv) => !argv.includes('fetch'))).toEqual([]);
 
     // A path not asked before at this commit is read, and only that path.
     spawnLog.length = 0;
-    expect(await svc.canWriteBatchAtRef(workspaceId, 'origin/main', admin, [DOC, QUOTED_DOC])).toEqual(
+    expect(await svc.canWriteBatchAtRef(workspaceId, BASE, admin, [DOC, QUOTED_DOC])).toEqual(
       new Map([
         [DOC, true],
         [QUOTED_DOC, false],
@@ -675,14 +684,14 @@ describe('AccessControlService — at-ref model cache', () => {
     // An annotated tag names a tag object, not a commit; the reader steps
     // aside and the gate resolves it through `rev-parse <tag>^{commit}` —
     // one process, the answer git gives, never "no such ref".
-    await git(repo, 'tag', '-a', 'v1', '-m', 'v1', 'origin/main');
+    await git(repo, 'tag', '-a', 'v1', '-m', 'v1', BASE);
     expect(await svc.canWriteAtRef(workspaceId, 'v1', admin, DOC)).toBe(true);
     expect(revParses()).toBe(1);
     expect(lsTreeBuilds()).toBe(1);
     // The same commit under its branch name: resolved from the files, the
     // model already held.
     spawnLog.length = 0;
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
     expect(revParses()).toBe(0);
     expect(lsTreeBuilds()).toBe(0);
   });
@@ -693,10 +702,10 @@ describe('AccessControlService — at-ref model cache', () => {
     // commit carries, so the absence is a fact about the commit: remembered,
     // and not read — on the first call or any later one.
     const NEW = 'Team/New.md';
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
     spawnLog.length = 0;
-    expect(await svc.canWriteBatchAtRef(workspaceId, 'origin/main', admin, [NEW])).toEqual(new Map([[NEW, true]]));
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, NEW)).toBe(true);
+    expect(await svc.canWriteBatchAtRef(workspaceId, BASE, admin, [NEW])).toEqual(new Map([[NEW, true]]));
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, NEW)).toBe(true);
     expect(catFileBatches()).toBe(0);
     expect(spawnLog.filter((argv) => !argv.includes('fetch'))).toEqual([]);
   });
@@ -709,16 +718,16 @@ describe('AccessControlService — at-ref model cache', () => {
     const limited = (treeIndexMaxPaths: number) =>
       new AccessControlService(stub, PROCESS_MAP_DIR, realDisk(), [], undefined, undefined, { treeIndexMaxPaths });
     const keeps = limited(7);
-    expect(await keeps.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
+    expect(await keeps.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
     spawnLog.length = 0;
-    expect(await keeps.canWriteAtRef(workspaceId, 'origin/main', admin, NEW)).toBe(true);
-    expect(await keeps.canWriteAtRef(workspaceId, 'origin/main', admin, NEW)).toBe(true);
+    expect(await keeps.canWriteAtRef(workspaceId, BASE, admin, NEW)).toBe(true);
+    expect(await keeps.canWriteAtRef(workspaceId, BASE, admin, NEW)).toBe(true);
     expect(catFileBatches()).toBe(0);
     const drops = limited(6);
-    expect(await drops.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
+    expect(await drops.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
     spawnLog.length = 0;
-    expect(await drops.canWriteAtRef(workspaceId, 'origin/main', admin, NEW)).toBe(true);
-    expect(await drops.canWriteAtRef(workspaceId, 'origin/main', admin, NEW)).toBe(true);
+    expect(await drops.canWriteAtRef(workspaceId, BASE, admin, NEW)).toBe(true);
+    expect(await drops.canWriteAtRef(workspaceId, BASE, admin, NEW)).toBe(true);
     expect(catFileBatches()).toBe(2);
   });
 
@@ -731,11 +740,11 @@ describe('AccessControlService — at-ref model cache', () => {
     const budgeted = new AccessControlService(stub, PROCESS_MAP_DIR, realDisk(), [], undefined, undefined, {
       treeIndexBudget: 10,
     });
-    const first = await git(repo, 'rev-parse', 'origin/main');
-    expect(await budgeted.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
+    const first = await git(repo, 'rev-parse', BASE);
+    expect(await budgeted.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
     await pushFromOther('a later page', () => fs.writeFile(path.join(other, 'Team/Later.md'), '# later\n'));
-    expect(await budgeted.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
-    const second = await git(repo, 'rev-parse', 'origin/main');
+    expect(await budgeted.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
+    const second = await git(repo, 'rev-parse', BASE);
     expect(second).not.toBe(first);
     spawnLog.length = 0;
     expect(await budgeted.canWriteAtRef(workspaceId, second, admin, NEW)).toBe(true);
@@ -753,20 +762,20 @@ describe('AccessControlService — at-ref model cache', () => {
       fs.writeFile(path.join(other, SECRET), '---\nwrite:\n  - deny Admin\n---\n# secret\n'),
     );
     // Build the model first, so the next batch is the own-entries read.
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, DOC)).toBe(true);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
     // The own-entries batch loses the blob (a lost object reads as missing,
     // exactly like an absent path): answered as no own entries, as before —
     // the inherited write stands — but NOT remembered for the commit.
     injected.rewriteNext = (argv) => (argv.includes('cat-file') ? rewriteBatchRecord(/:Team\/Secret\.md$/, 'missing') : null);
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, SECRET)).toBe(true);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, SECRET)).toBe(true);
     expect(injected.rewriteNext).toBeNull();
     // The next call reads the blob again, and its own denial now holds...
     spawnLog.length = 0;
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, SECRET)).toBe(false);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, SECRET)).toBe(false);
     expect(catFileBatches()).toBe(1);
     // ...and that answer, a fact about the commit, is remembered.
     spawnLog.length = 0;
-    expect(await svc.canWriteAtRef(workspaceId, 'origin/main', admin, SECRET)).toBe(false);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, SECRET)).toBe(false);
     expect(catFileBatches()).toBe(0);
   });
 
@@ -784,7 +793,7 @@ describe('AccessControlService — at-ref model cache', () => {
       shas.push(await git(other, 'rev-parse', 'HEAD'));
     }
     await git(other, 'push', '-q', 'origin', 'HEAD');
-    await git(repo, 'fetch', '-q', 'origin');
+    await git(repo, 'fetch', '-q', 'upstream');
     spawnLog.length = 0;
     for (const sha of shas) expect(await svc.canWriteAtRef(workspaceId, sha, admin, DOC)).toBe(true);
     expect(lsTreeBuilds()).toBe(70);

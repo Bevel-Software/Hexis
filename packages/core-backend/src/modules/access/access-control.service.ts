@@ -1,4 +1,5 @@
 import { refAtCommit } from '../../shared/ref-at-commit.js';
+import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -1607,11 +1608,18 @@ interface BranchHolder {
 }
 
 /**
- * The workspace whose present state `ref` names, asked of `workspaceId`:
- * its own `HEAD`. Null for any other ref, which is answered at its commit.
+ * The branch whose present state `ref` may name, asked of `workspaceId`:
+ * its own `HEAD` (`head`), or the branch of a plain `origin/<branch>`
+ * (`remote`, which names it only when the ref resolves: `rulesAtRef`).
+ * Null for any other ref (a commit, a relative or peeled ref), which is
+ * answered at its commit.
  */
-function presentBranchOf(workspaceId: string, ref: string): string | null {
-  return ref === 'HEAD' || ref === '@' ? workspaceId : null;
+function presentBranchOf(workspaceId: string, ref: string): { kind: 'head' | 'remote'; workspaceId: string } | null {
+  if (ref === 'HEAD' || ref === '@') return { kind: 'head', workspaceId };
+  const remote = /^(?:refs\/remotes\/)?origin\/(.+)$/.exec(ref);
+  const branch = remote?.[1];
+  if (!branch || branch === 'HEAD' || /[~^:@{}\\\s]|\.\.|\/\/|^\/|\/$/.test(branch)) return null;
+  return { kind: 'remote', workspaceId: workspaceIdForBranch(branch) };
 }
 
 /** The commit a store snapshot (`<commit>` or `<commit>+<saves>`) stands on. */
@@ -2988,20 +2996,26 @@ export class AccessControlService implements IAccessControl {
 
   /**
    * What every gate at a ref resolves against: the rules and `relativePaths`'
-   * own entries. A ref that names the branch as it is now (`HEAD` of this
-   * workspace) is answered from the branch's one model, as its reads are, so a grant or a revoke applies to
-   * the gates from the moment its save has answered; a write is judged
-   * before its own bytes land, on the rules as they were. Any other ref (a
-   * commit, a history or compare view) is answered at its commit, as always.
-   * Null where the ref has no usable rules: no roles file, one that does not
-   * parse, or a ref that does not resolve.
+   * own entries. A ref that names a branch as it is now is answered from that
+   * branch's one model, as its reads are: `HEAD` of this workspace (the
+   * write gate), and `origin/<branch>` (the approval gates of a change
+   * request, asked at its target) when that ref resolves in this clone, read
+   * from its ref files with no git process. So a grant or a revoke applies to
+   * every gate from the moment its save has answered, and a write is judged
+   * before its own bytes land, on the rules as they were. The model is the
+   * branch as this platform holds it: a push made straight to the remote is
+   * in it once the sync after the remote's webhook moves the branch's head
+   * (`headMoved`). An `origin/<branch>` that does not resolve here, and any
+   * other ref (a commit, a history or compare view), is answered at its
+   * commit, as always, after a fetch. Null where the ref has no usable rules:
+   * no roles file, one that does not parse, or a ref that does not resolve.
    */
   private async rulesAtRef(
     workspaceId: string,
     ref: string,
     relativePaths: readonly string[],
   ): Promise<{ model: AccessModel; owns: ReadonlyMap<string, OwnEntries | null> } | null> {
-    const present = presentBranchOf(workspaceId, ref);
+    const present = await this.presentBranchAt(workspaceId, ref);
     if (present !== null) {
       try {
         const { model, owns } = await this.batchRules(present, relativePaths, () => true, true);
@@ -3018,6 +3032,20 @@ export class AccessControlService implements IAccessControl {
     // show` spawn made CR owner-routing take minutes on large change sets.
     const owns = await this.readOwnEntriesAtRefBatch(repoDir, loaded.resolvedRef, [...relativePaths], loaded.tree);
     return { model: loaded.model, owns };
+  }
+
+  /**
+   * The workspace whose one model answers `ref` (`presentBranchOf`), or
+   * null when `ref` is answered at its commit. An `origin/<branch>` names
+   * its branch only when it resolves in `workspaceId`'s clone, so a branch
+   * that is not there still answers null, as a ref that does not resolve
+   * always has.
+   */
+  private async presentBranchAt(workspaceId: string, ref: string): Promise<string | null> {
+    const present = presentBranchOf(workspaceId, ref);
+    if (present === null || present.kind === 'head') return present?.workspaceId ?? null;
+    const { gitDir } = await this.place(workspaceId);
+    return (await this.revParseCommit(gitDir, ref)) === null ? null : present.workspaceId;
   }
 
   // -------------------------------------------------------------------------

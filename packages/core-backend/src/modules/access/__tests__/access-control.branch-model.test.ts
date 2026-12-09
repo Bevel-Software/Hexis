@@ -89,6 +89,7 @@ function service(opts: { signal?: ISignal; workspacePath?: (id: string) => strin
   const counting = new CountingGit();
   const workspaces = {
     getWorkspacePath: async (id: string) => opts.workspacePath?.(id) ?? path.join(root, id),
+    ensureRemotesFetched: async () => undefined,
   } as unknown as WorkspaceService;
   const svc = new AccessControlService(workspaces, KB, disk, [], counting.runner, undefined, {}, undefined, undefined, opts.signal);
   return { svc, git: counting, walks: () => walk.mock.calls.length };
@@ -124,6 +125,17 @@ async function answers(svc: AccessControlService, paths: string[], folders: stri
     out[`writers ${p}`] = { roles: writers.roles, users: writers.users };
   }
   out['plugin members'] = await svc.groupsOfUser(WS, ANN);
+  // The gates at the branch's present state: the write gate (`HEAD`) and the approval gates of a
+  // change request into it (`origin/<branch>`, asked of another workspace), when the ref is there.
+  for (const [asker, ref] of [[WS, 'HEAD'], ['ws-source', `origin/${WS}`]] as const) {
+    for (const user of USERS) {
+      const gate = await svc.canWriteBatchAtRef(asker, ref, user, paths);
+      out[`${user} gate ${ref}`] = gate && Object.fromEntries(gate);
+    }
+    const holders = await svc.eligibleWritersForPathsAtRef(asker, ref, paths);
+    out[`approvers ${ref}`] =
+      holders && Object.fromEntries([...holders].map(([p, h]) => [p, { roles: h.roles, users: h.users, emails: [...h.emails].sort() }]));
+  }
   return out;
 }
 
@@ -277,7 +289,8 @@ describe('AccessControlService: one live model for each branch', () => {
       await put('Plugins/Tools/access.md', rules('read:\n  - Sales\n'));
       await git(['init', '-q', '-b', 'main']);
       let head = await commitAll('start');
-      const { svc } = service();
+      await git(['update-ref', `refs/remotes/origin/${WS}`, head]);
+      const { svc } = service({ workspacePath: () => path.join(root, WS) });
       await svc.canRead(WS, OUT, 'Open/Doc.md');
 
       for (let step = 0; step < 25; step++) {
@@ -323,7 +336,7 @@ describe('AccessControlService: one live model for each branch', () => {
           head = next;
         }
         svc.filesChanged(WS, changed);
-        const fresh = service().svc;
+        const fresh = service({ workspacePath: () => path.join(root, WS) }).svc;
         const paths = [...PAGES, 'Moved/Team/Page.md', 'Moved/Deep/Note.md'];
         const live = await answers(svc, paths, FOLDERS).catch((err: unknown) => ({ failed: String(err) }));
         const built = await answers(fresh, paths, FOLDERS).catch((err: unknown) => ({ failed: String(err) }));
@@ -425,6 +438,40 @@ describe('AccessControlService: one live model for each branch', () => {
     await hub.settled();
     expect(await b.svc.canRead(WS, OUT, 'Sales/Plan.md')).toBe(true);
     expect(b.walks()).toBe(2);
+  });
+
+  it('answers the approval gates at origin/<target> from the target branch model, a grant or a revoke at once', async () => {
+    await git(['init', '-q', '-b', 'main']);
+    const first = await commitAll('first');
+    await git(['update-ref', 'refs/remotes/origin/main', first]);
+    // Every workspace is this one checkout: a change request from `feature` into `main`.
+    const { svc, git: runner, walks } = service({ workspacePath: () => path.join(root, WS) });
+    const approvers = async () => {
+      const holders = await svc.eligibleWritersForPathsAtRef('feature', 'origin/main', ['Sales/Plan.md']);
+      return holders?.get('Sales/Plan.md')?.roles;
+    };
+    expect(await svc.canWriteAtRef('feature', 'origin/main', ANN, 'Sales/Plan.md')).toBe(true);
+    expect(await approvers()).toContain('Sales');
+    const gitBefore = runner.calls.length;
+
+    // Sales loses write on the target, saved and not committed: the gates follow at once.
+    await put('Sales/access.md', rules(`read:\n  - Sales\n  - deny everyone\nwrite:\n  - Bob <${BOB}>\n`));
+    svc.filesChanged('main', ['Sales/access.md']);
+    expect(await svc.canWriteAtRef('feature', 'origin/main', ANN, 'Sales/Plan.md')).toBe(false);
+    expect(Object.fromEntries((await svc.canWriteBatchAtRef('feature', 'origin/main', BOB, ['Sales/Plan.md']))!)).toEqual({
+      'Sales/Plan.md': true,
+    });
+    expect(await approvers()).not.toContain('Sales');
+    // The same answer the branch's own write gate and its reads give.
+    expect(await svc.canWriteAtRef('main', 'HEAD', ANN, 'Sales/Plan.md')).toBe(false);
+    expect(await svc.canWrite('main', ANN, 'Sales/Plan.md')).toBe(false);
+    // Resolved from the ref files and the model held: no listing again, and no git process.
+    expect(walks()).toBe(1);
+    expect(runner.calls.length).toBe(gitBefore);
+
+    // A ref that names no branch here answers null as it always has, and a commit is answered at that commit.
+    expect(await svc.canWriteAtRef('feature', 'origin/no-such-branch', ANN, 'Sales/Plan.md')).toBeNull();
+    expect(await svc.canWriteAtRef('feature', first, ANN, 'Sales/Plan.md')).toBe(true);
   });
 
   it('holds at most 256 branch models, dropping the least recently asked first', async () => {
