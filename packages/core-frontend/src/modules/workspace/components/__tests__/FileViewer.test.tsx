@@ -93,8 +93,10 @@ vi.mock('../../../change-requests/services/change-requests.api', () => ({
   readFileAtForkPoint: vi.fn(async () => ({ content: null, forkSha: null })),
 }));
 // Each request's per-file approvals, which the boxes read for whether the
-// viewer already approved: nobody has, so a box waits on its approvers.
-vi.mock('../../../pr/services/pr-detail.api', () => ({
+// viewer already approved: nobody has, so a box waits on its approvers. The pr
+// module through its entry, as the boxes import it; the rest of it stays real.
+vi.mock('../../../pr', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../pr')>()),
   fetchPrDetail: vi.fn(async () => ({ approvals: [] })),
 }));
 
