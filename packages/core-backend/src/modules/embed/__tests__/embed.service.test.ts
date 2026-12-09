@@ -438,12 +438,12 @@ function gatedView(linked: boolean) {
   };
 }
 
-/** Seal `plain` exactly as the service does, under the seal key `build()`'s secret derives. */
-function sealWithServerKey(plain: string): string {
+/** Seal `contents` as JSON, as the service seals a place, under the seal key `build()`'s secret derives. */
+function sealWithServerKey(contents: unknown): string {
   const key = createHmac('sha256', 'test-jwt-secret').update('bevel-embed-path-seal-v1').digest();
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
-  const sealed = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const sealed = Buffer.concat([cipher.update(JSON.stringify(contents), 'utf8'), cipher.final()]);
   return Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64url');
 }
 
@@ -507,8 +507,9 @@ describe('EmbedService: the token carries no readable path', () => {
     }],
     ['sealed under another secret', (_seal: string, other: string) => other],
     ['not a string', () => 42 as unknown as string],
-    // Authentic under this server's seal key, but a bare path rather than a place.
+    // Authentic under this server's seal key and valid JSON, but not a place.
     ['a bare path, not a place', () => sealWithServerKey(REPO)],
+    ['a place with an empty path', () => sealWithServerKey({ repoRelative: '' })],
   ])('refuses a token whose sealed path is %s, on every operation', async (_label, tamper) => {
     const { service, accountLinks } = build();
     const { token } = await service.mintToken({ accountId: 'acc-1', reference: REPO });
