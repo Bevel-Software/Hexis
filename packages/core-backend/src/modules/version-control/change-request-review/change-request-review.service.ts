@@ -361,10 +361,12 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     // Eligible approvers are resolved against `origin/<baseBranch>` — the
     // PR's target. Reading from the PR head would let the PR author grant
     // themselves approval rights via access.md edits in their own branch;
-    // reading from the working tree would let any user with edit access to
-    // access.md do the same locally. Both are privilege-escalation paths.
-    // Origin's protected branches are fast-forward-only (they're gated by
-    // their own PR review), so they're the authoritative source.
+    // reading from the source's working tree would let any user with edit
+    // access to access.md there do the same. Both are privilege-escalation
+    // paths. `origin/<baseBranch>` is answered from the TARGET branch's live
+    // model (`IAccessControl.canWriteAtRef`), whose every save passed the
+    // target's own write gate on the rules as they were, so a grant or a
+    // revoke saved there applies to approvals at once.
     //
     // Without a workspace we can't do the git-show lookup, so return
     // entries with empty eligibility and let the caller decide.

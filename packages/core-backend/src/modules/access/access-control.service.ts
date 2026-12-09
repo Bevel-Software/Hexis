@@ -3519,8 +3519,10 @@ export class AccessControlService implements IAccessControl {
 
   /**
    * Build the access model from the access tree as it exists on a specific
-   * ref. The ref is the authoritative source — typically `origin/<base>`
-   * for PR-time decisions, so a malicious user can't grant themselves
+   * commit: the gates at a ref that does not name a branch as it is now
+   * (`rulesAtRef`): a commit, a history or compare view, an
+   * `origin/<branch>` this clone does not hold yet. The ref is the
+   * authoritative source, so a malicious user can't grant themselves
    * approval rights by editing access.md in their working tree (or even on
    * an unmerged branch).
    *

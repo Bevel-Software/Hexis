@@ -706,9 +706,12 @@ export interface IAccessControl {
 
   /**
    * Resolve write permission for a path against the access tree **as it
-   * exists on a specific git ref** (typically a PR head SHA). Used by PR
-   * per-file approval so the gate reflects the access rules that would be
-   * in force post-merge, not the reviewer's working tree.
+   * exists on a specific git ref**. Used by PR per-file approval so the gate
+   * reflects the target's rules, not the reviewer's or the author's working
+   * tree. A ref naming a branch as it is now (`HEAD` of `workspaceId`, or
+   * `origin/<branch>` where that ref resolves) is answered from that
+   * branch's live model, so a grant or a revoke saved on the target applies
+   * at once; any other ref (a commit) is answered at its commit.
    *
    * Returns null when the ref doesn't resolve or required config files
    * (`roles.yaml`) are absent at that ref — the caller treats null as
