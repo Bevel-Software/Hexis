@@ -439,16 +439,16 @@ describe('list_files carries canWrite per entry', () => {
   // The verdict is what a direct write is judged by: the rules COMMITTED on
   // the default branch. A grant written to the clone's working tree but not
   // yet committed — a queued save, an edit in flight — is not yet in force.
-  it('judges the rules as committed, not a grant still only in the working tree', async () => {
+  it('follows a grant from the moment its save is reported, before any commit', async () => {
     const rules = join(wsDir(MAIN), KB, 'Notes/Sub/access.md');
+    const saved = () => access.filesChanged(workspaceIdForBranch(MAIN), ['Notes/Sub/access.md']);
     try {
       await writeFile(rules, '---\nwrite:\n  - everyone\n---\n');
-      expect(byName(await call<Listing>('list_files', { branch: MAIN, path: `${KB}/Notes` }, ENG)).Sub).toBe(false);
-      await commitMain('open Sub');
+      saved();
       expect(byName(await call<Listing>('list_files', { branch: MAIN, path: `${KB}/Notes` }, ENG)).Sub).toBe(true);
     } finally {
       await writeFile(rules, MAIN_TREE['Notes/Sub/access.md']);
-      await commitMain('close Sub again');
+      saved();
     }
     expect(byName(await call<Listing>('list_files', { branch: MAIN, path: `${KB}/Notes` }, ENG)).Sub).toBe(false);
   });

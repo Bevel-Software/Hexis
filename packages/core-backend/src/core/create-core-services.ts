@@ -1658,8 +1658,8 @@ async function buildCoreServices(
     kb,
     catalogs: [toolManualService, skillService, pluginIndexService, pluginLinkIndex],
   });
-  // Every branch's access model follows each landed write and commit, path by path.
-  registerAccessChangeReports({ eventBus, fileChangeNotifier, kb, accessControl });
+  // Every branch's access model follows each write's bytes as they land, path by path.
+  registerAccessChangeReports({ eventBus, kb, accessControl });
 
   // Admin = `Admin` role in roles.yaml, resolved through the access model on the
   // default branch (no env allow-list).

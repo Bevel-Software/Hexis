@@ -448,6 +448,9 @@ export class GitService implements IGitService {
   }
 
   private landed(workspaceId: string, branch: string, user: AuthUser, repoRelativePaths: readonly string[]): void {
+    // The branch's access model applies what the commit changed, on every
+    // server-worker, before anything hears of the commit.
+    this.accessControl?.filesChanged(workspaceId, repoRelativePaths);
     this.hooks.commitLanded({
       workspaceId,
       branch,

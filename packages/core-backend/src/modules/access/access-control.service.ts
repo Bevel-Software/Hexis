@@ -1,5 +1,4 @@
 import { refAtCommit } from '../../shared/ref-at-commit.js';
-import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -1609,14 +1608,10 @@ interface BranchHolder {
 
 /**
  * The workspace whose present state `ref` names, asked of `workspaceId`:
- * its own `HEAD`, or the branch of `origin/<branch>`. Null for any other
- * ref (a commit, a relative or peeled ref), which is answered at its commit.
+ * its own `HEAD`. Null for any other ref, which is answered at its commit.
  */
 function presentBranchOf(workspaceId: string, ref: string): string | null {
-  if (ref === 'HEAD' || ref === '@') return workspaceId;
-  const remote = /^(?:refs\/remotes\/)?origin\/(.+)$/.exec(ref);
-  if (!remote || remote[1] === 'HEAD' || /[~^:@{}]/.test(remote[1]!)) return null;
-  return workspaceIdForBranch(remote[1]!);
+  return ref === 'HEAD' || ref === '@' ? workspaceId : null;
 }
 
 /** The commit a store snapshot (`<commit>` or `<commit>+<saves>`) stands on. */
@@ -2993,9 +2988,8 @@ export class AccessControlService implements IAccessControl {
 
   /**
    * What every gate at a ref resolves against: the rules and `relativePaths`'
-   * own entries. A ref that names a branch as it is now (`HEAD` of this
-   * workspace, `origin/<branch>` of that branch) is answered from that
-   * branch's one model, as its reads are, so a grant or a revoke applies to
+   * own entries. A ref that names the branch as it is now (`HEAD` of this
+   * workspace) is answered from the branch's one model, as its reads are, so a grant or a revoke applies to
    * the gates from the moment its save has answered; a write is judged
    * before its own bytes land, on the rules as they were. Any other ref (a
    * commit, a history or compare view) is answered at its commit, as always.
