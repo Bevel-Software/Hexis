@@ -2006,7 +2006,7 @@ export function SetupScreen({
                     )}
                   </div>
                   )}
-                  <p className="mt-1 max-w-[60ch] text-detail text-ink-muted">
+                  <p className="mt-1 text-detail text-ink-muted">
                     {repositoryTabs
                       ? 'Where everything lives, together in one git repository: knowledge, skills and tools. Choose where that repository is.'
                       : section.blurb}
@@ -2138,11 +2138,11 @@ export function SetupScreen({
                 )}
                 {repositoryTabs && gitTab === 'managed' && (
                   <div className="space-y-2" data-testid="managed-repository">
-                    <p className="max-w-[60ch] text-detail text-ink">
+                    <p className="text-detail text-ink">
                       This deployment keeps the repository itself. There is nothing to connect and
                       nothing to enter.
                     </p>
-                    <p className="max-w-[60ch] text-meta text-ink-muted">
+                    <p className="text-meta text-ink-muted">
                       Everything is versioned as it is with any repository: every change is a commit,
                       and changes are reviewed as change requests. The repository is stored with this
                       deployment&rsquo;s backups, so backing those up backs it up. You can move to a
@@ -2274,7 +2274,7 @@ export function SetupScreen({
               'Updates from your git host',
               { text: 'Set by the environment' },
               <>
-                <p className="mt-1 max-w-[60ch] text-detail text-ink-muted">
+                <p className="mt-1 text-detail text-ink-muted">
                   The knowledge-base connection is set by the environment. The hook that brings in
                   updates from your git host is still yours to wire up and check on here.
                 </p>
@@ -2305,7 +2305,7 @@ export function SetupScreen({
             panelFrame(
               'Audit log',
               auditStatus(settings.find((s) => s.key === 'auditRetentionDays')?.value),
-              <p className="max-w-[60ch] text-detail text-ink-muted">
+              <p className="text-detail text-ink-muted">
                 How long the Audit log keeps its records is set by this deployment&apos;s environment
                 ({fromEnv.filter((s) => s.section === 'audit').map((s) => s.envVar).join(', ')}). Change it where it is set.
               </p>,

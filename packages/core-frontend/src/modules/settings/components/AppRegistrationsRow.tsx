@@ -173,7 +173,7 @@ export function AppRegistrationsRow() {
   return (
     <DeploymentRow id="app-registrations" title="App registrations" status={closedStatus(list, now)} testId="app-registrations-row">
       <div className="space-y-3">
-        <p className="max-w-[60ch] text-detail text-ink-muted">
+        <p className="text-detail text-ink-muted">
           For agents that sign in with a client ID and secret, such as Microsoft Copilot.
           {extendable && ' Extending adds a year from today and keeps the same secret.'}
         </p>
