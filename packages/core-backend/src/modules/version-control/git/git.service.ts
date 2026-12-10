@@ -3199,8 +3199,33 @@ export class GitService implements IGitService {
    * Rebase the checked-out branch onto `remoteRef`, turning a content
    * conflict into the typed error the version-control layer queues recovery for.
    * Shared by `pull` and `syncFromRemote` so the two cannot drift.
+   *
+   * Reported to the branch's access model here, for both: the move of the
+   * head when the rebase lands, and "something changed" when it fails. A
+   * failed rebase can leave the head moved (the edits it set aside did not
+   * go back on) and takes those edits out of the tree, so the model is built
+   * again at its next question.
    */
   private async rebaseOntoRemote(
+    workspaceId: string,
+    cwd: string,
+    branch: string,
+    remoteRef: string,
+    opts: { preserveMerges?: boolean } = {},
+  ): Promise<void> {
+    const before = await this.revParseOrNull(cwd, 'HEAD');
+    try {
+      await this.rebaseOnto(cwd, branch, remoteRef, opts);
+    } catch (err) {
+      this.accessControl?.invalidate(workspaceId);
+      throw err;
+    }
+    const after = await this.revParseOrNull(cwd, 'HEAD');
+    if (after !== null) this.accessControl?.headMoved(workspaceId, before, after);
+  }
+
+  /** {@link rebaseOntoRemote}'s git work, unreported. */
+  private async rebaseOnto(
     cwd: string,
     branch: string,
     remoteRef: string,
@@ -3373,9 +3398,8 @@ export class GitService implements IGitService {
       // update left local is still waiting for its push. A plain rebase would
       // flatten that merge before the push ever ran, and the branch would be
       // "behind" its target again however many times it was updated.
-      await this.rebaseOntoRemote(cwd, branch, remoteRef, { preserveMerges: true });
+      await this.rebaseOntoRemote(workspaceId, cwd, branch, remoteRef, { preserveMerges: true });
       const after = await this.revParseOrNull(cwd, 'HEAD');
-      if (after !== null) this.accessControl?.headMoved(workspaceId, before, after);
       const treeAfter = (await this.revParseOrNull(cwd, 'HEAD^{tree}')) ?? '';
       const treeChanged = treeAfter !== treeBefore;
       const changedPaths =
@@ -3406,13 +3430,10 @@ export class GitService implements IGitService {
     // clone of an empty upstream): "" before + a tree after correctly
     // reads as changed, "" both sides as not.
     const treeBefore = (await this.revParseOrNull(cwd, 'HEAD^{tree}')) ?? '';
-    const headBefore = await this.revParseOrNull(cwd, 'HEAD');
     // Refresh WITHOUT `git pull`, and without touching `FETCH_HEAD` — see
     // `refreshRemoteBranchRef` for why both halves are load-bearing.
     const remoteRef = await this.refreshRemoteBranchRef(cwd, branch);
-    await this.rebaseOntoRemote(cwd, branch, remoteRef, opts);
-    const headAfter = await this.revParseOrNull(cwd, 'HEAD');
-    if (headAfter !== null) this.accessControl?.headMoved(workspaceId, headBefore, headAfter);
+    await this.rebaseOntoRemote(workspaceId, cwd, branch, remoteRef, opts);
     const treeAfter = (await this.revParseOrNull(cwd, 'HEAD^{tree}')) ?? '';
     return { treeChanged: treeAfter !== treeBefore };
   }
