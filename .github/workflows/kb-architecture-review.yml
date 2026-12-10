@@ -241,6 +241,7 @@ jobs:
           unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
 
           : "${KNOWLEDGE_BASE_CONNECTION_KEY:?Set the repository secret KNOWLEDGE_BASE_CONNECTION_KEY to the key from the settings page of the knowledge base}"
+          : "${KNOWLEDGE_BASE_API_URL:?Set the repository variable KNOWLEDGE_BASE_API_URL to the address of the knowledge base}"
           # The knowledge base's tools, over its MCP endpoint, as the
           # connection key's identity. The key is written into the
           # configuration Claude Code is started with and then taken out of
