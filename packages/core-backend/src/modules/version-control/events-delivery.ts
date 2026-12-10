@@ -40,8 +40,9 @@
  *     a fixed sentence. A refusal by the platform's own push access check
  *     (`accessRefusal`) quotes no git output: everyone gets the sentence that
  *     the platform refused, and its file and writers reach only a person who
- *     may read that file at the branch's published state, as the push gate
- *     judged it.
+ *     may read that file on the branch as its rules stand now (asked at
+ *     `origin/<branch>`, which the access service answers from the branch's
+ *     model; the push gate itself judged at the published commit).
  *   - `agent-tool-call`: the person whose agent made the call, as the bus
  *     already filters it; the rule says the same, so a bus that passed it on
  *     would not widen the audience.
@@ -159,9 +160,11 @@ export function createEventAccess(deps: {
       // A ref that cannot be resolved answers null: nothing is granted on it.
       return new Set(unique.filter((p) => verdicts?.get(p) === true));
     },
-    // The request tools' own rule and reading, never the target's checkout: a
-    // grant there that is not yet published must not announce a request
-    // `get_change_request` answers as not found.
+    // The request tools' own rule and reading (`readablePathsAt`), so an event
+    // never announces a request `get_change_request` answers as not found.
+    // Both ask at `origin/<base>`, which the access service answers from the
+    // base branch's rules as they stand now: a grant or a revoke there
+    // applies to both at once.
     readableAtBase: async (base, email, repoPaths) =>
       readablePathsAt(deps.accessControl, await deps.workspaces.anyWorkspaceId(), email, base, repoPaths),
     changeRequest: (number) => {
@@ -236,8 +239,7 @@ async function gitSyncFailedFor(event: GitSyncFailed, email: string, access: Eve
   if (event.accessRefusal) {
     // The platform's own refusal quotes no git output, so the root decides
     // nothing: the sentence goes to everyone, and its file and writers to
-    // whoever may read that file where the push gate judged it — the
-    // branch's published state.
+    // whoever may read that file on the branch as its rules stand now.
     const path = event.accessRefusal.path;
     return path !== undefined && (await access.readableAtBase(event.branch, email, [path])).has(path)
       ? event

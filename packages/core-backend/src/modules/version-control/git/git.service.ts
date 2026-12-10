@@ -570,14 +570,14 @@ export class GitService implements IGitService {
    * path the caller lacks `write` on, with the eligible-roles + users
    * payload attached so the frontend can render a useful refusal message.
    *
-   * Always uses an at-ref lookup (never the working tree) so a user can't
-   * grant themselves access by editing `roles.yaml` / `access.md` locally.
-   * Callers pass:
-   *   - `HEAD` for commit / revert gates — the pre-operation state is the
-   *     authoritative source for whether the user can write these paths.
-   *   - `origin/<branch>` for push gates — the published state is the
-   *     authoritative source; local rebases or commit-tree manipulation
-   *     can't slip changes past this check.
+   * Callers pass `HEAD`, for the commit and revert gates. The access service
+   * answers it from the branch's rules as they stand now, which every write
+   * that went through the platform's own gate has reached: a write is
+   * judged before its bytes land, on the rules as they were, so a user
+   * cannot grant themselves access by saving `roles.yaml` or an `access.md`.
+   * The push gate does not come through here: it asks at the published
+   * commit by its id (`assertUnpushedCommitsMayLand`), so local rebases or
+   * commit-tree manipulation cannot slip changes past it.
    *
    * Bootstrap: if the ref doesn't carry usable config (no `roles.yaml` /
    * malformed / first commit creating the system), `canWriteBatchAtRef`
