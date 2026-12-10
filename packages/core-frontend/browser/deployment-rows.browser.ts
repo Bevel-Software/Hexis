@@ -161,7 +161,7 @@ const TITLES = [
 async function mount(
   page: Page,
   size: { width: number; height: number },
-  { at = '/deployment', routes = ROUTES }: { at?: string; routes?: Record<string, unknown> } = {},
+  { at = '/deployment', routes = ROUTES, firstRun = false }: { at?: string; routes?: Record<string, unknown>; firstRun?: boolean } = {},
 ) {
   await page.setViewportSize(size);
   const [script, style] = await Promise.all([bundle(), css()]);
@@ -179,6 +179,11 @@ async function mount(
   });
   await page.goto(`${ORIGIN}${at}`);
   await page.addScriptTag({ url: `${ORIGIN}/deployment.js` });
+  if (firstRun) {
+    // The same form, before the deployment is set up: no rows, every section laid open.
+    await page.evaluate(() => window.mountFirstRunSetup());
+    return;
+  }
   await page.evaluate(() => window.mountDeploymentPage());
   // Every row has said its status: the page is as it settles.
   await expect(page.getByTestId('row-status')).toHaveCount(TITLES.length);
@@ -315,6 +320,49 @@ for (const [label, registrations] of [
     });
   }
 }
+
+test('an open row\'s introduction runs the full width of the row, at 1440', async ({ page }) => {
+  await mount(page, { width: 1440, height: 900 });
+  for (const title of TITLES) {
+    await head(page, title).click();
+    expect(await isOpen(page, title)).toBe(true);
+    // The first paragraph under the head is the row's introduction. It is as
+    // wide as the room its parent gives it, not held to a narrower measure.
+    const intro = await head(page, title).evaluate((summary) => {
+      const row = summary.parentElement!;
+      const first = Array.from(row.querySelectorAll('p')).find((p) => !summary.contains(p) && p.getClientRects().length > 0);
+      if (!first) return null;
+      const parent = first.parentElement!;
+      const style = getComputedStyle(parent);
+      const room = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return { width: first.getBoundingClientRect().width, room, rowWidth: row.getBoundingClientRect().width };
+    });
+    expect(intro, title).not.toBeNull();
+    expect(intro!.room - intro!.width, title).toBeLessThanOrEqual(1);
+    // And that room is the row's own, less its padding: nothing beside the text takes a share.
+    expect(intro!.rowWidth - intro!.width, title).toBeLessThanOrEqual(64);
+  }
+});
+
+test('on the first-run screen, the same form, a section\'s introduction runs the full width of its section', async ({ page }) => {
+  await mount(page, { width: 1440, height: 900 }, {
+    firstRun: true,
+    routes: { ...ROUTES, '/api/setup/status': { ...STATUS, complete: false } },
+  });
+  for (const opening of ['Where everything lives', 'Optional, and you can add it later']) {
+    const intro = page.locator('p', { hasText: opening });
+    await expect(intro).toBeVisible();
+    const box = await intro.evaluate((p) => {
+      const parent = p.parentElement!;
+      const style = getComputedStyle(parent);
+      return {
+        width: p.getBoundingClientRect().width,
+        room: parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      };
+    });
+    expect(box.room - box.width, opening).toBeLessThanOrEqual(1);
+  }
+});
 
 test('each head is one Tab stop; Enter and Space open and close a row, one open at a time, focus kept on the head', async ({ page }) => {
   await mount(page, { width: 1440, height: 900 });

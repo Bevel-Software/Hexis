@@ -18,7 +18,8 @@ import {
 import { CODEX_LOGIN_NOTE, GITHUB_LINK_KIND, marketplaceCommands } from '../../../shared/marketplace-url';
 import { CoworkSetupSteps } from './CoworkSetupSteps';
 import { useAdmin } from '../../admin';
-import { AgentInstructionsCard, useMarketplaceRegistration } from '../../settings';
+import { useMarketplaceRegistration } from '../../settings';
+import { AgentInstructionsCard } from '../../settings/components/AgentInstructionsCard';
 import { connectedAsLabel, listBotChoices, useConnectAsChoice } from '../../agents';
 import { ConnectAsChoice } from '../../agents/components/ConnectAsChoice';
 import { useAgentConnection } from '../../onboarding';
