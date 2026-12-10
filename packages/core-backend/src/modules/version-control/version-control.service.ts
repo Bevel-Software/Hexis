@@ -116,7 +116,7 @@ import {
 } from '../../shared/domain-errors.js';
 import { ApprovalCarryPendingError } from './approval-carry-pending-error.js';
 import { RECOVERY_BOT_EMAIL, RECOVERY_BOT_NAME } from './recovery-bot.js';
-import { EVERYONE_CANONICAL, PushAccessRefusedError, ROLES_YAML_BASENAME, listingUnchangedBy, pushAccessRefusalSentence, resolveReadableMap, toKbRelative, unwritableRefusal, type IChangeReadGate } from '../access-model/index.js';
+import { EVERYONE_CANONICAL, PushAccessRefusedError, ROLES_YAML_BASENAME, listingUnchangedBy, pushAccessRefusalSentence, toKbRelative, unwritableRefusal, type IChangeReadGate } from '../access-model/index.js';
 import { printable } from '../../shared/printable.js';
 
 const execFileAsync = promisify(execFile);
@@ -305,7 +305,8 @@ class OutOfTime extends Error {
  * when the wait runs out, only no longer waited for. An answer that comes at
  * or after the deadline is never returned: it goes to `late`, when one is
  * given, and is dropped otherwise. With `late`, an answer is returned or
- * handed to it, never both. A late failure is dropped.
+ * handed to it, never both. A late failure is dropped: the rejection is
+ * `OutOfTime` then too.
  *
  * A clock set back while waiting does not stretch the wait: the timer is
  * re-armed for no more than a moment (`EARLY_TIMER_GRACE_MS`) past the time
@@ -347,6 +348,11 @@ async function beforeDeadline<T>(start: () => Promise<T>, deadline: number, late
   let answer: T;
   try {
     answer = await Promise.race([work, expiry]);
+  } catch (err) {
+    // A failure with the clock already at the deadline is late, as an answer
+    // then is: the wait ran out, whatever came after.
+    if (Date.now() >= deadline) throw new OutOfTime();
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -5428,10 +5434,12 @@ export class VersionControlService implements IVersionControlService {
    * The `pending-commits` answer of a merge out of `branch` or an update of
    * it, built in this one place for both. When escalated rows refused it,
    * `stuck` names their files (the rows the wait read, no second query): at
-   * most ten `user` may read, sorted, and how many more there are. Readability
-   * is the shared read contract (`resolveReadableMap`: a path outside the
-   * knowledge base carries no read rules). A file `user` may not read, or
-   * whose verdict could not be had, is counted and never named.
+   * most ten `user` may read, sorted, and how many more there are. Every
+   * stuck save is a file of the repository and is asked of its read rules,
+   * whichever way its row spells it: from the workspace (`<kb dir>/…`) or,
+   * as a pull conflict's row does, from the repository's root. A file `user`
+   * may not read, or whose verdict could not be had, is counted and never
+   * named.
    */
   private async pendingCommitsRefusal(
     user: AuthUser,
@@ -5452,15 +5460,11 @@ export class VersionControlService implements IVersionControlService {
     const readable = new Set<string>();
     for (const workspaceId of new Set(rows.map((r) => r.workspaceId))) {
       const mine = [...new Set(rows.filter((r) => r.workspaceId === workspaceId).map((r) => r.path))];
+      // The path the read rules know each one by.
+      const inRepo = new Map(mine.map((p) => [p, toKbRelative(p, this.kb.kbDirName) ?? p]));
       try {
-        const verdict = await resolveReadableMap(
-          (wid, email, rels) => this.accessControl.canReadBatch(wid, email, rels),
-          workspaceId,
-          user.email,
-          this.kb.kbDirName,
-          mine,
-        );
-        for (const p of mine) if (verdict.get(p) === true) readable.add(p);
+        const verdict = await this.accessControl.canReadBatch(workspaceId, user.email, [...new Set(inRepo.values())]);
+        for (const p of mine) if (verdict.get(inRepo.get(p)!) === true) readable.add(p);
       } catch (err) {
         log.warn('could not resolve read access to the stuck saves; none named:', { err: sanitizeError(err) });
       }

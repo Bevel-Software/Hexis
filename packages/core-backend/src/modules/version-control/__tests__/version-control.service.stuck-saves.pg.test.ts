@@ -626,6 +626,32 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
   );
 
   it(
+    'counts a removal that fails with the clock already at the deadline as out of time, not as a failed removal',
+    async () => {
+      const w = world;
+      await laterSave(w, 'a.md', '# a, saved again\n');
+      await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
+      const realNow = Date.now;
+      const clock = vi.spyOn(Date, 'now');
+      // The removal fails while it is waited for, and the clock then reads past the deadline.
+      vi.spyOn(w.queue, 'removeEscalated').mockImplementation(async () => {
+        clock.mockImplementation(() => realNow() + 60_000);
+        throw new Error('connection reset');
+      });
+      try {
+        await w.svc.clearEscalatedCommits(undefined, realNow() + 5_000);
+      } finally {
+        clock.mockRestore();
+      }
+
+      expect(await rowsLeft(w)).toEqual([{ path: `${KB}/Data/QA/a.md`, status: 'needs_attention' }]);
+      expect(w.logs.some((l) => l.startsWith('could not remove the stuck saves found settled in time'))).toBe(true);
+      expect(w.logs.some((l) => l.startsWith('could not remove the stuck saves found settled; kept'))).toBe(false);
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
     'checks nothing when the deadline has already passed',
     async () => {
       const w = world;
