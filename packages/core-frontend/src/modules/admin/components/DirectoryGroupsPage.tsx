@@ -642,6 +642,7 @@ function ManualGroupCard({
         onValueChange={setEmail}
         onSubmit={submitAdd}
         exclude={group.members}
+        offerBots
         inputLabel={`Add member to ${group.displayName}`}
         busy={busy}
         className="mt-2"

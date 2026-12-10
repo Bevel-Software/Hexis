@@ -302,14 +302,15 @@ describe('a grant to an email with no account', () => {
     expect(body.readers.users[0].hasAccount).toBe(true);
   });
 
-  it('suggest leaves a bot out of the people: it is not a person, and is granted by typing its address', async () => {
+  it('suggest offers a bot among the bots and leaves it out of the people: it is not a person', async () => {
     const BOT = { name: 'release-helper', email: 'release-helper@agent.hexis' };
     h = await makeHarness({ kbPeople: [KNOWN, BOT], accounts: [KNOWN.email, BOT.email], bots: [BOT.email] });
     const body = (await (
       await fetch(`${h.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=${encodeURIComponent('re')}`)
-    ).json()) as { people: { email: string }[] };
+    ).json()) as { people: { email: string }[]; bots: { email: string }[] };
     expect(body.people.map((p) => p.email)).toContain(KNOWN.email);
     expect(body.people.map((p) => p.email)).not.toContain(BOT.email);
+    expect(body.bots.map((b) => b.email)).toEqual([BOT.email]);
   });
 
   it("suggest does not rule on accounts for a bot's address typed in full, so its chip is not labelled as a missing account", async () => {

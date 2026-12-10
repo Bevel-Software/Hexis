@@ -1091,7 +1091,8 @@ export function ManageAccessDialog({
       suggestPrincipals(workspaceId, q)
         .then((res) => {
           setSuggest(res);
-          learnAccounts(res.people ?? []);
+          // A bot offered has a row: its chip is never labelled as a missing account.
+          learnAccounts([...(res.people ?? []), ...(res.bots ?? [])]);
           // Only an answer that SAYS it rules on accounts turns "not in the
           // answer" into "no account". Without that the answer is silent on
           // the question, so the address stays unjudged and unlabelled.
@@ -1305,9 +1306,12 @@ export function ManageAccessDialog({
       plugins: (suggest.pluginPrincipals ?? [])
         .flatMap((name) => PLUGIN_PRINCIPAL_VERBS.map((verb) => ({ name, verb })))
         .filter(({ name, verb }) => !picked.has(principalKey({ kind: 'plugin', plugin: name, verb }))),
-      people: (suggest.people ?? []).filter(
-        (p) => !picked.has(principalKey({ kind: 'user', email: p.email, displayName: p.name })),
-      ),
+      // A bot is granted by its address, as a person is, so it is offered in
+      // the same rows and marked as what it is.
+      people: [
+        ...(suggest.people ?? []).map((p) => ({ ...p, bot: false })),
+        ...(suggest.bots ?? []).map((b) => ({ ...b, bot: true })),
+      ].filter((p) => !picked.has(principalKey({ kind: 'user', email: p.email, displayName: p.name }))),
     };
   }, [suggest, pickedChips]);
   const offersAnything =
@@ -2076,9 +2080,13 @@ export function ManageAccessDialog({
                           key={`p:${p.email}`}
                           onClick={() => addChip({ kind: 'user', email: p.email, displayName: p.name })}
                           trailing={
-                            <span className="max-w-40 truncate text-meta text-ink-faint">
-                              {p.email}
-                            </span>
+                            p.bot ? (
+                              <span className="text-label uppercase text-ink-faint">bot</span>
+                            ) : (
+                              <span className="max-w-40 truncate text-meta text-ink-faint">
+                                {p.email}
+                              </span>
+                            )
                           }
                         >
                           <span

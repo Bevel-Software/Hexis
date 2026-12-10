@@ -44,6 +44,8 @@ export interface AddMemberInputProps {
   onSubmit: (value: string) => void;
   /** Emails already on the target — never offered as suggestions. */
   exclude: readonly string[];
+  /** Offer bots after the people: for a target a bot can be added to (a group, never a role). */
+  offerBots?: boolean;
   /** Accessible name of the input (each card names its own target). */
   inputLabel: string;
   /** A mutation is in flight: input and button go inert, the button spins. */
@@ -72,6 +74,7 @@ export function AddMemberInput({
   onValueChange,
   onSubmit,
   exclude,
+  offerBots = false,
   inputLabel,
   busy = false,
   placeholder = 'Add member by email',
@@ -116,10 +119,12 @@ export function AddMemberInput({
       suggestPrincipals(suggestWorkspaceId(), q)
         .then((res) => {
           if (myReq !== suggestReq.current) return;
-          // People only; drop anyone the caller already counts as a member.
+          // People, and bots where asked for; drop anyone the caller already counts as a member.
           const existing = new Set(excludeKey ? excludeKey.split('\n') : []);
           setSuggestions(
-            (res.people ?? []).filter((p) => !existing.has(p.email.toLowerCase())),
+            [...(res.people ?? []), ...(offerBots ? (res.bots ?? []) : [])].filter(
+              (p) => !existing.has(p.email.toLowerCase()),
+            ),
           );
         })
         .catch(() => {
@@ -128,7 +133,7 @@ export function AddMemberInput({
         });
     }, SUGGEST_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [value, excludeKey]);
+  }, [value, excludeKey, offerBots]);
 
   const open = !busy && showSuggest && suggestions.length > 0;
   // The combobox keyboard model: focus STAYS in the input and the arrow keys

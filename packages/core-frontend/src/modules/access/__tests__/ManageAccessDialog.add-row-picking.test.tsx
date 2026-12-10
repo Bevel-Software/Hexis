@@ -89,6 +89,27 @@ describe('ManageAccessDialog add row: picking several in a row', () => {
     expect(field).toHaveFocus();
   });
 
+  it('a bot is offered by name, marked as a bot, and picked as its address', async () => {
+    api.suggestPrincipals.mockResolvedValue({
+      roles: [],
+      groups: [],
+      people: [],
+      bots: [{ name: 'Release helper', email: 'release-helper@agent.hexis' }],
+      peopleWithheld: false,
+    });
+    const user = userEvent.setup();
+    render(<ManageAccessDialog entry={ENTRY} onClose={() => {}} />);
+    const field = await screen.findByPlaceholderText(FIELD);
+
+    await user.type(field, 'rel');
+    const row = await screen.findByRole('button', { name: /Release helper/ });
+    expect(within(row).getByText('bot')).toBeInTheDocument();
+    await user.click(row);
+
+    expect(screen.getByRole('button', { name: 'Remove Release helper' })).toBeInTheDocument();
+    expect(screen.queryByText(/hasn't signed in/)).toBeNull();
+  });
+
   it('a principal already picked is not offered again, whatever the server returns', async () => {
     const user = userEvent.setup();
     render(<ManageAccessDialog entry={ENTRY} onClose={() => {}} />);
