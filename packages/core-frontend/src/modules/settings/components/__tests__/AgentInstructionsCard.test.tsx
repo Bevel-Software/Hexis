@@ -63,7 +63,7 @@ function mount(
 ) {
   const admin = opts.admin === undefined ? nonAdmin : opts.admin;
   const kb = opts.kbDirName === undefined ? 'knowledge-base' : opts.kbDirName;
-  let tree = <AgentInstructionsCard group="rows-of-its-page" />;
+  let tree = <AgentInstructionsCard />;
   if (kb !== 'no-provider') {
     tree = (
       <WorkspaceContext.Provider value={{ kbDirName: kb } as unknown as WorkspaceContextValue}>{tree}</WorkspaceContext.Provider>
@@ -374,7 +374,10 @@ describe('the closed row', () => {
     fetchMock.mockResolvedValue(composed());
     mount();
     expect(await screen.findByTestId('row-status')).toHaveTextContent('Includes your description of the knowledge base');
-    expect(screen.getByRole('group', { name: 'What agents are told' })).toHaveAttribute('name', 'rows-of-its-page');
+    // A line of the card it sits in: closed on arrival, and in no group of rows that would close it.
+    const row = screen.getByRole('group', { name: 'What agents are told' });
+    expect(row).not.toHaveAttribute('open');
+    expect(row).not.toHaveAttribute('name');
   });
 
   it('says it is optional when there is none, and nothing while it loads', async () => {

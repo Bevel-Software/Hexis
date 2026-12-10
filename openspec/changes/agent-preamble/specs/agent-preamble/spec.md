@@ -57,7 +57,7 @@ This requirement covers only an agent working in a git clone of the repository w
 - **THEN** it finds a line directing it to `mcp-description.md` before the platform mechanics
 
 ### Requirement: The app shows what connected agents are told
-The External agent access page, which every member opens to connect their own agent, SHALL show a section titled "What agents are told" as the last of its closed rows, in the one group of those rows: what a connected agent starts with is said where agents are connected. Everyone who opens the page reads it; only an admin is offered Edit. The Deployment page SHALL NOT show it. The section SHALL show the fixed platform message in a closed drawer (sent first, not editable) followed by "Your description": the preamble body as sent with its character count against the 6,000 cap, or an empty state saying agents get the platform message only. It SHALL omit the old "Short version" preview and repository implementation copy. The card SHALL warn when the preamble is truncated and when a comment is left open, and SHALL state that every connected agent sees the text whatever its repository access. A failed composed-preview fetch SHALL show an inline message and leave the rest of the Deployment page and the admin editor working.
+The External agent access page, which every member opens to connect their own agent, SHALL show a section titled "What agents are told" as the last line of its "Connect your agent" card, closed until it is opened: what a connected agent starts with is said where the agent is connected. Everyone who opens the page reads it; only an admin is offered Edit. The Deployment page SHALL NOT show it. The section SHALL show the fixed platform message in a closed drawer (sent first, not editable) followed by "Your description": the preamble body as sent with its character count against the 6,000 cap, or an empty state saying agents get the platform message only. It SHALL omit the old "Short version" preview and repository implementation copy. The card SHALL warn when the preamble is truncated and when a comment is left open, and SHALL state that every connected agent sees the text whatever its repository access. A failed composed-preview fetch SHALL show an inline message and leave the rest of the Deployment page and the admin editor working.
 
 #### Scenario: Admin views the page
 - **WHEN** an admin opens External agent access and opens the row
@@ -65,7 +65,7 @@ The External agent access page, which every member opens to connect their own ag
 
 #### Scenario: A member opens External agent access
 - **WHEN** a member who is not an admin opens External agent access
-- **THEN** the page shows connecting an agent, then API keys, installing skills as plugins and what agents are told as closed rows, and the last one offers no Edit
+- **THEN** the card for connecting an agent ends on the closed line "What agents are told", which offers no Edit once opened, and API keys and installing skills as plugins follow as closed rows
 
 #### Scenario: An admin opens Deployment
 - **WHEN** an admin opens Deployment

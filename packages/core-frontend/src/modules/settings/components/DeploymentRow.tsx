@@ -8,9 +8,7 @@ import { RowArrival } from '../row-arrival';
  * One section of the Deployment page as a closed row: its title and one
  * status until it is opened, the section itself once it is. Every row of the
  * page shares one group, so opening one closes the one that was open (the
- * browser's exclusive accordion, as on External agent access). A row shown on
- * another page joins that page's group (`group`) and takes its spacing from
- * it (`className`).
+ * browser's exclusive accordion, as on External agent access).
  *
  * While a row is open its head is the title and the arrow only: the status
  * describes what is saved, and beside the fields that change it, it read as
@@ -25,8 +23,6 @@ export function DeploymentRow({
   children,
   testId,
   arrivesOpen = false,
-  group = 'deployment',
-  className,
 }: {
   /** The anchor that opens this row from a link. */
   id?: string;
@@ -40,9 +36,6 @@ export function DeploymentRow({
    * address carries is answered here. Its rows are told by `RowArrival`.
    */
   arrivesOpen?: boolean;
-  /** The rows this one closes and is closed by: the Deployment page's, unless its page names its own. */
-  group?: string;
-  className?: string;
 }) {
   // Read once, at mount: the address names a row on arrival, not on every render.
   /** The row is named by its title alone: the status is what it says, not what it is. */
@@ -62,12 +55,12 @@ export function DeploymentRow({
   return (
     <MoreRow
       variant="card"
-      group={group}
+      group="deployment"
       id={id}
       open={named || undefined}
       data-testid={testId}
       aria-labelledby={titleId}
-      className={cn('scroll-mt-3', className)}
+      className="scroll-mt-3"
       onToggle={(event) => {
         // A taller row above may just have closed, moving this one up and
         // perhaps out of the window: its head is brought back into view.
