@@ -709,14 +709,13 @@ export function ChangeRequestDialog({
   const [verbError, setVerbError] = useState<string | null>(null);
   /**
    * The file whose header Decline was pressed once and now asks to be sure,
-   * the same armed second click the tree's menu takes. Moving to another file
-   * disarms it, so coming back to this one asks again.
+   * the same armed second click the tree's menu takes. Picking another file
+   * disarms it and clears the verb error (in the tree's `onSelect`, not in an
+   * effect on `selected`: the effect still pending from the render that chose
+   * the first file could run after the first click and clear the arm it set),
+   * so coming back asks again.
    */
   const [declineArmedFor, setDeclineArmedFor] = useState<string | null>(null);
-  useEffect(() => {
-    setVerbError(null);
-    setDeclineArmedFor(null);
-  }, [selected]);
 
   /**
    * Approving and applying are held while the open's update runs — the two
@@ -1397,7 +1396,11 @@ export function ChangeRequestDialog({
               files={treeFiles}
               selected={selected}
               currentUserEmail={viewerEmail}
-              onSelect={(p) => setSelected(p)}
+              onSelect={(p) => {
+                setVerbError(null);
+                setDeclineArmedFor(null);
+                setSelected(p);
+              }}
               onRevert={(p) => void revertFile(p)}
               busy={verbBusy || applyBusy}
             />
