@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { declineButton } from './decline-button';
 import type { FileApprovalState, PullRequestSummary } from '@bevel-software/platform-shared';
 
 /**
@@ -431,7 +432,7 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
     const onResolved = vi.fn();
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={onResolved} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Decline this file' }));
+    fireEvent.click(await declineButton());
     fireEvent.click(screen.getByRole('button', { name: 'Really decline this file?' }));
 
     await waitFor(() => expect(approvalsApi.revertPrFile).toHaveBeenCalledWith(12, 'Docs/a.md'));
@@ -450,7 +451,7 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
     approvalsApi.revertPrFile.mockReset();
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Decline this file' }));
+    fireEvent.click(await declineButton());
     expect(screen.getByRole('button', { name: 'Really decline this file?' })).toBeInTheDocument();
     fireEvent.click(screen.getByTitle('Docs/b.md'));
     expect(await screen.findByRole('button', { name: 'Decline this file' })).toBeInTheDocument();
@@ -458,7 +459,7 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
 
     // Back on the first file: still disarmed, so one click only arms again.
     fireEvent.click(screen.getByTitle('Docs/a.md'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Decline this file' }));
+    fireEvent.click(await declineButton());
     expect(screen.getByRole('button', { name: 'Really decline this file?' })).toBeInTheDocument();
     expect(approvalsApi.revertPrFile).not.toHaveBeenCalled();
   });

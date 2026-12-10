@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { declineButton } from './decline-button';
 import type { PullRequestSummary, VersionControlEvent } from '@bevel-software/platform-shared';
 import type { useEventBus } from '../../version-control';
 
@@ -240,7 +241,7 @@ describe('FileChangeBoxes: what the whole-change dialog settled', () => {
     renderBoxes({ mine: false, canDecide: true, othersPending: 0 });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Read the whole change' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Decline this file' }));
+    fireEvent.click(await declineButton());
     fireEvent.click(screen.getByRole('button', { name: 'Really decline this file?' }));
 
     await waitFor(() => expect(api.revertPrFile).toHaveBeenCalledWith(CR.number, PATH));

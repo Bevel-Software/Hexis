@@ -2522,7 +2522,7 @@ describe('VersionControlService.mergeBranch — waits for the source branch\'s p
     return { service: service as unknown as PendingCommitsService & typeof service, table };
   }
 
-  function harness(pending: PendingCommitsService, wait = { timeoutMs: 20_000, pollMs: 20 }) {
+  function harness(pending: PendingCommitsService, wait = { timeoutMs: 20_000, pollMs: 20 }, access = makeAccessControl()) {
     const git = makeGit();
     (git as unknown as Record<string, unknown>).remoteBranchExists = vi.fn().mockResolvedValue(true);
     const merge = vi.fn(async (): Promise<unknown> => ({ kind: 'merged', sha: 'merge-sha', mergeCommit: 'merge-sha' }));
@@ -2534,7 +2534,7 @@ describe('VersionControlService.mergeBranch — waits for the source branch\'s p
     (workspaces.hasBootstrappedWorkspace as ReturnType<typeof vi.fn>).mockResolvedValue(true);
     const svc = new VersionControlService(
       makeDb([{ number: 12, sourceBranch: 'alice/feat', targetBranch: DEFAULT_BRANCH, state: 'open' }]),
-      git, makePrs(), makeChangeRequestReview(), workspaces, makeAccessControl(), makeFileLockService(),
+      git, makePrs(), makeChangeRequestReview(), workspaces, access, makeFileLockService(),
       pending, testKbContext(), openChangeGate(),
     );
     svc.mergeWaitForPendingCommits = wait;
@@ -2650,21 +2650,41 @@ describe('VersionControlService.mergeBranch — waits for the source branch\'s p
     expect(merge).not.toHaveBeenCalled();
   });
 
-  it('names a stuck file outside the knowledge base: it carries no read rules, as the shared read contract says', async () => {
-    const { service } = memoryQueue([
+  /** An access stub that reads exactly these repository paths. */
+  const reading = (...repoPaths: string[]) => {
+    const access = makeAccessControl();
+    (access.canReadBatch as ReturnType<typeof vi.fn>).mockImplementation(async (_ws: string, _email: string, asked: string[]) =>
+      new Map(asked.map((p) => [p, repoPaths.includes(p)])),
+    );
+    return access;
+  };
+
+  // A pull conflict's row carries the path as git names it, from the
+  // repository's root. It is a file of the repository like any other stuck
+  // save, under the same read rules, not a path outside it that has none.
+  it('asks the read rules of a stuck file spelled from the repository\'s root, as of one spelled from the workspace', async () => {
+    const rows = () => [
       row({ status: 'needs_attention', lastError: 'push rejected', path: 'Plugins/x/SKILL.md' }),
       row({ status: 'needs_attention', lastError: 'push rejected', path: 'knowledge-base/Secret.md' }),
+    ];
+    // Nothing readable: both are counted, neither is named.
+    const closed = makeAccessControl();
+    const refused = await harness(memoryQueue(rows()).service, undefined, closed).svc.mergeBranch(makeUser(), SOURCE, TARGET);
+    expect(refused).toMatchObject({ kind: 'pending-commits', stuck: { files: [], more: 2 } });
+    expect((closed.canReadBatch as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[2])).toEqual([
+      ['Plugins/x/SKILL.md', 'Secret.md'],
     ]);
-    const { svc } = harness(service);
-    const outcome = await svc.mergeBranch(makeUser(), SOURCE, TARGET);
-    // The access stub reads no knowledge-base file: that one is counted, the other named.
-    expect(outcome).toMatchObject({ kind: 'pending-commits', stuck: { files: ['Plugins/x/SKILL.md'], more: 1 } });
+    // Each one readable is named as its row spells it.
+    const named = await harness(memoryQueue(rows()).service, undefined, reading('Plugins/x/SKILL.md')).svc.mergeBranch(makeUser(), SOURCE, TARGET);
+    expect(named).toMatchObject({ kind: 'pending-commits', stuck: { files: ['Plugins/x/SKILL.md'], more: 1 } });
+    const other = await harness(memoryQueue(rows()).service, undefined, reading('Secret.md')).svc.mergeBranch(makeUser(), SOURCE, TARGET);
+    expect(other).toMatchObject({ kind: 'pending-commits', stuck: { files: ['knowledge-base/Secret.md'], more: 1 } });
   });
 
   it('names the stuck files from the read that refused, so a failing second read cannot turn the refusal into an error', async () => {
     const { service } = memoryQueue([row({ status: 'needs_attention', lastError: 'push rejected', path: 'Plugins/x/SKILL.md' })]);
     service.listNeedsAttention.mockRejectedValue(new Error('connection reset'));
-    const { svc } = harness(service);
+    const { svc } = harness(service, undefined, reading('Plugins/x/SKILL.md'));
     await expect(svc.mergeBranch(makeUser(), SOURCE, TARGET)).resolves.toMatchObject({
       kind: 'pending-commits',
       needsAttention: 'push rejected',

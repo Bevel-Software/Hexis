@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   isPersonalPluginDir,
+  formerPersonalPluginPaths,
   isReservedPersonalPluginName,
   personalFolderLeaf,
   personalFolderPath,
@@ -88,6 +89,30 @@ describe('the name rule', () => {
     expect(personalFolderLeaf({ id: 'u9', email: '@x.io' }, 2)).toBe('user-2-u9');
     expect(personalFolderPath('KnowledgeBase', ALI, 2)).toBe('KnowledgeBase/personal/ali-2-u1-abcd');
     for (const n of [1, 2, 17]) expect(personalLeafHoldsId(personalFolderLeaf(ALI, n), ALI.id)).toBe(true);
+  });
+
+  it('names where a file in a personal plugin of today may have sat before: one legacy folder per id its leaf can hold', () => {
+    const layout = DEFAULT_KB_LAYOUT;
+    expect(formerPersonalPluginPaths('Plugins/personal/ali-u1-abcd/tools/x.tool', layout)).toEqual([
+      'Plugins/personal-ali-u1-abcd/tools/x.tool',
+      'Plugins/personal-u1-abcd/tools/x.tool',
+      'Plugins/personal-abcd/tools/x.tool',
+    ]);
+    // The owner's account was gone when it moved: the leaf is the bare id.
+    expect(formerPersonalPluginPaths('Plugins/personal/u9/mcp.json', layout)).toEqual(['Plugins/personal-u9/mcp.json']);
+    // The legacy folder itself, a folder with no file named, knowledge, a shared plugin: nothing.
+    for (const elsewhere of [
+      'Plugins/personal-u1-abcd/tools/x.tool',
+      'Plugins/personal/ali-u1-abcd',
+      'KnowledgeBase/personal/ali-u1-abcd/notes.md',
+      'Plugins/Teams/personal/ali-u1-abcd/x.tool',
+    ]) {
+      expect(formerPersonalPluginPaths(elsewhere, layout)).toEqual([]);
+    }
+    // The id that made the legacy folder is always among them.
+    expect(formerPersonalPluginPaths(`${personalFolderPath('Plugins', ALI)}/mcp.json`, layout)).toContain(
+      `Plugins/${personalPluginFolderName(ALI.id)}/mcp.json`,
+    );
   });
 
   it('recognises a personal plugin folder at the new path and at the legacy one, and nothing deeper', () => {

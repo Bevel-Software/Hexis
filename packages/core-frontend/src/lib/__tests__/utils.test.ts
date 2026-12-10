@@ -36,6 +36,12 @@ describe('formatRelativeTime', () => {
     },
   );
 
+  it('counts from the moment it is given, when it is given one, not from the clock', () => {
+    const now = new Date('2031-05-20T12:00:00Z').getTime();
+    expect(formatRelativeTime(now - 3 * 3_600_000, now)).toBe('3h ago');
+    expect(formatRelativeTime(new Date(now - 2 * 86_400_000).toISOString(), now)).toBe('2d ago');
+  });
+
   it('falls back to an absolute date past ~a month', () => {
     const old = new Date(agoMs(200 * 86_400_000));
     expect(formatRelativeTime(old)).toBe(old.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
