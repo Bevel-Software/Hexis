@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: The deployment preamble is a file at the repository root
-The admin-written part of the agent instructions SHALL be the file `mcp-description.md` at the root of the knowledge-base repository, read from the default branch. It is a plain markdown file with no required frontmatter or structure. Under the template's root access policy only admins can read and write it. The app SHALL expose the admin's part through the inline editor on the Deployment page rather than as an ordinary workspace-tree document.
+The admin-written part of the agent instructions SHALL be the file `mcp-description.md` at the root of the knowledge-base repository, read from the default branch. It is a plain markdown file with no required frontmatter or structure. Under the template's root access policy only admins can read and write it. The app SHALL expose the admin's part through the inline editor on the External agent access page rather than as an ordinary workspace-tree document.
 
 #### Scenario: Admin edits the description in the app
 - **WHEN** an admin edits and saves "Your description" on the External agent access page
