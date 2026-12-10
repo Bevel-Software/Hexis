@@ -100,6 +100,21 @@ describe('DirectoryGroupsPage: add-member people suggestions', () => {
     expect(suggestPrincipals).toHaveBeenCalledWith('target-company-state', 'al');
   });
 
+  it('suggests a bot by name, and choosing it adds its address', async () => {
+    vi.mocked(suggestPrincipals).mockResolvedValue({
+      ...people(ALICE),
+      bots: [{ name: 'Alfred', email: 'alfred@agent.hexis' }],
+    });
+    renderPage();
+    const input = await screen.findByRole('combobox', { name: 'Add member to Design' });
+    await userEvent.type(input, 'al');
+    const row = (await screen.findByText('Alfred')).closest('li')!;
+    expect(within(row).getByText('Bot')).toBeInTheDocument();
+    await userEvent.click(row);
+
+    await waitFor(() => expect(addGroupMember).toHaveBeenCalledWith('design', 'alfred@agent.hexis'));
+  });
+
   it("excludes the group's current members from the suggestions", async () => {
     vi.mocked(suggestPrincipals).mockResolvedValue(people(PAT, ALICE));
     renderPage();

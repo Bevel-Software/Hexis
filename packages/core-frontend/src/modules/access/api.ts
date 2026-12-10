@@ -248,6 +248,8 @@ export interface SuggestResponse {
    * with.
    */
   people?: AccessUser[];
+  /** Matching bots, by name and address; granted by address, as a person is. Withheld with the people. */
+  bots?: AccessUser[];
   /** True when the query was too short to return people (roles/groups still shown). */
   peopleWithheld?: boolean;
   /**

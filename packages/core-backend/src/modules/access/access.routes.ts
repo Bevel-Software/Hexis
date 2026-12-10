@@ -595,7 +595,16 @@ export function createAccessRoutes(
         .slice(0, CAP);
 
       let people: { name: string; email: string; hasAccount: boolean }[] = [];
+      // The bots that can be granted: every bot that is not retired, by name
+      // and address. A list of its own, so a place a bot cannot be added (a
+      // role) offers none. Withheld with the people, from the same rows.
+      let bots: { name: string; email: string }[] = [];
       if (!peopleWithheld) {
+        bots = userRows
+          .filter((u) => (accessControl.isBot?.(u.email) ?? false) && !u.botRetiredAt)
+          .map((u) => ({ name: u.name || u.email, email: u.email }))
+          .filter((b) => b.email.toLowerCase().includes(q) || b.name.toLowerCase().includes(q))
+          .slice(0, CAP);
         // Union the KB-canonical people with the login-only users table.
         const byEmail = new Map<string, { name: string; email: string }>();
         for (const p of kbPeople) byEmail.set(p.email.toLowerCase(), p);
@@ -617,7 +626,7 @@ export function createAccessRoutes(
         const accountEmails = new Set(userRows.map((u) => u.email.trim().toLowerCase()));
         people = [...byEmail.values()]
           // A bot is not a person: it is left out of the people suggested, and
-          // is granted by typing its address, with the control that exists.
+          // offered in `bots`.
           .filter((p) => !(accessControl.isBot?.(p.email) ?? false))
           .filter((p) => p.email.toLowerCase().includes(q) || p.name.toLowerCase().includes(q))
           // The address actually TYPED is never hidden by the cap. A chip made
@@ -638,6 +647,7 @@ export function createAccessRoutes(
         // deprecated alias of `roles` below.
         pluginPrincipals: matchedPlugins,
         people,
+        bots,
         peopleWithheld,
         // THIS ANSWER rules on accounts — not "this build can": every person
         // above carries `hasAccount`, and an email absent from `people` is
