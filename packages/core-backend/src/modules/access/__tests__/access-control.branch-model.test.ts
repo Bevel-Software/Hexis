@@ -514,6 +514,15 @@ describe('AccessControlService: one live model for each branch', () => {
     expect(droppedOnB).toHaveBeenCalledWith(WS);
     expect(await b.svc.canRead(WS, OUT, 'Sales/Plan.md')).toBe(true);
     expect(b.walks()).toBe(3);
+
+    // Every model dropped on one (the startup phase ran there, and reported nothing of what it
+    // changed) is dropped on the other: a rule changed on disk meanwhile is in force on both.
+    await put('Sales/access.md', rules('read:\n  - Sales\n  - deny everyone\n'));
+    a.svc.invalidateAll();
+    await hub.settled();
+    expect(await a.svc.canRead(WS, OUT, 'Sales/Plan.md')).toBe(false);
+    expect(await b.svc.canRead(WS, OUT, 'Sales/Plan.md')).toBe(false);
+    expect(b.walks()).toBe(4);
   });
 
   it('answers the approval gates at origin/<target> from the target branch model, a grant or a revoke at once', async () => {

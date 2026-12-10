@@ -1595,6 +1595,11 @@ interface BranchReport {
   readonly change: BranchChange;
 }
 
+/** Told to the others in place of a {@link BranchReport}: drop every branch's model. */
+interface EveryBranch {
+  readonly everyBranch: true;
+}
+
 /** A branch's model and the changes reported to it that no question has applied yet. */
 interface BranchHolder {
   /** The latest state, or the build or update that makes it. */
@@ -1834,23 +1839,39 @@ export class AccessControlService implements IAccessControl {
     this.treeIndexMaxPaths = limits.treeIndexMaxPaths ?? AccessControlService.TREE_INDEX_MAX_PATHS;
     this.treeIndexBudget = limits.treeIndexBudget ?? AccessControlService.TREE_INDEX_BUDGET;
     this.now = limits.now ?? Date.now;
-    this.branchChanged = new InvalidationRelay<BranchReport>(
+    // No model this worker holds can be trusted: each is built again when
+    // next asked.
+    const dropEvery = (): void => {
+      this.branches.clear();
+      this.ownEntriesMemo.clear();
+    };
+    this.branchChanged = new InvalidationRelay<BranchReport | EveryBranch>(
       signal,
       { name: 'access-branch-changed' },
       // A model dropped on another worker is dropped here by the same call a
       // listener on this worker uses.
-      (report) => (report.change.kind === 'unknown' ? this.invalidateLocal(report.workspaceId) : this.receive(report)),
-      // Reports from the other workers may have been missed: no model this
-      // worker holds can be trusted, so each is built again when next asked.
-      () => {
-        this.branches.clear();
-        this.ownEntriesMemo.clear();
+      (report) => {
+        if ('everyBranch' in report) dropEvery();
+        else if (report.change.kind === 'unknown') this.invalidateLocal(report.workspaceId);
+        else this.receive(report);
       },
+      // Reports from the other workers may have been missed.
+      dropEvery,
     );
+    this.invalidateAll = () => {
+      dropEvery();
+      this.branchChanged.announce({ everyBranch: true });
+    };
   }
 
   /** Passes every change reported to this server-worker to the others. */
-  private readonly branchChanged: InvalidationRelay<BranchReport>;
+  private readonly branchChanged: InvalidationRelay<BranchReport | EveryBranch>;
+
+  /**
+   * Drop every branch's model, on every server-worker: checkouts changed and
+   * nobody can name which (the startup phase ran over a server that answers).
+   */
+  readonly invalidateAll: () => void;
 
   /**
    * One model for each branch asked about, by workspace, in the order they

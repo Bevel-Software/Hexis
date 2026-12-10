@@ -1136,17 +1136,14 @@ async function buildCoreServices(
     // `runAll`, which the server builder invokes long after this function has
     // returned every service.
     onCloneCreated: (workspaceId) => gitService.noteWorkspaceFetched(workspaceId),
-    // The phase moves the protected branches' checkouts without reporting
-    // what changed, and it can run on a server that is already answering
-    // (a boot that could not reach the remote asks again; a setup save runs
-    // it). Their access models are dropped on every server-worker, and built
-    // again at the next question. Reaches FORWARD to `accessControl`, like
+    // The phase moves checkouts without reporting what changed (a protected
+    // branch reset to the remote, a step's commit on any branch, a clone set
+    // aside), and it can run on a server that is already answering (a boot
+    // that could not reach the remote asks again; a setup save runs it).
+    // Every access model is dropped on every server-worker, and built again
+    // at the next question. Reaches FORWARD to `accessControl`, like
     // `onCloneCreated` above.
-    onCheckoutsTouched: () => {
-      for (const branch of new Set([kb.defaultBranch, ...kb.protectedBranches])) {
-        if (branch) accessControl.invalidate(workspaceIdForBranch(branch));
-      }
-    },
+    onCheckoutsTouched: () => accessControl.invalidateAll(),
   });
   // A mode ANOTHER server-worker put in effect is switched to here. The save
   // that did it runs the startup phase next, and this worker is shut from
