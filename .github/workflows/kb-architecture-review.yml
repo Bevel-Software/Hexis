@@ -9,6 +9,8 @@ name: KB Architecture Review
 # Setup (once per repo):
 #   - repo variable  KNOWLEDGE_BASE_API_URL  — e.g. https://<company>.bevel.software
 #   - repo secret    KNOWLEDGE_BASE_CONNECTION_KEY — from the KB settings page
+#   - repo secret    CLAUDE_CODE_OAUTH_TOKEN: the token `claude setup-token`
+#     prints, for the Claude subscription the reviews run on
 #
 # The agent's INSTRUCTIONS live in the knowledge base, not here: this file
 # passes the skill's path plus the run's context (repo, PR number, KB origin,
@@ -186,6 +188,33 @@ jobs:
         with:
           node-version: 22
 
+      # The agent is Claude Code, signed in to a Claude subscription with the
+      # token `claude setup-token` prints. No model API key is in this job, and
+      # the knowledge base is asked for its tools only, never for a model.
+      #
+      # Installed into the job's own temp folder at a pinned version and
+      # started from there by path. Not `npx`: it looks for the package in the
+      # working directory first, and the working directory is the pull
+      # request's checkout.
+      - name: Install Claude Code
+        run: npm install --prefix "$RUNNER_TEMP/claude-code" @anthropic-ai/claude-code@2.1.337
+
+      # The session's shell runs apart from the session itself (see
+      # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB below). Claude Code does that with
+      # bubblewrap, and will not start a shell command without it and socat.
+      # A runner that keeps an unprivileged process from making a namespace
+      # is told to allow it, for this job; the runner is the job's own.
+      - name: Install what the shell's isolation needs
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends bubblewrap socat
+          apart() { bwrap --ro-bind / / --unshare-pid --proc /proc true; }
+          if ! apart 2>/dev/null; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            apart
+          fi
+
       # The prompt is a POINTER, not a policy. Everything about how to behave —
       # untrusted-input handling, what to read, what to deliver — lives in the
       # skill named below and is versioned in the knowledge base. Keep this
@@ -194,8 +223,64 @@ jobs:
       # `$VERDICT_FILE`, so the agent never has to depend on a shell expanding
       # it correctly.
       - name: Run architecture review
-        run: npx --yes @bevel-software/pipeline-agent@latest
+        run: |
+          set -euo pipefail
+
+          : "${CLAUDE_CODE_OAUTH_TOKEN:?Set the repository secret CLAUDE_CODE_OAUTH_TOKEN to the token that claude setup-token prints}"
+          # An API key left in the runner's environment would be used in place
+          # of the subscription token.
+          unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
+
+          # The knowledge base's tools, over its MCP endpoint, as the
+          # connection key's identity. The key is written into the
+          # configuration Claude Code is started with and then taken out of
+          # the environment: under the scrub below Claude Code fills a header
+          # from no variable that looks like a credential, and a variable it
+          # is given is one more place the key would be.
+          mcp_config=$(jq -cn --arg url "${KNOWLEDGE_BASE_API_URL%/}/api/mcp" \
+            '{mcpServers: {"knowledge-base": {type: "http", url: $url, headers: {Authorization: ("Bearer " + env.KNOWLEDGE_BASE_CONNECTION_KEY)}}}}')
+          unset KNOWLEDGE_BASE_CONNECTION_KEY
+
+          # What the session is given is said here and nowhere else:
+          #   - `--setting-sources user` and `--strict-mcp-config`: the
+          #     checkout's own CLAUDE.md, settings, hooks and `.mcp.json` are
+          #     the pull request's text, and none of them is loaded.
+          #   - `--tools`: the shell and the file tools, as before; no web
+          #     tools and no subagents.
+          #   - `--allowedTools`: those tools and the knowledge base's run
+          #     unasked. Nobody is there to ask, so anything else is refused.
+          #     (No `--permission-mode`: under the scrub Claude Code runs in
+          #     its default mode whatever is passed.)
+          #   - CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: what the shell can reach.
+          #     The session reads the pull request, so its shell is given
+          #     neither secret this step holds. A shell command gets an
+          #     environment without the subscription token, and runs in a
+          #     process namespace of its own, where the session's process,
+          #     its environment and its command line (which carries the
+          #     knowledge base key) are not to be seen. The one credential
+          #     the shell has is GH_TOKEN, this job's read-only token, which
+          #     it needs to read the pull request.
+          # The log gets one line per tool call (its name only: this log can be
+          # public) and the session's last message.
+          printf '%s' "$AGENT_PROMPT" | "$RUNNER_TEMP/claude-code/node_modules/.bin/claude" -p \
+            --model claude-opus-5-5 \
+            --allowedTools "Bash Read Grep Glob Write Edit mcp__knowledge-base" \
+            --tools Bash,Read,Grep,Glob,Write,Edit \
+            --setting-sources user \
+            --mcp-config "$mcp_config" \
+            --strict-mcp-config \
+            --output-format stream-json --verbose \
+            | jq --unbuffered -rR 'fromjson?
+                | if .type == "assistant" then .message.content[]? | select(.type == "tool_use") | "→ \(.name)"
+                  elif .type == "result" then .result // empty
+                  else empty end'
         env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+          # Claude Code's own folder (settings, session transcripts) is the
+          # job's, emptied with it: the runner keeps its files from one job to
+          # the next, and nothing one review left may reach the next.
+          CLAUDE_CONFIG_DIR: ${{ runner.temp }}/claude-config
           KNOWLEDGE_BASE_API_URL: ${{ vars.KNOWLEDGE_BASE_API_URL }}
           KNOWLEDGE_BASE_CONNECTION_KEY: ${{ secrets.KNOWLEDGE_BASE_CONNECTION_KEY }}
           GH_TOKEN: ${{ github.token }}

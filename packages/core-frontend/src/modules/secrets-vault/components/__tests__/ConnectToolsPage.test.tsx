@@ -546,6 +546,12 @@ describe('ConnectToolsPage: inside Skills & Tools', () => {
     /** Whom each list load was for: the bot the page acted for when it asked, or null for the person. */
     let loadedFor: (string | null)[] = [];
 
+    /** Pick a row of the "Connect as" dropdown: open it, then click the row. */
+    async function connectAs(name: RegExp) {
+      fireEvent.click(await screen.findByRole('combobox', { name: 'Connect as' }));
+      fireEvent.click(await screen.findByRole('option', { name }));
+    }
+
     beforeEach(() => {
       window.history.replaceState(null, '', '/skills-and-tools/connect?oauth=signed-state');
       connectMock.getMcpOAuthRequest.mockResolvedValue({ clientName: 'Claude', scope: null, resource: null, bots: [OPS] });
@@ -561,8 +567,11 @@ describe('ConnectToolsPage: inside Skills & Tools', () => {
     it('offers Myself, selected, before the person approves, and each bot by name with its description', async () => {
       renderPage();
       const group = await screen.findByRole('group', { name: 'Connect as' });
-      expect(within(group).getByRole('radio', { name: /Myself/ })).toBeChecked();
-      expect(await within(group).findByRole('radio', { name: /ops.*Bot · Watches the dashboards\./ })).not.toBeChecked();
+      const box = within(group).getByRole('combobox', { name: 'Connect as' });
+      expect(box).toHaveTextContent(/^Myself/);
+      fireEvent.click(box);
+      expect(within(group).getByRole('option', { name: /Myself/ })).toHaveAttribute('aria-selected', 'true');
+      expect(await within(group).findByRole('option', { name: /ops.*Bot · Watches the dashboards\./ })).toHaveAttribute('aria-selected', 'false');
     });
 
     it('asks nothing when there is no bot to connect as: the connection is the person\'s, as it always was', async () => {
@@ -595,7 +604,7 @@ describe('ConnectToolsPage: inside Skills & Tools', () => {
 
     it('approving with a bot picked connects as that bot', async () => {
       renderPage();
-      fireEvent.click(await screen.findByRole('radio', { name: /ops/ }));
+      await connectAs(/ops/);
       await finish();
       expect(connectMock.completeMcpOAuth).toHaveBeenCalledWith('signed-state', 'ops');
     });
@@ -608,7 +617,7 @@ describe('ConnectToolsPage: inside Skills & Tools', () => {
         loadedFor.push(bot ?? null);
         return { tools: [], oauth: [], toolOAuth: [] };
       });
-      fireEvent.click(await screen.findByRole('radio', { name: /ops/ }));
+      await connectAs(/ops/);
       await waitFor(() => expect(loadedFor.at(-1)).toBe('ops'));
       expect(await screen.findByRole('status')).toHaveTextContent(/none of the tools the bot ops may reach/);
       expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
@@ -616,24 +625,23 @@ describe('ConnectToolsPage: inside Skills & Tools', () => {
         loadedFor.push(bot ?? null);
         return pending(false);
       });
-      fireEvent.click(screen.getByRole('radio', { name: /Myself/ }));
+      await connectAs(/Myself/);
       await waitFor(() => expect(loadedFor.at(-1)).toBeNull());
       await screen.findByLabelText('API_KEY value');
     });
 
     it('keeps the choice across a tool sign-in\'s round-trip, and a new authorization starts at Myself', async () => {
       const first = renderPage();
-      fireEvent.click(await screen.findByRole('radio', { name: /ops/ }));
+      await connectAs(/ops/);
       first.unmount();
       window.history.replaceState(null, '', '/skills-and-tools/connect');
       const back = renderPage();
-      expect(await screen.findByRole('radio', { name: /ops/ })).toBeChecked();
+      expect(await screen.findByRole('combobox', { name: 'Connect as' })).toHaveTextContent(/^ops/);
       await waitFor(() => expect(loadedFor.at(-1)).toBe('ops'));
       back.unmount();
       window.history.replaceState(null, '', '/skills-and-tools/connect?oauth=another-state');
       renderPage();
-      await screen.findByRole('radio', { name: /ops/ });
-      expect(screen.getByRole('radio', { name: /Myself/ })).toBeChecked();
+      expect(await screen.findByRole('combobox', { name: 'Connect as' })).toHaveTextContent(/^Myself/);
     });
     it('while a newly chosen identity\'s list is on its way, the rows on screen still act for whom they were listed for', async () => {
       varsMock.setUserVar.mockReset().mockResolvedValue(undefined);
@@ -645,7 +653,7 @@ describe('ConnectToolsPage: inside Skills & Tools', () => {
       });
       renderPage();
       await screen.findByLabelText('API_KEY value');
-      fireEvent.click(await screen.findByRole('radio', { name: /ops/ }));
+      await connectAs(/ops/);
       await waitFor(() => expect(loadedFor.at(-1)).toBe('ops'));
       // The person's rows are still on screen: a save there is the person's.
       fireEvent.change(screen.getByLabelText('API_KEY value'), { target: { value: 'k' } });
