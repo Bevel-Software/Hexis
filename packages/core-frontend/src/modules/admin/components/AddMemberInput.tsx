@@ -4,7 +4,7 @@ import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { suggestPrincipals } from '../../access';
 import { initials } from '../../../lib/email';
 
-/** A person offered by the suggest endpoint — name and email, nothing more. */
+/** A person or a bot offered by the suggest endpoint: name and address, and whether it is a bot. */
 export interface PersonSuggestion {
   name: string;
   email: string;
