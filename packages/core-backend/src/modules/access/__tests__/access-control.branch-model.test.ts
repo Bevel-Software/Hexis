@@ -421,7 +421,45 @@ describe('AccessControlService: one live model for each branch', () => {
     expect(walks()).toBe(3);
   });
 
-  it('finishes a request on the rules it started with when an update lands meanwhile', async () => {
+  it('answers a request from one state when a restriction moves from the file itself to its folder rule meanwhile', async () => {
+    const { svc } = service();
+    // The folder is open and the file restricts itself.
+    await put('Sales/access.md', rules('read:\n  - everyone\n'));
+    await put('Sales/Moved.md', '---\nread:\n  - Sales\n  - deny everyone\n---\n# moved\n');
+    for (const ask of ['batch', 'single'] as const) {
+      await put('Sales/access.md', rules('read:\n  - everyone\n'));
+      await put('Sales/Moved.md', '---\nread:\n  - Sales\n  - deny everyone\n---\n# moved\n');
+      svc.filesChanged(WS, ['Sales/access.md', 'Sales/Moved.md']);
+      expect(await svc.canRead(WS, OUT, 'Sales/Plan.md')).toBe(true);
+
+      // Hold the request at its read of the file, after it took the rules.
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      let reached!: () => void;
+      const atRead = new Promise<void>((r) => (reached = r));
+      const realOpen = fs.open.bind(fs);
+      vi.spyOn(fs, 'open').mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+        reached();
+        await held;
+        return realOpen(...args);
+      });
+      const answer =
+        ask === 'batch'
+          ? svc.canReadBatch(WS, OUT, ['Sales/Moved.md']).then((m) => m.get('Sales/Moved.md'))
+          : svc.canRead(WS, OUT, 'Sales/Moved.md');
+      await atRead;
+      // The restriction moves to the folder. The rules of before (an open
+      // folder) with the file of after (no entry of its own) hold it nowhere.
+      await put('Sales/access.md', rules('read:\n  - Sales\n  - deny everyone\n'));
+      await put('Sales/Moved.md', '# moved\n');
+      svc.filesChanged(WS, ['Sales/access.md', 'Sales/Moved.md']);
+      release();
+      expect(await answer).toBe(false);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('answers a request wholly from the rules as they are when it ends, when an update lands meanwhile', async () => {
     const { svc } = service();
     const paths = ['Sales/Plan.md', 'Open/Doc.md'];
     expect(Object.fromEntries(await svc.canReadBatch(WS, OUT, paths))).toEqual({ 'Sales/Plan.md': false, 'Open/Doc.md': true });
@@ -445,7 +483,8 @@ describe('AccessControlService: one live model for each branch', () => {
     await put('Sales/access.md', rules('read:\n  - everyone\n'));
     svc.filesChanged(WS, ['Sales/access.md']);
     release();
-    expect(Object.fromEntries(await batch)).toEqual({ 'Sales/Fresh.md': false, 'Open/Fresh.md': true });
+    // One state for both paths: the rules the save left, not a mix with those the batch first took.
+    expect(Object.fromEntries(await batch)).toEqual({ 'Sales/Fresh.md': true, 'Open/Fresh.md': true });
     vi.restoreAllMocks();
     expect(await svc.canRead(WS, OUT, 'Sales/Plan.md')).toBe(true);
   });

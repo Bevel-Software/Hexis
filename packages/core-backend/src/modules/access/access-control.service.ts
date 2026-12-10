@@ -2096,15 +2096,30 @@ export class AccessControlService implements IAccessControl {
     fresh = false,
   ): Promise<{ model: AccessModel; owns: (OwnEntries | null)[]; place: AccessPlace }> {
     const place = await this.place(workspaceId);
-    const { model } = await this.rulesNow(workspaceId, place);
-    if (!needsPaths(model)) return { model, owns: [], place };
-    // A branch read with no checkout is read at its commit each time: the
-    // memo is a checkout's.
-    const memo = fresh || place.commit !== null ? null : this.ownEntriesMemo.open(branchKey(workspaceId));
-    // A few files at a time: a batch may name thousands of paths.
-    const owns = await mapPooled(relativePaths, OWN_READS_AT_ONCE, (p) => this.cachedOwnEntries(memo, place, p));
-    return { model, owns, place };
+    for (let attempt = 1; ; attempt++) {
+      const rules = await this.rulesNow(workspaceId, place);
+      const { model } = rules;
+      if (!needsPaths(model)) return { model, owns: [], place };
+      // A branch read with no checkout is read at its commit each time: the
+      // memo is a checkout's. A second reading (below) keeps nothing either:
+      // the change it follows may have dropped the memo it would write to.
+      const memo = fresh || attempt > 1 || place.commit !== null ? null : this.ownEntriesMemo.open(branchKey(workspaceId));
+      // A few files at a time: a batch may name thousands of paths.
+      const owns = await mapPooled(relativePaths, OWN_READS_AT_ONCE, (p) => this.cachedOwnEntries(memo, place, p));
+      // The files were read after the rules were taken. A change that moved
+      // a restriction between a rule file and a file's own entries meanwhile
+      // would be answered from the rules of before it and the file of after
+      // it, which holds the restriction in neither. So the rules are asked
+      // for again: when a rule file changed while the files were read, both
+      // are taken again, and the answer is of one state. Rule files change
+      // rarely; one that keeps changing refuses the request.
+      if ((await this.rulesNow(workspaceId, place)) === rules) return { model, owns, place };
+      if (attempt === AccessControlService.CONSISTENT_READ_ATTEMPTS) {
+        throw new Error(`the access rules of ${workspaceId} kept changing while they were read`);
+      }
+    }
   }
+  private static readonly CONSISTENT_READ_ATTEMPTS = 5;
 
   /**
    * The model and `relativePath`'s own entries for a single-file gate, read

@@ -80,9 +80,10 @@ describe('AccessControlService — a load that straddles invalidate() never repo
       release();
     }
 
-    // It answers for the tree it read — closed — but must not become the
-    // cached model for the reads that follow.
-    await expect(oldLoad).resolves.toBe(false);
+    // Its rules were dropped while it read: it takes them again and answers
+    // from one state of the tree, the new one. What it first read must not
+    // become the cached model for the reads that follow.
+    await expect(oldLoad).resolves.toBe(true);
     await expect(service.canRead(workspaceId, 'zoe@x.io', 'Notes/plan.md')).resolves.toBe(true);
   });
 });

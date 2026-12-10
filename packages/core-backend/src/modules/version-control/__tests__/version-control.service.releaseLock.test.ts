@@ -157,6 +157,7 @@ function makeFacade(
   locks: FileLockService,
   pending: PendingCommitsService,
   events: VersionControlEventBus,
+  accessControl: IAccessControl = {} as IAccessControl,
 ): VersionControlService {
   return new VersionControlService(
     {} as unknown as Database,
@@ -164,7 +165,7 @@ function makeFacade(
     {} as PullRequestService,
     {} as IChangeRequestReviewService,
     {} as WorkspaceService,
-    {} as IAccessControl,
+    accessControl,
     locks,
     pending,
     testKbContext(),
@@ -205,6 +206,25 @@ describe('VersionControlService.releaseLock — new (enqueue, no synchronous com
     // Only lock-released fires synchronously now; file-changed lands when
     // the worker's commit succeeds (covered in the runPendingCommit suite).
     expect(emitSpy.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['lock-released']);
+  });
+
+  // The commit is only queued, and the bytes are already in the checkout:
+  // the branch's access model hears of them now, not when the commit lands.
+  it("reports a knowledge-base file to the branch's access model when its commit is queued, before the release answers", async () => {
+    const reported: Array<[string, readonly string[]]> = [];
+    const accessControl = {
+      filesChanged: (ws: string, paths: readonly string[]) => reported.push([ws, paths]),
+    } as unknown as IAccessControl;
+    const pending = makePending();
+    const svc = makeFacade(makeGit(), makeFileLocks(USER.id), pending, events, accessControl);
+
+    await svc.releaseLock('ws-1', 'feat/x', 'knowledge-base/Team/access.md', USER);
+    expect(pending.enqueue).toHaveBeenCalledTimes(1);
+    expect(reported).toEqual([['ws-1', ['Team/access.md']]]);
+
+    // A file outside the knowledge base (the workspace's tmp folder) is no file of the model's.
+    await svc.releaseLock('ws-1', 'feat/x', 'tmp/upload.bin', USER);
+    expect(reported).toHaveLength(1);
   });
 
   it('on a draft with no checkout queues no commit, and tells of the file only when the release left a save of it', async () => {

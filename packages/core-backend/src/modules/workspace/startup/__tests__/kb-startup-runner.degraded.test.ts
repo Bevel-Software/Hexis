@@ -66,9 +66,15 @@ async function waitFor(condition: () => boolean, timeoutMs = 20_000): Promise<vo
   }
 }
 
-function makeRunner(steps: OnServerStart[], url: () => string, gitRunner: IGitRunner = new NodeGitRunner()) {
+function makeRunner(
+  steps: OnServerStart[],
+  url: () => string,
+  gitRunner: IGitRunner = new NodeGitRunner(),
+  onCheckoutsTouched?: () => void,
+) {
   return newKbStartupRunner({
     gitRunner,
+    ...(onCheckoutsTouched ? { onCheckoutsTouched } : {}),
     kbRepoUrl: url,
     workspacesRoot,
     kbDirName: 'knowledge-base',
@@ -96,6 +102,20 @@ describe('KbStartupRunner with an unreachable remote', () => {
     const healthy = makeRunner([], () => upstream);
     await healthy.runAll();
     expect(healthy.lastFailure()).toBeNull();
+  });
+
+  // The phase moves checkouts without reporting what changed, and it can run
+  // on a server that is already answering: whoever remembers a checkout's
+  // files is told after every run, the failed one included.
+  it('says that it touched the checkouts after a run that fails and after one that finishes', async () => {
+    let told = 0;
+    const failing = makeRunner([], () => path.join(root, 'nowhere.git'), undefined, () => told++);
+    await expect(failing.runAll()).rejects.toBeInstanceOf(KbRemoteUnreachableError);
+    expect(told).toBe(1);
+
+    const healthy = makeRunner([], () => upstream, undefined, () => told++);
+    await healthy.runAll();
+    expect(told).toBe(2);
   });
 
   it('a git that never ran is not "unreachable" either: that failure is this host, and it stops the boot', async () => {

@@ -2089,6 +2089,12 @@ export class VersionControlService implements IVersionControlService {
         authorName: user.name,
         ...(user.madeBy ? { madeBy: user.madeBy } : {}),
       });
+      // The bytes are in the checkout and their commit is only queued: the
+      // branch's access model applies them now, before this write answers,
+      // and not when the worker's commit lands. (The `file-changed` event
+      // below waits for that commit: it carries the commit's id.)
+      const kbPrefix = `${this.kbDirName}/`;
+      if (targetPath.startsWith(kbPrefix)) this.accessControl.filesChanged(workspaceId, [targetPath.slice(kbPrefix.length)]);
     }
     await this.fileLocks.release(workspaceId, branch, targetPath, user);
     lockLog.info(
