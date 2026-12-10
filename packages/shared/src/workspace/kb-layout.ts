@@ -776,6 +776,25 @@ export function personalPluginFolderOf(repoRelativePath: string, layout: KbLayou
 }
 
 /**
+ * Where a file in a personal plugin folder of today,
+ * `<plugins root>/personal/<leaf>/…`, may have sat under the layout before,
+ * `<plugins root>/personal-<id>/…`: one path for every id the leaf can hold
+ * (the whole leaf, and what follows each hyphen in it, as
+ * {@link personalLeafHoldsId} reads a leaf). Candidates, never a fact: which
+ * one the file was moved from, if any, the repository's history says. Empty
+ * for a path anywhere else.
+ */
+export function formerPersonalPluginPaths(repoRelativePath: string, layout: KbLayout): string[] {
+  const [root, parent, leaf, ...rest] = repoRelativePath.split('/').filter(Boolean);
+  if (root !== layout.pluginsDir || parent !== PERSONAL_DIR || leaf === undefined || rest.length === 0) return [];
+  const ids = [leaf];
+  for (let at = leaf.indexOf('-'); at >= 0; at = leaf.indexOf('-', at + 1)) {
+    if (at + 1 < leaf.length) ids.push(leaf.slice(at + 1));
+  }
+  return ids.map((id) => `${root}/${PERSONAL_PLUGIN_PREFIX}${id}/${rest.join('/')}`);
+}
+
+/**
  * The plugin a repo-root-relative path belongs to, or `null` for content that
  * sits outside any plugin.
  *

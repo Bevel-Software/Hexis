@@ -408,9 +408,20 @@ export type LiveDeclaration =
  * keeps a secret namespace both claim: the one whose file has declared that
  * namespace longest, so a later write never takes an earlier tool, or the
  * secrets set for it, away from its owner.
+ *
+ * A file's versions are those at its own path. `movedFrom` names the paths
+ * the platform itself may have moved it from (a personal plugin's folder
+ * under the layout before): when the commit that put the file at its path
+ * took the same content away from exactly one of them, its versions go on
+ * there, so that move does not make an old claim a new one.
  */
 export interface ToolManualHistorySource {
-  heldSince(workspaceId: string, repoRelativePath: string, holds: (content: string) => boolean): Promise<number | null>;
+  heldSince(
+    workspaceId: string,
+    repoRelativePath: string,
+    holds: (content: string) => boolean,
+    movedFrom?: readonly string[],
+  ): Promise<number | null>;
 }
 
 export interface IToolManualService {
