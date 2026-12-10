@@ -2944,10 +2944,18 @@ export class GitService implements IGitService {
     if (!this.accessControl) return;
     // The published commit, by its id. The NAME `origin/<branch>` is answered
     // from the branch as it is now, which holds the very commits this push
-    // carries: a rule change among them would vouch for its own push. A
-    // branch not published yet has no such commit, and the name answers
-    // "no rules in force" as it always has.
-    const ref = (await this.revParseOrNull(cwd, `refs/remotes/origin/${branch}^{commit}`)) ?? `origin/${branch}`;
+    // carries: a rule change among them would vouch for its own push. The
+    // remote's refs are refreshed first, as the access service does before
+    // it reads a ref at its commit (best-effort: a push over a tip the
+    // remote has moved past is refused by the remote itself). A branch not
+    // published yet has no rules in force, as it always has.
+    try {
+      await this.workspaceService.ensureRemotesFetched(workspaceId);
+    } catch {
+      // Best-effort: the ref as this clone holds it answers.
+    }
+    const ref = await this.revParseOrNull(cwd, `refs/remotes/origin/${branch}^{commit}`);
+    if (ref === null) return;
     const pusher = canonicalEmail(user.email);
     const matched = new Map<string, boolean>();
     // Keyed by the canonical address of whoever a commit is judged as, so
