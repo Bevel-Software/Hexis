@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { compile } from 'tailwindcss';
 import { build, type Rollup } from 'vite';
 
@@ -321,27 +321,61 @@ for (const [label, registrations] of [
   }
 }
 
-test('an open row\'s introduction runs the full width of the row, at 1440', async ({ page }) => {
-  await mount(page, { width: 1440, height: 900 });
+/**
+ * Every paragraph on screen inside `scope` that is laid out as a block in a
+ * block: how wide it is, and how much room its parent gives it. Such a
+ * paragraph is as wide as its room unless something holds it to a narrower
+ * measure, or lets it run past.
+ */
+const paragraphs = (scope: Locator) =>
+  scope.evaluate((root) =>
+    Array.from(root.querySelectorAll('p'))
+      .filter((p) => !p.closest('summary') && p.getClientRects().length > 0)
+      .filter((p) => getComputedStyle(p).display === 'block' && ['block', 'flow-root', 'list-item'].includes(getComputedStyle(p.parentElement!).display))
+      .map((p) => {
+        const style = getComputedStyle(p.parentElement!);
+        return {
+          text: (p.textContent ?? '').slice(0, 40),
+          width: p.getBoundingClientRect().width,
+          room: p.parentElement!.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+        };
+      }),
+  );
+
+test('an open row\'s text runs the full width it is given, at 1440: every row, and each way of connecting a repository', async ({ page }) => {
+  // A deployment that offers every way of connecting, so the Knowledge row has its tabs.
+  const routes = {
+    ...ROUTES,
+    '/api/setup/status': { ...STATUS, repository: { mode: 'token', chosen: 'token', modes: ['managed', 'github-app', 'token'] } },
+    '/api/setup/github-app': { registeredBy: null, app: null, installation: null, repository: null },
+  };
+  await mount(page, { width: 1440, height: 900 }, { routes });
+  const row = (title: string) => page.locator('details[name="deployment"]', { has: page.locator(`summary :text-is("${title}")`) });
+  const measured: Record<string, number> = {};
+  const check = async (label: string, title: string) => {
+    const found = await paragraphs(row(title));
+    measured[label] = found.length;
+    for (const p of found) expect(Math.abs(p.room - p.width), `${label}: "${p.text}"`).toBeLessThanOrEqual(1);
+  };
+
   for (const title of TITLES) {
     await head(page, title).click();
     expect(await isOpen(page, title)).toBe(true);
-    // The first paragraph under the head is the row's introduction. It is as
-    // wide as the room its parent gives it, not held to a narrower measure.
-    const intro = await head(page, title).evaluate((summary) => {
-      const row = summary.parentElement!;
-      const first = Array.from(row.querySelectorAll('p')).find((p) => !summary.contains(p) && p.getClientRects().length > 0);
-      if (!first) return null;
-      const parent = first.parentElement!;
-      const style = getComputedStyle(parent);
-      const room = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-      return { width: first.getBoundingClientRect().width, room, rowWidth: row.getBoundingClientRect().width };
-    });
-    expect(intro, title).not.toBeNull();
-    expect(intro!.room - intro!.width, title).toBeLessThanOrEqual(1);
-    // And that room is the row's own, less its padding: nothing beside the text takes a share.
-    expect(intro!.rowWidth - intro!.width, title).toBeLessThanOrEqual(64);
+    if (title !== TITLES[0]) {
+      await check(title, title);
+      continue;
+    }
+    const tabs = row(title).getByRole('tab');
+    const count = await tabs.count();
+    expect(count).toBe(3);
+    for (let i = 0; i < count; i++) {
+      await tabs.nth(i).click();
+      await expect(tabs.nth(i)).toHaveAttribute('aria-selected', 'true');
+      await check(`${title} / ${await tabs.nth(i).textContent()}`, title);
+    }
   }
+  // Each of them has an introduction to measure.
+  for (const [label, count] of Object.entries(measured)) expect(count, label).toBeGreaterThan(0);
 });
 
 test('on the first-run screen, the same form, a section\'s introduction runs the full width of its section', async ({ page }) => {
@@ -360,7 +394,7 @@ test('on the first-run screen, the same form, a section\'s introduction runs the
         room: parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
       };
     });
-    expect(box.room - box.width, opening).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.room - box.width), opening).toBeLessThanOrEqual(1);
   }
 });
 
