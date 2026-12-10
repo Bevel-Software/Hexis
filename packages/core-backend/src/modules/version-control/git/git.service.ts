@@ -1981,7 +1981,7 @@ export class GitService implements IGitService {
     } catch (err) {
       // A conflict, or another failure: either way the merge may be on disk
       // from here on, and every exit below undoes it.
-      return this.settleMerge(cwd, async () => {
+      return this.settleMerge(workspaceId, cwd, async () => {
         const conflicted = await this.conflictedPaths(cwd);
         if (conflicted.length === 0) {
           throw new Error(
@@ -2026,7 +2026,7 @@ export class GitService implements IGitService {
     }
     // A clean merge: committed whatever it staged — an empty diff (the two
     // sides made the same change) is still the source's history joined.
-    return this.settleMerge(cwd, async () => {
+    return this.settleMerge(workspaceId, cwd, async () => {
       if (opts.resolutions.size > 0) throw noConflictsFor();
       return { done: true, outcome: await this.commitMerge(workspaceId, cwd, branch, fromBranch, user, opts, []) };
     });
@@ -2308,6 +2308,7 @@ export class GitService implements IGitService {
    * swallowed: it is reported with the failure it followed.
    */
   private async settleMerge(
+    workspaceId: string,
     cwd: string,
     work: () => Promise<{ done: boolean; outcome: MergeIntoBranchOutcome }>,
   ): Promise<MergeIntoBranchOutcome> {
@@ -2315,10 +2316,10 @@ export class GitService implements IGitService {
     try {
       result = await work();
     } catch (err) {
-      await this.abortMerge(cwd, err);
+      await this.abortMerge(workspaceId, cwd, err);
       throw err;
     }
-    if (!result.done) await this.abortMerge(cwd);
+    if (!result.done) await this.abortMerge(workspaceId, cwd);
     return result.outcome;
   }
 
@@ -2327,8 +2328,12 @@ export class GitService implements IGitService {
    * no `MERGE_HEAD` is the benign "no merge to abort"; one that leaves
    * `MERGE_HEAD` behind is thrown (wrapping `after`, the failure that led
    * here, when there is one), because the checkout is now stuck.
+   *
+   * The branch's access model is dropped either way: the merge's bytes were
+   * on disk and are taken off it (or left there) with nothing reported, and
+   * a model built meanwhile would keep rules of a merge that never landed.
    */
-  private async abortMerge(cwd: string, after?: unknown): Promise<void> {
+  private async abortMerge(workspaceId: string, cwd: string, after?: unknown): Promise<void> {
     try {
       await this.git(cwd, ['merge', '--abort']);
       return;
@@ -2339,6 +2344,8 @@ export class GitService implements IGitService {
       log.error(`a merge in ${cwd} could not be undone; the checkout is left mid-merge:`, { detail });
       const lead = after === undefined ? 'the merge could not be undone' : `${after instanceof Error ? after.message : String(after)}; and the merge could not be undone`;
       throw new Error(`${lead}: ${detail}`, { cause: after ?? abortErr });
+    } finally {
+      this.accessControl?.invalidate(workspaceId);
     }
   }
 
@@ -2682,6 +2689,8 @@ export class GitService implements IGitService {
         } catch (err) {
           const paths = await this.conflictedPaths(cwd);
           await this.git(cwd, ['merge', '--abort']).catch(() => undefined);
+          // The merge's bytes come off the disk unreported: see `abortMerge`.
+          this.accessControl?.invalidate(baseWorkspaceId);
           if (paths.length > 0) return { kind: 'conflicts' as const, paths };
           // Not a conflict — surface the underlying git error so the real cause
           // (e.g. missing identity, unrelated histories) is diagnosable.

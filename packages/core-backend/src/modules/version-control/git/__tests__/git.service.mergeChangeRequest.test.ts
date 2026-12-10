@@ -658,7 +658,13 @@ describe('GitService.mergeChangeRequest', () => {
     await runGit(root, ['clone', '-b', 'tmp-base-advance', upstream, advancer]);
     await runGit(advancer, ['push', 'origin', 'tmp-base-advance:' + BASE]);
 
-    const git = new GitService(stubWorkspaceService(baseWsId, baseRepo), new VersionControlHooks(), testKbContext());
+    const dropped: string[] = [];
+    const accessControl = {
+      invalidate: (ws: string) => dropped.push(ws),
+      headMoved: () => undefined,
+      filesChanged: () => undefined,
+    } as unknown as IAccessControl;
+    const git = new GitService(stubWorkspaceService(baseWsId, baseRepo), new VersionControlHooks(), testKbContext(), undefined, accessControl);
     const result = await git.mergeChangeRequest(
       baseWsId, 'alice/edit', BASE, { subject: 'Edit (#2)', body: 'x' }, USER,
     );
@@ -670,6 +676,9 @@ describe('GitService.mergeChangeRequest', () => {
     // The base workspace must be left clean (merge aborted) — not stuck mid-merge.
     const status = await gitOut(baseRepo, ['status', '--porcelain=v1']);
     expect(status.trim()).toBe('');
+    // The merge's bytes were on disk and came off it unreported: the target's
+    // access model is dropped, so none built meanwhile keeps their rules.
+    expect(dropped).toEqual([baseWsId]);
   });
 
   /**
