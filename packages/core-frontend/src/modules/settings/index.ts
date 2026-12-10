@@ -11,3 +11,5 @@ export { isSettingsNavPath, registrySettingsPages, useMenuSections, useSettingsN
 export type { MenuSections } from './settings-nav-items';
 // Which row of the Deployment page arrives open: the setup form decides it for the rows it holds.
 export { RowArrival } from './row-arrival';
+// "What agents are told", a closed row of External agent access.
+export { AgentInstructionsCard } from './components/AgentInstructionsCard';

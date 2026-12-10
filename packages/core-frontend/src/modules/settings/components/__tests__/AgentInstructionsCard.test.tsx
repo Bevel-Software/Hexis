@@ -63,7 +63,7 @@ function mount(
 ) {
   const admin = opts.admin === undefined ? nonAdmin : opts.admin;
   const kb = opts.kbDirName === undefined ? 'knowledge-base' : opts.kbDirName;
-  let tree = <AgentInstructionsCard />;
+  let tree = <AgentInstructionsCard group="rows-of-its-page" />;
   if (kb !== 'no-provider') {
     tree = (
       <WorkspaceContext.Provider value={{ kbDirName: kb } as unknown as WorkspaceContextValue}>{tree}</WorkspaceContext.Provider>
@@ -369,12 +369,12 @@ describe('a failed fetch', () => {
   });
 });
 
-describe('the closed row on the Deployment page', () => {
+describe('the closed row', () => {
   it('says the description is included when there is one', async () => {
     fetchMock.mockResolvedValue(composed());
     mount();
     expect(await screen.findByTestId('row-status')).toHaveTextContent('Includes your description of the knowledge base');
-    expect(screen.getByRole('group', { name: 'What agents are told' })).toHaveAttribute('name', 'deployment');
+    expect(screen.getByRole('group', { name: 'What agents are told' })).toHaveAttribute('name', 'rows-of-its-page');
   });
 
   it('says it is optional when there is none, and nothing while it loads', async () => {

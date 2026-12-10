@@ -18,7 +18,7 @@ import { build, type Rollup } from 'vite';
  *    it, opening one closes the open one, and focus stays on the head.
  *
  * So they are asked of Chromium, over the REAL page (`DeploymentPage` with
- * its form, Marketplace row and "What agents are told"), with the app's own
+ * its form, Marketplace row and App registrations), with the app's own
  * stylesheet compiled for it. What the page asks the server is answered at
  * the network, where the server would answer it (Round-Trip Through the Real
  * Intermediary).
@@ -96,7 +96,7 @@ const setting = (key: string, section: string, value: string, extra: Record<stri
 /**
  * A deployment that is set up, each row showing the longer of the saved
  * statuses the Specification's table words for it: the provider still to
- * verify (with its dot), no retention, no description, Marketplace off, and a
+ * verify (with its dot), no retention, Marketplace off, and a
  * long repository address. A row is as tall as its status wraps, so this is
  * the page with nothing being edited at its tallest, short of a longer address.
  */
@@ -116,19 +116,6 @@ const STATUS = {
     setting('oidcProviderLabel', 'sign-in', 'Okta'),
     setting('auditRetentionDays', 'audit', ''),
   ],
-};
-
-const INSTRUCTIONS = {
-  instructions: 'You are connected to this knowledge base.',
-  header: 'You are connected to this knowledge base.',
-  preamble: '',
-  toolPrefixLine: 'Search this knowledge base.',
-  toolPrefix: 'Search this knowledge base.',
-  truncated: false,
-  preambleChars: 0,
-  toolPrefixTruncated: false,
-  toolPrefixChars: 0,
-  unterminatedComment: false,
 };
 
 /**
@@ -160,7 +147,6 @@ const APP_REGISTRATIONS = {
 const ROUTES: Record<string, unknown> = {
   '/api/setup/status': STATUS,
   '/api/github-facade/registration': { registered: false },
-  '/api/agent/instructions': INSTRUCTIONS,
   '/api/admin/app-registrations': APP_REGISTRATIONS,
 };
 
@@ -169,7 +155,6 @@ const TITLES = [
   'Single sign-on',
   'Audit log',
   'Marketplace',
-  'What agents are told',
   'App registrations',
 ] as const;
 

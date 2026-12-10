@@ -49,18 +49,17 @@ const DESCRIPTION_MARKDOWN =
  * can change it); the admin's description is the centrepiece, with its count
  * against the cap right beside it.
  *
- * The last of core's sections on the Deployment page, below the settings form
- * (a distribution's own panel, when one is registered, stays below it): it
- * applies to every connection
- * type, and it is a workspace setting, not part of anyone's own setup, so it
- * stays off the page each member opens to connect their agent.
+ * A closed row of External agent access, the page every member opens to
+ * connect an agent: what a connected agent starts with is said where agents
+ * are connected. Everyone reads it there; only an admin gets Edit. The page
+ * names the group of rows it joins and its spacing.
  *
  * Both contexts are read WITHOUT their hooks' provider guard: the page renders
  * in tests and in shells that mount no admin or workspace provider, and a
  * card that throws there would take the whole page with it. Absent admin
  * context means no Edit action; absent `kbDirName` means no Edit action yet.
  */
-export function AgentInstructionsCard() {
+export function AgentInstructionsCard({ group, className }: { group: string; className?: string }) {
   const isAdmin = useContext(AdminContext)?.isAdmin ?? false;
   const kbDirName = useContext(WorkspaceContext)?.kbDirName ?? null;
   const [state, setState] = useState<State>({ status: 'loading' });
@@ -176,6 +175,8 @@ export function AgentInstructionsCard() {
       title="What agents are told"
       status={savedStatus && unsaved ? unsavedStatus(savedStatus) : savedStatus}
       testId="agent-instructions-section"
+      group={group}
+      className={className}
     >
     <div className="space-y-3">
       <p className="text-meta leading-normal text-ink-muted">

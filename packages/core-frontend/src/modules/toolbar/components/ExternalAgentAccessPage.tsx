@@ -18,7 +18,7 @@ import {
 import { CODEX_LOGIN_NOTE, GITHUB_LINK_KIND, marketplaceCommands } from '../../../shared/marketplace-url';
 import { CoworkSetupSteps } from './CoworkSetupSteps';
 import { useAdmin } from '../../admin';
-import { useMarketplaceRegistration } from '../../settings';
+import { AgentInstructionsCard, useMarketplaceRegistration } from '../../settings';
 import { connectedAsLabel, listBotChoices, useConnectAsChoice } from '../../agents';
 import { ConnectAsChoice } from '../../agents/components/ConnectAsChoice';
 import { useAgentConnection } from '../../onboarding';
@@ -73,9 +73,9 @@ type KeyUse = 'key' | 'plugins';
  *    gate as API keys, and the key dialog shows the command with the key
  *    filled in. The Cowork and claude.ai tutorial opens from the same row, in
  *    a dialog, on a deployment registered with Claude.
- *
- * What agents are told (`AgentInstructionsCard`) is a workspace setting and
- * lives on the Deployment page.
+ *  - "What agents are told": the text every connected agent starts a session
+ *    with (`AgentInstructionsCard`). Everyone reads it here, where agents are
+ *    connected; an admin edits the description.
  *
  * Glossary terms used in copy: "External API key", "Disconnect" (= revoke),
  * "External agent" (= MCP client). See docs/glossary.md.
@@ -551,6 +551,8 @@ export function ExternalAgentAccessPage() {
             )
           )}
         </MoreRow>
+
+        <AgentInstructionsCard group="access-rows" className="mt-3" />
       </PageShell>
 
       {/* The Cowork and claude.ai tutorial, opened from the plugins row only

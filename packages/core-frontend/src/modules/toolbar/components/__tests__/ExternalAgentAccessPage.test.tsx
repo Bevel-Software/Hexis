@@ -37,8 +37,26 @@ const { listMock, createMock, authFetchMock, registrationMock, adminState, agent
     createMock: vi.fn(),
     registrationMock,
     // Every request that reaches the network layer, recorded. The registration
-    // is answered from `registrationMock`; everything else is answered 404.
+    // is answered from `registrationMock` and what agents are told as a
+    // deployment with no description answers it; everything else is answered 404.
     authFetchMock: vi.fn(async (input: unknown) => {
+      if (pathOf(input) === '/api/agent/instructions') {
+        return new Response(
+          JSON.stringify({
+            instructions: 'Search the knowledge base first.',
+            header: 'Search the knowledge base first.',
+            preamble: '',
+            toolPrefix: 'Search it before answering from memory.',
+            toolPrefixLine: 'Search it before answering from memory.',
+            truncated: false,
+            preambleChars: 0,
+            toolPrefixTruncated: false,
+            toolPrefixChars: 40,
+            unterminatedComment: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
       if (pathOf(input) !== '/api/github-facade/registration') return new Response('{}', { status: 404 });
       try {
         return new Response(JSON.stringify({ registered: await registrationMock() }), { status: 200 });
@@ -167,7 +185,7 @@ const KEY_ROW = {
 };
 
 describe('the first screen: one open task, everything else a closed row', () => {
-  it('opens on connecting an agent, with one button and two closed rows', async () => {
+  it('opens on connecting an agent, with one button and three closed rows', async () => {
     mount(PUBLIC_URL);
     const card = screen.getByTestId('agent-connection-section');
     expect(within(card).getByRole('heading', { name: 'Connect your agent' })).toBeInTheDocument();
@@ -175,26 +193,43 @@ describe('the first screen: one open task, everything else a closed row', () => 
     expect(within(card).getByRole('link', { name: /Add to Claude/ })).toBeInTheDocument();
     expect(row('keys-section').open).toBe(false);
     expect(row('plugins-row').open).toBe(false);
-    // What agents are told is a workspace setting: it lives on Deployment.
-    expect(screen.queryByTestId('agent-instructions-section')).not.toBeInTheDocument();
+    expect(row('agent-instructions-section').open).toBe(false);
     await waitFor(() => expect(listMock).toHaveBeenCalled());
   });
 
   /**
-   * API keys and skills as plugins close each other the way every closed row
-   * here does: they are `MoreRow`s of ONE group, `<details>` sharing a
-   * `name`, and the browser shuts the open one when another of the group
-   * opens (the HTML exclusive accordion). The test DOM does not implement
-   * that closing, so this pins what the page owns: both rows in the same
-   * group, and no other row in it. That the browser then closes one is
-   * asserted in Chromium (`browser/more-row-group.browser.ts`).
+   * The closed rows close each other: they are `MoreRow`s of ONE group,
+   * `<details>` sharing a `name`, and the browser shuts the open one when
+   * another of the group opens (the HTML exclusive accordion). The test DOM
+   * does not implement that closing, so this pins what the page owns: the
+   * three rows in the same group, and no other row in it. That the browser
+   * then closes one is asserted in Chromium (`browser/more-row-group.browser.ts`).
    */
-  it('puts API keys and skills as plugins in one group, so opening one closes the other', async () => {
+  it('puts API keys, skills as plugins and what agents are told in one group, so opening one closes the others', async () => {
     mount(PUBLIC_URL);
     const group = row('keys-section').getAttribute('name');
     expect(group).toBeTruthy();
     expect(row('plugins-row').getAttribute('name')).toBe(group);
-    expect(document.querySelectorAll(`details[name="${group}"]`)).toHaveLength(2);
+    expect(row('agent-instructions-section').getAttribute('name')).toBe(group);
+    expect(document.querySelectorAll(`details[name="${group}"]`)).toHaveLength(3);
+    await waitFor(() => expect(listMock).toHaveBeenCalled());
+  });
+
+  /**
+   * What a connected agent starts with is said on the page where agents are
+   * connected, to everyone who opens it. Changing it is an admin's: a member
+   * reads the row and is offered no Edit.
+   */
+  it('shows a member what agents are told, as the last closed row, with no Edit', async () => {
+    mount(PUBLIC_URL);
+    const told = screen.getByRole('group', { name: 'What agents are told' });
+    expect(told).toBe(row('agent-instructions-section'));
+    expect(row('plugins-row').compareDocumentPosition(told) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(await within(told).findByTestId('row-status')).toHaveTextContent(
+      'Optional, no description of the knowledge base',
+    );
+    expect(await within(told).findByTestId('header-text')).toHaveTextContent('Search the knowledge base first.');
+    expect(within(told).queryByRole('button', { name: /Edit/ })).not.toBeInTheDocument();
     await waitFor(() => expect(listMock).toHaveBeenCalled());
   });
 
