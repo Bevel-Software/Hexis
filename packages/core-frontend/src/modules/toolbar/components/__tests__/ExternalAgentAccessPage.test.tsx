@@ -596,9 +596,12 @@ describe('minting a key as a bot ("Connect as")', () => {
     mount(PUBLIC_URL);
     await user.click(within(row('keys-section')).getByText('API keys'));
     const group = await within(row('keys-section')).findByRole('group', { name: 'Connect as' });
-    expect(within(group).getByRole('radio', { name: /Myself/ })).toBeChecked();
-    expect(within(group).getByRole('radio', { name: /ops.*Bot · Watches the dashboards\./ })).not.toBeChecked();
-    expect(within(group).getByRole('radio', { name: /twin.*Cannot be used: two files share the id twin/ })).toBeDisabled();
+    const box = within(group).getByRole('combobox', { name: 'Connect as' });
+    expect(box).toHaveTextContent(/^Myself/);
+    await user.click(box);
+    expect(within(group).getByRole('option', { name: /Myself/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(group).getByRole('option', { name: /ops.*Bot · Watches the dashboards\./ })).toHaveAttribute('aria-selected', 'false');
+    expect(within(group).getByRole('option', { name: /twin.*Cannot be used: two files share the id twin/ })).toHaveAttribute('aria-disabled', 'true');
     expect(within(group).queryByText(/Everything/)).toBeNull();
   });
 
@@ -608,7 +611,8 @@ describe('minting a key as a bot ("Connect as")', () => {
     mount(PUBLIC_URL);
     await user.click(within(row('keys-section')).getByText('API keys'));
     expect(within(row('keys-section')).getByText(/A key acts as you\./)).toBeInTheDocument();
-    await user.click(await within(row('keys-section')).findByRole('radio', { name: /ops/ }));
+    await user.click(await within(row('keys-section')).findByRole('combobox', { name: 'Connect as' }));
+    await user.click(within(row('keys-section')).getByRole('option', { name: /ops/ }));
     expect(within(row('keys-section')).queryByText(/A key acts as you\./)).toBeNull();
     expect(within(row('keys-section')).getByText(/acts as the bot, not as you/)).toBeInTheDocument();
   });
@@ -622,7 +626,8 @@ describe('minting a key as a bot ("Connect as")', () => {
     const create = within(row('keys-section')).getByRole('button', { name: 'Create key' });
     expect(choice.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    await user.click(within(choice).getByRole('radio', { name: /ops/ }));
+    await user.click(within(choice).getByRole('combobox', { name: 'Connect as' }));
+    await user.click(within(choice).getByRole('option', { name: /ops/ }));
     await user.type(screen.getByRole('textbox', { name: 'Name of the new API key' }), 'CI');
     await user.click(create);
     await screen.findByRole('dialog', { name: 'Save this key now' });
@@ -722,7 +727,8 @@ describe('skills as native plugins: optional, and never a command that cannot ru
     const create = within(row('plugins-row')).getByRole('button', { name: 'Create install command' });
     expect(choice.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    await user.click(within(choice).getByRole('radio', { name: /Support/ }));
+    await user.click(within(choice).getByRole('combobox', { name: 'Connect as' }));
+    await user.click(within(choice).getByRole('option', { name: /Support/ }));
     await user.click(create);
     await screen.findByRole('dialog', { name: 'Install your skills' });
     expect(createMock).toHaveBeenCalledWith(expect.stringMatching(/^Plugins, /), 'support');
