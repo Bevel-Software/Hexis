@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { compile } from 'tailwindcss';
 import { build, type Rollup } from 'vite';
 
@@ -18,7 +18,7 @@ import { build, type Rollup } from 'vite';
  *    it, opening one closes the open one, and focus stays on the head.
  *
  * So they are asked of Chromium, over the REAL page (`DeploymentPage` with
- * its form, Marketplace row and "What agents are told"), with the app's own
+ * its form, Marketplace row and App registrations), with the app's own
  * stylesheet compiled for it. What the page asks the server is answered at
  * the network, where the server would answer it (Round-Trip Through the Real
  * Intermediary).
@@ -96,7 +96,7 @@ const setting = (key: string, section: string, value: string, extra: Record<stri
 /**
  * A deployment that is set up, each row showing the longer of the saved
  * statuses the Specification's table words for it: the provider still to
- * verify (with its dot), no retention, no description, Marketplace off, and a
+ * verify (with its dot), no retention, Marketplace off, and a
  * long repository address. A row is as tall as its status wraps, so this is
  * the page with nothing being edited at its tallest, short of a longer address.
  */
@@ -116,19 +116,6 @@ const STATUS = {
     setting('oidcProviderLabel', 'sign-in', 'Okta'),
     setting('auditRetentionDays', 'audit', ''),
   ],
-};
-
-const INSTRUCTIONS = {
-  instructions: 'You are connected to this knowledge base.',
-  header: 'You are connected to this knowledge base.',
-  preamble: '',
-  toolPrefixLine: 'Search this knowledge base.',
-  toolPrefix: 'Search this knowledge base.',
-  truncated: false,
-  preambleChars: 0,
-  toolPrefixTruncated: false,
-  toolPrefixChars: 0,
-  unterminatedComment: false,
 };
 
 /**
@@ -160,7 +147,6 @@ const APP_REGISTRATIONS = {
 const ROUTES: Record<string, unknown> = {
   '/api/setup/status': STATUS,
   '/api/github-facade/registration': { registered: false },
-  '/api/agent/instructions': INSTRUCTIONS,
   '/api/admin/app-registrations': APP_REGISTRATIONS,
 };
 
@@ -169,14 +155,13 @@ const TITLES = [
   'Single sign-on',
   'Audit log',
   'Marketplace',
-  'What agents are told',
   'App registrations',
 ] as const;
 
 async function mount(
   page: Page,
   size: { width: number; height: number },
-  { at = '/deployment', routes = ROUTES }: { at?: string; routes?: Record<string, unknown> } = {},
+  { at = '/deployment', routes = ROUTES, firstRun = false }: { at?: string; routes?: Record<string, unknown>; firstRun?: boolean } = {},
 ) {
   await page.setViewportSize(size);
   const [script, style] = await Promise.all([bundle(), css()]);
@@ -194,6 +179,11 @@ async function mount(
   });
   await page.goto(`${ORIGIN}${at}`);
   await page.addScriptTag({ url: `${ORIGIN}/deployment.js` });
+  if (firstRun) {
+    // The same form, before the deployment is set up: no rows, every section laid open.
+    await page.evaluate(() => window.mountFirstRunSetup());
+    return;
+  }
   await page.evaluate(() => window.mountDeploymentPage());
   // Every row has said its status: the page is as it settles.
   await expect(page.getByTestId('row-status')).toHaveCount(TITLES.length);
@@ -330,6 +320,83 @@ for (const [label, registrations] of [
     });
   }
 }
+
+/**
+ * Every paragraph on screen inside `scope` that is laid out as a block in a
+ * block: how wide it is, and how much room its parent gives it. Such a
+ * paragraph is as wide as its room unless something holds it to a narrower
+ * measure, or lets it run past.
+ */
+const paragraphs = (scope: Locator) =>
+  scope.evaluate((root) =>
+    Array.from(root.querySelectorAll('p'))
+      .filter((p) => !p.closest('summary') && p.getClientRects().length > 0)
+      .filter((p) => getComputedStyle(p).display === 'block' && ['block', 'flow-root', 'list-item'].includes(getComputedStyle(p.parentElement!).display))
+      .map((p) => {
+        const style = getComputedStyle(p.parentElement!);
+        return {
+          text: (p.textContent ?? '').slice(0, 40),
+          width: p.getBoundingClientRect().width,
+          room: p.parentElement!.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+        };
+      }),
+  );
+
+test('an open row\'s text runs the full width it is given, at 1440: every row, and each way of connecting a repository', async ({ page }) => {
+  // A deployment that offers every way of connecting, so the Knowledge row has its tabs.
+  const routes = {
+    ...ROUTES,
+    '/api/setup/status': { ...STATUS, repository: { mode: 'token', chosen: 'token', modes: ['managed', 'github-app', 'token'] } },
+    '/api/setup/github-app': { registeredBy: null, app: null, installation: null, repository: null },
+  };
+  await mount(page, { width: 1440, height: 900 }, { routes });
+  const row = (title: string) => page.locator('details[name="deployment"]', { has: page.locator(`summary :text-is("${title}")`) });
+  const measured: Record<string, number> = {};
+  const check = async (label: string, title: string) => {
+    const found = await paragraphs(row(title));
+    measured[label] = found.length;
+    for (const p of found) expect(Math.abs(p.room - p.width), `${label}: "${p.text}"`).toBeLessThanOrEqual(1);
+  };
+
+  for (const title of TITLES) {
+    await head(page, title).click();
+    expect(await isOpen(page, title)).toBe(true);
+    if (title !== TITLES[0]) {
+      await check(title, title);
+      continue;
+    }
+    const tabs = row(title).getByRole('tab');
+    const count = await tabs.count();
+    expect(count).toBe(3);
+    for (let i = 0; i < count; i++) {
+      await tabs.nth(i).click();
+      await expect(tabs.nth(i)).toHaveAttribute('aria-selected', 'true');
+      await check(`${title} / ${await tabs.nth(i).textContent()}`, title);
+    }
+  }
+  // Each of them has an introduction to measure.
+  for (const [label, count] of Object.entries(measured)) expect(count, label).toBeGreaterThan(0);
+});
+
+test('on the first-run screen, the same form, a section\'s introduction runs the full width of its section', async ({ page }) => {
+  await mount(page, { width: 1440, height: 900 }, {
+    firstRun: true,
+    routes: { ...ROUTES, '/api/setup/status': { ...STATUS, complete: false } },
+  });
+  for (const opening of ['Where everything lives', 'Optional, and you can add it later']) {
+    const intro = page.locator('p', { hasText: opening });
+    await expect(intro).toBeVisible();
+    const box = await intro.evaluate((p) => {
+      const parent = p.parentElement!;
+      const style = getComputedStyle(parent);
+      return {
+        width: p.getBoundingClientRect().width,
+        room: parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      };
+    });
+    expect(Math.abs(box.room - box.width), opening).toBeLessThanOrEqual(1);
+  }
+});
 
 test('each head is one Tab stop; Enter and Space open and close a row, one open at a time, focus kept on the head', async ({ page }) => {
   await mount(page, { width: 1440, height: 900 });

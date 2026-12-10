@@ -243,7 +243,7 @@ export function GitHubRepositoryPanel({ repository, onChoose, problem, problemSh
 
       {status && !status.app && (
         <div className="space-y-3">
-          <p className="max-w-[60ch] text-detail text-ink">
+          <p className="text-detail text-ink">
             Connect a repository on GitHub without creating a token. This deployment gets a GitHub App of its own, which
             you install on the repository.
           </p>
@@ -274,7 +274,7 @@ export function GitHubRepositoryPanel({ repository, onChoose, problem, problemSh
           <Button type="button" variant="primary" size="sm" onClick={() => void register()} disabled={disabled || starting}>
             {starting ? 'Opening GitHub…' : 'Create the GitHub App'}
           </Button>
-          <p className="max-w-[60ch] text-meta text-ink-muted">
+          <p className="text-meta text-ink-muted">
             GitHub asks you to confirm, then to choose which repositories the app may reach. It is given read and write
             access to their contents, and nothing else.
           </p>
@@ -283,7 +283,7 @@ export function GitHubRepositoryPanel({ repository, onChoose, problem, problemSh
 
       {status?.app && !installed && (
         <div className="space-y-3">
-          <p className="max-w-[60ch] text-detail text-ink">
+          <p className="text-detail text-ink">
             The GitHub App <span className="font-medium">{status.app.slug}</span> is ready. Install it on the account or
             organisation that owns the repository, and choose which repositories it may reach.
           </p>
@@ -302,7 +302,7 @@ export function GitHubRepositoryPanel({ repository, onChoose, problem, problemSh
 
       {status?.app && installed && (
         <div className="space-y-3">
-          <p className="max-w-[60ch] text-detail text-ink-muted">
+          <p className="text-detail text-ink-muted">
             Connected to <span className="font-medium text-ink">{installed.account || 'GitHub'}</span> through the app{' '}
             <span className="font-medium text-ink">{status.app.slug}</span>.
           </p>
@@ -324,7 +324,7 @@ export function GitHubRepositoryPanel({ repository, onChoose, problem, problemSh
                 &ldquo;Refresh the list&rdquo;.
               </Banner>
             ) : (
-              <p className="max-w-[60ch] text-meta text-ink-muted">
+              <p className="text-meta text-ink-muted">
                 GitHub opens in another tab, where you choose which repositories the app reaches. Refresh the list
                 afterwards: it holds the ones your own GitHub account can write to, as they were when it was last
                 read.

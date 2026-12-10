@@ -19,6 +19,7 @@ import { CODEX_LOGIN_NOTE, GITHUB_LINK_KIND, marketplaceCommands } from '../../.
 import { CoworkSetupSteps } from './CoworkSetupSteps';
 import { useAdmin } from '../../admin';
 import { useMarketplaceRegistration } from '../../settings';
+import { AgentInstructionsCard } from '../../settings/components/AgentInstructionsCard';
 import { connectedAsLabel, listBotChoices, useConnectAsChoice } from '../../agents';
 import { ConnectAsChoice } from '../../agents/components/ConnectAsChoice';
 import { useAgentConnection } from '../../onboarding';
@@ -60,8 +61,11 @@ type KeyUse = 'key' | 'plugins';
  * the settings layout, in the settings pages' own shell.
  *
  * One task is open: connect your agent (`ConnectYourAgent`, the same one the
- * welcome page shows). Everything else is a closed row (`MoreRow`), a card
- * that is its title until someone opens it:
+ * welcome page shows). Its card ends on one closed line, "What agents are
+ * told" (`AgentInstructionsCard`): the text every connected agent starts a
+ * session with, read by everyone here and edited by an admin. Everything
+ * else is a closed row (`MoreRow`), a card that is its title until someone
+ * opens it:
  *
  *  - "API keys": for agents that cannot open a browser. Lists existing keys,
  *    mints new ones, disconnects live ones, permanently deletes disconnected
@@ -73,9 +77,6 @@ type KeyUse = 'key' | 'plugins';
  *    gate as API keys, and the key dialog shows the command with the key
  *    filled in. The Cowork and claude.ai tutorial opens from the same row, in
  *    a dialog, on a deployment registered with Claude.
- *
- * What agents are told (`AgentInstructionsCard`) is a workspace setting and
- * lives on the Deployment page.
  *
  * Glossary terms used in copy: "External API key", "Disconnect" (= revoke),
  * "External agent" (= MCP client). See docs/glossary.md.
@@ -312,6 +313,8 @@ export function ExternalAgentAccessPage() {
           </h2>
           {/* Connected, the result leads and no button asks for a job that is done. */}
           <ConnectYourAgent mcpUrl={mcpUrl} agent={agent} summarizeWhenConnected className="mt-3" />
+          {/* What that agent is told once it connects: the card's last line, closed. */}
+          <AgentInstructionsCard className="mt-3 border-t border-line pt-3" />
         </section>
 
         <MoreRow
@@ -551,6 +554,7 @@ export function ExternalAgentAccessPage() {
             )
           )}
         </MoreRow>
+
       </PageShell>
 
       {/* The Cowork and claude.ai tutorial, opened from the plugins row only

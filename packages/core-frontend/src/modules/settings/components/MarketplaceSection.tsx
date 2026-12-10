@@ -78,7 +78,7 @@ export function MarketplaceSection({ variant }: Props) {
             <span className="text-meta text-ink-faint">Optional</span>
           </div>
         )}
-        <p className="mt-1 max-w-[60ch] text-detail text-ink-muted">
+        <p className="mt-1 text-detail text-ink-muted">
           Lets people add this deployment's skills as plugins in Cowork and on claude.ai. Register it
           once with your Claude organization, then mark it registered below: until then, External
           agent access tells people an admin still has to set it up. Claude Code and Codex need none

@@ -369,12 +369,15 @@ describe('a failed fetch', () => {
   });
 });
 
-describe('the closed row on the Deployment page', () => {
+describe('the closed row', () => {
   it('says the description is included when there is one', async () => {
     fetchMock.mockResolvedValue(composed());
     mount();
     expect(await screen.findByTestId('row-status')).toHaveTextContent('Includes your description of the knowledge base');
-    expect(screen.getByRole('group', { name: 'What agents are told' })).toHaveAttribute('name', 'deployment');
+    // A line of the card it sits in: closed on arrival, and in no group of rows that would close it.
+    const row = screen.getByRole('group', { name: 'What agents are told' });
+    expect(row).not.toHaveAttribute('open');
+    expect(row).not.toHaveAttribute('name');
   });
 
   it('says it is optional when there is none, and nothing while it loads', async () => {
