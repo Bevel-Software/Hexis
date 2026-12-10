@@ -628,8 +628,14 @@ export interface IAccessControl {
    * Drop a workspace's cached model. Call after operations that mutate
    * `roles.yaml` / `access.md` (commit, push, pull) or change which copy of
    * those files the working tree sees (branch switch).
+   *
+   * `committed`: the change is in the commit the checkout now stands on (a
+   * commit just made there). Pass it from such a place: the workspace is then
+   * answered from that commit at once. Without it the change may be on disk
+   * and in no commit yet, and the workspace is read from its files for a
+   * short while, which costs a walk of the checkout.
    */
-  invalidate(workspaceId: string): void;
+  invalidate(workspaceId: string, opts?: { committed?: boolean }): void;
 
   /**
    * Validate a candidate `roles.yaml` text against the resolver's OWN loader,

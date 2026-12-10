@@ -1303,7 +1303,7 @@ export class GitService implements IGitService {
       const [sha, authorName, authorEmail, subj, committedAt] = stdout.split('\x00');
 
       // The commit may have changed roles.yaml or access.md — drop cached state.
-      this.accessControl?.invalidate(workspaceId);
+      this.accessControl?.invalidate(workspaceId, { committed: true });
 
       return {
         sha: sha?.trim() ?? '',
@@ -1477,7 +1477,7 @@ export class GitService implements IGitService {
         '--pretty=format:%H%x00%an%x00%ae%x00%s%x00%aI',
       ]);
       const [sha, authorName, authorEmail, subj, committedAt] = stdout.split('\x00');
-      this.accessControl?.invalidate(workspaceId);
+      this.accessControl?.invalidate(workspaceId, { committed: true });
       return {
         sha: sha?.trim() ?? '',
         authorName: authorName ?? '',
@@ -1667,7 +1667,7 @@ export class GitService implements IGitService {
           sha = stdout;
         } catch { /* keep the fallback attribution */ }
       }
-      this.accessControl?.invalidate(workspaceId);
+      this.accessControl?.invalidate(workspaceId, { committed: true });
       return {
         sha: sha?.trim() ?? '',
         authorName: authorName ?? '',
@@ -2129,7 +2129,7 @@ export class GitService implements IGitService {
       await this.noteDraftTip(cwd, branch, sha, ours);
     }
     const { stdout: changed } = await this.git(cwd, ['diff-tree', '-r', '--name-only', '--no-renames', '-z', ours, sha]);
-    this.accessControl?.invalidate(workspaceId);
+    this.accessControl?.invalidate(workspaceId, { committed: true });
     this.landed(workspaceId, branch, user, changed.split('\0').filter(Boolean));
     return { kind: 'merged', sha, from: fromBranch, resolvedPaths: conflicted };
   }
@@ -2276,7 +2276,7 @@ export class GitService implements IGitService {
         }
         await this.noteDraftTip(cwd, own.branch, sha, ours);
       }
-      this.accessControl?.invalidate(workspaceId);
+      this.accessControl?.invalidate(workspaceId, { committed: true });
       this.landed(workspaceId, own.branch, user, [...repoRelativePaths]);
       return sha;
     });
@@ -2360,7 +2360,7 @@ export class GitService implements IGitService {
     // named verbatim, both ends of a rename included.
     const { stdout: merged } = await this.git(cwd, ['diff', '--cached', '--name-only', '--no-renames', '-z']);
     await this.git(cwd, ['commit', `--author=${user.name} <${user.email}>`, '-m', opts.subject, '-m', opts.body, ...madeByArgs(user.madeBy)]);
-    this.accessControl?.invalidate(workspaceId);
+    this.accessControl?.invalidate(workspaceId, { committed: true });
     this.landed(workspaceId, branch, user, merged.split('\0').filter(Boolean));
     // The publish runs here, inside the reservation the merge was made in,
     // over this checkout's own push and pull-rebase (the merge kept as a
@@ -2734,7 +2734,7 @@ export class GitService implements IGitService {
           // push resets the checkout and the next attempt commits anew. So it
           // is reported here, once, for the attempt that landed on the target.
           this.landed(baseWorkspaceId, targetBranch, user, staged.split('\0').filter(Boolean));
-          this.accessControl?.invalidate(baseWorkspaceId);
+          this.accessControl?.invalidate(baseWorkspaceId, { committed: true });
           // A commit of this request's own, with the subject the reader verifies.
           return { kind: 'merged' as const, sha: sha.trim(), mergeCommit: sha.trim() };
         } catch (err) {

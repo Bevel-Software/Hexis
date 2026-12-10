@@ -5,7 +5,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
+import type { ISignal } from '../../../contracts/state/index.js';
 import type { IGitRunner } from '../../../shared/git.contract.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import type { WorkspaceService } from '../../workspace/index.js';
@@ -110,6 +112,8 @@ describe('AccessControlService: reads answered from the map of the head commit',
       failGit?: (args: string[]) => boolean;
       /** Runs before a git call is made, and is waited for. */
       beforeGit?: (args: string[]) => Promise<void>;
+      /** This server-worker's end of the deployment's signal. */
+      signal?: ISignal;
     } = {},
   ): AccessControlService {
     const real = new NodeGitRunner();
@@ -132,7 +136,7 @@ describe('AccessControlService: reads answered from the map of the head commit',
     } as unknown as WorkspaceService;
     // The head maps, made as the composition root makes them.
     const headMaps = new HeadMaps<AccessModel>(counted, new TreeIndexer(), { ...HEAD_MAP_LIMITS, ...limits }, store, opts.now);
-    return new AccessControlService(stub, KB, realDisk(), [], counted, undefined, { now: opts.now }, undefined, undefined, headMaps);
+    return new AccessControlService(stub, KB, realDisk(), [], counted, undefined, { now: opts.now }, undefined, undefined, headMaps, opts.signal);
   }
 
   /** Every gate's answer for every person and path, as one comparable value. */
@@ -346,6 +350,38 @@ describe('AccessControlService: reads answered from the map of the head commit',
     // Still on disk and in no commit: past the wait, the commit answers again.
     clock += 2_000;
     expect(await read()).toBe(true);
+  });
+
+  it('keeps answering from the map when a commit made on the checkout is reported after a read at it', async () => {
+    const svc = service();
+    const read = async () => (await svc.canReadBatch('ws', 'nobody@x.io', ['Top.md'])).get('Top.md');
+    expect(await read()).toBe(true);
+    // The commit lands and is read before its report arrives, as it is when another request gets there first.
+    await commit('top restricted', { 'Top.md': DENY_ALL });
+    expect(await read()).toBe(false);
+    svc.invalidate('ws', { committed: true });
+    reset();
+    expect(await read()).toBe(false);
+    expect(opened).toEqual([]);
+    // A change reported without a commit is still read from the files.
+    await write(repo, { 'Top.md': '# top\n' });
+    svc.invalidate('ws');
+    expect(await read()).toBe(true);
+  });
+
+  it('keeps answering from the map on the other server-workers when one reports a commit', async () => {
+    const hub = new MemorySignalHub();
+    const committing = service({}, undefined, { signal: hub.join('a') });
+    const other = service({}, undefined, { signal: hub.join('b') });
+    const read = async () => (await other.canReadBatch('ws', 'nobody@x.io', ['Top.md'])).get('Top.md');
+    expect(await read()).toBe(true);
+    await commit('top restricted', { 'Top.md': DENY_ALL });
+    expect(await read()).toBe(false);
+    committing.invalidate('ws', { committed: true });
+    await hub.settled();
+    reset();
+    expect(await read()).toBe(false);
+    expect(opened).toEqual([]);
   });
 
   it('takes no rule from an access file git does not track, where the checkout alone would', async () => {

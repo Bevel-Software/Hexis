@@ -1843,10 +1843,19 @@ export class AccessControlService implements IAccessControl {
         }
       },
     );
+    this.commitLanded = new InvalidationRelay<string>(
+      signal,
+      { name: 'access-commit-landed' },
+      (workspaceId) => this.dropRemembered(workspaceId),
+      // Missed reports are already handled above, for both kinds.
+      () => undefined,
+    );
   }
 
   /** Tells the other server-workers when a checkout is reported changed to this one. */
   private readonly checkoutChanged: InvalidationRelay<string>;
+  /** The same, for a change that is in the commit the checkout now stands on (`invalidate` with `committed`). */
+  private readonly commitLanded: InvalidationRelay<string>;
 
   /** How a head map reads its commit's model: through this service's own build. */
   private readonly headModels: HeadModelSource<AccessModel> = {
@@ -1860,8 +1869,10 @@ export class AccessControlService implements IAccessControl {
    * commit, and for `SUSPECT_MS` at most, the workspace is answered from the
    * checkout, as before the maps. That covers a caller that reports its write
    * once the bytes are on disk and before their commit, as the grant, revoke
-   * and deny edits of `AccessMutationService` do. The commit, pull and reset
-   * paths report once the head has moved. A write that reports nothing when
+   * and deny edits of `AccessMutationService` do. A commit made on the
+   * checkout reports with `committed` and opens no such period: its change
+   * is in the commit the head stands on. The pull and reset paths report
+   * once the head has moved. A write that reports nothing when
    * its bytes land (a save, an agent's file write) is not covered: wherever
    * a map answers, the head commit's rules (its `access.md` files, roles,
    * groups and plugin manifests) answer for it until its commit lands,
@@ -1940,7 +1951,14 @@ export class AccessControlService implements IAccessControl {
    * The checkout is on the disk every server-worker shares, so the report is
    * passed on: each of the others drops its own copy, as this one does.
    */
-  invalidate(workspaceId: string): void {
+  invalidate(workspaceId: string, opts: { committed?: boolean } = {}): void {
+    if (opts.committed) {
+      // The change is in the commit the checkout stands on: that commit's
+      // map answers, and no period of reading the files is opened (`suspects`).
+      this.dropRemembered(workspaceId);
+      this.commitLanded.announce(workspaceId);
+      return;
+    }
     this.invalidateLocal(workspaceId);
     this.checkoutChanged.announce(workspaceId);
   }
@@ -1952,9 +1970,7 @@ export class AccessControlService implements IAccessControl {
    * copy there, and none needs telling.
    */
   invalidateLocal(workspaceId: string): void {
-    this.cache.delete(workspaceId);
-    this.ownEntriesMemo.drop(workspaceId);
-    this.generation++;
+    this.dropRemembered(workspaceId);
     // The change may not be in a commit yet: see `suspects`.
     this.suspects.delete(workspaceId);
     this.suspects.set(workspaceId, { at: this.now(), commit: undefined });
@@ -1962,6 +1978,13 @@ export class AccessControlService implements IAccessControl {
       const oldest = this.suspects.keys().next().value;
       if (oldest !== undefined) this.suspects.delete(oldest);
     }
+  }
+
+  /** Drops what this worker remembers of a checkout's files. A period already open in `suspects` is left as it is. */
+  private dropRemembered(workspaceId: string): void {
+    this.cache.delete(workspaceId);
+    this.ownEntriesMemo.drop(workspaceId);
+    this.generation++;
   }
 
   /**
