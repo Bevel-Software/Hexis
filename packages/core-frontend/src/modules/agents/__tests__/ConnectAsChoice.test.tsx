@@ -110,6 +110,43 @@ describe('ConnectAsChoice', () => {
     expect(box).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('starts a new search after the list closes, however it closed', async () => {
+    // The clock stands still, so every letter below falls inside one typing pause.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const user = userEvent.setup();
+      const BOARD: BotChoice = { ...CODER, id: 'board', name: 'board', description: 'keeps the board tidy' };
+      render(<ConnectAsChoice bots={[TWIN, CODER, BOARD]} value={null} onChange={() => {}} />);
+      const box = screen.getByRole('combobox', { name: 'Connect as' });
+      const active = () => document.getElementById(box.getAttribute('aria-activedescendant') ?? '');
+      box.focus();
+
+      // Letters typed while the list is open make one word.
+      await user.keyboard('re');
+      expect(active()).toHaveTextContent(/^release-helper/);
+      await user.keyboard('{Escape}');
+      await user.keyboard('d');
+      expect(active()).toHaveTextContent(/^delivery-coder/);
+      await user.keyboard(' ');
+      await user.keyboard('b');
+      expect(active()).toHaveTextContent(/^board/);
+      await user.keyboard('{Tab}');
+      box.focus();
+      await user.keyboard('m');
+      expect(active()).toHaveTextContent(/^Myself/);
+      await user.click(box);
+      await user.click(box);
+      await user.keyboard('d');
+      expect(active()).toHaveTextContent(/^delivery-coder/);
+      await user.click(document.body);
+      box.focus();
+      await user.keyboard('r');
+      expect(active()).toHaveTextContent(/^release-helper/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('cannot be opened while disabled', async () => {
     render(<ConnectAsChoice bots={[CODER]} value={null} onChange={() => {}} disabled />);
     const box = screen.getByRole('combobox', { name: 'Connect as' });

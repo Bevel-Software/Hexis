@@ -80,6 +80,11 @@ export function ConnectAsChoice({ bots, myselfEmail, value, onChange, disabled, 
     document.getElementById(`${id}-option-${active}`)?.scrollIntoView?.({ block: 'nearest' });
   }, [open, active, id]);
 
+  // Letters typed before the list closed, whatever closed it, do not join the next search.
+  useEffect(() => {
+    if (!open) typed.current.text = '';
+  }, [open]);
+
   if (bots.length === 0 && !unavailable) return null;
   const options: Option[] = [
     {
