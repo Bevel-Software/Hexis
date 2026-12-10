@@ -44,10 +44,14 @@ export interface StoreLockingOptions extends DraftWriteDeps {
  * acts through is different. A change goes through `DraftWriter`: its content
  * into the store and the file's save into the database (`draft_saves`), as
  * the person whose lock it is; nothing is written to a disk and no folder is
- * made. A read is of the draft now: its commit with its saves. A release
- * queues no commit: the bundler commits the draft's saves. A failed change
- * puts each file's earlier save back, as a checkout's discard puts the file
- * back.
+ * made. A read is of the draft now: its commit with its saves. A change that
+ * stands is released as a person's save to such a draft is (`releaseLock`):
+ * no commit is queued, since the bundler commits the draft's saves, and a
+ * file's lock let go this way tells every open page of that file, so a page
+ * showing a deleted file says so. A folder's lock (a folder move takes one at
+ * each end) tells no page of a file under it.
+ * A failed change puts each file's earlier save back, as a checkout's discard
+ * puts the file back.
  */
 export class StoreLockingFilesystem extends LockingFilesystem {
   /**
@@ -236,7 +240,12 @@ export class StoreLockingFilesystem extends LockingFilesystem {
 
   protected override async releaseSaved(inputPath: string): Promise<void> {
     for (const key of this.changedAt(inputPath)) this.before.delete(key);
-    await this.untouchedRelease(inputPath);
+    await super.releaseSaved(inputPath);
+  }
+
+  /** A batch's file its "commit" holds is a save that stands, released as one. */
+  protected override releaseCommitted(inputPath: string): Promise<void> {
+    return this.releaseSaved(inputPath);
   }
 
   /**

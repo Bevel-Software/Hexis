@@ -364,7 +364,45 @@ describe('a failed fetch', () => {
     fetchMock.mockRejectedValue(new Error('boom'));
     mount();
     expect(await screen.findByRole('alert')).toHaveTextContent('boom');
-    expect(screen.getByRole('heading', { name: 'What agents are told' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'What agents are told' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Your description' })).toBeNull();
+  });
+});
+
+describe('the closed row', () => {
+  it('says the description is included when there is one', async () => {
+    fetchMock.mockResolvedValue(composed());
+    mount();
+    expect(await screen.findByTestId('row-status')).toHaveTextContent('Includes your description of the knowledge base');
+    // A line of the card it sits in: closed on arrival, and in no group of rows that would close it.
+    const row = screen.getByRole('group', { name: 'What agents are told' });
+    expect(row).not.toHaveAttribute('open');
+    expect(row).not.toHaveAttribute('name');
+  });
+
+  it('says it is optional when there is none, and nothing while it loads', async () => {
+    let answer!: (v: AgentInstructions) => void;
+    fetchMock.mockReturnValue(new Promise((r) => (answer = r)));
+    mount();
+    expect(screen.queryByTestId('row-status')).toBeNull();
+    answer(composed({ preamble: '', preambleChars: 0 }));
+    expect(await screen.findByTestId('row-status')).toHaveTextContent('Optional, no description of the knowledge base');
+  });
+
+  it('says an edit in the editor is not saved, with a dot, and goes back once the text is as saved', async () => {
+    fetchMock.mockResolvedValue(composed({ preamble: '', preambleChars: 0 }));
+    const user = userEvent.setup();
+    mount({ admin: asAdmin });
+    await user.click(await screen.findByRole('button', { name: 'Edit description' }));
+    const editor = await screen.findByRole('textbox', { name: 'Your description' });
+    // Opened, nothing typed: still what is saved.
+    expect(screen.getByTestId('row-status')).toHaveTextContent('Optional, no description of the knowledge base');
+    await user.type(editor, 'Acme');
+    const status = screen.getByTestId('row-status');
+    expect(status).toHaveTextContent('Unsaved changes. Saved: optional, no description of the knowledge base');
+    expect(screen.getByTestId('row-status-dot')).toBeInTheDocument();
+    await user.clear(editor);
+    expect(screen.getByTestId('row-status')).toHaveTextContent('Optional, no description of the knowledge base');
+    expect(screen.queryByTestId('row-status-dot')).toBeNull();
   });
 });

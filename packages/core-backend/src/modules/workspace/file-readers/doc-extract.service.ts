@@ -102,7 +102,8 @@ export const TIMEOUT_MEMORY_MS = 60 * 60 * 1000;
 export const EXTRACTION_SCHEMA = 'v3';
 
 export class DocExtractService {
-  private readonly cache: DocExtractionCache;
+  /** Absent for a service that keeps nothing (see the constructor). */
+  private readonly cache: DocExtractionCache | undefined;
   private readonly now: () => number;
   private readonly onUnreadable: ((doc: UnreadableDocument) => void) | undefined;
   /**
@@ -124,12 +125,20 @@ export class DocExtractService {
    */
   private readonly inFlight = new Map<string, Promise<RawOutcome>>();
 
+  /**
+   * `cacheRoot` is the folder extractions are kept in. `null` makes a service
+   * that keeps nothing: every read extracts, and neither the text nor a
+   * failure's notice is written. That is the service for bytes that are not
+   * the knowledge base's to keep (a file a tool call fetched from another
+   * service): the cache is keyed by content alone, so an entry could not be
+   * found again to remove it with its owner.
+   */
   constructor(
-    cacheRoot: string,
+    cacheRoot: string | null,
     private readonly extractor: IDocumentExtractor,
     opts: DocExtractServiceOptions = {},
   ) {
-    this.cache = new DocExtractionCache(cacheRoot);
+    this.cache = cacheRoot === null ? undefined : new DocExtractionCache(cacheRoot);
     this.now = opts.now ?? Date.now;
     this.onUnreadable = opts.onUnreadable;
   }
@@ -159,7 +168,7 @@ export class DocExtractService {
 
   /** What the cache holds for `key`, or undefined on a miss. */
   private async remembered(key: string): Promise<RawOutcome | undefined> {
-    const hit = await this.cache.get(key, this.now());
+    const hit = await this.cache?.get(key, this.now());
     if (!hit) return undefined;
     return hit.failed ? { ok: false, message: hit.message } : { ok: true, summary: hit.summary, text: hit.text };
   }
@@ -180,12 +189,12 @@ export class DocExtractService {
       if (hit) return hit;
       const res = await this.extractor.extract(fileExtension(path), bytes);
       if (res.ok) {
-        await this.cache.put(key, { summary: res.summary, text: res.text });
+        await this.cache?.put(key, { summary: res.summary, text: res.text });
         return { ok: true, summary: res.summary, text: res.text };
       }
       if (res.failure !== 'busy') {
         const until = res.failure === 'parser' ? undefined : this.now() + TIMEOUT_MEMORY_MS;
-        await this.cache.put(key, { failed: true, message: res.message, ...(until === undefined ? {} : { until }) });
+        await this.cache?.put(key, { failed: true, message: res.message, ...(until === undefined ? {} : { until }) });
         if (origin) this.notifyUnreadable({ workspaceId: origin.workspaceId, path, reason: reasonOf(res.message) });
       }
       return { ok: false, message: res.message };

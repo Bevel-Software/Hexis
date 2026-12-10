@@ -51,10 +51,13 @@ import type {
   FolderChangeRequest,
   FolderChangeRequestRemoval,
   IVersionControlService,
+  IGitService,
+  IWorkspaceService,
   MergeBranchOutcome,
   MergeChangeRequestOutcome,
   MergeResolution,
   OpenChangeRequestInput,
+  PendingCommitsRefusal,
   RemoteSyncPullResult,
   UpdateBranchOutcome,
   UpdateChangeRequestFields,
@@ -75,14 +78,14 @@ import type { Database } from '../database/index.js';
 import { changeRequests, pgErrorCode } from '../database/index.js';
 import type { GitService } from './git/git.service.js';
 import { redactSecret } from '../../shared/redact-secret.js';
-import type { PullRequestService } from './git/pull-request.service.js';
+import { writesEveryChangedPath, type PullRequestService } from './git/pull-request.service.js';
 import type { IChangeRequestReviewService } from './change-request-review/change-request-review.interface.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import { workspaceIdForBranch, branchForWorkspaceId } from '../../shared/workspace-id.js';
 import type { IAccessControl } from '../access/index.js';
 import type { FileLockService } from './file-lock.service.js';
 import { canonicalFileIdentity } from '../../shared/canonical-file-identity.js';
-import type { PendingCommitsService } from './pending-commits.service.js';
+import type { PendingCommit, PendingCommitsService } from './pending-commits.service.js';
 import type { VersionControlEventBus } from './event-bus.js';
 import { describeSyncFailure, sanitizeError } from './sanitize-error.js';
 import { VersionControlHooks } from './version-control-hooks.js';
@@ -284,6 +287,84 @@ function commitSubject(full: string, short: string): string {
 
 const basenameOf = (repoRelPath: string): string => repoRelPath.split('/').pop() ?? repoRelPath;
 
+/** The longest `beforeDeadline` waits past its own timer for the clock to reach the deadline. */
+const EARLY_TIMER_GRACE_MS = 50;
+
+/** What `beforeDeadline` rejects with when the wait ran out: not the work's own failure. */
+class OutOfTime extends Error {
+  constructor() {
+    super('the check ran out of time');
+    this.name = 'OutOfTime';
+  }
+}
+
+/**
+ * The answer of the work `start` begins, if it comes before `deadline` (epoch
+ * ms), else an `OutOfTime` rejection. Nothing is started once the deadline
+ * has passed: `start` is then not called. Work started in time is not stopped
+ * when the wait runs out, only no longer waited for. An answer that comes at
+ * or after the deadline is never returned: it goes to `late`, when one is
+ * given, and is dropped otherwise. With `late`, an answer is returned or
+ * handed to it, never both. A late failure is dropped: the rejection is
+ * `OutOfTime` then too.
+ *
+ * A clock set back while waiting does not stretch the wait: the timer is
+ * re-armed for no more than a moment (`EARLY_TIMER_GRACE_MS`) past the time
+ * left when it was first set, counted on the monotonic clock. The wait can
+ * then run out with the clock still short of the deadline.
+ */
+async function beforeDeadline<T>(start: () => Promise<T>, deadline: number, late?: (answer: T) => void): Promise<T> {
+  if (deadline === Number.POSITIVE_INFINITY) return start();
+  const budget = deadline - Date.now();
+  if (budget <= 0) throw new OutOfTime();
+  const work = start();
+  let gaveUp = false;
+  work.then(
+    (answer) => {
+      if (gaveUp) late?.(answer);
+    },
+    () => undefined,
+  );
+  const started = performance.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expiry = new Promise<never>((_, reject) => {
+    // A timer can fire a moment before the clock reads the deadline. A caller
+    // that then asks whether the deadline has passed should get the same
+    // answer, so wait the rest out. Only that moment, counted on the monotonic
+    // clock: a clock set back meanwhile does not stretch the wait, which can
+    // then run out with the clock still short of the deadline.
+    const expire = (): void => {
+      const left = deadline - Date.now();
+      const spare = budget + EARLY_TIMER_GRACE_MS - (performance.now() - started);
+      if (left > 0 && spare > 0) {
+        timer = setTimeout(expire, Math.min(left, spare));
+        return;
+      }
+      gaveUp = true;
+      reject(new OutOfTime());
+    };
+    timer = setTimeout(expire, budget);
+  });
+  let answer: T;
+  try {
+    answer = await Promise.race([work, expiry]);
+  } catch (err) {
+    // A failure with the clock already at the deadline is late, as an answer
+    // then is: the wait ran out, whatever came after.
+    if (Date.now() >= deadline) throw new OutOfTime();
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+  // An answer can settle the race with the clock already at the deadline,
+  // ahead of the timer: that one is late too.
+  if (Date.now() >= deadline) {
+    late?.(answer);
+    throw new OutOfTime();
+  }
+  return answer;
+}
+
 /** `Docs/Sub` and `Docs/Sub/` both → `Docs/Sub/`: a prefix that cannot match `Docs/Subway`. */
 function folderPrefix(folder: string): string {
   return `${folder.replace(/\/+$/, '')}/`;
@@ -481,9 +562,10 @@ export class VersionControlService implements IVersionControlService {
    * lock held for the whole sequence.
    *
    * Reserving the set in one step also removes the deadlock question that
-   * sequential acquisition raises: two requests may legally be open in
-   * opposite directions (`A -> B` and `B -> A`), and nothing is ever held
-   * while waiting for the other key.
+   * sequential acquisition raises: two requests can be asked for in opposite
+   * directions at once (`A -> B` and `B -> A`; the second is refused, and
+   * pairs opened before that rule may still be open both ways), and nothing
+   * is ever held while waiting for the other key.
    *
    * A PROTECTED branch's key is NOT reserved, at either end. No path in the
    * system can delete a protected branch (`git.deleteBranch` throws
@@ -1147,7 +1229,7 @@ export class VersionControlService implements IVersionControlService {
   }
 
   /**
-   * Cap on per-path `file-changed` events one sync announces for a branch.
+   * Cap on per-path `file-changed` events one sync or one merge announces for a branch.
    * Past it the tree event alone carries the news — a bulk import that
    * rewrote hundreds of files would otherwise fan hundreds of events out to
    * every open browser to say what one refresh says.
@@ -1370,19 +1452,7 @@ export class VersionControlService implements IVersionControlService {
       // this sync's — never a save that landed alongside. Capped: a bulk
       // import would otherwise fan hundreds of events out to say what one
       // refresh says.
-      if (announce.changedPaths.length <= VersionControlService.SYNC_FILE_EVENT_CAP) {
-        for (const p of announce.changedPaths) {
-          this.events?.emit({
-            kind: 'file-changed',
-            workspaceId: id,
-            branch,
-            path: `${this.kbDirName}/${p}`,
-            newSha: announce.after,
-            byUserId: 'system',
-            byUserName: 'Git sync',
-          });
-        }
-      }
+      this.announcePaths(id, branch, announce.changedPaths, announce.after, { id: 'system', name: 'Git sync' });
     } catch (err) {
       // The pull landed, so origin is fine and no banner is raised — but the
       // caller must hear that this branch's announcement did not happen, and
@@ -2741,7 +2811,8 @@ export class VersionControlService implements IVersionControlService {
    *   1. Validation — non-empty branches, distinct branches, source is not
    *      protected, title present.
    *   2. CR uniqueness — refuse if an open CR already exists for the same
-   *      `(source, target)` pair (A→B blocks A→B; B→A is allowed).
+   *      `(source, target)` pair, in either direction (A→B blocks A→B and
+   *      B→A).
    *   3. Auto-merge — `git merge origin/<target>` into `<source>` locally,
    *      so the resulting CR shows the post-merge diff. Conflicts surface
    *      as `ChangeRequestConflictsError` (409 with the conflicting paths)
@@ -2802,8 +2873,7 @@ export class VersionControlService implements IVersionControlService {
         | { detail: null; pushRefused: null; detailError: Error }
       )
     > => {
-    // Uniqueness rule — A→B blocks A→B (the spec is explicit that B→A in
-    // parallel is still allowed). `listOpenPrs` is cached for 30s so we
+    // Uniqueness rule — A→B blocks A→B. `listOpenPrs` is cached for 30s so we
     // force-fresh to catch a CR that opened just now.
     const openCrs = await this.prs.listOpenPrs({ fresh: true });
     const duplicate = openCrs.find(
@@ -2815,6 +2885,19 @@ export class VersionControlService implements IVersionControlService {
         input.targetBranch,
         duplicate.number,
       );
+    }
+    // A→B blocks B→A too. A request from the target into the source is open:
+    // opening this one would merge that request's unreviewed changes into its
+    // target (the refresh below, or this request's Update later), which is
+    // the merge `mergeBranch` refuses while it is open. Refused with the same
+    // answer, whether or not the draft has a checkout: nothing is merged into
+    // the source and no request is stored. The source's own saves held in the
+    // database were made its commits above, as for any refused open.
+    const reverse = openCrs.find(
+      (cr) => cr.branch === input.targetBranch && cr.base === input.sourceBranch,
+    );
+    if (reverse) {
+      throw new OpenChangeRequestBlocksMergeError(input.targetBranch, input.sourceBranch, reverse.number);
     }
 
     // A draft with no checkout is ASKED whether the target would merge into
@@ -3169,6 +3252,16 @@ export class VersionControlService implements IVersionControlService {
         403,
       );
     }
+    // A request the other way round (the target into the source) is open:
+    // this update would merge that request's unreviewed changes into its
+    // target, the merge `mergeBranch` refuses while it is open, and is
+    // refused with the same answer. `openChangeRequest` refuses to open such
+    // a pair, so only pairs opened before it did can reach this: asked once,
+    // with no lock. A request that is closed while its own update runs is not
+    // held open by this, as it was not before: the reverse one could then be
+    // opened before the merge below.
+    const reverse = await this.openRequestBlockingMerge(detail.base, detail.branch);
+    if (reverse !== null) throw new OpenChangeRequestBlocksMergeError(detail.base, detail.branch, reverse);
     // Taken BEFORE the head moves (the pull below can move it too): only a
     // refusal recorded earlier describes the revision this replaces (see
     // `clearApplyFailure`).
@@ -3455,9 +3548,16 @@ export class VersionControlService implements IVersionControlService {
    * reviewer's verb. Accept-or-revert per file is how a reviewer takes the
    * good half of a proposal without rejecting the whole thing.
    *
-   * Authority: exactly the approval predicate — an eligible approver for the
-   * file per the access tree on `origin/<base>`. Declining takes the same
-   * permission as accepting.
+   * Authority: write on the file's path per the access tree on
+   * `origin/<base>` — for a file that is not moved, exactly the approval
+   * predicate, so declining takes the same permission as accepting. A MOVED
+   * file's approval also asks its previous path, but declining restores only
+   * its path: the request still deletes the previous path, gated as any
+   * deletion is. So the two differ either way: a writer of the previous path
+   * alone may approve but not decline, and a writer of the path alone may
+   * decline before the previous path is settled, when `approveFile` still
+   * refuses them. The detail's `viewerCanDecline` reports this rule for a
+   * moved file.
    *
    * When the LAST file is reverted the request proposes nothing: it closes
    * itself and its source branch is retired, exactly as a merge would have
@@ -3499,15 +3599,15 @@ export class VersionControlService implements IVersionControlService {
       throw new VersionControlDomainError('That file is not part of this change request.', 422);
     }
 
-    const canApprove = await this.accessControl.canWriteAtRef(
+    const canDecline = await this.accessControl.canWriteAtRef(
       ws.id,
       `origin/${baseBranch}`,
       user.email,
       repoRelPath,
     );
-    if (canApprove !== true) {
+    if (canDecline !== true) {
       throw new VersionControlDomainError(
-        'Only an eligible approver of this file can revert it — declining takes the same permission as accepting.',
+        'Only someone who may write this file can decline it.',
         403,
       );
     }
@@ -4049,8 +4149,8 @@ export class VersionControlService implements IVersionControlService {
    * (`rejectChangeRequest`) or rewrite what it asks (`updateChangeRequest`):
    *   - its author (the stored author hash, never anything the caller sends),
    *   - an admin (write on `roles.yaml` at `origin/<base>`), or
-   *   - the holder of write on every file it changes at `origin/<base>`,
-   *     i.e. anyone who may merge it.
+   *   - the holder of write on every file it changes at `origin/<base>`
+   *     (a moved file's previous path included), i.e. anyone who may merge it.
    * Returns which grant the caller holds, or `null` for none.
    *
    * The grants beyond authorship are read at `origin/<base>`, never a local
@@ -4113,17 +4213,14 @@ export class VersionControlService implements IVersionControlService {
       this.kickDeletedBranchSweep();
       throw err;
     }
-    const paths = detail?.files.map((f) => f.path) ?? [];
-    if (paths.length > 0) {
-      const writeMap = await this.accessControl.canWriteBatchAtRef(
-        workspaceId,
-        `origin/${baseBranch}`,
-        user.email,
-        paths,
-      );
-      if (writeMap && paths.every((p) => writeMap.get(p) === true)) return 'writes-every-file';
-    }
-    return null;
+    const writesAll = await writesEveryChangedPath(
+      this.accessControl,
+      workspaceId,
+      `origin/${baseBranch}`,
+      user.email,
+      detail?.files ?? [],
+    );
+    return writesAll ? 'writes-every-file' : null;
   }
 
   /**
@@ -5022,7 +5119,7 @@ export class VersionControlService implements IVersionControlService {
     // holding a cached list would keep serving the request as open while a
     // worker without one already reads it as merged.
     this.prs.invalidateDetailCache(number);
-    await this.pullMergeTarget(baseBranch, user);
+    await this.pullMergeTarget(baseBranch, user, result.mergeCommit ?? null);
     // Again after the pull: a list read in between resolved its touched paths
     // against the tree as it was before the merge arrived in it.
     this.prs.invalidateDetailCache(number);
@@ -5046,7 +5143,7 @@ export class VersionControlService implements IVersionControlService {
    * succeeded on origin, so a pull hiccup must not fail the response (a later
    * fetch/pull reconciles).
    */
-  private async pullMergeTarget(targetBranch: string, user: AuthUser): Promise<void> {
+  private async pullMergeTarget(targetBranch: string, user: AuthUser, mergeCommit: string | null): Promise<void> {
     let targetWorkspaceId: string | undefined;
     /** Whether the pull below already announced the new tree. See the emit after it. */
     let announced = false;
@@ -5098,8 +5195,74 @@ export class VersionControlService implements IVersionControlService {
     // outright if it disagrees with the request's own base.) The failure the
     // pull reports is about OTHER people's commits not arriving, which leaves
     // the catalogs no staler than they were.
-    if (!announced && targetWorkspaceId && targetBranch === this.kb.defaultBranch) {
+    //
+    // With the merge commit known, the announcement is the merge's own, on
+    // any branch: the tree and every path it changed (`announceMerge`), so a
+    // page open on a file the merge deleted says so. Without one (nothing was
+    // merged, or the caller could not tell) only the default branch's tree is
+    // announced, for the catalogs.
+    if (!targetWorkspaceId) return;
+    if (mergeCommit) {
+      await this.announceMerge(targetWorkspaceId, targetBranch, mergeCommit, user, { treeAnnounced: announced });
+    } else if (!announced && targetBranch === this.kb.defaultBranch) {
       this.events?.emit({ kind: 'fs-tree-changed', workspaceId: targetWorkspaceId, branch: targetBranch });
+    }
+  }
+
+  /**
+   * A merge commit landed on `branch`: say so to everyone watching it, as a
+   * sync says a pull. The tree event refreshes every file explorer (and, on the
+   * default branch, drops the catalogs); one `file-changed` per path the merge
+   * changed makes a page open on one of them read it again, so a file the
+   * merge DELETED shows "This file was deleted" instead of its old content,
+   * named after the person who merged. Capped as a sync is: past the cap the
+   * tree event alone carries the news.
+   *
+   * The merge has landed whatever happens here, so a failure to list its paths
+   * does not fail the merge: it is logged, and the tree event still goes.
+   */
+  private async announceMerge(
+    workspaceId: string,
+    branch: string,
+    mergeCommit: string,
+    user: AuthUser,
+    opts: { treeAnnounced?: boolean } = {},
+  ): Promise<void> {
+    let paths: string[] = [];
+    try {
+      paths = await this.git.pathsChangedByCommit(workspaceId, mergeCommit);
+    } catch (err) {
+      mergeLog.warn(`could not list the paths merge ${mergeCommit} changed on "${branch}"; announcing its tree only`, {
+        err: sanitizeError(err),
+      });
+    }
+    if (!opts.treeAnnounced) this.events?.emit({ kind: 'fs-tree-changed', workspaceId, branch });
+    this.announcePaths(workspaceId, branch, paths, mergeCommit, user);
+  }
+
+  /**
+   * One `file-changed` per repo-relative path a sync or a merge brought onto
+   * `branch`, so a page open on one reads it again, or says it was deleted.
+   * Nothing past the cap: the tree event the caller sent carries that news.
+   */
+  private announcePaths(
+    workspaceId: string,
+    branch: string,
+    paths: readonly string[],
+    newSha: string,
+    by: { id: string; name: string },
+  ): void {
+    if (paths.length > VersionControlService.SYNC_FILE_EVENT_CAP) return;
+    for (const p of paths) {
+      this.events?.emit({
+        kind: 'file-changed',
+        workspaceId,
+        branch,
+        path: `${this.kbDirName}/${p}`,
+        newSha,
+        byUserId: by.id,
+        byUserName: by.name,
+      });
     }
   }
 
@@ -5120,25 +5283,203 @@ export class VersionControlService implements IVersionControlService {
   /**
    * Wait until no commit is queued on `branch`, or the bound runs out. A
    * commit escalated to a person ends the wait at once: nothing will land it.
+   * Before that answer is given, the escalated rows whose save has nothing
+   * left to push are cleared (`clearEscalatedCommits`), once per call and
+   * within the same bound (a check that runs out of it keeps its rows), and
+   * the queue is asked again: a row still there (its change missing, or not
+   * checkable) refuses the merge, and comes back in `stuck`, from the same
+   * read that decided the refusal.
    *
    * Polls the queue rather than draining it: the worker's own per-workspace
    * serialization stays the only writer to the clone, and the row is deleted
    * only after its push, so "no row" means the remote holds the commit.
    */
-  private async awaitPendingCommits(
-    branch: string,
-  ): Promise<{ ok: true } | { ok: false; pending: number; needsAttention?: string }> {
+  private async awaitPendingCommits(branch: string): Promise<
+    | { ok: true }
+    | { ok: false; pending: number }
+    | { ok: false; pending: number; needsAttention: string; stuck: Array<{ workspaceId: string; path: string }> }
+  > {
     // A draft's saves held in the database are made its commits now; a checkout's queue is waited for below.
     await this.bundleDraft(branch);
     const { timeoutMs, pollMs } = this.mergeWaitForPendingCommits;
     const deadline = Date.now() + timeoutMs;
+    let cleared = false;
     for (;;) {
       const { queued, stuck, needsAttention } = await this.pendingCommits.queuedOnBranch(branch);
-      if (needsAttention !== null) return { ok: false, pending: queued + stuck, needsAttention };
+      if (needsAttention !== null && !cleared) {
+        await this.clearEscalatedCommits(branch, deadline);
+        cleared = true;
+        continue;
+      }
+      if (needsAttention !== null) return { ok: false, pending: queued + stuck.length, needsAttention, stuck };
       if (queued === 0) return { ok: true };
       if (Date.now() >= deadline) return { ok: false, pending: queued };
       await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, Math.max(0, deadline - Date.now()))));
     }
+  }
+
+  /**
+   * Remove the rows escalated to `needs_attention` (on `branch`, or on every
+   * branch) whose save has nothing left to push: the file is the same in the
+   * working copy as at HEAD, and the shared repository holds HEAD's version of
+   * it (`GitService.unpublishedPaths`, one fetch and one reservation per
+   * working copy). A row whose workspace has no checkout is removed too, its
+   * checkout's folder shown absent (`IWorkspaceService.workingCopyOf`): a
+   * deleted branch, or a draft whose checkout was given back, which happens
+   * only once nothing in it is missing from the repository. No working copy
+   * is left that could hold its bytes; a folder that cannot be read, or one
+   * that is there and is no working copy, is not absent. Every
+   * other row is kept — its change is missing, or the check could not be
+   * made. A person lands any kept row by saving the file again, and this
+   * check then finds it settled.
+   *
+   * What marked the row makes no difference, the knowledge-base repository
+   * being replaced or moved included: such a row is checked against the
+   * working copy that took the old one's place, and cleared by the same rule.
+   * The copy that was set aside is kept on disk and is not read here, so what
+   * only it holds stays there with no row pointing at it (an accepted
+   * consequence: Specification, Decision 5).
+   *
+   * Asked before a merge out of a branch is refused over such rows, and once
+   * at startup. Never throws: a working copy that cannot be checked keeps its
+   * rows and is logged, and so does one not checked by `deadline` (epoch ms;
+   * the merge's wait passes its own). Every wait in here ends at the
+   * deadline, not the git check alone: reading the rows, asking where a
+   * working copy is, checking it, and removing the rows found settled. None
+   * of these is started once the deadline has passed: the rows of a copy not
+   * reached are kept, and so are rows found settled too late for their
+   * removal to start (the next check finds them settled again). One started
+   * in time may finish after its wait. A late answer to a read or a check is
+   * not used. A removal that lands late has removed its rows all the same,
+   * and each is logged then as it would have been; one that never lands
+   * leaves them for the next check. Each removal is one log line
+   * and no notice; the notice went out when the row was marked. `pending`
+   * and `running` rows are never read or touched here.
+   *
+   * The check and the delete are not one reservation, and need not be: a
+   * `needs_attention` row is driven by nobody, so nothing can change what it
+   * stands for in between, and a save of the same file made meanwhile is a
+   * row of its own that carries those bytes.
+   */
+  async clearEscalatedCommits(branch?: string, deadline = Number.POSITIVE_INFINITY): Promise<void> {
+    let rows: PendingCommit[];
+    try {
+      rows = await beforeDeadline(() => this.pendingCommits.listNeedsAttention(branch), deadline);
+    } catch (err) {
+      log.warn('could not read the stuck saves; none cleared:', { err: sanitizeError(err) });
+      return;
+    }
+    const groups = new Map<string, PendingCommit[]>();
+    for (const row of rows) {
+      const key = `${row.workspaceId}\u0000${row.branch}`;
+      groups.set(key, [...(groups.get(key) ?? []), row]);
+    }
+    const done: string[] = [];
+    // Through the contract: where a working copy is, is the workspace module's answer.
+    const workingCopies: Pick<IWorkspaceService, 'workingCopyOf'> = this.workspaceService;
+    // And what a working copy has yet to publish is the git contract's.
+    const published: Pick<IGitService, 'unpublishedPaths'> = this.git;
+    let unreached = 0;
+    for (const group of groups.values()) {
+      const { workspaceId, branch: rowBranch } = group[0]!;
+      if (Date.now() >= deadline) {
+        unreached += group.length;
+        continue;
+      }
+      try {
+        const copy = await beforeDeadline(() => workingCopies.workingCopyOf(workspaceId), deadline);
+        const unpublished = copy === 'gone'
+          ? new Set<string>()
+          : await beforeDeadline(
+              () => published.unpublishedPaths(workspaceId, rowBranch, group.map((r) => r.path)),
+              deadline,
+            );
+        done.push(...group.filter((r) => !unpublished.has(r.path)).map((r) => r.id));
+      } catch (err) {
+        log.warn(
+          `could not check ${group.length} stuck save(s) on ${printable(rowBranch)} in workspace ${printable(workspaceId)}; kept:`,
+          { err: sanitizeError(err) },
+        );
+      }
+    }
+    if (unreached > 0) log.warn(`ran out of time before checking ${unreached} stuck save(s); kept`);
+    if (done.length === 0) return;
+    if (Date.now() >= deadline) {
+      log.warn(`ran out of time before removing ${done.length} stuck save(s) found settled; kept`);
+      return;
+    }
+    const logCleared = (removed: PendingCommit[]): void => {
+      for (const row of removed) {
+        log.info(
+          `cleared a stuck save with nothing left to push: branch=${printable(row.branch)} ` +
+            `path=${printable(row.path)} queued=${row.queuedAt.toISOString()}`,
+        );
+      }
+    };
+    try {
+      logCleared(await beforeDeadline(() => this.pendingCommits.removeEscalated(done), deadline, logCleared));
+    } catch (err) {
+      if (err instanceof OutOfTime) {
+        log.warn(
+          `could not remove the stuck saves found settled in time (${done.length}); ` +
+            'not waited for, and logged like any other if the removal still lands',
+        );
+      } else {
+        log.warn('could not remove the stuck saves found settled; kept:', { err: sanitizeError(err) });
+      }
+    }
+  }
+
+  /**
+   * The `pending-commits` answer of a merge out of `branch` or an update of
+   * it, built in this one place for both. When escalated rows refused it,
+   * `stuck` names their files (the rows the wait read, no second query): at
+   * most ten `user` may read, sorted, and how many more there are. Every
+   * stuck save is a file of the repository and is asked of its read rules,
+   * whichever way its row spells it: from the workspace (`<kb dir>/…`) or,
+   * as a pull conflict's row does, from the repository's root. A file `user`
+   * may not read, or whose verdict could not be had, is counted and never
+   * named.
+   */
+  private async pendingCommitsRefusal(
+    user: AuthUser,
+    branch: string,
+    waited: Exclude<Awaited<ReturnType<VersionControlService['awaitPendingCommits']>>, { ok: true }>,
+    retry: 'merge' | 'update',
+  ): Promise<PendingCommitsRefusal> {
+    if (!('needsAttention' in waited)) {
+      return {
+        kind: 'pending-commits',
+        branch,
+        pending: waited.pending,
+        message: `${waited.pending} write(s) on "${branch}" are still being committed. Nothing was merged. Retry the ${retry} shortly.`,
+      };
+    }
+    const rows = waited.stuck;
+    const all = [...new Set(rows.map((r) => r.path))].sort();
+    const readable = new Set<string>();
+    for (const workspaceId of new Set(rows.map((r) => r.workspaceId))) {
+      const mine = [...new Set(rows.filter((r) => r.workspaceId === workspaceId).map((r) => r.path))];
+      // The path the read rules know each one by.
+      const inRepo = new Map(mine.map((p) => [p, toKbRelative(p, this.kb.kbDirName) ?? p]));
+      try {
+        const verdict = await this.accessControl.canReadBatch(workspaceId, user.email, [...new Set(inRepo.values())]);
+        for (const p of mine) if (verdict.get(inRepo.get(p)!) === true) readable.add(p);
+      } catch (err) {
+        log.warn('could not resolve read access to the stuck saves; none named:', { err: sanitizeError(err) });
+      }
+    }
+    const files = all.filter((p) => readable.has(p)).slice(0, 10);
+    return {
+      kind: 'pending-commits',
+      branch,
+      pending: waited.pending,
+      needsAttention: waited.needsAttention,
+      stuck: { files, more: all.length - files.length },
+      message:
+        `A save on "${branch}" failed and the shared repository is not known to hold it: ${waited.needsAttention} ` +
+        `Nothing was merged. Tell the user: saving each file in \`stuck\` again lands it, then ${retry} again.`,
+    };
   }
 
   /** The one question `mergeBranch` refuses on: is a request from `source` into `target` open? */
@@ -5176,20 +5517,7 @@ export class VersionControlService implements IVersionControlService {
     // creating, deleting and opening requests on these branches, and must not
     // be held for seconds of waiting on a queue.
     const settled = await this.awaitPendingCommits(sourceBranch);
-    if (!settled.ok) {
-      const message = settled.needsAttention
-        ? `A commit queued on "${sourceBranch}" failed and needs a person: ${settled.needsAttention} ` +
-          `Nothing was merged. Tell the user; merge again once it has been resolved.`
-        : `${settled.pending} write(s) on "${sourceBranch}" are still being committed. ` +
-          `Nothing was merged. Retry the merge shortly.`;
-      return {
-        kind: 'pending-commits',
-        branch: sourceBranch,
-        pending: settled.pending,
-        ...(settled.needsAttention ? { needsAttention: settled.needsAttention } : {}),
-        message,
-      };
-    }
+    if (!settled.ok) return this.pendingCommitsRefusal(user, sourceBranch, settled, 'merge');
 
     // Under the lifecycle lock of BOTH branches, the same protocol
     // `openChangeRequest` follows — and for the same window. That method holds
@@ -5224,6 +5552,7 @@ export class VersionControlService implements IVersionControlService {
           });
           if (outcome.kind === 'conflicts') return { kind: 'conflicts-need-resolution', conflictedPaths: outcome.unresolved };
           if (outcome.kind === 'nothing-to-merge') return { kind: 'nothing-to-merge', sha: outcome.sha };
+          await this.announceMerge(read.id, targetBranch, outcome.sha, user);
           return { kind: 'merged', sha: outcome.sha };
         }
       }
@@ -5306,7 +5635,7 @@ export class VersionControlService implements IVersionControlService {
       if (result.kind === 'conflicts') {
         return { kind: 'conflicts-need-resolution', conflictedPaths: result.paths };
       }
-      await this.pullMergeTarget(targetBranch, user);
+      await this.pullMergeTarget(targetBranch, user, result.mergeCommit);
       // No merge commit: the target already held everything on the source, and
       // `sha` is its unchanged tip. Reported as such — a `merged` that applied
       // nothing is what sent agents on as if their write had landed.
@@ -5831,19 +6160,7 @@ export class VersionControlService implements IVersionControlService {
     // waiting on a queue.
     for (const b of from === branch ? [branch] : [from, branch]) {
       const settled = await this.awaitPendingCommits(b);
-      if (!settled.ok) {
-        const message = settled.needsAttention
-          ? `A commit queued on "${b}" failed and needs a person: ${settled.needsAttention} ` +
-            'Nothing was merged. Tell the user; update again once it has been resolved.'
-          : `${settled.pending} write(s) on "${b}" are still being committed. Nothing was merged. Retry shortly.`;
-        return {
-          kind: 'pending-commits',
-          branch: b,
-          pending: settled.pending,
-          ...(settled.needsAttention ? { needsAttention: settled.needsAttention } : {}),
-          message,
-        };
-      }
+      if (!settled.ok) return this.pendingCommitsRefusal(user, b, settled, 'update');
     }
     // Under the lifecycle lock of both branches, as `mergeBranch` and
     // `openChangeRequest` run: the "no open request" answer is only sound

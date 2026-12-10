@@ -83,4 +83,20 @@ describe('AdminRolesPage: add-member autocomplete', () => {
     // wrapper and runs past the card border on narrow viewports.
     expect(list.className).toContain('max-w-full');
   });
+
+  it('offers no bot: a bot holds no role', async () => {
+    vi.mocked(suggestPrincipals).mockResolvedValue({
+      roles: [],
+      groups: [],
+      people: [{ name: 'Alice', email: 'alice@example.com' }],
+      bots: [{ name: 'Alfred', email: 'alfred@agent.hexis' }],
+      peopleWithheld: false,
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(await screen.findByRole('combobox', { name: 'Member email' }), 'al');
+
+    expect(await screen.findByText('alice@example.com', undefined, { timeout: 2000 })).toBeInTheDocument();
+    expect(screen.queryByText('Alfred')).not.toBeInTheDocument();
+  });
 });

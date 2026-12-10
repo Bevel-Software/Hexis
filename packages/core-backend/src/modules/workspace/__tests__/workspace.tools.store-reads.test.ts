@@ -20,6 +20,7 @@ import { ToolDescriptionNotes } from '../agent-access.gate.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import type { WorkspaceService } from '../workspace.service.js';
+import { personalAccessMd } from '../../plugins/index.js';
 
 /**
  * The agent tools that only read (read_file, list_files, file_stat), on a
@@ -36,6 +37,8 @@ const KB_DIR = 'knowledge-base';
 const DRAFT = 'ann/draft';
 const WS = encodeURIComponent(DRAFT);
 const ME = { id: 'u1', email: 'mem@x.io', name: 'Mem' };
+/** Who the tools are called as: `ME` unless a test says otherwise. */
+let caller = ME;
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
@@ -103,6 +106,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  caller = ME;
   if (httpServer) await new Promise<void>((r) => httpServer!.close(() => r()));
   httpServer = undefined;
   await extractor?.close();
@@ -120,7 +124,7 @@ async function start(
   accessControl.readCheckoutlessFromStore();
   extractor = new WorkerDocumentExtractor();
   const resolve = createToolContextResolver({
-    authService: { getUserById: async () => ME } as never,
+    authService: { getUserById: async () => caller } as never,
     workspaceService: service,
     versionControlService: (write?.versionControl ?? {}) as never,
     events: {} as never,
@@ -254,7 +258,8 @@ describe('the read tools on a draft with no checkout', () => {
     expect(answer(3).status).toBe(200);
     expect(JSON.stringify(answer(3).body)).toContain('Notes.md');
     expect(JSON.stringify(answer(3).body)).toContain('{"name":"data.csv","type":"file","size":8'); // a,b 1,2
-    expect(answer(4).status).toBe(200);
+    // Closed/ is the admins': listing it answers read_file's denial, naming nothing in it.
+    expect(answer(4).status).toBe(403);
     expect(JSON.stringify(answer(4).body)).not.toContain('Secret.md');
     expect(answer(10).body).toMatchObject({ content: DRAFT_FILES['KnowledgeBase/Team/Notes.md'] });
     expect(answer(13).status).toBe(403); // Closed/ is the admins'
@@ -318,12 +323,13 @@ describe('the read tools on a draft with no checkout', () => {
       forget: async (_ws: string, p: string) => void rows.delete(p),
       savesOf: async (ws: string) => (ws === WS ? [...rows.values()] : []),
     };
+    const released: string[] = [];
     const versionControl = {
       acquireLock: async (_w: string, b: string, p: string) => ({ acquired: true, lock: { branch: b, path: p, holderUserId: ME.id, holderName: 'Me', acquiredAt: 'a', lastHeartbeatAt: 'a', expiresAt: 'b' } }),
       heartbeatLock: async () => ({ acquiredAt: 'a' }),
-      releaseLock: async () => {
-        throw new Error('a draft with no checkout queues no commit');
-      },
+      // A change that stands is let go as a person's save to the draft is: the service queues no commit for
+      // a draft with no checkout, and tells every open page of the file.
+      releaseLock: async (_w: string, _b: string, p: string) => void released.push(p),
       releaseLockNoCommit: async () => undefined,
       releaseLockUntouched: async () => undefined,
     };
@@ -347,25 +353,96 @@ describe('the read tools on a draft with no checkout', () => {
       forget: async (_ws: string, p: string) => void rows.delete(p),
       savesOf: async (ws: string) => (ws === WS ? [...rows.values()] : []),
     };
+    const released: string[] = [];
     const versionControl = {
       acquireLock: async (_w: string, b: string, p: string) => ({ acquired: true, lock: { branch: b, path: p, holderUserId: ME.id, holderName: 'Me', acquiredAt: 'a', lastHeartbeatAt: 'a', expiresAt: 'b' } }),
       heartbeatLock: async () => ({ acquiredAt: 'a' }),
-      releaseLock: async () => {
-        throw new Error('a draft with no checkout queues no commit');
-      },
+      // A change that stands is let go as a person's save to the draft is: the service queues no commit for
+      // a draft with no checkout, and tells every open page of the file.
+      releaseLock: async (_w: string, _b: string, p: string) => void released.push(p),
       releaseLockNoCommit: async () => undefined,
       releaseLockUntouched: async () => undefined,
     };
     const base = await start(workspaces(saves), { saves, versionControl });
     const wrote = await call(base, 'write_file', { path: 'KnowledgeBase/Fresh/only.md', content: '# Only\n' });
     expect(wrote.status, JSON.stringify(wrote.body)).toBe(200);
+    // Only what the delete releases counts: the write above released the same path already.
+    const releasedBefore = released.length;
     const deleted = await call(base, 'delete_file', { path: 'KnowledgeBase/Fresh/only.md' });
     expect(deleted.status, JSON.stringify(deleted.body)).toBe(200);
     // The file is gone; its folder stays, held by its placeholder.
     expect(rows.get('KnowledgeBase/Fresh/only.md')?.blobId).toBeNull();
     expect(rows.get('KnowledgeBase/Fresh/.gitkeep')?.blobId).toEqual(expect.any(String));
+    // The delete is let go as a save, so a page showing the file hears of it.
+    expect(released.slice(releasedBefore)).toContainEqual(expect.stringMatching(/(^|\/)KnowledgeBase\/Fresh\/only\.md$/));
     const listed = (await call(base, 'list_files', { path: 'KnowledgeBase' })) as { body: unknown };
     expect(JSON.stringify(listed.body)).toContain('Fresh');
     expect(await exists(workspaceDir())).toBe(false);
   }, 120_000);
+});
+
+describe('list_files in a folder closed to the caller', () => {
+  // Board/ is the admins'; Board/Projects/Shared/ is opened to the members.
+  // personal/ali-u1/ is Ali's personal folder, closed to everyone else.
+  const PERSONAL = 'KnowledgeBase/personal/ali-u1';
+  const CLOSED: Record<string, string> = {
+    'KnowledgeBase/Board/access.md': '---\nread:\n  - deny everyone\n  - Admin\n---\n',
+    'KnowledgeBase/Board/minutes.md': 'closed\n',
+    'KnowledgeBase/Board/Closed/Deeper/plan.md': 'closed\n',
+    'KnowledgeBase/Board/Projects/Other/x.md': 'closed\n',
+    'KnowledgeBase/Board/Projects/Shared/access.md': '---\nread:\n  - Member\n---\n',
+    'KnowledgeBase/Board/Projects/Shared/agenda.md': 'shared\n',
+    [`${PERSONAL}/access.md`]: personalAccessMd({ name: 'Ali Vega', email: 'ali@x.io' }),
+    [`${PERSONAL}/diary.md`]: 'private\n',
+    [`${PERSONAL}/Project Notes/Deep/plan.md`]: 'a private plan\n',
+    [`${PERSONAL}/Empty/.gitkeep`]: '',
+  };
+
+  async function seeded(): Promise<string> {
+    const seed = path.join(root, 'seed');
+    await writeAll(seed, CLOSED);
+    await git(seed, ['add', '-A']);
+    await git(seed, ['commit', '-qm', 'closed folders']);
+    await git(seed, ['push', '-q', 'origin', DRAFT]);
+    return start(workspaces());
+  }
+  const list = async (base: string, at: string) => {
+    const { status, body } = (await call(base, 'list_files', { path: at })) as { status: number; body: { entries?: { name: string }[] } };
+    return { status, names: body.entries?.map((e) => e.name).sort() ?? null };
+  };
+  /** The answer, with the path it names taken out, so two paths' answers compare. */
+  const listing = async (base: string, at: string) => {
+    const { status, body } = (await call(base, 'list_files', { path: at })) as { status: number; body: unknown };
+    return { status, body: JSON.stringify(body).split(at).join('<path>') };
+  };
+
+  it('answers read_file\'s refusal for a closed folder at any depth, and lists a folder opened to the caller inside it', async () => {
+    const base = await seeded();
+    for (const at of ['KnowledgeBase/Board', 'KnowledgeBase/Board/Projects', 'KnowledgeBase/Board/Closed', 'KnowledgeBase/Board/Closed/Deeper', 'KnowledgeBase/Board/Projects/Other']) {
+      expect(await list(base, at), at).toEqual({ status: 403, names: null });
+    }
+    expect(await list(base, 'KnowledgeBase/Board/Projects/Shared')).toEqual({ status: 200, names: ['access.md', 'agenda.md'] });
+    // A folder the caller may read is listed as before, closed subfolders included.
+    expect((await list(base, 'KnowledgeBase')).names).toEqual(expect.arrayContaining(['Board']));
+  }, 120_000);
+
+  for (const who of [
+    { id: 'u2', email: 'admin@x.io', name: 'Admin' },
+    { id: 'u1', email: 'mem@x.io', name: 'Mem' },
+  ]) {
+    it(`names nothing inside another person's personal folder to ${who.email}, at any depth`, async () => {
+      caller = who;
+      const base = await seeded();
+      // The folder is not named by the listing of the one that holds everybody's.
+      expect(await list(base, 'KnowledgeBase/personal')).toEqual({ status: 200, names: [] });
+      // Inside it, one refusal at every depth, the same for a folder there and one that is not.
+      const refused = await listing(base, `${PERSONAL}/Not There`);
+      expect(refused.status).toBe(403);
+      for (const at of [PERSONAL, `${PERSONAL}/`, `${PERSONAL}/Project Notes`, `${PERSONAL}/Project Notes/Deep`, `${PERSONAL}/Empty`]) {
+        const answer = await listing(base, at);
+        expect(answer, at).toEqual(refused);
+        for (const name of ['Project Notes', 'diary', 'Deep', 'Empty', 'access.md']) expect(answer.body, at).not.toContain(name);
+      }
+    }, 120_000);
+  }
 });

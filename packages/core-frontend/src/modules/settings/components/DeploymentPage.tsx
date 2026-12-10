@@ -5,7 +5,7 @@ import { useAdmin } from '../../admin';
 import { useSetupStatus } from '../../setup';
 import { SetupScreen } from '../../setup/components/SetupScreen';
 import { useAppRegistry } from '../../../core/registry';
-import { AgentInstructionsCard } from './AgentInstructionsCard';
+import { AppRegistrationsRow } from './AppRegistrationsRow';
 
 /**
  * Deployment settings, routed at `/deployment` — the first-run setup screen
@@ -49,8 +49,17 @@ export function DeploymentPage() {
     );
   }
 
+  // The app registrations (the clients that sign in with a secret): core's
+  // last row, only a distribution's panel comes after it. It needs no
+  // settings, so it is there when those cannot be read. It waits for their
+  // first answer, though: shown while they load, it would move into the form's
+  // column when it arrives and start again, losing a row opened or an edit begun.
+  const appRegistrations = <AppRegistrationsRow />;
+
+  // One column of closed rows, no outer card, as on External agent access: the
+  // page fits one screen until a row is opened.
   return (
-    <PageShell title="Deployment" width="4xl">
+    <PageShell title="Deployment" width="3xl" card={false}>
       {!loaded && <div className="mt-6 text-sm text-ink-muted">Loading…</div>}
 
       {/* A failed fetch never clears `status`, so a refresh that breaks
@@ -70,10 +79,8 @@ export function DeploymentPage() {
         </Banner>
       )}
 
-      {/* The Marketplace section (Claude registration) renders inside the
-          screen, below its form — the same place it has on first run. */}
-      {loaded && status?.settings && (
-        <div className="mt-6">
+      {/* The form's rows, then Marketplace's and this page's own, in one column. */}
+      {loaded && status?.settings ? (
           <SetupScreen
             settings={status.settings}
             sync={status.sync}
@@ -82,18 +89,11 @@ export function DeploymentPage() {
             kbInit={status.kbInit}
             onSaved={refresh}
             variant="settings"
+            trailingRows={appRegistrations}
           />
-        </div>
+      ) : (
+        loaded && <div className="mt-6 space-y-3">{appRegistrations}</div>
       )}
-
-      {/* What every connecting agent is told about this knowledge base. A
-          workspace setting, so it sits with the other workspace settings and
-          not on the page each member opens to connect their own agent. Core's
-          last section: only a distribution's panel comes after it. */}
-      {/* The form's own column, so the two share one right edge. */}
-      <div className="w-full max-w-2xl">
-        <AgentInstructionsCard />
-      </div>
 
       {/* The distribution's panel, last on the page and outside every
           condition above: it does not depend on the settings, so neither a

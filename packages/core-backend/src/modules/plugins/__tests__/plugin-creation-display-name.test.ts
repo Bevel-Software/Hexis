@@ -207,7 +207,7 @@ describe('creation derives and stores the display name the same way through ever
     const h = await makeHarness();
     const answer = await h.svc.ensurePersonalPlugin(ALICE);
     expect(answer).toMatchObject({ name: 'personal-u-alice', displayName: 'personal-u-alice' });
-    expect(await h.manifestOf('personal-u-alice')).toMatchObject({
+    expect(await h.manifestOf('personal/alice-u-alice')).toMatchObject({
       name: 'personal-u-alice',
       displayName: 'personal-u-alice',
     });
@@ -219,7 +219,7 @@ describe('creation derives and stores the display name the same way through ever
     // Somebody labelled their own space. The folder is keyed to a user id and
     // never moves, but the manifest is the only thing that says what it is
     // called — so the ensure has to read it.
-    const manifestPath = path.join(h.dir, KB, 'Plugins/personal-u-alice/plugin.json');
+    const manifestPath = path.join(h.dir, KB, 'Plugins/personal/alice-u-alice/plugin.json');
     await fs.writeFile(
       manifestPath,
       JSON.stringify({ name: 'personal-u-alice', displayName: "Alice's space" }, null, 2),
@@ -240,7 +240,7 @@ describe('creation derives and stores the display name the same way through ever
     const h = await makeHarness();
     await h.svc.ensurePersonalPlugin(ALICE);
     await fs.writeFile(
-      path.join(h.dir, KB, 'Plugins/personal-u-alice/plugin.json'),
+      path.join(h.dir, KB, 'Plugins/personal/alice-u-alice/plugin.json'),
       JSON.stringify({ name: 'qa-toolkit', displayName: 'QA Toolkit' }, null, 2),
     );
     return h;
@@ -253,12 +253,12 @@ describe('creation derives and stores the display name the same way through ever
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       created: false,
-      folder: 'personal-u-alice',
+      folder: 'personal/alice-u-alice',
       name: 'qa-toolkit',
       displayName: 'QA Toolkit',
     });
     // The folder, and so the private access it carries, is still keyed to the owner.
-    expect(await h.manifestOf('personal-u-alice')).toMatchObject({ name: 'qa-toolkit', displayName: 'QA Toolkit' });
+    expect(await h.manifestOf('personal/alice-u-alice')).toMatchObject({ name: 'qa-toolkit', displayName: 'QA Toolkit' });
   });
 
   it('an ensure that loses the creation race answers with the persisted manifest names too', async () => {
@@ -267,7 +267,7 @@ describe('creation derives and stores the display name the same way through ever
     // write is what finds it, and the ensure takes its 409 path.
     let raced = false;
     const h = await makeHarness(async (abs) => {
-      if (raced || !abs.endsWith(path.join('personal-u-alice', 'access.md'))) return;
+      if (raced || !abs.endsWith(path.join('alice-u-alice', 'access.md'))) return;
       raced = true;
       await fs.writeFile(abs, 'theirs');
       await fs.writeFile(
@@ -279,14 +279,14 @@ describe('creation derives and stores the display name the same way through ever
     expect(raced).toBe(true);
     expect(answer).toMatchObject({ created: false, name: 'qa-toolkit', displayName: 'QA Toolkit' });
     // The winner's files are untouched.
-    expect(await h.manifestOf('personal-u-alice')).toEqual({ name: 'qa-toolkit', displayName: 'QA Toolkit' });
+    expect(await h.manifestOf('personal/alice-u-alice')).toEqual({ name: 'qa-toolkit', displayName: 'QA Toolkit' });
   });
 
   it('a manifest `name` that is not an identifier is not echoed; the folder identity stands in, as discovery does', async () => {
     const h = await makeHarness();
     await h.svc.ensurePersonalPlugin(ALICE);
     const manifest = { name: 'Not An Identifier', displayName: 'Mine' };
-    await fs.writeFile(path.join(h.dir, KB, 'Plugins/personal-u-alice/plugin.json'), JSON.stringify(manifest));
+    await fs.writeFile(path.join(h.dir, KB, 'Plugins/personal/alice-u-alice/plugin.json'), JSON.stringify(manifest));
     const again = await h.svc.ensurePersonalPlugin(ALICE);
     expect(again).toMatchObject({ name: pluginIdentityOf(manifest, 'personal-u-alice'), displayName: 'Mine' });
     expect(again.name).toBe('personal-u-alice');

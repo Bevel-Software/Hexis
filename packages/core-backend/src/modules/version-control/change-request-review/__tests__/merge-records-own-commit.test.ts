@@ -313,6 +313,9 @@ describe('mergePr — a request whose merge commit was pushed but never recorded
       mergedSha: 'the-commit-the-first-attempt-pushed',
     });
     expect(result.sha).toBe('the-commit-the-first-attempt-pushed');
+    // Handed on as the request's merge commit too: the attempt that pushed it
+    // crashed before its paths were announced, so this apply announces them.
+    expect(result.mergeCommit).toBe('the-commit-the-first-attempt-pushed');
     // Asked of the TARGET branch's own workspace, for this request's number.
     expect(appliedMergeCommitOnTarget).toHaveBeenCalledWith('ws-base', BASE, CR_ROW.number, CR_ROW.title);
     // Nothing was merged, committed or pushed: the merge already happened.

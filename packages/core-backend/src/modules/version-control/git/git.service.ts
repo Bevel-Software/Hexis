@@ -3434,6 +3434,63 @@ export class GitService implements IGitService {
   }
 
   /**
+   * Of `paths` (workspace-relative, as a save names them), the ones this
+   * clone of `branch` may still hold something of that the shared repository
+   * lacks: the working copy differs from HEAD there (an ignored or untracked
+   * file counts; a file absent from both does not), or HEAD's version of it
+   * is not what `origin/<branch>` holds while HEAD is not on `origin/<branch>`
+   * either. A path that names something beside the clone, and finds bytes
+   * there, counts too, as does a path that is not a valid relative path.
+   *
+   * Publication PROOF for the caller, so it never answers on a guess: the
+   * branch is fetched first, everything runs in ONE reservation of the
+   * workspace (no commit or push can land between the reads), and anything
+   * that cannot be asked — the remote unreachable, the branch not checked
+   * out here or not on the remote, a git failure — throws.
+   */
+  async unpublishedPaths(
+    workspaceId: string,
+    branch: string,
+    paths: readonly string[],
+  ): Promise<Set<string>> {
+    assertValidBranchName(branch);
+    return this.mutex.run(workspaceId, async () => {
+      const cwd = await this.repoDir(workspaceId);
+      const checkedOut = await this.currentBranch(cwd);
+      if (checkedOut !== branch) {
+        throw new Error(`workspace "${workspaceId}" has "${checkedOut}" checked out, not "${branch}"`);
+      }
+      const remoteRef = await this.refreshRemoteBranchRef(cwd, branch);
+      const { stdout: status } = await this.git(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching']);
+      // A folder git reports whole (an ignored one) ends in `/`: it covers every path under it. A staged
+      // rename's OLD path is a change too (gone from the working copy, still in HEAD).
+      const { paths: changed, renameOldByNew } = parsePorcelainZDetailed(status);
+      const dirty = [...changed, ...renameOldByNew.values()];
+      const isDirty = (p: string) => dirty.some((d) => d === p || (d.endsWith('/') && p.startsWith(d)));
+      const head = (await this.git(cwd, ['rev-parse', '--verify', 'HEAD^{commit}'])).stdout.trim();
+      const remote = (await this.git(cwd, ['rev-parse', '--verify', `${remoteRef}^{commit}`])).stdout.trim();
+      const changedSincePush = (await this.isAncestorUnlocked(cwd, head, remote))
+        ? new Set<string>()
+        : new Set((await this.git(cwd, ['diff', '--no-renames', '-z', '--name-only', head, remote])).stdout.split('\0'));
+      const workspaceDir = await this.workspaceService.getWorkspacePath(workspaceId);
+      const unpublished = new Set<string>();
+      for (const p of paths) {
+        const repoRelative = path.posix.normalize(this.stripRepoPrefix(p));
+        try {
+          assertValidRelativePath(p);
+          assertValidRelativePath(repoRelative);
+        } catch {
+          unpublished.add(p);
+          continue;
+        }
+        const beside = p === this.stripRepoPrefix(p) && (await existsForCommitCheck(path.join(workspaceDir, p)));
+        if (beside || isDirty(repoRelative) || changedSincePush.has(repoRelative)) unpublished.add(p);
+      }
+      return unpublished;
+    });
+  }
+
+  /**
    * Whether this clone's HEAD already holds everything origin has on its
    * branch: a push would then fast-forward origin to HEAD, and no cooperative
    * pull-rebase would replay origin's commits INTO HEAD first. Asked after a
@@ -4616,11 +4673,26 @@ export class GitService implements IGitService {
         throw new VersionControlValidationError(`invalid commit sha: ${sha}`);
       }
     }
+    return this.namesChanged(workspaceId, fromSha, toSha);
+  }
+
+  /**
+   * Every repo-relative path a commit changed against its FIRST parent. For a
+   * merge commit that is what the merge brought into the branch it landed on:
+   * the paths a page open on that branch has to read again. Rename-blind, as
+   * `pathsChangedBetween` is, so a file the merge renamed away is reported too.
+   */
+  async pathsChangedByCommit(workspaceId: string, sha: string): Promise<string[]> {
+    if (!/^[0-9a-f]{40,64}$/.test(sha)) {
+      throw new VersionControlValidationError(`invalid commit sha: ${sha}`);
+    }
+    return this.namesChanged(workspaceId, `${sha}^1`, sha);
+  }
+
+  private async namesChanged(workspaceId: string, from: string, to: string): Promise<string[]> {
     const cwd = await this.refsCwd(workspaceId);
     return this.mutex.run(workspaceId, async () => {
-      const { stdout } = await this.git(cwd, [
-        'diff', '--no-renames', '-z', '--name-only', fromSha, toSha,
-      ]);
+      const { stdout } = await this.git(cwd, ['diff', '--no-renames', '-z', '--name-only', from, to]);
       // `-z` terminates each name with NUL, so the trailing field is empty —
       // and a tracked name may legally carry leading or trailing spaces, so
       // nothing is trimmed here.
@@ -5401,6 +5473,136 @@ export class GitService implements IGitService {
       repoRelativePath,
     ]);
     return stdout.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
+  }
+
+  /**
+   * Since where on HEAD's first-parent chain `repoRelativePath` has held what
+   * `holds` asks of its content, without a break: the position (lower is
+   * earlier) of the oldest commit in the unbroken run of the file's committed
+   * versions, newest back, that satisfy `holds`. Null when the version on HEAD
+   * does not: absent, deleted, or not committed yet. What decides which of two
+   * people's personal tools keeps a secret namespace both claim: the one whose
+   * file has DECLARED it longest, so a server added to an old `mcp.json`, or an
+   * id edited into an old `.tool`, counts from that commit, not from the
+   * file's. A version that stopped holding starts the run over, and so does a
+   * move, with one exception: renames are not followed, as in `pathHistory`.
+   * A position, not a commit date: two commits in the same second, or under a
+   * clock that went back, keep their order; one commit is one position.
+   *
+   * The exception is a move from a path in `movedFrom`: the paths the caller
+   * knows the platform itself may have moved the file from. When the commit
+   * that put the file at `repoRelativePath` took the same content away from
+   * exactly one of them, the file's versions go on at that path, from the
+   * commit before. Content that differs, a path not taken away in that very
+   * commit, or two that fit: no move, and the run starts at the file's own
+   * first commit, as without `movedFrom`.
+   *
+   * First-parent: a change made on a draft reached HEAD when the draft was
+   * merged (merges are `--no-ff`), not when the draft's own commit was made.
+   * The path is literal (`git()` sets `GIT_LITERAL_PATHSPECS`), never a glob.
+   *
+   * Lock-free, like `pathHistory`: a read of history that a concurrent commit
+   * can only extend, and a change committed a moment after this read is the
+   * newer claim either way, which is what null already says.
+   */
+  async heldSince(
+    workspaceId: string,
+    repoRelativePath: string,
+    holds: (content: string) => boolean,
+    movedFrom: readonly string[] = [],
+  ): Promise<number | null> {
+    // The checkout, or the repository at the branch's commit for a branch read
+    // with no checkout (`atRefPlace`), as `pathHistory` asks.
+    const { cwd, ref: head } = await this.atRefPlace(workspaceId, 'HEAD');
+    const touches = await this.touchesOf(cwd, head, repoRelativePath);
+    // The file's first commit at this path, when no version before HEAD's was
+    // missing: the only place a move can have put it here.
+    const landing = touches.at(-1);
+    if (landing && landing.blobId !== null && movedFrom.length > 0 && touches.every((t) => t.blobId !== null)) {
+      const from = await this.takenAwayIn(cwd, landing.sha, landing.blobId, movedFrom);
+      if (from !== null) touches.push(...(await this.touchesOf(cwd, `${landing.sha}^`, from)));
+    }
+    // The versions back to the newest one where the file was not there.
+    const gap = touches.findIndex((t) => t.blobId === null);
+    const run = gap < 0 ? touches : touches.slice(0, gap);
+    if (run.length === 0) return null;
+    // Every version in one process: a long-edited file costs a few git calls,
+    // not one per edit.
+    const versions = await catFileBatchBytes(this.gitRunner, cwd, run.map((t) => t.blobId as string));
+    let since: string | null = null;
+    for (const [k, { sha }] of run.entries()) {
+      const version = versions[k];
+      if (version?.kind !== 'blob') throw new Error(`git history of ${repoRelativePath} names a version at ${sha} that cannot be read`);
+      if (!holds(version.bytes.toString('utf-8'))) break;
+      since = sha;
+    }
+    if (since === null) return null;
+    // That commit is on HEAD's first-parent chain, so its own first-parent
+    // depth is its position on the chain.
+    const { stdout: depth } = await this.git(cwd, ['rev-list', '--first-parent', '--count', since]);
+    return Number(depth.trim());
+  }
+
+  /**
+   * The commits on `from`'s first-parent chain that touched `repoRelativePath`,
+   * newest first, each with the blob the file had after it, or null where the
+   * commit left no file there.
+   */
+  private async touchesOf(
+    cwd: string,
+    from: string,
+    repoRelativePath: string,
+  ): Promise<{ sha: string; blobId: string | null }[]> {
+    // Newest first: the newest commit that touched the file holds the version
+    // at `from`. `--raw` names each version's blob from the commit's own tree
+    // diff, so absence is git's TREE answer (a deletion's zero id), never the
+    // object store's: a version whose blob cannot be read is a broken history
+    // and throws, rather than reading as a claim that ended.
+    const { stdout } = await this.git(cwd, [
+      'log', '--first-parent', '--diff-merges=first-parent', '--no-renames', '--raw', '--no-abbrev',
+      '--format=%H', from, '--', repoRelativePath,
+    ]);
+    const touches: { sha: string; blobId: string | null }[] = [];
+    for (const line of stdout.split('\n')) {
+      if (line.startsWith(':')) {
+        // `:<old mode> <new mode> <old id> <new id> <status>\t<path>`: the path
+        // is the literal one asked for. Only a regular file or a link holds
+        // content; a deletion (mode 000000) and a submodule (160000) do not.
+        const [, mode, , blobId] = line.slice(1).split(' ');
+        const touch = touches.at(-1);
+        if (touch) touch.blobId = mode === '100644' || mode === '100755' || mode === '120000' ? blobId ?? null : null;
+      } else if (line.trim() !== '') {
+        touches.push({ sha: line.trim(), blobId: null });
+      }
+    }
+    return touches;
+  }
+
+  /**
+   * The one path of `candidates` that commit `sha` took away (against its
+   * first parent) while it held the blob `blobId`, or null when none or more
+   * than one did. The commit's own diff and no other: `show` does not walk
+   * back to an earlier commit that touched them, as `log` with a path would.
+   * `-z`: a path comes back as itself, never C-quoted.
+   */
+  private async takenAwayIn(
+    cwd: string,
+    sha: string,
+    blobId: string,
+    candidates: readonly string[],
+  ): Promise<string | null> {
+    const { stdout } = await this.git(cwd, [
+      'show', '--diff-merges=first-parent', '--no-renames', '--raw', '--no-abbrev', '-z',
+      '--format=', sha, '--', ...candidates,
+    ]);
+    // `:<old mode> <new mode> <old id> <new id> D`, then the path, each NUL-ended.
+    const fields = stdout.split('\0');
+    const taken: string[] = [];
+    for (let i = 0; i + 1 < fields.length; i += 2) {
+      const [, newMode, oldId] = fields[i]!.trim().replace(/^:/, '').split(' ');
+      if (newMode === '000000' && oldId === blobId) taken.push(fields[i + 1]!);
+    }
+    return taken.length === 1 ? taken[0]! : null;
   }
 
   /**

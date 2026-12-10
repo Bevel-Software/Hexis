@@ -37,8 +37,26 @@ const { listMock, createMock, authFetchMock, registrationMock, adminState, agent
     createMock: vi.fn(),
     registrationMock,
     // Every request that reaches the network layer, recorded. The registration
-    // is answered from `registrationMock`; everything else is answered 404.
+    // is answered from `registrationMock` and what agents are told as a
+    // deployment with no description answers it; everything else is answered 404.
     authFetchMock: vi.fn(async (input: unknown) => {
+      if (pathOf(input) === '/api/agent/instructions') {
+        return new Response(
+          JSON.stringify({
+            instructions: 'Search the knowledge base first.',
+            header: 'Search the knowledge base first.',
+            preamble: '',
+            toolPrefix: 'Search it before answering from memory.',
+            toolPrefixLine: 'Search it before answering from memory.',
+            truncated: false,
+            preambleChars: 0,
+            toolPrefixTruncated: false,
+            toolPrefixChars: 40,
+            unterminatedComment: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
       if (pathOf(input) !== '/api/github-facade/registration') return new Response('{}', { status: 404 });
       try {
         return new Response(JSON.stringify({ registered: await registrationMock() }), { status: 200 });
@@ -175,8 +193,6 @@ describe('the first screen: one open task, everything else a closed row', () => 
     expect(within(card).getByRole('link', { name: /Add to Claude/ })).toBeInTheDocument();
     expect(row('keys-section').open).toBe(false);
     expect(row('plugins-row').open).toBe(false);
-    // What agents are told is a workspace setting: it lives on Deployment.
-    expect(screen.queryByTestId('agent-instructions-section')).not.toBeInTheDocument();
     await waitFor(() => expect(listMock).toHaveBeenCalled());
   });
 
@@ -195,6 +211,27 @@ describe('the first screen: one open task, everything else a closed row', () => 
     expect(group).toBeTruthy();
     expect(row('plugins-row').getAttribute('name')).toBe(group);
     expect(document.querySelectorAll(`details[name="${group}"]`)).toHaveLength(2);
+    await waitFor(() => expect(listMock).toHaveBeenCalled());
+  });
+
+  /**
+   * What a connected agent starts with is said in the card where the agent is
+   * connected, as that card's last line, closed until asked for. Everyone who
+   * opens the page reads it; changing it is an admin's, so a member is
+   * offered no Edit.
+   */
+  it('ends the connect card on what agents are told, closed, which a member reads with no Edit', async () => {
+    mount(PUBLIC_URL);
+    const card = screen.getByTestId('agent-connection-section');
+    const told = within(card).getByRole('group', { name: 'What agents are told' }) as HTMLDetailsElement;
+    expect(told.open).toBe(false);
+    // The last thing in the card: nothing of the card follows it.
+    expect(card.lastElementChild).toBe(told);
+    expect(await within(told).findByTestId('row-status')).toHaveTextContent(
+      'Optional, no description of the knowledge base',
+    );
+    expect(await within(told).findByTestId('header-text')).toHaveTextContent('Search the knowledge base first.');
+    expect(within(told).queryByRole('button', { name: /Edit/ })).not.toBeInTheDocument();
     await waitFor(() => expect(listMock).toHaveBeenCalled());
   });
 
@@ -409,7 +446,7 @@ describe('API keys', () => {
     const list = await screen.findByRole('list', { name: 'Your API keys' });
     const items = within(list).getAllByRole('listitem');
     expect(items[0]).toHaveTextContent('Nightly pipeline');
-    expect(items[0]).toHaveTextContent('Never used');
+    expect(items[0]).toHaveTextContent('No calls on record');
     expect(within(list).getByText(/Revoked by an admin/)).toBeInTheDocument();
     expect(within(list).getByText(/· Disconnected/)).toBeInTheDocument();
   });
@@ -548,6 +585,7 @@ describe('Claude connections: always listed, always disconnectable', () => {
 
     const list = await within(row('keys-section')).findByRole('list', { name: 'Your Claude connections' });
     expect(list).toHaveTextContent('Claude: Ada');
+    expect(list).toHaveTextContent('No calls on record');
     // A Claude connection is not an API key: told apart by its stored kind, never its label.
     expect(screen.queryByRole('list', { name: 'Your API keys' })).not.toBeInTheDocument();
 
@@ -595,9 +633,12 @@ describe('minting a key as a bot ("Connect as")', () => {
     mount(PUBLIC_URL);
     await user.click(within(row('keys-section')).getByText('API keys'));
     const group = await within(row('keys-section')).findByRole('group', { name: 'Connect as' });
-    expect(within(group).getByRole('radio', { name: /Myself/ })).toBeChecked();
-    expect(within(group).getByRole('radio', { name: /ops.*Bot · Watches the dashboards\./ })).not.toBeChecked();
-    expect(within(group).getByRole('radio', { name: /twin.*Cannot be used: two files share the id twin/ })).toBeDisabled();
+    const box = within(group).getByRole('combobox', { name: 'Connect as' });
+    expect(box).toHaveTextContent(/^Myself/);
+    await user.click(box);
+    expect(within(group).getByRole('option', { name: /Myself/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(group).getByRole('option', { name: /ops.*Bot · Watches the dashboards\./ })).toHaveAttribute('aria-selected', 'false');
+    expect(within(group).getByRole('option', { name: /twin.*Cannot be used: two files share the id twin/ })).toHaveAttribute('aria-disabled', 'true');
     expect(within(group).queryByText(/Everything/)).toBeNull();
   });
 
@@ -607,7 +648,8 @@ describe('minting a key as a bot ("Connect as")', () => {
     mount(PUBLIC_URL);
     await user.click(within(row('keys-section')).getByText('API keys'));
     expect(within(row('keys-section')).getByText(/A key acts as you\./)).toBeInTheDocument();
-    await user.click(await within(row('keys-section')).findByRole('radio', { name: /ops/ }));
+    await user.click(await within(row('keys-section')).findByRole('combobox', { name: 'Connect as' }));
+    await user.click(within(row('keys-section')).getByRole('option', { name: /ops/ }));
     expect(within(row('keys-section')).queryByText(/A key acts as you\./)).toBeNull();
     expect(within(row('keys-section')).getByText(/acts as the bot, not as you/)).toBeInTheDocument();
   });
@@ -621,7 +663,8 @@ describe('minting a key as a bot ("Connect as")', () => {
     const create = within(row('keys-section')).getByRole('button', { name: 'Create key' });
     expect(choice.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    await user.click(within(choice).getByRole('radio', { name: /ops/ }));
+    await user.click(within(choice).getByRole('combobox', { name: 'Connect as' }));
+    await user.click(within(choice).getByRole('option', { name: /ops/ }));
     await user.type(screen.getByRole('textbox', { name: 'Name of the new API key' }), 'CI');
     await user.click(create);
     await screen.findByRole('dialog', { name: 'Save this key now' });
@@ -721,7 +764,8 @@ describe('skills as native plugins: optional, and never a command that cannot ru
     const create = within(row('plugins-row')).getByRole('button', { name: 'Create install command' });
     expect(choice.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    await user.click(within(choice).getByRole('radio', { name: /Support/ }));
+    await user.click(within(choice).getByRole('combobox', { name: 'Connect as' }));
+    await user.click(within(choice).getByRole('option', { name: /Support/ }));
     await user.click(create);
     await screen.findByRole('dialog', { name: 'Install your skills' });
     expect(createMock).toHaveBeenCalledWith(expect.stringMatching(/^Plugins, /), 'support');

@@ -1,0 +1,417 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  isPersonalPluginDir,
+  formerPersonalPluginPaths,
+  isReservedPersonalPluginName,
+  personalFolderLeaf,
+  personalFolderPath,
+  personalLeafHoldsId,
+  personalPluginFolderName,
+  personalPluginFolderOf,
+  DEFAULT_KB_LAYOUT,
+  type AuthUser,
+} from '@bevel-software/platform-shared';
+import { realDisk } from '../../../__tests__/real-disk.js';
+import { assertRepoRootNameFree } from '../../kb-fs/index.js';
+import { testKbContext } from '../../../__tests__/kb-context.js';
+import type { WorkspaceService } from '../../workspace/index.js';
+import type { IAccessControl } from '../../access/index.js';
+import { KbPluginSource, PluginProvisionService, personalAccessMd } from '../index.js';
+import { PERSONAL_FOLDER_CANDIDATES } from '../plugin-provision.service.js';
+
+/**
+ * Personal folders: one layout, `<root>/personal/<email part>-<id>/`, under
+ * the knowledge root (private knowledge) and the plugins root (the personal
+ * plugin), each found by the owner's id and never by the email part.
+ * Exercised through the provisioning service over a real directory, with the
+ * workspace and the commit stubbed at their seams.
+ */
+
+const KB = 'knowledge-base';
+const ALI: AuthUser = { id: 'u1-abcd', email: 'ali@example.com', name: 'Ali Vega' } as AuthUser;
+
+async function harness(seed: Record<string, string> = {}) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-personal-'));
+  for (const [rel, content] of Object.entries(seed)) {
+    const abs = path.join(dir, KB, rel);
+    await fs.mkdir(path.dirname(abs), { recursive: true });
+    await fs.writeFile(abs, content);
+  }
+  const writeFile = vi.fn(async (_id: string, rel: string, content: string, opts?: { failIfExists?: boolean }) => {
+    const abs = path.join(dir, rel);
+    await fs.mkdir(path.dirname(abs), { recursive: true });
+    try {
+      await fs.writeFile(abs, content, { encoding: 'utf-8', flag: opts?.failIfExists ? 'wx' : 'w' });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw Object.assign(new Error(`"${rel}" already exists.`), { status: 409 });
+      throw err;
+    }
+  });
+  const workspaceService = {
+    getOrCreateForBranch: vi.fn(async () => ({ id: 'ws-main' })),
+    getWorkspacePath: vi.fn(async () => dir),
+    writeFile,
+  } as unknown as WorkspaceService;
+  const commits = { runPendingCommit: vi.fn(async () => undefined) };
+  const kb = testKbContext({ kbDirName: KB });
+  const svc = new PluginProvisionService(
+    workspaceService,
+    commits,
+    { invalidate: vi.fn() } as unknown as IAccessControl,
+    kb,
+    { emit: vi.fn() },
+    new KbPluginSource(realDisk(), kb),
+    realDisk(),
+  );
+  const exists = (rel: string) => fs.stat(path.join(dir, KB, rel)).then(() => true, () => false);
+  const read = (rel: string) => fs.readFile(path.join(dir, KB, rel), 'utf-8');
+  const children = async (rel: string) => (await fs.readdir(path.join(dir, KB, rel)).catch(() => [])).sort();
+  return { svc, commits, writeFile, exists, read, children, wsDir: async () => dir };
+}
+
+describe('the name rule', () => {
+  it('is <email part>-<id>, each through the segment sanitizer, the WHOLE id, and user-<id> for an empty email part', () => {
+    expect(personalFolderLeaf({ id: 'u1-abcd', email: 'ali@example.com' })).toBe('ali-u1-abcd');
+    expect(personalFolderLeaf({ id: '7F3A', email: 'Ali.Vega+ops@x.io' })).toBe('ali.vega-ops-7f3a');
+    expect(personalFolderLeaf({ id: 'u9', email: '@x.io' })).toBe('user-u9');
+    expect(personalFolderLeaf({ id: 'u9', email: '+++@x.io' })).toBe('user-u9');
+    const uuid = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    expect(personalFolderLeaf({ id: uuid, email: 'bo@x.io' })).toBe(`bo-${uuid}`);
+    expect(personalFolderPath('KnowledgeBase', ALI)).toBe('KnowledgeBase/personal/ali-u1-abcd');
+  });
+
+  it('gives the next names to try as <email part>-<n>-<id> from n = 2, each still ending in the whole id', () => {
+    expect(personalFolderLeaf(ALI, 1)).toBe('ali-u1-abcd');
+    expect(personalFolderLeaf(ALI, 2)).toBe('ali-2-u1-abcd');
+    expect(personalFolderLeaf(ALI, 3)).toBe('ali-3-u1-abcd');
+    expect(personalFolderLeaf({ id: 'u9', email: '@x.io' }, 2)).toBe('user-2-u9');
+    expect(personalFolderPath('KnowledgeBase', ALI, 2)).toBe('KnowledgeBase/personal/ali-2-u1-abcd');
+    for (const n of [1, 2, 17]) expect(personalLeafHoldsId(personalFolderLeaf(ALI, n), ALI.id)).toBe(true);
+  });
+
+  it('names where a file in a personal plugin of today may have sat before: one legacy folder per id its leaf can hold', () => {
+    const layout = DEFAULT_KB_LAYOUT;
+    expect(formerPersonalPluginPaths('Plugins/personal/ali-u1-abcd/tools/x.tool', layout)).toEqual([
+      'Plugins/personal-ali-u1-abcd/tools/x.tool',
+      'Plugins/personal-u1-abcd/tools/x.tool',
+      'Plugins/personal-abcd/tools/x.tool',
+    ]);
+    // The owner's account was gone when it moved: the leaf is the bare id.
+    expect(formerPersonalPluginPaths('Plugins/personal/u9/mcp.json', layout)).toEqual(['Plugins/personal-u9/mcp.json']);
+    // The legacy folder itself, a folder with no file named, knowledge, a shared plugin: nothing.
+    for (const elsewhere of [
+      'Plugins/personal-u1-abcd/tools/x.tool',
+      'Plugins/personal/ali-u1-abcd',
+      'KnowledgeBase/personal/ali-u1-abcd/notes.md',
+      'Plugins/Teams/personal/ali-u1-abcd/x.tool',
+    ]) {
+      expect(formerPersonalPluginPaths(elsewhere, layout)).toEqual([]);
+    }
+    // The id that made the legacy folder is always among them.
+    expect(formerPersonalPluginPaths(`${personalFolderPath('Plugins', ALI)}/mcp.json`, layout)).toContain(
+      `Plugins/${personalPluginFolderName(ALI.id)}/mcp.json`,
+    );
+  });
+
+  it('recognises a personal plugin folder at the new path and at the legacy one, and nothing deeper', () => {
+    const layout = DEFAULT_KB_LAYOUT;
+    expect(isPersonalPluginDir('Plugins/personal/ali-u1', layout)).toBe(true);
+    expect(isPersonalPluginDir('Plugins/personal-u1', layout)).toBe(true);
+    expect(isPersonalPluginDir('Plugins/personal', layout)).toBe(false);
+    expect(isPersonalPluginDir('Plugins/personal/ali-u1/skills', layout)).toBe(false);
+    expect(isPersonalPluginDir('Plugins/Teams/personal-u1', layout)).toBe(false);
+    expect(isPersonalPluginDir('KnowledgeBase/personal/ali-u1', layout)).toBe(false);
+  });
+
+  it('names the one person a path under a personal plugin belongs to, so two people\'s paths are told apart', () => {
+    const layout = DEFAULT_KB_LAYOUT;
+    expect(personalPluginFolderOf('Plugins/personal/ali-u1/skills/a/SKILL.md', layout)).toBe('personal/ali-u1');
+    expect(personalPluginFolderOf('Plugins/personal/bo-u2/skills/a/SKILL.md', layout)).toBe('personal/bo-u2');
+    expect(personalPluginFolderOf('Plugins/personal-u1/skills/a/SKILL.md', layout)).toBe('personal-u1');
+    for (const shared of ['Plugins/GTM/skills/a/SKILL.md', 'Plugins/personal/README.md', 'Plugins/personal/ali-u1', 'KnowledgeBase/personal/ali-u1/x.md']) {
+      expect(personalPluginFolderOf(shared, layout), shared).toBeNull();
+    }
+  });
+});
+
+describe('the personal knowledge folder', () => {
+  it('is made once, private, with nothing but its access file and one commit; a second call makes nothing', async () => {
+    const h = await harness();
+    const first = await h.svc.ensurePersonalKnowledgeFolder(ALI);
+    expect(first).toEqual({ path: 'KnowledgeBase/personal/ali-u1-abcd', created: true });
+    expect(await h.children('KnowledgeBase/personal/ali-u1-abcd')).toEqual(['access.md']);
+    // The same seeded file a personal plugin gets: denies everyone, names the owner.
+    expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(personalAccessMd(ALI));
+    expect(h.commits.runPendingCommit).toHaveBeenCalledWith('ws-main', expect.any(String), `${KB}/KnowledgeBase/personal/ali-u1-abcd`, ALI, {
+      systemAuthorized: true,
+    });
+
+    expect(await h.svc.ensurePersonalKnowledgeFolder(ALI)).toEqual({ path: 'KnowledgeBase/personal/ali-u1-abcd', created: false });
+    expect(h.writeFile).toHaveBeenCalledTimes(1);
+    expect(h.commits.runPendingCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('after an email change, makes a new folder: the old one names an owner the person no longer is, and is left as it is', async () => {
+    const h = await harness();
+    await h.svc.ensurePersonalKnowledgeFolder(ALI);
+    const before = await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md');
+    const renamed = { ...ALI, email: 'ali.vega@newco.io' };
+    expect(await h.svc.ensurePersonalKnowledgeFolder(renamed)).toEqual({ path: 'KnowledgeBase/personal/ali.vega-u1-abcd', created: true });
+    expect(await h.read('KnowledgeBase/personal/ali.vega-u1-abcd/access.md')).toBe(personalAccessMd(renamed));
+    expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(before);
+  });
+
+  it('after a change of only the part after the @, makes a new folder at the next name and leaves the old one as it is', async () => {
+    const h = await harness();
+    await h.svc.ensurePersonalKnowledgeFolder(ALI);
+    await fs.writeFile(path.join(await h.wsDir(), KB, 'KnowledgeBase/personal/ali-u1-abcd/diary.md'), 'mine\n');
+    const before = await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md');
+    const moved = { ...ALI, email: 'ali@example.org' };
+    expect(await h.svc.ensurePersonalKnowledgeFolder(moved)).toEqual({ path: 'KnowledgeBase/personal/ali-2-u1-abcd', created: true });
+    expect(await h.read('KnowledgeBase/personal/ali-2-u1-abcd/access.md')).toBe(personalAccessMd(moved));
+    expect(await h.svc.ensurePersonalKnowledgeFolder(moved)).toEqual({ path: 'KnowledgeBase/personal/ali-2-u1-abcd', created: false });
+    // The old folder is not returned, and not changed.
+    expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(before);
+    expect(await h.children('KnowledgeBase/personal/ali-u1-abcd')).toEqual(['access.md', 'diary.md']);
+
+    // A second such change takes the next free name.
+    const again = { ...ALI, email: 'ali@example.net' };
+    expect(await h.svc.ensurePersonalKnowledgeFolder(again)).toEqual({ path: 'KnowledgeBase/personal/ali-3-u1-abcd', created: true });
+    // Back to an earlier address: the folder made under it.
+    expect(await h.svc.ensurePersonalKnowledgeFolder(ALI)).toEqual({ path: 'KnowledgeBase/personal/ali-u1-abcd', created: false });
+    expect(await h.svc.ensurePersonalKnowledgeFolder(moved)).toEqual({ path: 'KnowledgeBase/personal/ali-2-u1-abcd', created: false });
+    expect(await h.children('KnowledgeBase/personal')).toEqual(['ali-2-u1-abcd', 'ali-3-u1-abcd', 'ali-u1-abcd']);
+  });
+
+  it('two calls at once past a taken first name make one folder, and both answer it', async () => {
+    const theirs = personalAccessMd({ name: 'Mal Lory', email: 'mal@example.com' });
+    const h = await harness({ 'KnowledgeBase/personal/ali-u1-abcd/access.md': theirs });
+    const [a, b] = await Promise.all([h.svc.ensurePersonalKnowledgeFolder(ALI), h.svc.ensurePersonalKnowledgeFolder(ALI)]);
+    expect([a.created, b.created].sort()).toEqual([false, true]);
+    expect([a.path, b.path]).toEqual(['KnowledgeBase/personal/ali-2-u1-abcd', 'KnowledgeBase/personal/ali-2-u1-abcd']);
+    expect(h.commits.runPendingCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses, saying no free name was found, when every name it may take is held by a folder that is not the caller\'s', async () => {
+    const theirs = personalAccessMd({ name: 'Mal Lory', email: 'mal@example.com' });
+    const seed: Record<string, string> = {};
+    for (let n = 1; n <= PERSONAL_FOLDER_CANDIDATES; n++) seed[`KnowledgeBase/personal/${personalFolderLeaf(ALI, n)}/access.md`] = theirs;
+    const h = await harness(seed);
+    const refusal = h.svc.ensurePersonalKnowledgeFolder(ALI);
+    await expect(refusal).rejects.toMatchObject({ status: 409, message: expect.stringContaining('No free name was found') });
+    await expect(refusal).rejects.not.toMatchObject({ message: expect.stringContaining('private') });
+    expect(h.commits.runPendingCommit).not.toHaveBeenCalled();
+    for (const leaf of await h.children('KnowledgeBase/personal')) expect(await h.read(`KnowledgeBase/personal/${leaf}/access.md`)).toBe(theirs);
+  });
+
+  it('never hands over a folder carrying the id that somebody else made private and named themselves a reader of', async () => {
+    // Read as private (denies everyone, names only people) and names Ali its owner: what a person who may
+    // write under personal/ would plant before Ali's first use, to read what Ali then keeps there.
+    const planted = personalAccessMd(ALI).replaceAll('read:\n', 'read:\n  - Mal Lory <mal@example.com>\n');
+    expect(planted).toContain('mal@example.com');
+    const h = await harness({ 'KnowledgeBase/personal/ali-u1-abcd/access.md': planted });
+    await expect(h.svc.ensurePersonalKnowledgeFolder(ALI)).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('do not keep it private to you alone'),
+    });
+    expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(planted);
+  });
+
+  it('never hands over a private folder carrying the id whose rules name somebody else its owner', async () => {
+    // At the path Ali's own folder would be made at: left alone, never returned, and Ali's is made at the next name.
+    const theirs = personalAccessMd({ name: 'Mal Lory', email: 'mal@example.com' });
+    const atTarget = await harness({ 'KnowledgeBase/personal/ali-u1-abcd/access.md': theirs });
+    expect(await atTarget.svc.ensurePersonalKnowledgeFolder(ALI)).toEqual({ path: 'KnowledgeBase/personal/ali-2-u1-abcd', created: true });
+    expect(await atTarget.svc.ensurePersonalKnowledgeFolder(ALI)).toEqual({ path: 'KnowledgeBase/personal/ali-2-u1-abcd', created: false });
+    expect(await atTarget.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(theirs);
+    expect(await atTarget.children('KnowledgeBase/personal/ali-u1-abcd')).toEqual(['access.md']);
+    // Under another email part: left alone, and Ali's own is made beside it.
+    const beside = await harness({ 'KnowledgeBase/personal/old-u1-abcd/access.md': theirs });
+    expect(await beside.svc.ensurePersonalKnowledgeFolder(ALI)).toEqual({ path: 'KnowledgeBase/personal/ali-u1-abcd', created: true });
+    expect(await beside.read('KnowledgeBase/personal/old-u1-abcd/access.md')).toBe(theirs);
+  });
+
+  it('gives two people with the same email part two folders', async () => {
+    const h = await harness();
+    const other = { ...ALI, id: 'u2-ffff', email: 'ali@othercorp.io' } as AuthUser;
+    await h.svc.ensurePersonalKnowledgeFolder(ALI);
+    expect(await h.svc.ensurePersonalKnowledgeFolder(other)).toEqual({ path: 'KnowledgeBase/personal/ali-u2-ffff', created: true });
+    expect(await h.children('KnowledgeBase/personal')).toEqual(['ali-u1-abcd', 'ali-u2-ffff']);
+  });
+
+  it("does not take another person's folder whose id ends like the caller's: the owner named in the rules decides", async () => {
+    // Ids that are not UUIDs: `b-7`'s folder `x-b-7` also ends in `-7`.
+    const seven = { id: '7', email: 'ann@x.io', name: 'Ann' } as AuthUser;
+    const h = await harness({
+      'KnowledgeBase/personal/x-b-7/access.md': personalAccessMd({ name: 'Xi', email: 'x@x.io' }),
+      'KnowledgeBase/personal/ann-7/access.md': personalAccessMd(seven),
+    });
+    expect(await h.svc.ensurePersonalKnowledgeFolder(seven)).toEqual({ path: 'KnowledgeBase/personal/ann-7', created: false });
+  });
+
+  it('leaves the files of a personal folder the knowledge base already had as they are, and makes the folder inside it', async () => {
+    const h = await harness({ 'KnowledgeBase/personal/README.md': '# Our personal notes\n', 'KnowledgeBase/personal/team/a.md': 'a\n' });
+    await h.svc.ensurePersonalKnowledgeFolder(ALI);
+    expect(await h.read('KnowledgeBase/personal/README.md')).toBe('# Our personal notes\n');
+    expect(await h.read('KnowledgeBase/personal/team/a.md')).toBe('a\n');
+    expect(await h.children('KnowledgeBase/personal')).toEqual(['README.md', 'ali-u1-abcd', 'team']);
+  });
+
+  it('gives a folder made by hand under the person\'s name the private rules before handing it to them', async () => {
+    const h = await harness({ 'KnowledgeBase/personal/ali-u1-abcd/planted.md': 'x\n' });
+    expect(await h.svc.ensurePersonalKnowledgeFolder(ALI)).toEqual({ path: 'KnowledgeBase/personal/ali-u1-abcd', created: true });
+    expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(personalAccessMd(ALI));
+  });
+
+  it('never hands over or changes a folder holding the id whose rules do not keep it private, and makes the caller\'s at the next name', async () => {
+    const open = '---\nread:\n  - everyone\n---\nread:\n  - everyone\n';
+    const h = await harness({ 'KnowledgeBase/personal/ali-u1-abcd/access.md': open });
+    expect(await h.svc.ensurePersonalKnowledgeFolder(ALI)).toEqual({ path: 'KnowledgeBase/personal/ali-2-u1-abcd', created: true });
+    expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(open);
+  });
+
+  it('never hands over a folder whose file says private while the rules that govern the folder open it', async () => {
+    // A body that declares rules governs the folder; the frontmatter only the file.
+    const opened = '---\nread:\n  - deny everyone\n  - Ali Vega <ali@example.com>\n---\nread:\n  - everyone\n';
+    const h = await harness({ 'KnowledgeBase/personal/ali-u1-abcd/access.md': opened });
+    expect(await h.svc.ensurePersonalKnowledgeFolder(ALI)).toEqual({ path: 'KnowledgeBase/personal/ali-2-u1-abcd', created: true });
+    expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(opened);
+  });
+
+  it.each(['write', 'download', 'owner'])(
+    'never hands over a folder whose rules deny everyone read but grant %s, which confers read, to a role',
+    async (verb) => {
+      const rules = `read:\n  - deny everyone\n  - Ali Vega <ali@example.com>\n${verb}:\n  - everyone\n`;
+      const opened = `---\n${rules}---\n${rules}`;
+      const h = await harness({ 'KnowledgeBase/personal/ali-u1-abcd/access.md': opened });
+      expect(await h.svc.ensurePersonalKnowledgeFolder(ALI)).toEqual({ path: 'KnowledgeBase/personal/ali-2-u1-abcd', created: true });
+      expect(await h.read('KnowledgeBase/personal/ali-u1-abcd/access.md')).toBe(opened);
+    },
+  );
+
+  it("never hands over another person's private folder whose id ends like the caller's, alone or beside a folder of the caller's with no rules", async () => {
+    // `x-b-7` is b-7's, private, and also ends in `-7`. Ann (id 7) has no folder, or one made by hand with no rules.
+    const seven = { id: '7', email: 'ann@x.io', name: 'Ann' } as AuthUser;
+    const xi = personalAccessMd({ name: 'Xi', email: 'x@x.io' });
+    for (const hers of [{}, { 'KnowledgeBase/personal/ann-7/planted.md': 'x\n' }]) {
+      const h = await harness({ ...hers, 'KnowledgeBase/personal/x-b-7/access.md': xi });
+      // Her own is made; Xi's is neither handed over nor named.
+      expect(await h.svc.ensurePersonalKnowledgeFolder(seven)).toEqual({ path: 'KnowledgeBase/personal/ann-7', created: true });
+      expect(await h.read('KnowledgeBase/personal/ann-7/access.md')).toBe(personalAccessMd(seven));
+      expect(await h.read('KnowledgeBase/personal/x-b-7/access.md')).toBe(xi);
+    }
+  });
+
+  it("tells candidates apart by the parsed owner grant: the caller's address in a comment or a denial names no owner", async () => {
+    const seven = { id: '7', email: 'ann@x.io', name: 'Ann' } as AuthUser;
+    // Ann in the body's `owner:` block, the one `namesOwner` reads: denied, or granted (the control).
+    const xiWithAnn = (entry: string) => {
+      const base = personalAccessMd({ name: 'Xi', email: 'x@x.io' });
+      const text = base.replace('owner:\n  - Xi <x@x.io>', `# was shared with Ann <ann@x.io>\nowner:\n  - Xi <x@x.io>\n  - ${entry}`);
+      expect(text).not.toBe(base);
+      return text;
+    };
+    const folders = (xi: string) =>
+      harness({
+        'KnowledgeBase/personal/x-b-7/access.md': xi,
+        'KnowledgeBase/personal/ann-7/access.md': personalAccessMd(seven),
+      });
+
+    const denied = await folders(xiWithAnn('deny Ann <ann@x.io>'));
+    expect(await denied.svc.ensurePersonalKnowledgeFolder(seven)).toEqual({ path: 'KnowledgeBase/personal/ann-7', created: false });
+
+    // The same file granting Ann `owner` names her in both folders: the denial above is what decided.
+    const granted = await folders(xiWithAnn('Ann <ann@x.io>'));
+    await expect(granted.svc.ensurePersonalKnowledgeFolder(seven)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('two calls at once make one folder, and both answer it', async () => {
+    const h = await harness();
+    const [a, b] = await Promise.all([h.svc.ensurePersonalKnowledgeFolder(ALI), h.svc.ensurePersonalKnowledgeFolder(ALI)]);
+    expect([a.created, b.created].sort()).toEqual([false, true]);
+    expect(a.path).toBe(b.path);
+    expect(h.commits.runPendingCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves nothing behind when the commit is refused', async () => {
+    const h = await harness();
+    h.commits.runPendingCommit.mockRejectedValueOnce(new Error('push refused'));
+    await expect(h.svc.ensurePersonalKnowledgeFolder(ALI)).rejects.toThrow('push refused');
+    expect(await h.exists('KnowledgeBase/personal/ali-u1-abcd')).toBe(false);
+  });
+});
+
+describe('the personal plugin, found by the id', () => {
+  it('is made at the new path for a person who has none, keeping the personal-<id> identifier', async () => {
+    const h = await harness();
+    const made = await h.svc.ensurePersonalPlugin(ALI);
+    expect(made).toEqual({
+      folder: 'personal/ali-u1-abcd',
+      path: 'Plugins/personal/ali-u1-abcd',
+      skillsDir: 'Plugins/personal/ali-u1-abcd/skills',
+      name: personalPluginFolderName(ALI.id),
+      displayName: personalPluginFolderName(ALI.id),
+      created: true,
+    });
+    expect(JSON.parse(await h.read('Plugins/personal/ali-u1-abcd/plugin.json')).name).toBe('personal-u1-abcd');
+    expect(await h.read('Plugins/personal/ali-u1-abcd/access.md')).toBe(personalAccessMd(ALI));
+  });
+
+  it('is found at the new path after the email changes, and at the legacy path when the move left it there', async () => {
+    const h = await harness();
+    await h.svc.ensurePersonalPlugin(ALI);
+    expect(await h.svc.ensurePersonalPlugin({ ...ALI, email: 'vega@newco.io' })).toMatchObject({
+      path: 'Plugins/personal/ali-u1-abcd',
+      created: false,
+    });
+
+    const legacy = await harness({
+      'Plugins/personal-u1-abcd/plugin.json': JSON.stringify({ name: 'personal-u1-abcd', displayName: 'My kit' }),
+      'Plugins/personal-u1-abcd/access.md': personalAccessMd(ALI),
+    });
+    expect(await legacy.svc.ensurePersonalPlugin(ALI)).toEqual({
+      folder: 'personal-u1-abcd',
+      path: 'Plugins/personal-u1-abcd',
+      skillsDir: 'Plugins/personal-u1-abcd/skills',
+      name: 'personal-u1-abcd',
+      displayName: 'My kit',
+      created: false,
+    });
+    expect(legacy.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('is made at the legacy path when a plugin already claims Plugins/personal, never inside it', async () => {
+    const h = await harness({
+      'Plugins/personal/plugin.json': JSON.stringify({ name: 'personal-tools' }),
+      'Plugins/personal/access.md': '---\nread:\n  - everyone\n---\n',
+    });
+    expect(await h.svc.ensurePersonalPlugin(ALI)).toMatchObject({ path: 'Plugins/personal-u1-abcd', created: true });
+  });
+});
+
+describe('the name personal under the plugins root is reserved', () => {
+  it('refuses a plugin created as personal, in any spelling, saying the name is reserved', async () => {
+    const h = await harness();
+    for (const name of ['personal', 'Personal', ' PERSONAL ', 'personal-x']) {
+      await expect(h.svc.createPlugin(ALI, name)).rejects.toMatchObject({
+        status: 422,
+        message: expect.stringContaining('reserved for personal folders'),
+      });
+    }
+    expect(isReservedPersonalPluginName('personalized')).toBe(false);
+    expect(await h.exists('Plugins/personal')).toBe(false);
+  });
+
+  it('refuses a move or a rename to Plugins/personal, and nothing below it', () => {
+    for (const dest of [`${KB}/Plugins/personal`, `${KB}/Plugins/Personal/`]) {
+      expect(() => assertRepoRootNameFree(dest, KB, 'Plugins'), dest).toThrow(/is reserved: the folder "personal"/);
+    }
+    expect(() => assertRepoRootNameFree(`${KB}/Plugins/personal/ali-u1/skills/x/SKILL.md`, KB, 'Plugins')).not.toThrow();
+    expect(() => assertRepoRootNameFree(`${KB}/KnowledgeBase/personal`, KB, 'Plugins')).not.toThrow();
+    // The deployment's own plugins root name decides.
+    expect(() => assertRepoRootNameFree(`${KB}/Extensions/personal`, KB, 'Extensions')).toThrow(/reserved/);
+  });
+});

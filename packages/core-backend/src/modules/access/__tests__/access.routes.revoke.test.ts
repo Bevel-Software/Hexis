@@ -4,14 +4,14 @@ import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 
 import type { IAccessControl, GrantSources } from '../access-control.interface.js';
-import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import type { AuthService } from '../../auth/auth.service.js';
-import type { VersionControlService } from '../../version-control/version-control.service.js';
-import type { VersionControlEventBus } from '../../version-control/event-bus.js';
+import type { WorkspaceService } from '../../workspace/index.js';
+import type { AuthService } from '../../auth/index.js';
+import type { VersionControlService, VersionControlEventBus } from '../../version-control/index.js';
+import type { ITreeWalker } from '../../../shared/fs.contract.js';
 import { createAccessRoutes } from '../access.routes.js';
+import { ADMIN_ROOT_WRITE_MESSAGE } from '../access-mutation.service.js';
 import { usersDbDouble } from './users-db-double.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { NodeFs } from '../../kb-fs/node-fs.js';
 
 /**
  * HTTP-level contract tests for the revoke route's CLASSIFICATION + MODE logic —
@@ -33,6 +33,7 @@ interface Stubs {
   acquireLock: ReturnType<typeof vi.fn>;
   releaseLock: ReturnType<typeof vi.fn>;
   releaseLockNoCommit: ReturnType<typeof vi.fn>;
+  releaseLockUntouched: ReturnType<typeof vi.fn>;
 }
 
 interface Harness {
@@ -124,15 +125,23 @@ async function makeHarness(opts: {
   const acquireLock = vi.fn(async () => ({ acquired: true, lock: {} }));
   const releaseLock = vi.fn(async () => undefined);
   const releaseLockNoCommit = vi.fn(async () => undefined);
+  const releaseLockUntouched = vi.fn(async () => undefined);
   const versionControlService = {
     getLock: vi.fn(async () => null),
     acquireLock,
     releaseLock,
     releaseLockNoCommit,
+    releaseLockUntouched,
   } as unknown as VersionControlService;
 
   const eventBus = { emit: vi.fn() } as unknown as VersionControlEventBus;
   const db = usersDbDouble();
+  // Only the roles admin's reference scan walks the tree; revoke never does,
+  // so a walk here fails the test instead of answering a silent empty tree.
+  const refuse = (): never => {
+    throw new Error('the revoke route must not walk the tree');
+  };
+  const noWalk: ITreeWalker = { walk: refuse, walkKb: refuse, walkFiles: refuse };
 
   const app = express();
   app.use(express.json());
@@ -140,7 +149,7 @@ async function makeHarness(opts: {
     (req as unknown as { userId: string }).userId = USER.id;
     next();
   });
-  app.use('/api', createAccessRoutes(accessControl, workspaceService, authService, authService, versionControlService, eventBus, db, testKbContext({ kbDirName: KB }), new NodeFs()));
+  app.use('/api', createAccessRoutes(accessControl, workspaceService, authService, authService, versionControlService, eventBus, db, testKbContext({ kbDirName: KB }), noWalk));
 
   const server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, () => resolve(s));
@@ -149,7 +158,7 @@ async function makeHarness(opts: {
   return {
     server,
     baseUrl: `http://127.0.0.1:${addr.port}`,
-    stubs: { files, canWrite, grantSources, acquireLock, releaseLock, releaseLockNoCommit },
+    stubs: { files, canWrite, grantSources, acquireLock, releaseLock, releaseLockNoCommit, releaseLockUntouched },
   };
 }
 
@@ -386,9 +395,12 @@ describe('POST /access/revoke — route classification + modes', () => {
       });
       expect(res.status).toBe(409);
       expect((await res.json()).kind).toBe('stale-ancestor');
-      // Lock acquired (the re-check is under the lock) then released WITHOUT commit.
+      // Lock acquired (the re-check is under the lock) then released WITHOUT
+      // commit AND without the reset to HEAD: the refusal wrote nothing, and
+      // a reset would discard an earlier change whose commit is still queued.
       expect(h.stubs.acquireLock).toHaveBeenCalledOnce();
-      expect(h.stubs.releaseLockNoCommit).toHaveBeenCalledOnce();
+      expect(h.stubs.releaseLockUntouched).toHaveBeenCalledOnce();
+      expect(h.stubs.releaseLockNoCommit).not.toHaveBeenCalled();
       expect(h.stubs.releaseLock).not.toHaveBeenCalled();
       expect(h.stubs.files.get(`${KB}/Sales/access.md`)).toContain('Admin'); // untouched
     });
@@ -411,7 +423,7 @@ describe('POST /access/revoke — route classification + modes', () => {
       expect(h.stubs.releaseLock).toHaveBeenCalledOnce();
     });
 
-    it('requires an ancestor in the body', async () => {
+    it('requires an ancestor in the body, and says so without naming the field', async () => {
       h = await makeHarness({ files: {} });
       const res = await revoke({
         path: `${KB}/Sales/Deal.md`,
@@ -420,6 +432,64 @@ describe('POST /access/revoke — route classification + modes', () => {
         mode: 'remove-from-parent',
       });
       expect(res.status).toBe(400);
+      const { error } = (await res.json()) as { error: string };
+      expect(error).toBe('Choose the folder to remove this access from, then try again.');
+      expect(error).not.toMatch(/ancestor|remove-from-parent/);
+      expect(h.stubs.acquireLock).not.toHaveBeenCalled();
+    });
+
+    describe('the workspace root as the ancestor', () => {
+      const ROOT_MD = `${KB}/access.md`;
+      const JUAN = { kind: 'user' as const, email: 'juan@bevel.software', displayName: 'Juan' };
+
+      // The dialog sends the root `access.md` with its file name stripped (`''`);
+      // the kbDir name is the other spelling of the same folder.
+      for (const ancestor of ['', KB]) {
+        it(`ancestor ${JSON.stringify(ancestor)} removes the grant from the root access.md`, async () => {
+          h = await makeHarness({
+            files: {
+              [ROOT_MD]: '---\nwrite:\n  - Admin\n  - Juan <juan@bevel.software>\n---\n',
+            },
+            grantSources: () => ({ write: [{ kind: 'ancestor', path: 'access.md' }] }),
+          });
+          const res = await revoke({
+            path: `${KB}/qa-rora/G`,
+            kind: 'folder',
+            principal: JUAN,
+            mode: 'remove-from-parent',
+            ancestor,
+          });
+          expect(res.status).toBe(200);
+          const root = h.stubs.files.get(ROOT_MD);
+          expect(root).not.toContain('juan@bevel.software');
+          expect(root).toContain('Admin');
+          // Gated on the ROOT's access.md.
+          expect(h.stubs.canWrite).toHaveBeenCalledWith(WS, USER.email, 'access.md');
+          expect(h.stubs.releaseLock).toHaveBeenCalledOnce();
+        });
+      }
+
+      it('refuses the Admin role with the admin-root-write message and leaves the root unchanged', async () => {
+        const rootContent = '---\nwrite:\n  - Admin\n---\n';
+        h = await makeHarness({
+          files: { [ROOT_MD]: rootContent },
+          grantSources: () => ({ write: [{ kind: 'ancestor', path: 'access.md' }] }),
+          roles: ['Admin'],
+        });
+        const res = await revoke({
+          path: `${KB}/qa-rora/G`,
+          kind: 'folder',
+          principal: { kind: 'role', role: 'Admin' },
+          mode: 'remove-from-parent',
+          ancestor: '',
+        });
+        expect(res.status).toBe(403);
+        const body = (await res.json()) as { error: string; kind: string };
+        expect(body.kind).toBe('admin-root-write');
+        expect(body.error).toBe(ADMIN_ROOT_WRITE_MESSAGE);
+        expect(h.stubs.files.get(ROOT_MD)).toBe(rootContent);
+        expect(h.stubs.releaseLock).not.toHaveBeenCalled();
+      });
     });
   });
 

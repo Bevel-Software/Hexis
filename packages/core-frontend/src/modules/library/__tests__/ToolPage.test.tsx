@@ -1,15 +1,14 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import {
-  WorkspaceContext,
-  type WorkspaceContextValue,
-} from '../../workspace/state/workspace.context';
-import { AdminContext } from '../../admin/state/admin.context';
-import { AuthContext, type AuthContextValue } from '../../auth/state/auth.context';
-import type { ToolSecrets } from '../../secrets-vault/services/tool-secrets.api';
+import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
+import { AdminContext } from '../../admin';
+import { AuthContext, type AuthContextValue } from '../../auth';
+import type { ToolSecrets } from '../../secrets-vault';
 import type { ToolManualDetail } from '../services/tools.api';
+import { EventBusProvider } from '../../version-control';
+import { standInEventStream, type EventStream } from '../../../__tests__/event-stream';
 
 /**
  * The page as a whole: what each URL state renders, the three signals that gate
@@ -27,7 +26,11 @@ const secretsMock = vi.hoisted(() => ({
   deleteAdminVar: vi.fn(),
   setOAuthClientSecret: vi.fn(),
 }));
-vi.mock('../../secrets-vault/services/tool-secrets.api', () => secretsMock);
+vi.mock('../../secrets-vault', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../secrets-vault')>()),
+  ...secretsMock,
+  startToolOAuth: vi.fn(),
+}));
 
 const toolsMock = vi.hoisted(() => ({
   getToolDetail: vi.fn(),
@@ -49,14 +52,17 @@ vi.mock('../services/library.api', () => ({
 // The page resolves the tool's plugin through `useLibrary()`. With an empty
 // catalog the folder name stands in as the label — which is what the frame
 // tests assert on — and the provider's own fetches stay out of the picture.
+const libraryReload = vi.hoisted(() => vi.fn());
 vi.mock('../state/library-data', () => ({
-  useLibrary: () => ({ pluginSummaries: [] }),
+  useLibrary: () => ({ pluginSummaries: [], reload: libraryReload }),
 }));
 
 const sourceMock = vi.hoisted(() => ({ readFileOnBranch: vi.fn() }));
-vi.mock('../../change-requests/services/change-requests.api', () => sourceMock);
+vi.mock('../../change-requests', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../change-requests')>()),
+  ...sourceMock,
+}));
 
-vi.mock('../../secrets-vault/services/connect.api', () => ({ startToolOAuth: vi.fn() }));
 vi.mock('../utils/navigate-external', () => ({ navigateExternal: vi.fn() }));
 
 import { ToolPage } from '../components/tool-page/ToolPage';
@@ -155,16 +161,16 @@ function wrap(children: ReactNode, isAdmin: boolean) {
   );
 }
 
-function renderPage({ slug = 'heyreach', isAdmin = false } = {}) {
+function renderPage({ slug = 'heyreach', isAdmin = false, live = false }: { slug?: string; isAdmin?: boolean; live?: boolean } = {}) {
+  const routes = (
+    <Routes>
+      <Route path="/skills-and-tools/tools/:slug" element={<ToolPage />} />
+      <Route path="/skills-and-tools" element={<div>Gallery</div>} />
+    </Routes>
+  );
   return render(
     <MemoryRouter initialEntries={[`/skills-and-tools/tools/${slug}`]}>
-      {wrap(
-        <Routes>
-          <Route path="/skills-and-tools/tools/:slug" element={<ToolPage />} />
-          <Route path="/skills-and-tools" element={<div>Gallery</div>} />
-        </Routes>,
-        isAdmin,
-      )}
+      {wrap(live ? <EventBusProvider>{routes}</EventBusProvider> : routes, isAdmin)}
       <LocationProbe />
     </MemoryRouter>,
   );
@@ -178,6 +184,7 @@ beforeEach(() => {
   libraryMock.listSkills.mockReset().mockResolvedValue([]);
   libraryMock.getSkill.mockReset().mockResolvedValue({ allowedTools: [] });
   sourceMock.readFileOnBranch.mockReset().mockResolvedValue(SOURCE);
+  libraryReload.mockClear();
 });
 
 describe('ToolPage: frame', () => {
@@ -708,5 +715,77 @@ describe('ToolPage: source', () => {
       'Plugins/GTM/mcp.json',
     );
     expect(document.querySelector('pre')!.textContent).toBe(MCP_JSON);
+  });
+});
+
+/**
+ * Someone else deleted the tool's file while its page is open: the page says
+ * so, with the same notice as a file deleted in Knowledge, instead of the old
+ * page until a reload.
+ */
+describe('ToolPage: deleted elsewhere', () => {
+  const TOOL_FILE = 'knowledge-base/Plugins/GTM/heyreach.tool';
+  /** What the server answers to the re-read of the tool's file, and each re-read the page asked for. */
+  let fileStatus = 200;
+  const fileReads: string[] = [];
+  let stream: EventStream;
+  beforeEach(() => {
+    fileStatus = 200;
+    fileReads.length = 0;
+    stream = standInEventStream((url) => {
+      const { pathname, searchParams } = new URL(url, 'http://kb.test');
+      if (!pathname.endsWith('/file')) return undefined;
+      fileReads.push(`${pathname}?path=${searchParams.get('path')}`);
+      return new Response(JSON.stringify({ content: SOURCE }), { status: fileStatus });
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  /**
+   * Someone else's change to the tool's file, sent until the page has re-read
+   * it. The heading is in the DOM once React commits, which can be before the
+   * effect that subscribes to the stream has run; an event sent then reaches
+   * nobody.
+   */
+  async function changedElsewhere() {
+    await screen.findByRole('heading', { name: 'heyreach', level: 1 });
+    await waitFor(async () => {
+      await act(async () =>
+        stream.emit({
+          kind: 'file-changed',
+          workspaceId: 'target-company-state',
+          branch: 'target-company-state',
+          path: TOOL_FILE,
+          newSha: 'abc',
+          byUserId: 'u2',
+          byUserName: 'Dana',
+        }),
+      );
+      expect(fileReads).not.toHaveLength(0);
+    });
+  }
+
+  it('says the tool was deleted, by whom, and Close lands on Skills & Tools', async () => {
+    fileStatus = 404;
+    renderPage({ live: true });
+    await changedElsewhere();
+
+    expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
+    expect(screen.getByRole('alert').closest('p')).toHaveTextContent(
+      'heyreach.tool was deleted from target-company-state by Dana just now.',
+    );
+    expect(fileReads).toContain(`/api/workspace/target-company-state/file?path=${TOOL_FILE}`);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(libraryReload).toHaveBeenCalled();
+    expect(await screen.findByText('Gallery')).toBeInTheDocument();
+  });
+
+  it('stays on the tool when its file was changed, not deleted', async () => {
+    renderPage({ live: true });
+    await changedElsewhere();
+
+    expect(screen.queryByText('This file was deleted')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'heyreach', level: 1 })).toBeInTheDocument();
   });
 });

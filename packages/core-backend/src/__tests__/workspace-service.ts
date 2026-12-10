@@ -3,11 +3,14 @@ import { NodeGitRunner } from '../modules/version-control/git/node-git-runner.js
 import type { IGitRunner } from '../shared/git.contract.js';
 import type { ITreeWalker } from '../shared/fs.contract.js';
 import type { KbContext } from '../shared/kb-context.js';
+import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { KbRepository, repositoryDirFor } from '../modules/workspace/kb-repository.js';
 import type { IKbRepository } from '../modules/workspace/kb-repository.contract.js';
 import { WorkspaceService } from '../modules/workspace/workspace.service.js';
 import { KbStartupRunner, type KbStartupRunnerOptions } from '../modules/workspace/startup/kb-startup-runner.js';
 import { recordTestRepositoryRoot } from './test-repositories.js';
+import { TemplateFilesStep } from '../modules/workspace/startup/steps/template-files.step.js';
+import { realDisk } from './real-disk.js';
 
 /**
  * The repository a suite's services share when it builds them by hand: one
@@ -49,7 +52,19 @@ export function newWorkspaceService(
   return new WorkspaceService(
     workspacesRoot,
     kbRepoUrl,
-    kb,
+    // A suite that names no layout gets the default one, as a fresh deployment
+    // does. Read THROUGH `kb`, never copied: a context's names are getters.
+    'layout' in kb
+      ? (kb as Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout'>)
+      : {
+          get kbDirName() {
+            return kb.kbDirName;
+          },
+          get defaultBranch() {
+            return kb.defaultBranch;
+          },
+          layout: DEFAULT_KB_LAYOUT,
+        },
     disk,
     gitRunner,
     setAsideRoot,
@@ -66,4 +81,14 @@ export function newKbStartupRunner(
     ...opts,
     repository: opts.repository ?? testKbRepository(opts.workspacesRoot, opts.kbDirName, opts.kbRepoUrl, opts.gitRunner),
   });
+}
+
+/**
+ * The startup step that writes the template's files into the knowledge base,
+ * over the real disk, as the composition root builds it
+ * (`core/create-core-services.ts`). A suite outside the workspace module that
+ * runs the real initialization phase takes it from here.
+ */
+export function templateFilesStep(kb: KbContext): TemplateFilesStep {
+  return new TemplateFilesStep(realDisk(), kb);
 }

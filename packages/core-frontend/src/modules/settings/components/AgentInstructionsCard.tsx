@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import { AdminContext } from '../../admin';
 import { WorkspaceContext } from '../../workspace';
@@ -15,6 +15,8 @@ import {
   type AgentInstructions,
   type EditableAgentDescription,
 } from '../services/agent-instructions.api';
+import { unsavedStatus, type RowStatusText } from '../../setup';
+import { MoreRow } from '../../../shared/mcp';
 
 type State =
   | { status: 'loading' }
@@ -47,18 +49,22 @@ const DESCRIPTION_MARKDOWN =
  * can change it); the admin's description is the centrepiece, with its count
  * against the cap right beside it.
  *
- * The last of core's sections on the Deployment page, below the settings form
- * (a distribution's own panel, when one is registered, stays below it): it
- * applies to every connection
- * type, and it is a workspace setting, not part of anyone's own setup, so it
- * stays off the page each member opens to connect their agent.
+ * A closed row at the foot of "Connect your agent" on External agent access,
+ * the page every member opens to connect an agent: what a connected agent
+ * starts with is said where agents are connected. Everyone reads it there;
+ * only an admin gets Edit. It is a line of the card, as the card's other
+ * closed rows are, with its saved status beside the title while it is closed
+ * (beside the text itself the status would say it twice). Spacing is the
+ * card's (`className`).
  *
  * Both contexts are read WITHOUT their hooks' provider guard: the page renders
  * in tests and in shells that mount no admin or workspace provider, and a
  * card that throws there would take the whole page with it. Absent admin
  * context means no Edit action; absent `kbDirName` means no Edit action yet.
  */
-export function AgentInstructionsCard() {
+export function AgentInstructionsCard({ className }: { className?: string }) {
+  /** The row is named by its title alone: the status is what it says, not what it is. */
+  const titleId = useId();
   const isAdmin = useContext(AdminContext)?.isAdmin ?? false;
   const kbDirName = useContext(WorkspaceContext)?.kbDirName ?? null;
   const [state, setState] = useState<State>({ status: 'loading' });
@@ -155,29 +161,50 @@ export function AgentInstructionsCard() {
   const openCommentInSource = editor !== null && sourceHasUnterminatedComment(editor.source);
   const nothingToSave = editor !== null && editor.value === editor.description && !openCommentInSource;
 
+  /** What is saved: said once it is known, nothing while it loads or failed to. */
+  const savedStatus: RowStatusText | null =
+    state.status === 'ready'
+      ? {
+          text: state.data.preamble.trim()
+            ? 'Includes your description of the knowledge base'
+            : 'Optional, no description of the knowledge base',
+        }
+      : null;
+  /** An edit still in the editor, as every other row says it once closed. */
+  const unsaved = editor !== null && editor.value !== editor.description;
+
+  const status = savedStatus && unsaved ? unsavedStatus(savedStatus) : savedStatus;
+
   const displayedPreambleChars = editor ? editor.value.trim().length : state.status === 'ready' ? state.data.preambleChars : 0;
   const displayedPreambleTruncated = editor ? displayedPreambleChars > PREAMBLE_CAP : state.status === 'ready' && state.data.truncated;
   return (
-    <section
-      className="mt-12 space-y-3"
-      aria-labelledby="agent-instructions-title"
+    <MoreRow
+      className={className}
       data-testid="agent-instructions-section"
+      aria-labelledby={titleId}
+      summary={
+        // One run of text, so a long status wraps under the title on a narrow card.
+        <span className="min-w-0">
+          <span id={titleId}>What agents are told</span>
+          {status && (
+            <span
+              data-testid="row-status"
+              className={`ml-2 text-meta group-open/more:hidden ${status.waits ? 'text-ink' : 'text-ink-faint'}`}
+            >
+              {status.waits && (
+                <span
+                  aria-hidden
+                  data-testid="row-status-dot"
+                  className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-wait align-middle"
+                />
+              )}
+              {status.text}
+            </span>
+          )}
+        </span>
+      }
     >
-      <div className="flex items-center justify-between gap-3">
-        <h2 id="agent-instructions-title" className="text-label uppercase text-ink-faint">
-          What agents are told
-        </h2>
-        {canEdit && !editor && (
-          <Button
-            size="sm"
-            leadingIcon={<Pencil size={12} />}
-            onClick={() => void beginEdit()}
-            disabled={editBusy !== null}
-          >
-            {editBusy === 'loading' ? 'Loading editor…' : 'Edit description'}
-          </Button>
-        )}
-      </div>
+    <div className="space-y-3">
       <p className="text-meta leading-normal text-ink-muted">
         Every agent that connects gets this at the start of each session, whatever it may read in the repository. A
         fixed platform message goes first, then your description of what is here.
@@ -293,6 +320,20 @@ export function AgentInstructionsCard() {
           </div>
         </div>
       )}
-    </section>
+      {/* The section's own action, at the end of the row on the right. */}
+      {canEdit && !editor && (
+        <div className="flex justify-end">
+          <Button
+            size="sm"
+            leadingIcon={<Pencil size={12} />}
+            onClick={() => void beginEdit()}
+            disabled={editBusy !== null}
+          >
+            {editBusy === 'loading' ? 'Loading editor…' : 'Edit description'}
+          </Button>
+        </div>
+      )}
+    </div>
+    </MoreRow>
   );
 }

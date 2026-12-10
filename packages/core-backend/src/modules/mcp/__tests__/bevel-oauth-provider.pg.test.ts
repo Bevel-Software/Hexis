@@ -1,14 +1,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { InvalidGrantError, InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { BevelOAuthProvider } from '../oauth/bevel-oauth-provider.js';
-import { closeDb, createDb, type Database } from '../../database/connection.js';
-import { agentConnections, oauthClients, oauthTokens, users } from '../../database/core-schema.js';
-import { coreMigrationsDir } from '../../../assets.js';
-import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, scratchDatabaseUrl } from '../../../__tests__/pg-scratch.js';
+import { agentConnections, oauthClients, oauthTokens, users, type Database } from '../../database/index.js';
+import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
 
 /**
  * The provider mints its tokens from `randomBytes`. One case below needs a
@@ -45,13 +42,13 @@ const HOUR = 60 * 60_000;
 
 describe.skipIf(!PG_ADMIN_URL)('refresh-token rotation, on a real Postgres', () => {
   let db: Database;
+  let close: () => Promise<void>;
   let provider: BevelOAuthProvider;
 
   beforeAll(async () => {
-    // A handle that holds a personal-data key, as the application's does:
-    // the seeded person's email and name are encrypted columns.
-    db = createDb(await scratchDatabaseUrl('hexis_oauth'), { piiKey: randomBytes(32).toString('base64') });
-    await migrate(db, { migrationsFolder: coreMigrationsDir() });
+    // The fixture's handle holds a personal-data key, as the application's
+    // does: the seeded person's email and name are encrypted columns.
+    ({ db, close } = await openMigratedScratchDb('hexis_oauth'));
     provider = new BevelOAuthProvider({
       db,
       crypto: null,
@@ -62,7 +59,7 @@ describe.skipIf(!PG_ADMIN_URL)('refresh-token rotation, on a real Postgres', () 
   }, PG_TEST_TIMEOUT);
 
   afterAll(async () => {
-    await closeDb(db);
+    await close?.();
     await dropScratchDatabases();
   }, PG_TEST_TIMEOUT);
 
@@ -250,6 +247,54 @@ describe.skipIf(!PG_ADMIN_URL)('refresh-token rotation, on a real Postgres', () 
     // Its one replay is still owed.
     const loser = await provider.exchangeRefreshToken(client, refresh);
     expect(loser.refresh_token).not.toBe(winner.refresh_token);
+  }, PG_TEST_TIMEOUT);
+
+  it('a first sign-in whose token insert fails leaves no connection behind, and the next sign-in makes it', async () => {
+    // A sign-in finds or makes its connection in the transaction that inserts
+    // its pair. The database refuses the insert as in the case above (the
+    // minted access token's hash is one a seeded row already holds), and the
+    // connection made a statement earlier is rolled back with it.
+    const [person] = await db
+      .insert(users)
+      .values({ email: 'first@example.com', emailBidx: 'first@example.com', name: 'first' })
+      .returning({ id: users.id });
+    const client: OAuthClientInformationFull = {
+      client_id: 'client-first',
+      redirect_uris: ['https://agent.example.com/callback'],
+      token_endpoint_auth_method: 'none',
+    };
+    await db.insert(oauthClients).values({ clientId: client.client_id, redirectUris: client.redirect_uris });
+    const collider = Buffer.alloc(32, 9);
+    const { client: other, refresh: otherRefresh } = await seed('first-collider');
+    await db.insert(oauthTokens).values({
+      accessTokenHash: sha256(PREFIX + collider.toString('base64url')),
+      refreshTokenHash: sha256(`${PREFIX}r_first-collider-pair`),
+      clientId: other.client_id,
+      userId: (await rowOf(otherRefresh))!.userId,
+      scope: 'mcp',
+      expiresAt: new Date(Date.now() + HOUR),
+    });
+    /** A code as the consent step issues one, and its exchange at the token endpoint. */
+    const signIn = async () => {
+      const { redirectTo } = await provider.issueAuthCode(person!.id, { c: client.client_id, r: client.redirect_uris[0]!, cc: 'challenge' });
+      const code = new URL(redirectTo).searchParams.get('code')!;
+      return () => provider.exchangeAuthorizationCode(client, code);
+    };
+    const connections = () => db.select().from(agentConnections).where(eq(agentConnections.userId, person!.id));
+
+    const failing = await signIn();
+    forcedRandom.bytes = collider;
+    try {
+      await expectRefusedByUniqueIndex(failing());
+    } finally {
+      forcedRandom.bytes = null;
+    }
+    expect(await connections()).toEqual([]);
+    expect(await db.select().from(oauthTokens).where(eq(oauthTokens.userId, person!.id))).toEqual([]);
+
+    // The same sign-in with nothing in its way makes the one connection.
+    await expect((await signIn())()).resolves.toMatchObject({ token_type: 'Bearer' });
+    expect(await connections()).toHaveLength(1);
   }, PG_TEST_TIMEOUT);
 
   it("a revoke ends a retired pair's access token at once, hour or no hour", async () => {

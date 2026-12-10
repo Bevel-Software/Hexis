@@ -127,6 +127,13 @@ export interface AuditPrincipal {
   keyKind?: string;
   /** When the key was created / the agent connected / the page first called a tool. Epoch ms. */
   createdAt: number;
+  /**
+   * When its newest recorded event happened (a tool call, a skill read, a
+   * meta-tool run), epoch ms; null when it has none on record. Connecting,
+   * listing tools or refreshing a sign-in records no event, so none of them
+   * counts. Events past the retention window are pruned, so a principal whose
+   * only calls were pruned reads null again.
+   */
   lastUsedAt: number | null;
   revokedAt: number | null;
   /** Who ended it, once revoked: the owner, or an admin. */
@@ -213,6 +220,19 @@ export interface IAgentConnectionStatus {
   lastAgentUse(userId: string): Promise<AgentUse | null>;
 }
 
+/**
+ * When each of one person's keys last made a recorded call, computed as the
+ * Audit log computes its "last used", for a page outside this module that
+ * lists the same keys.
+ */
+export interface IAgentLastCalls {
+  /**
+   * Newest event instant (epoch ms) of each named key of that person; a key
+   * with no event on record is absent. Only those keys' events are read.
+   */
+  lastCalls(userId: string, keyIds: readonly string[]): Promise<Map<string, number>>;
+}
+
 export class AuditPrincipalNotFoundError extends Error {
   constructor() {
     super('No such agent');
@@ -233,24 +253,4 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export function isUuid(value: string): boolean {
   return UUID_RE.test(value);
-}
-
-/**
- * The retention window's one rule, shared by the setting's validator and the
- * runtime reader. A positive whole number of days is the window; blank,
- * zero or a negative number is "keep forever" — the deployment's choice,
- * made the same way whether typed on the Deployment page or set through
- * `AUDIT_RETENTION_DAYS`. Anything else is not a window at all: the
- * validator refuses the save, and the reader, which cannot refuse, keeps
- * everything and says so.
- */
-export type RetentionWindow = { days: number } | 'forever';
-
-/** The window a retention setting names, or null when it names none this rule accepts. */
-export function parseRetentionWindow(raw: string): RetentionWindow | null {
-  const trimmed = raw.trim();
-  if (trimmed === '') return 'forever';
-  if (!/^-?\d+$/.test(trimmed)) return null;
-  const n = Number(trimmed);
-  return n > 0 ? { days: n } : 'forever';
 }

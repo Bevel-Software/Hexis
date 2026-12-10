@@ -6,7 +6,7 @@ import { createFileReaderRegistry } from '../../workspace/file-readers/file-read
 import type { DocExtractOutcome, DocExtractService } from '../../workspace/file-readers/doc-extract.service.js';
 import { makeRolesYamlWriteValidator } from '../../access-model/roles-yaml-guard.js';
 import { testKbContext, TEST_BRANCH_MODEL } from '../../../__tests__/kb-context.js';
-import { EmbedService } from '../embed.service.js';
+import { EmbedService, createEmbedSealCrypto } from '../embed.service.js';
 import { EmbedLockedError } from '../embed.errors.js';
 
 /**
@@ -85,6 +85,7 @@ function build() {
     { getUserId: async () => null } as never,
     createFileReaderRegistry(noDocExtract()),
     makeRolesYamlWriteValidator(KB),
+    createEmbedSealCrypto('s'),
   );
   return { service, workspaceService, versionControlService };
 }

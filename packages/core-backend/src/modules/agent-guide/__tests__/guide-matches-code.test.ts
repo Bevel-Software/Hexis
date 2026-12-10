@@ -6,7 +6,7 @@ import {
   FIXED_PLATFORM_FILE_NAMES,
   HEXIS_EXTENSION_NS,
   HEXIS_TOOLS_DIR,
-  PERSONAL_PLUGIN_PREFIX,
+  PERSONAL_DIR,
   WORKFLOWS_DIR,
   PLUGIN_MANIFEST_FILE,
   PLUGIN_MCP_FILE,
@@ -57,8 +57,6 @@ const NOT_THE_REGISTRYS: Readonly<Record<string, string>> = {
   image_omitted: 'the stub a chained image read yields',
   // Words about identifiers, and example identifiers in the manual format.
   snake_case: 'a naming style',
-  serper_everyone: 'an example manual id',
-  serper_finance: 'an example manual id',
   // `.tool` and `plugin.json` fields: the file formats, not tool schemas.
   access_type: 'a Google sign-in parameter, in an `authParams` example',
   tool_call_template: 'a `.tool` field',
@@ -82,6 +80,8 @@ const NOT_THE_REGISTRYS: Readonly<Record<string, string>> = {
   callToolChain: '`window.bevel.tools` member',
   uploadFile: '`window.bevel.tools` member',
   getElementById: 'a DOM API',
+  innerHTML: 'a DOM API',
+  addEventListener: 'a DOM API',
   preventDefault: 'a DOM API',
   localStorage: 'a browser API',
   sessionStorage: 'a browser API',
@@ -214,7 +214,8 @@ describe('the guide names the folders and files kb-layout.ts defines', () => {
     expect(named.filter((part) => !parts.has(part)), 'a plugin part kb-layout.ts does not define').toEqual([]);
     expect([...parts].filter((part) => !named.includes(part)), 'a plugin part the guide never lays out').toEqual([]);
     expect(raw).toContain(`<Plugin>/${HEXIS_TOOLS_DIR}/`);
-    expect(raw).toContain(`{{pluginsDir}}/${PERSONAL_PLUGIN_PREFIX}<id>/`);
+    expect(raw).toContain(`{{pluginsDir}}/${PERSONAL_DIR}/<email part>-<id>/`);
+    expect(raw).toContain(`{{knowledgeBaseDir}}/${PERSONAL_DIR}/<email part>-<id>/`);
   });
 
   it('names the platform files and reserved folders by their defined names', async () => {

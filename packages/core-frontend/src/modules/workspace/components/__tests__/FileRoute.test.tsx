@@ -28,7 +28,6 @@ import {
   type HydrateResult,
 } from '../../state/workspace.context';
 import { makeWorkspaceFixture } from '../../__tests__/testFixtures';
-import { ReviewContext, type ReviewContextValue } from '../../../review/state/review.context';
 import { AuthContext, type AuthContextValue } from '../../../auth';
 import { AppRegistryContext, makeRegistry, type AppDef } from '../../../../core/registry';
 
@@ -111,6 +110,12 @@ function LocationProbe() {
   );
 }
 
+/** The browser's Back. */
+function BackProbe() {
+  const navigate = useNavigate();
+  return <button type="button" aria-label="back" onClick={() => navigate(-1)} />;
+}
+
 /** Stands in for a file-tree click: navigates to a clean file URL. */
 function TreeClickProbe() {
   const navigate = useNavigate();
@@ -148,6 +153,8 @@ function renderAt(
     state?: unknown;
     /** Apps in the registry — the ones whose `roots` claim top-level folders. */
     apps?: AppDef[];
+    /** The page the history holds before `url`, for Back to return to. */
+    from?: string;
   } = {},
 ): {
   workspace: WorkspaceContextValue;
@@ -169,21 +176,6 @@ function renderAt(
       ? { ...ws, workspaceBranch: git.status?.branch ?? null }
       : ws;
   let workspace = onStatusBranch(opts.workspace ?? makeWorkspace());
-  const review: ReviewContextValue = {
-    session: null,
-    selectedPath: null,
-    fileDiff: null,
-    isLoadingDiff: false,
-    lastError: null,
-    isLoading: false,
-    refresh: async () => {},
-    selectPath: async () => {},
-    acceptOne: async () => {},
-    rejectOne: async () => {},
-    acceptAll: async () => {},
-    rejectAll: async () => {},
-    clearError: () => {},
-  };
   const auth: AuthContextValue = {
     user: null,
     token: null,
@@ -199,9 +191,7 @@ function renderAt(
       <AuthContext.Provider value={auth}>
         <WorkspaceContext.Provider value={workspace}>
           <GitContext.Provider value={git}>
-            <ReviewContext.Provider value={review}>
-                {children}
-            </ReviewContext.Provider>
+            {children}
           </GitContext.Provider>
         </WorkspaceContext.Provider>
       </AuthContext.Provider>
@@ -210,12 +200,18 @@ function renderAt(
   }
 
   const tree = () => (
-    <MemoryRouter initialEntries={[opts.state === undefined ? url : { pathname: url, state: opts.state }]}>
+    <MemoryRouter
+      initialEntries={[
+        ...(opts.from === undefined ? [] : [opts.from]),
+        opts.state === undefined ? url : { pathname: url, state: opts.state },
+      ]}
+    >
       <Tree>
         <Routes>
           <Route path="/workspace/:branch/*" element={<FileRoute canonicalize={opts.canonicalize} />} />
         </Routes>
         <LocationProbe />
+        <BackProbe />
         <TreeClickProbe />
         <SameBranchClickProbe />
       </Tree>
@@ -276,12 +272,16 @@ describe('FileRoute: the canonical id URL', () => {
 
   it('keeps the query across the swap, so a link that asked for full screen still has it on the id URL', async () => {
     routesMock.fetchNodeId.mockResolvedValue('web_search');
+    // The id names the open file both ways, as the backend answers it: without
+    // this the id URL never resolves back, and the page leaves the viewer for
+    // "Opening web_search…" at a moment that depends on the machine's speed.
+    routesMock.fetchNodeWorkspacePath.mockResolvedValue(PATH);
     renderAt(`/workspace/main/${PATH}?fullscreen=1`, openOn());
     await waitFor(() =>
       expect(screen.getByLabelText('pathname')).toHaveTextContent('/workspace/main/web_search'),
     );
     expect(screen.getByLabelText('search')).toHaveTextContent('?fullscreen=1');
-    expect(screen.getByTestId('exit-full-screen')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('exit-full-screen')).toBeInTheDocument());
   });
 
   it('keeps the path URL when canonicalising is off — the Library frame renders it there, and an id URL is no library location', async () => {
@@ -1162,5 +1162,130 @@ describe('FileRoute: ?trace=files diagnostics', () => {
 
     await waitFor(() => expect(hydrateTabs).toHaveBeenCalled());
     expect(traceCalls(info)).toHaveLength(0);
+  });
+});
+
+/**
+ * Someone else deleted the file on screen. The workspace marks its tab
+ * (`OpenTab.deletedBy`) and the page says so in the file's place, instead of
+ * the file as it was before the delete, or "Opening…" for a file that is gone.
+ */
+describe('FileRoute: a file deleted elsewhere', () => {
+  const FOO = 'Knowledge/Foo.md';
+  const URL = `/workspace/alice%2Fdraft/${FOO}`;
+  const hydrateTabs = () =>
+    vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult({ surviving: [FOO] }));
+  const deletedTab = (overrides: Partial<OpenTab> = {}, name: string | null = 'Dana'): OpenTab => ({
+    ...makeTab({ path: FOO, ...overrides }),
+    ...('content' in overrides ? { content: overrides.content as string } : {}),
+    deletedBy: { name, at: Date.now() },
+  });
+
+  it('says the file was deleted, by whom, in place of the stale file', async () => {
+    const tab = deletedTab();
+    renderAt(URL, { workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, hydrateTabs: hydrateTabs() }) });
+
+    expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
+    // Announced: the notice can replace the page the person is reading.
+    expect(screen.getByRole('alert')).toHaveTextContent(/^Foo\.md was deleted from alice\/draft by Dana$/);
+    expect(screen.getByRole('alert').closest('p')).toHaveTextContent('Foo.md was deleted from alice/draft by Dana just now.');
+    expect(screen.queryByText(`content:${FOO}`)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Copy edits/)).not.toBeInTheDocument();
+  });
+
+  it('names nobody when the delete came with no name, such as a pull from the repository host', async () => {
+    const tab = deletedTab({}, null);
+    renderAt(URL, { workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, hydrateTabs: hydrateTabs() }) });
+
+    expect(await screen.findByText(/was deleted from/)).toHaveTextContent('Foo.md was deleted from alice/draft.');
+  });
+
+  it('keeps unsaved edits on screen with Copy edits, since they exist nowhere else', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      const tab = deletedTab({ content: 'my new paragraph', savedContent: 'old', isDirty: true });
+      renderAt(URL, { workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, hydrateTabs: hydrateTabs() }) });
+
+      expect(await screen.findByLabelText('Your unsaved edits')).toHaveTextContent('my new paragraph');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Copy edits' }));
+      });
+      expect(writeText).toHaveBeenCalledWith('my new paragraph');
+      expect(screen.getByRole('status')).toHaveTextContent('Edits copied.');
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('says Copy edits did not land when the browser refuses the clipboard, and keeps the edits on screen', async () => {
+    const writeText = vi.fn(async () => {
+      throw new Error('denied');
+    });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      const tab = deletedTab({ content: 'my new paragraph', savedContent: 'old', isDirty: true });
+      renderAt(URL, { workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, hydrateTabs: hydrateTabs() }) });
+
+      await screen.findByLabelText('Your unsaved edits');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Copy edits' }));
+      });
+      expect(writeText).toHaveBeenCalledWith('my new paragraph');
+      expect(screen.getByRole('status')).toHaveTextContent("Couldn't copy: select the text above instead.");
+      expect(screen.getByRole('status')).not.toHaveTextContent('Edits copied.');
+      expect(screen.getByLabelText('Your unsaved edits')).toHaveTextContent('my new paragraph');
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('shows the notice, not "Opening…", for a marked tab whose bytes are gone', async () => {
+    const tab = { ...deletedTab(), content: null } as unknown as OpenTab;
+    renderAt(URL, {
+      workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, openFileContent: null, hydrateTabs: hydrateTabs() }),
+    });
+
+    expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
+    expect(screen.queryByText(/Opening/)).not.toBeInTheDocument();
+  });
+
+  it('Close closes the tab without asking again and lands on the tab that is left, replacing the entry', async () => {
+    const tab = deletedTab({ content: 'my new paragraph', savedContent: 'old', isDirty: true });
+    const closeTab = vi.fn<WorkspaceContextValue['closeTab']>(async () => ({
+      closed: true,
+      newActivePath: 'Knowledge/Bar.md',
+    }));
+    const BEFORE = '/workspace/alice%2Fdraft/Knowledge/Before.md';
+    renderAt(URL, {
+      from: BEFORE,
+      workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, closeTab, hydrateTabs: hydrateTabs() }),
+    });
+
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
+    });
+    expect(closeTab).toHaveBeenCalledWith(tab, { skipConfirm: true });
+    await waitFor(() =>
+      expect(screen.getByLabelText('pathname')).toHaveTextContent('/workspace/alice%2Fdraft/Knowledge/Bar.md'),
+    );
+    // Back skips the deleted file: its entry was replaced, not left behind.
+    act(() => {
+      fireEvent.click(screen.getByLabelText('back'));
+    });
+    expect(screen.getByLabelText('pathname').textContent).toBe(BEFORE);
+  });
+
+  it('Close of the last tab lands on Knowledge home on the same branch', async () => {
+    const tab = deletedTab();
+    const closeTab = vi.fn<WorkspaceContextValue['closeTab']>(async () => ({ closed: true, newActivePath: null }));
+    renderAt(URL, {
+      workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, closeTab, hydrateTabs: hydrateTabs() }),
+    });
+
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
+    });
+    await waitFor(() => expect(screen.getByLabelText('pathname').textContent).toBe('/workspace/alice%2Fdraft'));
   });
 });

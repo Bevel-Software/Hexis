@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { declineButton } from './decline-button';
 import type { FileApprovalState, PullRequestSummary } from '@bevel-software/platform-shared';
 
 /**
@@ -136,6 +137,19 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
     // The waiting line takes the button's place — naming who is being waited on.
     expect(await screen.findByText('Waiting on Admin')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument();
+  });
+
+  it('hides Apply when the viewer may approve a moved file but their approval leaves it waiting', async () => {
+    // The source folder's owner: theirs to approve, as the source's consent,
+    // while the destination's owners still have to approve.
+    detailMock.fetchPrDetail.mockResolvedValue(
+      detailWith([approval({ viewerCanApprove: true, viewerApprovalLeavesWaiting: true })]),
+    );
+    render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
+    // Asked for their approval, and offered no Apply it would not complete.
+    expect(await screen.findByText('Your approval is needed on 1 file')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Bypass approval and apply' })).not.toBeInTheDocument();
   });
 
   it('all files approved → plain Apply; approvable-but-unapproved → Bypass approval and apply', async () => {
@@ -418,7 +432,7 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
     const onResolved = vi.fn();
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={onResolved} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Decline this file' }));
+    fireEvent.click(await declineButton());
     fireEvent.click(screen.getByRole('button', { name: 'Really decline this file?' }));
 
     await waitFor(() => expect(approvalsApi.revertPrFile).toHaveBeenCalledWith(12, 'Docs/a.md'));
@@ -437,7 +451,7 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
     approvalsApi.revertPrFile.mockReset();
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Decline this file' }));
+    fireEvent.click(await declineButton());
     expect(screen.getByRole('button', { name: 'Really decline this file?' })).toBeInTheDocument();
     fireEvent.click(screen.getByTitle('Docs/b.md'));
     expect(await screen.findByRole('button', { name: 'Decline this file' })).toBeInTheDocument();
@@ -445,9 +459,35 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
 
     // Back on the first file: still disarmed, so one click only arms again.
     fireEvent.click(screen.getByTitle('Docs/a.md'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Decline this file' }));
+    fireEvent.click(await declineButton());
     expect(screen.getByRole('button', { name: 'Really decline this file?' })).toBeInTheDocument();
     expect(approvalsApi.revertPrFile).not.toHaveBeenCalled();
+  });
+
+  it('offers a moved file’s source writer Approve but neither Decline nor Revert file…', async () => {
+    // They may approve the move (the source's consent) but not write where it
+    // lands, and declining restores that path: the route would answer 403.
+    detailMock.fetchPrDetail.mockResolvedValue(
+      detailWith([approval({ viewerCanApprove: true, viewerApprovalLeavesWaiting: true, viewerCanDecline: false })]),
+    );
+    render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
+    expect(await screen.findByRole('button', { name: 'Approve this file' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Decline this file' })).not.toBeInTheDocument();
+    fireEvent.contextMenu(screen.getByTitle('Docs/a.md'));
+    expect(screen.queryByRole('menuitem', { name: 'Revert file…' })).not.toBeInTheDocument();
+  });
+
+  it('offers a moved file’s destination writer Decline alone, at the row’s right edge, before the source is settled', async () => {
+    // They may write where it lands, so declining is theirs; approving waits
+    // on the previous path's owners. With no Approve beside it, Decline takes
+    // the right edge itself.
+    detailMock.fetchPrDetail.mockResolvedValue(
+      detailWith([approval({ viewerCanApprove: false, viewerCanDecline: true })]),
+    );
+    render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
+    const decline = await screen.findByRole('button', { name: 'Decline this file' });
+    expect(screen.queryByRole('button', { name: 'Approve this file' })).not.toBeInTheDocument();
+    expect(decline).toHaveClass('ml-auto');
   });
 
   it('offers no Decline to a viewer who cannot approve the file', async () => {

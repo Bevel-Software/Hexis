@@ -5,10 +5,10 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import type { WorkspaceService } from '../../../workspace/workspace.service.js';
+import type { WorkspaceService } from '../../../workspace/index.js';
 import { VersionControlHooks } from '../../version-control-hooks.js';
 import { GitService } from '../git.service.js';
-import { WorkspaceMutex } from '../../../kb-fs/mutex.js';
+import { WorkspaceMutex } from '../../../kb-fs/index.js';
 
 /**
  * Every git process the service starts, by argv, so a test can say what a
@@ -20,7 +20,9 @@ const { spawnLog } = vi.hoisted(() => ({ spawnLog: [] as string[][] }));
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   const spawn = ((file: string, args: string[], options: unknown) => {
+    // In a checkout git is started under the checkout's flock: `flock -s <git dir>/. git …`.
     if (file === 'git') spawnLog.push(args ?? []);
+    else if (file === 'flock') spawnLog.push(args.slice(args.indexOf('git') + 1));
     return (actual.spawn as unknown as (...a: unknown[]) => unknown)(file, args, options);
   }) as unknown as typeof actual.spawn;
   return { ...actual, spawn };

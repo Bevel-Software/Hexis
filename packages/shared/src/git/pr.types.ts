@@ -217,20 +217,27 @@ export interface FileApprovalEntry {
  * Per-file approval state the PR viewer needs to render the approval badge,
  * the Approve button, and the merge gate.
  *
- * `eligibleApprovers` lists everyone who could approve this file at the PR
- * head SHA, derived from the access tree (`roles.yaml` + `access.md`). A
- * file is approved when any non-author user holding one of those roles (or
- * directly named) submits a non-stale approval. The built-in role `everyone`
- * means any signed-in approver is eligible.
+ * `eligibleApprovers` lists everyone who could approve this file, derived
+ * from the access tree (`roles.yaml` + `access.md`) at `origin/<baseBranch>`,
+ * the request's target — never its head, which its author could edit. A file
+ * is approved when anyone holding one of those roles (or directly named)
+ * submits a non-stale approval, the request's author included:
+ * `isSelfApproval` marks such an approval, it does not discount it. The
+ * built-in role `everyone` means any signed-in approver is eligible.
+ *
+ * A MOVED file (one with a `previousPath`) is gated at both ends, as an
+ * addition at its path and a deletion at its previous one: it is approved
+ * only once each end that has approvers has a non-stale approval from one of
+ * its own. Its `eligibleApprovers` name both folders' owners.
  */
 export interface FileApprovalState {
   path: string;
   /**
-   * Roles + direct user grants that confer write access on this file as of
-   * the PR head. `roles` may include the built-in role `everyone`. Empty roles
-   * + empty users means the file is outside the access-controlled surface (no
-   * rule grants write); the merge gate silently excludes such entries instead
-   * of blocking on them.
+   * Roles + direct user grants that confer write access on this file under
+   * the access tree at `origin/<baseBranch>`. `roles` may include the
+   * built-in role `everyone`. For a moved file, the previous path's are
+   * included too. Whether the merge gate
+   * binds the file is `inMergeGate`, not the emptiness of this list.
    */
   eligibleApprovers: {
     roles: string[];
@@ -247,31 +254,77 @@ export interface FileApprovalState {
   eligibilityResolved?: boolean;
   /**
    * True iff at least one eligible approver has submitted a non-stale
-   * approval. Always `false` when `eligibleApprovers` is empty — with no
-   * eligible set, nobody can satisfy the check.
-   * Whether the gate *cares* about this file is a separate concern handled
-   * by the merge-gate logic: files with no eligible approvers, whatever
-   * their type, are silently excluded from the gate, so `isApproved: false`
+   * approval. For a moved file, true iff each end that has approvers (the
+   * path and the previous path) has a non-stale approval from one of that
+   * end's own eligible writers. Always `false` when no end has approvers —
+   * with no eligible set, nobody can satisfy the check.
+   * Whether the gate *cares* about this file is `inMergeGate`: a file no end
+   * of which has approvers is excluded from the gate, so `isApproved: false`
    * on one of them does not block merge.
    */
   isApproved: boolean;
   /**
    * Whether the merge gate binds this file at all — the backend's one
    * relevance rule, stamped per file so clients read the verdict instead of
-   * re-deriving it. False files neither warn nor block a merge, so no surface
-   * should count them as pending or name anyone to wait on.
+   * re-deriving it: true iff some end of the file has approvers. False files
+   * neither warn nor block a merge, so no surface should count them as
+   * pending or name anyone to wait on.
    */
   inMergeGate: boolean;
   /**
    * Pre-computed for the requesting viewer: would `approveFile` accept their
-   * click? True iff their email resolves to `write` on this path under the
-   * access tree at `origin/<baseBranch>`. The frontend uses this to gate the
+   * click? Read under the access tree at `origin/<baseBranch>`. For a file
+   * that is not moved: true iff the viewer may write its path. For a moved
+   * file: `writesPreviousPath || (writesPath && previousPathSettled)`, where
+   * the previous path is settled when it has no approvers or one of them has
+   * approved the current head. Approving is not always completing: see
+   * `viewerApprovalLeavesWaiting`. The frontend uses this to gate the
    * Approve button — without it, the button shows for any user whenever the
    * eligible-roles list is non-empty, which is misleading because most users
    * aren't actually in those roles. Backend remains authoritative; this is a
    * UX hint, not a security boundary.
    */
   viewerCanApprove: boolean;
+  /**
+   * Present, and true, when the requesting viewer may approve the file
+   * (`viewerCanApprove`) but their approval would still leave it unapproved:
+   * some end with approvers is neither approved yet nor one they may write.
+   * Only a moved file can be in that state — a viewer who writes its previous
+   * path but not its path, while the path's owners have not approved: their
+   * approval is the source's consent, and the path's owners still have to
+   * give theirs. Absent otherwise, so `isApproved || (viewerCanApprove &&
+   * !viewerApprovalLeavesWaiting)` is whether the viewer's click finishes
+   * the file, which is what offering Apply asks.
+   */
+  viewerApprovalLeavesWaiting?: true;
+  /**
+   * Present on a MOVED file only: may the requesting viewer decline it
+   * (`revertChangeRequestFile`, the app's "Decline this file" and "Revert
+   * file…")? True iff they may write its path at `origin/<baseBranch>`, the
+   * rule that route enforces. It can differ from `viewerCanApprove` either
+   * way: a writer of the previous path alone may approve but not decline, and
+   * a writer of the path alone may decline before the previous path is
+   * settled, when they may not approve yet. For any other file the two
+   * are one rule, and the field is absent: read it through `viewerMayDecline`.
+   */
+  viewerCanDecline?: boolean;
+}
+
+/** May the requesting viewer decline this file — `viewerCanDecline` where set, else `viewerCanApprove`. */
+export function viewerMayDecline(a: Pick<FileApprovalState, 'viewerCanApprove' | 'viewerCanDecline'>): boolean {
+  return a.viewerCanDecline ?? a.viewerCanApprove;
+}
+
+/**
+ * Is this file approved once the requesting viewer has approved it — already
+ * approved, or theirs to approve with nothing else left waiting? The one
+ * reading every "may this viewer apply" answer takes: the app's Apply and the
+ * backend's `viewerCanUpdate`.
+ */
+export function viewerFinishesApproval(
+  a: Pick<FileApprovalState, 'isApproved' | 'viewerCanApprove' | 'viewerApprovalLeavesWaiting'>,
+): boolean {
+  return a.isApproved || (a.viewerCanApprove && !a.viewerApprovalLeavesWaiting);
 }
 
 /**
@@ -330,9 +383,12 @@ export interface PullRequestDetail extends PullRequestSummary {
   viewerCanBypassMerge: boolean;
   /**
    * True iff the viewer is allowed to cancel this change request: the PR is
-   * open AND the viewer is either its author (hash-matched against the body
-   * marker) or an admin (write on `roles.yaml` at `origin/<base>` — same
-   * predicate `viewerCanBypassMerge` uses). The frontend renders the Cancel
+   * open AND the viewer is its author (hash-matched against the body
+   * marker), an admin (write on `roles.yaml` at `origin/<base>` — same
+   * predicate `viewerCanBypassMerge` uses), or the holder of write at
+   * `origin/<base>` on every path it changes, a moved file's previous path
+   * included. Not derived from `viewerCanApprove`, which for a moved file
+   * can hold on write at one end alone. The frontend renders the Cancel
    * button as disabled when this is false; the backend re-checks server-side
    * on `POST /pr/:n/cancel`, so this is a UX hint, not a security boundary.
    * False when no viewer was passed, the state isn't `open`, or the access
@@ -412,7 +468,8 @@ export interface PullRequestDetail extends PullRequestSummary {
   /**
    * True iff the viewer may change the request's title and description: the
    * request is open AND the viewer is its author or someone who may merge it
-   * (an admin, or the holder of write on every changed file) — exactly
+   * (an admin, or the holder of write on every changed path, a moved file's
+   * previous path included) — exactly
    * `viewerCanCancel`'s grants, since what is asked belongs to the same people
    * who may close it. A UX hint — `PATCH /api/workflow/change-requests/:number`
    * re-checks server-side.
@@ -475,6 +532,13 @@ export interface MergePrResult {
   prNumber: number;
   sha: string;
   mergedAt: string;
+  /**
+   * The request's own merge commit, which `sha` is not always: with nothing
+   * left to merge `sha` is the target's tip. This apply made it, or an
+   * earlier attempt that pushed it and failed before recording it, which
+   * this apply finalized. Null or absent when there is none.
+   */
+  mergeCommit?: string | null;
 }
 
 /**

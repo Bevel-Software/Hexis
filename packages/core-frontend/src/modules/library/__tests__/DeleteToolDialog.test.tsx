@@ -1,15 +1,14 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import {
-  WorkspaceContext,
-  type WorkspaceContextValue,
-} from '../../workspace/state/workspace.context';
-import { AdminContext } from '../../admin/state/admin.context';
-import { AuthContext, type AuthContextValue } from '../../auth/state/auth.context';
-import type { ToolSecrets } from '../../secrets-vault/services/tool-secrets.api';
+import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
+import { AdminContext } from '../../admin';
+import { AuthContext, type AuthContextValue } from '../../auth';
+import type { ToolSecrets } from '../../secrets-vault';
 import type { ToolDependents, ToolManualDetail } from '../services/tools.api';
+import { EventBusProvider } from '../../version-control';
+import { standInEventStream, type EventStream } from '../../../__tests__/event-stream';
 
 /**
  * Deleting a tool from its page: who is offered it, what the confirmation says
@@ -27,7 +26,11 @@ const secretsMock = vi.hoisted(() => ({
   deleteAdminVar: vi.fn(),
   setOAuthClientSecret: vi.fn(),
 }));
-vi.mock('../../secrets-vault/services/tool-secrets.api', () => secretsMock);
+vi.mock('../../secrets-vault', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../secrets-vault')>()),
+  ...secretsMock,
+  startToolOAuth: vi.fn(),
+}));
 
 const toolsMock = vi.hoisted(() => ({
   getToolDetail: vi.fn(),
@@ -74,8 +77,10 @@ vi.mock('../state/library-data', () => ({
   }),
 }));
 
-vi.mock('../../change-requests/services/change-requests.api', () => ({ readFileOnBranch: vi.fn() }));
-vi.mock('../../secrets-vault/services/connect.api', () => ({ startToolOAuth: vi.fn() }));
+vi.mock('../../change-requests', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../change-requests')>()),
+  readFileOnBranch: vi.fn(),
+}));
 vi.mock('../utils/navigate-external', () => ({ navigateExternal: vi.fn() }));
 
 import { ToolPage } from '../components/tool-page/ToolPage';
@@ -144,11 +149,32 @@ function LocationProbe() {
   return <div aria-label="pathname">{location.pathname}</div>;
 }
 
+/**
+ * The server's event stream, so a test can deliver the delete's own
+ * file-changed. The re-read behind "deleted elsewhere" is answered 404: the
+ * tool's file is gone once the delete has run.
+ */
+let stream: EventStream;
+/** The file-changed the server sends when `byUserName` deletes the tool's file. */
+function toolFileDeleted(byUserId: string, byUserName: string) {
+  stream.emit({
+    kind: 'file-changed',
+    workspaceId: 'target-company-state',
+    branch: 'target-company-state',
+    path: 'knowledge-base/Plugins/GTM/heyreach.tool',
+    newSha: 'abc',
+    byUserId,
+    byUserName,
+  });
+}
+
 function wrap(children: ReactNode) {
   return (
     <AuthContext.Provider value={AUTH}>
       <AdminContext.Provider value={ADMIN}>
-        <WorkspaceContext.Provider value={workspace}>{children}</WorkspaceContext.Provider>
+        <WorkspaceContext.Provider value={workspace}>
+          <EventBusProvider>{children}</EventBusProvider>
+        </WorkspaceContext.Provider>
       </AdminContext.Provider>
     </AuthContext.Provider>
   );
@@ -181,7 +207,12 @@ async function openMenu() {
   return screen.queryByRole('menuitem', { name: /Delete tool/ });
 }
 
+afterEach(() => vi.unstubAllGlobals());
+
 beforeEach(() => {
+  stream = standInEventStream((url) =>
+    new URL(url, 'http://kb.test').pathname.endsWith('/file') ? new Response('', { status: 404 }) : undefined,
+  );
   window.history.replaceState(null, '', '/skills-and-tools/tools/heyreach');
   libraryData.isOwner = true;
   libraryData.linksAreManaged = true;
@@ -309,6 +340,37 @@ describe('confirming', () => {
     // The cards and the sidebar are stale the moment the tool is gone.
     expect(libraryData.reload).toHaveBeenCalled();
     expect(libraryData.reloadPlugins).toHaveBeenCalled();
+  });
+
+  it('lands on the plugin, not on "This file was deleted", when its own delete is announced first', async () => {
+    // The server announces the delete before the request answers.
+    let answer: (v: { plugin: string }) => void = () => {};
+    toolsMock.deleteTool.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click((await openMenu())!);
+    await screen.findByText('outreach, follow-up');
+    confirmName();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete tool' }));
+    await waitFor(() => expect(toolsMock.deleteTool).toHaveBeenCalled());
+
+    await act(async () => toolFileDeleted('u1', 'Ola'));
+    expect(screen.queryByText('This file was deleted')).toBeNull();
+
+    await act(async () => answer({ plugin: 'gtm' }));
+    expect(await screen.findByText('Plugin page')).toBeInTheDocument();
+    expect(screen.queryByText('This file was deleted')).toBeNull();
+  });
+
+  it("shows someone else's delete that came while the dialog was open, once it is cancelled", async () => {
+    fireEvent.click((await openMenu())!);
+    await screen.findByText('outreach, follow-up');
+    // Someone else deletes the tool while this page asks whether to.
+    await act(async () => toolFileDeleted('u2', 'Dana'));
+    expect(screen.queryByText('This file was deleted')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('This file was deleted')).toBeInTheDocument();
+    expect(screen.getByRole('alert').closest('p')).toHaveTextContent(/by Dana just now\.$/);
+    expect(toolsMock.deleteTool).not.toHaveBeenCalled();
   });
 
   it("keeps the page and shows the backend's refusal verbatim", async () => {

@@ -1,11 +1,13 @@
 import jwt from 'jsonwebtoken';
 import { createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
+import { TokenCrypto } from '../../../shared/token-crypto.js';
 import { realFileReaders } from '../../../__tests__/real-readers.js';
 import { makeRolesYamlWriteValidator } from '../../access-model/index.js';
 import { ACCOUNT_DEACTIVATED_MESSAGE } from '../../auth/index.js';
 import { testKbContext, TEST_BRANCH_MODEL } from '../../../__tests__/kb-context.js';
-import { EmbedService, type EmbedConfig } from '../embed.service.js';
+import { EmbedService, createEmbedSealCrypto, type EmbedConfig } from '../embed.service.js';
+import type { EmbedSealCipher } from '../embed.interface.js';
 import {
   EmbedAccessError,
   EmbedLockedError,
@@ -51,6 +53,8 @@ interface Opts {
   remoteBranchExists?: boolean;
   config?: Partial<EmbedConfig>;
   resolveNodeId?: ((id: string) => Promise<string | null>) | null;
+  /** The seal cipher the composition root would hand in; the real one by default. */
+  sealCipher?: EmbedSealCipher;
 }
 
 function build(opts: Opts = {}) {
@@ -115,8 +119,9 @@ function build(opts: Opts = {}) {
     listForUser: vi.fn(async () => [{ atlassianAccountId: 'acc-1', createdAt: new Date(0) }]),
     unlink: vi.fn(async () => true),
   };
+  const embedConfig = config(opts.config);
   const service = new EmbedService(
-    config(opts.config),
+    embedConfig,
     testKbContext({ kbDirName: KB }),
     workspaceService as never,
     accessControl as never,
@@ -128,6 +133,7 @@ function build(opts: Opts = {}) {
     // The real gate: the property under test is that an embed write cannot
     // put on disk what the app's editor would refuse.
     makeRolesYamlWriteValidator(KB),
+    opts.sealCipher ?? createEmbedSealCrypto(embedConfig.jwtSecret),
     opts.resolveNodeId ?? null,
   );
   return { service, workspaceService, accessControl, authService, versionControlService, gitService, accountLinks };
@@ -143,12 +149,8 @@ describe('EmbedService: minting', () => {
     const { service } = build();
     const { token, embedUrl } = await service.mintForUser({ userId: USER.id, reference: REPO });
     expect(embedUrl).toBe(`https://hexis.example/embed?token=${encodeURIComponent(token)}`);
-    expect(claimsOf(token)).toMatchObject({
-      scope: 'embed',
-      kind: 'user',
-      sub: USER.id,
-      repoRelative: REPO,
-    });
+    expect(claimsOf(token)).toMatchObject({ scope: 'embed', kind: 'user', sub: USER.id });
+    expect((await service.viewerOf(token)).repoRelative).toBe(REPO);
   });
 
   /**
@@ -206,7 +208,9 @@ describe('EmbedService: minting', () => {
       email: 'alice@bevel.software',
       reference: `content: ${KB}/${REPO}#what`,
     });
-    expect(claimsOf(token)).toMatchObject({ kind: 'atlassian', sub: 'acc-1', repoRelative: REPO, slug: 'what' });
+    expect(claimsOf(token)).toMatchObject({ kind: 'atlassian', sub: 'acc-1' });
+    expect((await service.viewerOf(token)).repoRelative).toBe(REPO);
+    expect(await service.loadFile(token)).toMatchObject({ repoRelative: REPO, heading: 'what' });
   });
 
   it('keeps the token PSEUDONYMOUS — no address, no name', async () => {
@@ -247,7 +251,7 @@ describe('EmbedService: minting', () => {
   it('reads an extensionless root file as the path it is, not as a node id', async () => {
     const { service } = build({ files: { [`${KB}/readme`]: 'hello' } });
     const { token } = await service.mintForUser({ userId: USER.id, reference: 'readme' });
-    expect(claimsOf(token)).toMatchObject({ repoRelative: 'readme' });
+    expect((await service.viewerOf(token)).repoRelative).toBe('readme');
   });
 
   it('refuses a separator spelled %2F rather than decoding it into a real one', async () => {
@@ -263,7 +267,7 @@ describe('EmbedService: minting', () => {
   it('resolves a node-id reference through a deployment resolver when one is', async () => {
     const { service } = build({ resolveNodeId: async () => REPO });
     const { token } = await service.mintForUser({ userId: USER.id, reference: 'hx-a-node' });
-    expect(claimsOf(token)).toMatchObject({ repoRelative: REPO });
+    expect((await service.viewerOf(token)).repoRelative).toBe(REPO);
   });
 
   it('checks the shared secret in a way that rejects a wrong one and a wrong length', () => {
@@ -338,19 +342,36 @@ describe('EmbedService: loading', () => {
     if (!isText) expect(view.content).toBe('');
   });
 
-  it('shows NO content to an identity that does not resolve, but still says so', async () => {
+  it('shows NOTHING of the file to an identity that does not resolve, but still says so', async () => {
     const { service } = build({ linkedUserId: null });
-    const { token } = await service.mintToken({ accountId: 'acc-1', reference: REPO });
-    const view = await service.loadFile(token);
-    expect(view).toMatchObject({ linked: false, canRead: false, canWrite: false, content: '' });
-    expect(view.linkUrl).toContain('/embed/link?token=');
+    const { token } = await service.mintToken({ accountId: 'acc-1', reference: `${REPO}#what` });
+    expect(await service.loadFile(token)).toEqual(gatedView(false));
   });
 
-  it('shows NO content to a viewer who may not read the file', async () => {
+  it('shows NOTHING of the file to a viewer who may not read it', async () => {
     const { service } = build({ canRead: false });
-    const { token } = await service.mintForUser({ userId: USER.id, reference: REPO });
-    const view = await service.loadFile(token);
-    expect(view).toMatchObject({ linked: true, canRead: false, content: '' });
+    const { token } = await service.mintForUser({ userId: USER.id, reference: `${REPO}#what` });
+    expect(await service.loadFile(token)).toEqual(gatedView(true));
+  });
+
+  /**
+   * Two pages closed to the viewer answer alike, every field of it, `linkUrl`
+   * included: comparing them tells the viewer nothing. The link page carries
+   * no token; the view adds the one it holds.
+   */
+  it.each([
+    ['not linked', { linkedUserId: null }],
+    ['linked without read', { canRead: false }],
+  ] as const)('answers the same for two different pages the viewer may not read (%s)', async (_label, opts) => {
+    const other = 'Elsewhere/Deeper/Report.pdf';
+    const { service } = build({ ...opts, files: { [WS]: PAGE, [`${KB}/${other}`]: Buffer.from([1]) } });
+    const p = await service.mintToken({ accountId: 'acc-1', reference: REPO });
+    const q = await service.mintToken({ accountId: 'acc-1', reference: `${other}#intro` });
+    const [viewP, viewQ] = [await service.loadFile(p.token), await service.loadFile(q.token)];
+    expect(p.token).not.toBe(q.token);
+    expect(viewP).toEqual(viewQ);
+    expect(JSON.stringify(viewP)).toBe(JSON.stringify(viewQ));
+    expect(viewP.linkUrl).toBe('https://hexis.example/embed/link');
   });
 
   it('never reports write access without read access', async () => {
@@ -406,6 +427,232 @@ describe('EmbedService: loading', () => {
     const view = await service.loadFile(legacy);
     expect(view.linked).toBe(true);
     expect(accountLinks.getUserId).toHaveBeenCalledWith('acc-legacy');
+  });
+});
+
+/** What a viewer who is not linked, or may not read, is answered — for any page. */
+function gatedView(linked: boolean) {
+  return {
+    linked,
+    canRead: false,
+    canWrite: false,
+    linkUrl: 'https://hexis.example/embed/link',
+    appUrl: 'https://hexis.example/',
+    kbDirName: KB,
+    branch: BRANCH,
+    content: '',
+  };
+}
+
+/** Seal `contents` as JSON, as the service seals a place, under the seal key `build()`'s secret derives. */
+function sealWithServerKey(contents: unknown): string {
+  const key = createHmac('sha256', 'test-jwt-secret').update('bevel-embed-path-seal-v1').digest('hex');
+  return new TokenCrypto(key).encrypt(JSON.stringify(contents));
+}
+
+/** The decoded payload of a token, without verifying it — what anyone holding the frame's address can read. */
+function payloadOf(token: string): Record<string, unknown> {
+  return JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString('utf8')) as Record<string, unknown>;
+}
+
+describe('EmbedService: the token carries no readable path', () => {
+  const CLOSED = 'Secret-Plans/Merger-Target.md';
+  const CLOSED_WS = `${KB}/${CLOSED}`;
+
+  it.each([
+    ['open_page, by path', 'user', CLOSED, null],
+    ['the connector, by path', 'atlassian', CLOSED, null],
+    ['open_page, by id', 'user', 'hx-merger-target', CLOSED],
+    ['the connector, by id', 'atlassian', 'hx-merger-target', CLOSED],
+  ] as const)('seals the path and heading in a token minted by %s', async (_label, kind, reference, resolvesTo) => {
+    const { service } = build({
+      files: { [CLOSED_WS]: '# Merger\n' },
+      resolveNodeId: resolvesTo ? async (id) => (id === 'hx-merger-target' ? resolvesTo : null) : null,
+    });
+    const { token } =
+      kind === 'user'
+        ? await service.mintForUser({ userId: USER.id, reference: `${reference}#terms` })
+        : await service.mintToken({ accountId: 'acc-1', reference: `${reference}#terms` });
+    const payload = payloadOf(token);
+    expect(Object.keys(payload).sort()).toEqual(['exp', 'iat', 'kind', 'scope', 'seal', 'sub']);
+    expect(payload).toMatchObject({ scope: 'embed', kind });
+    const raw = JSON.stringify(payload);
+    for (const part of [CLOSED, 'Secret-Plans', 'Merger-Target', 'Merger', 'Secret', '.md', KB, 'terms']) {
+      expect(raw).not.toContain(part);
+    }
+    // Only the server opens it, and every operation still finds the page and its heading.
+    expect((await service.viewerOf(token)).repoRelative).toBe(CLOSED);
+    expect(await service.loadFile(token)).toMatchObject({ repoRelative: CLOSED, heading: 'terms' });
+  });
+
+  it('seals the same path differently every time, so two tokens cannot be compared for it', async () => {
+    const { service } = build();
+    const a = payloadOf((await service.mintForUser({ userId: USER.id, reference: REPO })).token);
+    const b = payloadOf((await service.mintForUser({ userId: USER.id, reference: REPO })).token);
+    expect(a.seal).not.toBe(b.seal);
+  });
+
+  it('opens to no heading when the reference named none', async () => {
+    const { service } = build();
+    const { token } = await service.mintForUser({ userId: USER.id, reference: REPO });
+    expect(Object.keys(payloadOf(token)).sort()).toEqual(['exp', 'iat', 'kind', 'scope', 'seal', 'sub']);
+    expect(await service.loadFile(token)).not.toHaveProperty('heading');
+  });
+
+  it('seals and opens through the cipher it is handed, and refuses a token that cipher cannot open', async () => {
+    // A stand-in for the contract, not for TokenCrypto: the service holds no cipher of its own.
+    const sealCipher: EmbedSealCipher = {
+      encrypt: vi.fn((plain: string) => `stand-in:${Buffer.from(plain).toString('base64')}`),
+      decrypt: vi.fn((sealed: string) => {
+        if (!sealed.startsWith('stand-in:')) throw new Error('not sealed by this cipher');
+        return Buffer.from(sealed.slice('stand-in:'.length), 'base64').toString();
+      }),
+    };
+    const { service } = build({ sealCipher });
+    const { token } = await service.mintForUser({ userId: USER.id, reference: `${REPO}#terms` });
+    expect(payloadOf(token).seal).toMatch(/^stand-in:/);
+    expect(await service.loadFile(token)).toMatchObject({ repoRelative: REPO, heading: 'terms' });
+    expect(sealCipher.decrypt).toHaveBeenCalled();
+    const { token: foreign } = await build().service.mintForUser({ userId: USER.id, reference: REPO });
+    await expect(service.viewerOf(foreign)).rejects.toBeInstanceOf(EmbedTokenError);
+  });
+
+  /** A seal that does not open is a token this server did not mint: refused as one, everywhere. */
+  it.each([
+    ['garbage', () => 'not-a-seal'],
+    ['missing its IV and tag', (seal: string) => seal.split(':')[2]!],
+    ['an IV and a tag with no ciphertext', (seal: string) => `${seal.split(':').slice(0, 2).join(':')}:`],
+    ['altered by one byte', (seal: string) => {
+      const [iv, tag, ct] = seal.split(':');
+      const raw = Buffer.from(ct!, 'base64');
+      raw[raw.length - 1] ^= 0x01;
+      return `${iv}:${tag}:${raw.toString('base64')}`;
+    }],
+    ['sealed under another secret', (_seal: string, other: string) => other],
+    ['not a string', () => 42 as unknown as string],
+    // Authentic under this server's seal key and valid JSON, but not a place.
+    ['a bare path, not a place', () => sealWithServerKey(REPO)],
+    ['a place with an empty path', () => sealWithServerKey({ repoRelative: '' })],
+  ])('refuses a token whose sealed path is %s, on every operation', async (_label, tamper) => {
+    const { service, accountLinks } = build();
+    const { token } = await service.mintToken({ accountId: 'acc-1', reference: REPO });
+    const elsewhere = build({ config: { jwtSecret: 'another-secret' } }).service;
+    const foreign = payloadOf((await elsewhere.mintToken({ accountId: 'acc-1', reference: REPO })).token);
+    const claims = payloadOf(token);
+    delete claims.iat;
+    delete claims.exp;
+    const forged = jwt.sign({ ...claims, seal: tamper(claims.seal as string, foreign.seal as string) }, SIGNING_KEY, {
+      expiresIn: 60,
+    });
+    for (const call of [
+      () => service.loadFile(forged),
+      () => service.viewerOf(forged),
+      () => service.readBytes(forged),
+      () => service.acquireLock(forged),
+      () => service.heartbeat(forged),
+      () => service.cancel(forged),
+      () => service.save(forged, 'x'),
+      () => service.propose(forged, 'x'),
+      () => service.linkAccount(forged, USER.id),
+    ]) {
+      await expect(call()).rejects.toThrow(EmbedTokenError);
+    }
+    expect(accountLinks.link).not.toHaveBeenCalled();
+  });
+
+  /** A view opened before the upgrade holds a token with the path in the clear; it works until it expires. */
+  it('still reads a token minted before the path was sealed, until it expires', async () => {
+    const { service, workspaceService, versionControlService } = build();
+    const old = jwt.sign({ scope: 'embed', kind: 'user', sub: USER.id, repoRelative: REPO, slug: 'what' }, SIGNING_KEY, {
+      expiresIn: 60 * 60,
+    });
+    expect(await service.loadFile(old)).toMatchObject({ repoRelative: REPO, heading: 'what', content: PAGE });
+    await service.save(old, '# new');
+    expect(workspaceService.writeFile).toHaveBeenCalledWith(expect.anything(), WS, '# new');
+    expect(versionControlService.releaseLock).toHaveBeenCalled();
+    const expired = jwt.sign({ scope: 'embed', kind: 'user', sub: USER.id, repoRelative: REPO }, SIGNING_KEY, {
+      expiresIn: -10,
+    });
+    await expect(service.loadFile(expired)).rejects.toThrow(EmbedTokenError);
+  });
+});
+
+describe('EmbedService: a viewer who may not read hears nothing about the page', () => {
+  const CLOSED = 'Secret-Plans/Merger-Target.md';
+  const files = {
+    [`${KB}/${CLOSED}`]: '# Merger\n',
+    [`${KB}/Secret-Plans/chart.png`]: Buffer.from([1]),
+  };
+  const PARTS = ['Secret-Plans', 'Merger-Target', 'chart'];
+
+  it('refuses raw bytes in one sentence, the same with and without a path, before the path is looked at', async () => {
+    const { service, workspaceService, accessControl } = build({ canRead: false, files });
+    const { token } = await service.mintForUser({ userId: USER.id, reference: CLOSED });
+    const messages: string[] = [];
+    // The page; a picture beside it; a path that would otherwise be refused
+    // for climbing out; one that names another page.
+    for (const path of [undefined, './chart.png', '/Secret-Plans/chart.png', '../../../etc/passwd', './Other.md']) {
+      const err: unknown = await service.readBytes(token, path).then(() => null, (e: unknown) => e);
+      expect(err).toBeInstanceOf(EmbedAccessError);
+      messages.push((err as Error).message);
+    }
+    expect(new Set(messages)).toEqual(new Set(["You don't have access to this page."]));
+    for (const part of PARTS) expect(messages[0]).not.toContain(part);
+    // The read of the page itself is the only access question asked.
+    expect(accessControl.canRead).toHaveBeenCalledTimes(messages.length);
+    expect(accessControl.canRead).toHaveBeenCalledWith(expect.anything(), USER.email, CLOSED);
+    expect(workspaceService.readFileBinary).not.toHaveBeenCalled();
+  });
+
+  it('refuses raw bytes to a viewer who is not linked without naming a path, as before', async () => {
+    const { service } = build({ linkedUserId: null, files });
+    const { token } = await service.mintToken({ accountId: 'acc-1', reference: CLOSED });
+    const err: unknown = await service.readBytes(token, './chart.png').then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(EmbedAccessError);
+    for (const part of PARTS) expect((err as Error).message).not.toContain(part);
+  });
+
+  it('refuses a proposal in a sentence that names no path', async () => {
+    const { service, workspaceService } = build({ canRead: false, files });
+    const { token } = await service.mintForUser({ userId: USER.id, reference: CLOSED });
+    const err: unknown = await service.propose(token, 'x').then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(EmbedAccessError);
+    expect((err as Error).message).toBe("You don't have access to this page.");
+    expect(workspaceService.writeFile).not.toHaveBeenCalled();
+  });
+
+  /** Scenarios 1, 2 and 4: by id or by path, unlinked or linked without read, the same answer. */
+  it('answers a page embedded by id exactly as one embedded by path', async () => {
+    const resolveNodeId = async (id: string) => (id === 'hx-merger-target' ? CLOSED : null);
+    const answers: unknown[] = [];
+    for (const opts of [{ linkedUserId: null }, { canRead: false }]) {
+      const { service } = build({ ...opts, files, resolveNodeId });
+      for (const reference of ['hx-merger-target', CLOSED]) {
+        const { token } = await service.mintToken({ accountId: 'acc-1', reference });
+        const view = await service.loadFile(token);
+        expect(view).toEqual(gatedView(opts.linkedUserId !== null));
+        answers.push(view);
+      }
+    }
+    expect(answers[0]).toEqual(answers[1]);
+    expect(answers[2]).toEqual(answers[3]);
+    expect(answers[0]).toEqual({ ...(answers[2] as object), linked: false });
+  });
+
+  it('refuses a mint whose id leads to no file by the id as given, never the path it resolved to', async () => {
+    const { service } = build({ files, resolveNodeId: async () => 'Secret-Plans/Gone.md' });
+    const err: unknown = await service
+      .mintToken({ accountId: 'acc-1', reference: 'hx-gone' })
+      .then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(EmbedNodeNotFoundError);
+    expect((err as Error).message).toBe("No file at the reference 'hx-gone'");
+  });
+
+  it('refuses a mint by a path that leads to no file as before, naming the path the caller wrote', async () => {
+    const { service } = build({ files });
+    await expect(service.mintToken({ accountId: 'acc-1', reference: 'Secret-Plans/Gone.md' })).rejects.toThrow(
+      new EmbedNodeNotFoundError(`Secret-Plans/Gone.md doesn't exist on ${BRANCH}`),
+    );
   });
 });
 

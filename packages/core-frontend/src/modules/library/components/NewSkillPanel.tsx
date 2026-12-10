@@ -15,7 +15,7 @@ import { useLibraryToast } from '../state/toast.context';
  *     on it. `canWrite: null` (verdict not in yet) is treated as "not a
  *     writer", same rule the surrounding dialogs use: the cautious path —
  *     a change request — is correct either way, the confident one is not.
- *   - PERSONAL means the caller's own folder (`Plugins/personal-<id>/`),
+ *   - PERSONAL means the caller's own folder (`Plugins/personal/<email part>-<id>/`),
  *     which `createEmptySkill` ensures via the provisioning endpoint before
  *     writing. Always direct: the ensured folder is theirs by construction.
  */

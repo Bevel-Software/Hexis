@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, cleanup, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, useLocation } from 'react-router-dom';
-import { configureBranchModel, type FileTreeEntry } from '@bevel-software/platform-shared';
+import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
+import { configureBranchModel, type AuthUser, type FileTreeEntry } from '@bevel-software/platform-shared';
 import { FileExplorer } from '../FileExplorer';
 import {
   KNOWLEDGE_UPLOAD_TARGET,
@@ -147,9 +147,9 @@ function inCheckout(tree: FileTreeEntry): FileTreeEntry {
 /** A fixture's short path (`docs/a.md`) as the workspace holds it. */
 const kbPath = (p: string): string => `${KB_DIR}/${p}`;
 
-function makeAuth(): AuthContextValue {
+function makeAuth(user: AuthUser | null = null): AuthContextValue {
   return {
-    user: null,
+    user,
     token: null,
     isLoading: false,
     login: async () => {},
@@ -234,21 +234,27 @@ interface RenderOptions {
   crFiles?: string[];
   /** The URL the tree mounts at — a reload lands on whatever the query says. */
   initialEntries?: string[];
+  /** False while the app shows a page of its own in place of the file viewer. */
+  fileOnScreen?: boolean;
   /**
    * The fixture is the workspace tree EXACTLY as the API returns it — do not
    * put it inside the checkout. For the trees whose point is what sits beside
    * the checkout, or that there is no checkout at all.
    */
   verbatimTree?: boolean;
+  /** The signed-in person; omitted, nobody is (and there is no "Personal" entry). */
+  user?: AuthUser;
 }
 
 /** The router's current query, so a test can read what a click put there. */
 function LocationProbe() {
   const { search, pathname } = useLocation();
+  const navigationType = useNavigationType();
   return (
     <>
       <span data-testid="location-search">{search}</span>
       <span data-testid="location-pathname">{pathname}</span>
+      <span data-testid="location-navigation-type">{navigationType}</span>
     </>
   );
 }
@@ -294,7 +300,7 @@ function renderExplorer(opts: RenderOptions = {}) {
   const ui = (ws: WorkspaceContextValue, mine: Map<string, number>) => (
       <MemoryRouter initialEntries={opts.initialEntries ?? ['/']}>
         <AppRegistryContext.Provider value={registry}>
-        <AuthContext.Provider value={makeAuth()}>
+        <AuthContext.Provider value={makeAuth(opts.user ?? null)}>
           <AdminContext.Provider value={{ isAdmin: opts.isAdmin === true } as AdminContextValue}>
           <WorkspaceContext.Provider value={ws}>
             <GitContext.Provider value={makeGit()}>
@@ -327,7 +333,7 @@ function renderExplorer(opts: RenderOptions = {}) {
                     mineNumbers: new Set(opts.mineNumbers ?? [...mine.values()]),
                   }}
                 >
-                  <FileExplorer roots={opts.roots} />
+                  <FileExplorer roots={opts.roots} fileOnScreen={opts.fileOnScreen} />
                   <LocationProbe />
                 </OpenChangeRequestsContext.Provider>
             </GitContext.Provider>
@@ -2288,6 +2294,106 @@ describe('FileExplorer: delete and move ask first', () => {
       });
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(deleteEntry).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Deleting the file on screen moves the address to the tab the delete
+     * left active, replacing the entry. The workspace closes the tab; without
+     * the address moving too, the file page kept waiting on "Opening…" for
+     * the file that was gone. Whether it was on screen is the workspace's
+     * answer when the delete lands (`closedActive`), not the tree's guess
+     * from when it was asked.
+     */
+    describe('the file on screen', () => {
+      const NDA = `${KB}/KnowledgeBase/Legal/Old/nda.md`;
+      const KEEP = `${KB}/KnowledgeBase/Legal/access.md`;
+      const ON_SCREEN = '/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/Legal/contract.pdf';
+
+      async function deleteRow(
+        row: string,
+        deleteEntry: ReturnType<typeof vi.fn>,
+        openFilePath = CONTRACT,
+        fileOnScreen?: boolean,
+      ) {
+        renderExplorer({ fileTree: TREE, openFilePath, deleteEntry, initialEntries: [ON_SCREEN], fileOnScreen });
+        // The tree reveals the file on screen, so its folders are already open.
+        if (fileOnScreen === false) openLegal();
+        await chooseDelete(row);
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+        });
+      }
+      const pathname = () => screen.getByTestId('location-pathname').textContent;
+      const navigationType = () => screen.getByTestId('location-navigation-type').textContent;
+
+      it('lands on the tab that is left, replacing the entry', async () => {
+        await deleteRow('contract.pdf', vi.fn().mockResolvedValue({ activePath: KEEP, closedActive: true }));
+        await waitFor(() =>
+          expect(pathname()).toBe('/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/Legal/access.md'),
+        );
+        expect(navigationType()).toBe('REPLACE');
+      });
+
+      it('lands on Knowledge home on the same branch when no tab is left', async () => {
+        await deleteRow('contract.pdf', vi.fn().mockResolvedValue({ activePath: null, closedActive: true }));
+        await waitFor(() => expect(pathname()).toBe('/workspace/alice%2Fdraft'));
+        expect(navigationType()).toBe('REPLACE');
+      });
+
+      it('lands when the folder deleted holds the file on screen', async () => {
+        const deleteEntry = vi.fn().mockResolvedValue({ activePath: KEEP, closedActive: true });
+        await deleteRow('Old', deleteEntry, NDA);
+        expect(deleteEntry).toHaveBeenCalledWith(`${KB}/KnowledgeBase/Legal/Old`);
+        await waitFor(() =>
+          expect(pathname()).toBe('/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/Legal/access.md'),
+        );
+      });
+
+      it('leaves the page as it is when the file deleted is not the one on screen', async () => {
+        const deleteEntry = vi.fn().mockResolvedValue({ activePath: CONTRACT, closedActive: false });
+        await deleteRow('Sales', deleteEntry);
+        expect(deleteEntry).toHaveBeenCalledWith(`${KB}/KnowledgeBase/Sales`);
+        expect(pathname()).toBe(ON_SCREEN);
+        expect(navigationType()).toBe('POP');
+      });
+
+      it('lands when the file came on screen while the delete ran', async () => {
+        // Another file was open when the delete was asked; by the time it
+        // landed the person had switched to the one it took.
+        await deleteRow('contract.pdf', vi.fn().mockResolvedValue({ activePath: KEEP, closedActive: true }), NDA);
+        await waitFor(() =>
+          expect(pathname()).toBe('/workspace/alice%2Fdraft/knowledge-base/KnowledgeBase/Legal/access.md'),
+        );
+        expect(navigationType()).toBe('REPLACE');
+      });
+
+      it('moves nothing while the app shows a page of its own in place of the file', async () => {
+        const deleteEntry = vi.fn().mockResolvedValue({ activePath: KEEP, closedActive: true });
+        await deleteRow('contract.pdf', deleteEntry, CONTRACT, false);
+        expect(deleteEntry).toHaveBeenCalledWith(CONTRACT);
+        expect(pathname()).toBe(ON_SCREEN);
+        expect(navigationType()).toBe('POP');
+      });
+
+      it('leaves the address as it is when the delete is called off over unsaved edits', async () => {
+        await deleteRow('contract.pdf', vi.fn().mockResolvedValue(false));
+        expect(pathname()).toBe(ON_SCREEN);
+        expect(navigationType()).toBe('POP');
+      });
+
+      it('leaves the address as it is when the delete fails', async () => {
+        const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+          await deleteRow('contract.pdf', vi.fn().mockRejectedValue(new Error('refused')));
+          expect(alert).toHaveBeenCalledWith(expect.stringContaining('refused'));
+          expect(pathname()).toBe(ON_SCREEN);
+          expect(navigationType()).toBe('POP');
+        } finally {
+          alert.mockRestore();
+          error.mockRestore();
+        }
+      });
     });
   });
 
@@ -4488,5 +4594,351 @@ describe('FileExplorer: a document the server could not read', () => {
     fireEvent.click(screen.getByText('Old'));
     expect(screen.getByText('Hidden.pdf')).toBeInTheDocument();
     expect(screen.queryByTestId('tree-unreadable-notice')).toBeNull();
+  });
+});
+
+/**
+ * The caller's personal knowledge folder: one "Personal" entry above
+ * Knowledge, marked private, there whether or not the folder exists; never
+ * the raw `personal/<email part>-<id>` folder inside Knowledge. The first item
+ * added under it makes the folder first, and nothing is added when that fails.
+ */
+describe('FileExplorer: the Personal entry', () => {
+  const ALI = { id: 'u1', email: 'ali@x.io', name: 'Ali' } as AuthUser;
+  const OWN = kbPath('KnowledgeBase/personal/ali-u1');
+  const dir = (name: string, relativePath: string, children: FileTreeEntry[] = []): FileTreeEntry => ({
+    name,
+    relativePath,
+    type: 'directory',
+    children,
+  });
+  const file = (name: string, relativePath: string): FileTreeEntry => ({ name, relativePath, type: 'file' });
+  const tree = (...knowledge: FileTreeEntry[]): FileTreeEntry =>
+    dir('.', '.', [dir('KnowledgeBase', 'KnowledgeBase', [dir('Sales', 'KnowledgeBase/Sales'), ...knowledge])]);
+  const personalRow = () => document.querySelector(`[data-tree-path="${OWN}"]`) as HTMLElement | null;
+
+  beforeEach(() => {
+    cleanup();
+    mockAuthFetch.mockReset();
+    // The fixture's workspace (`ws-1`) is the default branch: the folder is
+    // made there, and only there.
+    configureBranchModel({ defaultBranch: 'ws-1', protectedBranches: ['ws-1'] });
+  });
+  afterEach(() => {
+    configureBranchModel({ defaultBranch: 'main', protectedBranches: ['main'] });
+  });
+
+  it('shows "Personal", marked private, above Knowledge before the folder exists', () => {
+    renderExplorer({ fileTree: tree(), user: ALI });
+    const row = personalRow();
+    expect(row).not.toBeNull();
+    expect(within(row!).getByText('Personal')).toBeInTheDocument();
+    expect(within(row!).getByText('Private')).toBeInTheDocument();
+    // First of the folders: before the Knowledge row.
+    const knowledge = screen.getByText('Knowledge');
+    expect(row!.compareDocumentPosition(knowledge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows the folder once, as Personal, and not as a folder inside Knowledge; nobody signed in, no entry', async () => {
+    const own = dir('ali-u1', 'KnowledgeBase/personal/ali-u1', [file('diary.md', 'KnowledgeBase/personal/ali-u1/diary.md')]);
+    renderExplorer({ fileTree: tree(dir('personal', 'KnowledgeBase/personal', [own])), user: ALI });
+    await act(async () => {
+      fireEvent.click(within(personalRow()!).getByText('Personal'));
+    });
+    expect(screen.getByText('diary.md')).toBeInTheDocument();
+    // Knowledge is open (its other folder shows), and holds neither folder.
+    expect(screen.getByText('Sales')).toBeInTheDocument();
+    expect(screen.queryByText('ali-u1')).toBeNull();
+    expect(screen.queryByText('personal')).toBeNull();
+
+    cleanup();
+    renderExplorer({ fileTree: tree(dir('personal', 'KnowledgeBase/personal', [own])) });
+    expect(screen.queryByText('Personal')).toBeNull();
+  });
+
+  it('finds the folder by the id after the email changed, and keeps files a personal folder already held in Knowledge', async () => {
+    const old = dir('ali.old-u1', 'KnowledgeBase/personal/ali.old-u1', [file('diary.md', 'KnowledgeBase/personal/ali.old-u1/diary.md')]);
+    const theirs = file('README.md', 'KnowledgeBase/personal/README.md');
+    renderExplorer({ fileTree: tree(dir('personal', 'KnowledgeBase/personal', [old, theirs])), user: ALI });
+    const row = document.querySelector(`[data-tree-path="${kbPath('KnowledgeBase/personal/ali.old-u1')}"]`) as HTMLElement;
+    expect(within(row).getByText('Personal')).toBeInTheDocument();
+    // The folder of the knowledge base's own files stays, without the personal folder in it.
+    await act(async () => {
+      fireEvent.click(screen.getByText('personal'));
+    });
+    expect(screen.getByText('README.md')).toBeInTheDocument();
+    expect(screen.queryByText('ali.old-u1')).toBeNull();
+  });
+
+  it('shows a folder made at a later name (<email part>-<n>-<id>) as Personal, once', () => {
+    const later = dir('ali-2-u1', 'KnowledgeBase/personal/ali-2-u1', [file('diary.md', 'KnowledgeBase/personal/ali-2-u1/diary.md')]);
+    renderExplorer({ fileTree: tree(dir('personal', 'KnowledgeBase/personal', [later])), user: ALI });
+    const row = document.querySelector(`[data-tree-path="${kbPath('KnowledgeBase/personal/ali-2-u1')}"]`) as HTMLElement;
+    expect(within(row).getByText('Personal')).toBeInTheDocument();
+    expect(screen.queryByText('ali-2-u1')).toBeNull();
+    expect(screen.queryByText('personal')).toBeNull();
+  });
+
+  it('shows "Personal" to a reader who may read nothing in the knowledge root, and a first page there makes the folder', async () => {
+    // The tree the server sends such a reader: the reserved root kept as an
+    // empty folder, everything in it withheld (workspace.routes.read-gate.test.ts
+    // pins the server half).
+    const denied = dir('.', '.', [{ ...dir('KnowledgeBase', 'KnowledgeBase'), withheld: 3 }]);
+    mockAuthFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ path: 'KnowledgeBase/personal/ali-u1', created: true }) });
+    const createFile = vi.fn(async () => {});
+    renderExplorer({ fileTree: denied, user: ALI, createFile });
+    expect(within(personalRow()!).getByText('Personal')).toBeInTheDocument();
+    await addPageUnderPersonal('notes.md');
+    expect(mockAuthFetch).toHaveBeenCalledWith('/api/knowledge/personal', expect.objectContaining({ method: 'POST' }));
+    expect(createFile).toHaveBeenCalledWith(kbPath('KnowledgeBase/personal/ali-u1/notes.md'));
+  });
+
+  async function addPageUnderPersonal(name: string) {
+    await act(async () => {
+      fireEvent.click(within(personalRow()!.parentElement!).getByTitle('New file'));
+    });
+    const input = screen.getByPlaceholderText('filename') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { value: name } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+  }
+
+  it('a first page under Personal makes the folder, then adds the page in the folder the server answered', async () => {
+    const calls: string[] = [];
+    mockAuthFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? 'GET'} ${url}`);
+      // The server found the folder by the id, under an older email part.
+      return { ok: true, status: 200, json: async () => ({ path: 'KnowledgeBase/personal/ali.old-u1', created: false }) };
+    });
+    const createFile = vi.fn(async () => {
+      calls.push('createFile');
+    });
+    renderExplorer({ fileTree: tree(), user: ALI, createFile });
+    await addPageUnderPersonal('notes.md');
+    expect(calls).toEqual(['POST /api/knowledge/personal', 'createFile']);
+    expect(createFile).toHaveBeenCalledWith(kbPath('KnowledgeBase/personal/ali.old-u1/notes.md'));
+  });
+
+  it('adds nothing, and says so under Personal, when the folder cannot be made', async () => {
+    mockAuthFetch.mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: 'No free name was found for your personal folder.' }) });
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    try {
+      const createFile = vi.fn();
+      renderExplorer({ fileTree: tree(), user: ALI, createFile });
+      await addPageUnderPersonal('notes.md');
+      expect(createFile).not.toHaveBeenCalled();
+      // In the tree, under the row, where a screenshot shows it: never a native alert.
+      const notice = await screen.findByTestId('tree-personal-error');
+      expect(notice).toHaveAttribute('role', 'alert');
+      expect(notice).toHaveTextContent("Couldn't save to your personal folder: No free name was found for your personal folder.");
+      expect(alertSpy).not.toHaveBeenCalled();
+      fireEvent.click(within(notice).getByRole('button', { name: 'Dismiss personal folder error' }));
+      expect(screen.queryByTestId('tree-personal-error')).toBeNull();
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
+
+  it('an upload under Personal that succeeds after a failed one clears the failure notice', async () => {
+    mockAuthFetch.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ error: 'No free name was found for your personal folder.' }) });
+    mockAuthFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ path: 'KnowledgeBase/personal/ali-u1', created: true }) });
+    const dispatchUpload = vi.fn();
+    renderExplorer({ fileTree: tree(), user: ALI, dispatchUpload });
+    const drop = async () => {
+      await act(async () => {
+        fireEvent.drop(within(personalRow()!).getByText('Personal'), {
+          dataTransfer: { getData: () => '', files: [new File(['x'], 'scan.pdf')] },
+        });
+      });
+    };
+    await drop();
+    expect(await screen.findByTestId('tree-personal-error')).toHaveTextContent('No free name was found');
+    expect(dispatchUpload).not.toHaveBeenCalled();
+    await drop();
+    await waitFor(() => expect(dispatchUpload).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('tree-personal-error')).toBeNull();
+  });
+
+  it('adds nothing on another branch, says so, and never asks the server: the folder and its rules are made on the default branch', async () => {
+    // A draft forked before the folder was made has no rules there, so a page
+    // written into it would be read under the knowledge root's rules.
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    try {
+      const createFile = vi.fn();
+      const dispatchUpload = vi.fn();
+      renderExplorer({ fileTree: tree(), user: ALI, createFile, dispatchUpload, workspaceId: 'ali%2Fdraft' });
+      await addPageUnderPersonal('notes.md');
+      await act(async () => {
+        fireEvent.drop(within(personalRow()!).getByText('Personal'), {
+          dataTransfer: { getData: () => '', files: [new File(['x'], 'scan.pdf')] },
+        });
+      });
+      await waitFor(() => expect(screen.getByTestId('tree-personal-error')).toHaveTextContent('Your personal notes are kept on'));
+      expect(alertSpy).not.toHaveBeenCalled();
+      expect(createFile).not.toHaveBeenCalled();
+      expect(dispatchUpload).not.toHaveBeenCalled();
+      expect(mockAuthFetch).not.toHaveBeenCalledWith('/api/knowledge/personal', expect.anything());
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
+
+  it('a first folder under Personal makes the folder, then adds the folder in it; nothing when that fails', async () => {
+    const newFolder = async () => {
+      await act(async () => {
+        fireEvent.click(within(personalRow()!.parentElement!).getByTitle('New folder'));
+      });
+      const input = screen.getByPlaceholderText('folder name') as HTMLInputElement;
+      await act(async () => {
+        fireEvent.change(input, { target: { value: 'Ideas' } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+      });
+    };
+    const calls: string[] = [];
+    mockAuthFetch.mockImplementation(async (url: string) => {
+      calls.push(url);
+      return { ok: true, status: 200, json: async () => ({ path: 'KnowledgeBase/personal/ali-u1', created: true }) };
+    });
+    const createDirectory = vi.fn(async () => {
+      calls.push('createDirectory');
+    });
+    renderExplorer({ fileTree: tree(), user: ALI, createDirectory });
+    await newFolder();
+    expect(calls).toEqual(['/api/knowledge/personal', 'createDirectory']);
+    expect(createDirectory).toHaveBeenCalledWith(`${OWN}/Ideas`);
+
+    cleanup();
+    mockAuthFetch.mockReset();
+    mockAuthFetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: 'Try again shortly.' }) });
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    try {
+      const refused = vi.fn();
+      renderExplorer({ fileTree: tree(), user: ALI, createDirectory: refused });
+      await newFolder();
+      expect(refused).not.toHaveBeenCalled();
+      expect(await screen.findByTestId('tree-personal-error')).toHaveTextContent('Try again shortly.');
+      expect(alertSpy).not.toHaveBeenCalled();
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
+
+  it('a page moved onto Personal makes the folder first, then moves into it; nothing moves when that fails', async () => {
+    const MEMO = kbPath('KnowledgeBase/memo.md');
+    const moveOntoPersonal = async () => {
+      await act(async () => {
+        fireEvent.drop(within(personalRow()!).getByText('Personal'), {
+          dataTransfer: { getData: (t: string) => (t === 'application/x-workspace-path' ? MEMO : ''), files: [] },
+        });
+      });
+      await act(async () => {
+        fireEvent.click(await screen.findByRole('button', { name: 'Move' }));
+      });
+    };
+    const answer = (ensure: () => object) => async (url: string) => {
+      if (String(url) === '/api/knowledge/personal') return ensure();
+      // The dialog's access lookup: nothing to report.
+      return { ok: false, status: 500, json: async () => ({}) };
+    };
+    const calls: string[] = [];
+    mockAuthFetch.mockImplementation(
+      // Recorded when the answer is read, so 'ensure' means the request completed.
+      answer(() => ({
+        ok: true,
+        status: 200,
+        json: async () => {
+          calls.push('ensure');
+          return { path: 'KnowledgeBase/personal/ali-u1', created: true };
+        },
+      })),
+    );
+    const moveEntry = vi.fn(async () => {
+      calls.push('move');
+    });
+    renderExplorer({ fileTree: tree(file('memo.md', 'KnowledgeBase/memo.md')), user: ALI, moveEntry });
+    await moveOntoPersonal();
+    await waitFor(() => expect(moveEntry).toHaveBeenCalledWith(MEMO, `${OWN}/memo.md`));
+    expect(mockAuthFetch).toHaveBeenCalledWith('/api/knowledge/personal', expect.objectContaining({ method: 'POST' }));
+    expect(calls).toEqual(['ensure', 'move']);
+
+    cleanup();
+    mockAuthFetch.mockReset();
+    mockAuthFetch.mockImplementation(answer(() => ({ ok: false, status: 503, json: async () => ({ error: 'Try again shortly.' }) })));
+    const refused = vi.fn();
+    renderExplorer({ fileTree: tree(file('memo.md', 'KnowledgeBase/memo.md')), user: ALI, moveEntry: refused });
+    await moveOntoPersonal();
+    await waitFor(() => expect(screen.getByText(/Try again shortly\./)).toBeInTheDocument());
+    expect(refused).not.toHaveBeenCalled();
+  });
+
+  it('files dropped on Personal before the folder exists make it first, then upload into it', async () => {
+    const calls: string[] = [];
+    mockAuthFetch.mockImplementation(async (url: string) => {
+      calls.push(url);
+      return { ok: true, status: 200, json: async () => ({ path: 'KnowledgeBase/personal/ali-u1', created: true }) };
+    });
+    const dispatchUpload = vi.fn(async () => {
+      calls.push('upload');
+    });
+    renderExplorer({ fileTree: tree(), user: ALI, dispatchUpload });
+    const dropped = new File(['x'], 'scan.pdf');
+    await act(async () => {
+      fireEvent.drop(within(personalRow()!).getByText('Personal'), { dataTransfer: { getData: () => '', files: [dropped] } });
+    });
+    await waitFor(() => expect(dispatchUpload).toHaveBeenCalled());
+    expect(calls).toEqual(['/api/knowledge/personal', 'upload']);
+    expect(dispatchUpload).toHaveBeenCalledWith({ kind: 'files', files: [dropped] }, OWN, KNOWLEDGE_UPLOAD_TARGET);
+  });
+
+  it('uploads nothing, and says so, when the folder for files dropped on Personal cannot be made', async () => {
+    mockAuthFetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: 'Try again shortly.' }) });
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    try {
+      const dispatchUpload = vi.fn();
+      renderExplorer({ fileTree: tree(), user: ALI, dispatchUpload });
+      await act(async () => {
+        fireEvent.drop(within(personalRow()!).getByText('Personal'), {
+          dataTransfer: { getData: () => '', files: [new File(['x'], 'scan.pdf')] },
+        });
+      });
+      expect(await screen.findByTestId('tree-personal-error')).toHaveTextContent('Try again shortly.');
+      expect(alertSpy).not.toHaveBeenCalled();
+      expect(mockAuthFetch).toHaveBeenCalledWith('/api/knowledge/personal', expect.objectContaining({ method: 'POST' }));
+      expect(dispatchUpload).not.toHaveBeenCalled();
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
+
+  it('a page added where the tree already shows a folder still asks the server first, and goes where it answers', async () => {
+    // The tree's view decides nothing: a folder it shows may lack its rules
+    // (made by hand) or be another folder whose name ends in the same id.
+    const shown = dir('x-ali-u1', 'KnowledgeBase/personal/x-ali-u1');
+    mockAuthFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ path: 'KnowledgeBase/personal/ali-u1', created: false }) });
+    const createFile = vi.fn().mockResolvedValue(undefined);
+    renderExplorer({ fileTree: tree(dir('personal', 'KnowledgeBase/personal', [shown])), user: ALI, createFile });
+    await act(async () => {
+      fireEvent.click(within(document.querySelector(`[data-tree-path="${kbPath('KnowledgeBase/personal/x-ali-u1')}"]`)!.parentElement as HTMLElement).getByTitle('New file'));
+    });
+    const input = screen.getByPlaceholderText('filename') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { value: 'notes.md' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(mockAuthFetch).toHaveBeenCalledWith('/api/knowledge/personal', expect.objectContaining({ method: 'POST' }));
+    expect(createFile).toHaveBeenCalledWith(`${OWN}/notes.md`);
+  });
+
+  it('offers neither Manage access nor anything else that acts on the folder directly before it exists', () => {
+    renderExplorer({ fileTree: tree(), user: ALI });
+    fireEvent.contextMenu(within(personalRow()!).getByText('Personal'), { clientX: 40, clientY: 40 });
+    expect(screen.queryByRole('menuitem', { name: /Manage access/i })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: /New file/i })).toBeInTheDocument();
+
+    cleanup();
+    renderExplorer({ fileTree: tree(dir('personal', 'KnowledgeBase/personal', [dir('ali-u1', 'KnowledgeBase/personal/ali-u1')])), user: ALI });
+    fireEvent.contextMenu(within(personalRow()!).getByText('Personal'), { clientX: 40, clientY: 40 });
+    expect(screen.getByRole('menuitem', { name: /Manage access/i })).toBeInTheDocument();
   });
 });

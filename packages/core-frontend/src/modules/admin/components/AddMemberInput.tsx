@@ -4,10 +4,12 @@ import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { suggestPrincipals } from '../../access';
 import { initials } from '../../../lib/email';
 
-/** A person offered by the suggest endpoint — name and email, nothing more. */
+/** A person or a bot offered by the suggest endpoint: name and address, and whether it is a bot. */
 export interface PersonSuggestion {
   name: string;
   email: string;
+  /** A bot, marked as one in its row. */
+  bot?: boolean;
 }
 
 /**
@@ -44,6 +46,8 @@ export interface AddMemberInputProps {
   onSubmit: (value: string) => void;
   /** Emails already on the target — never offered as suggestions. */
   exclude: readonly string[];
+  /** Offer bots after the people: for a target a bot can be added to (a group, never a role). */
+  offerBots?: boolean;
   /** Accessible name of the input (each card names its own target). */
   inputLabel: string;
   /** A mutation is in flight: input and button go inert, the button spins. */
@@ -72,6 +76,7 @@ export function AddMemberInput({
   onValueChange,
   onSubmit,
   exclude,
+  offerBots = false,
   inputLabel,
   busy = false,
   placeholder = 'Add member by email',
@@ -116,10 +121,15 @@ export function AddMemberInput({
       suggestPrincipals(suggestWorkspaceId(), q)
         .then((res) => {
           if (myReq !== suggestReq.current) return;
-          // People only; drop anyone the caller already counts as a member.
+          // People, and bots where asked for; drop anyone the caller already counts as a member.
           const existing = new Set(excludeKey ? excludeKey.split('\n') : []);
           setSuggestions(
-            (res.people ?? []).filter((p) => !existing.has(p.email.toLowerCase())),
+            [
+              ...(res.people ?? []),
+              ...(offerBots ? (res.bots ?? []).map((b) => ({ ...b, bot: true })) : []),
+            ].filter(
+              (p) => !existing.has(p.email.toLowerCase()),
+            ),
           );
         })
         .catch(() => {
@@ -128,7 +138,7 @@ export function AddMemberInput({
         });
     }, SUGGEST_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [value, excludeKey]);
+  }, [value, excludeKey, offerBots]);
 
   const open = !busy && showSuggest && suggestions.length > 0;
   // The combobox keyboard model: focus STAYS in the input and the arrow keys
@@ -249,6 +259,7 @@ export function AddMemberInput({
                 </span>
                 <span className="flex-1 truncate text-xs text-ink">{p.name || p.email}</span>
                 <span className="text-[10px] text-ink-faint truncate">{p.email}</span>
+                {p.bot && <span className="shrink-0 text-[10px] uppercase text-ink-faint">Bot</span>}
               </li>
             ))}
           </ul>

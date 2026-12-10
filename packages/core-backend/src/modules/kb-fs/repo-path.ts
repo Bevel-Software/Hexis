@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { PERSONAL_DIR } from '@bevel-software/platform-shared';
 import { VersionControlValidationError } from '../../shared/domain-errors.js';
 import { sanitizedPath } from '../../shared/printable.js';
 import { assertTmpRefsTaken, isTmpRef } from './tmp-ref.js';
@@ -233,8 +234,9 @@ export function normalizeWorkspacePath(wsPath: string, kbDirName: string): strin
  * Linux they are two, and refusing the variant costs a name nobody should
  * want at the root of a repository that is cloned onto all three.
  */
-export function assertRepoRootNameFree(wsPath: string, kbDirName: string): void {
+export function assertRepoRootNameFree(wsPath: string, kbDirName: string, pluginsDir: string): void {
   const segments = String(wsPath).replace(/\/+$/, '').split('/');
+  assertPersonalPluginsNameFree(segments, kbDirName, pluginsDir);
   const reserved = kbDirName.toLowerCase();
   if (segments[0] !== kbDirName || segments[1]?.toLowerCase() !== reserved) return;
   throw new VersionControlValidationError(
@@ -244,6 +246,33 @@ export function assertRepoRootNameFree(wsPath: string, kbDirName: string): void 
       // refusal stays one sentence about one name.
       (segments[1] === kbDirName ? '' : ` A different case is the same folder wherever the repository is cloned onto a case-insensitive filesystem, so "${kbDirName}" is refused in every spelling.`),
     { kind: 'reserved-root-name', path: wsPath, kbDirName },
+  );
+}
+
+/**
+ * Refuse `<plugins root>/personal` as something to CREATE, move or rename
+ * to, in every case. It is the folder that holds everyone's personal plugin
+ * (`personal/<email part>-<id>/`), made by the platform; a plugin or a
+ * folder put there by hand would claim every one of them as its own. The
+ * same destinations as the checkout's name, so both surfaces meet it here.
+ * Anything DIRECTLY in it is refused too: a file there is what makes the
+ * folder read as a plugin claiming the name (`claimedBy`). A deeper path is
+ * not refused: it is a personal plugin's own file, or it makes a
+ * `personal/<leaf>/` folder by the way, which discovery and the start-up
+ * steps read as a personal folder, never as a plugin named `personal`.
+ * Whether someone may write there is the access rules' answer; a leaf made
+ * before its owner's first use is not refused here (that is
+ * hx-personal-plugin-folder-never-pre-seeded). A move out of it is not
+ * refused either. Case-insensitively, for the reason
+ * {@link assertRepoRootNameFree} gives.
+ */
+function assertPersonalPluginsNameFree(segments: string[], kbDirName: string, pluginsDir: string): void {
+  if (segments.length < 3 || segments.length > 4 || segments[0] !== kbDirName) return;
+  if (segments[1]!.toLowerCase() !== pluginsDir.toLowerCase() || segments[2]!.toLowerCase() !== PERSONAL_DIR) return;
+  throw new VersionControlValidationError(
+    `"${pluginsDir}/${segments[2]}" is reserved: the folder "${PERSONAL_DIR}" directly under ${pluginsDir}/ holds everyone's personal plugin, ` +
+      'so nothing can be created, moved to or renamed to that name, nor put directly in it. Pick another name.',
+    { kind: 'reserved-root-name', path: segments.join('/'), kbDirName },
   );
 }
 
@@ -263,18 +292,20 @@ export function assertRepoRootNameFreeArgs(
   args: Record<string, unknown>,
   kbDirName: string,
   keys: readonly string[],
+  /** The deployment's plugins root, whose `personal` folder is reserved too. */
+  pluginsDir: string,
 ): void {
   for (const key of keys) {
     if (key === 'files') {
       if (!Array.isArray(args.files)) continue;
       for (const f of args.files) {
         const p = f && typeof f === 'object' ? (f as Record<string, unknown>).path : undefined;
-        if (typeof p === 'string') assertRepoRootNameFree(p, kbDirName);
+        if (typeof p === 'string') assertRepoRootNameFree(p, kbDirName, pluginsDir);
       }
       continue;
     }
     const value = args[key];
-    if (typeof value === 'string' && value.length > 0) assertRepoRootNameFree(value, kbDirName);
+    if (typeof value === 'string' && value.length > 0) assertRepoRootNameFree(value, kbDirName, pluginsDir);
   }
 }
 

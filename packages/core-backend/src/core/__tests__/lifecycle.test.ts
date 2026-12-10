@@ -676,7 +676,7 @@ describe('stopCore', () => {
     const loader = new BevelSecretsVariableLoader('user-1', g.core.secretsScope);
     expect(await loader.get('weather_KEY')).toBe('sk-live');
     await stopCore(g.core as never);
-    expect(await loader.get('weather_KEY')).toBeNull();
+    await expect(loader.get('weather_KEY')).rejects.toMatchObject({ name: 'UtcpVariableNotFoundError' });
   });
 
   it('stops a graph that never left a retry asking and never registered a scope', async () => {

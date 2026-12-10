@@ -57,6 +57,7 @@ import {
   isRepositoryOwnFile,
   repositoryOwnFileDeleteRefusal,
   entryExistsMessage,
+  PERSONAL_DIR,
   type ExistingEntryKind,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
@@ -81,6 +82,7 @@ import { planMoveLinks } from './move-links.js';
 import { rethrowAsWriteDenial } from './write-denial.js';
 import type { IChangeReadGate } from '../access-model/index.js';
 import { notFound, orDeclaredNotFound, orNotFound } from './not-found.js';
+import { sliceContent } from './content-slice.js';
 import { logger } from '../../shared/logging.js';
 import { printable } from '../../shared/printable.js';
 import { DestinationTakenError, inspectDestination } from '../../shared/rename-no-replace.js';
@@ -165,10 +167,14 @@ async function assertCanRead(gate: ReadGate, wsPath: string): Promise<void> {
 
 /**
  * Drop the file entries the caller may not read from a directory listing.
- * Directory entries and non-KB files are always kept (a directory itself has
- * no `read:` verdict; its restricted children are filtered when read/listed) —
- * this is the AGENT's inclusion policy and differs from the explorer tree,
- * which hides restricted directories outright. Uses the FULL `canReadBatch`
+ * Directory ENTRIES and non-KB files are always kept: an entry that is a
+ * directory is not judged here, so the listing of a folder the caller may
+ * read names every subfolder. Whether a folder may be listed at all is
+ * decided before this runs, by `list_files`'s read gate on the requested
+ * path; a subfolder the caller may not read answers that denial when it is
+ * listed itself; `list_files` narrows a listing of `<root>/personal/` to
+ * the way to what the caller may read. This is the AGENT's inclusion policy;
+ * the explorer tree keeps its own (`WorkspaceService.buildFileTree`). Uses the FULL `canReadBatch`
  * (per-node frontmatter honoured), via the shared `resolveReadableMap`. One
  * batched ACL load per directory.
  */
@@ -472,10 +478,9 @@ async function assertNotBinaryOverwrite(
 }
 
 /**
- * The same refusal, over bytes the caller already holds. Split out so a tool
- * that reads the file more than once — `edit_file`, before the lock and again
- * under it — judges EVERY reading with the one rule, and the bytes it replaces
- * are always bytes this gate has seen.
+ * The same refusal, over bytes the caller already holds. Split out for a tool
+ * that reads the file itself — `edit_file`, once, under the path's lock — so
+ * the bytes it replaces are judged by the one rule the gate above applies.
  */
 function assertBytesTextEditable(readers: FileReaderRegistry, path: string, existing: Buffer): void {
   const refusal = readers.readerFor(path).editRefusalForExisting?.(existing, path) ?? null;
@@ -1302,7 +1307,7 @@ export function archiveEntryJudge(
       // corrected-path reason, like any other refused entry.
       assertInsideRepo(wsPath, kb.kbDirName);
       assertNoGitInternalsSegment(wsPath);
-      assertRepoRootNameFree(wsPath, kb.kbDirName);
+      assertRepoRootNameFree(wsPath, kb.kbDirName, kb.layout.pluginsDir);
       if (ruleFileOf(wsPath, wsPath) === 'never') throw neverRefusal(wsPath);
       await also?.(wsPath);
       if (kind === 'file') return;
@@ -2239,7 +2244,7 @@ export function registerWorkspaceTools(
           // CREATES at, never on a source, so an existing reserved folder can
           // still be moved out of or deleted.
           const creates = RESERVED_ROOT_NAME_TARGETS[spec.name];
-          if (creates) assertRepoRootNameFreeArgs(normalized, kbDirName, creates);
+          if (creates) assertRepoRootNameFreeArgs(normalized, kbDirName, creates, kb.layout.pluginsDir);
           // The git folder is refused before the handler — and so before the
           // write-denial wrapper below, which would otherwise offer to propose
           // a change to it.
@@ -2571,12 +2576,7 @@ export function registerWorkspaceTools(
       const p = a.path as string;
       const offset = typeof a.offset === 'number' ? a.offset : undefined;
       const limit = typeof a.limit === 'number' ? a.limit : undefined;
-      const slice = (content: string): string => {
-        const start = offset && offset > 0 ? offset : 0;
-        return offset !== undefined || limit !== undefined
-          ? content.slice(start, limit !== undefined ? start + limit : undefined)
-          : content;
-      };
+      const slice = (content: string): string => sliceContent(content, offset, limit);
       const branch = a.branch as string;
       // A tmp ref is no repository path, so the `canWrite` below is false for
       // it by the same rule as for any path outside the repository.
@@ -2765,22 +2765,44 @@ export function registerWorkspaceTools(
     handler: async (a, ctx: ToolContext) => {
       const dir = (a.path as string) || '';
       await notifyAgentRead(agentAccessGate, ctx, a.branch as string, dir);
+      const gate = readGateFor(a.branch as string, ctx);
+      // `read_file`'s own gate, on the requested path, BEFORE the filesystem
+      // is touched: under a folder the caller may not read, a folder, a
+      // subfolder, a file and nothing at all answer the same 403, so the
+      // listing discloses neither names nor existence (see not-found.ts).
+      await assertCanRead(gate, dir);
       const fs = await readFilesystem(ctx, a.branch as string);
       // A missing folder (ENOENT) and a file named as one (ENOTDIR) are both
       // the caller's path to correct: the one not_found answer, not a 500.
-      // No read gate stands in front: folders are never gated (a listing
-      // shows every subfolder), so the 404 tells nothing the parent's
-      // listing does not; only files are filtered, below.
+      // The read gate above has already admitted the path, so the 404 tells
+      // nothing a listing of the readable folder above it does not.
       const entries = withoutPlaceholder(
         (await orNotFound(dir, () => fs.readdir(dir || '.'), 'Nothing to list')) as DirEntry[],
       );
-      const filtered = await filterReadableEntries(readGateFor(a.branch as string, ctx), dir, entries);
+      const filtered = await filterReadableEntries(gate, dir, entries);
+      // `<root>/personal/` holds one folder per person, each named by their
+      // email part and id. The caller may read the parent, so without this it
+      // would name every person's folder: who has one, and every id. It shows
+      // only the way to what they may read below it, as the explorer tree does.
+      const rel = toKbRelative(dir, kbDirName);
+      const { knowledgeBaseDir, pluginsDir } = kb.layout;
+      let listed = filtered;
+      if (rel === `${knowledgeBaseDir}/${PERSONAL_DIR}` || rel === `${pluginsDir}/${PERSONAL_DIR}`) {
+        const tree = await ctx.workspaceService.listFilesUnder(gate.workspaceId, dir, {
+          readFilter: async (paths) => {
+            const ok = await readableFiles(gate, paths);
+            return new Map(paths.map((p) => [p, ok.has(p)]));
+          },
+        });
+        const through = new Set((tree?.children ?? []).map((c) => c.name));
+        listed = filtered.filter((e) => through.has(e.name));
+      }
       // One batch for the listing. A folder is judged at its own path, whose
       // rules (its `access.md` and those above it) are what a file added
       // directly inside it would get.
       const wsPathOf = (e: DirEntry): string => (dir ? `${dir}/${e.name}` : e.name);
-      const verdicts = await canWriteAt(ctx, filtered.map(wsPathOf));
-      return { path: a.path ?? '', entries: filtered.map((e) => ({ ...e, canWrite: verdicts.get(wsPathOf(e)) === true })) };
+      const verdicts = await canWriteAt(ctx, listed.map(wsPathOf));
+      return { path: a.path ?? '', entries: listed.map((e) => ({ ...e, canWrite: verdicts.get(wsPathOf(e)) === true })) };
     },
   });
 
@@ -3530,11 +3552,9 @@ export function registerWorkspaceTools(
       const path = a.path as string;
       const oldStr = a.old_string as string;
       const newStr = a.new_string as string;
-      // Everything the tool decides about ONE reading of the file: may these
-      // bytes be edited as text at all, is `old_string` there, is it unique,
-      // and what the file becomes. One function, because the file is read
-      // twice — before the lock and under it — and a reading that skipped any
-      // of these questions would let bytes land that were never judged.
+      // Everything the tool decides about the file, asked of the one reading
+      // taken under the lock (below): may these bytes be edited as text at
+      // all, is `old_string` there, is it unique, and what the file becomes.
       // `split`/`join`, not `String.replace`, which reads `$&`, `$'`, `` $` ``
       // and `$$` in `new_string` as patterns and writes something the caller
       // never sent.
@@ -3549,29 +3569,30 @@ export function registerWorkspaceTools(
         }
         return { updated: pieces.join(newStr), replaced: count };
       };
-      // A first verdict before any lock is taken, so an ordinary refusal costs
-      // no lock cycle. It is a verdict about a file anyone may still change.
-      let result = edit(await orNotFound(path, async () => asBytes(await fs.readFile(path))));
-      // The one the answer carries is taken again with the path's lock HELD,
-      // over the bytes read there (the locking filesystem: see
-      // `batchLandingOf`): read, verdict and write are one step nobody can get
-      // between. Taken before the lock only, two callers replacing the same
-      // text — two runners claiming a work item by filling its empty owner
-      // field — were BOTH told their edit landed, and the second silently
-      // overwrote the first. A filesystem without the method has no lock to
-      // read under, so the first verdict stands.
+      // The verdict is taken ONLY with the path's lock HELD, over the bytes
+      // read there (the locking filesystem: see `batchLandingOf`). Two
+      // reasons, one per thing the lock does first:
+      // - Acquiring it is the write gate. A caller it refuses gets that one
+      //   refusal whatever `old_string` is, and a caller who finds the path
+      //   locked is told so, not whether the text is there. (A caller who may
+      //   not read the file was refused above, before any read.)
+      // - Read, verdict and write are one step nobody can get between. Taken
+      //   before the lock, two callers replacing the same text — two runners
+      //   claiming a work item by filling its empty owner field — were BOTH
+      //   told their edit landed, and the second overwrote the first.
+      // No path reads without the lock: the method is called unconditionally,
+      // as `write_file` and `write_files` call theirs, so a filesystem without
+      // it fails before anything is read.
       const locking = fs as unknown as {
-        rewriteFile?(path: string, rewrite: (current: Buffer | null) => string): Promise<void>;
+        rewriteFile(path: string, rewrite: (current: Buffer | null) => string): Promise<void>;
       };
-      if (typeof locking.rewriteFile === 'function') {
-        await locking.rewriteFile(path, (current) => {
-          if (current === null) throw notFound(path);
-          result = edit(current);
-          return result.updated;
-        });
-      } else {
-        await fs.writeFile(path, result.updated);
-      }
+      // Assigned inside the rewrite, which runs before it returns.
+      let result!: { updated: string; replaced: number };
+      await locking.rewriteFile(path, (current) => {
+        if (current === null) throw notFound(path);
+        result = edit(current);
+        return result.updated;
+      });
       return { path, replaced: result.replaced, ...(await saveWarnings(ctx, path, result.updated)) };
     },
   });

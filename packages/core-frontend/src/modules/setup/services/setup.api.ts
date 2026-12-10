@@ -18,6 +18,12 @@ export interface SettingStatus {
   secret: boolean;
   /** The running server cannot pick this one up; it takes a restart. */
   restartToApply: boolean;
+  /**
+   * A blank on save puts the default back. For every other setting the
+   * server leaves a blank alone, so emptying its field changes nothing.
+   * Absent is read as false.
+   */
+  blankMeansDefault?: boolean;
 }
 
 /** One branch's part in a remote sync, as `POST /api/sync` reports it — the shared union, so this cannot drift from the server. */
@@ -287,9 +293,11 @@ export async function fetchSetupStatus(): Promise<SetupStatus> {
  * about a change of the knowledge-base repository — without it the server
  * refuses such a save (409), which arrives as
  * {@link RepositoryChangeNeedsConfirmation} rather than as an error.
+ * A `null` value removes a setting the server allows to be removed (the
+ * single sign-on provider's address, application ID and secret).
  */
 export async function saveSettings(
-  settings: Record<string, string>,
+  settings: Record<string, string | null>,
   confirmRepositoryChange?: RepositoryChangeChoice,
   /**
    * How many open change requests the question showed when it was answered.

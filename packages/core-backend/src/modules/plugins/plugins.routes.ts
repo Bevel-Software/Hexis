@@ -119,6 +119,8 @@ async function refuseOutsideConnectionScope(
  *  - `POST /plugins/personal` — the caller's own space, ensured (idempotent).
  *    The UI calls it lazily before the first personal-skill write; an agent
  *    calls it to learn where to put a person's skills.
+ *  - `POST /knowledge/personal` — the caller's private knowledge folder,
+ *    ensured the same way (`my_knowledge_folder`).
  *
  * Mounted apart from the other plugin routes, behind a gate that admits an
  * agent's connection key as well as a session (see `keyOrSessionAuth`):
@@ -127,7 +129,7 @@ async function refuseOutsideConnectionScope(
  * gate established.
  */
 export function createPluginCreationRoutes(
-  provision: Pick<PluginProvisionService, 'createPlugin' | 'ensurePersonalPlugin'>,
+  provision: Pick<PluginProvisionService, 'createPlugin' | 'ensurePersonalPlugin' | 'ensurePersonalKnowledgeFolder'>,
   /** Null for no identity; a refusal (one sentence) for a credential that may not act, answered as it is. */
   resolveUser: (req: express.Request) => Promise<AuthUser | { refused: string } | null>,
 ): express.Router {
@@ -198,6 +200,27 @@ export function createPluginCreationRoutes(
         return;
       }
       log.error('personal-folder ensure failed:', { err });
+      res.status(500).json({ error: 'Failed to prepare your personal folder' });
+    }
+  });
+
+  // The caller's private knowledge folder, ensured (idempotent): the
+  // `my_knowledge_folder` tool, and what the app calls before the first item
+  // added under "Personal". The same door as the personal plugin's, under
+  // the knowledge root.
+  router.post('/knowledge/personal', async (req, res) => {
+    const user = await callerOf(req, res);
+    if (!user) return;
+    if (await refuseOutsideConnectionScope(req, res, 'my_knowledge_folder')) return;
+    if (refuseMismatchedArguments(req, res)) return;
+    try {
+      res.json(await provision.ensurePersonalKnowledgeFolder(user));
+    } catch (err) {
+      if (err instanceof PluginProvisionError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      log.error('personal knowledge folder ensure failed:', { err });
       res.status(500).json({ error: 'Failed to prepare your personal folder' });
     }
   });
