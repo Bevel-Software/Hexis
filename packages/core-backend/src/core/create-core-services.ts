@@ -1613,6 +1613,7 @@ async function buildCoreServices(
   const pluginProvisionService = new PluginProvisionService(
     workspaceService,
     versionControlService,
+    accessControl,
     kb,
     eventBus,
     pluginSource,

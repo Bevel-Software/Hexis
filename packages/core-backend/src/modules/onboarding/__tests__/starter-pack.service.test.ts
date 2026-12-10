@@ -203,7 +203,7 @@ describe('who is asked', () => {
 
 describe('choosing a pack', () => {
   it('adds the pack in ONE commit by the admin, records the choice, and refreshes the tree', async () => {
-    const { svc, store, settings, versionControl, events, accessControl } = harness();
+    const { svc, store, settings, versionControl, events } = harness();
 
     const applied = await svc.choose(ADMIN, 'sales');
 

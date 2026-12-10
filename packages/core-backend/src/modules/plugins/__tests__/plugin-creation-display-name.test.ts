@@ -74,6 +74,7 @@ async function makeHarness(
   const svc = new PluginProvisionService(
     workspaceService,
     { runPendingCommit: vi.fn(async () => undefined) },
+    { filesChanged: vi.fn(), invalidate: vi.fn() },
     testKbContext({ kbDirName: KB }),
     undefined,
     realPluginSource(realDisk(), testKbContext({ kbDirName: KB })),

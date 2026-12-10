@@ -191,6 +191,8 @@ export class PluginProvisionService {
   constructor(
     private readonly workspaceService: WorkspaceService,
     private readonly commits: ProvisionCommitDriver,
+    /** Hears of what a failed commit takes back off the disk (a landed commit is reported by the git layer). */
+    private readonly accessControl: Pick<IAccessControl, 'filesChanged' | 'invalidate'>,
     private readonly kb: KbContext,
     private readonly events: { emit(event: { kind: 'fs-tree-changed'; workspaceId: string; branch: string }): void } | undefined,
     /** Which names are TAKEN is discovery's answer — the same one every catalog gets. */
@@ -627,6 +629,11 @@ export class PluginProvisionService {
         } catch {
           /* the park survives for the next attempt — better than masking the real error */
         }
+        // Bytes taken back are a change like any other. Which rule files the
+        // folder brought back is not known without listing it, and a model
+        // built while it was parked holds none of them: the branch's model is
+        // built again on its next question.
+        this.accessControl.invalidate(wsId);
         throw err;
       }
       await fs.rm(parkedDir, { recursive: true, force: true }).catch(() => {});
@@ -798,6 +805,9 @@ export class PluginProvisionService {
       } catch {
         /* leave it for the next attempt's wx conflict — better than masking the real error */
       }
+      // Bytes taken back are a change like any other: a model built while the
+      // seeded rules were on disk reads them again.
+      this.accessControl.filesChanged(wsId, [`${folder}/access.md`, ...(leaf !== null ? [`${folder}/${PLUGIN_MANIFEST_FILE}`] : [])]);
       throw err;
     }
     // The folder's rules joined the access model with the commit, which the

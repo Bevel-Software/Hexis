@@ -259,6 +259,9 @@ export class PluginRenameService {
         for (const w of writes) {
           if (w.before !== null) await this.workspaceService.writeFile(wsId, w.rel, w.before).catch(() => undefined);
         }
+        // Bytes taken back are a change like any other: a model built while
+        // the renamed grants were on disk reads them again.
+        this.accessControl.filesChanged(wsId, writes.map((w) => w.rel.slice(this.kbDirName.length + 1)));
       }
       throw err;
     }

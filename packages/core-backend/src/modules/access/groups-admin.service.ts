@@ -132,6 +132,7 @@ export class GroupsAdminService {
     this.locked = new AdminLockedCommits({
       workspaceService,
       versionControlService,
+      accessControl,
       kbDirName,
       defaultBranchOf,
       makeError: (message, status, payload) => new GroupsAdminError(message, status, payload),

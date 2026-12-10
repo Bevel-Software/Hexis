@@ -233,6 +233,7 @@ export class RolesAdminService {
     this.locked = new AdminLockedCommits({
       workspaceService,
       versionControlService,
+      accessControl,
       kbDirName,
       defaultBranchOf,
       makeError: (message, status, payload) => new RolesAdminError(message, status, payload),

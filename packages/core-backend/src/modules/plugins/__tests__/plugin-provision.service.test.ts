@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { KbPluginSource } from '../discovery/kb-plugin-source.js';
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_BRANCH, personalPluginFolderName } from '@bevel-software/platform-shared';
@@ -50,8 +51,19 @@ async function makeHarness() {
   const commits = { runPendingCommit: vi.fn(async () => undefined) };
   const events = { emit: vi.fn() };
   const kb = testKbContext({ kbDirName: KB });
-  const svc = new PluginProvisionService(workspaceService, commits, kb, events, new KbPluginSource(realDisk(), kb), realDisk());
-  return { svc, dir, commits, events, writeFile };
+  // Each report to the access model, with whether its file was on disk when it was made.
+  const reported: { kind: 'paths' | 'unknown'; paths: string[]; onDisk: boolean[] }[] = [];
+  const onDisk = (rel: string) => existsSync(path.join(dir, KB, rel));
+  const accessControl = {
+    filesChanged: vi.fn((_ws: string, paths: readonly string[]) => {
+      reported.push({ kind: 'paths', paths: [...paths], onDisk: paths.map(onDisk) });
+    }),
+    invalidate: vi.fn(() => {
+      reported.push({ kind: 'unknown', paths: [], onDisk: [] });
+    }),
+  };
+  const svc = new PluginProvisionService(workspaceService, commits, accessControl, kb, events, new KbPluginSource(realDisk(), kb), realDisk());
+  return { svc, dir, commits, events, writeFile, reported, onDisk };
 }
 
 /** Wait until a delete has parked `dir` (it is gone from its place) — the moment a racing creation may start. */
@@ -269,6 +281,11 @@ describe('PluginProvisionService.createPlugin', () => {
     await expect(h.svc.createPlugin(USER, 'GTM')).rejects.toThrow('push refused');
     // The folder is gone again — the next attempt starts clean.
     await expect(fs.stat(path.join(h.dir, KB, 'Plugins/GTM'))).rejects.toThrow();
+    // The files it took back are reported once they are gone, so a model
+    // built while they were on disk reads them again.
+    expect(h.reported).toEqual([
+      { kind: 'paths', paths: ['Plugins/GTM/access.md', 'Plugins/GTM/plugin.json'], onDisk: [false, false] },
+    ]);
     await expect(h.svc.createPlugin(USER, 'GTM')).resolves.toMatchObject({ folder: 'GTM', name: 'gtm', created: true });
   });
 });
@@ -305,6 +322,23 @@ describe('PluginProvisionService.deletePlugin', () => {
     expect(h.events.emit).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'fs-tree-changed' }),
     );
+  });
+
+  it('puts the folder back when the commit fails, and has the model built again once it is back', async () => {
+    await h.svc.createPlugin(USER, 'GTM');
+    h.reported.length = 0;
+    let parked: boolean | null = null;
+    h.commits.runPendingCommit.mockImplementationOnce(async () => {
+      parked = !h.onDisk('Plugins/GTM/access.md');
+      throw new Error('push refused');
+    });
+
+    await expect(h.svc.deletePlugin(USER, 'GTM')).rejects.toThrow('push refused');
+
+    // Its rules were off the disk while the commit ran, and are back.
+    expect(parked).toBe(true);
+    expect(h.onDisk('Plugins/GTM/access.md')).toBe(true);
+    expect(h.reported).toEqual([{ kind: 'unknown', paths: [], onDisk: [] }]);
   });
 
   it('refuses a folder path the filesystem cannot carry with 422 — control characters, a reserved name, a dot-prefix', async () => {

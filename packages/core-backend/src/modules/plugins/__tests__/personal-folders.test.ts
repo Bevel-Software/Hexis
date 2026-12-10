@@ -58,6 +58,7 @@ async function harness(seed: Record<string, string> = {}) {
   const svc = new PluginProvisionService(
     workspaceService,
     commits,
+    { filesChanged: vi.fn(), invalidate: vi.fn() },
     kb,
     { emit: vi.fn() },
     new KbPluginSource(realDisk(), kb),
