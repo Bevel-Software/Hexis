@@ -84,7 +84,7 @@ export class PluginRenameService {
   }
 
   private noteChanged(wsId: string): void {
-    noteChangedFor(this.accessControl, this.events, this.onChanged, wsId, this.kb.defaultBranch);
+    noteChangedFor(this.events, this.onChanged, wsId, this.kb.defaultBranch);
   }
 
   /** The READ phase must have seen everything it needed; a hole refuses the rename before any write. */
@@ -274,18 +274,16 @@ export class PluginRenameService {
 }
 
 /**
- * The tree changed: drop the resolver's model and the plugin caches, and
- * tell every session. The ONE place this happens, for the landed commit and
+ * The tree changed: drop the plugin caches and tell every session (the
+ * access model heard the commit's paths from the git layer). The ONE place this happens, for the landed commit and
  * for the committed-but-unpushed one alike.
  */
 function noteChangedFor(
-  accessControl: IAccessControl,
   events: PluginRenameService['events'],
   onChanged: (() => void) | undefined,
   wsId: string,
   branch: string,
 ): void {
-  accessControl.invalidate(wsId);
   events?.emit({ kind: 'fs-tree-changed', workspaceId: wsId, branch });
   onChanged?.();
 }

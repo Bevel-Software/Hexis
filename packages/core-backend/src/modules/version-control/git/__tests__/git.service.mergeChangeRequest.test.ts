@@ -8,6 +8,7 @@ import os from 'node:os';
 import type { AuthUser, FilesChange } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../../../workspace/index.js';
 import type { IGitRunner } from '../../../../shared/git.contract.js';
+import type { IAccessControl } from '../../../access/index.js';
 import { VersionControlHooks } from '../../version-control-hooks.js';
 import { GitService } from '../git.service.js';
 import { NodeGitRunner } from '../node-git-runner.js';
@@ -119,6 +120,86 @@ describe('GitService.mergeChangeRequest', () => {
     const log = await gitOut(verify, ['log', '-1', '--format=%an <%ae>%n%s']);
     expect(log).toContain('Alice <alice@example.com>');
     expect(log).toContain('Add feature (#1)');
+  });
+
+  describe("reports to the target's access model the head its reset moves over", () => {
+    function recording() {
+      const reports: Array<{ kind: 'paths'; paths: string[] } | { kind: 'head'; from: string | null; to: string }> = [];
+      const accessControl = {
+        filesChanged: (_ws: string, paths: readonly string[]) => {
+          if (paths.length > 0) reports.push({ kind: 'paths', paths: [...paths] });
+        },
+        // The service ignores a head that did not move.
+        headMoved: (_ws: string, from: string | null, to: string) => {
+          if (from !== to) reports.push({ kind: 'head', from, to });
+        },
+      } as unknown as IAccessControl;
+      return { reports, accessControl };
+    }
+
+    it('a clone behind the published target: the move to it is reported before the merge lands', async () => {
+      const { upstream, seedDir, baseWsId, baseRepo } = await seed(root, { 'base.md': 'base\n' });
+      const localHead = (await gitOut(baseRepo, ['rev-parse', 'HEAD'])).trim();
+      // A rule change published by another clone: this one never pulled it.
+      await fs.mkdir(path.join(seedDir, 'Team'), { recursive: true });
+      await fs.writeFile(path.join(seedDir, 'Team', 'access.md'), '---\nread:\n  - Everyone\n---\n');
+      await runGit(seedDir, ['add', '-A']);
+      await runGit(seedDir, ['commit', '-m', 'team rules']);
+      await runGit(seedDir, ['push', 'origin', BASE]);
+      const published = (await gitOut(upstream, ['rev-parse', BASE])).trim();
+      await pushFeatureBranch(root, upstream, 'alice/add', async (dir) => {
+        await fs.writeFile(path.join(dir, 'feature.md'), 'new\n');
+      });
+      const { reports, accessControl } = recording();
+      const git = new GitService(stubWorkspaceService(baseWsId, baseRepo), new VersionControlHooks(), testKbContext(), undefined, accessControl);
+
+      const result = await git.mergeChangeRequest(baseWsId, 'alice/add', BASE, { subject: 'Add (#1)', body: 'Merged via Bevel' }, USER);
+
+      expect(result.kind).toBe('merged');
+      expect(reports).toEqual([
+        { kind: 'head', from: localHead, to: published },
+        { kind: 'paths', paths: ['feature.md'] },
+      ]);
+    });
+
+    it('a retry after a refused push: the discarded merge commit\'s paths are reported with the move to the new tip', async () => {
+      const { upstream, seedDir, baseWsId, baseRepo } = await seed(root, { 'base.md': 'base\n' });
+      await pushFeatureBranch(root, upstream, 'alice/add', async (dir) => {
+        await fs.writeFile(path.join(dir, 'feature.md'), 'new\n');
+      });
+      // Just before the first push a teammate's commit lands on the target, so
+      // that push is refused and the merge is tried again on the new tip.
+      const real = new NodeGitRunner();
+      let pushes = 0;
+      let firstMerge = '';
+      const racing: IGitRunner = {
+        defaultTimeoutMs: real.defaultTimeoutMs,
+        credentials: real.credentials,
+        run: (async (cwd: string, args: string[], opts?: unknown) => {
+          if (args[0] === 'push' && pushes++ === 0) {
+            firstMerge = (await gitOut(cwd, ['rev-parse', 'HEAD'])).trim();
+            await fs.writeFile(path.join(seedDir, 'teammate.md'), 'meanwhile\n');
+            await runGit(seedDir, ['add', '-A']);
+            await runGit(seedDir, ['commit', '-m', 'teammate']);
+            await runGit(seedDir, ['push', 'origin', BASE]);
+          }
+          return real.run(cwd, args, opts as never);
+        }) as IGitRunner['run'],
+      };
+      const { reports, accessControl } = recording();
+      const git = new GitService(stubWorkspaceService(baseWsId, baseRepo), new VersionControlHooks(), testKbContext(), undefined, accessControl, racing);
+
+      const result = await git.mergeChangeRequest(baseWsId, 'alice/add', BASE, { subject: 'Add (#1)', body: 'Merged via Bevel' }, USER);
+
+      expect(result.kind).toBe('merged');
+      expect(pushes).toBe(2);
+      const teammateTip = (await gitOut(upstream, ['rev-parse', `${BASE}~1`])).trim();
+      expect(reports).toEqual([
+        { kind: 'paths', paths: ['feature.md'] },
+        { kind: 'head', from: firstMerge, to: teammateTip },
+        { kind: 'paths', paths: ['feature.md'] },
+      ]);
+    });
   });
 
   describe('reports the merge it lands through onCommitLanded, once, with every path it brought in', () => {

@@ -100,9 +100,13 @@ describe('PluginRenameService', () => {
     } as unknown as WorkspaceService;
     const driver = {
       commitChanges: async (_ws: string, _user: AuthUser, summary: string, paths: string[]) => {
+        // The git layer reports every commit it lands to the access model
+        // (`GitService.landed`), a commit whose push then fails included.
+        const landed = () => access.filesChanged(wsId, paths.map((p) => p.slice(KB_DIR.length + 1)));
         if (failNextCommit) {
           const err = failNextCommit;
           failNextCommit = null;
+          if (err instanceof PushNeedsAgentResolutionError) landed();
           throw err;
         }
         // Git's rule: a tree whose files all read as they were last committed
@@ -116,6 +120,7 @@ describe('PluginRenameService', () => {
           }
         }
         if (!changed) return null;
+        landed();
         commits.push({ summary, paths });
         return { sha: 'c0ffee' } as never;
       },

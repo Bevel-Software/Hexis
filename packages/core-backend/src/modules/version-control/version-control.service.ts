@@ -6035,7 +6035,6 @@ export class VersionControlService implements IVersionControlService {
           );
         }
         await this.pushWithRecovery(ws.id, headBranch, ROLES_YAML, user);
-        this.accessControl.filesChanged(ws.id, [ROLES_YAML]);
         return { replacedHead };
       } finally {
         // We already committed inline, so drop the lock row directly rather than

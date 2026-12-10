@@ -17,7 +17,6 @@ import { realDisk } from '../../../__tests__/real-disk.js';
 import { assertRepoRootNameFree } from '../../kb-fs/index.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import type { WorkspaceService } from '../../workspace/index.js';
-import type { IAccessControl } from '../../access/index.js';
 import { KbPluginSource, PluginProvisionService, personalAccessMd } from '../index.js';
 import { PERSONAL_FOLDER_CANDIDATES } from '../plugin-provision.service.js';
 
@@ -59,7 +58,6 @@ async function harness(seed: Record<string, string> = {}) {
   const svc = new PluginProvisionService(
     workspaceService,
     commits,
-    { invalidate: vi.fn() } as unknown as IAccessControl,
     kb,
     { emit: vi.fn() },
     new KbPluginSource(realDisk(), kb),

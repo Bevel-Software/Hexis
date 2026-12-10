@@ -7,7 +7,6 @@ import path from 'node:path';
 import { DEFAULT_BRANCH, personalPluginFolderName } from '@bevel-software/platform-shared';
 import type { AuthUser } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../../workspace/index.js';
-import type { IAccessControl } from '../../access/index.js';
 import { isPrivateAccessMd } from '../../access-model/index.js';
 import {
   PluginProvisionError,
@@ -49,11 +48,10 @@ async function makeHarness() {
     writeFile,
   } as unknown as WorkspaceService;
   const commits = { runPendingCommit: vi.fn(async () => undefined) };
-  const accessControl = { invalidate: vi.fn() } as unknown as IAccessControl;
   const events = { emit: vi.fn() };
   const kb = testKbContext({ kbDirName: KB });
-  const svc = new PluginProvisionService(workspaceService, commits, accessControl, kb, events, new KbPluginSource(realDisk(), kb), realDisk());
-  return { svc, dir, commits, accessControl, events, writeFile };
+  const svc = new PluginProvisionService(workspaceService, commits, kb, events, new KbPluginSource(realDisk(), kb), realDisk());
+  return { svc, dir, commits, events, writeFile };
 }
 
 /** Wait until a delete has parked `dir` (it is gone from its place) — the moment a racing creation may start. */
@@ -76,7 +74,7 @@ describe('PluginProvisionService.createPlugin', () => {
     h = await makeHarness();
   });
 
-  it('writes the discoverable template, commits it inline, and drops the access cache', async () => {
+  it('writes the discoverable template, commits it inline', async () => {
     const result = await h.svc.createPlugin(USER, 'GTM');
     // The folder is where it lives; the name is what it IS (the identity the
     // page navigates to and the grants spell).
@@ -122,7 +120,6 @@ describe('PluginProvisionService.createPlugin', () => {
       USER,
       { systemAuthorized: true },
     );
-    expect(h.accessControl.invalidate).toHaveBeenCalledWith('ws-main');
   });
 
   it('makes a plugin INSIDE a grouping folder when one is named — the folder path is where it lives, the leaf is what it is', async () => {
@@ -282,13 +279,12 @@ describe('PluginProvisionService.deletePlugin', () => {
     h = await makeHarness();
   });
 
-  it('removes the whole folder in ONE folder-scoped commit, and drops the access cache', async () => {
+  it('removes the whole folder in ONE folder-scoped commit', async () => {
     await h.svc.createPlugin(USER, 'GTM');
     // A plugin with content — the delete takes the skills with the folder.
     await fs.mkdir(path.join(h.dir, KB, 'Plugins/GTM/outreach'), { recursive: true });
     await fs.writeFile(path.join(h.dir, KB, 'Plugins/GTM/outreach/SKILL.md'), '# outreach\n');
     h.commits.runPendingCommit.mockClear();
-    (h.accessControl.invalidate as ReturnType<typeof vi.fn>).mockClear();
 
     await h.svc.deletePlugin(USER, 'GTM');
 
@@ -306,7 +302,6 @@ describe('PluginProvisionService.deletePlugin', () => {
       USER,
       { systemAuthorized: true },
     );
-    expect(h.accessControl.invalidate).toHaveBeenCalledWith('ws-main');
     expect(h.events.emit).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'fs-tree-changed' }),
     );

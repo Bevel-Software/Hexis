@@ -35,6 +35,7 @@ describe('compileMarketplace', () => {
   let catalog: SkillService;
   let source: KbPluginSource;
   let links: PluginLinkIndex;
+  let access: ReturnType<typeof realAccessControl>;
 
   const write = async (rel: string, text: string) => {
     const abs = path.join(repo, rel);
@@ -96,7 +97,7 @@ describe('compileMarketplace', () => {
     const disk = realDisk();
     const kb = testKbContext({ kbDirName: KB_DIR });
     source = new KbPluginSource(disk, kb);
-    const access = realAccessControl(workspaceService, KB_DIR, disk);
+    access = realAccessControl(workspaceService, KB_DIR, disk);
     const skills = realSkillService(workspaceService, access, kb, disk);
     catalog = skills;
     links = new PluginLinkIndex(workspaceService, skills, access, kb, source);
@@ -493,6 +494,8 @@ describe('compileMarketplace', () => {
       }),
     );
     await write('Skills/Eng/secret/access.md', '---\n---\nread:\n  - everyone\n');
+    // The commit that lands them reports its paths, as the git layer does.
+    access.filesChanged(wsId, ['Skills/Sales/late/SKILL.md', 'Plugins/GTM/plugin.json', 'Skills/Eng/secret/access.md']);
 
     const after = await compiler.compileFor({ userEmail: 'sam@x.io' });
     const paths = [...after.files.keys()];

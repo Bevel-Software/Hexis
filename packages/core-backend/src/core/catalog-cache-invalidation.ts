@@ -43,8 +43,10 @@ export function registerCatalogCacheInvalidation(deps: {
   // hears every change and drops ITS OWN copies here. Announcing the drop as
   // well would have every worker tell every other to drop again.
   const invalidateAll = () => {
-    // The read gate the catalogs are filtered through is not dropped here: it
-    // follows each change itself (`registerAccessChangeReports`), path by path.
+    // The read gate the catalogs are filtered through is not dropped here: a
+    // write's bytes reach it as `file-changed` (`registerAccessChangeReports`),
+    // a commit's paths from `GitService.landed`, and a pull, reset, sync or
+    // recovery as the head's move (`headMoved`).
     for (const c of catalogs) c.invalidateLocal();
   };
 

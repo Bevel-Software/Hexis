@@ -372,22 +372,20 @@ describe('UserAccessRemovalService', () => {
     expect(await read('roles.yaml')).toBe(ROLES);
   });
 
-  it('a failure refreshing access after the commit still reports the removal as done', async () => {
-    const invalidate = vi.spyOn(AccessControlService.prototype, 'invalidate').mockImplementation(() => {
-      throw new Error('cache gone');
+  it('a failure refreshing clients after the commit still reports the removal as done', async () => {
+    const emit = vi.fn(() => {
+      throw new Error('bus gone');
     });
-    try {
-      const { service, versionControl } = build();
-      const result = await service.remove(ADMIN, LEE, 'deleted-1');
-      expect(versionControl.commits).toHaveLength(1);
-      expect(result.removedFrom.sort()).toEqual(['Sales/Plan.md', 'Sales/access.md', 'groups.yaml', 'roles.yaml']);
-      expect(result.stillNamedIn).toEqual([]);
-      // The refresh really ran after the commit and really threw.
-      expect(invalidate).toHaveBeenCalledTimes(1);
-      expect(invalidate.mock.results[0].type).toBe('throw');
-    } finally {
-      invalidate.mockRestore();
-    }
+    const versionControl = stubVersionControl();
+    const access = new AccessControlService(workspace as never, KB, realDisk());
+    const service = new UserAccessRemovalService(workspace, versionControl.svc, access, realDisk(), KB, () => DEFAULT_BRANCH, { emit } as never, ['owner@x.io']);
+    const result = await service.remove(ADMIN, LEE, 'deleted-1');
+    expect(versionControl.commits).toHaveLength(1);
+    expect(result.removedFrom.sort()).toEqual(['Sales/Plan.md', 'Sales/access.md', 'groups.yaml', 'roles.yaml']);
+    expect(result.stillNamedIn).toEqual([]);
+    // The refresh really ran after the commit and really threw.
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit.mock.results[0].type).toBe('throw');
   });
 
   it('a commit whose push needs resolution is reported as removed, publishing pending', async () => {

@@ -44,7 +44,7 @@ describe('access-map measurement, at a small size', () => {
     expect(r.files).toBe(300);
     // The 8 access.md the options ask for, plus the plugin folder's own, which R counts with its manifest.
     expect(r.places).toEqual({ total: 1 + 1 + 9 + 12 + 1, rolesFile: 1, groupsFile: 1, accessFiles: 9, ownEntryFiles: 12, pluginManifests: 1 });
-    // The seed lists every file version that declares something: the rules files and the pages with own entries.
+    // The branch model's heap size, and a timing for each question and each update.
     expect(Number.isFinite(r.modelBytes)).toBe(true);
     for (const t of [r.singleRead, r.batchRead, r.coldBuild, r.afterOrdinaryWrite, r.afterAccessWrite]) {
       expect(t.rounds).toBeGreaterThan(0);

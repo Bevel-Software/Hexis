@@ -1613,7 +1613,6 @@ async function buildCoreServices(
   const pluginProvisionService = new PluginProvisionService(
     workspaceService,
     versionControlService,
-    accessControl,
     kb,
     eventBus,
     pluginSource,
@@ -2396,7 +2395,6 @@ async function buildCoreServices(
       ...createSyncedGroupsCommitter({
         workspaceService,
         versionControlService,
-        accessControl,
         eventBus,
         kbDirName,
         bot,

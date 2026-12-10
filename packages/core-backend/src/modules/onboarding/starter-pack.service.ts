@@ -132,7 +132,7 @@ export interface StarterPackServiceDeps {
    * pack's pages (see `untouchedPages`), and which pages make the knowledge
    * folder old for them (see `knowledgeIsNew`).
    */
-  accessControl: Pick<IAccessControl, 'invalidate' | 'canReadBatch'>;
+  accessControl: Pick<IAccessControl, 'canReadBatch'>;
   /**
    * The one tree walk and the one probe (see `shared/fs.contract.ts`): the
    * packs folder and a pack's files are listed through them, and so are the
@@ -456,8 +456,7 @@ export class StarterPackService implements IStarterPackService, FirstRunStarterS
         log.warn(`starter pack "${pack.id}" committed; its push is being retried`, { error: err.message });
       }
       if (written.length > 0) {
-        // The plugin's rules joined the access model.
-        this.deps.accessControl.invalidate(ws.id);
+        // The plugin's rules joined the access model with the commit.
         this.deps.events?.emit({ kind: 'fs-tree-changed', workspaceId: ws.id, branch });
       }
       return written;

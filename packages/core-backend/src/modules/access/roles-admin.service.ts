@@ -486,7 +486,6 @@ export class RolesAdminService {
         'Bevel recovery: reset corrupted roles.yaml',
       ),
     );
-    this.accessControl.filesChanged(workspaceId, [OLD_ROLES_YAML, ROLES_YAML]);
     this.emitWrites(workspaceId, actor, [OLD_ROLES_YAML, ROLES_YAML]);
     return this.getRoster(actor.email);
   }
@@ -742,7 +741,6 @@ export class RolesAdminService {
       },
       { coordinationFiles: [SYNCED_GROUPS_YAML] },
     );
-    this.accessControl.filesChanged(workspaceId, [ROLES_YAML, GROUPS_YAML]);
     this.emitWrites(workspaceId, actor, [ROLES_YAML, GROUPS_YAML]);
     return this.getRoster(actor.email);
   }
@@ -807,7 +805,6 @@ export class RolesAdminService {
       [{ repoRel: ROLES_YAML, content: result.text, original: text }],
       `Update ${ROLES_YAML}`,
     );
-    this.accessControl.filesChanged(workspaceId, [ROLES_YAML]);
     this.emitWrites(workspaceId, actor, [ROLES_YAML]);
   }
 }

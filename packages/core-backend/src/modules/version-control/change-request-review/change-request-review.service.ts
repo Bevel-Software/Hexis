@@ -363,10 +363,16 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     // themselves approval rights via access.md edits in their own branch;
     // reading from the source's working tree would let any user with edit
     // access to access.md there do the same. Both are privilege-escalation
-    // paths. `origin/<baseBranch>` is answered from the TARGET branch's live
-    // model (`IAccessControl.canWriteAtRef`), whose every save passed the
-    // target's own write gate on the rules as they were, so a grant or a
-    // revoke saved there applies to approvals at once.
+    // paths. Both gates below (`eligibleWritersForPathsAtRef` and
+    // `canWriteBatchAtRef`) ask at `origin/<baseBranch>`. When that ref
+    // resolves in this clone, it is answered from the TARGET branch's live
+    // model: its rule files as saved on the target, a save whose push is
+    // still being retried included. Every such save passed the target's own
+    // write gate on the rules as they were, so it cannot grant its author
+    // anything, and a grant or a revoke an owner saved there applies to
+    // approvals at once (the ticket asks the gates to answer from the branch
+    // as it is now). When the ref does not resolve here, it is read at its
+    // commit, after a fetch.
     //
     // Without a workspace we can't do the git-show lookup, so return
     // entries with empty eligibility and let the caller decide.

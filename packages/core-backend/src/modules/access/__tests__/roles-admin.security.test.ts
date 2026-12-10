@@ -73,8 +73,12 @@ function stubWorkspace(workspaceDir: string): WorkspaceService {
   } as unknown as WorkspaceService;
 }
 
-/** Lock/commit stub: the real LockingFilesystem writes the bytes to disk. */
-function stubVersionControl(): VersionControlService {
+/**
+ * Lock/commit stub: the real LockingFilesystem writes the bytes to disk. A
+ * commit reports its paths (workspace-relative) as the git layer does
+ * (`GitService.landed`).
+ */
+function stubVersionControl(landed: (paths: string[]) => void): VersionControlService {
   const locks = new Map<string, AuthUser>();
   const row = (h: AuthUser) => ({ holderUserId: h.id, holderName: h.name });
   return {
@@ -90,7 +94,10 @@ function stubVersionControl(): VersionControlService {
     },
     releaseLock: async (_w: string, _b: string, p: string) => void locks.delete(p),
     releaseLockNoCommit: async (_w: string, _b: string, p: string) => void locks.delete(p),
-    commitChanges: async () => ({}) as unknown,
+    commitChanges: async (_w: string, _u: AuthUser, _s: string, paths: string[]) => {
+      landed(paths);
+      return {} as unknown;
+    },
   } as unknown as VersionControlService;
 }
 
@@ -128,7 +135,7 @@ describe('SECURITY: Admin-role removal takes effect on the next request', () => 
     // cache and could pass this test while production still served stale
     // verdicts, which is the failure mode worth guarding.
     access = new AccessControlService(ws, KB, realDisk(), [OWNER]);
-    rolesAdmin = new RolesAdminService(ws, stubVersionControl(), access, realDisk(), KB, () => DEFAULT_BRANCH, undefined, [
+    rolesAdmin = new RolesAdminService(ws, stubVersionControl((paths) => access.filesChanged(WS, paths.map((p) => p.slice(KB.length + 1)))), access, realDisk(), KB, () => DEFAULT_BRANCH, undefined, [
       OWNER,
     ]);
     const adminAccess = realAdminAccess(access, ws, DEFAULT_BRANCH, [OWNER]);

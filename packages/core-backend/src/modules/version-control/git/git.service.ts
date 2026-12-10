@@ -2592,6 +2592,8 @@ export class GitService implements IGitService {
     }
     const MAX_ATTEMPTS = 3;
     return this.mutex.run(baseWorkspaceId, async () => {
+      /** The paths of a merge commit whose push was refused, taken back by the next attempt's reset. */
+      let unpushedMergePaths: string[] = [];
       const cwd = await this.repoDir(baseWorkspaceId);
       // `git merge`/`git commit` need a committer identity. Prod clones are
       // stamped by WorkspaceService, but stamp here too so the merge never
@@ -2636,7 +2638,11 @@ export class GitService implements IGitService {
         // carry local commits (save=share + no direct commits), so this only
         // discards a prior attempt's state, never real work.
         await this.git(cwd, ['checkout', targetBranch]);
-        await this.git(cwd, ['reset', '--hard', `origin/${targetBranch}`]);
+        // The clone may be behind the published tip, and a retry discards the
+        // merge commit an earlier attempt could not push: both are reported,
+        // so the target's access model holds the tree this merge is built on.
+        await this.resetHardReported(baseWorkspaceId, cwd, `origin/${targetBranch}`, unpushedMergePaths);
+        unpushedMergePaths = [];
         // The source commit this attempt merges, read once from the ref the
         // fetch above just wrote and named by its id from here on. The ref
         // itself can move again under this reservation: `resolvePrShas`
@@ -2736,6 +2742,7 @@ export class GitService implements IGitService {
           const msg = err instanceof Error ? err.message : String(err);
           // Base moved under us — reset to the new tip and re-merge next loop.
           if (/non-fast-forward|\[rejected\]|fetch first/i.test(msg) && attempt < MAX_ATTEMPTS) {
+            unpushedMergePaths = staged.split('\0').filter(Boolean);
             continue;
           }
           throw err;
@@ -3664,15 +3671,28 @@ export class GitService implements IGitService {
       // other fetch happened to write. Deliberately no rebase — a divergent
       // local commit can never conflict.
       const remoteRef = await this.refreshRemoteBranchRef(cwd, branch);
-      // A hard reset also takes back bytes no commit holds: those paths are
-      // reported with the ones between the two heads.
-      const headBefore = await this.revParseOrNull(cwd, 'HEAD');
-      const { stdout: dirty } = headBefore === null ? { stdout: '' } : await this.git(cwd, ['diff', '--name-only', '--no-renames', '-z', 'HEAD']);
-      await this.git(cwd, ['reset', '--hard', remoteRef]);
-      const headAfter = await this.revParseOrNull(cwd, 'HEAD');
-      this.accessControl?.filesChanged(workspaceId, dirty.split('\0').filter(Boolean));
-      if (headAfter !== null) this.accessControl?.headMoved(workspaceId, headBefore, headAfter);
+      await this.resetHardReported(workspaceId, cwd, remoteRef);
     });
+  }
+
+  /**
+   * `git reset --hard <ref>`, reported to the branch's access model: the
+   * paths whose bytes no commit held (taken back by the reset), the paths in
+   * `alsoTakenBack`, and the move of the head. Every hard reset that moves a
+   * workspace's head goes through here. Caller holds the mutex.
+   */
+  private async resetHardReported(
+    workspaceId: string,
+    cwd: string,
+    ref: string,
+    alsoTakenBack: readonly string[] = [],
+  ): Promise<void> {
+    const headBefore = await this.revParseOrNull(cwd, 'HEAD');
+    const { stdout: dirty } = headBefore === null ? { stdout: '' } : await this.git(cwd, ['diff', '--name-only', '--no-renames', '-z', 'HEAD']);
+    await this.git(cwd, ['reset', '--hard', ref]);
+    const headAfter = await this.revParseOrNull(cwd, 'HEAD');
+    this.accessControl?.filesChanged(workspaceId, [...alsoTakenBack, ...dirty.split('\0').filter(Boolean)]);
+    if (headAfter !== null) this.accessControl?.headMoved(workspaceId, headBefore, headAfter);
   }
 
   async resolveForkBase(workspaceId: string, branch: string): Promise<string | null> {

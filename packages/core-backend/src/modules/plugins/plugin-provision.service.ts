@@ -191,7 +191,6 @@ export class PluginProvisionService {
   constructor(
     private readonly workspaceService: WorkspaceService,
     private readonly commits: ProvisionCommitDriver,
-    private readonly accessControl: IAccessControl,
     private readonly kb: KbContext,
     private readonly events: { emit(event: { kind: 'fs-tree-changed'; workspaceId: string; branch: string }): void } | undefined,
     /** Which names are TAKEN is discovery's answer — the same one every catalog gets. */
@@ -631,9 +630,8 @@ export class PluginProvisionService {
         throw err;
       }
       await fs.rm(parkedDir, { recursive: true, force: true }).catch(() => {});
-      // The folder's rules left the access model — drop the resolver cache
-      // so the very next check runs against a tree without them.
-      this.accessControl.invalidate(wsId);
+      // The folder's rules left the access model with the commit, which the
+      // git layer reports path by path.
       this.events?.emit({ kind: 'fs-tree-changed', workspaceId: wsId, branch: this.kb.defaultBranch });
     });
   }
@@ -802,9 +800,8 @@ export class PluginProvisionService {
       }
       throw err;
     }
-    // The folder's rules changed the access model — drop the resolver cache
-    // so the very next check (the creator's first skill write) sees them.
-    this.accessControl.invalidate(wsId);
+    // The folder's rules joined the access model with the commit, which the
+    // git layer reports path by path, so the creator's first skill write sees them.
     this.events?.emit({ kind: 'fs-tree-changed', workspaceId: wsId, branch: this.kb.defaultBranch });
   }
 
