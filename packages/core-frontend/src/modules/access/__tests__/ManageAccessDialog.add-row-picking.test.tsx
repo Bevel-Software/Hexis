@@ -104,10 +104,20 @@ describe('ManageAccessDialog add row: picking several in a row', () => {
     await user.type(field, 'rel');
     const row = await screen.findByRole('button', { name: /Release helper/ });
     expect(within(row).getByText('bot')).toBeInTheDocument();
+    expect(within(row).getByText('release-helper@agent.hexis')).toBeInTheDocument();
     await user.click(row);
 
     expect(screen.getByRole('button', { name: 'Remove Release helper' })).toBeInTheDocument();
     expect(screen.queryByText(/hasn't signed in/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: /^share$/i }));
+    await waitFor(() =>
+      expect(api.grantAccess).toHaveBeenCalledWith(
+        'ws-1',
+        expect.objectContaining({
+          principal: expect.objectContaining({ kind: 'user', email: 'release-helper@agent.hexis' }),
+        }),
+      ),
+    );
   });
 
   it('a principal already picked is not offered again, whatever the server returns', async () => {

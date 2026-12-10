@@ -2080,13 +2080,12 @@ export function ManageAccessDialog({
                           key={`p:${p.email}`}
                           onClick={() => addChip({ kind: 'user', email: p.email, displayName: p.name })}
                           trailing={
-                            p.bot ? (
-                              <span className="text-label uppercase text-ink-faint">bot</span>
-                            ) : (
+                            <span className="flex min-w-0 items-center gap-1.5">
                               <span className="max-w-40 truncate text-meta text-ink-faint">
                                 {p.email}
                               </span>
-                            )
+                              {p.bot && <span className="text-label uppercase text-ink-faint">bot</span>}
+                            </span>
                           }
                         >
                           <span

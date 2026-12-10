@@ -37,7 +37,7 @@ async function makeHarness(opts: {
   /** People named in the access rules (whether or not they have an account). */
   granted?: { name: string; email: string }[];
   /** Emails that have SIGNED IN — the `users` table. */
-  accounts?: string[];
+  accounts?: Parameters<typeof usersDbDouble>[0];
   /** People the knowledge base knows of, for the suggest route. */
   kbPeople?: { name: string; email: string }[];
   /** People RESTRICTED on the target — named by a `deny`, holding nothing. */
@@ -311,6 +311,19 @@ describe('a grant to an email with no account', () => {
     expect(body.people.map((p) => p.email)).toContain(KNOWN.email);
     expect(body.people.map((p) => p.email)).not.toContain(BOT.email);
     expect(body.bots.map((b) => b.email)).toEqual([BOT.email]);
+  });
+
+  it('suggest offers no retired bot', async () => {
+    const BOT = 'release-helper@agent.hexis';
+    const RETIRED = 'release-old@agent.hexis';
+    h = await makeHarness({
+      accounts: [BOT, { email: RETIRED, botRetiredAt: new Date() }],
+      bots: [BOT, RETIRED],
+    });
+    const body = (await (
+      await fetch(`${h.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=release`)
+    ).json()) as { bots: { email: string }[] };
+    expect(body.bots.map((b) => b.email)).toEqual([BOT]);
   });
 
   it("suggest does not rule on accounts for a bot's address typed in full, so its chip is not labelled as a missing account", async () => {

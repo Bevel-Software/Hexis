@@ -48,13 +48,14 @@ function boundValues(node: unknown, depth = 0): string[] {
 const canonical = (email: string) => email.trim().toLowerCase();
 
 export function usersDbDouble(
-  accounts: readonly (string | { email: string; name?: string; deactivatedAt?: Date | null })[] = [],
+  accounts: readonly (string | { email: string; name?: string; deactivatedAt?: Date | null; botRetiredAt?: Date | null })[] = [],
 ): Database {
   const rows = accounts.map((a) => {
     const email = typeof a === 'string' ? a : a.email;
     const name = typeof a === 'string' ? undefined : a.name;
     const deactivatedAt = typeof a === 'string' ? null : (a.deactivatedAt ?? null);
-    return { id: `u-${email}`, email, name: name ?? email.split('@')[0], deactivatedAt };
+    const botRetiredAt = typeof a === 'string' ? null : (a.botRetiredAt ?? null);
+    return { id: `u-${email}`, email, name: name ?? email.split('@')[0], deactivatedAt, botRetiredAt };
   });
   const from = () => {
     // Thenable so a bare `await db.select().from(users)` resolves, with

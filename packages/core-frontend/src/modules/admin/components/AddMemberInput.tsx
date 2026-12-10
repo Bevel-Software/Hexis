@@ -8,6 +8,8 @@ import { initials } from '../../../lib/email';
 export interface PersonSuggestion {
   name: string;
   email: string;
+  /** A bot, marked as one in its row. */
+  bot?: boolean;
 }
 
 /**
@@ -122,7 +124,10 @@ export function AddMemberInput({
           // People, and bots where asked for; drop anyone the caller already counts as a member.
           const existing = new Set(excludeKey ? excludeKey.split('\n') : []);
           setSuggestions(
-            [...(res.people ?? []), ...(offerBots ? (res.bots ?? []) : [])].filter(
+            [
+              ...(res.people ?? []),
+              ...(offerBots ? (res.bots ?? []).map((b) => ({ ...b, bot: true })) : []),
+            ].filter(
               (p) => !existing.has(p.email.toLowerCase()),
             ),
           );
@@ -254,6 +259,7 @@ export function AddMemberInput({
                 </span>
                 <span className="flex-1 truncate text-xs text-ink">{p.name || p.email}</span>
                 <span className="text-[10px] text-ink-faint truncate">{p.email}</span>
+                {p.bot && <span className="shrink-0 text-[10px] uppercase text-ink-faint">Bot</span>}
               </li>
             ))}
           </ul>

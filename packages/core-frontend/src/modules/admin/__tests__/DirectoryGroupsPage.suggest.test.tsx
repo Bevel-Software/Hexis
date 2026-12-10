@@ -108,7 +108,9 @@ describe('DirectoryGroupsPage: add-member people suggestions', () => {
     renderPage();
     const input = await screen.findByRole('combobox', { name: 'Add member to Design' });
     await userEvent.type(input, 'al');
-    await userEvent.click(await screen.findByText('Alfred'));
+    const row = (await screen.findByText('Alfred')).closest('li')!;
+    expect(within(row).getByText('Bot')).toBeInTheDocument();
+    await userEvent.click(row);
 
     await waitFor(() => expect(addGroupMember).toHaveBeenCalledWith('design', 'alfred@agent.hexis'));
   });
