@@ -1627,13 +1627,19 @@ const branchKey = canonicalWorkspaceId;
  * (`remote`, which names it only when the ref resolves: `rulesAtRef`).
  * Null for any other ref (a commit, a relative or peeled ref), which is
  * answered at its commit.
+ *
+ * Null also for `origin/<branch>` asked of that branch's OWN workspace: there
+ * it means what is published, as against the workspace's `HEAD`, and the
+ * push gate asks it so that a rule change in a commit not pushed yet cannot
+ * vouch for its own push.
  */
 function presentBranchOf(workspaceId: string, ref: string): { kind: 'head' | 'remote'; workspaceId: string } | null {
   if (ref === 'HEAD' || ref === '@') return { kind: 'head', workspaceId };
   const remote = /^(?:refs\/remotes\/)?origin\/(.+)$/.exec(ref);
   const branch = remote?.[1];
   if (!branch || branch === 'HEAD' || /[~^:@{}\\\s]|\.\.|\/\/|^\/|\/$/.test(branch)) return null;
-  return { kind: 'remote', workspaceId: workspaceIdForBranch(branch) };
+  const named = workspaceIdForBranch(branch);
+  return branchKey(named) === branchKey(workspaceId) ? null : { kind: 'remote', workspaceId: named };
 }
 
 /** The commit a store snapshot (`<commit>` or `<commit>+<saves>`) stands on. */
@@ -2086,7 +2092,12 @@ export class AccessControlService implements IAccessControl {
     return accessSourceOf(relativePath, this.kb.layout.pluginsDir);
   }
 
-  /** The repo-relative paths that differ between two commits, or null when git cannot say (an unknown commit). */
+  /**
+   * The repo-relative paths that differ between two commits, or null when git
+   * cannot say (an unknown commit). Run outside the workspace's git turn on
+   * purpose: it reads two commits by id, which no later operation changes,
+   * and touches neither the index nor the working tree.
+   */
   private async pathsBetween(gitDir: string, from: string, to: string): Promise<string[] | null> {
     try {
       const { stdout } = await this.gitRunner.run(gitDir, ['diff', '--name-only', '--no-renames', '-z', from, to]);
@@ -3044,9 +3055,10 @@ export class AccessControlService implements IAccessControl {
    * before its own bytes land, on the rules as they were. The model is the
    * branch as this platform holds it: a push made straight to the remote is
    * in it once the sync after the remote's webhook moves the branch's head
-   * (`headMoved`). An `origin/<branch>` that does not resolve here, and any
-   * other ref (a commit, a history or compare view), is answered at its
-   * commit, as always, after a fetch. Null where the ref has no usable rules:
+   * (`headMoved`). An `origin/<branch>` that does not resolve here, one asked
+   * of that branch's own workspace (the push gate: what is published, see
+   * `presentBranchOf`), and any other ref (a commit, a history or compare
+   * view), is answered at its commit, as always, after a fetch. Null where the ref has no usable rules:
    * no roles file, one that does not parse, or a ref that does not resolve.
    */
   private async rulesAtRef(

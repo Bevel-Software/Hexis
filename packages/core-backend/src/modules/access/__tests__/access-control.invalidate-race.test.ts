@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { NodeFs } from '../../kb-fs/node-fs.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 
-import type { WorkspaceService } from '../../workspace/workspace.service.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
+import type { WorkspaceService } from '../../workspace/index.js';
 import { AccessControlService } from '../access-control.service.js';
 
 const KB_DIR = 'knowledge-base';
@@ -46,7 +46,7 @@ describe('AccessControlService — a load that straddles invalidate() never repo
     const service = new AccessControlService(
       { getWorkspacePath: async () => workspaceDir } as unknown as WorkspaceService,
       KB_DIR,
-      new NodeFs(),
+      realDisk(),
     );
 
     // Hold the OLD load exactly where the walk reads Notes/access.md: the

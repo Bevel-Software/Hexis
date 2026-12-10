@@ -554,6 +554,11 @@ describe('AccessControlService: one live model for each branch', () => {
     expect(walks()).toBe(1);
     expect(runner.calls.length).toBe(gitBefore);
 
+    // Asked of the branch's OWN workspace (the push gate), origin/<branch> is what is published:
+    // a rule change the branch holds and has not pushed does not answer for its own push.
+    expect(await svc.canWriteAtRef('main', 'origin/main', ANN, 'Sales/Plan.md')).toBe(true);
+    expect(await svc.canWriteAtRef('main', 'origin/main', BOB, 'Sales/Plan.md')).toBe(false);
+
     // A ref that names no branch here answers null as it always has, and a commit is answered at that commit.
     expect(await svc.canWriteAtRef('feature', 'origin/no-such-branch', ANN, 'Sales/Plan.md')).toBeNull();
     expect(await svc.canWriteAtRef('feature', first, ANN, 'Sales/Plan.md')).toBe(true);
