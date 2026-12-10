@@ -193,8 +193,10 @@ export function ConnectAsChoice({ bots, myselfEmail, value, onChange, disabled, 
           onKeyUp={(e) => e.key === ' ' && e.preventDefault()}
           className={cn(
             'flex w-full items-center gap-2 rounded-md border border-line-strong bg-surface py-2 pl-2.5 pr-2.5 text-left text-ui',
-            'focus:outline-none focus-visible:border-accent disabled:cursor-not-allowed disabled:opacity-60',
-            open && 'border-accent',
+            // The text fields' focus (TextField): an inset outline, not a recoloured 1px border.
+            'focus:border-transparent focus:outline-2 focus:-outline-offset-1 focus:outline-accent',
+            'disabled:cursor-not-allowed disabled:opacity-60',
+            open && 'border-transparent outline-2 -outline-offset-1 outline-accent',
           )}
         >
           <span className="min-w-0 flex-1 truncate">
