@@ -225,6 +225,26 @@ async function saveAgain(w: World, name: string, body: string): Promise<ReturnTy
   return notify;
 }
 
+/**
+ * A clock that stands still until `release()` and runs from then on, for a
+ * test whose deadline should count from one point inside the check (a step
+ * that hangs, a removal that is sent): the time a busy machine takes to get
+ * there is then no part of the wait, and the step is always reached in time.
+ */
+function heldClock(): { heldAt: number; release(): void; restore(): void } {
+  const realNow = Date.now.bind(Date);
+  const heldAt = realNow();
+  let releasedAt: number | null = null;
+  const spy = vi.spyOn(Date, 'now').mockImplementation(() => (releasedAt === null ? heldAt : heldAt + (realNow() - releasedAt)));
+  return {
+    heldAt,
+    release: () => {
+      releasedAt ??= realNow();
+    },
+    restore: () => spy.mockRestore(),
+  };
+}
+
 describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of them is left to push', () => {
   beforeEach(async () => {
     world = await makeWorld();
@@ -462,11 +482,19 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
       await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
       await stuckRow(w, { path: `${KB}/Data/QA/clean.md`, branch: DRAFT });
       // The first copy's check hangs past the deadline; the second copy's is then never started.
+      const clock = heldClock();
       const asked = vi.spyOn(w.workspaces, 'workingCopyOf');
-      const checked = vi.spyOn(w.git, 'unpublishedPaths').mockImplementation(() => new Promise(() => {}));
+      const checked = vi.spyOn(w.git, 'unpublishedPaths').mockImplementation(() => {
+        clock.release();
+        return new Promise(() => {});
+      });
       const removed = vi.spyOn(w.queue, 'removeEscalated');
 
-      await w.svc.clearEscalatedCommits(undefined, Date.now() + 300);
+      try {
+        await w.svc.clearEscalatedCommits(undefined, clock.heldAt + 1_000);
+      } finally {
+        clock.restore();
+      }
 
       expect(asked).toHaveBeenCalledTimes(1);
       expect(checked).toHaveBeenCalledTimes(1);
@@ -485,16 +513,21 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
       await laterSave(w, 'a.md', '# a, saved again\n');
       await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
       await stuckRow(w, { path: `${KB}/Data/QA/clean.md`, branch: DRAFT });
+      const clock = heldClock();
       const asked = vi.spyOn(w.workspaces, 'workingCopyOf');
-      vi.spyOn(w.git, 'unpublishedPaths').mockImplementation(() => new Promise(() => {}));
+      vi.spyOn(w.git, 'unpublishedPaths').mockImplementation(() => {
+        clock.release();
+        return new Promise(() => {});
+      });
       // Every timer fires a little early, as one sometimes does on its own.
       const realSetTimeout = globalThis.setTimeout;
       const early = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) =>
         realSetTimeout(fn, Math.max(0, (ms ?? 0) - 5))) as typeof setTimeout);
       try {
-        await w.svc.clearEscalatedCommits(undefined, Date.now() + 300);
+        await w.svc.clearEscalatedCommits(undefined, clock.heldAt + 1_000);
       } finally {
         early.mockRestore();
+        clock.restore();
       }
 
       expect(asked).toHaveBeenCalledTimes(1);
@@ -569,16 +602,22 @@ describe.skipIf(!PG_ADMIN_URL)('stuck saves clear themselves once nothing of the
       await laterSave(w, 'a.md', '# a, saved again\n');
       await stuckRow(w, { path: `${KB}/Data/QA/a.md` });
       // The removal is sent in time and lands only when the test lets it.
+      const clock = heldClock();
       const remove = w.queue.removeEscalated.bind(w.queue);
       let land: () => Promise<void> = async () => {};
       vi.spyOn(w.queue, 'removeEscalated').mockImplementation(
         (ids) =>
           new Promise((resolve, reject) => {
+            clock.release();
             land = () => remove(ids).then(resolve, reject);
           }),
       );
 
-      await w.svc.clearEscalatedCommits(undefined, Date.now() + 300);
+      try {
+        await w.svc.clearEscalatedCommits(undefined, clock.heldAt + 1_000);
+      } finally {
+        clock.restore();
+      }
 
       // Not waited for: the row is still there, and nothing says it was cleared.
       expect(await rowsLeft(w)).toEqual([{ path: `${KB}/Data/QA/a.md`, status: 'needs_attention' }]);
