@@ -2942,7 +2942,12 @@ export class GitService implements IGitService {
     user: AuthUser,
   ): Promise<void> {
     if (!this.accessControl) return;
-    const ref = `origin/${branch}`;
+    // The published commit, by its id. The NAME `origin/<branch>` is answered
+    // from the branch as it is now, which holds the very commits this push
+    // carries: a rule change among them would vouch for its own push. A
+    // branch not published yet has no such commit, and the name answers
+    // "no rules in force" as it always has.
+    const ref = (await this.revParseOrNull(cwd, `refs/remotes/origin/${branch}^{commit}`)) ?? `origin/${branch}`;
     const pusher = canonicalEmail(user.email);
     const matched = new Map<string, boolean>();
     // Keyed by the canonical address of whoever a commit is judged as, so

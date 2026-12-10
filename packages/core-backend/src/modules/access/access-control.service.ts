@@ -1627,19 +1627,13 @@ const branchKey = canonicalWorkspaceId;
  * (`remote`, which names it only when the ref resolves: `rulesAtRef`).
  * Null for any other ref (a commit, a relative or peeled ref), which is
  * answered at its commit.
- *
- * Null also for `origin/<branch>` asked of that branch's OWN workspace: there
- * it means what is published, as against the workspace's `HEAD`, and the
- * push gate asks it so that a rule change in a commit not pushed yet cannot
- * vouch for its own push.
  */
 function presentBranchOf(workspaceId: string, ref: string): { kind: 'head' | 'remote'; workspaceId: string } | null {
   if (ref === 'HEAD' || ref === '@') return { kind: 'head', workspaceId };
   const remote = /^(?:refs\/remotes\/)?origin\/(.+)$/.exec(ref);
   const branch = remote?.[1];
   if (!branch || branch === 'HEAD' || /[~^:@{}\\\s]|\.\.|\/\/|^\/|\/$/.test(branch)) return null;
-  const named = workspaceIdForBranch(branch);
-  return branchKey(named) === branchKey(workspaceId) ? null : { kind: 'remote', workspaceId: named };
+  return { kind: 'remote', workspaceId: workspaceIdForBranch(branch) };
 }
 
 /** The commit a store snapshot (`<commit>` or `<commit>+<saves>`) stands on. */
@@ -1981,15 +1975,18 @@ export class AccessControlService implements IAccessControl {
     // the workspace service names with each read. When the commit moved, the
     // paths between the two are applied like any other move of the head. When
     // saves that change access rules came or went (the store says which
-    // snapshots hold one, not which files), the model is built again.
+    // snapshots hold one, not which files), the model is built again. So it
+    // is when the branch gained or lost its checkout since the last question
+    // (`to` or `from` null): what happened to it in between was reported to
+    // nobody.
     if (place.snapshot !== holder.snapshot) {
       const from = holder.snapshot === null ? null : commitOfSnapshot(holder.snapshot);
       const to = place.commit;
       const accessSaves = holder.accessSaved || place.fromFiles;
       holder.snapshot = place.snapshot;
       holder.accessSaved = place.fromFiles;
-      if (to !== null && (accessSaves || from === null)) holder.pending.push({ kind: 'unknown' });
-      else if (to !== null && from !== null && from !== to) holder.pending.push({ kind: 'head', from, to });
+      if (to === null || from === null || accessSaves) holder.pending.push({ kind: 'unknown' });
+      else if (from !== to) holder.pending.push({ kind: 'head', from, to });
     }
     if (holder.pending.length > 0) {
       const changes = holder.pending.splice(0);
@@ -3055,10 +3052,11 @@ export class AccessControlService implements IAccessControl {
    * before its own bytes land, on the rules as they were. The model is the
    * branch as this platform holds it: a push made straight to the remote is
    * in it once the sync after the remote's webhook moves the branch's head
-   * (`headMoved`). An `origin/<branch>` that does not resolve here, one asked
-   * of that branch's own workspace (the push gate: what is published, see
-   * `presentBranchOf`), and any other ref (a commit, a history or compare
-   * view), is answered at its commit, as always, after a fetch. Null where the ref has no usable rules:
+   * (`headMoved`). An `origin/<branch>` that does not resolve here, and any
+   * other ref (a commit, a history or compare view), is answered at its
+   * commit, as always, after a fetch. A caller that means what is PUBLISHED,
+   * and not the branch as it is now, asks at that commit by its id: the push
+   * gate does (`GitService.assertUnpushedCommitsMayLand`). Null where the ref has no usable rules:
    * no roles file, one that does not parse, or a ref that does not resolve.
    */
   private async rulesAtRef(

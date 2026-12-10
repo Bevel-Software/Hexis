@@ -196,6 +196,28 @@ describe('the access check reads a draft with no checkout at its commit', () => 
     expect(fromStore).toEqual(fromCheckout);
   }, 180_000);
 
+  it('follows the draft into a checkout made after it was read with none, with the commits it gained since', async () => {
+    const ws = workspaces();
+    await ws.getOrCreateForBranch('main');
+    const svc = accessOf(ws);
+    expect(await svc.canRead(WS, 'out@x.io', 'Draft/New.md')).toBe(true);
+    expect(await exists(checkoutDir())).toBe(false);
+
+    // The draft moves on (its folder closed to all but the admins), and is then checked out.
+    const seed = path.join(root, 'seed');
+    await writeAll(seed, { 'Draft/access.md': '---\nread:\n  - deny everyone\n  - Admin\n---\n' });
+    await git(seed, ['add', '-A']);
+    await git(seed, ['commit', '-qm', 'close the draft folder']);
+    await git(seed, ['push', '-q', 'origin', DRAFT]);
+    await git(root, ['-C', path.join(root, 'workspaces.repository', 'knowledge-base.git'), 'fetch', '-q', 'origin']);
+    await ws.getOrCreateForBranch(DRAFT);
+    expect(await exists(checkoutDir())).toBe(true);
+
+    // The same service, which read the draft before: the checkout's rules answer.
+    expect(await svc.canRead(WS, 'out@x.io', 'Draft/New.md')).toBe(false);
+    expect(await accessOf(ws).canRead(WS, 'out@x.io', 'Draft/New.md')).toBe(false);
+  }, 180_000);
+
   /**
    * `Open/Doc.md` denies everyone but the admins in its own frontmatter, in a
    * folder everyone may read. When git cannot be asked for the file, "it has
