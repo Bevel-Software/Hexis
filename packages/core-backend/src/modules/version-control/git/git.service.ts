@@ -3205,15 +3205,18 @@ export class GitService implements IGitService {
    * failed rebase can leave the head moved (the edits it set aside did not
    * go back on) and takes those edits out of the tree, so the model is built
    * again at its next question.
+   *
+   * `before` is the head the caller read before the rebase; the head after
+   * it is returned.
    */
   private async rebaseOntoRemote(
     workspaceId: string,
     cwd: string,
     branch: string,
     remoteRef: string,
+    before: string | null,
     opts: { preserveMerges?: boolean } = {},
-  ): Promise<void> {
-    const before = await this.revParseOrNull(cwd, 'HEAD');
+  ): Promise<string | null> {
     try {
       await this.rebaseOnto(cwd, branch, remoteRef, opts);
     } catch (err) {
@@ -3222,6 +3225,7 @@ export class GitService implements IGitService {
     }
     const after = await this.revParseOrNull(cwd, 'HEAD');
     if (after !== null) this.accessControl?.headMoved(workspaceId, before, after);
+    return after;
   }
 
   /** {@link rebaseOntoRemote}'s git work, unreported. */
@@ -3398,8 +3402,7 @@ export class GitService implements IGitService {
       // update left local is still waiting for its push. A plain rebase would
       // flatten that merge before the push ever ran, and the branch would be
       // "behind" its target again however many times it was updated.
-      await this.rebaseOntoRemote(workspaceId, cwd, branch, remoteRef, { preserveMerges: true });
-      const after = await this.revParseOrNull(cwd, 'HEAD');
+      const after = await this.rebaseOntoRemote(workspaceId, cwd, branch, remoteRef, before, { preserveMerges: true });
       const treeAfter = (await this.revParseOrNull(cwd, 'HEAD^{tree}')) ?? '';
       const treeChanged = treeAfter !== treeBefore;
       const changedPaths =
@@ -3433,7 +3436,8 @@ export class GitService implements IGitService {
     // Refresh WITHOUT `git pull`, and without touching `FETCH_HEAD` — see
     // `refreshRemoteBranchRef` for why both halves are load-bearing.
     const remoteRef = await this.refreshRemoteBranchRef(cwd, branch);
-    await this.rebaseOntoRemote(workspaceId, cwd, branch, remoteRef, opts);
+    const headBefore = await this.revParseOrNull(cwd, 'HEAD');
+    await this.rebaseOntoRemote(workspaceId, cwd, branch, remoteRef, headBefore, opts);
     const treeAfter = (await this.revParseOrNull(cwd, 'HEAD^{tree}')) ?? '';
     return { treeChanged: treeAfter !== treeBefore };
   }
