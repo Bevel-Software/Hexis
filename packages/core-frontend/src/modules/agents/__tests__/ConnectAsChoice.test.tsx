@@ -155,7 +155,7 @@ describe('ConnectAsChoice', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
 
-  it('hides an open list while it is disabled, and the letters typed before do not join the next search', async () => {
+  it('closes an open list when it is disabled: enabling it does not reopen it, and the next letter starts a new search', async () => {
     // The clock stands still, so every letter below falls inside one typing pause.
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
@@ -173,6 +173,8 @@ describe('ConnectAsChoice', () => {
       expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
 
       rerender(<ConnectAsChoice {...props} />);
+      expect(box).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
       box.focus();
       await user.keyboard('d');
       expect(active()).toHaveTextContent(/^delivery-coder/);

@@ -62,15 +62,16 @@ export function ConnectAsChoice({ bots, myselfEmail, value, onChange, disabled, 
   const signedIn = useContext(AuthContext)?.user?.email;
   const email = myselfEmail ?? signedIn;
 
-  const [expanded, setExpanded] = useState(false);
+  const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const typed = useRef({ text: '', at: 0 });
   const triggerRef = useRef<HTMLButtonElement>(null);
-  // While the choice is disabled (a key or a connection is being made), its list is not shown.
-  const open = expanded && !disabled;
+  // A choice disabled (a key or a connection is being made) closes its list, and enabling it
+  // again does not reopen it. Nothing opens a disabled choice: its button takes no click or key.
+  if (disabled && open) setOpen(false);
   const panelRef = useDismissableMenu<HTMLDivElement>({
     open,
-    onClose: () => setExpanded(false),
+    onClose: () => setOpen(false),
     returnFocusTo: triggerRef,
   });
 
@@ -110,14 +111,14 @@ export function ConnectAsChoice({ bots, myselfEmail, value, onChange, disabled, 
 
   function show(at: number) {
     setActive(Math.min(Math.max(at, 0), last));
-    setExpanded(true);
+    setOpen(true);
   }
 
   function choose(i: number) {
     const o = options[i];
     if (!o || o.disabled) return;
     onChange(o.id);
-    setExpanded(false);
+    setOpen(false);
     triggerRef.current?.focus();
   }
 
@@ -162,7 +163,7 @@ export function ConnectAsChoice({ bots, myselfEmail, value, onChange, disabled, 
         else show(chosen >= 0 ? chosen : 0);
         return;
       case 'Tab':
-        setExpanded(false);
+        setOpen(false);
         return;
       default:
         if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) typeahead(e.key);
@@ -188,7 +189,7 @@ export function ConnectAsChoice({ bots, myselfEmail, value, onChange, disabled, 
           aria-controls={open ? listId : undefined}
           aria-activedescendant={open && active >= 0 ? optionId(active) : undefined}
           disabled={disabled}
-          onClick={() => (open ? setExpanded(false) : show(chosen >= 0 ? chosen : 0))}
+          onClick={() => (open ? setOpen(false) : show(chosen >= 0 ? chosen : 0))}
           onKeyDown={onKeyDown}
           // Space's own click comes on keyup; onKeyDown has already acted on it.
           onKeyUp={(e) => e.key === ' ' && e.preventDefault()}
