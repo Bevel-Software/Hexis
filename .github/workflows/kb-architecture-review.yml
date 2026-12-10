@@ -202,8 +202,11 @@ jobs:
       # The session's shell runs apart from the session itself (see
       # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB below). Claude Code does that with
       # bubblewrap, and will not start a shell command without it and socat.
-      # A runner that keeps an unprivileged process from making a namespace
-      # is told to allow it, for this job; the runner is the job's own.
+      # Where the runner keeps an unprivileged process from making a
+      # namespace, bubblewrap alone is allowed to, by a profile of its own,
+      # as the distribution allows the browsers it ships profiles for; the
+      # runner's setting stays as it is. If bubblewrap still cannot, the job
+      # stops here: the review does not run with a shell that is not apart.
       - name: Install what the shell's isolation needs
         run: |
           set -euo pipefail
@@ -211,8 +214,14 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends bubblewrap socat
           apart() { bwrap --ro-bind / / --unshare-pid --proc /proc true; }
           if ! apart 2>/dev/null; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-            apart
+            printf '%s\n' \
+              'abi <abi/4.0>,' \
+              'include <tunables/global>' \
+              'profile bwrap /usr/bin/bwrap flags=(unconfined) {' \
+              '  userns,' \
+              '}' | sudo tee /etc/apparmor.d/bwrap >/dev/null
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap
+            apart || { echo "::error::bubblewrap cannot make a process namespace on this runner, so the review's shell cannot be kept apart from the session."; exit 1; }
           fi
 
       # The prompt is a POINTER, not a policy. Everything about how to behave —
@@ -231,6 +240,7 @@ jobs:
           # of the subscription token.
           unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
 
+          : "${KNOWLEDGE_BASE_CONNECTION_KEY:?Set the repository secret KNOWLEDGE_BASE_CONNECTION_KEY to the key from the settings page of the knowledge base}"
           # The knowledge base's tools, over its MCP endpoint, as the
           # connection key's identity. The key is written into the
           # configuration Claude Code is started with and then taken out of
