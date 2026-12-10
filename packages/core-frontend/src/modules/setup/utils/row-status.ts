@@ -14,21 +14,24 @@ export interface RowStatusText {
 }
 
 /** `https://github.com/acme/kb.git` as `github.com/acme/kb`: the host and path, without scheme, credentials or `.git`. */
-export function repositoryAddress(url: string): string {
+function repositoryAddress(url: string): string {
   const trimmed = url.trim();
-  let shown = trimmed;
+  let shown: string | null = null;
   try {
     const parsed = new URL(trimmed);
-    shown = `${parsed.host}${parsed.pathname}`;
+    // `user:secret@host/path` parses too, as scheme `user:` with no host and
+    // the secret in its path: not an address read this way.
+    if (parsed.host) shown = `${parsed.host}${parsed.pathname}`;
   } catch {
-    // No URL (an scp-style `git@host:org/repo.git`, or a malformed
-    // `https://user:secret@…`): drop any scheme, then everything up to the
-    // last `@`, so no user part or credential is ever shown.
-    shown = trimmed
-      .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
-      .replace(/^.*@/, '')
-      .replace(/^([^/:]+):/, '$1/');
+    // No URL: read below.
   }
+  // An scp-style `git@host:org/repo.git`, an address with no scheme, or a
+  // malformed `https://user:secret@…`: drop any scheme, then everything up to
+  // the last `@`, so no user part or credential is ever shown.
+  shown ??= trimmed
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
+    .replace(/^.*@/, '')
+    .replace(/^([^/:]+):/, '$1/');
   return shown.replace(/\/+$/, '').replace(/\.git$/i, '');
 }
 

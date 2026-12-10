@@ -101,12 +101,15 @@ export function getFileExtension(filename: string): string {
  * Accepts what the surfaces actually hold: an ISO string from the API, epoch
  * milliseconds from a browser-side record, or a `Date`. Anything unparseable
  * formats as '' — a caller's fallback word beats echoing a malformed value.
+ *
+ * Relative to `now` (epoch milliseconds): the clock's reading, unless the
+ * caller was itself handed the moment and words several things by it.
  */
-export function formatRelativeTime(at: string | number | Date | null | undefined): string {
+export function formatRelativeTime(at: string | number | Date | null | undefined, now: number = Date.now()): string {
   if (at === null || at === undefined || at === '') return '';
   const d = at instanceof Date ? at : new Date(at);
   if (Number.isNaN(d.getTime())) return '';
-  const diffMs = Date.now() - d.getTime();
+  const diffMs = now - d.getTime();
   const absolute = () =>
     d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
   if (diffMs < 0) return absolute();

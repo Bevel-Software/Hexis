@@ -3,7 +3,6 @@ import {
   auditStatus,
   knowledgeStatus,
   notSavedNote,
-  repositoryAddress,
   retentionInForce,
   signOnStatus,
   unsavedStatus,
@@ -24,10 +23,13 @@ describe('the status of a closed row', () => {
   });
 
   it('never names a credential written into the address', () => {
-    expect(repositoryAddress('https://user:s3cret@git.example.com/acme/kb.git')).toBe('git.example.com/acme/kb');
+    const shown = (address: string) => knowledgeStatus({ address }).text;
+    expect(shown('https://user:s3cret@git.example.com/acme/kb.git')).toBe('Connected to git.example.com/acme/kb');
     // An address no URL parser takes still never shows what precedes its `@`.
-    expect(repositoryAddress('https://user:s3cret@')).not.toContain('s3cret');
-    expect(repositoryAddress('https://user:s3cret@ bad host/acme/kb')).not.toContain('s3cret');
+    expect(shown('https://user:s3cret@')).not.toContain('s3cret');
+    expect(shown('https://user:s3cret@ bad host/acme/kb')).not.toContain('s3cret');
+    // One written without a scheme parses as a URL with no host: read the same way.
+    expect(shown('user:s3cret@git.example.com/acme/kb.git')).toBe('Connected to git.example.com/acme/kb');
   });
 
   it('Single sign-on: verified, waiting for a first sign-in, or not set up', () => {
