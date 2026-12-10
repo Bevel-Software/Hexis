@@ -56,8 +56,8 @@ export function secretLine(r: AppRegistration, now: number): string {
   switch (secretState(r, now)) {
     case 'expired':
       return r.people > 0
-        ? `Secret expired ${formatRelativeTime(r.secretExpiresAt)}, the ${people(r.people)} who ${r.people === 1 ? 'uses' : 'use'} it cannot sign\u00a0in`
-        : `Secret expired ${formatRelativeTime(r.secretExpiresAt)}`;
+        ? `Secret expired ${formatRelativeTime(r.secretExpiresAt, now)}, the ${people(r.people)} who ${r.people === 1 ? 'uses' : 'use'} it cannot sign\u00a0in`
+        : `Secret expired ${formatRelativeTime(r.secretExpiresAt, now)}`;
     case 'soon':
       return `Secret expires ${inDays(r.secretExpiresAt!, now)}`;
     case 'later':

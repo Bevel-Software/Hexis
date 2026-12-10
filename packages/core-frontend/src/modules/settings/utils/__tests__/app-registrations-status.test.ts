@@ -74,11 +74,18 @@ describe('the closed row’s status, first case that applies', () => {
 
 describe('the line under a registration', () => {
   it('words each state of the secret', () => {
-    expect(secretLine(reg({ name: 'x', secretExpiresAt: at(-5), people: 14 }), NOW)).toMatch(
-      /^Secret expired .+, the 14\u00a0people who use it cannot sign\u00a0in$/,
+    // By the moment handed in, never the clock's: these read the same on any day.
+    expect(secretLine(reg({ name: 'x', secretExpiresAt: at(-5), people: 14 }), NOW)).toBe(
+      'Secret expired 5d ago, the 14\u00a0people who use it cannot sign\u00a0in',
     );
-    expect(secretLine(reg({ name: 'x', secretExpiresAt: at(-5) }), NOW)).toMatch(/^Secret expired [^,]+$/);
-    expect(secretLine(reg({ name: 'x', secretExpiresAt: at(-5), people: 1 }), NOW)).toMatch(/, the 1\u00a0person who uses it cannot sign\u00a0in$/);
+    expect(secretLine(reg({ name: 'x', secretExpiresAt: at(-5) }), NOW)).toBe('Secret expired 5d ago');
+    expect(secretLine(reg({ name: 'x', secretExpiresAt: at(-5), people: 1 }), NOW)).toBe(
+      'Secret expired 5d ago, the 1\u00a0person who uses it cannot sign\u00a0in',
+    );
+    // Long ago, it is a date: also by the moment handed in.
+    expect(secretLine(reg({ name: 'x', secretExpiresAt: at(-400) }), NOW)).toBe(
+      `Secret expired ${new Date(at(-400)).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`,
+    );
     expect(secretLine(reg({ name: 'x', secretExpiresAt: at(12.2) }), NOW)).toBe('Secret expires in 12\u00a0days');
     expect(secretLine(reg({ name: 'x', secretExpiresAt: at(1.5) }), NOW)).toBe('Secret expires tomorrow');
     expect(secretLine(reg({ name: 'x', secretExpiresAt: at(0.5) }), NOW)).toBe('Secret expires today');

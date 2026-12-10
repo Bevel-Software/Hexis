@@ -36,7 +36,7 @@ const AAA = 'Plugins/personal-aaa/software.bevel.hexis/tools/qa_zen.tool';
 const ZZZ = 'Plugins/personal-zzz/software.bevel.hexis/tools/qa_zen.tool';
 const OWNER = { [AAA]: 'aaa@x.eu', [ZZZ]: 'zzz@x.eu' } as const;
 
-/** What a clash's later claimant is told: all of it (decided exception, Juan Viera, 2026-12-07). */
+/** What a clash's later claimant is told: all of it (a decided exception, 2026-12-07). */
 const CLASH_REASON =
   'this manual resolves to a secret-variable namespace another manual already uses, ' +
   'possibly one you cannot see — rename this one. Names differing only in `-` vs `_` share one namespace.';
@@ -59,8 +59,9 @@ const ownFolderOnly: IAccessControl = {
 } as unknown as IAccessControl;
 
 function readsOwn(email: string, p: string): boolean {
-  if (p.startsWith('Plugins/personal-aaa/')) return email === 'aaa@x.eu';
-  if (p.startsWith('Plugins/personal-zzz/')) return email === 'zzz@x.eu';
+  // A personal folder at the path it had (`personal-<id>/`) or has (`personal/<email part>-<id>/`).
+  if (/^Plugins\/personal(-|\/[a-z]+-)aaa\//.test(p)) return email === 'aaa@x.eu';
+  if (/^Plugins\/personal(-|\/[a-z]+-)zzz\//.test(p)) return email === 'zzz@x.eu';
   return true;
 }
 
@@ -168,6 +169,39 @@ describe('two people, one tool id, each in their own personal plugin', () => {
 
       expect((await servedTo(svc, OWNER[first])).map((t) => t.path)).toEqual([first]);
       expect((await reportedTo(svc, OWNER[second])).map((i) => i.path)).toEqual([second]);
+    });
+  });
+
+  // The upgrade moves every personal plugin from `Plugins/personal-<id>/` to
+  // `Plugins/personal/<email part>-<id>/`, all of them in one commit. Dated
+  // from that commit every moved claim would be equally new, and the order of
+  // the new paths, which follows the email part, would say who keeps it. In
+  // both cases below that order puts the later claimant first.
+  describe.each([
+    { first: AAA, second: ZZZ, leaf: { aaa: 'zoe-aaa', zzz: 'amy-zzz' } },
+    { first: ZZZ, second: AAA, leaf: { aaa: 'amy-aaa', zzz: 'zoe-zzz' } },
+  ])('$first landed before $second, then both folders moved in one commit', ({ first, second, leaf }) => {
+    const moved = (p: string) =>
+      p.replace('Plugins/personal-aaa/', `Plugins/personal/${leaf.aaa}/`).replace('Plugins/personal-zzz/', `Plugins/personal/${leaf.zzz}/`);
+
+    test('the owner of the earlier tool still keeps it, and the secrets set under it', async () => {
+      await land(first, tool('incumbent'));
+      await land(second, tool('newcomer'));
+      await mkdir(join(repo, 'Plugins/personal'), { recursive: true });
+      await git(['mv', 'Plugins/personal-aaa', `Plugins/personal/${leaf.aaa}`]);
+      await git(['mv', 'Plugins/personal-zzz', `Plugins/personal/${leaf.zzz}`]);
+      await git(['commit', '-m', 'Move 2 personal plugins to Plugins/personal/'], commitAt);
+      const svc = catalog(realGit());
+
+      expect((await servedTo(svc, OWNER[first])).map((t) => [t.name, t.path])).toEqual([['qa_zen', moved(first)]]);
+      expect(await reportedTo(svc, OWNER[first])).toEqual([]);
+      expect(await servedTo(svc, OWNER[second])).toEqual([]);
+      const told = await reportedTo(svc, OWNER[second]);
+      expect(told.map((i) => [i.path, i.reason])).toEqual([[moved(second), CLASH_REASON]]);
+      // The secrets set under the namespace stay with the tool that keeps it:
+      // its admin variable is declared by that manual alone.
+      expect(await svc.scopeOfVariable('qa__zen_API_KEY')).toBe('admin');
+      expect((await svc.listAllSummaries()).filter((t) => t.name === 'qa_zen').map((t) => t.path)).toEqual([moved(first)]);
     });
   });
 

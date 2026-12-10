@@ -69,7 +69,7 @@ import {
   type LiveDeclaration,
   type ToolManualHistorySource,
 } from './tool-manuals.contract.js';
-import { personalPluginFolderOf } from '@bevel-software/platform-shared';
+import { formerPersonalPluginPaths, personalPluginFolderOf } from '@bevel-software/platform-shared';
 
 const CACHE_TTL_MS = 60_000;
 
@@ -1186,8 +1186,10 @@ export class ToolManualService implements IToolManualService {
    * - Among personal manuals of two or more PEOPLE, the one whose file has
    *   declared the namespace longest keeps it. The claim is dated, not the
    *   file: a server added to an old `mcp.json`, or an id edited into an old
-   *   `.tool`, is a newcomer from that commit on. Within one person's plugin
-   *   the walk's order stands.
+   *   `.tool`, is a newcomer from that commit on. The platform's own move of
+   *   a personal plugin to the folder it has today keeps the date it had
+   *   (`formerPersonalPluginPaths`). Within one person's plugin the walk's
+   *   order stands.
    *
    * Every manual not kept is refused, reported at its own path only (see the
    * dedup's reason), which names nobody.
@@ -1236,7 +1238,14 @@ export class ToolManualService implements IToolManualService {
         if (!history) throw new Error('no history source is wired');
         landed = await Promise.all(
           members.map((m) =>
-            history.heldSince(wsId, m.path, (content) => namespacesDeclaredBy(m.path, content).includes(namespace)),
+            history.heldSince(
+              wsId,
+              m.path,
+              (content) => namespacesDeclaredBy(m.path, content).includes(namespace),
+              // The start-up move of personal plugins to their folder of today
+              // changes a path, not who declared the namespace first.
+              formerPersonalPluginPaths(m.path, this.kb.layout),
+            ),
           ),
         );
       } catch (err) {
