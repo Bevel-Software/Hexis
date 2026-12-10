@@ -102,8 +102,9 @@ export function getFileExtension(filename: string): string {
  * milliseconds from a browser-side record, or a `Date`. Anything unparseable
  * formats as '' — a caller's fallback word beats echoing a malformed value.
  *
- * Relative to `now` (epoch milliseconds): the clock's reading, unless the
- * caller was itself handed the moment and words several things by it.
+ * Counted from the current time by default. A caller that was itself handed
+ * a moment passes it as `now` (epoch milliseconds), so everything it words
+ * is counted from that one moment.
  */
 export function formatRelativeTime(at: string | number | Date | null | undefined, now: number = Date.now()): string {
   if (at === null || at === undefined || at === '') return '';

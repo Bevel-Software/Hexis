@@ -83,7 +83,9 @@ describe('the line under a registration', () => {
       'Secret expired 5d ago, the 1\u00a0person who uses it cannot sign\u00a0in',
     );
     // Long ago, it is a date: also by the moment handed in.
-    expect(secretLine(reg({ name: 'x', secretExpiresAt: at(-400) }), NOW)).toMatch(/^Secret expired \w+ \d+, 2025$/);
+    expect(secretLine(reg({ name: 'x', secretExpiresAt: at(-400) }), NOW)).toBe(
+      `Secret expired ${new Date(at(-400)).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`,
+    );
     expect(secretLine(reg({ name: 'x', secretExpiresAt: at(12.2) }), NOW)).toBe('Secret expires in 12\u00a0days');
     expect(secretLine(reg({ name: 'x', secretExpiresAt: at(1.5) }), NOW)).toBe('Secret expires tomorrow');
     expect(secretLine(reg({ name: 'x', secretExpiresAt: at(0.5) }), NOW)).toBe('Secret expires today');

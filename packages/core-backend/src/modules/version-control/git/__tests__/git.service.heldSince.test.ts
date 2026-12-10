@@ -297,5 +297,19 @@ describe('GitService.heldSince', () => {
     await put('new/b.tool', 'qa_zen b\n');
     await commit('b written again'); // 17
     expect(await g.heldSince('ws', 'new/b.tool', claims, ['old/b.tool'])).toBe(17);
+
+    // A move made on a draft reaches the branch with the draft's merge: the
+    // merge is the commit that took the content away at the old path.
+    await put('old/m.tool', 'qa_zen m\n');
+    await commit('m'); // 18
+    await git(['checkout', '-q', '-b', 'draft'], 1);
+    await move('old/m.tool', 'new/m.tool');
+    await commit('m moved on a draft');
+    await git(['checkout', '-q', 'main'], 1);
+    await put('filler.md', 'main goes on\n');
+    await commit('main goes on'); // 19
+    await git(['merge', '-q', '--no-ff', '-m', 'merge draft', 'draft'], 1); // 20
+    expect(await g.heldSince('ws', 'new/m.tool', claims)).toBe(20);
+    expect(await g.heldSince('ws', 'new/m.tool', claims, ['old/m.tool'])).toBe(18);
   });
 });

@@ -198,6 +198,9 @@ describe('two people, one tool id, each in their own personal plugin', () => {
       expect(await servedTo(svc, OWNER[second])).toEqual([]);
       const told = await reportedTo(svc, OWNER[second]);
       expect(told.map((i) => [i.path, i.reason])).toEqual([[moved(second), CLASH_REASON]]);
+      // The secrets set under the namespace stay with the tool that keeps it:
+      // its admin variable is declared by that manual alone.
+      expect(await svc.scopeOfVariable('qa__zen_API_KEY')).toBe('admin');
       expect((await svc.listAllSummaries()).filter((t) => t.name === 'qa_zen').map((t) => t.path)).toEqual([moved(first)]);
     });
   });

@@ -5581,7 +5581,9 @@ export class GitService implements IGitService {
   /**
    * The one path of `candidates` that commit `sha` took away (against its
    * first parent) while it held the blob `blobId`, or null when none or more
-   * than one did. `-z`: a path comes back as itself, never C-quoted.
+   * than one did. The commit's own diff and no other: `show` does not walk
+   * back to an earlier commit that touched them, as `log` with a path would.
+   * `-z`: a path comes back as itself, never C-quoted.
    */
   private async takenAwayIn(
     cwd: string,
@@ -5590,7 +5592,7 @@ export class GitService implements IGitService {
     candidates: readonly string[],
   ): Promise<string | null> {
     const { stdout } = await this.git(cwd, [
-      'log', '-1', '--first-parent', '--diff-merges=first-parent', '--no-renames', '--raw', '--no-abbrev', '-z',
+      'show', '--diff-merges=first-parent', '--no-renames', '--raw', '--no-abbrev', '-z',
       '--format=', sha, '--', ...candidates,
     ]);
     // `:<old mode> <new mode> <old id> <new id> D`, then the path, each NUL-ended.
