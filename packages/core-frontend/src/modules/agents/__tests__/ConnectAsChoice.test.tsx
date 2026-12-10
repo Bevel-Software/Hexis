@@ -155,6 +155,32 @@ describe('ConnectAsChoice', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
 
+  it('hides an open list while it is disabled, and the letters typed before do not join the next search', async () => {
+    // The clock stands still, so every letter below falls inside one typing pause.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const user = userEvent.setup();
+      const props = { bots: [TWIN, CODER], value: null, onChange: () => {} };
+      const { rerender } = render(<ConnectAsChoice {...props} />);
+      const box = screen.getByRole('combobox', { name: 'Connect as' });
+      const active = () => document.getElementById(box.getAttribute('aria-activedescendant') ?? '');
+      box.focus();
+      await user.keyboard('r');
+      expect(active()).toHaveTextContent(/^release-helper/);
+
+      rerender(<ConnectAsChoice {...props} disabled />);
+      expect(box).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+      rerender(<ConnectAsChoice {...props} />);
+      box.focus();
+      await user.keyboard('d');
+      expect(active()).toHaveTextContent(/^delivery-coder/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('asks the person to confirm Myself when the bots could not be loaded', () => {
     render(<ConnectAsChoice bots={[]} value={null} onChange={() => {}} unavailable={{ confirmed: false, onConfirm: () => {} }} />);
     expect(screen.getByRole('alert')).toHaveTextContent("Your bots couldn't be loaded");

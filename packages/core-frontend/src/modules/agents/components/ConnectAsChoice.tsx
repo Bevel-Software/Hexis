@@ -66,7 +66,7 @@ export function ConnectAsChoice({ bots, myselfEmail, value, onChange, disabled, 
   const [active, setActive] = useState(-1);
   const typed = useRef({ text: '', at: 0 });
   const triggerRef = useRef<HTMLButtonElement>(null);
-  // A choice that is disabled mid-way (the key is being created) closes, and stays closed.
+  // While the choice is disabled (a key or a connection is being made), its list is not shown.
   const open = expanded && !disabled;
   const panelRef = useDismissableMenu<HTMLDivElement>({
     open,
@@ -129,7 +129,8 @@ export function ConnectAsChoice({ bots, myselfEmail, value, onChange, disabled, 
     t.at = now;
     const query = t.text.toLowerCase();
     const from = open ? active : chosen;
-    // One letter pressed again moves on to the next match; a word stays on the one it matches.
+    // One letter moves on to the next name it starts. Letters typed together are one prefix,
+    // searched from the current row, so a letter typed twice looks for a name with it twice.
     const start = query.length === 1 ? from + 1 : Math.max(from, 0);
     for (let k = 0; k < options.length; k++) {
       const i = (start + k) % options.length;
