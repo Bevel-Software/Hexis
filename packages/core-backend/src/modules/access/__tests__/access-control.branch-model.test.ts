@@ -467,6 +467,14 @@ describe('AccessControlService: one live model for each branch', () => {
     await hub.settled();
     expect(await b.svc.canRead(WS, OUT, 'Sales/Plan.md')).toBe(true);
     expect(b.walks()).toBe(2);
+
+    // A model dropped on one is dropped on the other, by the call a listener there makes.
+    const droppedOnB = vi.spyOn(b.svc, 'invalidateLocal');
+    a.svc.invalidate(WS);
+    await hub.settled();
+    expect(droppedOnB).toHaveBeenCalledWith(WS);
+    expect(await b.svc.canRead(WS, OUT, 'Sales/Plan.md')).toBe(true);
+    expect(b.walks()).toBe(3);
   });
 
   it('answers the approval gates at origin/<target> from the target branch model, a grant or a revoke at once', async () => {

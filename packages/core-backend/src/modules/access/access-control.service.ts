@@ -1837,7 +1837,9 @@ export class AccessControlService implements IAccessControl {
     this.branchChanged = new InvalidationRelay<BranchReport>(
       signal,
       { name: 'access-branch-changed' },
-      (report) => this.receive(report),
+      // A model dropped on another worker is dropped here by the same call a
+      // listener on this worker uses.
+      (report) => (report.change.kind === 'unknown' ? this.invalidateLocal(report.workspaceId) : this.receive(report)),
       // Reports from the other workers may have been missed: no model this
       // worker holds can be trusted, so each is built again when next asked.
       () => {
