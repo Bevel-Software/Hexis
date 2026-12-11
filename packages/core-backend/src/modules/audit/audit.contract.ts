@@ -233,6 +233,56 @@ export interface IAgentLastCalls {
   lastCalls(userId: string, keyIds: readonly string[]): Promise<Map<string, number>>;
 }
 
+/** The four things an admin does to an app registration that the Audit log records. */
+export type AdminActionKind =
+  | 'app_registration.registered'
+  | 'app_registration.extended'
+  | 'app_registration.secret_replaced'
+  | 'app_registration.removed';
+
+/**
+ * One successful admin action, as the recorder takes it: who, which, and the
+ * registration it was done to. There is deliberately no field a secret could
+ * travel in.
+ */
+export interface AdminActionInput {
+  /** The signed-in admin. Their name and address are read and kept as they are now. */
+  actorUserId: string;
+  action: AdminActionKind;
+  /** The registration's client ID and its name at this moment (null when it has none). */
+  target: { id: string; label: string | null };
+}
+
+/** One entry as the Audit log page reads it. */
+export interface AdminActionView {
+  id: string;
+  action: AdminActionKind;
+  /** The admin as they were: their name, or their address when they had none. */
+  actor: string;
+  /** The registration's name as it was, or its client ID when it had none. */
+  target: string;
+  /** Epoch ms. */
+  at: number;
+}
+
+export interface AdminActionPage {
+  actions: AdminActionView[];
+  /** Pass back as `before` to load the next (older) page; null when this was the last. */
+  nextCursor: string | null;
+}
+
+/**
+ * The admin-action half of the Audit log. `recordAdminAction` resolves once the entry is
+ * written and never rejects: the action it describes has already happened,
+ * so a recording failure is logged and the admin's answer stands. Entries
+ * are pruned with the agent events, by the same retention window.
+ */
+export interface IAdminActionLog {
+  recordAdminAction(entry: AdminActionInput): Promise<void>;
+  /** Newest first, keyset-paged like the events. */
+  listAdminActions(page: { before?: string; limit: number }): Promise<AdminActionPage>;
+}
+
 export class AuditPrincipalNotFoundError extends Error {
   constructor() {
     super('No such agent');

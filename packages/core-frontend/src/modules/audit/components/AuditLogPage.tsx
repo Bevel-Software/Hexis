@@ -11,6 +11,7 @@ import { listPrincipals, revokeAgent, revokeKey, type AuditPrincipal } from '../
 import { connectedAsLabel } from '../../agents';
 import { groupByAccount, principalKey } from './principal-grouping';
 import { AuditEventsPanel } from './AuditEventsPanel';
+import { AdminActionsRow } from './AdminActionsRow';
 
 /**
  * The shared formatter, plus the one word it deliberately leaves to the caller:
@@ -156,6 +157,10 @@ export function AuditLogPage() {
               ? 'Every agent and connection key on this deployment, and every page whose script called tools, per account. Open one to see what it called and when. Revoking cuts the agent off immediately; the row stays so its history remains visible.'
               : 'The agents and connection keys connected to your account, and the pages whose scripts called tools as you. Open one to see what it called and when. Revoking cuts the agent off immediately; it can reconnect by signing in again.'}
           </p>
+
+          {/* What admins did to app registrations: admins only, and apart from the
+              filter and the toggle below, which are about agents and keys. */}
+          {isAdmin && <AdminActionsRow />}
 
           {error && (
             <Banner tone="danger" role="alert" className="text-detail">

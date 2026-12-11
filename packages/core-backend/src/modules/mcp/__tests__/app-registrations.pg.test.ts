@@ -13,7 +13,8 @@ import {
 import { createAppRegistrationsRoutes } from '../oauth/app-registrations.routes.js';
 import { createMcpAuthRouter, mcpAuthSetupValues } from '../oauth/mcp-auth-router.js';
 import type { Database } from '../../database/index.js';
-import { agentConnections, oauthAuthCodes, oauthClients, oauthTokens, users } from '../../database/index.js';
+import { adminActions, agentConnections, oauthAuthCodes, oauthClients, oauthTokens, users } from '../../database/index.js';
+import { AgentAuditService } from '../../audit/index.js';
 import { TokenCrypto } from '../../../shared/token-crypto.js';
 import { setLogger } from '../../../shared/logging.js';
 import type { ILogger } from '../../../shared/logger.contract.js';
@@ -37,8 +38,8 @@ import {
 
 const ADMIN = 'admin@example.com';
 const MEMBER = 'member@example.com';
-/** The user id each of them is signed in with. */
-const USER_IDS: Record<string, string> = { [ADMIN]: 'u-1', [MEMBER]: 'u-2' };
+/** The user id each of them is signed in with: their account, made in `beforeAll`. */
+const USER_IDS: Record<string, string> = {};
 const DAY = 24 * 60 * 60_000;
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -52,10 +53,28 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
   let base: string;
   let provider: BevelOAuthProvider;
   let restoreLogger: ILogger;
+  let audit: AgentAuditService;
+  let auditClock = Date.UTC(2026, 11, 8, 12, 0, 0);
 
   beforeAll(async () => {
     ({ db, close } = await openMigratedScratchDb('hexis_app_reg'));
     restoreLogger = setLogger(capturing);
+    for (const [email, name] of [
+      [ADMIN, 'Dana Admin'],
+      [MEMBER, 'Member'],
+    ] as const) {
+      const [row] = await db.insert(users).values({ email, emailBidx: email, name }).returning({ id: users.id });
+      USER_IDS[email] = row!.id;
+    }
+    audit = new AgentAuditService(
+      db,
+      { listForUser: async () => [], listForDeployment: async () => [], ownerOf: async () => null },
+      () => null,
+      // A clock a second further on at each read, so "newest first" is
+      // decided by the time, never by the random ids of two rows written in
+      // the same millisecond.
+      () => (auditClock += 1000),
+    );
     const crypto = new TokenCrypto(randomBytes(32).toString('base64'));
     provider = new BevelOAuthProvider({
       db,
@@ -80,13 +99,13 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
     const adminAccess = { isAdmin: async (email: string | undefined) => email === ADMIN };
     const issuerUrl = new URL('http://localhost');
     const setup = mcpAuthSetupValues({ provider, issuerUrl });
-    app.use('/api', createAppRegistrationsRoutes({ service, adminAccess, setup }));
+    app.use('/api', createAppRegistrationsRoutes({ service, adminAccess, setup, adminActions: audit }));
     app.use('/nokey/api', express.json(), (req, _res, next) => {
       req.userEmail = ADMIN;
       req.userId = USER_IDS[ADMIN];
       next();
     });
-    app.use('/nokey/api', createAppRegistrationsRoutes({ service: noKey, adminAccess, setup }));
+    app.use('/nokey/api', createAppRegistrationsRoutes({ service: noKey, adminAccess, setup, adminActions: audit }));
     app.use(createMcpAuthRouter({ provider, issuerUrl, resourceServerUrl: new URL('http://localhost/api/mcp') }));
     server = await new Promise<Server>((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -523,15 +542,62 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
 
     const ours = lines.filter((l) => l.fields.module === 'app-registrations');
     expect(ours.map((l) => [l.level, l.fields.action, l.fields.actorUserId, l.fields.clientId, l.fields.name])).toEqual([
-      ['info', 'register', 'u-1', clientId, 'Logged'],
-      ['info', 'extend', 'u-1', clientId, 'Logged'],
-      ['info', 'new-secret', 'u-1', clientId, 'Logged'],
-      ['info', 'remove', 'u-1', clientId, 'Logged'],
+      ['info', 'register', USER_IDS[ADMIN], clientId, 'Logged'],
+      ['info', 'extend', USER_IDS[ADMIN], clientId, 'Logged'],
+      ['info', 'new-secret', USER_IDS[ADMIN], clientId, 'Logged'],
+      ['info', 'remove', USER_IDS[ADMIN], clientId, 'Logged'],
     ]);
     // Log lines carry no names or email addresses: the admin is their id.
     expect(JSON.stringify(ours)).not.toContain('@');
     const all = JSON.stringify(lines);
     expect(all).not.toContain(made.secret);
     expect(all).not.toContain(replaced.secret);
+  });
+
+  it('records one Audit log entry per successful action, with the admin, the action, the client ID and its name, and never a secret', async () => {
+    await db.delete(adminActions);
+    const made = await registerHere('Recorded');
+    const clientId = made.registration.clientId;
+    await expireYesterday(clientId);
+    expect((await call('POST', `/admin/app-registrations/${clientId}/extend`)).status).toBe(200);
+    const replaced = (await (await call('POST', `/admin/app-registrations/${clientId}/secret`)).json()) as { secret: string };
+    expect((await call('DELETE', `/admin/app-registrations/${clientId}`)).status).toBe(200);
+
+    // Read back as the page reads them: newest first, the registration's name
+    // kept after it was removed.
+    const { actions } = await audit.listAdminActions({ limit: 20 });
+    expect(actions.map((a) => [a.actor, a.action, a.target])).toEqual([
+      ['Dana Admin', 'app_registration.removed', 'Recorded'],
+      ['Dana Admin', 'app_registration.secret_replaced', 'Recorded'],
+      ['Dana Admin', 'app_registration.extended', 'Recorded'],
+      ['Dana Admin', 'app_registration.registered', 'Recorded'],
+    ]);
+    const rows = await db.select().from(adminActions);
+    expect(rows.every((r) => r.targetId === clientId && r.actorEmail === ADMIN)).toBe(true);
+    // No secret in any column, decrypted or as stored.
+    const stored = await db.execute(sql`select * from admin_actions`);
+    for (const text of [JSON.stringify(rows), JSON.stringify(stored)]) {
+      expect(text).not.toContain(made.secret);
+      expect(text).not.toContain(replaced.secret);
+    }
+  });
+
+  it('records nothing for an action that fails or is refused', async () => {
+    const { registration } = await registerHere('Failing');
+    await call('DELETE', `/admin/app-registrations/${registration.clientId}`);
+    await db.delete(adminActions);
+    const answers = await Promise.all([
+      // Gone: each of the three answers not found.
+      call('POST', `/admin/app-registrations/${registration.clientId}/extend`),
+      call('POST', `/admin/app-registrations/${registration.clientId}/secret`),
+      call('DELETE', `/admin/app-registrations/${registration.clientId}`),
+      // A bad name, and a deployment with no key.
+      call('POST', '/admin/app-registrations', { body: { name: '' } }),
+      call('POST', '/admin/app-registrations', { body: { name: 'No key' }, prefix: '/nokey' }),
+      // Not an admin.
+      call('POST', '/admin/app-registrations', { as: MEMBER, body: { name: 'Sneaky' } }),
+    ]);
+    expect(answers.map((r) => r.status)).toEqual([404, 404, 404, 400, 409, 403]);
+    expect(await db.select().from(adminActions)).toEqual([]);
   });
 });

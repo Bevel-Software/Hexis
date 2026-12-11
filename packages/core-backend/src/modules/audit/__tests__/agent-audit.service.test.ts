@@ -153,7 +153,7 @@ describe('AgentAuditService.record', () => {
   });
 
   it('prunes past the retention window once per hour, not on every insert', async () => {
-    const { service, counts } = makeService([undefined, undefined, undefined, undefined], {}, 30);
+    const { service, counts } = makeService([undefined, undefined, undefined, undefined, undefined], {}, 30);
     const event = {
       userId: ALICE.id,
       principal: { kind: 'key' as const, id: 'k-1' },
@@ -165,10 +165,10 @@ describe('AgentAuditService.record', () => {
     };
     service.record(event);
     await flush();
-    expect(counts.delete).toBe(1); // the first insert sweeps
+    expect(counts.delete).toBe(2); // the first insert sweeps: the events and the admin actions
     service.record(event);
     await flush();
-    expect(counts.delete).toBe(1); // the second, a moment later, does not
+    expect(counts.delete).toBe(2); // the second, a moment later, does not
   });
 
   it('sweeps nothing on a deployment that keeps events forever', async () => {

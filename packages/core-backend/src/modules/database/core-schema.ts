@@ -845,6 +845,29 @@ export const agentEvents = pgTable('agent_events', {
 }));
 
 /**
+ * What admins did, for the Audit log: one row per successful action. The
+ * admin and the target are kept AS THEY WERE when the row was written, with
+ * no reference to either, so an entry outlives a removed registration and a
+ * removed account. Never a secret. Pruned with `agent_events`, by the same
+ * retention window. `action` is text (`app_registration.registered`, …) so
+ * another kind of action needs no schema change.
+ */
+export const adminActions = pgTable('admin_actions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  actorName: encryptedText('actor_name').notNull(),
+  actorEmail: encryptedText('actor_email').notNull(),
+  action: text('action').notNull(),
+  /** The registration's client ID. */
+  targetId: text('target_id').notNull(),
+  /** The registration's name at that moment. */
+  targetLabel: text('target_label').notNull(),
+  at: timestamp('at').defaultNow().notNull(),
+}, (t) => ({
+  // The page's read (newest first) and the retention prune.
+  byAt: index('admin_actions_by_at').on(t.at, t.id),
+}));
+
+/**
  * UNUSED IN THIS RELEASE. It backed the per-session boundary that a deployment
  * now owns for itself, behind the agent read/write hooks; nothing in this
  * package reads or writes it any more. The definition stays for ONE release so
