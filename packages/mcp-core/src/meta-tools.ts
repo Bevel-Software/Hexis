@@ -35,8 +35,8 @@ import {
  * (claude.ai on the web, the Agent SDK, Cline) drop that field.
  *
  * What a chain DOES, though — to a failure, to a large result, to an image —
- * is true of every call, and those rules are stated once, in the handshake
- * instructions and in the platform's agent guide, rather than on each
+ * is true of every call, and those rules are stated once, in the platform's
+ * agent guide (the handshake instructions point there), rather than on each
  * tool they cover. So on a surface that has those rules the chain description
  * ends with the same pointer sentence every file tool ends with, composed
  * where the tool is served and the guide's configured name is known
@@ -86,8 +86,8 @@ export function chainNamespaceExample(namespace: string): string {
  * true of every call, not of how to write one.
  *
  * Exported as text because it is stated in ONE of two places, never both: in
- * the rules every tool shares (the handshake instructions and the managed
- * agent guide, see core-backend's `agent-instructions/shared-file-rules.ts`)
+ * the rules every tool shares (the managed agent guide, which the handshake
+ * instructions point at, see core-backend's `agent-instructions/shared-file-rules.ts`)
  * on a surface that has them, and in the chain's own description on one that
  * does not. The same sentences either way, so the rule cannot read differently
  * depending on where an agent found it.

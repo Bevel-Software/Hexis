@@ -9,14 +9,13 @@ import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 import { createManualRoutes, ToolRegistry, GUIDE_FIRST_SENTENCE } from '../../tool-registry/index.js';
 import { toolDef } from '../../tool-helpers/index.js';
 import type { AgentEventInput, IAgentEventRecorder } from '../../audit/index.js';
-import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { TOOL_PREFIX_LINE, platformInstructions } from '../../agent-instructions/index.js';
 import { splitCallLine } from '@bevel-software/platform-mcp-core';
 import { setLogger } from '../../../shared/logging.js';
 import { oneLineError, type ILogger, type LogFields } from '../../../shared/logger.contract.js';
 
-/** The platform-owned part of the handshake text: the header plus the shared file rules. */
-const PLATFORM = platformInstructions(DEFAULT_KB_LAYOUT, '');
+/** The platform-owned part of the handshake text: the guide-first line, the header and the pointer to the shared file rules. */
+const PLATFORM = platformInstructions('');
 
 /**
  * End-to-end proxy test: a real express app serving the registry-driven tool
@@ -311,11 +310,11 @@ describe('McpService (UTCP→MCP proxy)', () => {
 
   it('opens every served meta-tool with the guide-first sentence, and states the chain rules nowhere on the chain', async () => {
     // What a chained read does to an IMAGE, a failure or a large result is one
-    // of the rules the file tools share, so it is stated once — in the
-    // handshake instructions and in the guide — and each meta-tool, like every
-    // tool of the platform's own, opens with the one sentence saying where.
-    // The clients that drop `instructions` have only descriptions to go on, so
-    // that sentence is their way to the rules.
+    // of the rules the file tools share, so it is stated once, in the guide
+    // (the handshake instructions only point there), and each meta-tool, like
+    // every tool of the platform's own, opens with the one sentence saying
+    // where. The clients that drop `instructions` have only descriptions to go
+    // on, so that sentence is their way to the rules.
     const client = await setup();
     const { tools } = await client.listTools();
     for (const name of ['call_tool_chain', 'list_tools', 'tools_info']) {

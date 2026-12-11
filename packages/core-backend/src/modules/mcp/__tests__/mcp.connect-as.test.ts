@@ -8,6 +8,7 @@ import { fakeParkedResults } from '../../../__tests__/parked-results.js';
 import { ToolRegistry, createManualRoutes } from '../../tool-registry/index.js';
 import { toolDef } from '../../tool-helpers/index.js';
 import type { ConnectionScopeWire } from '../../agent-scope/index.js';
+import { INSTRUCTIONS_CAP, PREAMBLE_CAP } from '../../agent-instructions/index.js';
 
 /**
  * The MCP proxy's half of connecting as a bot. The surfaces behind the
@@ -36,9 +37,14 @@ const GONE: ConnectionScopeWire = {
     'This connection was made as a bot that no longer exists or that you may no longer act as, ' +
     'so it loads nothing. Make a new connection as yourself or as a bot you may act as.',
 };
+// A name and an address of the length a team gives its bots.
+const TYPICAL: ConnectionScopeWire = {
+  agent: { path: 'release-notes-writer@agent.hexis', name: 'Release notes writer' },
+};
 const CONNECTIONS: Record<string, ConnectionScopeWire | undefined> = {
   bevel_all: undefined,
   bevel_narrow: NARROW,
+  bevel_typical: TYPICAL,
   bevel_gone: GONE,
 };
 
@@ -58,7 +64,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function harness(opts: { revisionInProcess?: boolean } = {}) {
+async function harness(opts: { revisionInProcess?: boolean; preamble?: string; defaultBranch?: string } = {}) {
   await closeHttpServer();
   const state = { builds: 0, base: '', revisionRouteHits: 0 };
   const connectionOf = (req: express.Request) => CONNECTIONS[(req.headers.authorization ?? '').replace(/^Bearer /, '')];
@@ -116,6 +122,8 @@ async function harness(opts: { revisionInProcess?: boolean } = {}) {
     manualName: 'KNOWLEDGE_BASE',
     parkedResults: fakeParkedResults,
     publicFrontendUrl: 'http://localhost:5173',
+    ...(opts.preamble !== undefined ? { readAgentPreamble: async () => opts.preamble! } : {}),
+    ...(opts.defaultBranch !== undefined ? { defaultBranch: () => opts.defaultBranch! } : {}),
     // As the composition root wires it: the revision, and the agent the
     // connection is narrowed to, answered by a function for the caller the
     // request's bearer resolves to (each key here names its connection).
@@ -212,6 +220,18 @@ describe('a narrowed connection', () => {
     expect(gone?.endsWith(GONE.unavailable!)).toBe(true);
     expect(myself).not.toContain('acts as the bot');
     expect(state.revisionRouteHits).toBe(0);
+  });
+
+  it('keeps the whole handshake of a typical bot connection within the length Claude Code keeps', async () => {
+    // The connection line comes after the capped instructions and is not
+    // counted in INSTRUCTIONS_CAP (see its doc): this pins that a preamble
+    // past its cap and a typical bot name and address still fit, line included.
+    const { mcp } = await harness({ preamble: 'x'.repeat(PREAMBLE_CAP * 2), defaultBranch: 'main' });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const typical = (await connect(mcp, { bearer: 'bevel_typical', connectionChoice: { botUserId: 'bot-typical', agentPath: null } }, true)).getInstructions();
+    expect(typical).toContain('[preamble truncated at');
+    expect(typical!.endsWith("with the bot's secrets and tool sign-ins.")).toBe(true);
+    expect(typical!.length).toBeLessThanOrEqual(INSTRUCTIONS_CAP);
   });
 
   it('two connections of one person made as different bots never share a built surface', async () => {
