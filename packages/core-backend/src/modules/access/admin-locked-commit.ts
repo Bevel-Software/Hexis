@@ -53,10 +53,13 @@ import type { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { PushNeedsAgentResolutionError } from '../../shared/domain-errors.js';
 import { isAbsence } from '../../shared/fs.contract.js';
 import type { AuthUser, IWorkspaceService, IVersionControlService } from '@bevel-software/platform-shared';
+import type { IAccessControl } from './access-control.interface.js';
 
 export interface LockedCommitDeps {
   workspaceService: IWorkspaceService;
   versionControlService: IVersionControlService;
+  /** Hears of the files a failed commit puts back (a landed commit is reported by the git layer). */
+  accessControl: Pick<IAccessControl, 'filesChanged'>;
   kbDirName: string;
   /** Live-binding thunk — DEFAULT_BRANCH stays empty until setup. */
   defaultBranchOf: () => string;
@@ -278,7 +281,7 @@ export class AdminLockedCommits {
     files: LockedWrite[],
     summary: string,
   ): Promise<void> {
-    const { workspaceService, versionControlService, logTag } = this.deps;
+    const { workspaceService, versionControlService, accessControl, logTag } = this.deps;
     try {
       for (const f of files) {
         if (f.content === null) {
@@ -322,6 +325,9 @@ export class AdminLockedCommits {
           logger(logTag).warn(`could not restore ${f.repoRel} after a failed commit`);
         }
       }
+      // Bytes taken back are a change like any other: a model built while the
+      // edit was on disk reads each file again, as it is now.
+      accessControl.filesChanged(workspaceId, files.map((f) => f.repoRel));
       if (unrestored.size > 0 && typeof err === 'object' && err !== null) {
         (err as { unrestoredPaths?: Set<string> }).unrestoredPaths = unrestored;
       }

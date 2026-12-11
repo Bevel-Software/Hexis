@@ -122,6 +122,8 @@ describe('access mutations on a file that cannot carry frontmatter', () => {
       canOwner: vi.fn(async () => true),
       grantSources: vi.fn(async () => ({})),
       invalidate: vi.fn(),
+      filesChanged: vi.fn(),
+      headMoved: vi.fn(),
       kbPrincipals: vi.fn(async () => ({ roles: [], groups: [], people: [] })),
       eligibleWriters: vi.fn(async () => ({ roles: [], users: [] })),
       eligibleReaders: vi.fn(async () => ({ restricted: true, roles: [], users: [] })),

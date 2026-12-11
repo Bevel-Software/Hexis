@@ -9,7 +9,7 @@ export interface OwnEntriesLimits {
 
 /**
  * The deployment's limits, for one memo. The age is only a backstop:
- * `invalidate()`, called on commit, push, pull and branch switch, is what
+ * `forget`, called for every path a write or a moved head changed, is what
  * keeps a memo fresh.
  *
  * The bounds are per service graph, not per process: the composition root
@@ -31,8 +31,16 @@ export const OWN_ENTRIES_LIMITS: OwnEntriesLimits = {
 export interface IOwnEntriesMemo {
   /** The memo for `workspaceId`, to read and fill for one batch. */
   open(workspaceId: string): WorkspaceOwnEntries;
-  /** Drop `workspaceId`'s memo now (its working tree changed). */
+  /** Drop `workspaceId`'s memo now (its working tree changed in ways nobody named). */
   drop(workspaceId: string): void;
+  /**
+   * Forget what is held for `relativePaths` of `workspaceId` (those files
+   * changed). A handle opened before stores nothing from then on: what it
+   * read may be from before the change.
+   */
+  forget(workspaceId: string, relativePaths: readonly string[]): void;
+  /** Drop every workspace's memo (changes may have been missed). */
+  clear(): void;
 }
 
 /**
@@ -77,15 +85,31 @@ export class OwnEntriesMemo implements IOwnEntriesMemo {
     this.sweep();
     let memo = this.workspaces.get(workspaceId);
     if (!memo) {
-      memo = { startedAt: this.now(), live: true, byPath: new Map() };
+      memo = { startedAt: this.now(), live: true, forgets: 0, byPath: new Map() };
       this.workspaces.set(workspaceId, memo);
       while (this.workspaces.size > this.limits.maxWorkspaces) this.dropOldest();
     }
     const held = memo;
+    const forgets = held.forgets;
     return {
       get: (relativePath) => (held.live ? held.byPath.get(relativePath) : undefined),
-      set: (relativePath, own) => this.store(held, relativePath, own),
+      set: (relativePath, own) => {
+        if (held.forgets === forgets) this.store(held, relativePath, own);
+      },
     };
+  }
+
+  forget(workspaceId: string, relativePaths: readonly string[]): void {
+    const held = this.workspaces.get(workspaceId);
+    if (!held) return;
+    held.forgets++;
+    for (const p of relativePaths) {
+      if (held.byPath.delete(p)) this.entries--;
+    }
+  }
+
+  clear(): void {
+    for (const [id, memo] of [...this.workspaces]) this.remove(id, memo);
   }
 
   /** Drop `workspaceId`'s memo now (its working tree changed). */
@@ -138,6 +162,8 @@ export interface WorkspaceOwnEntries {
 interface WorkspaceMemo {
   readonly startedAt: number;
   live: boolean;
+  /** Bumped by every `forget`: a handle opened before it stores nothing. */
+  forgets: number;
   readonly byPath: Map<string, OwnEntries | null>;
 }
 

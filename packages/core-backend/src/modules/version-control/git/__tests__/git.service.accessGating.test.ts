@@ -32,6 +32,12 @@ async function runGit(cwd: string, args: string[]): Promise<void> {
   });
 }
 
+/** The commit `origin/<branch>` names in `repo`: what is published. */
+async function publishedCommit(repo: string, branch: string): Promise<string> {
+  const { stdout } = await execFileAsync('git', ['rev-parse', `refs/remotes/origin/${branch}`], { cwd: repo });
+  return stdout.toString().trim();
+}
+
 async function seedWorkspace(
   root: string,
   workspaceId: string,
@@ -113,6 +119,8 @@ function recordingAccessControl(opts: {
     eligibleOwnerEmails: async () => new Map(),
     grantSources: async () => ({}),
     invalidate: () => {},
+    filesChanged: () => {},
+    headMoved: () => {},
     canWriteAtRef: async (_w, ref, userEmail, p) => {
       calls.push({ method: 'canWriteAtRef', ref, userEmail, paths: [p] });
       return opts.canWriteAtRef?.(ref, userEmail, p) ?? true;
@@ -270,12 +278,13 @@ describe('GitService — push gate uses origin/<branch> (not HEAD or working tre
     return { svc, repo, calls };
   }
 
-  it('passes ref=origin/<branch> when gating the push', async () => {
-    const { svc, calls } = await setupWithOrigin();
+  it('gates the push at the commit origin/<branch> names: what is published, not the branch with the commits being pushed', async () => {
+    const { svc, repo, calls } = await setupWithOrigin();
+    const published = await publishedCommit(repo, 'current-company-state');
     await svc.push(workspaceId, USER);
     const gateCalls = calls.filter((c) => c.method === 'canWriteBatchAtRef');
     expect(gateCalls).toHaveLength(1);
-    expect(gateCalls[0].ref).toBe('origin/current-company-state');
+    expect(gateCalls[0].ref).toBe(published);
     expect(gateCalls[0].paths).toContain('Knowledge/Foo.md');
   });
 
@@ -296,11 +305,12 @@ describe('GitService — push gate uses origin/<branch> (not HEAD or working tre
     await runGit(repo, ['remote', 'add', 'origin', originDir]);
     await commitFile(repo, 'Knowledge/Foo.md', 'seed\n', 'seed');
     await runGit(repo, ['push', '-u', 'origin', 'current-company-state']);
+    const published = await publishedCommit(repo, 'current-company-state');
     await commitFile(repo, 'Knowledge/Foo.md', 'modified\n', 'edit');
 
     const { ac } = recordingAccessControl({
       canWriteBatchAtRef: (ref, _email, paths) =>
-        ref === 'origin/current-company-state'
+        ref === published
           ? new Map(paths.map((p) => [p, false]))
           : new Map(paths.map((p) => [p, true])),
     });
@@ -595,7 +605,7 @@ describe('GitService — push gate reads raw paths and judges each commit by its
       `The platform's access check refused the push of "${BRANCH}": "Secret/plan.md" may be written by Editors and 1 named person.`,
     );
     // Asked of the PUSHER, at the published state.
-    expect(readCalls).toEqual([{ ref: `origin/${BRANCH}`, email: USER.email, path: 'Secret/plan.md' }]);
+    expect(readCalls).toEqual([{ ref: await publishedCommit(repo, BRANCH), email: USER.email, path: 'Secret/plan.md' }]);
   });
 
   it('a commit whose author is not a live account (unknown, or switched off) is held to the pusher', async () => {

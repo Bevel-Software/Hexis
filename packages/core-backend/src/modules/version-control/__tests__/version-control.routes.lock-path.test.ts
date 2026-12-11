@@ -82,7 +82,8 @@ async function makeHarness(): Promise<Harness> {
     {} as PullRequestService,
     {} as IChangeRequestReviewService,
     {} as WorkspaceService,
-    {} as IAccessControl,
+    // A release reports the file whose commit it queues.
+    { filesChanged: () => undefined } as unknown as IAccessControl,
     new FileLockService(fake.db),
     pending,
     testKbContext({ kbDirName: KB }),

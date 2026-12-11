@@ -100,11 +100,9 @@ import { AccountHooks, type IAccountHooks } from '../modules/auth/account-hooks.
 import { AccountErasureService } from '../modules/auth/account-erasure.service.js';
 import { OidcAuthProvider, oidcSettingsFrom } from '../modules/auth/oidc-auth-provider.js';
 import { authCookieSecure, createAuthMiddleware, readAuthCookie } from '../modules/auth/auth.middleware.js';
-import { AccessControlService, loadActiveGroups, type AccessModel } from '../modules/access/access-control.service.js';
+import { AccessControlService, loadActiveGroups } from '../modules/access/access-control.service.js';
 import { OwnEntriesMemo, OWN_ENTRIES_LIMITS } from '../modules/access/own-entries-memo.js';
 import { TreeIndexer } from '../modules/access/tree-index.js';
-import { ACCESS_READING_VERSION, HEAD_MAP_LIMITS, HeadMaps } from '../modules/access/head-access-map.js';
-import { DbHeadSeedStore } from '../modules/access/head-seed-store.js';
 import { AccessMutationService } from '../modules/access/access-mutation.service.js';
 import { CreatorAccessService } from '../modules/access/creator-access.js';
 import { ChangeReadGate } from '../modules/access/change-read-gate.js';
@@ -227,9 +225,10 @@ import { alwaysWritable, type IWriteAccess } from '../modules/write-access/write
 import { createInProcessToolCaller, createToolHandlerFactory } from '../modules/tool-helpers/tool-handler.js';
 import { TokenCrypto } from '../shared/token-crypto.js';
 import { UpdateCheckService } from '../modules/update-check/update-check.service.js';
-import { GIT_SHA, resolveAppVersion } from '../version.js';
+import { resolveAppVersion } from '../version.js';
 import { noopRecoveryAgent, type CorePorts } from './core-ports.js';
 import { registerCatalogCacheInvalidation } from './catalog-cache-invalidation.js';
+import { registerAccessChangeReports } from './access-change-reports.js';
 import { createCatalogRevisionReader, type CatalogRevisionReader } from './catalog-revision.js';
 import { createWorkerState, type WorkerState } from './worker-state.js';
 import { LOCKS } from '../contracts/locks.js';
@@ -1137,6 +1136,14 @@ async function buildCoreServices(
     // `runAll`, which the server builder invokes long after this function has
     // returned every service.
     onCloneCreated: (workspaceId) => gitService.noteWorkspaceFetched(workspaceId),
+    // The phase moves checkouts without reporting what changed (a protected
+    // branch reset to the remote, a step's commit on any branch, a clone set
+    // aside), and it can run on a server that is already answering (a boot
+    // that could not reach the remote asks again; a setup save runs it).
+    // Every access model is dropped on every server-worker, and built again
+    // at the next question. Reaches FORWARD to `accessControl`, like
+    // `onCloneCreated` above.
+    onCheckoutsTouched: () => accessControl.invalidateAll(),
   });
   // A mode ANOTHER server-worker put in effect is switched to here. The save
   // that did it runs the startup phase next, and this worker is shut from
@@ -1227,17 +1234,7 @@ async function buildCoreServices(
     // per active tenant, each within the bounds, and drops them with the graph.
     new TreeIndexer(),
     new OwnEntriesMemo(Date.now, OWN_ENTRIES_LIMITS),
-    // The maps a branch's reads are answered from: their own tree indexer
-    // (a map keeps its commit's whole tree), the deployment's bounds, and
-    // the row a restart begins from, read only by the build that wrote it.
-    new HeadMaps<AccessModel>(
-      gitRunner,
-      new TreeIndexer(),
-      HEAD_MAP_LIMITS,
-      new DbHeadSeedStore(db, { reading: ACCESS_READING_VERSION, sha: GIT_SHA }),
-      Date.now,
-    ),
-    // So a checkout reported changed to this server-worker is reported to the others.
+    // So a change reported to this server-worker's branch models is applied by the others.
     state.signal,
     botAddresses,
   );
@@ -1668,8 +1665,9 @@ async function buildCoreServices(
     fileChangeNotifier,
     kb,
     catalogs: [toolManualService, skillService, pluginIndexService, pluginLinkIndex],
-    accessControl,
   });
+  // Every branch's access model follows each write's bytes as they land, path by path.
+  registerAccessChangeReports({ eventBus, kb, accessControl });
 
   // Admin = `Admin` role in roles.yaml, resolved through the access model on the
   // default branch (no env allow-list).
@@ -2406,7 +2404,6 @@ async function buildCoreServices(
       ...createSyncedGroupsCommitter({
         workspaceService,
         versionControlService,
-        accessControl,
         eventBus,
         kbDirName,
         bot,

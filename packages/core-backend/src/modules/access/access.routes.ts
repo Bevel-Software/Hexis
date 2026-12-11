@@ -1067,10 +1067,6 @@ export function createAccessRoutes(
         await mutation.grant(workspaceId, kind, repoRelTarget, verb as Verb, splicePrincipal);
       });
 
-      // The write landed on disk under the lock; drop the cache so the
-      // re-resolve reads the just-written bytes (the async commit's own
-      // invalidate is too late for this synchronous response).
-      accessControl.invalidate(workspaceId);
       grantLog.info(
         `ws=${workspaceId} branch=${branch} byUserId=${user.id} ` +
           `verb=${verb} kind=${kind} target=${repoRelTarget} ` +
@@ -1188,7 +1184,6 @@ export function createAccessRoutes(
           await mutation.revoke(workspaceId, 'folder', ancestorDir, principal, user.email, verb);
         });
 
-        accessControl.invalidate(workspaceId);
         logger('access.revoke.remove-from-parent').info(
           `ws=${workspaceId} branch=${branch} ` +
             `byUserId=${user.id} ancestor=${ancestorDir} target=${repoRelTarget} verb=${verb ?? 'all'} -> ok`,
@@ -1206,7 +1201,6 @@ export function createAccessRoutes(
           // Scope the deny to the same verb the user acted on (if any).
           await mutation.denyHere(workspaceId, kind, repoRelTarget, principal, verb);
         });
-        accessControl.invalidate(workspaceId);
         logger('access.revoke.deny-here').info(
           `ws=${workspaceId} branch=${branch} ` +
             `byUserId=${user.id} target=${repoRelTarget} verb=${verb ?? 'all'} -> ok`,
@@ -1226,8 +1220,6 @@ export function createAccessRoutes(
         const r = await mutation.revoke(workspaceId, kind, repoRelTarget, principal, user.email, verb);
         changed = r.changed;
       });
-
-      accessControl.invalidate(workspaceId);
 
       // The target splice changed nothing. `grantSources` is MECE (direct |
       // ancestor); a no-op splice means no `direct` entry existed to remove, so

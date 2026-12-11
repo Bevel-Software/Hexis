@@ -35,33 +35,19 @@ export function registerCatalogCacheInvalidation(deps: {
    * released branch, and the roots the catalogs read — read per event, never
    * captured: a deployment may rename the roots from the setup screen.
    */
-  kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'defaultWorkspaceId' | 'layout'>;
+  kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout'>;
   catalogs: InvalidatableCatalog[];
-  /**
-   * The read gate every one of those catalogs is FILTERED through, dropped on
-   * the same signal and for the same reason.
-   *
-   * A skill's or a manual's own `read:` frontmatter lives in the file the
-   * commit just rewrote, and the batch gate memoizes those own-entry rules per
-   * workspace for five minutes. Dropping the catalog without dropping that
-   * memo answers the NEW listing through the OLD verdicts — a revoked skill
-   * still loadable by name, a just-granted one still missing from the listing
-   * — for the rest of the memo's life. The two have to go stale together or
-   * the pair disagrees, which is exactly what `getSkill` and `list_skills`
-   * were unified to prevent.
-   */
-  accessControl: { invalidateLocal(workspaceId: string): void };
 }): () => void {
-  const { eventBus, fileChangeNotifier, kb, catalogs, accessControl } = deps;
+  const { eventBus, fileChangeNotifier, kb, catalogs } = deps;
   // Both listeners below have the `every-worker` audience: each server-worker
   // hears every change and drops ITS OWN copies here. Announcing the drop as
   // well would have every worker tell every other to drop again.
   const invalidateAll = () => {
+    // The read gate the catalogs are filtered through is not dropped here: a
+    // write's bytes reach it as `file-changed` (`registerAccessChangeReports`),
+    // a commit's paths from `GitService.landed`, and a pull, reset, sync or
+    // recovery as the head's move (`headMoved`).
     for (const c of catalogs) c.invalidateLocal();
-    // Scoped to the branch the catalogs read, and no wider: a drop here costs
-    // the next reader one model load, so it must not reach workspaces this
-    // event says nothing about.
-    accessControl.invalidateLocal(kb.defaultWorkspaceId());
   };
 
   // Subscriber A — COMMIT-time freshness: a committed change drops the affected

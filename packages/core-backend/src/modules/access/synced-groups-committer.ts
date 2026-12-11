@@ -5,7 +5,6 @@ const log = logger('directory-sync');
 import type { AuthUser, IVersionControlService } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../workspace/index.js';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
-import type { AccessControlService } from './access-control.service.js';
 import { SYNCED_GROUPS_YAML } from '../access-model/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
 import { LockingFilesystem } from '../kb-fs/index.js';
@@ -28,7 +27,6 @@ import type { SyncedGroupsWriterDeps } from './synced-groups-writer.js';
 export function createSyncedGroupsCommitter(deps: {
   workspaceService: WorkspaceService;
   versionControlService: IVersionControlService;
-  accessControl: AccessControlService;
   eventBus: VersionControlEventBus;
   kbDirName: string;
   bot: AuthUser;
@@ -38,7 +36,6 @@ export function createSyncedGroupsCommitter(deps: {
   const {
     workspaceService,
     versionControlService,
-    accessControl,
     eventBus,
     kbDirName,
     bot,
@@ -153,10 +150,9 @@ export function createSyncedGroupsCommitter(deps: {
       const branch = defaultBranchOf();
       if (!branch) return;
       const workspaceId = workspaceIdForBranch(branch);
-      // A synced-groups change IS an access change: drop the resolver cache
-      // and nudge open clients to re-fetch + re-evaluate, mirroring
-      // RolesAdminService.emitWrites.
-      accessControl.invalidate(workspaceId);
+      // A synced-groups change IS an access change: the commit reported it
+      // to the access model; nudge open clients to re-fetch + re-evaluate,
+      // mirroring RolesAdminService.emitWrites.
       eventBus.emit({
         kind: 'file-changed',
         workspaceId,

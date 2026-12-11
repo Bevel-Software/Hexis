@@ -151,6 +151,14 @@ export interface KbStartupRunnerOptions {
    */
   onCloneCreated?: (workspaceId: string) => void;
   /**
+   * Called once this server-worker has run the phase, whether it finished or
+   * failed. The phase moves checkouts with git directly (a reset to the
+   * remote, a migration's commit and its rollback) and reports none of it,
+   * so whoever remembers something of a checkout's files drops it here.
+   * Never throws into the phase.
+   */
+  onCheckoutsTouched?: () => void;
+  /**
    * How long nothing may have been written to an unfinished clone before it
    * is taken for abandoned and set aside. A clone that is still running looks
    * the same on disk, so this is what tells the two apart. Defaults to a
@@ -395,7 +403,19 @@ export class KbStartupRunner {
    */
   runAll(opts: PhaseRunOptions = {}): Promise<void> {
     this.inFlight ??= this.phase
-      .run(() => this.runAllOnce(), opts)
+      .run(
+        () =>
+          this.runAllOnce().finally(() => {
+            try {
+              this.opts.onCheckoutsTouched?.();
+            } catch (err) {
+              startupLog.warn('could not announce that the phase touched the checkouts:', {
+                detail: this.redact(err instanceof Error ? err.message : String(err)),
+              });
+            }
+          }),
+        opts,
+      )
       .finally(() => {
         this.inFlight = null;
       });

@@ -5,14 +5,13 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 
 import type { IAccessControl } from '../access-control.interface.js';
 import { AccessControlService } from '../access-control.service.js';
-import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import type { AuthService } from '../../auth/auth.service.js';
-import type { VersionControlService } from '../../version-control/version-control.service.js';
-import type { VersionControlEventBus } from '../../version-control/event-bus.js';
+import type { WorkspaceService } from '../../workspace/index.js';
+import type { AuthService } from '../../auth/index.js';
+import type { VersionControlEventBus, VersionControlService } from '../../version-control/index.js';
 import { createAccessRoutes } from '../access.routes.js';
 import { usersDbDouble } from './users-db-double.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { NodeFs } from '../../kb-fs/node-fs.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
 
 /**
  * HTTP-level contract tests for GROUP and ROLE principals on the share
@@ -37,7 +36,7 @@ async function makeHarness(opts: {
   admin?: boolean;
   /** The groups the caller is a member of — all a non-admin is offered, or may grant to. */
   memberOf?: string[];
-}): Promise<{ server: Server; baseUrl: string; files: Map<string, string> }> {
+}): Promise<{ server: Server; baseUrl: string; files: Map<string, string>; accessControl: { invalidate: ReturnType<typeof vi.fn>; filesChanged: ReturnType<typeof vi.fn> } }> {
   const files = new Map<string, string>(Object.entries(opts.files ?? {}));
 
   const accessControl = {
@@ -47,6 +46,8 @@ async function makeHarness(opts: {
     canOwner: vi.fn(async () => false),
     grantSources: vi.fn(async () => ({})),
     invalidate: vi.fn(),
+    filesChanged: vi.fn(),
+    headMoved: vi.fn(),
     kbPrincipals: vi.fn(async () => ({
       roles: opts.roles ?? [],
       groups: opts.groups ?? [],
@@ -103,13 +104,13 @@ async function makeHarness(opts: {
     (req as unknown as { userId: string }).userId = USER.id;
     next();
   });
-  app.use('/api', createAccessRoutes(accessControl, workspaceService, authService, authService, versionControlService, eventBus, db, testKbContext({ kbDirName: KB }), new NodeFs()));
+  app.use('/api', createAccessRoutes(accessControl, workspaceService, authService, authService, versionControlService, eventBus, db, testKbContext({ kbDirName: KB }), realDisk()));
 
   const server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, () => resolve(s));
   });
   const addr = server.address() as AddressInfo;
-  return { server, baseUrl: `http://127.0.0.1:${addr.port}`, files };
+  return { server, baseUrl: `http://127.0.0.1:${addr.port}`, files, accessControl };
 }
 
 function close(s: Server): Promise<void> {
@@ -142,6 +143,9 @@ describe('group principals on the share surface', () => {
     const md = h.files.get(`${KB}/Sales/access.md`)!;
     expect(md.split('\n')).toContain('  - group/GTM Team'); // never the bare name
     expect(md).not.toContain('role/');
+    // The model reads that one access.md again; it is never dropped for a full build.
+    expect(h.accessControl.filesChanged).toHaveBeenCalledWith(expect.any(String), ['Sales/access.md']);
+    expect(h.accessControl.invalidate).not.toHaveBeenCalled();
   });
 
   it('grants a ROLE as the explicit role/<Name> token', async () => {
@@ -311,6 +315,8 @@ describe('group principals on the share surface', () => {
     });
     expect(res.status).toBe(200);
     expect(h.files.get(`${KB}/Sales/access.md`)).not.toContain('Vanished Team');
+    expect(h.accessControl.filesChanged).toHaveBeenCalledWith(expect.any(String), ['Sales/access.md']);
+    expect(h.accessControl.invalidate).not.toHaveBeenCalled();
   });
 
   it('revoking a ROLE strips both spellings (legacy bare + role/ token)', async () => {

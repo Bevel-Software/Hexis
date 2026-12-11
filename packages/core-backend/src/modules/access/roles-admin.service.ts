@@ -233,6 +233,7 @@ export class RolesAdminService {
     this.locked = new AdminLockedCommits({
       workspaceService,
       versionControlService,
+      accessControl,
       kbDirName,
       defaultBranchOf,
       makeError: (message, status, payload) => new RolesAdminError(message, status, payload),
@@ -445,7 +446,6 @@ export class RolesAdminService {
     // back to the local state and still attempt the local fix.
     try {
       await this.versionControlService.resetToRemote(workspaceId, this.defaultBranch);
-      this.accessControl.invalidate(workspaceId);
     } catch (err) {
       log.warn('could not sync with origin before recovery; proceeding with local state:', { err });
     }
@@ -487,7 +487,6 @@ export class RolesAdminService {
         'Bevel recovery: reset corrupted roles.yaml',
       ),
     );
-    this.accessControl.invalidate(workspaceId);
     this.emitWrites(workspaceId, actor, [OLD_ROLES_YAML, ROLES_YAML]);
     return this.getRoster(actor.email);
   }
@@ -743,7 +742,6 @@ export class RolesAdminService {
       },
       { coordinationFiles: [SYNCED_GROUPS_YAML] },
     );
-    this.accessControl.invalidate(workspaceId);
     this.emitWrites(workspaceId, actor, [ROLES_YAML, GROUPS_YAML]);
     return this.getRoster(actor.email);
   }
@@ -808,7 +806,6 @@ export class RolesAdminService {
       [{ repoRel: ROLES_YAML, content: result.text, original: text }],
       `Update ${ROLES_YAML}`,
     );
-    this.accessControl.invalidate(workspaceId);
     this.emitWrites(workspaceId, actor, [ROLES_YAML]);
   }
 }

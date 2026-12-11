@@ -2089,6 +2089,12 @@ export class VersionControlService implements IVersionControlService {
         authorName: user.name,
         ...(user.madeBy ? { madeBy: user.madeBy } : {}),
       });
+      // The bytes are in the checkout and their commit is only queued: the
+      // branch's access model applies them now, before this write answers,
+      // and not when the worker's commit lands. (The `file-changed` event
+      // below waits for that commit: it carries the commit's id.)
+      const kbPrefix = `${this.kbDirName}/`;
+      if (targetPath.startsWith(kbPrefix)) this.accessControl.filesChanged(workspaceId, [targetPath.slice(kbPrefix.length)]);
     }
     await this.fileLocks.release(workspaceId, branch, targetPath, user);
     lockLog.info(
@@ -5982,7 +5988,6 @@ export class VersionControlService implements IVersionControlService {
             user,
             'Preserve official roles.yaml (not editable via change request)',
           );
-          this.accessControl.invalidate(ws.id);
           return { replacedHead };
         }
         const repoDir = path.join(await this.workspaceService.getWorkspacePath(ws.id), this.kbDirName);
@@ -6040,7 +6045,6 @@ export class VersionControlService implements IVersionControlService {
           );
         }
         await this.pushWithRecovery(ws.id, headBranch, ROLES_YAML, user);
-        this.accessControl.invalidate(ws.id);
         return { replacedHead };
       } finally {
         // We already committed inline, so drop the lock row directly rather than

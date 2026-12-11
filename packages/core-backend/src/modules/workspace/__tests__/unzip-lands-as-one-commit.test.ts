@@ -130,11 +130,15 @@ function versionControlOver(repoDir: string) {
       const tracked = (await git(repoDir, 'ls-files', '--', repoPath(p))).trim() !== '';
       if (tracked) await git(repoDir, 'checkout', 'HEAD', '--', repoPath(p));
       else await fs.rm(path.join(repoDir, repoPath(p)), { force: true });
+      // Bytes taken back are reported like any other change.
+      access.filesChanged(workspaceId, [repoPath(p)]);
     },
     commitChanges: async (_ws: string, _user: AuthUser, summary: string, paths: string[]) => {
       const rel = paths.map(repoPath);
       await git(repoDir, 'add', '-A', '--', ...rel);
       await git(repoDir, 'commit', '-q', '-m', summary, '--', ...rel);
+      // As the git layer reports every commit it lands to the access model.
+      access.filesChanged(workspaceId, rel);
       if (push.refused) throw new PushNeedsAgentResolutionError(BRANCH, paths[0], 'rejected', 'retry later', 'refused');
       return null;
     },

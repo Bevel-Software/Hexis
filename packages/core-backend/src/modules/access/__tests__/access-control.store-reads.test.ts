@@ -8,8 +8,7 @@ import { realDisk } from '../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { GitDraftStore, GitStoreObjects, type WorkspaceService } from '../../workspace/index.js';
-import { AccessControlService, refAtCommit, type AccessModel } from '../access-control.service.js';
-import type { IHeadMaps } from '../head-access-map.js';
+import { AccessControlService, refAtCommit } from '../access-control.service.js';
 
 /**
  * The access check of a draft with no checkout: every answer is the one the
@@ -106,11 +105,8 @@ function workspaces(): WorkspaceService {
   return ws;
 }
 
-/** No commit maps: every answer read the way it is read while a map is still being made. */
-const NO_MAPS: IHeadMaps<AccessModel> = { headOf: async () => null, at: async () => null };
-
-function accessOf(ws: WorkspaceService, maps?: IHeadMaps<AccessModel>): AccessControlService {
-  const svc = new AccessControlService(ws, KB.kbDirName, realDisk(), [], new NodeGitRunner(), undefined, {}, undefined, undefined, maps);
+function accessOf(ws: WorkspaceService): AccessControlService {
+  const svc = new AccessControlService(ws, KB.kbDirName, realDisk(), [], new NodeGitRunner());
   svc.readCheckoutlessFromStore();
   return svc;
 }
@@ -157,12 +153,9 @@ describe('the access check of a draft with no checkout and a save not in a commi
     return { ws, rows, repo };
   }
 
-  it.each([
-    ['with commit maps', undefined],
-    ['without commit maps', NO_MAPS],
-  ] as const)('answers by the rules the save wrote, at once, %s, and makes no checkout', async (_label, maps) => {
+  it('answers by the rules the save wrote, at once, and makes no checkout', async () => {
     const { ws, rows, repo } = await withSave();
-    const svc = accessOf(ws, maps);
+    const svc = accessOf(ws);
     // Before the save: the draft's page is everyone's.
     expect(await svc.canRead(WS, 'out@x.io', 'Draft/New.md')).toBe(true);
     // The save closes it to all but the admins, and is not in a commit yet.
@@ -178,17 +171,14 @@ describe('the access check of a draft with no checkout and a save not in a commi
 });
 
 describe('the access check reads a draft with no checkout at its commit', () => {
-  it.each([
-    ['with commit maps', undefined],
-    ['without commit maps', NO_MAPS],
-  ] as const)('answers as the draft checkout answers, %s, and makes no checkout', async (_label, maps) => {
+  it('answers as the draft checkout answers, and makes no checkout', async () => {
     const ws = workspaces();
     // The default branch has its checkout, as on a deployment, and the shared
     // repository's `HEAD` names it (where git's default branch is `main`): a
     // read of `HEAD` there in place of the draft's commit answers `main`'s rules.
     await ws.getOrCreateForBranch('main');
     await git(root, ['-C', path.join(root, 'workspaces.repository', 'knowledge-base.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main']);
-    const fromStore = await answers(accessOf(ws, maps));
+    const fromStore = await answers(accessOf(ws));
     expect(await exists(checkoutDir())).toBe(false);
 
     // The draft's own rules, not the default branch's.
@@ -202,8 +192,30 @@ describe('the access check reads a draft with no checkout at its commit', () => 
     // The same draft checked out, checked by a service that remembers nothing: every answer the same.
     await ws.getOrCreateForBranch(DRAFT);
     expect(await exists(checkoutDir())).toBe(true);
-    const fromCheckout = await answers(accessOf(ws, maps));
+    const fromCheckout = await answers(accessOf(ws));
     expect(fromStore).toEqual(fromCheckout);
+  }, 180_000);
+
+  it('follows the draft into a checkout made after it was read with none, with the commits it gained since', async () => {
+    const ws = workspaces();
+    await ws.getOrCreateForBranch('main');
+    const svc = accessOf(ws);
+    expect(await svc.canRead(WS, 'out@x.io', 'Draft/New.md')).toBe(true);
+    expect(await exists(checkoutDir())).toBe(false);
+
+    // The draft moves on (its folder closed to all but the admins), and is then checked out.
+    const seed = path.join(root, 'seed');
+    await writeAll(seed, { 'Draft/access.md': '---\nread:\n  - deny everyone\n  - Admin\n---\n' });
+    await git(seed, ['add', '-A']);
+    await git(seed, ['commit', '-qm', 'close the draft folder']);
+    await git(seed, ['push', '-q', 'origin', DRAFT]);
+    await git(root, ['-C', path.join(root, 'workspaces.repository', 'knowledge-base.git'), 'fetch', '-q', 'origin']);
+    await ws.getOrCreateForBranch(DRAFT);
+    expect(await exists(checkoutDir())).toBe(true);
+
+    // The same service, which read the draft before: the checkout's rules answer.
+    expect(await svc.canRead(WS, 'out@x.io', 'Draft/New.md')).toBe(false);
+    expect(await accessOf(ws).canRead(WS, 'out@x.io', 'Draft/New.md')).toBe(false);
   }, 180_000);
 
   /**
@@ -230,12 +242,12 @@ describe('the access check reads a draft with no checkout at its commit', () => 
     const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, KB, realDisk(), new NodeGitRunner());
     ws.readCheckoutlessFromStore(realDisk(), failing);
     await ws.getOrCreateForBranch('main');
-    const svc = accessOf(ws, NO_MAPS);
+    const svc = accessOf(ws);
     // Readable git: the file's own deny holds.
     expect(await svc.canRead(WS, 'out@x.io', 'Open/Doc.md')).toBe(false);
     down.file = (await git(root, ['-C', repository, 'rev-parse', `refs/remotes/origin/${DRAFT}:Open/Doc.md`])).trim();
     // Not an answer at all, neither yes nor no: the rules could not be read (a 503).
-    await expect(accessOf(ws, NO_MAPS).canRead(WS, 'out@x.io', 'Open/Doc.md')).rejects.toMatchObject({
+    await expect(accessOf(ws).canRead(WS, 'out@x.io', 'Open/Doc.md')).rejects.toMatchObject({
       name: 'AccessUnreadableError',
       status: 503,
     });
@@ -328,8 +340,8 @@ describe('the access check reads a draft with no checkout at its commit', () => 
     const ws = workspaces();
     await ws.getOrCreateForBranch('main');
     await git(root, ['-C', path.join(root, 'workspaces.repository', 'knowledge-base.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main']);
-    for (const maps of [undefined, NO_MAPS]) {
-      const svc = accessOf(ws, maps);
+    {
+      const svc = accessOf(ws);
       for (const ref of ['HEAD^{commit}', 'HEAD^{}', '@^{commit}']) {
         const at = await svc.canReadBatchAtRef(WS, ref, 'out@x.io', PATHS);
         expect(at && Object.fromEntries(at), ref).toMatchObject({ 'Hidden/Plan.md': true, 'Open/Doc.md': false, 'Team/Notes.md': true });

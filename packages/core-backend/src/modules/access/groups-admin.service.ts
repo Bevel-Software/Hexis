@@ -132,6 +132,7 @@ export class GroupsAdminService {
     this.locked = new AdminLockedCommits({
       workspaceService,
       versionControlService,
+      accessControl,
       kbDirName,
       defaultBranchOf,
       makeError: (message, status, payload) => new GroupsAdminError(message, status, payload),
@@ -600,7 +601,6 @@ export class GroupsAdminService {
   }
 
   private afterWrite(workspaceId: string, actor: AuthUser, repoRelPaths: string[]): void {
-    this.accessControl.invalidate(workspaceId);
     // Any write in this batch may have moved grant references (scanned-file
     // rewrites on rename — `.md` AND `.tool`); drop the cached scan so the
     // next roster is fresh.

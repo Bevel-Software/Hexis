@@ -5,7 +5,6 @@ import os from 'node:os';
 
 import type { AuthUser, IVersionControlService } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../../workspace/index.js';
-import type { AccessControlService } from '../access-control.service.js';
 import type { VersionControlEventBus } from '../../version-control/index.js';
 import { createSyncedGroupsCommitter } from '../synced-groups-committer.js';
 import { PushNeedsAgentResolutionError, VersionControlValidationError } from '../../../shared/domain-errors.js';
@@ -55,12 +54,10 @@ describe('createSyncedGroupsCommitter.persist — post-commit push failures', ()
       commitChanges: vi.fn(async () => ({})),
       ...versionControlOverrides,
     } as unknown as IVersionControlService;
-    const accessControl = { invalidate: vi.fn() } as unknown as AccessControlService;
     const eventBus = { emit: vi.fn() } as unknown as VersionControlEventBus;
     const committer = createSyncedGroupsCommitter({
       workspaceService,
       versionControlService,
-      accessControl,
       eventBus,
       kbDirName: KB,
       bot: BOT,

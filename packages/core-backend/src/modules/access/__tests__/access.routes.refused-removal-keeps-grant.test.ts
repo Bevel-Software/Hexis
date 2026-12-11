@@ -96,6 +96,8 @@ describe('a refused removal keeps an earlier, still-queued grant on the same acc
       // Nobody is inherited from anywhere: every remove-from-parent is stale.
       grantSources: async () => ({}),
       invalidate: () => undefined,
+      filesChanged: () => undefined,
+      headMoved: () => undefined,
       // roles.yaml always declares Admin; a bare `Admin` is then the role.
       kbPrincipals: async () => ({ roles: ['Admin', 'Everyone'], groups: [], people: [] }),
       eligibleWriters: async () => ({ roles: [], users: [] }),

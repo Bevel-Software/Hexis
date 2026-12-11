@@ -5,7 +5,6 @@ import path from 'node:path';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pluginDisplayNameOf, pluginIdentityOf, type AuthUser } from '@bevel-software/platform-shared';
-import type { IAccessControl } from '../../access/index.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import { PluginProvisionService } from '../plugin-provision.service.js';
 import { createPluginCreationRoutes } from '../plugins.routes.js';
@@ -75,7 +74,7 @@ async function makeHarness(
   const svc = new PluginProvisionService(
     workspaceService,
     { runPendingCommit: vi.fn(async () => undefined) },
-    { invalidate: vi.fn() } as unknown as IAccessControl,
+    { filesChanged: vi.fn(), invalidate: vi.fn() },
     testKbContext({ kbDirName: KB }),
     undefined,
     realPluginSource(realDisk(), testKbContext({ kbDirName: KB })),

@@ -521,7 +521,6 @@ export class PluginLinksService {
 
   private changed(wsId: string): void {
     this.links.invalidate();
-    this.accessControl.invalidate(wsId);
     this.onChanged?.();
     this.events?.emit({ kind: 'fs-tree-changed', workspaceId: wsId, branch: this.kb.defaultBranch });
   }

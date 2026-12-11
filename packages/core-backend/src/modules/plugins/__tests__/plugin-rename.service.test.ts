@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import fs from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { DEFAULT_BRANCH, pluginDisplayNameOf, type AuthUser } from '@bevel-software/platform-shared';
@@ -100,9 +101,13 @@ describe('PluginRenameService', () => {
     } as unknown as WorkspaceService;
     const driver = {
       commitChanges: async (_ws: string, _user: AuthUser, summary: string, paths: string[]) => {
+        // The git layer reports every commit it lands to the access model
+        // (`GitService.landed`), a commit whose push then fails included.
+        const landed = () => access.filesChanged(wsId, paths.map((p) => p.slice(KB_DIR.length + 1)));
         if (failNextCommit) {
           const err = failNextCommit;
           failNextCommit = null;
+          if (err instanceof PushNeedsAgentResolutionError) landed();
           throw err;
         }
         // Git's rule: a tree whose files all read as they were last committed
@@ -116,6 +121,7 @@ describe('PluginRenameService', () => {
           }
         }
         if (!changed) return null;
+        landed();
         commits.push({ summary, paths });
         return { sha: 'c0ffee' } as never;
       },
@@ -371,6 +377,25 @@ describe('PluginRenameService', () => {
 
     await svc.rename(manager, 'gtm', { name: 'go-to-market' });
     expect((await manifest()).name).toBe('go-to-market');
+  });
+
+  it('reports the files it put back to the access model, after their old bytes are on disk again', async () => {
+    // What each report found on disk when it was made: a model built while
+    // the renamed grants were there reads the restored ones from it.
+    const reported: { path: string; text: string }[] = [];
+    const filesChanged = access.filesChanged.bind(access);
+    vi.spyOn(access, 'filesChanged').mockImplementation((ws, paths) => {
+      for (const p of paths) reported.push({ path: p, text: readFileSync(path.join(repo, p), 'utf-8') });
+      filesChanged(ws, paths);
+    });
+    failNextCommit = new Error('push refused');
+
+    await expect(svc.rename(manager, 'gtm', { name: 'go-to-market' })).rejects.toThrow('push refused');
+
+    expect(reported).toEqual([
+      { path: 'Plugins/GTM/plugin.json', text: GTM_MANIFEST },
+      { path: 'Skills/Eng/deploy/access.md', text: DEPLOY_RULES },
+    ]);
   });
 
   it('a name is taken by SLUG: a bundle spelled "Sales Team" already holds sales-team', async () => {

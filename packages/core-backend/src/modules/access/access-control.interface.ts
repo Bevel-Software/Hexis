@@ -625,11 +625,32 @@ export interface IAccessControl {
   ): Promise<Record<'read' | 'write' | 'download' | 'owner', AccessDecision>>;
 
   /**
-   * Drop a workspace's cached model. Call after operations that mutate
-   * `roles.yaml` / `access.md` (commit, push, pull) or change which copy of
-   * those files the working tree sees (branch switch).
+   * Drop a workspace's model: something changed its files and nobody can
+   * name what. The next question builds the model in full. A caller that
+   * knows the paths reports them ({@link filesChanged}) instead.
    */
   invalidate(workspaceId: string): void;
+
+  /**
+   * Report that the files at `repoRelativePaths` (relative to the
+   * knowledge-base folder) changed on `workspaceId`'s branch: written,
+   * deleted, moved away or arrived. Call it once their bytes have landed
+   * (and again when bytes are taken back), before the write answers. The
+   * branch's model applies them before it answers its next question: an
+   * ordinary file costs nothing, an `access.md` one read of that file, a
+   * roles, groups or plugin manifest change one read and a derivation from
+   * the rule files already held. Every server-worker is told.
+   */
+  filesChanged(workspaceId: string, repoRelativePaths: readonly string[]): void;
+
+  /**
+   * Report that `workspaceId`'s branch moved from commit `from` to commit
+   * `to` by something other than a write reported to {@link filesChanged}
+   * (a pull, a reset, a recovery, a sync). The model applies the paths git
+   * says differ between the two. A `from` that is null or unknown drops the
+   * model. Every server-worker is told.
+   */
+  headMoved(workspaceId: string, from: string | null, to: string): void;
 
   /**
    * Validate a candidate `roles.yaml` text against the resolver's OWN loader,
@@ -685,9 +706,12 @@ export interface IAccessControl {
 
   /**
    * Resolve write permission for a path against the access tree **as it
-   * exists on a specific git ref** (typically a PR head SHA). Used by PR
-   * per-file approval so the gate reflects the access rules that would be
-   * in force post-merge, not the reviewer's working tree.
+   * exists on a specific git ref**. Used by PR per-file approval so the gate
+   * reflects the target's rules, not the reviewer's or the author's working
+   * tree. A ref naming a branch as it is now (`HEAD` of `workspaceId`, or
+   * `origin/<branch>` where that ref resolves) is answered from that
+   * branch's live model, so a grant or a revoke saved on the target applies
+   * at once; any other ref (a commit) is answered at its commit.
    *
    * Returns null when the ref doesn't resolve or required config files
    * (`roles.yaml`) are absent at that ref — the caller treats null as

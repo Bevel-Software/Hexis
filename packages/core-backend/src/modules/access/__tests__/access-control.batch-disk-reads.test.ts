@@ -6,7 +6,8 @@ import path from 'node:path';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import { AccessControlService } from '../access-control.service.js';
-import { DISK_READS_AT_ONCE } from '../head-access-map.js';
+/** How many files a batch reads at once (the service's own bound). */
+const DISK_READS_AT_ONCE = 16;
 
 const KB = 'knowledge-base';
 const PAGES = 200;

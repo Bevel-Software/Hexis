@@ -63,9 +63,18 @@ function makeHarness(opts: {
     }),
   } as unknown as IVersionControlService;
 
+  /** Each report to the access model, with what the file held on disk when it was made. */
+  const reported: { workspaceId: string; path: string; text: string | undefined }[] = [];
+  const accessControl = {
+    filesChanged: (workspaceId: string, paths: readonly string[]) => {
+      for (const p of paths) reported.push({ workspaceId, path: p, text: files.get(`${KB}/${p}`) });
+    },
+  };
+
   const locked = new AdminLockedCommits({
     workspaceService,
     versionControlService,
+    accessControl,
     kbDirName: KB,
     defaultBranchOf: () => BRANCH,
     makeError: (message, status, payload) => new VersionControlDomainError(message, status, payload),
@@ -73,7 +82,7 @@ function makeHarness(opts: {
     contendedSubject: 'Things',
   });
 
-  return { locked, locks, files, releaseLockCalls, releaseNoCommitCalls };
+  return { locked, locks, files, releaseLockCalls, releaseNoCommitCalls, reported };
 }
 
 describe('AdminLockedCommits.withFileLocks — release semantics', () => {
@@ -218,6 +227,9 @@ describe('AdminLockedCommits.withFileLocks — release semantics', () => {
     expect(h.releaseNoCommitCalls).toEqual([]);
     expect(h.locks.size).toBe(0);
     expect(h.files.get(`${KB}/roles.yaml`)).toBe('roles:\n'); // restored
+    // ...and reported once its old bytes are back, so a model built while the
+    // edit was on disk reads it again.
+    expect(h.reported).toEqual([{ workspaceId: WS, path: 'roles.yaml', text: 'roles:\n' }]);
   });
 });
 

@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { NodeFs } from '../../kb-fs/node-fs.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 
-import type { WorkspaceService } from '../../workspace/workspace.service.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
+import type { WorkspaceService } from '../../workspace/index.js';
 import { AccessControlService } from '../access-control.service.js';
 
 const KB_DIR = 'knowledge-base';
@@ -46,7 +46,7 @@ describe('AccessControlService — a load that straddles invalidate() never repo
     const service = new AccessControlService(
       { getWorkspacePath: async () => workspaceDir } as unknown as WorkspaceService,
       KB_DIR,
-      new NodeFs(),
+      realDisk(),
     );
 
     // Hold the OLD load exactly where the walk reads Notes/access.md: the
@@ -80,9 +80,10 @@ describe('AccessControlService — a load that straddles invalidate() never repo
       release();
     }
 
-    // It answers for the tree it read — closed — but must not become the
-    // cached model for the reads that follow.
-    await expect(oldLoad).resolves.toBe(false);
+    // Its rules were dropped while it read: it takes them again and answers
+    // from one state of the tree, the new one. What it first read must not
+    // become the cached model for the reads that follow.
+    await expect(oldLoad).resolves.toBe(true);
     await expect(service.canRead(workspaceId, 'zoe@x.io', 'Notes/plan.md')).resolves.toBe(true);
   });
 });

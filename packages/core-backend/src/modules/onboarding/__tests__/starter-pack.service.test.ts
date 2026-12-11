@@ -93,7 +93,6 @@ function harness({
   const unreadable = new Set<string>();
   const denied = (p: string) => [...unreadable].some((u) => p === u || p.startsWith(`${u}/`));
   const accessControl = {
-    invalidate: vi.fn(),
     canReadBatch: vi.fn(async (_ws: string, _email: string, paths: string[]) => new Map(paths.map((p) => [p, !denied(p)]))),
   };
   const svc = new StarterPackService({
@@ -204,7 +203,7 @@ describe('who is asked', () => {
 
 describe('choosing a pack', () => {
   it('adds the pack in ONE commit by the admin, records the choice, and refreshes the tree', async () => {
-    const { svc, store, settings, versionControl, events, accessControl } = harness();
+    const { svc, store, settings, versionControl, events } = harness();
 
     const applied = await svc.choose(ADMIN, 'sales');
 
@@ -234,7 +233,6 @@ describe('choosing a pack', () => {
       `${KB}/Plugins/sales-starter/skills/forecast/SKILL.md`,
     ]);
     expect(store.starterPack).toBe('sales');
-    expect(accessControl.invalidate).toHaveBeenCalledWith('ws-main');
     expect(events.emit).toHaveBeenCalledWith({ kind: 'fs-tree-changed', workspaceId: 'ws-main', branch: 'target-company-state' });
   });
 

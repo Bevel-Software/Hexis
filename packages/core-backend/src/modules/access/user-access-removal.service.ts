@@ -347,6 +347,7 @@ export class UserAccessRemovalService {
     this.locked = new AdminLockedCommits({
       workspaceService,
       versionControlService,
+      accessControl,
       kbDirName,
       defaultBranchOf,
       makeError: (message, status, payload) => new UserAccessRemovalError(message, status, payload),
@@ -606,10 +607,9 @@ export class UserAccessRemovalService {
       }
     }
     if (removedFrom.length > 0) {
-      // The commit has landed: a failed cache flush or client nudge must not
+      // The commit has landed (and reported its paths): a failed client nudge must not
       // turn a done removal into a reported failure.
       try {
-        this.accessControl.invalidate(workspaceId);
         this.emitWrites(workspaceId, actor, removedFrom);
       } catch (err) {
         log.warn(`erased account ${printable(erasedId)} was removed, but refreshing access and clients failed: ${printable(err instanceof Error ? err.message : String(err))}`);
