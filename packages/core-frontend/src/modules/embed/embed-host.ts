@@ -90,10 +90,10 @@ export function openThroughHost(
  * a path. So the embed names a file the way the server's own `appUrl` for
  * the embedded page does, by branch and workspace path, and the app sends
  * whoever opens it on to the file's address (the shell's `oldFileLink`
- * route). That route reads one form only, so today this reaches a file of a
- * space named after its top folder, and nothing else: not a node id, not a
- * file of a space kept in another repository. It becomes a real address
- * once the server tells the embed the space a page lies in.
+ * route). That route reads two forms, so today this reaches a node by its
+ * id, wherever it lies, and a file of a space named after its top folder.
+ * Not a file with no id of a space kept in another repository. It becomes a
+ * real address once the server tells the embed the space a page lies in.
  */
 export function embedAppPath(branch: string, pathOrId: string): string {
   return `/workspace/${encodeURIComponent(branch)}/${pathOrId.split('/').map(encodeURIComponent).join('/')}`;

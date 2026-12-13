@@ -14,8 +14,3 @@ export function kindOfEntry(entry: FileTreeEntry): RowKind {
   }
   return entry.name.endsWith('.tool') || entry.name === 'mcp.json' ? 'tool' : 'file';
 }
-
-/** How many skills and tools something holds: "3 skills · 2 tools". */
-export function countsLine(skills: number, tools: number): string {
-  return `${skills} skills · ${tools} tools`;
-}

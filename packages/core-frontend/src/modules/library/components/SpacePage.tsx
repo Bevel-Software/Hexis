@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Settings } from 'lucide-react';
-import type { FileTreeEntry } from '@bevel-software/platform-shared';
+import { PLUGINS_DIR, type FileTreeEntry } from '@bevel-software/platform-shared';
 import '../library.css';
 import { Banner, Button, TextField } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
@@ -26,6 +26,8 @@ import { personalPluginName } from '../utils/personal-plugin';
 import { kindOfEntry } from '../utils/row-kind';
 import { useSpaceFiles } from '../hooks/useSpaceFiles';
 import { PluginRows } from './PluginRows';
+import { NewPluginDialog } from './NewPluginDialog';
+import { EmptyStateAction } from './plugin-page-parts';
 import { ItemRow, KindIcon, ListHeading } from './space-rows';
 
 /**
@@ -103,6 +105,19 @@ function CatalogueSlice({ space, query }: { space: ReachableSpace; query: string
   const open = (item: LibraryItem) => {
     if (kbDirName) navigate(urlForLibraryItem(kbDirName, item));
   };
+  const [makingPlugin, setMakingPlugin] = useState(false);
+  // Where a plugin made from this page goes, or null when none can be made
+  // here. A plugin is a folder under `Plugins/` of the content the deployment
+  // was set up with: that is the one place the server makes one. So the offer
+  // is for a space that is that folder, or a folder below it, and for no
+  // other space. Closed until the plugin list has answered: an unknown list
+  // is not an empty one.
+  const pluginParent =
+    isInFirstRepository(space) && folderHolds(PLUGINS_DIR, space.folder) && !data.pluginsLoading && !data.pluginsError
+      ? space.folder.slice(PLUGINS_DIR.length + 1)
+      : null;
+  // Only in a space with nothing in it yet: the first thing is said in words.
+  const offerPlugin = pluginParent !== null && count === 0 && !query.trim();
 
   if (data.error) {
     return (
@@ -125,6 +140,13 @@ function CatalogueSlice({ space, query }: { space: ReachableSpace; query: string
           {items.length === 0 ? (
             <p className="text-ui text-ink-muted">
               {query.trim() ? 'Nothing here matches yet.' : 'This space has no skills or tools yet.'}
+              {offerPlugin && (
+                <>
+                  {' '}
+                  <EmptyStateAction onClick={() => setMakingPlugin(true)}>Create a plugin</EmptyStateAction>
+                  {' to share skills and tools with your team.'}
+                </>
+              )}
             </p>
           ) : (
             // Every row is in this space: only what it is needs saying.
@@ -132,6 +154,17 @@ function CatalogueSlice({ space, query }: { space: ReachableSpace; query: string
           )}
         </section>
       </div>
+      {makingPlugin && pluginParent !== null && (
+        <NewPluginDialog
+          existing={[...new Set(data.pluginSummaries.map((plugin) => plugin.name))]}
+          parent={pluginParent}
+          onClose={() => setMakingPlugin(false)}
+          onCreated={() => {
+            data.reload();
+            data.reloadPlugins();
+          }}
+        />
+      )}
     </>
   );
 }

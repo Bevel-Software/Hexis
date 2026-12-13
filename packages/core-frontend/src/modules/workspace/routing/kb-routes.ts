@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { GitContext } from '../../git';
 import { WorkspaceContext } from '../state/workspace.context';
@@ -11,9 +11,13 @@ import {
   normalizeHref,
 } from '../../../shared/markdown/hrefs';
 import {
-  NODE_PARAM,
+  DRAFT_PARAM,
   SPACE_APP_ROOT,
   addressInSpace,
+  currentSpaceAddresses,
+  defaultBranchOfEachRepository,
+  inSameRepository,
+  isIdSegment,
   nodeAddressOf,
   parseSpaceHref,
   spaceAddressOf,
@@ -103,20 +107,16 @@ export function asksForFilePage(searchParams: URLSearchParams): boolean {
 }
 
 /**
- * The address that opens a node by its id: `<a space's root>?node=<id>`. A
- * link written as an id cannot know the node's path, and a file's address
- * is its path, so the id rides as a query on a space of the same repository
- * (`near` when it is one: the space the link was written in). `NodeLinkGate`
- * resolves the id and replaces the address with the file's own. Null when
- * the branch's repository has no space to stand on.
+ * The canonical address of a node: `/<app>/<Space>/<id>`, the id as the one
+ * segment after the space. An id segment has no slash and no dot (see
+ * `isIdSegment`), so it rarely looks like a path, and `useAddressedFile`
+ * settles the cases where it does. `near` is the space to stand on when the
+ * caller knows it: the node's own, or the one a link was written in. Whoever
+ * opens the address is put on the node's own space if this is not it. Null
+ * when the branch's repository has no space to stand on.
  */
 export function kbNodeUrl(branch: string, id: string, near: ReachableSpace | null = null): string | null {
   return nodeAddressOf(branch, id, near);
-}
-
-/** The node id an address asks to be taken to (see {@link kbNodeUrl}), or null. */
-export function nodeIdAsked(search: string): string | null {
-  return new URLSearchParams(search).get(NODE_PARAM) || null;
 }
 
 /**
@@ -210,10 +210,40 @@ export function useFileNodeId(workspacePath: string | null, onBranch?: string): 
 }
 
 /**
- * The canonical absolute URL for a file, for the "copy link" affordances:
- * its address in its space, which says the branch only in a draft. Null
- * when there is no branch or path yet, and for a file in no space. Callers
- * append any `#heading` themselves.
+ * Whether a list should offer the file at `workspacePath` on `branch`: a row
+ * in a tree, a search result, a suggested page. A file that lies in no space
+ * has no address, so a row for it would do nothing and it is left out.
+ *
+ * Until the branch is known, and where no space is known at all (the list
+ * of spaces is empty or could not be read), nothing can be said and every
+ * file is offered: a sidebar that went blank would say the knowledge base
+ * is empty, which is worse than a row that does not open.
+ */
+export function fileHasAddress(branch: string | null, workspacePath: string): boolean {
+  if (branch === null || currentSpaceAddresses().spaces.length === 0) return true;
+  return kbFileUrl(branch, workspacePath) !== null;
+}
+
+/**
+ * The canonical address of a file whose id is known: the id address in the
+ * file's own space (`/<app>/<Space>/<id>`), with the draft when `branch` is
+ * one. Null for a file in no space, and for an id that cannot be a segment.
+ */
+export function kbNodeUrlOfFile(branch: string, workspacePath: string, id: string): string | null {
+  const address = isIdSegment(id) ? kbFileUrl(branch, workspacePath) : null;
+  const space = address === null ? null : (parseSpaceHref(address)?.location.space ?? null);
+  return space ? addressInSpace(space, id, branch) : null;
+}
+
+/**
+ * The canonical absolute URL for a file, for the "copy link" affordances: a
+ * node's id address when the file has an id, else its path address. Either
+ * names the file's space, and the branch only in a draft. Resolves the id in
+ * the background and falls back to the path address until it resolves (and
+ * for good for a file with no id). Null when there is no branch or path
+ * yet, and for a file in no space. Callers append any `#heading` themselves.
+ * This makes copied links id-based on their own, independent of the
+ * path-to-id swap `FileRoute` makes in the address bar.
  */
 export function useCanonicalFileUrl(workspacePath: string | null): string | null {
   // A surface outside the app knows the address of the file it is showing —
@@ -222,11 +252,150 @@ export function useCanonicalFileUrl(workspacePath: string | null): string | null
   const surface = useRendererSurface();
   const git = useContext(GitContext);
   const branch = surface ? null : (git?.status?.branch ?? null);
+  const nodeId = useFileNodeId(workspacePath);
 
   if (surface) return workspacePath ? surface.canonicalUrlFor(workspacePath) : null;
   if (!branch || !workspacePath) return null;
-  const relative = kbFileUrl(branch, workspacePath);
+  const relative =
+    (nodeId ? kbNodeUrlOfFile(branch, workspacePath, nodeId) : null) ?? kbFileUrl(branch, workspacePath);
   return relative === null ? null : `${window.location.origin}${relative}`;
+}
+
+/** Where an id was found: the branch it was asked on, and the file's workspace path there. */
+export interface NodePlace {
+  branch: string;
+  path: string;
+}
+
+/**
+ * What the server last said about an id, by the branch it was first asked
+ * on. `settled` is kept past its age so a page that reads it never goes
+ * blank while a fresher answer is fetched. `at` says when to fetch one.
+ */
+const NODE_PLACE_TTL_MS = 30_000;
+const nodePlaces = new Map<
+  string,
+  { at: number; settled?: NodePlace | null; pending: Promise<NodePlace | null> | null }
+>();
+const nodePlaceKey = (branch: string, id: string) => `${branch}\n${id}`;
+
+/**
+ * Which file an id is. Asked on `branch` first: a draft's own answer wins
+ * in its repository. An id is unique in the deployment and the server
+ * answers for one repository at a time, so when that branch has none, the
+ * default branch of every other repository is asked. Null when nobody has
+ * it, or the reader may not read it.
+ */
+export function findNode(branch: string, id: string): Promise<NodePlace | null> {
+  const key = nodePlaceKey(branch, id);
+  const known = nodePlaces.get(key);
+  if (known?.pending) return known.pending;
+  if (known && known.settled !== undefined && Date.now() - known.at < NODE_PLACE_TTL_MS) {
+    return Promise.resolve(known.settled);
+  }
+  const pending = (async (): Promise<NodePlace | null> => {
+    const here = await fetchNodeWorkspacePath(branch, id);
+    if (here !== null) return { branch, path: here };
+    const others = defaultBranchOfEachRepository().filter((other) => !inSameRepository(other, branch));
+    const answers = await Promise.all(others.map((other) => fetchNodeWorkspacePath(other, id)));
+    const at = answers.findIndex((path) => path !== null);
+    return at === -1 ? null : { branch: others[at]!, path: answers[at]! };
+  })().then((settled) => {
+    nodePlaces.set(key, { at: Date.now(), settled, pending: null });
+    return settled;
+  });
+  nodePlaces.set(key, { at: known?.at ?? 0, settled: known?.settled, pending });
+  return pending;
+}
+
+/** Say which file an id is, from an answer already in hand: the swap of a path for its id knows both. */
+export function rememberNode(branch: string, id: string, path: string): void {
+  nodePlaces.set(nodePlaceKey(branch, id), { at: Date.now(), settled: { branch, path }, pending: null });
+}
+
+/** The file an address names, as the routes and the viewer read it. */
+export interface AddressedFile {
+  /** The file's workspace path. `''` when the address names no file, or it is not known yet. */
+  path: string;
+  /** The id the address names the file by, or null when it names it by its path. */
+  id: string | null;
+  /** True while the server is asked which file an id segment is. */
+  resolving: boolean;
+}
+
+const NO_FILE: AddressedFile = { path: '', id: null, resolving: false };
+
+/**
+ * The file this tab's address names.
+ *
+ * One segment after the space, spelled like an id, can be an id or a file or
+ * folder at the space's root. THE ID IS ASKED FIRST, as the route always
+ * did: while the server is asked the file is not known (`resolving`), an id
+ * it knows is that file, and only an id nobody has is read as the path it
+ * also spells. A file with a dot or a capital in its name, and anything
+ * deeper than one segment, is a path and nothing is asked.
+ *
+ * With `correct`, an id whose file lies in another space than the address
+ * says is put right: the address is replaced by the id address in the
+ * file's own space, with its query and fragment. Across repositories the
+ * draft is dropped, since a draft is a branch of one repository. The routes
+ * ask for it; a reader of the address (the viewer, a tree) does not.
+ */
+export function useAddressedFile({ correct = false }: { correct?: boolean } = {}): AddressedFile {
+  const here = useSpaceLocation();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [, setAnswers] = useState(0);
+  const id = here && isIdSegment(here.inside) ? here.inside : null;
+  const branch = here?.branch ?? null;
+  const found = id && branch ? nodePlaces.get(nodePlaceKey(branch, id))?.settled : undefined;
+
+  useEffect(() => {
+    if (!id || !branch) return;
+    let cancelled = false;
+    // Asks again once the last answer is old: a file may have moved since.
+    void findNode(branch, id).then((answer) => {
+      if (!cancelled && answer !== found) setAnswers((n) => n + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // `found` is read for the comparison only: a new answer must not ask again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, branch]);
+
+  // The id address of the file where it really lies, when that is not here.
+  const elsewhere = useMemo(() => {
+    if (!here || !id || !found) return null;
+    const own = kbNodeUrlOfFile(found.branch, found.path, id);
+    const place = own === null ? null : parseSpaceHref(own)?.location;
+    if (!place) return null;
+    const sameRepository = inSameRepository(found.branch, here.branch);
+    if (sameRepository && place.space.id === here.space.id) return null;
+    return { space: place.space, sameRepository };
+  }, [here, id, found]);
+
+  useEffect(() => {
+    if (!correct || !elsewhere || !id) return;
+    const to = `${addressInSpace(elsewhere.space, id)}${location.search}${location.hash}`;
+    navigate(elsewhere.sameRepository ? to : withAddressParam(to, DRAFT_PARAM, null), {
+      replace: true,
+      state: location.state,
+    });
+  }, [correct, elsewhere, id, location.search, location.hash, location.state, navigate]);
+
+  return useMemo<AddressedFile>(() => {
+    if (!here || here.inside === '') return NO_FILE;
+    if (!id) return { path: here.workspaceRelativePath, id: null, resolving: false };
+    if (found === undefined) return { path: '', id: null, resolving: true };
+    // An id nobody has, or a file in no space: the segment is read as the path it spells.
+    if (found === null || kbFileUrl(found.branch, found.path) === null) {
+      return { path: here.workspaceRelativePath, id: null, resolving: false };
+    }
+    // In another repository: nothing to read on this branch. The address is about to be put right.
+    if (elsewhere && !elsewhere.sameRepository) return { path: '', id: null, resolving: true };
+    return { path: found.path, id, resolving: false };
+  }, [here, id, found, elsewhere]);
 }
 
 export function safeDecode(s: string): string {
@@ -681,17 +850,21 @@ export function useFileNav() {
  * those: a node other than the one on screen opens in a NEW TAB at its id
  * address (`kbNodeUrl`, plus any heading as a real fragment so the deep-link
  * scroll fires there), and this tab stays as it was. The id is resolved in
- * that tab by `NodeLinkGate`, through the `resolve-id` route (it 404s
- * fail-closed for ids the reader may not read, and the tab says not found),
- * and the tab then moves to the file's own address. Resolving here first
- * would put a round trip between the click and `window.open`, and a browser
- * lets a click open a tab only for so long. The address would also be one a
- * middle-click on the same anchor never reaches.
+ * that tab by its route (`useAddressedFile`), through the `resolve-id` route
+ * (it 404s fail-closed for ids the reader may not read, and the tab says not
+ * found). The link names the space this tab is in. An id is unique in the
+ * deployment, so when the file lies in another space that tab's address is
+ * put right there. Resolving here first would put a round trip between the
+ * click and `window.open`, and a browser lets a click open a tab only for so
+ * long. The address would also be one a middle-click on the same anchor
+ * never reaches.
  *
  * A link to the node on screen is a section link and moves this tab by its
- * fragment only. Which node is on screen is decided by its ID: `ownId` is
- * the id of the file the link sits in, as the renderer read it from that
- * file. A file's address is its path, so the address cannot say it.
+ * fragment only. Which node is on screen is decided by its ID, not by this
+ * tab's address: `ownId` is the id of the file the link sits in, as the
+ * renderer read it from that file, so a tab still on the file's path address
+ * knows the node too. Without one, the node whose id address this tab is at
+ * is the one on screen.
  * Shared by the file renderer and the chat citation renderer so both follow
  * id-links identically.
  *
@@ -716,6 +889,8 @@ export function useNodeIdNav() {
   const here = useSpaceLocation();
   const branch = here?.branch ?? git?.status?.branch ?? null;
   const hereSpace = here?.space ?? null;
+  // The one segment after the space: this tab's own id, when it is at an id address.
+  const hereInside = here?.inside ?? null;
 
   const nodeIdTarget = useCallback(
     (idOrLink: string, ownId?: string | null, homeBranch?: string): KbLinkTarget | null => {
@@ -724,12 +899,12 @@ export function useNodeIdNav() {
       const hashIdx = idOrLink.indexOf('#');
       const id = hashIdx >= 0 ? idOrLink.slice(0, hashIdx) : idOrLink;
       const hash = hashIdx >= 0 ? idOrLink.slice(hashIdx) : '';
-      if (id === ownId) return sectionOfThisTab(location, hash);
+      if (id === ownId || id === hereInside) return sectionOfThisTab(location, hash);
       // No space of that repository to stand on: the id has no address.
       const url = kbNodeUrl(onBranch, id, hereSpace);
       return url === null ? null : { href: url + hash, newTab: true };
     },
-    [branch, hereSpace, location],
+    [branch, hereSpace, hereInside, location],
   );
 
   const openNodeId = useCallback(

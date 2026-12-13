@@ -4,6 +4,7 @@ import { ChevronRight } from 'lucide-react';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { cn } from '../../../lib/utils';
 import { addressInSpace, useSpaceLocation, type ReachableSpace } from '../../spaces';
+import { useAddressedFile } from '../../workspace';
 import type { SpaceRowParts } from '../../spaces/components/SpaceList';
 import { useSpaceFiles } from '../hooks/useSpaceFiles';
 import { kindOfEntry } from '../utils/row-kind';
@@ -38,6 +39,15 @@ export function SpaceFilesTree({ space, parts }: { space: ReachableSpace; parts:
   const files = useSpaceFiles(space);
   const [open, setOpen] = useState(true);
   const children = files.state === 'ready' ? (files.folder?.children ?? []) : [];
+  // The path inside this space of the file the address names, by its id or
+  // its path, when it names this space. Read once here, not in every row.
+  const here = useSpaceLocation();
+  const addressed = useAddressedFile();
+  const root = files.state === 'ready' ? files.root : null;
+  const shownInside =
+    root !== null && here?.space.id === space.id && addressed.path.startsWith(`${root}/`)
+      ? addressed.path.slice(root.length + 1)
+      : null;
 
   return (
     <div data-testid={`space-tree-${space.id}`}>
@@ -68,7 +78,9 @@ export function SpaceFilesTree({ space, parts }: { space: ReachableSpace; parts:
         ) : children.length === 0 ? (
           <Note>Empty</Note>
         ) : (
-          children.map((child) => <Node key={child.relativePath} entry={child} depth={1} space={space} root={files.root} />)
+          children.map((child) => (
+            <Node key={child.relativePath} entry={child} depth={1} space={space} root={files.root} shownInside={shownInside} />
+          ))
         ))}
     </div>
   );
@@ -86,15 +98,24 @@ function Note({ children }: { children: string }) {
 /**
  * One row of the tree. `root` is the workspace path of the space's folder:
  * an entry's path below it is its path inside the space, which is what its
- * address is made of.
+ * address is made of. `shownInside` is that path for the file on screen.
  */
-function Node({ entry, depth, space, root }: { entry: FileTreeEntry; depth: number; space: ReachableSpace; root: string }) {
-  const here = useSpaceLocation();
+function Node({
+  entry,
+  depth,
+  space,
+  root,
+  shownInside,
+}: {
+  entry: FileTreeEntry;
+  depth: number;
+  space: ReachableSpace;
+  root: string;
+  shownInside: string | null;
+}) {
   const [open, setOpen] = useState<boolean | null>(null);
   const kind = kindOfEntry(entry);
   const inside = entry.relativePath.slice(root.length + 1);
-  // The path inside this space the address names, when it names this space.
-  const shownInside = here?.space.id === space.id ? here.inside : null;
 
   if (entry.type === 'directory') {
     const within = shownInside !== null && shownInside.startsWith(`${inside}/`);
@@ -116,7 +137,7 @@ function Node({ entry, depth, space, root }: { entry: FileTreeEntry; depth: numb
         </button>
         {shown &&
           (entry.children ?? []).map((child) => (
-            <Node key={child.relativePath} entry={child} depth={depth + 1} space={space} root={root} />
+            <Node key={child.relativePath} entry={child} depth={depth + 1} space={space} root={root} shownInside={shownInside} />
           ))}
       </div>
     );

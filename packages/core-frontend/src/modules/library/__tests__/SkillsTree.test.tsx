@@ -4,7 +4,7 @@ import { MemoryRouter, useLocation, useNavigate, useNavigationType } from 'react
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
 import { makeWorkspaceFixture } from '../../../__tests__/workspace-fixture';
-import { PluginsTree, SkillsTree } from '../components/SkillsTree';
+import { PluginsTree, SkillsTree, type RootRow } from '../components/SkillsTree';
 import { LibraryContext } from '../state/library-context';
 import type { LibraryContextValue } from '../state/library-data';
 
@@ -249,12 +249,14 @@ describe('PluginsTree', () => {
     over: Partial<WorkspaceContextValue> = {},
     onCreatePlugin?: (parent: string) => void,
     isGroupingFolder?: (rel: string) => boolean,
+    /** Drawn as a space: the root row under the space's name. */
+    spaceRow?: RootRow,
   ) {
     const workspace = makeWorkspaceFixture({ fileTree: PLUGINS, kbDirName: KB, ...over });
     return render(
       <MemoryRouter initialEntries={[url]}>
         <WorkspaceContext.Provider value={workspace}>
-          <PluginsTree onCreatePlugin={onCreatePlugin} isGroupingFolder={isGroupingFolder} />
+          <PluginsTree onCreatePlugin={onCreatePlugin} isGroupingFolder={isGroupingFolder} row={spaceRow} />
           <LocationProbe />
         </WorkspaceContext.Provider>
       </MemoryRouter>,
@@ -339,6 +341,20 @@ describe('PluginsTree', () => {
     fireEvent.click(row('GTM'));
     fireEvent.contextMenu(row('skills'));
     expect(within(screen.getByRole('menu', { name: 'Actions for skills' })).queryByRole('menuitem', { name: 'New plugin' })).toBeNull();
+  });
+
+  it('keeps New plugin on the row of a space and on a folder inside it, made where the person clicked', () => {
+    const onCreatePlugin = vi.fn();
+    // The Plugins root drawn as the open space of the sidebar, under the space's name.
+    renderPlugins('/skills-and-tools/Team%20Plugins', {}, onCreatePlugin, undefined, { label: 'Team Plugins' });
+
+    fireEvent.contextMenu(row('Team Plugins'));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for Team Plugins' })).getByRole('menuitem', { name: 'New plugin' }));
+    expect(onCreatePlugin).toHaveBeenLastCalledWith('');
+
+    fireEvent.contextMenu(row('GTM'));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for GTM' })).getByRole('menuitem', { name: 'New plugin' }));
+    expect(onCreatePlugin).toHaveBeenLastCalledWith('GTM');
   });
 
   it('offers no New plugin when nothing is wired — the tree grows no verb of its own', () => {

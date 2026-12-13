@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   addressInSpace,
   addressOfOldLink,
+  defaultBranchOfEachRepository,
+  idOfOldLink,
+  isIdSegment,
   nodeAddressOf,
   parseSpaceAddress,
   parseSpaceHref,
@@ -160,19 +163,45 @@ describe('an address written out in one piece', () => {
 describe('the address that opens a page by its id', () => {
   it('stands on the space the link was written in, when it is in the same repository', () => {
     const plugins = KNOWN.spaces[2]!;
-    expect(nodeAddressOf('main', 'service-terms', plugins, KNOWN)).toBe('/skills-and-tools/Plugins?node=service-terms');
+    expect(nodeAddressOf('main', 'service-terms', plugins, KNOWN)).toBe('/skills-and-tools/Plugins/service-terms');
   });
 
   it('stands on the first space of the repository otherwise, and says the draft', () => {
-    expect(nodeAddressOf('main', 'service-terms', null, KNOWN)).toBe('/knowledge/KnowledgeBase?node=service-terms');
+    expect(nodeAddressOf('main', 'service-terms', null, KNOWN)).toBe('/knowledge/KnowledgeBase/service-terms');
     // The space given is in another repository than the branch.
     expect(nodeAddressOf('~team-handbook~ali/fix', 'welcome', KNOWN.spaces[0]!, KNOWN)).toBe(
-      '/knowledge/Team%20Handbook?draft=ali%2Ffix&node=welcome',
+      '/knowledge/Team%20Handbook/welcome?draft=ali%2Ffix',
     );
   });
 
   it('has none when the repository has no space', () => {
     expect(nodeAddressOf('~elsewhere~main', 'x', null, KNOWN)).toBeNull();
+  });
+
+  it('is read back as one segment after the space, in the spelling of an id', () => {
+    expect(parseSpaceHref('/knowledge/KnowledgeBase/service-terms#scope', KNOWN)?.location.inside).toBe('service-terms');
+    for (const id of ['service-terms', 'a', '9lives', 'plan_2']) expect(isIdSegment(id)).toBe(true);
+    // A file name, a capital, a deeper path and the space's root are no id.
+    for (const other of ['Plan.md', 'Guides', 'guides/intro', '', '-x']) expect(isIdSegment(other)).toBe(false);
+  });
+});
+
+describe('the default branch of each repository', () => {
+  it('is listed once per repository, the first repository first', () => {
+    expect(defaultBranchOfEachRepository(KNOWN)).toEqual(['main', '~team-handbook~main', '~community~release']);
+  });
+});
+
+describe('a link by id from before spaces', () => {
+  it('is one segment after the branch, in the spelling of an id', () => {
+    expect(idOfOldLink('main/service-terms')).toBe('service-terms');
+    expect(idOfOldLink('ali%2Ffix/service-terms')).toBe('service-terms');
+  });
+
+  it('is no path, and no branch alone', () => {
+    for (const rest of ['', 'main', 'main/knowledge-base/KnowledgeBase', 'main/Plan.md', 'main/KnowledgeBase']) {
+      expect(idOfOldLink(rest)).toBeNull();
+    }
   });
 });
 
@@ -198,7 +227,7 @@ describe('a link from before spaces', () => {
     for (const rest of [
       '',
       'main',
-      // A node id, as old copied links named a page.
+      // A node id, as old copied links named a page: read by `idOfOldLink`, not as a path.
       'main/service-terms',
       // No space is called after this top folder.
       'main/knowledge-base/Data/Tickets/1.md',

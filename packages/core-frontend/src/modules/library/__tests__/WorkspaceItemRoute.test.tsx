@@ -6,6 +6,7 @@ import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-sha
 import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
 import { makeWorkspaceFixture } from '../../../__tests__/workspace-fixture';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
+import { nodeRoutes } from '../../../__tests__/node-ids';
 import { AdminContext } from '../../admin';
 import type { LibraryData } from '../hooks/useLibraryData';
 
@@ -19,6 +20,19 @@ import type { LibraryData } from '../hooks/useLibraryData';
  * The spaces are the ones the suite's setup says: `Skills` and `Plugins`,
  * each the folder of that name, read on the default branch.
  */
+
+// The server, for the route that says which file an id is.
+const apiMock = vi.hoisted(() => ({ authFetch: vi.fn() }));
+vi.mock('../../../lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/api')>()),
+  authFetch: apiMock.authFetch,
+}));
+/** Says which ids the server has, per branch. */
+function serve(nodes: Record<string, Record<string, string>>) {
+  const routes = nodeRoutes(nodes);
+  apiMock.authFetch.mockImplementation(routes.authFetch);
+  return routes;
+}
 
 const dataMock = vi.hoisted(() => ({ useLibraryData: vi.fn() }));
 vi.mock('../hooks/useLibraryData', () => ({ useLibraryData: dataMock.useLibraryData }));
@@ -164,6 +178,7 @@ const itemUrl = (repoRel: string, branch = DEFAULT_BRANCH) =>
   }`;
 
 beforeEach(() => {
+  serve({});
   dataMock.useLibraryData.mockReturnValue(CATALOG);
   vi.mocked(listPlugins).mockResolvedValue([]);
 });
@@ -892,6 +907,34 @@ describe('WorkspaceItemRoute', () => {
   it('a plugin folder alone is its plugin page', async () => {
     renderAt(itemUrl('Plugins/Sales'));
     await waitFor(() => expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/plugins/Sales'));
+  });
+
+  /**
+   * One segment after the space, spelled like an id, is asked as an id
+   * first. The page is chosen from the file the id names, and from the
+   * folder the segment also spells only when nobody has that id.
+   */
+  describe('an id after the space', () => {
+    it('renders the page of the file the id names, and the address stays the id', async () => {
+      serve({ [DEFAULT_BRANCH]: { 'deck-lessons': `${KB}/Plugins/Sales/create-sales-deck/reference/LESSONS.md` } });
+      renderAt('/skills-and-tools/Plugins/deck-lessons');
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('create-sales-deck::reference/LESSONS.md');
+      expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/Plugins/deck-lessons');
+    });
+
+    it('is the plugin folder it also spells when nobody has that id', async () => {
+      const { asked } = serve({});
+      renderAt('/skills-and-tools/Plugins/support');
+      await waitFor(() => expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/plugins/support'));
+      expect(asked).toEqual([`${DEFAULT_BRANCH} resolve-id support`]);
+    });
+
+    it('is put on the space its file is in when the address names another', async () => {
+      serve({ [DEFAULT_BRANCH]: { 'style-guide': `${KB}/Skills/writing/STYLE.md` } });
+      renderAt('/skills-and-tools/Plugins/style-guide#tone');
+      await waitFor(() => expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/Skills/style-guide'));
+      expect(screen.getByLabelText('hash')).toHaveTextContent('#tone');
+    });
   });
 
   describe('a space kept in a repository of its own', () => {

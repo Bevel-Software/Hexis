@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import type { ConnectedRepositories, SpaceSummary } from '..';
+import type { RepositoryContents } from '../services/spaces.api';
 
 /** The spaces a deployment starts with, plus one kept by Hexis and one mirror. */
 export const FIRST_KNOWLEDGE: SpaceSummary = {
@@ -74,12 +75,30 @@ export function spacesServer(opts: {
   mayManage?: boolean;
   /** What `GET /api/spaces/repositories` answers. */
   repositories?: ConnectedRepositories;
+  /**
+   * What `GET /api/spaces/repositories/<owner>/<name>` answers for a
+   * repository (`owner/name`) on the branch asked for, or null when none was.
+   * A `Response` is sent as it is. With none given, the route answers as a
+   * server that does not have it yet.
+   */
+  contents?: (fullName: string, branch: string | null) => RepositoryContents | Response;
   answer?: (request: SentRequest) => Response;
 }) {
   const sent: SentRequest[] = [];
+  /** Each read of a repository's contents, as `<owner>/<name>@<branch asked for, or nothing>`. */
+  const read: string[] = [];
   let list = opts.list ?? [];
   const fetch = vi.fn(async (url: string, init?: RequestInit): Promise<Response> => {
     const method = init?.method ?? 'GET';
+    const contentsOf = method === 'GET' ? /^\/api\/spaces\/repositories\/([^/?]+)\/([^/?]+)(?:\?branch=(.*))?$/.exec(url) : null;
+    if (contentsOf) {
+      const fullName = `${decodeURIComponent(contentsOf[1]!)}/${decodeURIComponent(contentsOf[2]!)}`;
+      const branch = contentsOf[3] === undefined ? null : decodeURIComponent(contentsOf[3]);
+      read.push(`${fullName}@${branch ?? ''}`);
+      if (!opts.contents) return json({ error: 'Not found' }, 404);
+      const answer = opts.contents(fullName, branch);
+      return answer instanceof Response ? answer : json(answer);
+    }
     if (method === 'GET' && url === '/api/spaces') {
       return json({ spaces: list, mayManage: opts.mayManage ?? false });
     }
@@ -94,6 +113,7 @@ export function spacesServer(opts: {
   return {
     fetch,
     sent,
+    read,
     /** What the next read of the list answers. */
     setList: (next: SpaceSummary[]) => {
       list = next;

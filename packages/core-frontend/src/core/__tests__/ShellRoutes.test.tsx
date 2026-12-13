@@ -1,9 +1,24 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, createRoutesFromChildren, useLocation, useNavigationType, type RouteObject } from 'react-router-dom';
+import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { ShellRoutes } from '../CoreAppShell';
 import { registrySettingsPages } from '../../modules/settings';
 import { AppRegistryContext, makeRegistry, type AdminMenuItem, type AppDef } from '../registry';
+import { nodeRoutes } from '../../__tests__/node-ids';
+
+// The server, for the route that says which file an id is.
+const apiMock = vi.hoisted(() => ({ authFetch: vi.fn() }));
+vi.mock('../../lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/api')>()),
+  authFetch: apiMock.authFetch,
+}));
+/** Says which ids the server has, per branch. */
+function serve(nodes: Record<string, Record<string, string>>) {
+  const routes = nodeRoutes(nodes);
+  apiMock.authFetch.mockImplementation(routes.authFetch);
+  return routes;
+}
 
 // The /secrets standalone page fetches on mount — stub its data layer so the
 // route can render without a network. (The other standalone pages are not
@@ -208,8 +223,6 @@ describe('ShellRoutes: a file link from before spaces', () => {
   it.each([
     '/workspace',
     '/workspace/main',
-    // A node id, as old copied links named a page.
-    '/workspace/main/service-terms',
     // Files that are in no space.
     '/workspace/main/knowledge-base/roles.yaml',
     '/workspace/main/knowledge-base/Data/Tickets/1.md',
@@ -218,6 +231,42 @@ describe('ShellRoutes: a file link from before spaces', () => {
     renderConnect(from);
     expect(screen.getByTestId('address').textContent).toBe('/knowledge');
     expect(screen.getByTestId('knowledge-surface')).toBeInTheDocument();
+  });
+});
+
+/**
+ * The links people copied before spaces named a page by its id:
+ * `/workspace/<branch>/<id>`. The id is asked on the default branch, whatever
+ * branch the link named, and the link leaves for the page's id address.
+ */
+describe('ShellRoutes: a link by id from before spaces', () => {
+  it('goes to the id address of the page in its space, on the default branch, query and fragment kept', async () => {
+    const { asked } = serve({ [DEFAULT_BRANCH]: { 'service-terms': 'knowledge-base/KnowledgeBase/Legal/Terms.md' } });
+    renderConnect('/workspace/ali%2Ffix/service-terms?fullscreen=1#scope');
+    await waitFor(() =>
+      expect(screen.getByTestId('address').textContent).toBe('/knowledge/KnowledgeBase/service-terms?fullscreen=1#scope'),
+    );
+    expect(screen.getByTestId('knowledge-surface')).toBeInTheDocument();
+    expect(screen.getByTestId('navigation')).toHaveTextContent('REPLACE');
+    expect(asked).toEqual([`${DEFAULT_BRANCH} resolve-id service-terms`]);
+  });
+
+  it('goes to the space the page is in, in Skills & Tools too', async () => {
+    serve({ [DEFAULT_BRANCH]: { 'crm-notes': 'knowledge-base/Plugins/sales/notes.md' } });
+    renderConnect('/workspace/main/crm-notes');
+    await waitFor(() => expect(screen.getByTestId('address').textContent).toBe('/skills-and-tools/Plugins/crm-notes'));
+    expect(screen.getByTestId('skills-surface')).toBeInTheDocument();
+  });
+
+  it.each([
+    // Each its own id: the app remembers an answer for a while.
+    ['an id nobody has', 'nobody-has', {}],
+    ['a page that is in no space', 'old-ticket', { [DEFAULT_BRANCH]: { 'old-ticket': 'knowledge-base/Data/Tickets/1.md' } }],
+  ])('goes to the home page for %s', async (_what, id, nodes) => {
+    serve(nodes);
+    renderConnect(`/workspace/main/${id}?x=1#y`);
+    await waitFor(() => expect(screen.getByTestId('address').textContent).toBe('/knowledge'));
+    expect(screen.getByTestId('navigation')).toHaveTextContent('REPLACE');
   });
 });
 

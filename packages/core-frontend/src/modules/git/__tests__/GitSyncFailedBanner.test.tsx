@@ -12,7 +12,8 @@ import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
 const { openWorkspacePath } = vi.hoisted(() => ({ openWorkspacePath: vi.fn() }));
 vi.mock('../../workspace', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../workspace')>()),
-  useFileNav: () => ({ openFile: vi.fn(), openWorkspacePath }),
+  // `branch`: the one the tab stands on, which says whether a file has an address.
+  useFileNav: () => ({ openFile: vi.fn(), openWorkspacePath, branch: 'feat/x' }),
 }));
 
 /**
@@ -263,7 +264,9 @@ describe('GitSyncFailedBanner — remote-sync conflict', () => {
     expect(alert.textContent).not.toMatch(/\bsync|reconcile|repository/i);
     expect(alert.textContent).toContain('open each one, keep the content you want');
     expect(screen.getByRole('button', { name: 'Plugins/x/SKILL.md' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Docs/a.md' })).toBeTruthy();
+    // In no space, so it has no address to open: named all the same, as text.
+    expect(screen.getByText('Docs/a.md')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Docs/a.md' })).toBeNull();
   });
 
   it('a file link opens that file in this workspace', () => {
@@ -271,9 +274,9 @@ describe('GitSyncFailedBanner — remote-sync conflict', () => {
     bus.emit(CONFLICT);
     openWorkspacePath.mockClear();
     act(() => {
-      screen.getByRole('button', { name: 'Docs/a.md' }).click();
+      screen.getByRole('button', { name: 'Plugins/x/SKILL.md' }).click();
     });
-    expect(openWorkspacePath).toHaveBeenCalledWith('knowledge-base/Docs/a.md');
+    expect(openWorkspacePath).toHaveBeenCalledWith('knowledge-base/Plugins/x/SKILL.md');
   });
 
   it('clears like any other failure once the branch syncs', () => {

@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { DEFAULT_BRANCH, PLUGINS_DIR, SKILLS_DIR, type FileTreeEntry } from '@bevel-software/platform-shared';
-import { useWorkspace, asksForFilePage } from '../../workspace';
-import { isInFirstRepository, useSpaceLocation } from '../../spaces';
+import { useWorkspace, asksForFilePage, useAddressedFile } from '../../workspace';
+import { isInFirstRepository, pathBelowKbDir, useSpaceLocation } from '../../spaces';
 import { useLibrary } from '../state/library-data';
 import type { PluginSummary } from '../services/plugins.api';
 import { pluginHoldingPath } from '../utils/plugin-summary';
@@ -64,13 +64,18 @@ import { LIBRARY_ROOT, pathForPlugin } from './library-paths';
  */
 export function WorkspaceItemRoute() {
   const here = useSpaceLocation();
+  // The file the address names. One segment spelled like an id is asked as an
+  // id first, and is the folder or file it also spells only when nobody has
+  // that id, so the pages below are chosen from the file's real path.
+  const addressed = useAddressedFile({ correct: true });
   const [searchParams] = useSearchParams();
   const location = useLocation();
-  // The path from the repository's root: what the catalog and the two roots speak.
-  const segments = here ? [here.space.folder, here.inside].filter(Boolean).join('/').split('/') : [];
-  // What this address is, for the state below: a new address is a fresh visit.
-  const splat = here ? `${here.branch}\n${segments.join('/')}` : '';
   const { kbDirName, fileTree } = useWorkspace();
+  // The path from the repository's root: what the catalog and the two roots speak.
+  const repositoryPath = pathBelowKbDir(addressed.path, kbDirName) ?? '';
+  const segments = repositoryPath.split('/');
+  // What this address is, for the state below: a new address is a fresh visit.
+  const splat = here ? `${here.branch}\n${repositoryPath}` : '';
   const data = useLibrary();
   // The workspace tree as a second witness — see `resolveSkillPath`.
   const witness = (folderRel: string) => folderHasSkillMd(fileTree, kbDirName ? `${kbDirName}/${folderRel}` : null);
@@ -101,6 +106,8 @@ export function WorkspaceItemRoute() {
 
   // The address names no space this person can open: home, like any stale link.
   if (!here) return <Navigate to={LIBRARY_ROOT} replace />;
+  // Which file an id is, is not known yet: nothing to choose a page from.
+  if (addressed.resolving) return null;
   const kbRoot = segments[0];
   // Whether the skill and tool pages can speak for this file (see the note above).
   const hasLibraryPages =

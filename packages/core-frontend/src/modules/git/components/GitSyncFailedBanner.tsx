@@ -1,7 +1,7 @@
 import { useCallback, useContext, useState } from 'react';
 import { AlertTriangle, CloudOff } from 'lucide-react';
 import { useEventBusSubscription, canonicalizeWorkspaceId } from '../../version-control';
-import { useWorkspace, WorkspaceContext, useFileNav } from '../../workspace';
+import { useWorkspace, WorkspaceContext, useFileNav, fileHasAddress } from '../../workspace';
 import { branchLabel } from '../../spaces';
 
 /**
@@ -13,15 +13,17 @@ import { branchLabel } from '../../spaces';
  * name, which the context holds as null until the workspace has bootstrapped.
  * A conflict event can arrive before that fetch answers, so until the name is
  * known the files are listed as text — never as links to `null/<path>`.
+ * A file that lies in no space has no address to open: it is named as text
+ * too, since the notice must still say every file.
  */
 function ConflictFiles({ paths }: { paths: string[] }) {
   const { kbDirName } = useWorkspace();
-  const { openWorkspacePath } = useFileNav();
+  const { openWorkspacePath, branch } = useFileNav();
   return (
     <ul className="mt-1 ml-5 flex flex-wrap gap-x-3 gap-y-0.5">
       {paths.map((p) => (
         <li key={p}>
-          {kbDirName ? (
+          {kbDirName && fileHasAddress(branch, `${kbDirName}/${p}`) ? (
             <button
               type="button"
               className="font-mono underline underline-offset-2 hover:text-ink"

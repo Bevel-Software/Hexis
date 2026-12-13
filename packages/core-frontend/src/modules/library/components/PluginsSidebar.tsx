@@ -46,24 +46,6 @@ export interface PluginsSidebarProps {
    * people's problem, and the count is not the news.
    */
   teams: { name: string; count: number; urgent: number }[];
-  /** Start a new plugin. The layout owns the dialog; this is only the intent. */
-  onCreatePlugin(): void;
-  /**
-   * Whether to spell the first plugin out in words, as a row above the trees.
-   * The hover-revealed `+` is unchanged for everyone; this is only the
-   * teaching mark, and it is an administrator's — see the row itself below.
-   *
-   * The caller passes a SETTLED verdict, not just a role: the layout derives
-   * it from `workspaceHasNoPlugins`, which stays false while plugin discovery
-   * is loading or has failed. Without that, an admin whose plugins were still
-   * arriving would briefly read "Create a plugin" over a workspace that has
-   * twenty.
-   *
-   * Optional, defaulting to OFF: this props type is public, and a host
-   * application rendering the nav must stay source-compatible across the
-   * upgrade. Omitting it reproduces the nav with no written-out CTA at all.
-   */
-  canCreatePlugin?: boolean;
   /**
    * A row — or the nav's empty space — was right-clicked. Like every other
    * handler here this is an INTENT, not a menu: the layout owns the popup.
@@ -135,8 +117,6 @@ export function PluginsSidebar({
   ownedCount,
   ownedAttention,
   teams,
-  onCreatePlugin,
-  canCreatePlugin = false,
   onContextMenu,
   skillsTree,
   pluginsTree,
@@ -298,20 +278,6 @@ export function PluginsSidebar({
         // reach the nav behind them.
         <div onContextMenu={(e) => e.stopPropagation()}>
           {spaces}
-          {/* Below the spaces: the lenses are followed by the spaces, and the first plugin is a later step. */}
-          {canCreatePlugin && (
-            <button
-              type="button"
-              onClick={onCreatePlugin}
-              className={cn(
-                'mt-3 flex w-full items-center gap-2 rounded-sm py-1.5 text-left text-ui text-ink-faint transition-colors hover:bg-hover hover:text-ink',
-                SIDEBAR_ROW_INSET,
-              )}
-            >
-              <span aria-hidden="true">+</span>
-              <span className="truncate">Create a plugin</span>
-            </button>
-          )}
         </div>
       ) : (
       <>
@@ -361,33 +327,9 @@ export function PluginsSidebar({
         hidden={view !== 'advanced'}
         className="flex flex-col gap-px"
       >
-        {/* The usual ways to a new plugin are a right-click — on the nav's
-            empty space, or on a folder in the Plugins tree — and a person
-            with no plugins yet is exactly the person who has not learned
-            either. While the workspace holds no plugins AT ALL, the way to
-            the first one is said in words, as a row above the trees.
-            Words only, no chalk arrow: the `Skills/` and `Plugins/` roots
-            render directly beneath this row even when both are empty, so
-            there is no empty space for an arrow to come from — it drew
-            across the two root rows. (The empty plugin page keeps its
-            arrow; it has the room.) Administrators only: on an untouched
-            workspace the first plugin is theirs to make, and telling
-            everyone else to make it points them at a decision that is not
-            theirs. (Everything says the same in its plugin band, for
-            whoever never opens this view.) */}
-        {canCreatePlugin && (
-          <button
-            type="button"
-            onClick={onCreatePlugin}
-            className={cn(
-              'flex items-center gap-2 rounded-sm py-1.5 text-left text-ui text-ink-faint transition-colors hover:bg-hover hover:text-ink',
-              SIDEBAR_ROW_INSET,
-            )}
-          >
-            <span aria-hidden="true">+</span>
-            <span className="truncate">Create a plugin</span>
-          </button>
-        )}
+        {/* No "Create a plugin" row here. A new plugin is a right-click away,
+            on the nav's empty space or on a folder in the Plugins tree, and
+            an empty space says how to make the first one on its own page. */}
         {skillsTree}
         {pluginsTree}
       </div>

@@ -13,7 +13,7 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronRight, FileText, Puzzle, Search, Sparkles, Wrench } from 'lucide-react';
 import { MenuPanel, useDismissableMenu, useLatestRef } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
-import { useWorkspace, useMergedWorkspaceTree, useFileNav, knowledgeFiles } from '../../workspace';
+import { useWorkspace, useMergedWorkspaceTree, useFileNav, fileHasAddress, knowledgeFiles } from '../../workspace';
 import { listSkills, listPlugins } from '../../library';
 import { listToolSecrets } from '../../secrets-vault';
 import { rankByName, rankByNames } from '../search/rank';
@@ -323,7 +323,7 @@ function SearchPanel({
   onRunAction: (action: CommandAction, ctx: CommandContext) => void;
 }) {
   const navigate = useNavigate();
-  const { openWorkspacePath } = useFileNav();
+  const { openWorkspacePath, branch } = useFileNav();
   const { kbDirName } = useWorkspace();
   const { tree, suggestionOnlyPaths } = useMergedWorkspaceTree();
   const [query, setQuery] = useState('');
@@ -342,8 +342,14 @@ function SearchPanel({
   }, [inputRef]);
 
   const pages = useMemo(
-    () => pageResults(knowledgeFiles(tree, kbDirName), kbDirName, suggestionOnlyPaths),
-    [tree, kbDirName, suggestionOnlyPaths],
+    () =>
+      pageResults(
+        // A file with no address cannot be opened: it is not a result.
+        knowledgeFiles(tree, kbDirName).filter((file) => fileHasAddress(branch, file.relativePath)),
+        kbDirName,
+        suggestionOnlyPaths,
+      ),
+    [tree, kbDirName, suggestionOnlyPaths, branch],
   );
   const items = useMemo(
     () => (catalogState.catalog ? libraryResults(catalogState.catalog, kbDirName) : []),

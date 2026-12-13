@@ -1,12 +1,10 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search } from 'lucide-react';
 import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
 import '../library.css';
 import { useLibrary, type LibraryItem } from '../state/library-data';
 import { urlForLibraryItem } from '../routes/library-paths';
-import { spaceOfCataloguePath, spacesOfApp, useSpaces, type ReachableSpace } from '../../spaces';
-import { ItemRow, ListHeading, SpaceCard } from './space-rows';
+import { spacesOfApp, useSpaces } from '../../spaces';
 import { useWorkspace } from '../../workspace';
 import { EVERYONE_TEAM, emptyMessageFor, filterLibraryItems, type LibraryFilter } from '../utils/status';
 import { pluginEntriesFor } from '../utils/plugin-entries';
@@ -107,75 +105,38 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
   );
 
   // With spaces, the sidebar lists spaces where it listed groups, and the
-  // groups are a filter on Everything, beside the search. With no spaces
-  // (none yet, or the list could not be read) the page is what it was.
+  // groups are a filter beside the search on Everything and Owned by me.
+  // The page's own content is the same either way. With no spaces (none yet,
+  // or the list could not be read) the groups are in the sidebar and there
+  // is no filter here.
   const { spaces: allSpaces } = useSpaces();
-  const skillSpaces = useMemo(() => spacesOfApp(allSpaces, 'skills'), [allSpaces]);
-  /** Everything and Owned by me list the spaces first, then every skill and tool as one flat list. */
-  const bySpace = (filter.kind === 'all' || filter.kind === 'owned') && skillSpaces.length > 0;
+  const offersGroupFilter =
+    (filter.kind === 'all' || filter.kind === 'owned') && spacesOfApp(allSpaces, 'skills').length > 0;
   const [pickedGroup, setPickedGroup] = useState('');
   // A group that is no longer listed filters nothing.
-  const group = bySpace && data.teams.some((t) => t.name === pickedGroup) ? pickedGroup : '';
-  /** What the lists are sliced by: the page's own filter, narrowed to the chosen group. */
+  const group = offersGroupFilter && data.teams.some((t) => t.name === pickedGroup) ? pickedGroup : '';
+  /** What Everything is sliced by: the page's own filter, or the chosen group. */
   const lens = useMemo<LibraryFilter>(
     () => (group && filter.kind === 'all' ? { kind: 'team', group } : filter),
     [group, filter],
   );
-  /** The space each item lies in, by the item's id. An item in no space is not in the map. */
-  const spaceOf = useMemo(() => {
-    const map = new Map<string, ReachableSpace>();
-    if (!bySpace) return map;
-    for (const item of data.items) {
-      const space = spaceOfCataloguePath(skillSpaces, item.path);
-      if (space) map.set(item.id, space);
-    }
-    return map;
-  }, [bySpace, data.items, skillSpaces]);
-
-  const visible = useMemo(() => {
-    const listed = filterLibraryItems(data.items, lens, query, data.teams);
-    if (!bySpace || filter.kind !== 'owned') return listed;
-    // Owned by me: what the person owns, and what lies in a space the person owns.
-    const inOwnedSpace = filterLibraryItems(data.items, { kind: 'all' }, query, data.teams).filter(
-      (item) => spaceOf.get(item.id)?.owned === true && !listed.includes(item),
-    );
-    const merged = [...listed, ...inOwnedSpace];
-    // With a group chosen, only what the group can use.
-    if (!group) return merged;
-    const ofGroup = new Set(filterLibraryItems(data.items, { kind: 'team', group }, query, data.teams));
-    return merged.filter((item) => ofGroup.has(item));
-  }, [data.items, lens, query, data.teams, bySpace, filter.kind, spaceOf, group]);
-  // The spaces listed. Owned by me lists the person's own. A chosen group
-  // lists the spaces that hold something the group can use.
-  const spacesShown = useMemo(() => {
-    if (!bySpace) return [];
-    const q = query.trim().toLowerCase();
-    const holding = new Set(visible.map((item) => spaceOf.get(item.id)?.id));
-    return skillSpaces.filter((space) => {
-      if (filter.kind === 'owned' && !space.owned) return false;
-      if (group) return holding.has(space.id);
-      return !q || space.name.toLowerCase().includes(q) || space.description.toLowerCase().includes(q);
-    });
-  }, [bySpace, filter.kind, group, query, skillSpaces, visible, spaceOf]);
-  /** How many skills and tools each space holds, proposals left out: they are not in the space yet. */
-  const holds = useMemo(() => {
-    const map = new Map<string, { skills: number; tools: number }>();
-    for (const item of data.items) {
-      const space = item.pending ? undefined : spaceOf.get(item.id);
-      if (!space) continue;
-      const counts = map.get(space.id) ?? { skills: 0, tools: 0 };
-      if (item.kind === 'skill') counts.skills += 1;
-      else counts.tools += 1;
-      map.set(space.id, counts);
-    }
-    return map;
-  }, [data.items, spaceOf]);
   const personalLabel = personalPluginName();
-  const plugins = useMemo(
-    () => pluginEntriesFor(data.items, data.pluginSummaries, lens, data.teams, query, personalLabel),
-    [data.items, data.pluginSummaries, lens, data.teams, query, personalLabel],
-  );
-  const count = spacesShown.length + plugins.length + visible.length;
+  const { visible, plugins } = useMemo(() => {
+    const items = filterLibraryItems(data.items, lens, query, data.teams);
+    const rows = pluginEntriesFor(data.items, data.pluginSummaries, lens, data.teams, query, personalLabel);
+    if (!group || filter.kind !== 'owned') return { visible: items, plugins: rows };
+    // Owned by me with a group chosen: what the person owns that the group can use.
+    const ofGroup: LibraryFilter = { kind: 'team', group };
+    const groupItems = new Set(filterLibraryItems(data.items, ofGroup, query, data.teams));
+    const groupPlugins = new Set(
+      pluginEntriesFor(data.items, data.pluginSummaries, ofGroup, data.teams, query, personalLabel).map((p) => p.name),
+    );
+    return {
+      visible: items.filter((item) => groupItems.has(item)),
+      plugins: rows.filter((row) => groupPlugins.has(row.name)),
+    };
+  }, [data.items, data.pluginSummaries, lens, data.teams, query, personalLabel, group, filter.kind]);
+  const count = plugins.length + visible.length;
   // A team the server LISTED NOTHING LIKE is not a team — a stale link, a
   // renamed group — and the page says so instead of showing an empty slice
   // as fact. Only once the list has arrived, and only when it arrived: a
@@ -229,10 +190,10 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
         <h1 className={`min-w-0 truncate text-display font-semibold ${TITLE_INK_ROOM}`} title={headingFor(filter)}>
           {headingFor(filter)}
         </h1>
-        {bySpace && (
+        {offersGroupFilter && (
           <select
             aria-label="Group"
-            className="ml-auto h-[34px] flex-none rounded-md border border-line-strong bg-surface px-2 text-ui text-ink"
+            className="ml-auto h-8 flex-none rounded-md border border-line-strong bg-surface px-2 text-ui text-ink"
             value={group}
             onChange={(e) => setPickedGroup(e.target.value)}
           >
@@ -244,26 +205,13 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
             ))}
           </select>
         )}
-        {bySpace ? (
-          <label className="flex h-[34px] w-60 flex-none items-center gap-2 rounded-md border border-line-strong bg-surface px-2.5 text-ink-faint focus-within:outline-2 focus-within:-outline-offset-1 focus-within:outline-accent">
-            <Search size={14} aria-hidden="true" className="flex-none" />
-            <input
-              className="min-w-0 flex-1 border-0 bg-transparent text-ui text-ink outline-none placeholder:text-ink-faint"
-              placeholder="Search"
-              aria-label="Search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
-        ) : (
-          <TextField
-            className="ml-auto w-64 flex-none"
-            placeholder="Search"
-            aria-label="Search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        )}
+        <TextField
+          className={cn('w-64 flex-none', !offersGroupFilter && 'ml-auto')}
+          placeholder="Search"
+          aria-label="Search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
       </div>
       <p className="mt-0.5 text-ui text-ink-muted">
         {data.loading ? '…' : `${count} ${count === 1 ? 'item' : 'items'}`}
@@ -310,36 +258,6 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
       ) : unknownTeam ? (
         <div className="py-16 text-center text-ui text-ink-faint">
           {`There's no team called ${filter.kind === 'team' ? filter.group : ''}.`}
-        </div>
-      ) : bySpace ? (
-        <div className="pb-14">
-          <section aria-label="Spaces" className="mb-6">
-            <ListHeading count={spacesShown.length}>Spaces</ListHeading>
-            {spacesShown.length === 0 ? (
-              <p className="text-ui text-ink-muted">No space matches.</p>
-            ) : (
-              spacesShown.map((space) => {
-                const counts = holds.get(space.id);
-                return <SpaceCard key={space.id} space={space} skills={counts?.skills ?? 0} tools={counts?.tools ?? 0} />;
-              })
-            )}
-          </section>
-          {/* A plugin is how skills and tools reach a group, and the way to a person's own plugin. */}
-          <PluginRows
-            entries={plugins}
-            showCreate={filter.kind === 'all'}
-            onShare={kbDirName ? shareFolder : undefined}
-          />
-          <section aria-label="Skills and tools" className="mt-6">
-            <ListHeading count={visible.length}>Skills and tools</ListHeading>
-            {visible.length === 0 ? (
-              <p className="text-ui text-ink-muted">{emptyMessageFor(lens, query)}</p>
-            ) : (
-              visible.map((item) => (
-                <ItemRow key={item.id} item={item} spaceName={spaceOf.get(item.id)?.name ?? null} onOpen={openItem} />
-              ))
-            )}
-          </section>
         </div>
       ) : (
         <div className="pb-14">

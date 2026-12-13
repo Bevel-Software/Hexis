@@ -9,6 +9,7 @@ vi.mock('../../../lib/api', () => ({
 
 import { NewSpaceDialog } from '../components/NewSpaceDialog';
 import type { ConnectedRepositories, SpaceApp } from '..';
+import type { RepositoryContents } from '../services/spaces.api';
 import { KEPT_BY_HEXIS, MIRROR, json, spacesServer } from './space-fixtures';
 import { SpacesHarness } from './SpacesHarness';
 
@@ -192,7 +193,8 @@ describe('NewSpaceDialog', () => {
       renderDialog(server);
       await git();
       await userEvent.click(await screen.findByRole('button', { name: /Bevel-Software\/docs/ }));
-      await userEvent.type(screen.getByLabelText(/^Folder/), 'guides/content');
+      // This server cannot say what the repository holds: the folder and the branch are typed.
+      await userEvent.type(await screen.findByLabelText(/^Folder/), 'guides/content');
       expect(screen.getByLabelText('Space name')).toHaveValue('content');
 
       await userEvent.clear(screen.getByLabelText('Space name'));
@@ -211,6 +213,143 @@ describe('NewSpaceDialog', () => {
           folder: 'guides/content',
           syncDirection: 'both',
         },
+      });
+    });
+
+    /**
+     * The server says what the picked repository holds: its branches, and on
+     * one of them the whole repository and each folder at its root. The
+     * person picks from that. Nothing is typed.
+     */
+    describe('what becomes the space, picked', () => {
+      const DOCS_MAIN: RepositoryContents = {
+        defaultBranch: 'main',
+        branch: 'main',
+        branches: ['main', 'release'],
+        folders: [
+          { folder: '', space: null },
+          { folder: 'content', space: 'Product Docs' },
+          { folder: 'guides', space: null },
+        ],
+      };
+      const DOCS_RELEASE: RepositoryContents = {
+        ...DOCS_MAIN,
+        branch: 'release',
+        folders: [
+          { folder: '', space: null },
+          { folder: 'guides', space: null },
+          { folder: 'archive', space: null },
+        ],
+      };
+      const contents = (_repository: string, branch: string | null) => (branch === 'release' ? DOCS_RELEASE : DOCS_MAIN);
+      const rows = () =>
+        within(screen.getByRole('radiogroup', { name: 'What becomes the space' }))
+          .getAllByRole('radio')
+          .map((row) => `${row.getAttribute('aria-checked') === 'true' ? '(x) ' : ''}${row.textContent}`);
+      const pickDocs = async () => {
+        await git();
+        await userEvent.click(await screen.findByRole('button', { name: /Bevel-Software\/docs/ }));
+        await screen.findByRole('radiogroup', { name: 'What becomes the space' });
+      };
+
+      it('lists the whole repository first, chosen, then each folder, and says which is a space already', async () => {
+        const server = spacesServer({ mayManage: true, repositories: ORGANISATION, contents });
+        renderDialog(server);
+        await pickDocs();
+
+        expect(rows()).toEqual(['(x) The whole repository', 'contentAlready the space Product Docs', 'guides']);
+        // The repository's default branch, read without naming one.
+        expect(server.read).toEqual(['Bevel-Software/docs@']);
+        expect(screen.getByLabelText('Branch')).toHaveValue('main');
+        expect(within(screen.getByLabelText('Branch')).getAllByRole('option').map((o) => o.textContent)).toEqual(['main', 'release']);
+        expect(screen.queryByLabelText(/^Folder/)).toBeNull();
+        expect(screen.getByLabelText('Space name')).toHaveValue('docs');
+      });
+
+      it('connects the folder and the branch that were picked', async () => {
+        const server = spacesServer({ mayManage: true, repositories: ORGANISATION, contents, answer: () => json({ space: MIRROR }, 201) });
+        renderDialog(server);
+        await pickDocs();
+        await userEvent.click(screen.getByRole('radio', { name: 'guides' }));
+        expect(rows()).toEqual(['The whole repository', 'contentAlready the space Product Docs', '(x) guides']);
+        expect(screen.getByLabelText('Space name')).toHaveValue('guides');
+
+        await userEvent.click(button('Connect and create'));
+        await waitFor(() => expect(server.sent).toHaveLength(1));
+        expect(server.sent[0]!.body).toEqual({
+          app: 'knowledge',
+          name: 'guides',
+          mirror: { url: 'https://github.com/Bevel-Software/docs.git', branch: 'main', folder: 'guides', syncDirection: 'hexis' },
+        });
+      });
+
+      it('lets a folder that is a space already be picked: one folder can feed more than one space', async () => {
+        const server = spacesServer({ mayManage: true, repositories: ORGANISATION, contents, answer: () => json({ space: MIRROR }, 201) });
+        renderDialog(server);
+        await pickDocs();
+        await userEvent.click(screen.getByRole('radio', { name: /^content/ }));
+        await userEvent.click(button('Connect and create'));
+        await waitFor(() => expect(server.sent).toHaveLength(1));
+        expect((server.sent[0]!.body as { mirror: { folder: string } }).mirror.folder).toBe('content');
+      });
+
+      it('reads the folders again on another branch, and keeps the chosen folder only where that branch has it', async () => {
+        const server = spacesServer({ mayManage: true, repositories: ORGANISATION, contents, answer: () => json({ space: MIRROR }, 201) });
+        renderDialog(server);
+        await pickDocs();
+        await userEvent.click(screen.getByRole('radio', { name: /^content/ }));
+        await userEvent.selectOptions(screen.getByLabelText('Branch'), 'release');
+
+        await waitFor(() => expect(rows()).toEqual(['(x) The whole repository', 'guides', 'archive']));
+        expect(server.read).toEqual(['Bevel-Software/docs@', 'Bevel-Software/docs@release']);
+        expect(screen.getByLabelText('Branch')).toHaveValue('release');
+
+        await userEvent.click(screen.getByRole('radio', { name: 'archive' }));
+        await userEvent.click(button('Connect and create'));
+        await waitFor(() => expect(server.sent).toHaveLength(1));
+        expect((server.sent[0]!.body as { mirror: unknown }).mirror).toEqual({
+          url: 'https://github.com/Bevel-Software/docs.git',
+          branch: 'release',
+          folder: 'archive',
+          syncDirection: 'hexis',
+        });
+      });
+
+      it('offers the one branch a repository is mirrored on already', async () => {
+        const server = spacesServer({
+          mayManage: true,
+          repositories: ORGANISATION,
+          contents: () => ({ ...DOCS_MAIN, branches: ['main'] }),
+        });
+        renderDialog(server);
+        await pickDocs();
+        expect(within(screen.getByLabelText('Branch')).getAllByRole('option').map((o) => o.textContent)).toEqual(['main']);
+      });
+
+      it('asks for the folder and the branch in text fields when the repository cannot be read, and says nothing alarming', async () => {
+        const server = spacesServer({
+          mayManage: true,
+          repositories: ORGANISATION,
+          contents: () => json({ error: 'That repository is not one of the connected organisation.', kind: 'repository-not-connected' }, 404),
+          answer: () => json({ space: MIRROR }, 201),
+        });
+        renderDialog(server);
+        await git();
+        await userEvent.click(await screen.findByRole('button', { name: /Bevel-Software\/docs/ }));
+
+        await userEvent.type(await screen.findByLabelText(/^Folder/), 'content');
+        expect(screen.queryByRole('radiogroup')).toBeNull();
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(dialog()).not.toHaveTextContent(/not one of the connected|could not|failed/i);
+        await userEvent.type(screen.getByLabelText('Branch'), 'release');
+        await userEvent.click(button('Connect and create'));
+        await waitFor(() => expect(server.sent).toHaveLength(1));
+        expect((server.sent[0]!.body as { mirror: unknown }).mirror).toEqual({
+          url: 'https://github.com/Bevel-Software/docs.git',
+          branch: 'release',
+          folder: 'content',
+          syncDirection: 'hexis',
+        });
       });
     });
 

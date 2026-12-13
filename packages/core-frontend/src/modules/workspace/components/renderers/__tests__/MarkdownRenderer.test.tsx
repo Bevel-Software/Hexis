@@ -324,7 +324,7 @@ describe('MarkdownRenderer', () => {
 
   it('opens an id-link in a new tab at the id address on this space, heading kept', async () => {
     renderPreview('[Plan](plan-node#goal)', `${IN_SPACE}Foo.md`);
-    await expectOpensInNewTab('Plan', `/knowledge/KnowledgeBase?${DRAFT}&node=plan-node#goal`);
+    await expectOpensInNewTab('Plan', `/knowledge/KnowledgeBase/plan-node?${DRAFT}#goal`);
   });
 
   // Full screen is this tab's view, asked for by its query. The new tab gets
@@ -338,7 +338,7 @@ describe('MarkdownRenderer', () => {
 
   it('in full screen, opens an id-link in a new tab at the plain id address', async () => {
     renderPreview('[Plan](plan-node)', `${IN_SPACE}Foo.md`, addressOf(`${IN_SPACE}Foo.md`, 'fullscreen=1'));
-    await expectOpensInNewTab('Plan', `/knowledge/KnowledgeBase?${DRAFT}&node=plan-node`);
+    await expectOpensInNewTab('Plan', `/knowledge/KnowledgeBase/plan-node?${DRAFT}`);
   });
 
   // A section link is the browser's: a plain fragment anchor, no new tab.
@@ -455,7 +455,7 @@ describe('MarkdownRenderer', () => {
       expect(open).not.toHaveBeenCalled();
       open.mockRestore();
       // Another node is still another tab.
-      await expectOpensInNewTab('Plan', `/knowledge/KnowledgeBase?${DRAFT}&node=plan-node`);
+      await expectOpensInNewTab('Plan', `/knowledge/KnowledgeBase/plan-node?${DRAFT}`);
     } finally {
       fetchSpy.mockRestore();
     }

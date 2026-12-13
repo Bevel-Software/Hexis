@@ -2,7 +2,6 @@ import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-do
 import { LibraryToastProvider } from '../state/toast';
 import { LibraryProvider, useLibrary } from '../state/library-data';
 import { useWorkspace } from '../../workspace';
-import { NodeLinkGate } from '../../workspace/components/NodeLinkGate';
 import { useSpaceLocation } from '../../spaces';
 import { LibraryLayout } from '../components/LibraryLayout';
 import { LibraryPage } from '../components/LibraryPage';
@@ -121,13 +120,13 @@ export function LibraryRoutes() {
  * `useSpaceLocation`, the one reader: the route's param only makes the route
  * match. A name that is no space this person can open goes home, like any
  * other stale link. The space's root is its page. A path inside it is a
- * skill's page, a tool's page or the file itself (`WorkspaceItemRoute`). An
- * id address (`?node=`) is taken on to the page it names first.
+ * skill's page, a tool's page or the file itself (`WorkspaceItemRoute`),
+ * which also reads an id in place of the path.
  */
 function SpaceRoute() {
   const here = useSpaceLocation();
   if (!here) return <Navigate to={LIBRARY_ROOT} replace />;
-  return <NodeLinkGate>{here.inside === '' ? <SpacePage space={here.space} /> : <WorkspaceItemRoute />}</NodeLinkGate>;
+  return here.inside === '' ? <SpacePage space={here.space} /> : <WorkspaceItemRoute />;
 }
 
 /** `skills/:name` → the skill's own address (its SKILL.md). */

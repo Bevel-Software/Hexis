@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DEFAULT_BRANCH, PLUGINS_DIR, SKILLS_DIR, pathUnderRoot, type FileTreeEntry } from '@bevel-software/platform-shared';
-import { libraryUploadTarget, useWorkspace, checkoutRoot, useMergedWorkspaceTree } from '../../workspace';
+import {
+  fileHasAddress,
+  libraryUploadTarget,
+  useAddressedFile,
+  useWorkspace,
+  checkoutRoot,
+  useMergedWorkspaceTree,
+} from '../../workspace';
 import { useSpaceLocation } from '../../spaces';
 import { Puzzle } from 'lucide-react';
 import {
@@ -101,9 +108,10 @@ export function RootFolderTree({
   // The file the address names, as this tree's rows are named: a file of a
   // space, on the default branch the tree draws. Any other address (the
   // index, a lens, a plugin page, a draft) names no row, so none is current.
+  // The address may name the file by its id: the row is the file's path.
   const here = useSpaceLocation();
-  const onScreen =
-    here && here.inside !== '' && here.branch === DEFAULT_BRANCH ? here.workspaceRelativePath : null;
+  const addressed = useAddressedFile();
+  const onScreen = here && addressed.path !== '' && here.branch === DEFAULT_BRANCH ? addressed.path : null;
   // The item on screen now. A delete lands seconds after it was asked, so it
   // reads this, not the render's value; null once this tree is gone.
   const onScreenRef = useRef<string | null>(null);
@@ -118,6 +126,8 @@ export function RootFolderTree({
     () => ({
       activePath: onScreen,
       open: (path) => navigate(urlForWorkspaceFile(path)),
+      // A file in no space has no address: its row would lead nowhere.
+      hasAddress: (path) => fileHasAddress(DEFAULT_BRANCH, path),
       // The delete took the item on screen: Skills & Tools, replacing its
       // entry, with a catalog that no longer lists it.
       leave: (deleted) => {

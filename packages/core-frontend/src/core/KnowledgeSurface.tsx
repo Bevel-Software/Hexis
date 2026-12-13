@@ -4,7 +4,6 @@ import { FileExplorer } from '../modules/workspace/components/FileExplorer';
 import type { GivenNode } from '../modules/workspace';
 import { FileViewer } from '../modules/workspace/components/FileViewer';
 import { FileRoute } from '../modules/workspace/components/FileRoute';
-import { NodeLinkGate } from '../modules/workspace/components/NodeLinkGate';
 import { OpenChangeRequestsProvider } from '../modules/workspace/state/open-change-requests';
 import { AppLayout } from '../modules/layout/components/AppLayout';
 import { PaneControllerContext } from '../modules/layout/state/layout.context';
@@ -112,8 +111,8 @@ function given(node: ReactNode): GivenNode | undefined {
  * ranks it above `:space`: where a space has taken the name of such a page,
  * the page keeps the address and the space's files cannot be opened by
  * theirs. `FileRoute` reads the space from the address itself (the route
- * param is only what makes the route match), and the gate around it takes
- * an id address (`?node=`) on to the page it names.
+ * param is only what makes the route match), and the file from the id or
+ * the path that follows it.
  */
 function ViewerRoutes() {
   const registry = useAppRegistry();
@@ -122,14 +121,8 @@ function ViewerRoutes() {
       {registry.viewerRoutes.map((r) => (
         <Route key={r.path} path={r.path} element={r.element} />
       ))}
-      <Route path=":space/*" element={SPACE_FILE} />
+      <Route path=":space/*" element={<FileRoute />} />
       <Route path="*" element={<FileViewer />} />
     </Routes>
   );
 }
-
-const SPACE_FILE = (
-  <NodeLinkGate>
-    <FileRoute />
-  </NodeLinkGate>
-);

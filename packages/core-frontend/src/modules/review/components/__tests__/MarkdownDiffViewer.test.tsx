@@ -105,13 +105,13 @@ describe('MarkdownDiffViewer', () => {
     });
 
     it("carry the target the caller resolves: the new tab's address, target=_blank, rel=noopener", () => {
-      const nodeIdLinkTarget = vi.fn(() => ({ href: '/knowledge/KnowledgeBase?node=order-intake', newTab: true }));
+      const nodeIdLinkTarget = vi.fn(() => ({ href: '/knowledge/KnowledgeBase/order-intake', newTab: true }));
       render(
         <MarkdownDiffViewer payload={withIdLink} onOpenNodeId={vi.fn()} nodeIdLinkTarget={nodeIdLinkTarget} />,
       );
       const link = screen.getByRole('link', { name: 'the process' });
       expect(nodeIdLinkTarget).toHaveBeenCalledWith('order-intake');
-      expect(link).toHaveAttribute('href', '/knowledge/KnowledgeBase?node=order-intake');
+      expect(link).toHaveAttribute('href', '/knowledge/KnowledgeBase/order-intake');
       expect(link).toHaveAttribute('target', '_blank');
       expect(link).toHaveAttribute('rel', 'noopener');
     });

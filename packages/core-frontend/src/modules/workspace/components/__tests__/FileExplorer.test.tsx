@@ -13,7 +13,7 @@ import {
   type WorkspaceContextValue,
 } from '../../state/workspace.context';
 import { makeWorkspaceFixture } from '../../__tests__/testFixtures';
-import { configureSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
 import { GitContext, type GitContextValue } from '../../../git';
 import { AuthContext, type AuthContextValue } from '../../../auth';
 import { OpenChangeRequestsContext } from '../../state/open-change-requests.context';
@@ -154,6 +154,14 @@ const kbPath = (p: string): string => `${KB_DIR}/${p}`;
  * which hold only what lies under `KnowledgeBase/`, `Skills/` and `Plugins/`.
  */
 const WHOLE_REPOSITORY = spaceFixture({ id: 'sp-all', name: 'Everything', folder: '' });
+
+// Most fixtures here lay their folders at the checkout's root, outside the
+// three named roots. A file in no space has no address and no row, so the
+// suite stands on a space that is the whole repository as well. A test about
+// files in no space says the three named ones alone.
+beforeEach(() => {
+  configureSpaces([...firstSpaces(), WHOLE_REPOSITORY]);
+});
 
 function makeAuth(user: AuthUser | null = null): AuthContextValue {
   return {
@@ -1020,20 +1028,37 @@ describe('FileExplorer: a file click navigates this tab', () => {
     open.mockRestore();
   });
 
-  it('goes nowhere for a file that lies in no space: it has no address', async () => {
-    // The suite's spaces are the three named roots; this checkout has none of them.
+  it('leaves out a file that lies in no space: it has no address, so its row would do nothing', async () => {
+    // The three named roots alone. `Legal/` is a stray folder beside them, in none.
+    configureSpaces(firstSpaces());
     renderExplorer({
       fileTree: {
         name: '.',
         relativePath: '.',
         type: 'directory',
-        children: [{ name: 'Plan.md', relativePath: 'Plan.md', type: 'file' }],
+        children: [
+          {
+            name: 'KnowledgeBase',
+            relativePath: 'KnowledgeBase',
+            type: 'directory',
+            children: [{ name: 'Plan.md', relativePath: 'KnowledgeBase/Plan.md', type: 'file' }],
+          },
+          {
+            name: 'Legal',
+            relativePath: 'Legal',
+            type: 'directory',
+            children: [{ name: 'Terms.md', relativePath: 'Legal/Terms.md', type: 'file' }],
+          },
+        ],
       },
-      initialEntries: ['/knowledge'],
+      initialEntries: ['/knowledge/KnowledgeBase'],
     });
-    await userEvent.setup().click(screen.getByText('Plan.md'));
-    expect(screen.getByTestId('location-pathname').textContent).toBe('/knowledge');
-    expect(screen.getByTestId('location-navigation-type').textContent).toBe('POP');
+    const user = userEvent.setup();
+    await user.click(screen.getByText('Legal'));
+    // The folder is there and opens, and says it holds nothing to open.
+    expect(screen.queryByText('Terms.md')).not.toBeInTheDocument();
+    await user.click(screen.getByText('Plan.md'));
+    expect(screen.getByTestId('location-pathname').textContent).toBe('/knowledge/KnowledgeBase/Plan.md');
   });
 });
 

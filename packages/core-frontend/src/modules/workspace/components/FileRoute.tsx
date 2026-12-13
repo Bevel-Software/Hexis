@@ -5,12 +5,20 @@ import { WorkspaceApiError } from '../services/workspace.api';
 import { useGit } from '../../git';
 import { readPersistedTabs } from '../utils/tab-persistence';
 import { syncFileTraceFlag, traceFiles } from '../utils/file-trace';
-import { KNOWLEDGE_HOME, useFileNav } from '../routing/kb-routes';
-import { Banner, Button, Surface } from '../../../shared/components';
+import {
+  KNOWLEDGE_HOME,
+  fetchNodeId,
+  kbFileUrl,
+  rememberNode,
+  useAddressedFile,
+  useFileNav,
+} from '../routing/kb-routes';
+import { Banner, Button, Surface, useLatestRef } from '../../../shared/components';
 import { FileViewer } from './FileViewer';
+import { appHostingPath, useRootClaims } from '../../../core/registry';
 import { ErrorScreen } from './ErrorScreen';
 import { DeletedFileNotice } from './DeletedFileNotice';
-import { addressInSpace, branchLabel, useSpaceLocation } from '../../spaces';
+import { addressInSpace, branchLabel, isIdSegment, useSpaceLocation } from '../../spaces';
 
 type SyncError =
   | { kind: 'dirty'; current: string; target: string; dirtyFilenames: string[] }
@@ -22,23 +30,33 @@ type SyncError =
   | null;
 
 /**
- * The file an address names, in the viewer: `/knowledge/<Space>/<path>`, or
+ * The file an address names, in the viewer: `/knowledge/<Space>/<id>` for a
+ * file that has an id, `/knowledge/<Space>/<path>` for one that has none, or
  * the same under Skills & Tools (`WorkspaceItemRoute` draws it there for a
  * file that is no skill's or tool's page). The address is read by
- * `useSpaceLocation` and by nothing else here: it gives the branch to stand
- * on (the space's default branch, or the draft the address names) and the
- * workspace path of the file. With no path it is the space with no file open.
+ * `useSpaceLocation` and `useAddressedFile` and by nothing else here: they
+ * give the branch to stand on (the space's default branch, or the draft the
+ * address names) and the workspace path of the file. With no path it is the
+ * space with no file open.
+ *
+ * A file under a root an app claims (`AppDef.roots`) is opened in that app by
+ * its path address, so its path is never replaced by its id, and an id
+ * address that names it is replaced by its path address.
  */
 export function FileRoute() {
   const navigate = useNavigate();
   const location = useLocation();
   const here = useSpaceLocation();
+  const addressed = useAddressedFile({ correct: true });
+  const claims = useRootClaims();
   // Empty when the address names no space this person can open: every effect
   // below waits on it, and the route leaves for the home page at the end.
   const branchFromUrl = here?.branch ?? '';
   // The file the tab system loads: the workspace path the address names, or
-  // none at the root of a space.
-  const pathFromUrl = here && here.inside !== '' ? here.workspaceRelativePath : '';
+  // none at the root of a space. Empty too while an id is being resolved, so
+  // the id is never loaded as the path it also spells.
+  const pathFromUrl = addressed.path;
+  const namesAFile = !!here && here.inside !== '';
 
   const workspace = useWorkspace();
   const git = useGit();
@@ -71,6 +89,56 @@ export function FileRoute() {
     setPersistenceBranch,
     dirtyTabFilenames,
   } = workspace;
+
+  // ── An id address for a hosted file → its path address ───────────────────
+  // The path address is the one that opens the file in the app hosting its
+  // root. The id address would keep it here. Same entry, same state and query.
+  const hostedPath =
+    addressed.id !== null && appHostingPath(claims, addressed.path, workspace.kbDirName)
+      ? addressed.path
+      : null;
+  useEffect(() => {
+    if (!hostedPath) return;
+    const pathAddress = kbFileUrl(branchFromUrl, hostedPath);
+    if (pathAddress === null) return;
+    navigate(pathAddress + location.search + location.hash, { replace: true, state: location.state });
+  }, [hostedPath, branchFromUrl, navigate, location.search, location.hash, location.state]);
+
+  // ── A path address → the file's id address ───────────────────────────────
+  // Once the file is the active tab, its id is asked and the path in the
+  // address is replaced by it. A file with no id keeps its path address.
+  // An address already by id does nothing, so this cannot go back and forth.
+  // It waits for `openFilePath` so the tab already open is the one reused.
+  //
+  // The swap is the SAME history entry under its canonical name, so it keeps
+  // the entry's router state: a `startEditing` request not yet acted on must
+  // survive it. Read through a ref at the moment of the swap, so a request
+  // the viewer has consumed in the meantime is not put back. The query rides
+  // along for the same reason: it is the entry's view (`?fullscreen=1`) and
+  // its draft (`?draft=`).
+  const routerStateRef = useLatestRef<unknown>(location.state);
+  const searchRef = useLatestRef(location.search);
+  const hereSpace = here?.space ?? null;
+  const addressedById = addressed.id !== null || addressed.resolving;
+  useEffect(() => {
+    if (addressedById || !hereSpace || !pathFromUrl || !branchFromUrl) return;
+    if (appHostingPath(claims, pathFromUrl, workspace.kbDirName)) return;
+    if (openFilePath !== pathFromUrl) return;
+    let cancelled = false;
+    (async () => {
+      const nodeId = await fetchNodeId(branchFromUrl, pathFromUrl);
+      if (cancelled || !nodeId || !isIdSegment(nodeId)) return;
+      // The id address is about to ask which file this id is: it is this one.
+      rememberNode(branchFromUrl, nodeId, pathFromUrl);
+      navigate(addressInSpace(hereSpace, nodeId) + searchRef.current + location.hash, {
+        replace: true,
+        state: routerStateRef.current,
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [addressedById, hereSpace, pathFromUrl, branchFromUrl, openFilePath, location.hash, navigate, routerStateRef, searchRef, claims, workspace.kbDirName]);
 
   // ── Branch sync + hydrate + URL → state (forward direction) ──────────────
 
@@ -435,6 +503,14 @@ export function FileRoute() {
     workspaceBranch === branchFromUrl;
 
   /**
+   * An id whose file is not known yet: `pathFromUrl` is empty, so there is no
+   * path to compare and `viewerShowsTarget` is false by construction. A file
+   * already on screen must not be covered by a loading screen for that, so
+   * while an id resolves, only true blankness counts as loading.
+   */
+  const resolvingId = addressed.resolving;
+
+  /**
    * Someone else deleted the file on screen (`OpenTab.deletedBy`): its tab
    * stays, and the page says so in its place until the person closes it.
    * Ahead of the loading state, which a marked tab whose bytes were
@@ -453,9 +529,9 @@ export function FileRoute() {
     !unknownBranch &&
     !bootstrapFailure &&
     !statusUnknown &&
-    pathFromUrl !== '' &&
-    !viewerShowsTarget
-      ? pathFromUrl
+    namesAFile &&
+    (resolvingId ? viewerIsBlank : !viewerShowsTarget)
+      ? pathFromUrl || (here?.inside ?? '')
       : null;
 
   const screen =

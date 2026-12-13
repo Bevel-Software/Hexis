@@ -1,18 +1,20 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react';
-import { Box, Check, ChevronRight, GitBranch } from 'lucide-react';
+import { Box, Check, ChevronRight, Folder, GitBranch } from 'lucide-react';
 import { Badge, Banner, Button, Dialog, TextField } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
 import {
   createSpace,
   listConnectedRepositories,
+  readRepositoryContents,
   type ConnectedRepositories,
   type CreateSpaceRequest,
+  type RepositoryContents,
   type SpaceApp,
   type SpaceSummary,
   type SpaceSyncDirection,
 } from '../services/spaces.api';
 import { useSpaces } from '../state/spaces-context';
-import { Optional, SPACE_INPUT, SpaceFieldRow, SyncDirectionField } from './MirrorSyncFields';
+import { Optional, SPACE_INPUT, SPACE_SELECT, SpaceFieldRow, SyncDirectionField } from './MirrorSyncFields';
 import { DEFAULT_MIRROR_SYNC, lastSegment, repositoryLabel } from '../utils/mirror-sync';
 import { ChoiceCard, SpaceLine } from './space-parts';
 
@@ -57,6 +59,12 @@ export function NewSpaceDialog({ app, onClose, onCreated }: NewSpaceDialogProps)
   const [url, setUrl] = useState('');
   // Whether the repository was picked from the organisation: it then needs no token.
   const [picked, setPicked] = useState(false);
+  // The picked repository as `owner/name`, and the branch chosen for it. Null: its default branch.
+  const [pickedName, setPickedName] = useState('');
+  const [pickedBranch, setPickedBranch] = useState<string | null>(null);
+  const [contents, setContents] = useState<{ key: string; repository: string; value: RepositoryContents | null } | null>(
+    null,
+  );
   const [token, setToken] = useState('');
   const [branch, setBranch] = useState('');
   const [folder, setFolder] = useState('');
@@ -81,6 +89,35 @@ export function NewSpaceDialog({ app, onClose, onCreated }: NewSpaceDialogProps)
     };
   }, []);
 
+  // What the picked repository holds, tagged with the question it answers
+  // (`contentsKey`). `value: null`: the server could not say, and the folder
+  // and the branch are asked for in text fields.
+  const contentsKey = picked && step === 'what' ? `${pickedName}\n${pickedBranch ?? ''}` : null;
+  useEffect(() => {
+    if (contentsKey === null) return;
+    let gone = false;
+    void readRepositoryContents(pickedName, pickedBranch ?? undefined).then((value) => {
+      if (gone) return;
+      setContents({ key: contentsKey, repository: pickedName, value });
+      if (value === null) {
+        // The text field takes over with the branch the person had chosen.
+        if (pickedBranch) setBranch(pickedBranch);
+        return;
+      }
+      // A folder the other branch does not have cannot stay chosen.
+      setFolder((chosen) => (value.folders.some((f) => f.folder === chosen) ? chosen : ''));
+    });
+    return () => {
+      gone = true;
+    };
+  }, [contentsKey, pickedName, pickedBranch]);
+  // The last answer for this repository. Kept on screen while another branch is read.
+  const answered = picked && contents?.repository === pickedName ? contents : null;
+  const reading = contentsKey !== null && contents?.key !== contentsKey;
+  const picker = answered?.value ?? null;
+  // The branch the space will mirror: the one chosen, or the one the server read (the default).
+  const mirroredBranch = picker ? (pickedBranch ?? picker.branch) : branch.trim();
+
   const name = typedName ?? (mirror ? lastSegment(folder.trim() || url) : '');
   const manual = connected !== null && (!connected.connected || pasting);
   const organisation = connected?.repositories[0]?.fullName.split('/')[0] ?? '';
@@ -100,7 +137,7 @@ export function NewSpaceDialog({ app, onClose, onCreated }: NewSpaceDialogProps)
         url: url.trim(),
         // Left out when empty: a repository of the connected organisation needs no token of its own.
         ...(!picked && token ? { token } : {}),
-        ...(branch.trim() ? { branch: branch.trim() } : {}),
+        ...(mirroredBranch ? { branch: mirroredBranch } : {}),
         ...(folder.trim() ? { folder: folder.trim() } : {}),
         syncDirection: direction,
       };
@@ -209,6 +246,9 @@ export function NewSpaceDialog({ app, onClose, onCreated }: NewSpaceDialogProps)
               onClick={() => {
                 setUrl(repository.url);
                 setPicked(true);
+                setPickedName(repository.fullName);
+                setPickedBranch(null);
+                setBranch('');
                 setFolder('');
                 go('what');
               }}
@@ -283,35 +323,101 @@ export function NewSpaceDialog({ app, onClose, onCreated }: NewSpaceDialogProps)
         </SpaceLine>
         <h3 className="mb-1 mt-4 text-body font-semibold leading-normal text-ink">What becomes the space</h3>
         <p className={HINT}>One repository can feed several spaces, one per folder.</p>
-        <SpaceFieldRow
-          label={
-            <>
-              Folder
-              <Optional />
-            </>
-          }
-          htmlFor={folderId}
-        >
-          <TextField
-            id={folderId}
-            className={cn(SPACE_INPUT, 'font-mono')}
-            autoFocus
-            placeholder="Leave empty to mirror the whole repository"
-            value={folder}
-            disabled={busy}
-            onChange={(e) => setFolder(e.target.value)}
-          />
-        </SpaceFieldRow>
-        <SpaceFieldRow label="Branch" htmlFor={branchId}>
-          <TextField
-            id={branchId}
-            className={cn(SPACE_INPUT, 'font-mono')}
-            placeholder="main"
-            value={branch}
-            disabled={busy}
-            onChange={(e) => setBranch(e.target.value)}
-          />
-        </SpaceFieldRow>
+        {picker ? (
+          <>
+            <div
+              role="radiogroup"
+              aria-label="What becomes the space"
+              aria-busy={reading}
+              className={cn(
+                'mb-3 flex max-h-[230px] flex-col gap-px overflow-auto rounded-md border border-line p-1',
+                reading && 'opacity-60',
+              )}
+            >
+              {picker.folders.map((entry) => {
+                const on = entry.folder === folder;
+                return (
+                  <button
+                    key={entry.folder}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    disabled={busy || reading}
+                    className={cn(
+                      'flex w-full items-center gap-1.5 rounded-sm px-2.5 py-1.5 text-left text-ui transition-colors',
+                      on ? 'bg-hover font-semibold text-ink' : 'text-ink-muted hover:bg-hover hover:text-ink',
+                    )}
+                    onClick={() => setFolder(entry.folder)}
+                  >
+                    {entry.folder === '' ? (
+                      <GitBranch size={14} className="flex-none text-ink-faint" aria-hidden="true" />
+                    ) : (
+                      <Folder size={14} className="flex-none text-ink-faint" aria-hidden="true" />
+                    )}
+                    <span className="min-w-0 flex-1 truncate">{entry.folder || 'The whole repository'}</span>
+                    {/* Said, not refused: one folder can feed more than one space. */}
+                    {entry.space !== null && (
+                      <span className="flex-none whitespace-nowrap text-meta font-normal text-ink-faint">
+                        {`Already the space ${entry.space}`}
+                      </span>
+                    )}
+                    {on && <Check size={14} className="flex-none" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
+            <SpaceFieldRow label="Branch" htmlFor={branchId}>
+              <select
+                id={branchId}
+                className={SPACE_SELECT}
+                value={pickedBranch ?? picker.branch}
+                disabled={busy || reading}
+                onChange={(e) => setPickedBranch(e.target.value)}
+              >
+                {/* The branch being read is listed before its answer says so. */}
+                {[...new Set([...picker.branches, pickedBranch ?? picker.branch])].map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </SpaceFieldRow>
+          </>
+        ) : reading && answered === null ? (
+          <p className={HINT}>Reading the repository…</p>
+        ) : (
+          <>
+            <SpaceFieldRow
+              label={
+                <>
+                  Folder
+                  <Optional />
+                </>
+              }
+              htmlFor={folderId}
+            >
+              <TextField
+                id={folderId}
+                className={cn(SPACE_INPUT, 'font-mono')}
+                autoFocus
+                placeholder="Leave empty to mirror the whole repository"
+                value={folder}
+                disabled={busy}
+                onChange={(e) => setFolder(e.target.value)}
+              />
+            </SpaceFieldRow>
+            <SpaceFieldRow label="Branch" htmlFor={branchId}>
+              <TextField
+                id={branchId}
+                className={cn(SPACE_INPUT, 'font-mono')}
+                placeholder="main"
+                value={branch}
+                disabled={busy}
+                onChange={(e) => setBranch(e.target.value)}
+              />
+            </SpaceFieldRow>
+          </>
+        )}
         <SyncDirectionField value={direction} onChange={setDirection} disabled={busy} />
         <SpaceFieldRow label="Space name" htmlFor={nameId}>
           <TextField

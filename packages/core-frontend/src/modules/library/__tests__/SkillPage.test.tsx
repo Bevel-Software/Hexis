@@ -1757,7 +1757,7 @@ describe('SkillPage: links and images in the file', () => {
   // An id is opened on a space of the repository the file was read from. The
   // page is mounted here at its by-name address, which names no space, so
   // that is the first space of the repository.
-  const PLAN_NODE_URL = '/knowledge/KnowledgeBase?node=plan-node#goal';
+  const PLAN_NODE_URL = '/knowledge/KnowledgeBase/plan-node#goal';
 
   it('opens a link to another file in a new tab, as the file it names, on the default branch', async () => {
     // Decoded: the page used to resolve the href undecoded, so a link written

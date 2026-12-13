@@ -24,7 +24,7 @@ import { Toolbar } from '../modules/toolbar/components/Toolbar';
 import { DemoBanner } from '../modules/layout/components/DemoBanner';
 import { ReadOnlyBanner } from '../modules/layout/components/ReadOnlyBanner';
 import { OpenChangeRequestsProvider } from '../modules/workspace/state/open-change-requests';
-import { KNOWLEDGE_HOME } from '../modules/workspace/routing/kb-routes';
+import { KNOWLEDGE_HOME, findNode, kbNodeUrlOfFile } from '../modules/workspace/routing/kb-routes';
 import { CONNECT_TOOLS_PATH } from '../modules/library';
 import {
   LayoutContext,
@@ -80,7 +80,15 @@ import { LIBRARY_ROOT, isLibraryLocation } from '../modules/library/routes/libra
 import { EmbedView } from '../modules/embed/components/EmbedView';
 import { EmbedLinkPage } from '../modules/embed/components/EmbedLinkPage';
 import { ConfirmProvider } from '../shared/components';
-import { addressOfOldLink, isInFirstRepository, spaceSettingsIdOf, useSpaceLocation, useSpaces } from '../modules/spaces';
+import {
+  addressOfOldLink,
+  defaultBranchOfEachRepository,
+  idOfOldLink,
+  isInFirstRepository,
+  spaceSettingsIdOf,
+  useSpaceLocation,
+  useSpaces,
+} from '../modules/spaces';
 import { SpacesProvider } from '../modules/spaces/components/SpacesProvider';
 import { SpaceSettingsRoute } from '../modules/spaces/components/SpaceSettingsRoute';
 
@@ -415,13 +423,35 @@ function OnceSpacesAnswered({ children }: { children: ReactNode }) {
  * The one address from before spaces that is still read: a file's old
  * address, `/workspace/<branch>/<kb folder>/<TopFolder>/<rest>`. It leaves,
  * as a REPLACE, for the space called `<TopFolder>` (see `addressOfOldLink`),
- * with its query and fragment. Anything else under that prefix goes home.
+ * with its query and fragment. The links people copied were by id,
+ * `/workspace/<branch>/<id>`: the id is resolved on the default branches and
+ * the link leaves for the file's id address there. Anything else under that
+ * prefix, and an id nobody has, goes home.
  */
 function OldFileLinkRedirect() {
   const { pathname, search, hash } = useLocation();
   // Without the one segment this route answers.
   const rest = pathname.split('/').filter(Boolean).slice(1).join('/');
-  return <Navigate to={addressOfOldLink(rest, search, hash) ?? KNOWLEDGE_HOME} replace />;
+  const id = idOfOldLink(rest);
+  // Where the id leads, once the server has said. Tagged with the id it is for.
+  const [found, setFound] = useState<{ id: string; to: string } | null>(null);
+  useEffect(() => {
+    if (id === null) return;
+    let cancelled = false;
+    // Any default branch to start from: the others are asked after it.
+    const [first] = defaultBranchOfEachRepository();
+    void (first ? findNode(first, id) : Promise.resolve(null)).then((place) => {
+      if (cancelled) return;
+      const address = place ? kbNodeUrlOfFile(place.branch, place.path, id) : null;
+      setFound({ id, to: address === null ? KNOWLEDGE_HOME : `${address}${search}${hash}` });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [id, search, hash]);
+  if (id === null) return <Navigate to={addressOfOldLink(rest, search, hash) ?? KNOWLEDGE_HOME} replace />;
+  if (found?.id !== id) return null;
+  return <Navigate to={found.to} replace />;
 }
 
 /**

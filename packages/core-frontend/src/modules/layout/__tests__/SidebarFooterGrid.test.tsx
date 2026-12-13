@@ -152,7 +152,6 @@ async function renderSidebarAt(width: number) {
               ownedCount={2}
               ownedAttention={0}
               teams={[{ name: 'Engineering', count: 4, urgent: 0 }]}
-              onCreatePlugin={() => {}}
             />
           </SidebarFrame>
         </GitContext.Provider>

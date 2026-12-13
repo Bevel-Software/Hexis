@@ -1,13 +1,9 @@
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
 import { File, Folder, Star, Wrench } from 'lucide-react';
 import { Badge } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
-import type { ReachableSpace } from '../../spaces';
-import { SpaceSourcePill } from '../../spaces/components/space-parts';
 import type { LibraryItem } from '../state/library-data';
-import { pathForSpace } from '../routes/library-paths';
-import { countsLine, type RowKind } from '../utils/row-kind';
+import type { RowKind } from '../utils/row-kind';
 import { StatusDot } from './StatusDot';
 
 const ICONS: Record<RowKind, typeof Star> = { skill: Star, tool: Wrench, folder: Folder, file: File };
@@ -27,28 +23,6 @@ export function ListHeading({ children, count, className }: { children: ReactNod
       <span className={SECTION_LABEL}>{children}</span>
       <span className="text-meta text-ink-faint">{count}</span>
     </div>
-  );
-}
-
-/** One space on Everything and Owned by me: its name, what it is for, where it is kept and what it holds. */
-export function SpaceCard({ space, skills, tools }: { space: ReachableSpace; skills: number; tools: number }) {
-  return (
-    <Link
-      to={pathForSpace(space)}
-      className="mb-2 flex items-center gap-3 rounded-lg border border-line bg-surface px-[18px] py-3.5 shadow-card transition-colors hover:border-line-strong hover:bg-surface-hover"
-    >
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-strong font-semibold text-ink">{space.name}</span>
-        {space.description && <span className="block truncate text-detail text-ink-muted">{space.description}</span>}
-      </span>
-      {space.owned && (
-        <Badge tone="outline" size="xs" className="flex-none uppercase">
-          Owner
-        </Badge>
-      )}
-      <SpaceSourcePill space={space} mirrorsOnly />
-      <span className="flex-none whitespace-nowrap text-meta text-ink-faint">{countsLine(skills, tools)}</span>
-    </Link>
   );
 }
 

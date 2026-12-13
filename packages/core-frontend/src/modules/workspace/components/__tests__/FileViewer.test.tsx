@@ -1768,7 +1768,8 @@ describe('FileViewer: nothing open', () => {
    * scope to — the whole tree is the knowledge, and reading none of it because
    * a folder is missing would be the wrong answer.
    */
-  it('reads the whole tree when there are no named roots', async () => {
+  it('suggests no page that lies in no space: it has no address to open', async () => {
+    // The spaces here are the three named roots. A page beside them is in none.
     render(
       <ViewerHarness
         filePath={null}
@@ -1778,11 +1779,18 @@ describe('FileViewer: nothing open', () => {
           type: 'directory',
           children: [
             { name: 'Charter.md', relativePath: 'knowledge-base/Charter.md', type: 'file' },
+            {
+              name: 'KnowledgeBase',
+              relativePath: 'knowledge-base/KnowledgeBase',
+              type: 'directory',
+              children: [{ name: 'Welcome.md', relativePath: 'knowledge-base/KnowledgeBase/Welcome.md', type: 'file' }],
+            },
           ],
         })}
       />,
     );
-    expect(await screen.findByRole('button', { name: /Charter/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Welcome/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Charter/ })).not.toBeInTheDocument();
   });
 });
 

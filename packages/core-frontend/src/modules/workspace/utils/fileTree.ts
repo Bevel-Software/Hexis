@@ -114,13 +114,22 @@ const isAccessRulesFile = (entry: FileTreeEntry): boolean => isAccessRulesPath(e
  *
  * Fewer than `limit` — including none at all — is a legitimate answer for a
  * knowledge base that is still empty; the caller says so rather than padding.
+ *
+ * `canOpen` says whether the caller can open a page: one it cannot (a file
+ * in no space has no address) is not offered, and does not count to `limit`.
  */
 export function suggestedPages(
   tree: FileTreeEntry | null,
   kbDirName: string | null,
   limit: number,
+  canOpen: (path: string) => boolean = () => true,
 ): FileTreeEntry[] {
-  return walkKnowledge(tree, kbDirName, (entry) => READABLE_PAGE.test(entry.name), limit);
+  return walkKnowledge(
+    tree,
+    kbDirName,
+    (entry) => READABLE_PAGE.test(entry.name) && canOpen(entry.relativePath),
+    limit,
+  );
 }
 
 /**

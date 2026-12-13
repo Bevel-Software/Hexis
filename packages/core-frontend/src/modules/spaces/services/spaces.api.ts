@@ -206,6 +206,59 @@ export async function listConnectedRepositories(): Promise<ConnectedRepositories
   }
 }
 
+/** A folder at the root of a repository, for the New space dialog's picker. */
+export interface RepositoryFolder {
+  /** The folder's name. `''` is the whole repository. */
+  folder: string;
+  /** The name of the space that mirrors this folder already, or null. */
+  space: string | null;
+}
+
+/** What a repository of the connected organisation holds, read on one branch. */
+export interface RepositoryContents {
+  defaultBranch: string;
+  /** The branch the folders were read on: the one asked for when the repository has it, else its default. */
+  branch: string;
+  /** The branches a space can mirror. One only for a repository this deployment mirrors already. */
+  branches: string[];
+  /** The whole repository first (`folder: ''`), then each folder at its root. */
+  folders: RepositoryFolder[];
+}
+
+/**
+ * The branches of a repository of the connected organisation and the folders
+ * at its root, on `branch` or else on its default branch. `fullName` is
+ * `owner/name`. Never throws: a server without the route, a refusal and an
+ * unreadable answer are all null, and the dialog asks for the folder and the
+ * branch in text fields as it did before.
+ */
+export async function readRepositoryContents(fullName: string, branch?: string): Promise<RepositoryContents | null> {
+  try {
+    const [owner = '', name = ''] = fullName.split('/');
+    const query = branch ? `?branch=${encodeURIComponent(branch)}` : '';
+    const res = await authFetch(
+      `/api/spaces/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(name)}${query}`,
+    );
+    if (!res.ok) return null;
+    const body = (await res.json()) as Partial<RepositoryContents> | null;
+    if (!body || typeof body.branch !== 'string' || !Array.isArray(body.folders)) return null;
+    const folders = body.folders
+      .filter((f) => f && typeof f.folder === 'string')
+      .map((f) => ({ folder: f.folder, space: typeof f.space === 'string' ? f.space : null }));
+    const listed = Array.isArray(body.branches) ? body.branches.filter((b) => typeof b === 'string') : [];
+    return {
+      defaultBranch: typeof body.defaultBranch === 'string' ? body.defaultBranch : body.branch,
+      branch: body.branch,
+      // The branch that was read is always one that can be chosen.
+      branches: listed.includes(body.branch) ? listed : [body.branch, ...listed],
+      // The whole repository is always the first choice, whatever the answer left out.
+      folders: folders[0]?.folder === '' ? folders : [{ folder: '', space: null }, ...folders.filter((f) => f.folder !== '')],
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function createSpace(request: CreateSpaceRequest): Promise<SpaceSummary> {
   const res = await authFetch('/api/spaces', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(request) });
   return spaceOf((await handleApiResponse<{ space: SpaceSummary }>(res)).space);

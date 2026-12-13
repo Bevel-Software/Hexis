@@ -2,7 +2,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom';
 import type { ReactNode } from 'react';
+
+// The server, for the two routes that say which file an id is, so a test can
+// say a file HAS an id without a backend.
+const apiMock = vi.hoisted(() => ({ authFetch: vi.fn() }));
+vi.mock('../../../../lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../lib/api')>()),
+  authFetch: apiMock.authFetch,
+}));
 import type { WorkingTreeStatus } from '@bevel-software/platform-shared';
+import { nodeRoutes } from '../../../../__tests__/node-ids';
+import { AppRegistryContext, makeRegistry, type AppDef } from '../../../../core/registry';
 import { FileRoute } from '../FileRoute';
 import { WorkspaceApiError } from '../../services/workspace.api';
 import { GitContext, type GitContextValue } from '../../../git';
@@ -156,6 +166,10 @@ function renderAt(
   opts: {
     git?: GitContextValue;
     workspace?: WorkspaceContextValue;
+    /** Router state on the first entry, as a navigation would have left it. */
+    state?: unknown;
+    /** Apps in the registry: the ones whose `roots` claim top-level folders. */
+    apps?: AppDef[];
     /** The page the history holds before `url`, for Back to return to. */
     from?: string;
   } = {},
@@ -187,23 +201,33 @@ function renderAt(
     logout: () => {},
   };
 
+  const registry = makeRegistry({ apps: opts.apps ?? [] });
   function Tree({ children }: { children: ReactNode }) {
     return (
-      <AuthContext.Provider value={auth}>
-        <WorkspaceContext.Provider value={workspace}>
-          <GitContext.Provider value={git}>
-            {children}
-          </GitContext.Provider>
-        </WorkspaceContext.Provider>
-      </AuthContext.Provider>
+      <AppRegistryContext.Provider value={registry}>
+        <AuthContext.Provider value={auth}>
+          <WorkspaceContext.Provider value={workspace}>
+            <GitContext.Provider value={git}>
+              {children}
+            </GitContext.Provider>
+          </WorkspaceContext.Provider>
+        </AuthContext.Provider>
+      </AppRegistryContext.Provider>
     );
   }
 
+  const [pathname, search = ''] = url.split('?');
   const tree = () => (
-    <MemoryRouter initialEntries={[...(opts.from === undefined ? [] : [opts.from]), url]}>
+    <MemoryRouter
+      initialEntries={[
+        ...(opts.from === undefined ? [] : [opts.from]),
+        opts.state === undefined ? url : { pathname, search: search && `?${search}`, state: opts.state },
+      ]}
+    >
       <Tree>
         <Routes>
           <Route path="/knowledge/:space/*" element={<FileRoute />} />
+          <Route path="/skills-and-tools/:space/*" element={<FileRoute />} />
           <Route path="/knowledge" element={<div>Knowledge home</div>} />
         </Routes>
         <LocationProbe />
@@ -232,9 +256,175 @@ function renderAt(
 /** Let every pending microtask and effect settle, to assert something did NOT happen. */
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 
+/** Says which ids the server has, per branch. With none said, no file has an id. */
+function serve(nodes: Record<string, Record<string, string>>) {
+  const routes = nodeRoutes(nodes);
+  apiMock.authFetch.mockImplementation(routes.authFetch);
+  return routes;
+}
+
 beforeEach(() => {
   // The first spaces are read on `main` in this suite: `alice/draft` is a draft of the same repository.
   configureSpaces([...firstSpaces('main'), HANDBOOK]);
+  serve({});
+});
+
+/**
+ * A file that has an id is named by it: `/knowledge/<Space>/<id>`. Opened by
+ * its path, the address is swapped for that one once the id is known. Each
+ * test names a file of its own, since the app remembers an id for a while.
+ */
+describe('FileRoute: the id address', () => {
+  function openOn(path: string, branch = 'main'): { workspace: WorkspaceContextValue; git: GitContextValue } {
+    const tab = makeTab({ path });
+    const workspace = makeWorkspace({
+      openTabs: [tab],
+      activeTab: tab,
+      hydrateTabs: vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult({ surviving: [path] })),
+    });
+    return { workspace, git: makeGit({ status: makeStatus(branch) }) };
+  }
+
+  it('replaces the path with the id once the file is the open tab', async () => {
+    const path = 'knowledge-base/KnowledgeBase/Team/Swap.md';
+    serve({ main: { 'swap-one': path } });
+    renderAt('/knowledge/KnowledgeBase/Team/Swap.md', { ...openOn(path), from: '/knowledge' });
+    await waitFor(() => expect(address()).toBe('/knowledge/KnowledgeBase/swap-one'));
+    // A replace: Back leaves the file, it does not return to its path address.
+    fireEvent.click(screen.getByLabelText('back'));
+    expect(await screen.findByText('Knowledge home')).toBeInTheDocument();
+  });
+
+  it('keeps the query, the draft with it, and the fragment across the swap', async () => {
+    const path = 'knowledge-base/KnowledgeBase/Team/SwapDraft.md';
+    serve({ 'alice/draft': { 'swap-draft': path } });
+    renderAt('/knowledge/KnowledgeBase/Team/SwapDraft.md?draft=alice%2Fdraft&fullscreen=1', openOn(path, 'alice/draft'));
+    await waitFor(() => expect(address()).toBe('/knowledge/KnowledgeBase/swap-draft?draft=alice%2Fdraft&fullscreen=1'));
+  });
+
+  it('keeps the entry\'s router state across the swap, so a request not yet acted on survives it', async () => {
+    const path = 'knowledge-base/KnowledgeBase/Team/SwapState.md';
+    serve({ main: { 'swap-state': path } });
+    renderAt('/knowledge/KnowledgeBase/Team/SwapState.md', { ...openOn(path), state: { rawFile: true } });
+    await waitFor(() => expect(address()).toBe('/knowledge/KnowledgeBase/swap-state'));
+    expect(screen.getByLabelText('location-state')).toHaveTextContent('{"rawFile":true}');
+  });
+
+  it('swaps under Skills & Tools too, where the id address is still an address of that app', async () => {
+    const path = 'knowledge-base/Plugins/GTM/notes.md';
+    serve({ main: { 'gtm-notes': path } });
+    renderAt('/skills-and-tools/Plugins/GTM/notes.md', openOn(path));
+    await waitFor(() => expect(address()).toBe('/skills-and-tools/Plugins/gtm-notes'));
+  });
+
+  it('opens the file an id address names, by its workspace path', async () => {
+    const path = 'knowledge-base/KnowledgeBase/Team/ById.md';
+    serve({ main: { 'by-id': path } });
+    const addTab = vi.fn<WorkspaceContextValue['addTab']>(async () => true);
+    renderAt('/knowledge/KnowledgeBase/by-id', {
+      git: makeGit({ status: makeStatus('main') }),
+      workspace: makeWorkspace({ addTab }),
+    });
+    // Named by its id while the server is asked which file that is.
+    expect(screen.getByText(/Opening by-id/)).toBeInTheDocument();
+    await waitFor(() => expect(addTab).toHaveBeenCalledWith(path));
+    // The id is never read as the path it also spells.
+    expect(addTab).not.toHaveBeenCalledWith('knowledge-base/KnowledgeBase/by-id');
+    expect(address()).toBe('/knowledge/KnowledgeBase/by-id');
+  });
+
+  it('does not flash a loading screen over the open file when its path becomes its id', async () => {
+    const path = 'knowledge-base/KnowledgeBase/Team/NoFlash.md';
+    serve({ main: { 'no-flash': path } });
+    const addTab = vi.fn<WorkspaceContextValue['addTab']>(async () => true);
+    const on = openOn(path);
+    renderAt('/knowledge/KnowledgeBase/Team/NoFlash.md', { ...on, workspace: { ...on.workspace, addTab } });
+    await waitFor(() => expect(address()).toBe('/knowledge/KnowledgeBase/no-flash'));
+    await settle();
+    expect(screen.queryByText(/Opening/)).not.toBeInTheDocument();
+    expect(screen.getByText(`content:${path}`)).toBeInTheDocument();
+  });
+
+  it('puts an id written under the wrong space on the space the file is in, replacing the entry', async () => {
+    const path = 'knowledge-base/Plugins/GTM/terms.md';
+    serve({ main: { 'gtm-terms': path } });
+    renderAt('/knowledge/KnowledgeBase/gtm-terms?fullscreen=1', {
+      git: makeGit({ status: makeStatus('main') }),
+      from: '/knowledge',
+    });
+    await waitFor(() => expect(address()).toBe('/skills-and-tools/Plugins/gtm-terms?fullscreen=1'));
+    fireEvent.click(screen.getByLabelText('back'));
+    expect(await screen.findByText('Knowledge home')).toBeInTheDocument();
+  });
+
+  it('finds an id kept in another repository and goes to its space there', async () => {
+    serve({ '~team-handbook~main': { 'hb-welcome': 'knowledge-base/welcome.md' } });
+    const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult());
+    renderAt('/knowledge/KnowledgeBase/hb-welcome', {
+      git: makeGit({ status: makeStatus('main') }),
+      workspace: makeWorkspace({ hydrateTabs }),
+    });
+    await waitFor(() => expect(address()).toBe('/knowledge/Team%20Handbook/hb-welcome'));
+  });
+
+  it('reads an id nobody has as the path it spells, and says the file is not there', async () => {
+    const addTab = vi.fn<WorkspaceContextValue['addTab']>(async () => {
+      throw new WorkspaceApiError(404);
+    });
+    renderAt('/knowledge/KnowledgeBase/no-such-id', {
+      git: makeGit({ status: makeStatus('main') }),
+      workspace: makeWorkspace({ addTab }),
+    });
+    await waitFor(() => expect(addTab).toHaveBeenCalledWith('knowledge-base/KnowledgeBase/no-such-id'));
+    expect(await screen.findByText(/not found/i)).toBeInTheDocument();
+    expect(address()).toBe('/knowledge/KnowledgeBase/no-such-id');
+  });
+
+  it('keeps the path address of a file with no id', async () => {
+    const path = 'knowledge-base/KnowledgeBase/Team/Plain.md';
+    const { asked } = serve({});
+    renderAt('/knowledge/KnowledgeBase/Team/Plain.md', openOn(path));
+    await waitFor(() => expect(asked).toEqual([`main resolve-path ${path}`]));
+    await settle();
+    expect(address()).toBe('/knowledge/KnowledgeBase/Team/Plain.md');
+  });
+});
+
+/**
+ * A file under a root an app claims opens in that app by its PATH address, so
+ * the route never trades it for the id address, and an id address that names
+ * one is traded for the path address instead.
+ */
+describe('FileRoute: a file under a claimed root', () => {
+  const apps: AppDef[] = [{ id: 'agents', label: 'Agents', path: '/agents', element: <div />, roots: ['Data'] }];
+  // The claimed root is a space, so its files have an address.
+  beforeEach(() => {
+    configureSpaces([...firstSpaces('main'), spaceFixture({ id: 'sp-data', name: 'Data', defaultBranch: 'main' })]);
+  });
+  function openOn(path: string): { workspace: WorkspaceContextValue; git: GitContextValue } {
+    const tab = makeTab({ path });
+    const workspace = makeWorkspace({
+      openTabs: [tab],
+      activeTab: tab,
+      hydrateTabs: vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult({ surviving: [path] })),
+    });
+    return { workspace, git: makeGit({ status: makeStatus('main') }) };
+  }
+
+  it('keeps the path address of a file that has an id', async () => {
+    const path = 'knowledge-base/Data/Tickets/T-1.md';
+    serve({ main: { 't-1': path } });
+    renderAt('/knowledge/Data/Tickets/T-1.md', { ...openOn(path), apps });
+    await settle();
+    expect(address()).toBe('/knowledge/Data/Tickets/T-1.md');
+  });
+
+  it('replaces an id address that names it with its path address, keeping the query', async () => {
+    const path = 'knowledge-base/Data/Tickets/T-2.md';
+    serve({ main: { 't-2': path } });
+    renderAt('/knowledge/Data/t-2?fullscreen=1', { ...openOn(path), apps });
+    await waitFor(() => expect(address()).toBe('/knowledge/Data/Tickets/T-2.md?fullscreen=1'));
+  });
 });
 
 /**
@@ -310,7 +500,7 @@ describe('FileRoute: what an address opens', () => {
     expect(setPersistenceBranch).not.toHaveBeenCalled();
   });
 
-  it('keeps the address of a file as it is once the file is open', async () => {
+  it('keeps the address of a file with no id as it is once the file is open, query and all', async () => {
     const path = 'knowledge-base/KnowledgeBase/Team/Plan.md';
     const tab = makeTab({ path });
     const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(async () => makeHydrateResult({ surviving: [path] }));

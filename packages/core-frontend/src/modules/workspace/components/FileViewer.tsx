@@ -16,7 +16,7 @@ import { displayFileName, fileNameTooltip, isAccessRulesFile } from '../utils/di
 import { useGit } from '../../git';
 import { LayoutContext } from '../../layout';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useCanonicalFileUrl, useFileNav } from '../routing/kb-routes';
+import { fileHasAddress, useAddressedFile, useCanonicalFileUrl, useFileNav } from '../routing/kb-routes';
 import { useSpaceLocation } from '../../spaces';
 import { PullNeededBanner } from '../../git/components/PullNeededBanner';
 import { GitSyncFailedBanner } from '../../git/components/GitSyncFailedBanner';
@@ -610,7 +610,8 @@ export function FileViewer() {
   const location = useLocation();
   const navigate = useNavigate();
   const here = useSpaceLocation();
-  const routePath = here && here.inside !== '' ? here.workspaceRelativePath : '';
+  // The file the address names, by its id or its path.
+  const routePath = useAddressedFile().path;
   const editRequest = location.state as { startEditing?: boolean; startEditingPath?: string } | null;
   const startEditingRequested = editRequest?.startEditing === true;
   const startEditingPath = editRequest?.startEditingPath ?? routePath;
@@ -1124,8 +1125,15 @@ export function FileViewer() {
   // in the empty branch below because that branch is a `return` and this is a
   // hook — and it costs nothing while a file IS open, which is the common case.
   const suggestions = useMemo(
-    () => suggestedPages(fileTree, kbDirName, SUGGESTION_LIMIT),
-    [fileTree, kbDirName],
+    () =>
+      suggestedPages(
+        fileTree,
+        kbDirName,
+        SUGGESTION_LIMIT,
+        // A page with no address cannot be opened: it is not suggested.
+        (path) => fileHasAddress(currentBranch, path),
+      ),
+    [fileTree, kbDirName, currentBranch],
   );
   // A new knowledge base's admin is asked "What does your team do?" here in
   // place of the empty state, for as long as the server offers it (admins

@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { urlForLibraryItem } from '../../library/routes/library-paths';
-import { cataloguePlaceOf, configureCatalogueSpaces } from '../utils/catalogue-place';
+import { cataloguePlaceOf } from '../utils/catalogue-place';
 import type { ReachableSpace } from '../utils/space-location';
 import { configureSpaces } from '../../../__tests__/space-addresses';
 
@@ -25,18 +25,17 @@ const SPACES = [
   space({ id: 's3', name: 'Community', source: 'mirror', repositoryKey: 'community', defaultBranch: '~community~release', folder: 'skills' }),
 ];
 
-afterEach(() => configureCatalogueSpaces([]));
-
 describe('where a catalogue path is kept', () => {
   it('is the first repository for every path until the spaces are known, and for its own folders after', () => {
+    configureSpaces([]);
     expect(cataloguePlaceOf('Field Skills/onsite/site-visit')).toBeNull();
-    configureCatalogueSpaces(SPACES);
+    configureSpaces(SPACES);
     expect(cataloguePlaceOf('Skills/deploy')).toBeNull();
     expect(cataloguePlaceOf('Plugins/sales/crm.tool')).toBeNull();
   });
 
   it('is the branch and path of the space that names it', () => {
-    configureCatalogueSpaces(SPACES);
+    configureSpaces(SPACES);
     expect(cataloguePlaceOf('Field Skills/onsite/site-visit')).toEqual({ branch: '~field-skills~main', path: 'onsite/site-visit' });
     // A space that is one folder of its repository: the path starts at the repository's root.
     expect(cataloguePlaceOf('Community/pdf')).toEqual({ branch: '~community~release', path: 'skills/pdf' });
@@ -47,15 +46,22 @@ describe('where a catalogue path is kept', () => {
 
 describe('where a library card leads', () => {
   /** What the spaces provider says with each list: where a catalogue path is kept, and which spaces an address can name. */
-  const know = (spaces: ReachableSpace[]) => {
-    configureCatalogueSpaces(spaces);
-    configureSpaces(spaces);
-  };
+  const know = (spaces: ReachableSpace[]) => configureSpaces(spaces);
 
   it('opens an item of the first repository at its address in its space', () => {
     know(SPACES);
+    expect(urlForLibraryItem('knowledge-base', { kind: 'integration', id: 'crm', path: 'Skills/sales/crm.tool' })).toBe(
+      '/skills-and-tools/Skills/sales/crm.tool',
+    );
+  });
+
+  it('opens a skill directly in its space at its SKILL.md: one segment after the space is where an id goes', () => {
+    know(SPACES);
     expect(urlForLibraryItem('knowledge-base', { kind: 'skill', id: 'deploy', path: 'Skills/deploy' })).toBe(
-      '/skills-and-tools/Skills/deploy',
+      '/skills-and-tools/Skills/deploy/SKILL.md',
+    );
+    expect(urlForLibraryItem('knowledge-base', { kind: 'skill', id: 'deploy', path: 'Skills/ops/deploy' })).toBe(
+      '/skills-and-tools/Skills/ops/deploy',
     );
   });
 

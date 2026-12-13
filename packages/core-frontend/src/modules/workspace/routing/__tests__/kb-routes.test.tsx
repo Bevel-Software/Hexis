@@ -1,10 +1,33 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
-import { renderHook } from '@testing-library/react';
+import { renderHook, waitFor } from '@testing-library/react';
 import { GitContext, type GitContextValue } from '../../../git/state/git.context';
 import { WorkspaceContext } from '../../state/workspace.context';
 import { makeWorkspaceFixture } from '../../__tests__/testFixtures';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
-import { kbFileUrl, kbNodeUrl, useCanonicalFileUrl, useFileNav, useNodeIdNav, resolveKbHref } from '../kb-routes';
+import { nodeRoutes } from '../../../../__tests__/node-ids';
+import {
+  kbFileUrl,
+  kbNodeUrl,
+  kbNodeUrlOfFile,
+  useAddressedFile,
+  useCanonicalFileUrl,
+  useFileNav,
+  useNodeIdNav,
+  resolveKbHref,
+} from '../kb-routes';
+
+// The server, for the two routes that say which file an id is.
+const apiMock = vi.hoisted(() => ({ authFetch: vi.fn() }));
+vi.mock('../../../../lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../lib/api')>()),
+  authFetch: apiMock.authFetch,
+}));
+/** Says which ids the server has, per branch. */
+function serve(nodes: Record<string, Record<string, string>>) {
+  const routes = nodeRoutes(nodes);
+  apiMock.authFetch.mockImplementation(routes.authFetch);
+  return routes;
+}
 
 // Capture what openFile navigates to, and stand in for the address it reads
 // the space and the branch out of.
@@ -32,6 +55,7 @@ let openedTab: { opener: unknown };
 beforeEach(() => {
   navigateMock.mockClear();
   routerMock.search = '';
+  serve({});
   openedTab = { opener: window };
   openMock = vi.spyOn(window, 'open').mockImplementation(() => openedTab as unknown as Window);
   // The first spaces are read on `main` here, so a file on `main` has an
@@ -109,9 +133,20 @@ describe('the address of a file', () => {
     expect(kbFileUrl('main', 'knowledge-base/Data/Tickets/1.md')).toBeNull();
   });
 
-  it('opens a node by its id on a space of the same repository', () => {
-    expect(kbNodeUrl('main', 'service-terms')).toBe('/knowledge/KnowledgeBase?node=service-terms');
-    expect(kbNodeUrl('~team-handbook~main', 'welcome')).toBe('/knowledge/Team%20Handbook?node=welcome');
+  it('opens a node by its id as the one segment after a space of the same repository', () => {
+    expect(kbNodeUrl('main', 'service-terms')).toBe('/knowledge/KnowledgeBase/service-terms');
+    expect(kbNodeUrl('~team-handbook~main', 'welcome')).toBe('/knowledge/Team%20Handbook/welcome');
+  });
+
+  it('names a file that has an id by it, in the file\'s own space', () => {
+    expect(kbNodeUrlOfFile('main', 'knowledge-base/Plugins/sales/terms.md', 'service-terms')).toBe(
+      '/skills-and-tools/Plugins/service-terms',
+    );
+    expect(kbNodeUrlOfFile('alice/draft', 'knowledge-base/KnowledgeBase/Team/Plan.md', 'plan')).toBe(
+      `/knowledge/KnowledgeBase/plan${DRAFT}`,
+    );
+    // A file in no space has no address, by its id either.
+    expect(kbNodeUrlOfFile('main', 'knowledge-base/Data/Tickets/1.md', 'ticket-1')).toBeNull();
   });
 });
 
@@ -119,26 +154,41 @@ describe('useCanonicalFileUrl: the link "copy link" gives', () => {
   function renderCanonical(branch: string, path: string) {
     return renderHook(() => useCanonicalFileUrl(path), {
       wrapper: ({ children }) => <GitContext.Provider value={gitOnBranch(branch)}>{children}</GitContext.Provider>,
-    }).result.current;
+    }).result;
   }
 
-  it('is the file\'s address in its space, with no draft on the default branch', () => {
-    expect(renderCanonical('main', 'knowledge-base/KnowledgeBase/Team/Plan.md')).toBe(
-      `${window.location.origin}/knowledge/KnowledgeBase/Team/Plan.md`,
-    );
-    expect(renderCanonical('~team-handbook~main', 'knowledge-base/access.md')).toBe(
-      `${window.location.origin}/knowledge/Team%20Handbook/access.md`,
+  it('is the id address once the file\'s id is known, and the path address until then', async () => {
+    serve({ main: { 'copy-plan': 'knowledge-base/KnowledgeBase/Team/CopyPlan.md' } });
+    const result = renderCanonical('main', 'knowledge-base/KnowledgeBase/Team/CopyPlan.md');
+    expect(result.current).toBe(`${window.location.origin}/knowledge/KnowledgeBase/Team/CopyPlan.md`);
+    await waitFor(() => expect(result.current).toBe(`${window.location.origin}/knowledge/KnowledgeBase/copy-plan`));
+  });
+
+  it('says the draft on the id address while in one', async () => {
+    serve({ 'alice/draft': { 'copy-draft': 'knowledge-base/KnowledgeBase/Team/CopyDraft.md' } });
+    const result = renderCanonical('alice/draft', 'knowledge-base/KnowledgeBase/Team/CopyDraft.md');
+    await waitFor(() =>
+      expect(result.current).toBe(`${window.location.origin}/knowledge/KnowledgeBase/copy-draft${DRAFT}`),
     );
   });
 
+  it('stays the file\'s path address in its space for a file with no id', async () => {
+    const { asked } = serve({});
+    const first = renderCanonical('main', 'knowledge-base/KnowledgeBase/Team/NoId.md');
+    const other = renderCanonical('~team-handbook~main', 'knowledge-base/access.md');
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(first.current).toBe(`${window.location.origin}/knowledge/KnowledgeBase/Team/NoId.md`);
+    expect(other.current).toBe(`${window.location.origin}/knowledge/Team%20Handbook/access.md`);
+  });
+
   it('says the draft while in one', () => {
-    expect(renderCanonical('alice/draft', 'knowledge-base/KnowledgeBase/Team/Plan.md')).toBe(
+    expect(renderCanonical('alice/draft', 'knowledge-base/KnowledgeBase/Team/Plan.md').current).toBe(
       `${window.location.origin}/knowledge/KnowledgeBase/Team/Plan.md${DRAFT}`,
     );
   });
 
   it('is none for a file in no space', () => {
-    expect(renderCanonical('main', 'knowledge-base/roles.yaml')).toBeNull();
+    expect(renderCanonical('main', 'knowledge-base/roles.yaml').current).toBeNull();
   });
 });
 
@@ -722,22 +772,31 @@ describe('useNodeIdNav', () => {
   it('opens another node in a new tab at its id address on this space, heading kept', () => {
     const { result } = renderNodeNav('/knowledge/KnowledgeBase/Team/Foo.md', DRAFT);
     result.current.openNodeId('plan-node#goal');
-    expectNewTab('/knowledge/KnowledgeBase?draft=alice%2Fdraft&node=plan-node#goal');
+    expectNewTab('/knowledge/KnowledgeBase/plan-node?draft=alice%2Fdraft#goal');
   });
 
   it('stands the id on the space the link was written in, in Skills & Tools too', () => {
     const { result } = renderNodeNav('/skills-and-tools/Plugins/sales/skills/pitch/SKILL.md');
-    expect(result.current.nodeIdTarget('plan-node')).toEqual({ href: '/skills-and-tools/Plugins?node=plan-node', newTab: true });
+    expect(result.current.nodeIdTarget('plan-node')).toEqual({ href: '/skills-and-tools/Plugins/plan-node', newTab: true });
   });
 
   it('in full screen, opens the plain id address and leaves this tab alone', () => {
     const { result } = renderNodeNav('/knowledge/KnowledgeBase/Team/Foo.md', '?fullscreen=1');
     result.current.openNodeId('plan-node');
-    expectNewTab('/knowledge/KnowledgeBase?node=plan-node');
+    expectNewTab('/knowledge/KnowledgeBase/plan-node');
   });
 
-  // The node on screen is told by its id: a file's address is its path and
-  // says no id. A link to it stays in place; any other id is a new tab.
+  it('scrolls a link to the node whose id address this tab is at in place, with no id told', () => {
+    const { result } = renderNodeNav('/knowledge/KnowledgeBase/foo-node', '?fullscreen=1');
+    expect(result.current.nodeIdTarget('foo-node#goal')).toEqual({
+      href: '/knowledge/KnowledgeBase/foo-node?fullscreen=1#goal',
+      newTab: false,
+    });
+    expect(result.current.nodeIdTarget('plan-node')).toEqual({ href: '/knowledge/KnowledgeBase/plan-node', newTab: true });
+  });
+
+  // A tab still on the file's path address is told the node by its id.
+  // A link to it stays in place; any other id is a new tab.
   it('scrolls a link to the node on screen in place, address and query kept, when told its id', () => {
     const path = '/knowledge/KnowledgeBase/Team/Foo.md';
     const { result } = renderNodeNav(path, '?fullscreen=1');
@@ -750,7 +809,7 @@ describe('useNodeIdNav', () => {
     expect(openMock).not.toHaveBeenCalled();
     navigateMock.mockClear();
     result.current.openNodeId('plan-node', 'foo-node');
-    expectNewTab('/knowledge/KnowledgeBase?node=plan-node');
+    expectNewTab('/knowledge/KnowledgeBase/plan-node');
   });
 
   // A host whose address has no heading scroll (the skill page) is handed
@@ -765,7 +824,7 @@ describe('useNodeIdNav', () => {
     expect(openMock).not.toHaveBeenCalled();
     result.current.openNodeId('plan-node#goal', 'newsletter', { onSection });
     expect(onSection).toHaveBeenCalledTimes(1);
-    expectNewTab('/skills-and-tools/Skills?node=plan-node#goal');
+    expectNewTab('/skills-and-tools/Skills/plan-node#goal');
   });
 
   // A host that read its file from another branch than this tab's (the skill
@@ -775,11 +834,11 @@ describe('useNodeIdNav', () => {
   it('opens an id on the branch its file was read from when told one', () => {
     const { result } = renderNodeNav('/skills-and-tools/plugins/sales');
     expect(result.current.nodeIdTarget('plan-node#goal', null, 'main')).toEqual({
-      href: '/knowledge/KnowledgeBase?node=plan-node#goal',
+      href: '/knowledge/KnowledgeBase/plan-node#goal',
       newTab: true,
     });
     result.current.openNodeId('plan-node#goal', null, { homeBranch: 'main' });
-    expectNewTab('/knowledge/KnowledgeBase?node=plan-node#goal');
+    expectNewTab('/knowledge/KnowledgeBase/plan-node#goal');
   });
 
   it('gives an id no target when its repository has no space to stand on', () => {
@@ -787,6 +846,88 @@ describe('useNodeIdNav', () => {
     expect(result.current.nodeIdTarget('plan-node', null, '~elsewhere~main')).toBeNull();
     result.current.openNodeId('plan-node', null, { homeBranch: '~elsewhere~main' });
     expect(openMock).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * One segment after the space, spelled like an id, is asked as an id first.
+ * It is the file or folder it also spells only when nobody has that id.
+ */
+describe('useAddressedFile: the file an address names', () => {
+  function renderAddressed(pathname: string, search = '', correct = true) {
+    routerMock.pathname = pathname;
+    routerMock.search = search;
+    return renderHook(() => useAddressedFile({ correct })).result;
+  }
+
+  it('is the path the address spells when it is no id, and nothing is asked', () => {
+    const { asked } = serve({});
+    expect(renderAddressed('/knowledge/KnowledgeBase/Team/Plan.md').current).toEqual({
+      path: 'knowledge-base/KnowledgeBase/Team/Plan.md',
+      id: null,
+      resolving: false,
+    });
+    expect(renderAddressed('/knowledge/KnowledgeBase/Readme.md').current.path).toBe('knowledge-base/KnowledgeBase/Readme.md');
+    expect(renderAddressed('/knowledge/KnowledgeBase').current).toEqual({ path: '', id: null, resolving: false });
+    expect(asked).toEqual([]);
+  });
+
+  it('is the file the server says an id is, and is not known while it is asked', async () => {
+    serve({ main: { 'addr-plan': 'knowledge-base/KnowledgeBase/Team/AddrPlan.md' } });
+    const result = renderAddressed('/knowledge/KnowledgeBase/addr-plan');
+    expect(result.current).toEqual({ path: '', id: null, resolving: true });
+    await waitFor(() =>
+      expect(result.current).toEqual({ path: 'knowledge-base/KnowledgeBase/Team/AddrPlan.md', id: 'addr-plan', resolving: false }),
+    );
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('asks the draft the address names', async () => {
+    const { asked } = serve({ 'alice/draft': { 'addr-draft': 'knowledge-base/KnowledgeBase/Draft.md' } });
+    const result = renderAddressed('/knowledge/KnowledgeBase/addr-draft', DRAFT);
+    await waitFor(() => expect(result.current.path).toBe('knowledge-base/KnowledgeBase/Draft.md'));
+    expect(asked).toEqual(['alice/draft resolve-id addr-draft']);
+  });
+
+  it('is the folder or file the segment also spells when nobody has that id', async () => {
+    const { asked } = serve({});
+    const result = renderAddressed('/knowledge/KnowledgeBase/guides');
+    await waitFor(() =>
+      expect(result.current).toEqual({ path: 'knowledge-base/KnowledgeBase/guides', id: null, resolving: false }),
+    );
+    // Every repository was asked before the path was taken.
+    expect(asked).toEqual(['main resolve-id guides', '~team-handbook~main resolve-id guides']);
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('puts an id written under the wrong space on the space its file is in, keeping the query', async () => {
+    serve({ main: { 'addr-terms': 'knowledge-base/Plugins/sales/terms.md' } });
+    const result = renderAddressed('/knowledge/KnowledgeBase/addr-terms', '?fullscreen=1');
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith('/skills-and-tools/Plugins/addr-terms?fullscreen=1', {
+        replace: true,
+        state: null,
+      }),
+    );
+    // Same repository: the file is there to be read while the address is put right.
+    expect(result.current.path).toBe('knowledge-base/Plugins/sales/terms.md');
+  });
+
+  it('finds an id kept in another repository and leaves the draft behind, which is a branch of this one', async () => {
+    serve({ '~team-handbook~main': { 'addr-welcome': 'knowledge-base/welcome.md' } });
+    const result = renderAddressed('/knowledge/KnowledgeBase/addr-welcome', DRAFT);
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith('/knowledge/Team%20Handbook/addr-welcome', { replace: true, state: null }),
+    );
+    // Nothing of that repository can be read on this branch.
+    expect(result.current).toEqual({ path: '', id: null, resolving: true });
+  });
+
+  it('only reads: a reader of the address that is no route moves nothing', async () => {
+    serve({ main: { 'addr-read': 'knowledge-base/Plugins/sales/read.md' } });
+    const result = renderAddressed('/knowledge/KnowledgeBase/addr-read', '', false);
+    await waitFor(() => expect(result.current.path).toBe('knowledge-base/Plugins/sales/read.md'));
     expect(navigateMock).not.toHaveBeenCalled();
   });
 });

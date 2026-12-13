@@ -72,7 +72,7 @@ import { splitPersonalFolder } from '../utils/personal-folder';
 import { ensurePersonalKnowledgeFolder } from '../services/workspace.api';
 import { AuthContext } from '../../auth';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { CR_FILE_PARAM, CR_PARAM, useFileNav } from '../routing/kb-routes';
+import { CR_FILE_PARAM, CR_PARAM, fileHasAddress, useFileNav } from '../routing/kb-routes';
 import {
   addressInSpace,
   inSameRepository,
@@ -318,6 +318,12 @@ export interface TreeNav {
    * folder or a plain file. Absent, rows carry no icon, as in Knowledge.
    */
   iconFor?(entry: FileTreeEntry): ReactNode;
+  /**
+   * Whether the surface can open the file at `path`. A file it cannot open
+   * (one that lies in no space has no address) is left out of the tree.
+   * Absent, every file is listed.
+   */
+  hasAddress?(path: string): boolean;
 }
 
 /** One injected context-menu item — see `TreeNav.menuItems`. */
@@ -1384,7 +1390,11 @@ export function FileTreeNode({
   const isPending = pendingUploads.has(entry.relativePath);
   // A folder with nothing in it still gets its caret — without one it reads
   // as a file — and opening it says so with a muted "Empty" row.
-  const isEmpty = (entry.children?.length ?? 0) === 0;
+  // A file with no address cannot be opened: it is left out, not drawn as a row that does nothing.
+  const listedChildren = entry.children?.filter(
+    (child) => child.type !== 'file' || nav.hasAddress?.(child.relativePath) !== false,
+  );
+  const isEmpty = (listedChildren?.length ?? 0) === 0;
   // Escape inside the context menu hands focus back to the row it came from.
   const rowRef = useRef<HTMLButtonElement>(null);
 
@@ -1790,7 +1800,7 @@ export function FileTreeNode({
                 <span className="truncate">Empty</span>
               </div>
             )}
-            {entry.children?.map((child) => (
+            {listedChildren?.map((child) => (
               <FileTreeNode
                 key={child.relativePath}
                 entry={child}
@@ -2627,13 +2637,15 @@ export function FileExplorer({
     () => ({
       activePath: fileOnScreen ? openFilePath : null,
       open: openFile,
+      // On the branch the tree is of.
+      hasAddress: (path) => fileHasAddress(workspaceBranch, path),
       // The file page showed the tab the delete closed: on to the tab left,
       // replacing the entry, so Back does not return to the deleted file.
       leave: (_deleted, { activePath, closedActive }) => {
         if (closedActive && fileOnScreenRef.current) openWorkspacePath(activePath ?? '', { replace: true });
       },
     }),
-    [fileOnScreen, openFilePath, openFile, openWorkspacePath],
+    [fileOnScreen, openFilePath, openFile, openWorkspacePath, workspaceBranch],
   );
 
   // Pinned folders — a personal, client-side shortcut list surfaced at the top
@@ -3054,9 +3066,11 @@ export function FileExplorer({
             {sections.looseFiles.length > 0 && listedSpaces.length === 0 && (
               <>
                 <div className="mx-3 my-2 border-t border-line" />
-                {sections.looseFiles.map((c) => (
-                  <FileTreeNode key={c.relativePath} entry={c} depth={0} />
-                ))}
+                {sections.looseFiles
+                  .filter((c) => fileHasAddress(workspaceBranch, c.relativePath))
+                  .map((c) => (
+                    <FileTreeNode key={c.relativePath} entry={c} depth={0} />
+                  ))}
               </>
             )}
           </>

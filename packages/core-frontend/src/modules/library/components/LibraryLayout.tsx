@@ -5,7 +5,7 @@ import { cn } from '../../../lib/utils';
 import { DOCUMENT_COLUMN, documentGutters } from '../../../shared/theme/measure';
 import { HEADER_COLUMN_TOP } from '../../../shared/theme/header';
 import { useAdmin } from '../../admin';
-import { attentionOf, useLibrary, workspaceHasNoPlugins } from '../state/library-data';
+import { attentionOf, useLibrary } from '../state/library-data';
 import { personalPluginName } from '../utils/personal-plugin';
 import {
   CONNECT_TOOLS_PATH,
@@ -201,12 +201,9 @@ export function LibraryLayout() {
         <PluginsSidebar
           filter={filter}
           onSelect={(next) => navigate(pathForLibraryFilter(next))}
-          // Owned by me lists the person's own spaces too.
-          ownedCount={ownedCount + skillSpaces.filter((space) => space.owned).length}
+          ownedCount={ownedCount}
           ownedAttention={ownedAttention}
           teams={teamRows}
-          onCreatePlugin={() => setNewPlugin({ parent: '' })}
-          canCreatePlugin={isAdmin && workspaceHasNoPlugins(lib)}
           onContextMenu={openContextMenu}
           skillsTree={<SkillsTree />}
           pluginsTree={pluginsTree()}

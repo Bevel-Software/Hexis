@@ -6,7 +6,15 @@ import {
 } from '@bevel-software/platform-shared';
 import { matchPath } from 'react-router-dom';
 import { kbFileUrl } from '../../workspace';
-import { SPACE_APP_ROOT, addressInSpace, cataloguePlaceOf, withAddressParam, type ReachableSpace } from '../../spaces';
+import {
+  SPACE_APP_ROOT,
+  addressInSpace,
+  cataloguePlaceOf,
+  isIdSegment,
+  parseSpaceHref,
+  withAddressParam,
+  type ReachableSpace,
+} from '../../spaces';
 import type { LibraryFilter } from '../utils/status';
 import { PERSONAL_PLUGIN_NAME } from '../utils/personal-plugin';
 
@@ -174,9 +182,15 @@ export function urlForLibraryItem(
     const file = item.kind === 'skill' ? `${elsewhere.path}/SKILL.md` : elsewhere.path;
     return kbFileUrl(elsewhere.branch, `${kbDirName}/${file}`) ?? LIBRARY_ROOT;
   }
-  return item.kind === 'integration' && item.path.endsWith('/mcp.json')
-    ? urlForMcpServer(kbDirName, item.path, item.id)
-    : urlForItemFile(kbDirName, item.path);
+  if (item.kind === 'integration' && item.path.endsWith('/mcp.json')) {
+    return urlForMcpServer(kbDirName, item.path, item.id);
+  }
+  const address = urlForItemFile(kbDirName, item.path);
+  // A skill's folder directly in its space is one segment after the space,
+  // which is where an id goes and is asked as one first. Its SKILL.md says
+  // the same skill and can be no id.
+  const inside = item.kind === 'skill' ? parseSpaceHref(address)?.location.inside : undefined;
+  return inside !== undefined && isIdSegment(inside) ? urlForSkillFile(kbDirName, item.path) : address;
 }
 
 /**

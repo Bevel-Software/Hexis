@@ -8,6 +8,15 @@ import type { SpaceApp } from '../services/spaces.api';
  *   /knowledge/<Space>/<path in the space>
  *   /skills-and-tools/<Space>/<path in the space>
  *
+ * A file that has an id is named by it, as the one segment after its space:
+ *
+ *   /knowledge/<Space>/<id>
+ *
+ * That is its canonical address, and the form a link by id opens. An id is
+ * unique in the deployment, so the address still finds the file after it
+ * moved. Only the server knows which file an id is: this module says what
+ * an id address looks like, and `useAddressedFile` asks the server.
+ *
  * `/knowledge/<Space>` alone is the space with no file open. `?draft=<name>`
  * is there only while a person is in a draft, and says the branch by the
  * name a person knows it by. A file that is in no space has no address.
@@ -24,13 +33,19 @@ import type { SpaceApp } from '../services/spaces.api';
 export const SPACE_APP_ROOT: Record<SpaceApp, string> = { knowledge: '/knowledge', skills: '/skills-and-tools' };
 /** The query parameter that names the draft a person is in. */
 export const DRAFT_PARAM = 'draft';
+
 /**
- * The query parameter that names a page by its id, on the root of a space:
- * `/knowledge/<Space>?node=<id>`. A link written as an id cannot know the
- * page's path, so it names the id and the space it was written in. Whoever
- * opens it is sent on to the page's own address.
+ * What an id looks like as a segment of an address: lowercase letters,
+ * digits, hyphens and underscores. A file's name has a dot or a capital far
+ * more often than not, so the two rarely look alike. Where they do (a file
+ * or folder at a space's root named like an id), the id is asked first.
  */
-export const NODE_PARAM = 'node';
+const ID_SEGMENT_RE = /^[a-z0-9][a-z0-9_-]*$/;
+
+/** Whether a path inside a space may be an id: one segment, in the id's spelling. */
+export function isIdSegment(inside: string): boolean {
+  return ID_SEGMENT_RE.test(inside);
+}
 
 /**
  * The first segments Skills & Tools uses for its own pages. An address that
@@ -197,10 +212,12 @@ export function spaceOfRepository(branch: string, known: SpaceAddresses = curren
 }
 
 /**
- * The address that opens a page by its id (see {@link NODE_PARAM}), for an
- * id read on `branch`. It is put on `near` when that space is in the
- * branch's repository, and else on the first space of that repository. Null
- * when no space is in it.
+ * The address that opens a file by its id, `/<app>/<Space>/<id>`, for an id
+ * read on `branch`. A caller that knows the file's space says it. A link
+ * written as an id does not: it stands on `near` when that space is in the
+ * branch's repository (the space the link was written in), and else on the
+ * first space of that repository. Whoever opens the address is put on the
+ * right space if this one is not it. Null when no space is in the repository.
  */
 export function nodeAddressOf(
   branch: string,
@@ -208,8 +225,32 @@ export function nodeAddressOf(
   near: ReachableSpace | null = null,
   known: SpaceAddresses = current,
 ): string | null {
-  const space = near && inSameRepository(near.defaultBranch, branch) ? near : spaceOfRepository(branch, known);
-  return space ? withAddressParam(addressInSpace(space, '', branch), NODE_PARAM, id) : null;
+  const space =
+    near && addressable(near) && inSameRepository(near.defaultBranch, branch) ? near : spaceOfRepository(branch, known);
+  return space ? addressInSpace(space, id, branch) : null;
+}
+
+/**
+ * One branch to ask in each repository the spaces are kept in: its default
+ * branch. An id is unique in the deployment, and the server answers for one
+ * repository at a time, so finding an id anywhere means asking each.
+ */
+export function defaultBranchOfEachRepository(known: SpaceAddresses = current): string[] {
+  const branches: string[] = [];
+  for (const space of known.spaces) {
+    if (!branches.some((branch) => inSameRepository(branch, space.defaultBranch))) branches.push(space.defaultBranch);
+  }
+  return branches;
+}
+
+/**
+ * The id a link from before spaces names, or null. People copied links as
+ * `<branch>/<id>` (given here like {@link addressOfOldLink}'s `rest`): one
+ * segment after the branch, in the id's spelling.
+ */
+export function idOfOldLink(rest: string): string | null {
+  const segments = rest.split('/').filter(Boolean).map(decode);
+  return segments.length === 2 && isIdSegment(segments[1]!) ? segments[1]! : null;
 }
 
 /**

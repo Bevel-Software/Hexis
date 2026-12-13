@@ -423,8 +423,8 @@ export function EmbedView() {
       openWorkspacePath: (path) => openThroughHost(absolute(embedAppPath(view.branch, path)), '', null),
       openFilePage: (path) => openThroughHost(absolute(`${embedAppPath(view.branch, path)}?${FILE_PAGE_QUERY}`), '', null),
       // A node id is handed to the host as an address of the app: resolving
-      // it needs the reader's session, which only the app has. The app does
-      // not read this form yet (see `embedAppPath`), so it lands on the home.
+      // it needs the reader's session, which only the app has. The app reads
+      // this form and goes on to the node's id address (see `embedAppPath`).
       openNodeId: (idOrLink) => {
         const [id = '', ...heading] = idOrLink.split('#');
         const hash = heading.length > 0 ? `#${heading.join('#')}` : '';
