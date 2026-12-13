@@ -26,6 +26,7 @@ export {
   repositoryOfBranch,
   siblingBranch,
 } from './utils/branch-label';
+export { cataloguePlaceOf, cataloguePrefixOf, type CataloguePlace } from './utils/catalogue-place';
 export {
   defaultBranchOfRepository,
   folderHolds,

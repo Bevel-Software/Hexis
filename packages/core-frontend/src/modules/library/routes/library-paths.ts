@@ -8,6 +8,7 @@ import {
 } from '@bevel-software/platform-shared';
 import { matchPath } from 'react-router-dom';
 import { kbFileUrl } from '../../workspace';
+import { cataloguePlaceOf } from '../../spaces';
 import type { LibraryFilter } from '../utils/status';
 import { PERSONAL_PLUGIN_NAME } from '../utils/personal-plugin';
 
@@ -162,6 +163,13 @@ export function urlForLibraryItem(
   kbDirName: string,
   item: { kind: 'skill' | 'integration'; id: string; path: string },
 ): string {
+  // An item of a space kept in another repository: the library pages read and
+  // write the first repository, so it opens as its file on its space's branch.
+  const elsewhere = cataloguePlaceOf(item.path);
+  if (elsewhere) {
+    const file = item.kind === 'skill' ? `${elsewhere.path}/SKILL.md` : elsewhere.path;
+    return kbFileUrl(elsewhere.branch, `${kbDirName}/${file}`);
+  }
   return item.kind === 'integration' && item.path.endsWith('/mcp.json')
     ? urlForMcpServer(kbDirName, item.path, item.id)
     : urlForItemFile(kbDirName, item.path);

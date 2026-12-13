@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { configureOtherRepositoryDefaults } from '@bevel-software/platform-shared';
 import { listSpaces, type SpaceSummary } from '../services/spaces.api';
 import { SpacesContext, type SpacesState } from '../state/spaces-context';
+import { configureCatalogueSpaces } from '../utils/catalogue-place';
 import { isReachable, type ReachableSpace } from '../utils/space-location';
 
 interface Loaded {
@@ -70,6 +71,8 @@ export function SpacesProvider({ children }: { children: ReactNode }) {
   // children draw with this list, so every "is this a draft?" agrees.
   useMemo(() => {
     configureOtherRepositoryDefaults(loaded.spaces.map((space) => space.defaultBranch ?? ''));
+    // And where a catalogue path is kept, for every link to a skill or a tool.
+    configureCatalogueSpaces(loaded.spaces);
   }, [loaded.spaces]);
 
   const value = useMemo<SpacesState>(

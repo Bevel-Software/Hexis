@@ -8,6 +8,7 @@ import { cn } from '../../../lib/utils';
 import { HEADER_BAND, PAGE_HEADER_TESTID, TITLE_INK_ROOM } from '../../../shared/theme/header';
 import { checkoutRoot, findEntryByPath, getOrCreateWorkspace, kbFileUrl, useWorkspace } from '../../workspace';
 import {
+  cataloguePrefixOf,
   folderHolds,
   isInFirstRepository,
   spaceRootPath,
@@ -30,8 +31,9 @@ import { PluginRows } from './PluginRows';
  * A space has no fixed folders. A skill, a tool or a plugin is found by what
  * it is, wherever it lies in the space. For a space kept with the content
  * the deployment was set up with, the page is the catalogue's slice of the
- * space's folder. The catalogue does not read the other spaces yet, so for
- * those the page lists the space's files.
+ * space's folder. A space kept in a repository of its own shows the same
+ * slice, and its files below: the library's pages for making a skill or a
+ * tool work in the first repository, so there a person adds a file.
  */
 export function SpacePage() {
   const { space: raw = '' } = useParams<{ space: string }>();
@@ -70,9 +72,8 @@ export function SpacePage() {
           </Button>
         )}
       </div>
-      {isInFirstRepository(space) ? (
-        <CatalogueSlice space={space} query={query} />
-      ) : (
+      <CatalogueSlice space={space} query={query} />
+      {!isInFirstRepository(space) && (
         // Keyed by the space: another space's files are another request.
         <SpaceFiles key={space.id} space={space} query={query} />
       )}
@@ -80,26 +81,30 @@ export function SpacePage() {
   );
 }
 
-/** The plugins, skills and tools of the catalogue that lie in the space's folder. */
+/** The plugins, skills and tools of the catalogue that lie in the space. */
 function CatalogueSlice({ space, query }: { space: ReachableSpace; query: string }) {
   const data = useLibrary();
   const navigate = useNavigate();
   const { kbDirName } = useWorkspace();
   const personalLabel = personalPluginName();
+  // The catalogue names an item of the first repository by its path there,
+  // and an item of a space kept elsewhere by the space's name and the path
+  // inside it.
+  const holder = isInFirstRepository(space) ? space.folder : cataloguePrefixOf(space);
   const items = useMemo(
     () =>
       filterLibraryItems(data.items, { kind: 'all' }, query, data.teams).filter(
         // A proposal is not in the space yet.
-        (item) => !item.pending && folderHolds(space.folder, item.path),
+        (item) => !item.pending && folderHolds(holder, item.path),
       ),
-    [data.items, data.teams, query, space.folder],
+    [data.items, data.teams, query, holder],
   );
   const plugins = useMemo(
     () =>
       pluginEntriesFor(data.items, data.pluginSummaries, { kind: 'all' }, data.teams, query, personalLabel).filter(
-        (entry) => entry.summary?.folders.some((folder) => folderHolds(space.folder, folder)) ?? false,
+        (entry) => entry.summary?.folders.some((folder) => folderHolds(holder, folder)) ?? false,
       ),
-    [data.items, data.pluginSummaries, data.teams, query, personalLabel, space.folder],
+    [data.items, data.pluginSummaries, data.teams, query, personalLabel, holder],
   );
   const count = plugins.length + items.length;
   const open = (item: LibraryItem) => {
@@ -194,11 +199,11 @@ function SpaceFiles({ space, query }: { space: ReachableSpace; query: string }) 
   const shown = files.files.filter((file) => !q || below(file).toLowerCase().includes(q));
   return (
     <>
-      <p className="mt-0.5 text-ui text-ink-muted">{`${shown.length} ${shown.length === 1 ? 'file' : 'files'}`}</p>
-      <p className="mt-2 max-w-prose text-ui text-ink-muted">
-        Skills and tools of this space are not sorted by kind yet. These are its files.
+      <h2 className="text-ui font-semibold text-ink">Files</h2>
+      <p className="mt-0.5 text-ui text-ink-muted">
+        {`${shown.length} ${shown.length === 1 ? 'file' : 'files'}. A space has no fixed folders: add a skill or a tool anywhere in it.`}
       </p>
-      <div className="mt-5 flex flex-col gap-1 pb-14">
+      <div className="mt-3 flex flex-col gap-1 pb-14">
         {shown.length === 0 ? (
           <div className="py-16 text-center text-ui text-ink-faint">
             {q ? 'Nothing here matches yet.' : 'This space is empty.'}
