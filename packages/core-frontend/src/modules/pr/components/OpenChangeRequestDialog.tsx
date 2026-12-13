@@ -8,7 +8,7 @@ import { Dialog } from '../../../shared/components/Dialog';
 import { useGit } from '../../git';
 import { openChangeRequest } from '../services/pr-open.api';
 import { PR_STALE_EVENT } from '../../../core/events';
-import { branchLabel } from '../../spaces';
+import { branchLabel, defaultBranchOfRepository, useSpaces } from '../../spaces';
 
 interface Props {
   open: boolean;
@@ -37,10 +37,14 @@ export function OpenChangeRequestDialog({
   initialTargetBranch,
 }: Props) {
   const git = useGit();
+  const { spaces } = useSpaces();
+  // A draft is proposed into its own repository: the default branch of the
+  // space it was made in, which is the deployment's own for the first one.
+  const repositoryDefault = defaultBranchOfRepository(spaces, sourceBranch, DEFAULT_BRANCH);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [targetBranch, setTargetBranch] = useState(
-    initialTargetBranch ?? DEFAULT_BRANCH,
+    initialTargetBranch ?? repositoryDefault,
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,9 +54,9 @@ export function OpenChangeRequestDialog({
     if (!open) return;
     setTitle('');
     setDescription('');
-    setTargetBranch(initialTargetBranch ?? DEFAULT_BRANCH);
+    setTargetBranch(initialTargetBranch ?? repositoryDefault);
     setError(null);
-  }, [open, initialTargetBranch]);
+  }, [open, initialTargetBranch, repositoryDefault]);
 
   // Destinations: anything but the draft itself. Protected branches first
   // (default branch leading) — same ordering as the BranchSwitcher's target
@@ -64,12 +68,12 @@ export function OpenChangeRequestDialog({
         .sort((a, b) => {
           if (a.isProtected !== b.isProtected) return a.isProtected ? -1 : 1;
           if (a.isProtected && b.isProtected) {
-            if (a.name === DEFAULT_BRANCH) return -1;
-            if (b.name === DEFAULT_BRANCH) return 1;
+            if (a.name === repositoryDefault) return -1;
+            if (b.name === repositoryDefault) return 1;
           }
           return a.name.localeCompare(b.name);
         }),
-    [git.branches, sourceBranch],
+    [git.branches, sourceBranch, repositoryDefault],
   );
 
   async function submit() {
@@ -178,7 +182,7 @@ export function OpenChangeRequestDialog({
             {targets.map((b) => (
               <option key={b.name} value={b.name}>
                 {protectedBranchDisplayName(currentBranchModel(), b.name) ?? branchLabel(b.name)}
-                {b.name === DEFAULT_BRANCH ? ' (default)' : ''}
+                {b.name === repositoryDefault ? ' (default)' : ''}
               </option>
             ))}
           </select>
