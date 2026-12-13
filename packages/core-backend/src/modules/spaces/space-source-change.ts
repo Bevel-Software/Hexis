@@ -9,7 +9,6 @@ import type {
   RepositoryRecord,
   RepositorySyncDirection,
 } from '../repositories/index.js';
-import { gitUsernameForUrl } from '../repositories/index.js';
 import type { ManagedSpaceAuthor } from './managed-space-repository.js';
 import type { IRepositoryFolders } from './repository-folders.js';
 import type { IRepositoryWork } from './repository-work.js';
@@ -17,14 +16,8 @@ import type { SpaceBin } from './space-bin.js';
 import type { ISpaceDirectory } from './space-directory.js';
 import { SpaceRefusedError } from './space-names.js';
 import type { ISpaceStore, SpaceRecord } from './spaces.contract.js';
-import {
-  MANAGED_DEFAULT_BRANCH,
-  freeRepositoryKey,
-  normalizedRepositoryUrl,
-  refuseCrMirrorWithoutBothWays,
-  repositoryNameOf,
-  type SpaceConnectionCheck,
-} from './spaces.service.js';
+import { connectedMirror, mirrorSettingsOf, type SpaceConnectionCheck } from './mirror-target.js';
+import { MANAGED_DEFAULT_BRANCH, freeRepositoryKey, normalizedRepositoryUrl, repositoryNameOf } from './spaces.service.js';
 
 const log = logger('spaces');
 
@@ -144,12 +137,7 @@ export class SpaceSourceChange {
         409,
       );
     }
-    const url = mirror.url.trim();
-    const problem = deps.addressProblem(url);
-    if (problem) refuse(problem, 'repository-address-invalid');
-    const syncDirection = mirror.syncDirection ?? 'hexis';
-    const crMirror = mirror.crMirror ?? null;
-    refuseCrMirrorWithoutBothWays(syncDirection, crMirror);
+    const { url, syncDirection, crMirror } = mirrorSettingsOf(mirror, deps);
     const mirrored = (await deps.repositories.list()).some(
       (repository) => repository.source === 'external' && repository.url !== null && normalizedRepositoryUrl(repository.url) === normalizedRepositoryUrl(url),
     );
@@ -161,20 +149,8 @@ export class SpaceSourceChange {
       );
     }
 
-    // As a new mirror: a typed token is kept with the repository, and with none the deployment's own connection is used.
-    const typed = mirror.token ?? '';
-    const connected = typed ? null : ((await deps.connectedToken?.(url)) ?? null);
-    const token = typed || connected || '';
-    if (!token) refuse('An access token is needed to mirror a repository: Hexis writes to it.', 'repository-token-missing');
-    const sealed = typed ? this.sealed(typed) : null;
-    const check = await deps.checkConnection({ url, token, username: gitUsernameForUrl(url) });
-    if (check.outcome === 'rejected') return refuse(check.error, 'repository-rejected');
-    if (check.outcome === 'read-only') {
-      return refuse(
-        `${check.error} Hexis saves changes into the repository, so a repository it may only read cannot be mirrored.`,
-        'repository-read-only',
-      );
-    }
+    // Asked as a new mirror is asked.
+    const { sealed, check } = await connectedMirror(url, mirror.token, deps);
     if (!check.empty) {
       refuse(
         'This space already has content of its own, so it can be connected only to an empty repository. To show a repository that has content, make a new space that mirrors it.',
@@ -411,15 +387,6 @@ export class SpaceSourceChange {
     );
   }
 
-  private sealed(token: string): string {
-    if (!this.deps.seal) {
-      return refuse(
-        'This deployment cannot store an access token yet: its encryption key (SECRETS_ENC_KEY) is not set. Ask whoever runs the deployment to set it.',
-        'repository-token-unstorable',
-      );
-    }
-    return this.deps.seal(token);
-  }
 }
 
 /** A refusal as it came; anything else as a refusal that says the space stays as it was, with what git said. */

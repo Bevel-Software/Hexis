@@ -11,6 +11,7 @@ export type {
   RepositoryRecord,
   RepositorySource,
   RepositorySyncDirection,
+  RepositorySyncErrorKind,
   RepositorySyncOutcome,
 } from './repositories.contract.js';
 export { RepositoryRefusedError, assertRepositoryKey } from './repository-key.js';

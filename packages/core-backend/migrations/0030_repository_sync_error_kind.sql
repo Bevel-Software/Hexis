@@ -1,0 +1,1 @@
+ALTER TABLE "repositories" ADD COLUMN "last_sync_error_kind" text;

@@ -1182,6 +1182,9 @@ export const repositories = pgTable('repositories', {
   lastSyncCommit: text('last_sync_commit'),
   lastSyncAt: timestamp('last_sync_at'),
   lastSyncError: text('last_sync_error'),
+  // Why the last exchange failed, as a word the interface can act on
+  // (`credentials`: ask for a new token). Null with no error.
+  lastSyncErrorKind: text('last_sync_error_kind'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   createdBy: uuid('created_by').references(() => users.id),
 }, (t) => ({

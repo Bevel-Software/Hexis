@@ -24,6 +24,7 @@ export interface RepositoryRecord {
   readonly lastSyncCommit: string | null;
   readonly lastSyncAt: Date | null;
   readonly lastSyncError: string | null;
+  readonly lastSyncErrorKind: RepositorySyncErrorKind | null;
   readonly createdAt: Date;
   readonly createdBy: string | null;
 }
@@ -55,7 +56,18 @@ export interface RepositorySyncOutcome {
   readonly commit?: string;
   /** What the failure said; null or left out for a success, which clears the recorded error. */
   readonly error?: string | null;
+  /** Why it failed. Recorded with an error only; `other` when left out. */
+  readonly errorKind?: RepositorySyncErrorKind;
 }
+
+/**
+ * Why an exchange with the remote failed, as far as the interface acts on it.
+ * `credentials`: the host refused the token. `conflict`: changes here and
+ * there touch the same files. `branch-gone`: the mirrored branch is no longer
+ * in the repository. `unreachable`: the host could not be reached. `other`:
+ * anything else; the sentence says what.
+ */
+export type RepositorySyncErrorKind = 'credentials' | 'conflict' | 'branch-gone' | 'unreachable' | 'other';
 
 /**
  * The repositories of the deployment. Every write method takes an optional

@@ -211,6 +211,13 @@
       "when": 1797156855908,
       "tag": "0029_space_description",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797159193621,
+      "tag": "0030_repository_sync_error_kind",
+      "breakpoints": true
     }
   ]
 }

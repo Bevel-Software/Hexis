@@ -83,6 +83,23 @@ describe('the exchange between a repository and its host', () => {
     }
   });
 
+  it('records why it failed as a word the interface acts on, from what git itself said', async () => {
+    for (const [outcome, kind] of [
+      [{ branch: '~docs~main', outcome: 'conflict', conflictedPaths: ['A.md'], error: 'x' }, 'conflict'],
+      [{ branch: '~docs~main', outcome: 'remote-gone' }, 'branch-gone'],
+      // The host refused the token: the one failure a new token fixes.
+      [{ branch: '~docs~main', outcome: 'error', error: "git fetch failed: fatal: Authentication failed for 'https://github.com/acme/docs.git/'" }, 'credentials'],
+      [{ branch: '~docs~main', outcome: 'error', error: 'git fetch failed: fatal: unable to access: Could not resolve host: github.com' }, 'unreachable'],
+      [{ branch: '~docs~main', outcome: 'error', error: 'the index is locked' }, 'other'],
+      [new Error("fatal: Authentication failed for 'https://github.com/acme/docs.git/'"), 'credentials'],
+      [undefined, 'other'],
+    ] as const) {
+      const h = harness({ '~docs~main': outcome as BranchSyncOutcome | Error | undefined }, [repository({})]);
+      await h.sync.syncRepository('docs');
+      expect(h.recorded[0]!.outcome.errorKind, JSON.stringify(outcome)).toBe(kind);
+    }
+  });
+
   it('refuses a space there is not, and one with no repository', async () => {
     const h = harness({}, [repository({})]);
     await expect(h.sync.syncSpace('nothing')).rejects.toMatchObject({ payload: { kind: 'space-not-found' } });

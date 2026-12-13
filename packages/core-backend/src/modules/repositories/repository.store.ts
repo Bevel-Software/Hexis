@@ -10,6 +10,7 @@ import type {
   RepositoryRecord,
   RepositorySource,
   RepositorySyncDirection,
+  RepositorySyncErrorKind,
   RepositorySyncOutcome,
 } from './repositories.contract.js';
 import { RepositoryRefusedError, assertRepositoryKey } from './repository-key.js';
@@ -105,6 +106,7 @@ export class DbRepositoryStore implements IRepositoryStore {
       .set({
         ...(outcome.commit !== undefined ? { lastSyncCommit: outcome.commit } : {}),
         lastSyncError: outcome.error ?? null,
+        lastSyncErrorKind: outcome.error ? (outcome.errorKind ?? 'other') : null,
         // The database's clock: several server-workers' clocks need not agree.
         lastSyncAt: sql`now()`,
       })
@@ -144,6 +146,7 @@ function toRecord(row: typeof repositories.$inferSelect): RepositoryRecord {
     lastSyncCommit: row.lastSyncCommit,
     lastSyncAt: row.lastSyncAt,
     lastSyncError: row.lastSyncError,
+    lastSyncErrorKind: row.lastSyncErrorKind as RepositorySyncErrorKind | null,
     createdAt: row.createdAt,
     createdBy: row.createdBy,
   };

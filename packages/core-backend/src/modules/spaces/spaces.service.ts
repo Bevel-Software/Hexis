@@ -5,11 +5,19 @@ import type {
   RepositoryCrMirror,
   RepositoryRecord,
   RepositorySyncDirection,
+  RepositorySyncErrorKind,
 } from '../repositories/index.js';
 import { gitUsernameForUrl } from '../repositories/index.js';
 import { PRIMARY_REPOSITORY_KEY, branchRefFor, isRepositoryKey } from '../../shared/workspace-id.js';
 import { logger } from '../../shared/logging.js';
 import { SpaceRefusedError, spaceNameProblem } from './space-names.js';
+import {
+  connectedMirror,
+  mirrorSettingsOf,
+  refuseCrMirrorWithoutBothWays,
+  sealedToken,
+  type SpaceConnectionCheck,
+} from './mirror-target.js';
 import type { SpaceBin } from './space-bin.js';
 import type { ISpaceDirectory } from './space-directory.js';
 import type { SpaceSourceChange, SpaceSourceRequest } from './space-source-change.js';
@@ -23,11 +31,7 @@ export const MANAGED_DEFAULT_BRANCH = 'main';
 /** A description is one line on a card. */
 const MAX_DESCRIPTION = 200;
 
-/** What asking a git host about an address and a token answered: the part of the setup screen's check a space needs. */
-export type SpaceConnectionCheck =
-  | { outcome: 'connected'; branches: string[]; defaultBranch: string | null; empty: boolean }
-  | { outcome: 'read-only'; error: string }
-  | { outcome: 'rejected'; error: string };
+export { refuseCrMirrorWithoutBothWays, type SpaceConnectionCheck };
 
 /** A space as people see it: where its content is kept, and how the last exchange with its repository went. */
 export interface SpaceSummary {
@@ -66,6 +70,8 @@ export interface SpaceSummary {
     /** The commit of the repository's branch the last exchange ended on. */
     readonly lastSyncCommit: string | null;
     readonly lastSyncError: string | null;
+    /** Why it failed, for the interface to act on: `credentials` asks for a new token. Null with no error. */
+    readonly lastSyncErrorKind: RepositorySyncErrorKind | null;
   } | null;
 }
 
@@ -319,12 +325,7 @@ export class SpacesService {
   }
 
   private async createMirror(request: CreateSpaceRequest, mirror: NonNullable<CreateSpaceRequest['mirror']>): Promise<SpaceRecord> {
-    const url = mirror.url.trim();
-    const problem = this.deps.addressProblem(url);
-    if (problem) refuse(problem, 'repository-address-invalid');
-    const syncDirection = mirror.syncDirection ?? 'hexis';
-    const crMirror = mirror.crMirror ?? null;
-    refuseCrMirrorWithoutBothWays(syncDirection, crMirror);
+    const { url, syncDirection, crMirror } = mirrorSettingsOf(mirror, this.deps);
     const folder = (mirror.folder ?? '').trim().replace(/^\/+|\/+$/g, '');
 
     // A second space of a repository this deployment already mirrors: another folder of the same repository.
@@ -348,22 +349,7 @@ export class SpacesService {
       });
     }
 
-    // A token typed for this repository is kept with it. With none, the
-    // deployment's own connection to the host is used when it reaches the
-    // repository, and nothing is stored: that credential renews itself.
-    const typed = mirror.token ?? '';
-    const connected = typed ? null : ((await this.deps.connectedToken?.(url)) ?? null);
-    const token = typed || connected || '';
-    if (!token) refuse('An access token is needed to mirror a repository: Hexis writes to it.', 'repository-token-missing');
-    const sealed = typed ? this.sealed(typed) : null;
-    const check = await this.deps.checkConnection({ url, token, username: gitUsernameForUrl(url) });
-    if (check.outcome === 'rejected') return refuse(check.error, 'repository-rejected');
-    if (check.outcome === 'read-only') {
-      return refuse(
-        `${check.error} Hexis saves changes into the repository, so a repository it may only read cannot be mirrored.`,
-        'repository-read-only',
-      );
-    }
+    const { sealed, check } = await connectedMirror(url, mirror.token, this.deps);
     const branch = mirror.branch?.trim() || check.defaultBranch || MANAGED_DEFAULT_BRANCH;
     if (!check.empty && !check.branches.includes(branch)) {
       refuse(`The repository has no branch "${branch}".`, 'repository-branch-unknown');
@@ -459,13 +445,7 @@ export class SpacesService {
   }
 
   private sealed(token: string | undefined): string {
-    if (!this.deps.seal) {
-      return refuse(
-        'This deployment cannot store an access token yet: its encryption key (SECRETS_ENC_KEY) is not set. Ask whoever runs the deployment to set it.',
-        'repository-token-unstorable',
-      );
-    }
-    return this.deps.seal(token ?? '');
+    return sealedToken(token ?? '', this.deps);
   }
 
   /**
@@ -503,11 +483,6 @@ export async function freeRepositoryKey(repositories: Pick<IRepositoryStore, 'by
   return refuse('No repository key could be made for that name.', 'repository-key-taken', 409);
 }
 
-export function refuseCrMirrorWithoutBothWays(syncDirection: RepositorySyncDirection, crMirror: RepositoryCrMirror | null): void {
-  if (crMirror && syncDirection !== 'both') {
-    refuse('Change requests can be mirrored only when the repository syncs both ways.', 'cr-mirror-needs-both-ways');
-  }
-}
 
 /** The repository's own name, from its address: the last part of the path, without `.git`. */
 export function repositoryNameOf(url: string): string {
@@ -550,6 +525,7 @@ function summaryOf(record: SpaceRecord, repository: RepositoryRecord | null): Sp
             lastSyncAt: repository.lastSyncAt ? repository.lastSyncAt.toISOString() : null,
             lastSyncCommit: repository.lastSyncCommit,
             lastSyncError: repository.lastSyncError,
+            lastSyncErrorKind: repository.lastSyncErrorKind,
           }
         : null,
   };

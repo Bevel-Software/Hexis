@@ -2,7 +2,8 @@ import type { BranchSyncOutcome } from '@bevel-software/platform-shared';
 import type { JobDeclaration } from '../../contracts/state/index.js';
 import { logger } from '../../shared/logging.js';
 import { branchRefFor } from '../../shared/workspace-id.js';
-import type { IRepositoryStore, RepositoryRecord } from '../repositories/index.js';
+import type { IRepositoryStore, RepositoryRecord, RepositorySyncErrorKind } from '../repositories/index.js';
+import { classifyGitFailure } from '../../shared/git-failure.js';
 import { SpaceRefusedError } from './space-names.js';
 import type { SpaceSummary, SpacesService } from './spaces.service.js';
 
@@ -58,7 +59,10 @@ export class SpaceSync {
     if (outcome?.outcome === 'updated' || outcome?.outcome === 'up-to-date') {
       await this.deps.repositories.recordSync(repository.id, { commit: outcome.to, error: null });
     } else {
-      await this.deps.repositories.recordSync(repository.id, { error: failure ?? problemOf(outcome, repository.defaultBranch) });
+      await this.deps.repositories.recordSync(repository.id, {
+        error: failure ?? problemOf(outcome, repository.defaultBranch),
+        errorKind: failure !== null ? kindOfFailure(failure) : kindOf(outcome),
+      });
     }
     // Whatever the exchange came to: the nodes follow what the branch holds now.
     await this.deps.project(repository.key).catch((err: unknown) => {
@@ -93,6 +97,27 @@ export class SpaceSync {
         run: (signal) => this.checkAll(signal),
       },
     ];
+  }
+}
+
+/** Why git failed, by the one classifier of what a git host says. */
+function kindOfFailure(text: string): RepositorySyncErrorKind {
+  const { kind } = classifyGitFailure(text);
+  if (kind === 'credentials-rejected' || kind === 'write-refused') return 'credentials';
+  if (kind === 'unreachable') return 'unreachable';
+  return 'other';
+}
+
+function kindOf(outcome: BranchSyncOutcome | undefined): RepositorySyncErrorKind {
+  switch (outcome?.outcome) {
+    case 'conflict':
+      return 'conflict';
+    case 'remote-gone':
+      return 'branch-gone';
+    case 'error':
+      return kindOfFailure(outcome.error);
+    default:
+      return 'other';
   }
 }
 
