@@ -18,6 +18,7 @@ import {
 import { useGit } from '../state/git.context';
 import { UnifiedDiffView } from './UnifiedDiffView';
 import { friendlyGitError } from '../services/error-messages';
+import { branchLabel } from '../../spaces';
 
 interface Props {
   filePath: string;
@@ -366,11 +367,11 @@ function BranchPicker({ label, value, branches, onChange }: BranchPickerProps) {
               >
                 {b.isProtected && <Lock size={11} className="text-ink-muted shrink-0" />}
                 <span className="truncate flex-1">
-                  {display ?? <span className="font-mono">{b.name}</span>}
+                  {display ?? <span className="font-mono">{branchLabel(b.name)}</span>}
                 </span>
                 {display && (
                   <span className="font-mono text-[10px] text-ink-muted shrink-0 truncate max-w-[40%]">
-                    {b.name}
+                    {branchLabel(b.name)}
                   </span>
                 )}
               </button>

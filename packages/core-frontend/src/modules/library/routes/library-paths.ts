@@ -85,6 +85,17 @@ export function pathForTeam(group: string): string {
   return `${LIBRARY_ROOT}/teams/${encodeURIComponent(group)}`;
 }
 
+/** The page of one space of Skills & Tools: what is in that space. */
+export function pathForSpace(spaceId: string): string {
+  return `${LIBRARY_ROOT}/spaces/${encodeURIComponent(spaceId)}`;
+}
+
+/** The space whose page a path names, or null. */
+export function spaceIdForPath(pathname: string): string | null {
+  const match = matchPath({ path: `${LIBRARY_ROOT}/spaces/:space`, end: true }, pathname);
+  return match?.params.space ? decodeSegment(match.params.space) : null;
+}
+
 /**
  * The Library's HOME — Everything, plugins and all. The all-plugins index used
  * to live here and is folded into it; `plugins` is kept as a redirect so the

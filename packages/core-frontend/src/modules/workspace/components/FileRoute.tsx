@@ -19,6 +19,7 @@ import { FileViewer } from './FileViewer';
 import { appHostingPath, useRootClaims } from '../../../core/registry';
 import { ErrorScreen } from './ErrorScreen';
 import { DeletedFileNotice } from './DeletedFileNotice';
+import { branchLabel } from '../../spaces';
 
 type SyncError =
   | { kind: 'dirty'; current: string; target: string; dirtyFilenames: string[] }
@@ -661,10 +662,10 @@ export function FileRoute({ canonicalize = true }: { canonicalize?: boolean } = 
 
   if (bootstrapFailure) {
     return (
-      <ErrorScreen title={`Couldn't open ${bootstrapFailure.branch}`}>
+      <ErrorScreen title={`Couldn't open ${branchLabel(bootstrapFailure.branch)}`}>
         <p className="text-ui text-ink-muted">
           Loading the workspace for{' '}
-          <span className="font-mono text-ink">{bootstrapFailure.branch}</span> failed
+          <span className="font-mono text-ink">{branchLabel(bootstrapFailure.branch)}</span> failed
           {bootstrapFailure.status ? ` with HTTP ${bootstrapFailure.status}` : ', the request never completed'}.
           Nothing on this branch can open until it succeeds.
         </p>

@@ -8,6 +8,7 @@ import { Dialog } from '../../../shared/components/Dialog';
 import { useGit } from '../../git';
 import { openChangeRequest } from '../services/pr-open.api';
 import { PR_STALE_EVENT } from '../../../core/events';
+import { branchLabel } from '../../spaces';
 
 interface Props {
   open: boolean;
@@ -171,12 +172,12 @@ export function OpenChangeRequestDialog({
           >
             {targets.length === 0 && (
               <option value={targetBranch}>
-                {protectedBranchDisplayName(currentBranchModel(), targetBranch) ?? targetBranch}
+                {protectedBranchDisplayName(currentBranchModel(), targetBranch) ?? branchLabel(targetBranch)}
               </option>
             )}
             {targets.map((b) => (
               <option key={b.name} value={b.name}>
-                {protectedBranchDisplayName(currentBranchModel(), b.name) ?? b.name}
+                {protectedBranchDisplayName(currentBranchModel(), b.name) ?? branchLabel(b.name)}
                 {b.name === DEFAULT_BRANCH ? ' (default)' : ''}
               </option>
             ))}

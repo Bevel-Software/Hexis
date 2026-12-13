@@ -82,6 +82,14 @@ export interface PluginsSidebarProps {
    */
   skillsTree?: ReactNode;
   pluginsTree?: ReactNode;
+  /**
+   * The spaces of Skills & Tools, as the layout draws them. Given, they are
+   * listed below the two lenses IN PLACE of the Groups / Advanced switch:
+   * the groups are then a filter on Everything, and each space brings its
+   * own tree. Omitted (no spaces, or the list could not be read), the nav is
+   * what it was before spaces existed.
+   */
+  spaces?: ReactNode;
 }
 
 /**
@@ -132,7 +140,9 @@ export function PluginsSidebar({
   onContextMenu,
   skillsTree,
   pluginsTree,
+  spaces,
 }: PluginsSidebarProps) {
+  const listsSpaces = spaces !== undefined && spaces !== null && spaces !== false;
   const [view, setView] = useState<SidebarView>(readStoredView);
   const switchView = (next: SidebarView) => {
     setView(next);
@@ -283,6 +293,27 @@ export function PluginsSidebar({
         ownedAttention > 0 ? 'pending' : 'count',
       )}
 
+      {listsSpaces ? (
+        // A space's row and tree answer their own right-click: it must not
+        // reach the nav behind them.
+        <div onContextMenu={(e) => e.stopPropagation()}>
+          {canCreatePlugin && (
+            <button
+              type="button"
+              onClick={onCreatePlugin}
+              className={cn(
+                'mt-3 flex w-full items-center gap-2 rounded-sm py-1.5 text-left text-ui text-ink-faint transition-colors hover:bg-hover hover:text-ink',
+                SIDEBAR_ROW_INSET,
+              )}
+            >
+              <span aria-hidden="true">+</span>
+              <span className="truncate">Create a plugin</span>
+            </button>
+          )}
+          {spaces}
+        </div>
+      ) : (
+      <>
       {/* The switch — a segmented control as quiet as the rows, on the
           nav's own hover tint, the chosen half lifted onto the surface. */}
       <div
@@ -359,6 +390,8 @@ export function PluginsSidebar({
         {skillsTree}
         {pluginsTree}
       </div>
+      </>
+      )}
     </nav>
   );
 }

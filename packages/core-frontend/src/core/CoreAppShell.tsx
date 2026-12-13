@@ -80,6 +80,9 @@ import { isLibraryLocation } from '../modules/library/routes/library-paths';
 import { EmbedView } from '../modules/embed/components/EmbedView';
 import { EmbedLinkPage } from '../modules/embed/components/EmbedLinkPage';
 import { ConfirmProvider } from '../shared/components';
+import { spaceSettingsIdOf } from '../modules/spaces';
+import { SpacesProvider } from '../modules/spaces/components/SpacesProvider';
+import { SpaceSettingsRoute } from '../modules/spaces/components/SpaceSettingsRoute';
 
 /**
  * The registry-driven application shell for the core modules (workspace, git,
@@ -257,6 +260,9 @@ const CORE_APPS: AppDef[] = [
  * It never meets the library: `Skills/` and `Plugins/` are core's own roots,
  * which `rootClaims` refuses to hand to an app.
  */
+/** One element for every render: `KnowledgeSurface` rebuilds its panes when its `page` changes. */
+const KNOWLEDGE_SPACE_SETTINGS = <SpaceSettingsRoute home={KB_ROUTE_PREFIX} framed />;
+
 function CoreSurfaces() {
   const location = useLocation();
   const claim = useContext(AppClaimContext);
@@ -294,7 +300,14 @@ function CoreSurfaces() {
   return (
     <OpenChangeRequestsProvider>
       <div className="flex h-full min-h-0">
-        <div className="min-w-0 flex-1">{library ? <LibraryRoutes /> : <KnowledgeSurface />}</div>
+        <div className="min-w-0 flex-1">
+          {library ? (
+            <LibraryRoutes />
+          ) : (
+            // A space's settings take the viewer's place while the address asks for them.
+            <KnowledgeSurface page={spaceSettingsIdOf(location.search) ? KNOWLEDGE_SPACE_SETTINGS : undefined} />
+          )}
+        </div>
         <GetStartedColumn />
       </div>
     </OpenChangeRequestsProvider>
@@ -359,6 +372,8 @@ export function AppChrome() {
               providers (this is their child), so the dialog's slot can read
               what a distribution provides there. */}
           <InviteDialogProvider>
+          {/* The deployment's spaces, read once for the toolbar and both apps. */}
+          <SpacesProvider>
           {/* Flex-col wrapper so the (conditional) banner strip takes its own
               height and the toolbar + active surface flex into the rest. */}
           <div className="flex flex-col h-full">
@@ -372,6 +387,7 @@ export function AppChrome() {
               <ShellRoutes apps={apps} settingsPages={settingsPages} />
             </div>
           </div>
+          </SpacesProvider>
           </InviteDialogProvider>
         </PaneControllerContext.Provider>
       </LayoutContext.Provider>

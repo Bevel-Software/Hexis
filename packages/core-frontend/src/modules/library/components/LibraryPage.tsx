@@ -1,9 +1,11 @@
 import { useCallback, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
 import '../library.css';
 import { useLibrary, type LibraryItem } from '../state/library-data';
-import { urlForLibraryItem } from '../routes/library-paths';
+import { pathForSpace, urlForLibraryItem } from '../routes/library-paths';
+import { spacesOfApp, useSpaces } from '../../spaces';
+import { SpaceMark, SpaceSyncMark } from '../../spaces/components/SpaceList';
 import { useWorkspace } from '../../workspace';
 import { EVERYONE_TEAM, emptyMessageFor, filterLibraryItems, type LibraryFilter } from '../utils/status';
 import { pluginEntriesFor } from '../utils/plugin-entries';
@@ -103,16 +105,34 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
     [folderTarget],
   );
 
+  // With spaces, the sidebar lists spaces where it listed groups, and the
+  // groups are a filter on Everything, beside the search. With no spaces
+  // (none yet, or the list could not be read) the page is what it was.
+  const { spaces: allSpaces } = useSpaces();
+  const skillSpaces = useMemo(() => spacesOfApp(allSpaces, 'skills'), [allSpaces]);
+  const offersGroupFilter = filter.kind === 'all' && skillSpaces.length > 0;
+  const [pickedGroup, setPickedGroup] = useState('');
+  // A group that is no longer listed filters nothing.
+  const group = offersGroupFilter && data.teams.some((t) => t.name === pickedGroup) ? pickedGroup : '';
+  /** What the lists are sliced by: the page's own filter, narrowed to the chosen group. */
+  const lens = useMemo<LibraryFilter>(() => (group ? { kind: 'team', group } : filter), [group, filter]);
+  // The spaces head Everything. A group is not a property of a space, so a chosen group lists none.
+  const spacesShown = useMemo(() => {
+    if (!offersGroupFilter || group) return [];
+    const q = query.trim().toLowerCase();
+    return skillSpaces.filter((space) => !q || space.name.toLowerCase().includes(q));
+  }, [offersGroupFilter, group, query, skillSpaces]);
+
   const visible = useMemo(
-    () => filterLibraryItems(data.items, filter, query, data.teams),
-    [data.items, filter, query, data.teams],
+    () => filterLibraryItems(data.items, lens, query, data.teams),
+    [data.items, lens, query, data.teams],
   );
   const personalLabel = personalPluginName();
   const plugins = useMemo(
-    () => pluginEntriesFor(data.items, data.pluginSummaries, filter, data.teams, query, personalLabel),
-    [data.items, data.pluginSummaries, filter, data.teams, query, personalLabel],
+    () => pluginEntriesFor(data.items, data.pluginSummaries, lens, data.teams, query, personalLabel),
+    [data.items, data.pluginSummaries, lens, data.teams, query, personalLabel],
   );
-  const count = plugins.length + visible.length;
+  const count = spacesShown.length + plugins.length + visible.length;
   // A team the server LISTED NOTHING LIKE is not a team — a stale link, a
   // renamed group — and the page says so instead of showing an empty slice
   // as fact. Only once the list has arrived, and only when it arrived: a
@@ -166,8 +186,23 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
         <h1 className={`min-w-0 truncate text-display font-semibold ${TITLE_INK_ROOM}`} title={headingFor(filter)}>
           {headingFor(filter)}
         </h1>
+        {offersGroupFilter && (
+          <select
+            aria-label="Group"
+            className="ml-auto h-8 flex-none rounded-md border border-line-strong bg-surface px-2 text-ui text-ink"
+            value={group}
+            onChange={(e) => setPickedGroup(e.target.value)}
+          >
+            <option value="">All groups</option>
+            {data.teams.map((team) => (
+              <option key={team.name} value={team.name}>
+                {team.name}
+              </option>
+            ))}
+          </select>
+        )}
         <TextField
-          className="ml-auto w-64 flex-none"
+          className={cn('w-64 flex-none', !offersGroupFilter && 'ml-auto')}
           placeholder="Search"
           aria-label="Search"
           value={query}
@@ -222,14 +257,36 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
         </div>
       ) : (
         <div className="pb-14">
+          {spacesShown.length > 0 && (
+            <section aria-label="Spaces" className="mb-6">
+              <div className="mb-2 flex items-center gap-2">
+                <span className="text-label uppercase text-ink-faint">Spaces</span>
+                <span className="text-meta text-ink-faint">{spacesShown.length}</span>
+              </div>
+              <div className="flex flex-col gap-2">
+                {spacesShown.map((space) => (
+                  <Link
+                    key={space.id}
+                    to={pathForSpace(space.id)}
+                    className="flex items-center gap-3 rounded-lg border border-line bg-surface px-4 py-3 shadow-card transition-colors hover:border-line-strong hover:bg-surface-hover"
+                  >
+                    <SpaceMark name={space.name} />
+                    <span className="min-w-0 flex-1 truncate text-strong font-semibold text-ink">{space.name}</span>
+                    <SpaceSyncMark space={space} />
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
           <PluginRows
             entries={plugins}
             showCreate={filter.kind === 'all'}
             onShare={kbDirName ? shareFolder : undefined}
           />
-          {visible.length === 0 && plugins.length === 0 ? (
+          {visible.length === 0 && plugins.length === 0 && spacesShown.length > 0 ? null : visible.length === 0 &&
+            plugins.length === 0 ? (
             <div className="py-16 text-center text-ui text-ink-faint">
-              {emptyMessageFor(filter, query)}
+              {emptyMessageFor(lens, query)}
             </div>
           ) : (
             // Skills and tools, split — the same two bands a plugin page has.

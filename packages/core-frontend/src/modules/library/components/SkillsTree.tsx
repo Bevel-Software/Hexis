@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { DEFAULT_BRANCH, PLUGINS_DIR, SKILLS_DIR, pathUnderRoot, type FileTreeEntry } from '@bevel-software/platform-shared';
 import { libraryUploadTarget, useWorkspace, checkoutRoot, kbFileUrl, KB_ROUTE_PREFIX, safeDecode, useMergedWorkspaceTree } from '../../workspace';
@@ -53,9 +53,12 @@ export function RootFolderTree({
   dir,
   testId,
   menuItems,
+  row,
 }: {
   dir: string;
   testId: string;
+  /** The root row drawn as a space: under the space's name, with its mark and controls. */
+  row?: RootRow;
   /**
    * The surface's own context-menu items for an entry, injected into the
    * tree's menu after its create verbs — see `TreeNav.menuItems`. The tree
@@ -144,7 +147,15 @@ export function RootFolderTree({
           own events before reaching here. */}
       <div data-testid={testId} onContextMenu={(e) => e.stopPropagation()}>
         <UploadNotices />
-        <FileTreeNode entry={root.entry} depth={0} reserved absent={root.absent} collapseChildren />
+        <FileTreeNode
+          entry={row?.label ? { ...root.entry, name: row.label } : root.entry}
+          depth={0}
+          reserved
+          absent={root.absent}
+          collapseChildren
+          mark={row?.mark}
+          actions={row?.actions}
+        />
         {/* The same listing as Knowledge's explorer, so the same answer when
             it shows nothing — judged on THIS root, with it as where a first
             one goes: an empty Skills tree is empty however full Knowledge is. */}
@@ -154,9 +165,19 @@ export function RootFolderTree({
   );
 }
 
+/**
+ * How a root's row is drawn when the root is a space: the space's name in
+ * place of the folder's, its mark before the name, its controls at the right.
+ */
+export interface RootRow {
+  label?: string;
+  mark?: ReactNode;
+  actions?: ReactNode;
+}
+
 /** The shared `Skills/` root. */
-export function SkillsTree() {
-  return <RootFolderTree dir={SKILLS_DIR} testId="skills-tree" />;
+export function SkillsTree({ row }: { row?: RootRow } = {}) {
+  return <RootFolderTree dir={SKILLS_DIR} testId="skills-tree" row={row} />;
 }
 
 /**
@@ -170,7 +191,10 @@ export function SkillsTree() {
 export function PluginsTree({
   onCreatePlugin,
   isGroupingFolder = () => true,
+  row,
 }: {
+  /** See {@link RootRow}. */
+  row?: RootRow;
   /** Make a plugin in `parent` — a path below the plugins root, `''` for the root. */
   onCreatePlugin?: (parent: string) => void;
   /**
@@ -192,7 +216,7 @@ export function PluginsTree({
       return [{ id: 'new-plugin', label: 'New plugin', icon: <Puzzle size={14} />, onSelect: () => onCreatePlugin(parent) }];
     };
   }, [onCreatePlugin, isGroupingFolder, kbDirName]);
-  return <RootFolderTree dir={PLUGINS_DIR} testId="plugins-tree" menuItems={menuItems} />;
+  return <RootFolderTree dir={PLUGINS_DIR} testId="plugins-tree" menuItems={menuItems} row={row} />;
 }
 
 /**

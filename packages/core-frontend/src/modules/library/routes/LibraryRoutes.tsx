@@ -7,6 +7,7 @@ import { LibraryPage } from '../components/LibraryPage';
 import { PluginPage } from '../components/PluginPage';
 import { PersonalPluginPage } from '../components/PersonalPluginPage';
 import { TeamRoute } from '../components/TeamRoute';
+import { SpacePage } from '../components/SpacePage';
 import { WelcomePage } from '../../onboarding/components/WelcomePage';
 import { WorkspaceItemRoute } from './WorkspaceItemRoute';
 import { ConnectToolsPage } from '../../secrets-vault';
@@ -68,6 +69,10 @@ export function LibraryRoutes() {
             <Route path={CONNECT_TOOLS_SEGMENT} element={<ConnectToolsPage />} />
 
             <Route path="owned" element={<LibraryPage filter={{ kind: 'owned' }} />} />
+
+            {/* One space: what is in it. The page decides whether the space
+                is known to this person. */}
+            <Route path="spaces/:space" element={<SpacePage />} />
 
             {/* `yours` is a PLUGIN page, not a gallery filter — the items in no
                 folder, given the same page the folders get. It has no nav row

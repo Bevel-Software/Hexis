@@ -67,6 +67,7 @@ vi.mock('../../access/api', async (importOriginal) => {
 });
 
 import { LibraryRoutes } from '../routes/LibraryRoutes';
+import { SpacesContext, type ReachableSpace, type SpacesState } from '../../spaces';
 import { withAuth, TEST_PERSONAL_GROUP } from './auth-harness';
 
 /** A tool as the catalog carries it — the shape the stubbed data hook answers with, nothing another module exports. */
@@ -823,5 +824,148 @@ describe('LibraryRoutes — Connect your tools', () => {
       }),
     );
     expect(await screen.findByRole('button', { name: /1 integration needs setup/ })).toBeInTheDocument();
+  });
+});
+
+/**
+ * The spaces of Skills & Tools. The layout reads them from the spaces
+ * context, so these tests give it a list and look at the sidebar and the
+ * pages. Every test above runs with no list at all, which is the sidebar
+ * and the page as they were before spaces.
+ */
+describe('LibraryRoutes: spaces', () => {
+  const firstSpace = (over: Partial<ReachableSpace>): ReachableSpace => ({
+    id: 'sp-skills',
+    app: 'skills',
+    name: 'Skills',
+    kind: 'space',
+    source: 'first',
+    repositoryKey: 'primary',
+    defaultBranch: DEFAULT_BRANCH,
+    folder: 'Skills',
+    mirror: null,
+    ...over,
+  });
+  const SKILLS = firstSpace({});
+  const PLUGINS_SPACE = firstSpace({ id: 'sp-plugins', name: 'Plugins', folder: 'Plugins' });
+  const OF_KNOWLEDGE = firstSpace({ id: 'sp-kb', app: 'knowledge', name: 'KnowledgeBase', folder: 'KnowledgeBase' });
+
+  function renderWithSpaces(path: string, spaces: ReachableSpace[], mayManage = false) {
+    const state: SpacesState = { spaces, mayManage, loading: false, refresh: async () => {}, put: () => {} };
+    return render(
+      <MemoryRouter initialEntries={[path]}>
+        <SpacesContext.Provider value={state}>
+          {wrap(
+            <Routes>
+              <Route path="/skills-and-tools/*" element={<LibraryRoutes />} />
+            </Routes>,
+          )}
+        </SpacesContext.Provider>
+        <LocationProbe />
+      </MemoryRouter>,
+    );
+  }
+
+  beforeEach(() => {
+    window.localStorage.removeItem('bevel-library-sidebar-view');
+    dataMock.useLibraryData.mockReturnValue(CATALOG);
+    pluginsMock.listPlugins.mockResolvedValue(PLUGINS);
+    teamsMock.listTeams.mockResolvedValue(TEAMS);
+    toolPageMock.useToolPage.mockReturnValue(TOOL_PAGE_STATE);
+    pluginsMock.listJoinRequests.mockResolvedValue([]);
+  });
+
+  it('lists the spaces of this app below Everything and Owned by me, in place of the groups', async () => {
+    renderWithSpaces('/skills-and-tools', [SKILLS, PLUGINS_SPACE, OF_KNOWLEDGE]);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+
+    const rows = within(nav()).getAllByRole('button');
+    expect(rows[0]).toHaveAccessibleName('Everything');
+    expect(rows[1]).toHaveAccessibleName(/^Owned by me/);
+    const list = within(nav()).getByTestId('space-list');
+    expect(within(list).getByRole('button', { name: 'Skills' })).toBeInTheDocument();
+    expect(within(list).getByRole('button', { name: 'Plugins' })).toBeInTheDocument();
+    // A space of Knowledge is not a space of this app.
+    expect(within(list).queryByText('KnowledgeBase')).toBeNull();
+    // The groups left the sidebar: they are a filter on the page now.
+    expect(within(nav()).queryByRole('tablist', { name: 'Sidebar view' })).toBeNull();
+    expect(within(nav()).queryByRole('button', { name: /GTM Team/ })).toBeNull();
+    // Nobody is offered what they may not do.
+    expect(within(nav()).queryByRole('button', { name: 'New space' })).toBeNull();
+  });
+
+  it('keeps the groups in the sidebar, and no group filter, when there are no spaces', async () => {
+    renderWithSpaces('/skills-and-tools', [OF_KNOWLEDGE], true);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+    expect(within(nav()).getByRole('tablist', { name: 'Sidebar view' })).toBeInTheDocument();
+    expect(await within(nav()).findByRole('button', { name: /GTM Team/ })).toBeInTheDocument();
+    expect(within(nav()).queryByTestId('space-list')).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Group' })).toBeNull();
+    expect(within(main()).queryByRole('region', { name: 'Spaces' })).toBeNull();
+  });
+
+  it('filters Everything by group, beside the search box', async () => {
+    renderWithSpaces('/skills-and-tools', [SKILLS, PLUGINS_SPACE]);
+    const group = (await screen.findByRole('combobox', { name: 'Group' })) as HTMLSelectElement;
+    await waitFor(() =>
+      expect([...group.options].map((o) => o.textContent)).toEqual(['All groups', 'Everyone', 'GTM Team', 'Everyone Else']),
+    );
+    // The search box is the next control: the filter sits beside it.
+    expect(group.parentElement).toBe(screen.getByRole('textbox', { name: /Search/ }).closest(`[data-testid="${PAGE_HEADER_TESTID}"]`));
+    expect(screen.getByTestId('library-card-skill-outreach')).toBeInTheDocument();
+    expect(screen.getByTestId('library-card-skill-scratch')).toBeInTheDocument();
+    expect(within(main()).getByRole('region', { name: 'Spaces' })).toBeInTheDocument();
+
+    fireEvent.change(group, { target: { value: 'GTM Team' } });
+    expect(screen.getByTestId('library-card-skill-outreach')).toBeInTheDocument();
+    expect(screen.queryByTestId('library-card-skill-scratch')).toBeNull();
+    // A group is not a property of a space: a chosen group lists none.
+    expect(within(main()).queryByRole('region', { name: 'Spaces' })).toBeNull();
+
+    fireEvent.change(group, { target: { value: '' } });
+    expect(screen.getByTestId('library-card-skill-scratch')).toBeInTheDocument();
+  });
+
+  it("opens a space's page from the sidebar, listing what is in that space wherever it lies", async () => {
+    renderWithSpaces('/skills-and-tools', [SKILLS, PLUGINS_SPACE]);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+    fireEvent.click(within(nav()).getByRole('button', { name: 'Plugins' }));
+
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/spaces/sp-plugins'));
+    expect(await screen.findByRole('heading', { name: 'Plugins', level: 1 })).toBeInTheDocument();
+    // Skills and tools below the space's folder, at any depth, and its plugins.
+    expect(await within(main()).findByTestId('library-card-skill-outreach')).toBeInTheDocument();
+    expect(within(main()).getByTestId('library-card-skill-roadmap')).toBeInTheDocument();
+    expect(within(main()).getByRole('button', { name: /^GTM/ })).toBeInTheDocument();
+    // What lies in the other space is not here.
+    expect(within(main()).queryByTestId('library-card-skill-scratch')).toBeNull();
+    // Everything is no longer the page on screen.
+    expect(within(nav()).getByRole('button', { name: /^Everything/ })).toHaveAttribute('aria-current', 'false');
+  });
+
+  it('says so when the address names no space the person may open', async () => {
+    renderWithSpaces('/skills-and-tools/spaces/gone', [SKILLS]);
+    expect(await screen.findByText('There is no such space, or you may not open it.')).toBeInTheDocument();
+  });
+
+  it('offers "New space" and the settings to a person who may manage spaces', async () => {
+    renderWithSpaces('/skills-and-tools/spaces/sp-skills', [SKILLS, PLUGINS_SPACE], true);
+    await screen.findByRole('heading', { name: 'Skills', level: 1 });
+    expect(within(nav()).getAllByRole('button', { name: 'New space' }).length).toBeGreaterThan(0);
+
+    fireEvent.click(within(main()).getByRole('button', { name: 'Space settings' }));
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/spaces/sp-skills?space-settings=sp-skills'));
+    // The settings take the page's place.
+    expect(await within(main()).findByLabelText('Name')).toHaveValue('Skills');
+    // A space the deployment was set up with cannot be removed.
+    expect(within(main()).queryByRole('button', { name: 'Remove space' })).toBeNull();
+  });
+
+  it('opens the dialog for a new space of Skills & Tools', async () => {
+    renderWithSpaces('/skills-and-tools', [SKILLS], true);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+    fireEvent.click(within(nav()).getAllByRole('button', { name: 'New space' })[0]!);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Skills & Tools')).toBeInTheDocument();
   });
 });

@@ -1,0 +1,313 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
+
+const mockAuthFetch = vi.fn();
+vi.mock('../../../../lib/api', () => ({
+  authFetch: (...args: unknown[]) => mockAuthFetch(...args),
+}));
+
+import { FileExplorer } from '../FileExplorer';
+import { WorkspaceContext } from '../../state/workspace.context';
+import { OpenChangeRequestsContext } from '../../state/open-change-requests.context';
+import { makeWorkspaceFixture } from '../../__tests__/testFixtures';
+import { GitContext, type GitContextValue } from '../../../git';
+import { AuthContext } from '../../../auth';
+import { AdminContext, type AdminContextValue } from '../../../admin';
+import { AppRegistryContext, makeRegistry } from '../../../../core/registry';
+import type { SpaceSummary } from '../../../spaces';
+import { SpacesProvider } from '../../../spaces/components/SpacesProvider';
+
+/**
+ * The spaces in the Knowledge sidebar. The list comes from the server, so
+ * these tests answer `GET /api/spaces` and look at what a person sees: every
+ * space they may open, none they may not reach, and today's sidebar when
+ * the list is empty or could not be read.
+ */
+
+const KB_DIR = 'knowledge-base';
+
+const FIRST: SpaceSummary = {
+  id: 'sp-kb',
+  app: 'knowledge',
+  name: 'KnowledgeBase',
+  kind: 'space',
+  source: 'first',
+  repositoryKey: 'primary',
+  defaultBranch: 'main',
+  folder: 'KnowledgeBase',
+  mirror: null,
+};
+const SALES: SpaceSummary = {
+  ...FIRST,
+  id: 'sp-sales',
+  name: 'Sales Playbook',
+  source: 'hexis',
+  repositoryKey: 'sales-playbook',
+  defaultBranch: '~sales-playbook~main',
+  folder: '',
+};
+const DOCS: SpaceSummary = {
+  ...FIRST,
+  id: 'sp-docs',
+  name: 'Product Docs',
+  source: 'mirror',
+  repositoryKey: 'docs',
+  defaultBranch: '~docs~main',
+  folder: 'content',
+  mirror: {
+    url: 'https://github.com/example-org/docs.git',
+    branch: 'main',
+    hasToken: true,
+    syncDirection: 'hexis',
+    crMirror: null,
+    lastSyncAt: null,
+    lastSyncError: null,
+  },
+};
+const NOT_REACHABLE: SpaceSummary = {
+  ...FIRST,
+  id: 'sp-db',
+  name: 'Kept in the database',
+  source: 'database',
+  repositoryKey: null,
+  defaultBranch: null,
+  folder: '',
+};
+const OF_SKILLS: SpaceSummary = { ...FIRST, id: 'sp-skills', app: 'skills', name: 'Skills', folder: 'Skills' };
+
+const dir = (path: string, children: FileTreeEntry[] = []): FileTreeEntry => ({
+  name: path.split('/').pop()!,
+  relativePath: `${KB_DIR}/${path}`,
+  type: 'directory',
+  children,
+});
+const file = (path: string): FileTreeEntry => ({
+  name: path.split('/').pop()!,
+  relativePath: `${KB_DIR}/${path}`,
+  type: 'file',
+});
+const workspaceTree = (children: FileTreeEntry[]): FileTreeEntry => ({
+  name: '.',
+  relativePath: '.',
+  type: 'directory',
+  children: [{ name: KB_DIR, relativePath: KB_DIR, type: 'directory', children }],
+});
+
+/** The checkout every deployment has today: the knowledge root and a data root. */
+const FIRST_TREE = workspaceTree([dir('KnowledgeBase', [file('KnowledgeBase/handbook.md')]), dir('Data')]);
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+/** Answer the list of spaces; every other request of the tree finds nothing. */
+function serveSpaces(answer: () => Response) {
+  const asked = vi.fn();
+  mockAuthFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === '/api/spaces' && (init?.method ?? 'GET') === 'GET') {
+      asked();
+      return answer();
+    }
+    return json({ error: 'Not found' }, 404);
+  });
+  return asked;
+}
+
+const GIT: GitContextValue = {
+  status: { branch: 'main', hasUpstream: true, unmergedFromUpstream: false },
+  branches: [],
+  availability: 'ready',
+  lastError: null,
+  refreshStatus: async () => null,
+  refreshBranches: async () => {},
+  createBranch: async () => {},
+  deleteBranch: async () => {},
+  pull: async () => {},
+  fetchForkBase: async () => null,
+  fetchFileHistory: async () => [],
+  fetchFileDiff: async () => '',
+  fetchFileAtChange: async () => ({ baseline: null, current: null }),
+  fetchFileComparison: async () => '',
+};
+
+function Address() {
+  const location = useLocation();
+  return <div aria-label="address">{`${location.pathname}${location.search}`}</div>;
+}
+
+async function renderSidebar(opts: { branch?: string; tree?: FileTreeEntry; openFilePath?: string } = {}) {
+  const branch = opts.branch ?? 'main';
+  const fileTree = opts.tree ?? FIRST_TREE;
+  const workspace = makeWorkspaceFixture({
+    fileTree,
+    workspaceId: encodeURIComponent(branch),
+    workspaceBranch: branch,
+    openFilePath: opts.openFilePath ?? null,
+    refreshFileTree: async () => fileTree,
+  });
+  render(
+    <MemoryRouter initialEntries={[`/workspace/${encodeURIComponent(branch)}`]}>
+      <AppRegistryContext.Provider value={makeRegistry({ folderMenuItems: [], apps: [] })}>
+        <AuthContext.Provider value={{ user: null, token: null, isLoading: false, login: async () => {}, logout: () => {} }}>
+          <AdminContext.Provider value={{ isAdmin: false } as AdminContextValue}>
+            <WorkspaceContext.Provider value={workspace}>
+              <GitContext.Provider value={GIT}>
+                <OpenChangeRequestsContext.Provider
+                  value={{ paths: new Set(), forPath: () => [], minePaths: new Map(), mineNumbers: new Set() }}
+                >
+                  <SpacesProvider>
+                    <FileExplorer />
+                  </SpacesProvider>
+                  <Address />
+                </OpenChangeRequestsContext.Provider>
+              </GitContext.Provider>
+            </WorkspaceContext.Provider>
+          </AdminContext.Provider>
+        </AuthContext.Provider>
+      </AppRegistryContext.Provider>
+    </MemoryRouter>,
+  );
+  // Let the list of spaces land, whatever it answers.
+  await waitFor(() => expect(mockAuthFetch).toHaveBeenCalledWith('/api/spaces'));
+  await act(async () => {});
+}
+
+const spaceRows = () =>
+  [...screen.getByTestId('space-list').querySelectorAll<HTMLElement>('[data-space-row]')].map((row) => ({
+    id: row.dataset.spaceRow,
+    open: row.dataset.spaceOpen === 'true',
+  }));
+const address = () => screen.getByLabelText('address').textContent;
+
+describe('FileExplorer: the spaces of Knowledge', () => {
+  beforeEach(() => mockAuthFetch.mockReset());
+
+  it('lists every space of Knowledge the person may open, and only those', async () => {
+    serveSpaces(() => json({ spaces: [FIRST, SALES, DOCS, NOT_REACHABLE, OF_SKILLS], mayManage: false }));
+    await renderSidebar();
+
+    expect(spaceRows().map((row) => row.id)).toEqual(['sp-kb', 'sp-sales', 'sp-docs']);
+    const list = within(screen.getByTestId('space-list'));
+    expect(list.getByText('KnowledgeBase')).toBeInTheDocument();
+    expect(list.getByText('Sales Playbook')).toBeInTheDocument();
+    expect(list.getByText('Product Docs')).toBeInTheDocument();
+    // A space with nowhere to read it from is not offered, nor one of the other app.
+    expect(screen.queryByText('Kept in the database')).toBeNull();
+    expect(screen.queryByText('Skills')).toBeNull();
+    // The name a branch of another repository is passed around as is never on screen.
+    expect(document.body.textContent).not.toContain('~');
+  });
+
+  it('opens the space of this checkout, with its folder as the root of the tree', async () => {
+    serveSpaces(() => json({ spaces: [FIRST, SALES, DOCS], mayManage: false }));
+    await renderSidebar();
+
+    expect(spaceRows()).toEqual([
+      { id: 'sp-kb', open: true },
+      { id: 'sp-sales', open: false },
+      { id: 'sp-docs', open: false },
+    ]);
+    // Its files are listed under the space's name. The folder is not a row of its own.
+    expect(screen.getByText('handbook.md')).toBeInTheDocument();
+    expect(screen.getAllByText('KnowledgeBase')).toHaveLength(1);
+    // The space stands where "Knowledge" stood: there are not two rows for one folder.
+    expect(screen.queryByText('Knowledge')).toBeNull();
+  });
+
+  it('keeps what the sidebar shows outside the spaces', async () => {
+    serveSpaces(() => json({ spaces: [FIRST, SALES], mayManage: false }));
+    await renderSidebar();
+    expect(screen.getByText('Data')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['is empty', () => json({ spaces: [], mayManage: true })],
+    ['could not be read', () => json({ error: 'The spaces could not be listed.' }, 500)],
+    ['is refused', () => json({ error: 'Sign in first.' }, 401)],
+  ])("draws today's sidebar when the list %s", async (_what, answer) => {
+    serveSpaces(answer);
+    await renderSidebar();
+
+    expect(screen.queryByTestId('space-list')).toBeNull();
+    expect(screen.queryByText('Spaces')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New space' })).toBeNull();
+    expect(screen.getByText('Knowledge')).toBeInTheDocument();
+    expect(screen.getByText('handbook.md')).toBeInTheDocument();
+    expect(screen.getByText('Data')).toBeInTheDocument();
+  });
+
+  it('offers "New space" and the settings only to a person who may manage spaces', async () => {
+    serveSpaces(() => json({ spaces: [FIRST, DOCS], mayManage: false }));
+    await renderSidebar();
+    expect(screen.queryByRole('button', { name: 'New space' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Settings of Product Docs' })).toBeNull();
+  });
+
+  it('opens the dialog for a new space of Knowledge', async () => {
+    serveSpaces(() => json({ spaces: [FIRST], mayManage: true }));
+    await renderSidebar();
+    await userEvent.click(screen.getAllByRole('button', { name: 'New space' })[0]!);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('New space')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Name')).toBeInTheDocument();
+  });
+
+  it("opens a space's settings from its row", async () => {
+    serveSpaces(() => json({ spaces: [FIRST, DOCS], mayManage: true }));
+    await renderSidebar();
+    await userEvent.click(screen.getByRole('button', { name: 'Settings of Product Docs' }));
+    expect(address()).toBe('/workspace/main?space-settings=sp-docs');
+  });
+
+  it('enters a space kept in another repository through its own branch', async () => {
+    serveSpaces(() => json({ spaces: [FIRST, SALES], mayManage: false }));
+    await renderSidebar();
+    await userEvent.click(screen.getByRole('button', { name: /Sales Playbook/ }));
+    expect(address()).toBe(`/workspace/${encodeURIComponent('~sales-playbook~main')}`);
+  });
+
+  it('opens another space of the same checkout in place', async () => {
+    const pages: SpaceSummary = { ...FIRST, id: 'sp-pages', name: 'Pages', folder: 'Dashboards' };
+    serveSpaces(() => json({ spaces: [FIRST, pages], mayManage: false }));
+    await renderSidebar({
+      tree: workspaceTree([
+        dir('KnowledgeBase', [file('KnowledgeBase/handbook.md')]),
+        dir('Dashboards', [file('Dashboards/roadmap.html')]),
+      ]),
+    });
+    expect(screen.queryByText('roadmap.html')).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: /Pages/ }));
+    // One space is open at a time.
+    expect(spaceRows()).toEqual([
+      { id: 'sp-kb', open: false },
+      { id: 'sp-pages', open: true },
+    ]);
+    expect(screen.getByText('roadmap.html')).toBeInTheDocument();
+    expect(screen.queryByText('handbook.md')).toBeNull();
+    expect(address()).toBe('/workspace/main');
+  });
+
+  it('reads the open space from the address: the branch names the repository, the path the folder', async () => {
+    serveSpaces(() => json({ spaces: [FIRST, SALES, DOCS], mayManage: false }));
+    await renderSidebar({
+      branch: '~docs~main',
+      tree: workspaceTree([dir('content', [file('content/guide.md')]), file('README.md')]),
+      openFilePath: `${KB_DIR}/content/guide.md`,
+    });
+
+    expect(spaceRows()).toEqual([
+      { id: 'sp-kb', open: false },
+      { id: 'sp-sales', open: false },
+      { id: 'sp-docs', open: true },
+    ]);
+    expect(screen.getByText('guide.md')).toBeInTheDocument();
+    // The space is its folder: what lies beside it in the repository is not part of it.
+    expect(screen.queryByText('README.md')).toBeNull();
+    expect(screen.queryByText('content')).toBeNull();
+    // The other spaces stay listed: they are the way back.
+    expect(screen.getByRole('button', { name: /KnowledgeBase/ })).toBeInTheDocument();
+  });
+});

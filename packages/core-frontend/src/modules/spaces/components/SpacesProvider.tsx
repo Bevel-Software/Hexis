@@ -1,0 +1,72 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { listSpaces, type SpaceSummary } from '../services/spaces.api';
+import { SpacesContext, type SpacesState } from '../state/spaces-context';
+import { isReachable, type ReachableSpace } from '../utils/space-location';
+
+interface Loaded {
+  spaces: ReachableSpace[];
+  mayManage: boolean;
+}
+
+const NOTHING: Loaded = { spaces: [], mayManage: false };
+
+/**
+ * Loads the deployment's spaces once, for both apps, and again after a
+ * change (`refresh`) and when the person comes back to the tab. No timer.
+ *
+ * A list that cannot be read is an empty list: the surfaces then draw what
+ * they drew before spaces existed. A later read that fails keeps the last
+ * good list, so a short outage does not rearrange the sidebar.
+ */
+export function SpacesProvider({ children }: { children: ReactNode }) {
+  const [loaded, setLoaded] = useState<Loaded>(NOTHING);
+  const [loading, setLoading] = useState(true);
+  // The newest request wins: an older answer that lands late is dropped.
+  const latest = useRef(0);
+
+  const refresh = useCallback((): Promise<void> => {
+    const mine = ++latest.current;
+    return listSpaces()
+      .then((list) => {
+        if (mine !== latest.current) return;
+        setLoaded({ spaces: (list.spaces ?? []).filter(isReachable), mayManage: list.mayManage === true });
+      })
+      .catch(() => {
+        // Keep what is on screen. Before the first answer that is nothing.
+      })
+      .finally(() => {
+        if (mine === latest.current) setLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      // An answer that lands after this is nobody's.
+      latest.current += 1;
+    };
+  }, [refresh]);
+
+  const put = useCallback((space: SpaceSummary) => {
+    setLoaded((prev) => {
+      const without = prev.spaces.filter((s) => s.id !== space.id);
+      if (!isReachable(space)) return { ...prev, spaces: without };
+      const known = prev.spaces.some((s) => s.id === space.id);
+      return {
+        ...prev,
+        spaces: known ? prev.spaces.map((s) => (s.id === space.id ? space : s)) : [...without, space],
+      };
+    });
+  }, []);
+
+  const value = useMemo<SpacesState>(
+    () => ({ spaces: loaded.spaces, mayManage: loaded.mayManage, loading, refresh, put }),
+    [loaded, loading, refresh, put],
+  );
+  return <SpacesContext.Provider value={value}>{children}</SpacesContext.Provider>;
+}

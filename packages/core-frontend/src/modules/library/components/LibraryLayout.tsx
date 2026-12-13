@@ -1,13 +1,20 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { isPersonalPluginFolder } from '@bevel-software/platform-shared';
+import { PLUGINS_DIR, SKILLS_DIR, isPersonalPluginFolder } from '@bevel-software/platform-shared';
 import { cn } from '../../../lib/utils';
 import { DOCUMENT_COLUMN, documentGutters } from '../../../shared/theme/measure';
 import { HEADER_COLUMN_TOP } from '../../../shared/theme/header';
 import { useAdmin } from '../../admin';
 import { attentionOf, useLibrary, workspaceHasNoPlugins } from '../state/library-data';
 import { personalPluginName } from '../utils/personal-plugin';
-import { CONNECT_TOOLS_PATH, libraryFilterForPath, pathForLibraryFilter } from '../routes/library-paths';
+import {
+  CONNECT_TOOLS_PATH,
+  LIBRARY_ROOT,
+  libraryFilterForPath,
+  pathForLibraryFilter,
+  pathForSpace,
+  spaceIdForPath,
+} from '../routes/library-paths';
 import { EVERYONE_TEAM, filterLibraryItems, pluginsOfItem, type LibraryFilter } from '../utils/status';
 import { pathForGroupMembers } from '../../admin/components/group-members-path';
 import { ownedLensOf, pluginEntriesFor } from '../utils/plugin-entries';
@@ -19,7 +26,20 @@ import { ConnectAgentPill } from '../../onboarding/components/ConnectAgentPill';
 import { PullRequestsForMe } from '../../git/components/PullRequestsForMe';
 import { IntegrationsSetupReminder } from './IntegrationsSetupReminder';
 import { PluginsSidebar, type SidebarContextTarget } from './PluginsSidebar';
-import { PluginsTree, SkillsTree } from './SkillsTree';
+import { PluginsTree, RootFolderTree, SkillsTree, type RootRow } from './SkillsTree';
+import { KB_ROUTE_PREFIX, safeDecode, useWorkspace } from '../../workspace';
+import {
+  isInFirstRepository,
+  pathBelowKbDir,
+  spaceHolding,
+  spacesOfApp,
+  useSpaceSettingsLink,
+  useSpaces,
+  type ReachableSpace,
+} from '../../spaces';
+import { SpaceList, type SpaceRowParts } from '../../spaces/components/SpaceList';
+import { NewSpaceDialog } from '../../spaces/components/NewSpaceDialog';
+import { SpaceSettingsRoute } from '../../spaces/components/SpaceSettingsRoute';
 import { PluginsSidebarMenu } from './PluginsSidebarMenu';
 import { NewPluginDialog } from './NewPluginDialog';
 
@@ -99,6 +119,52 @@ export function LibraryLayout() {
     setMenu(target);
   }, []);
 
+  // The spaces of Skills & Tools. With none (the list is empty, or could not
+  // be read) the nav keeps its Groups / Advanced switch, as before spaces.
+  const { spaces: allSpaces, mayManage: mayManageSpaces } = useSpaces();
+  const skillSpaces = useMemo(() => spacesOfApp(allSpaces, 'skills'), [allSpaces]);
+  const spaceSettings = useSpaceSettingsLink();
+  const { kbDirName } = useWorkspace();
+  const [makingSpace, setMakingSpace] = useState(false);
+  // The open space is the one the address names: its own page, or the page of an item that lies in it.
+  const openSpaceId = useMemo(() => {
+    const onPage = spaceIdForPath(location.pathname);
+    if (onPage !== null) return onPage;
+    const prefix = `${KB_ROUTE_PREFIX}/`;
+    if (!location.pathname.startsWith(prefix)) return null;
+    const [branch, ...rest] = location.pathname.slice(prefix.length).split('/').map(safeDecode);
+    const below = pathBelowKbDir(rest.join('/'), kbDirName);
+    return branch && below !== null ? (spaceHolding(skillSpaces, branch, below)?.id ?? null) : null;
+  }, [location.pathname, kbDirName, skillSpaces]);
+  const pluginsTree = (row?: RootRow) => (
+    <PluginsTree
+      row={row}
+      onCreatePlugin={(parent) => setNewPlugin({ parent })}
+      // A plugin cannot hold another: the verb is offered on grouping
+      // folders only — the root and folders no listed plugin owns.
+      // Closed until the plugin list has loaded: an unknown list is
+      // not an empty one. Personal spaces are named by the same rule
+      // the endpoint refuses them by — the first segment below the
+      // root carries the personal prefix — so the tree never offers a
+      // parent the endpoint will not take.
+      isGroupingFolder={(rel) => {
+        if (lib.pluginsLoading || lib.pluginsError) return false;
+        const below = rel.split('/');
+        if (below.length >= 2 && isPersonalPluginFolder(below[1]!)) return false;
+        return !pluginSummaries.some((s) => s.folders.some((f) => rel === f || rel.startsWith(`${f}/`)));
+      }}
+    />
+  );
+  /** The open space's tree, when its folder is one this sidebar's tree can draw. */
+  const spaceTree = (space: ReachableSpace, parts: SpaceRowParts) => {
+    // The trees read the checked-out content the deployment was set up with: one top-level folder of it.
+    if (!isInFirstRepository(space) || space.folder === '' || space.folder.includes('/')) return null;
+    const row: RootRow = { label: space.name, mark: parts.mark, actions: parts.actions };
+    if (space.folder === SKILLS_DIR) return <SkillsTree row={row} />;
+    if (space.folder === PLUGINS_DIR) return pluginsTree(row);
+    return <RootFolderTree dir={space.folder} testId={`space-tree-${space.id}`} row={row} />;
+  };
+
   const copyLink = useCallback(
     async (target: LibraryFilter) => {
       const ok = await copyToClipboard(`${window.location.origin}${pathForLibraryFilter(target)}`);
@@ -150,23 +216,20 @@ export function LibraryLayout() {
           canCreatePlugin={isAdmin && workspaceHasNoPlugins(lib)}
           onContextMenu={openContextMenu}
           skillsTree={<SkillsTree />}
-          pluginsTree={
-            <PluginsTree
-              onCreatePlugin={(parent) => setNewPlugin({ parent })}
-              // A plugin cannot hold another: the verb is offered on grouping
-              // folders only — the root and folders no listed plugin owns.
-              // Closed until the plugin list has loaded: an unknown list is
-              // not an empty one. Personal spaces are named by the same rule
-              // the endpoint refuses them by — the first segment below the
-              // root carries the personal prefix — so the tree never offers a
-              // parent the endpoint will not take.
-              isGroupingFolder={(rel) => {
-                if (lib.pluginsLoading || lib.pluginsError) return false;
-                const below = rel.split('/');
-                if (below.length >= 2 && isPersonalPluginFolder(below[1]!)) return false;
-                return !pluginSummaries.some((s) => s.folders.some((f) => rel === f || rel.startsWith(`${f}/`)));
-              }}
-            />
+          pluginsTree={pluginsTree()}
+          spaces={
+            skillSpaces.length > 0 ? (
+              <SpaceList
+                spaces={skillSpaces}
+                openId={openSpaceId}
+                settingsId={spaceSettings.openId}
+                mayManage={mayManageSpaces}
+                onEnter={(space) => navigate(pathForSpace(space.id))}
+                onSettings={(space) => spaceSettings.open(space.id)}
+                onNew={() => setMakingSpace(true)}
+                renderOpen={spaceTree}
+              />
+            ) : undefined
           }
         />
       </SidebarFrame>
@@ -203,6 +266,13 @@ export function LibraryLayout() {
           }}
         />
       )}
+      {makingSpace && (
+        <NewSpaceDialog
+          app="skills"
+          onClose={() => setMakingSpace(false)}
+          onCreated={(space) => navigate(pathForSpace(space.id))}
+        />
+      )}
       {/* The shared measure (`plans/05-knowledge-ui.md` D6). The pane stays the
           scroller so the scrollbar keeps sitting at its edge; the column
           inside it is the same 880px and the same side gutters Knowledge
@@ -218,7 +288,8 @@ export function LibraryLayout() {
           first rows are. */}
       <main className="min-w-0 flex-1 overflow-y-auto">
         <div className={cn(DOCUMENT_COLUMN, documentGutters(collapsed), HEADER_COLUMN_TOP)}>
-          <Outlet />
+          {/* A space's settings take the page's place while the address asks for them. */}
+          {spaceSettings.openId !== null ? <SpaceSettingsRoute home={LIBRARY_ROOT} /> : <Outlet />}
         </div>
       </main>
     </div>

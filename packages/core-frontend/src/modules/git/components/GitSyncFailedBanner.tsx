@@ -2,6 +2,7 @@ import { useCallback, useContext, useState } from 'react';
 import { AlertTriangle, CloudOff } from 'lucide-react';
 import { useEventBusSubscription, canonicalizeWorkspaceId } from '../../version-control';
 import { useWorkspace, WorkspaceContext, useFileNav } from '../../workspace';
+import { branchLabel } from '../../spaces';
 
 /**
  * The files a remote sync could not reconcile, each a link that opens it.
@@ -174,7 +175,7 @@ export function GitSyncFailedBanner({ workspaceId: forWorkspaceId }: { workspace
             them. If this notice stays,{' '}
             {elsewhere ? (
               <>
-                switch to <span className="font-mono font-semibold">{failure.branch}</span>, open each one
+                switch to <span className="font-mono font-semibold">{branchLabel(failure.branch)}</span>, open each one
                 there, keep the content you want, and save.
               </>
             ) : (
@@ -206,7 +207,7 @@ export function GitSyncFailedBanner({ workspaceId: forWorkspaceId }: { workspace
         <div className="flex items-center gap-2">
           <AlertTriangle size={13} className="shrink-0" />
           <span className="flex-1">
-            Changes on <span className="font-mono font-semibold">{failure.branch}</span> are saved
+            Changes on <span className="font-mono font-semibold">{branchLabel(failure.branch)}</span> are saved
             here but were not shared.
           </span>
         </div>
@@ -223,7 +224,7 @@ export function GitSyncFailedBanner({ workspaceId: forWorkspaceId }: { workspace
       <div className="flex items-center gap-2">
         <CloudOff size={13} className="shrink-0" />
         <span className="flex-1">
-          Changes on <span className="font-mono font-semibold">{failure.branch}</span> are saved
+          Changes on <span className="font-mono font-semibold">{branchLabel(failure.branch)}</span> are saved
           here but aren’t reaching your git host. An administrator should check the server logs.
         </span>
       </div>

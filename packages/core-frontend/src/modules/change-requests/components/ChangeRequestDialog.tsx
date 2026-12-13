@@ -41,6 +41,7 @@ import { BranchFileDownload, BranchFilePreview } from './BranchFilePreview';
 import { MarkdownDiffViewer } from '../../review/components/MarkdownDiffViewer';
 import { CrFileTree, type CrTreeFileState } from './CrFileTree';
 import { hasOwnApproval } from '../utils/approval';
+import { branchLabel } from '../../spaces';
 
 /**
  * Extra context for the file list — NOT a filter. The dialog always shows
@@ -899,7 +900,7 @@ export function ChangeRequestDialog({
    */
   const armedDeleteLabel = cr.branch.startsWith('suggestions/')
     ? 'Really delete request and branch?'
-    : `Really delete request and branch ${cr.branch}?`;
+    : `Really delete request and branch ${branchLabel(cr.branch)}?`;
   async function deleteRequest() {
     if (deleting) return;
     setDeleting(true);
@@ -1167,7 +1168,7 @@ export function ChangeRequestDialog({
             <p className="mt-2 flex flex-wrap items-center gap-2 text-detail text-ink-muted">
               <span>{author}</span>
               <span aria-hidden="true" className="text-ink-faint">·</span>
-              <span className="font-mono">{cr.branch}</span>
+              <span className="font-mono">{branchLabel(cr.branch)}</span>
             </p>
           </div>
           {detail?.viewerCanEdit && !editing && (

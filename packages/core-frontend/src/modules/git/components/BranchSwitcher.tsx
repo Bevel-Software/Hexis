@@ -17,6 +17,7 @@ import { useAuth } from '../../auth';
 import { useWorkspace, kbFileUrl, KB_ROUTE_PREFIX } from '../../workspace';
 import { useCrCreationPort } from '../../../core/registry';
 import { fetchFileAccess } from '../../access';
+import { branchLabel as nameOf, defaultBranchOfRepository, siblingBranch, useSpaces } from '../../spaces';
 
 /**
  * Convert a free-text "what are you changing?" answer into a branch name slug.
@@ -190,7 +191,13 @@ export function BranchSwitcher() {
     };
   }, [open]);
 
-  const branch = git.status?.branch ?? '…';
+  // A branch of another repository is shown by its own name, never by the
+  // whole string the application passes around (`nameOf`).
+  const branch = git.status?.branch ? nameOf(git.status.branch) : '…';
+  // Drafts and change requests belong to a repository: inside a space kept
+  // in another one, the default branch is that space's, not the deployment's.
+  const { spaces } = useSpaces();
+  const repositoryDefault = defaultBranchOfRepository(spaces, git.status?.branch, DEFAULT_BRANCH);
   // Under the per-branch workspace model the workspace IS the current branch.
   // Derive "is this the row I'm on?" from `git.status.branch` instead of a
   // `BranchInfo.isCurrent` flag (which no longer exists — see
@@ -201,7 +208,7 @@ export function BranchSwitcher() {
   // protected branch (Current/Target company state) calling it "your active
   // shared draft" is wrong, it's the official version everyone sees.
   const branchLabel = (() => {
-    if (switchingTo) return `Switching to ${switchingTo}…`;
+    if (switchingTo) return `Switching to ${nameOf(switchingTo)}…`;
     const protectedName = protectedBranchDisplayName(currentBranchModel(), git.status?.branch);
     if (protectedName) return `${protectedName} (official version)`;
     return 'Your active shared draft';
@@ -229,7 +236,7 @@ export function BranchSwitcher() {
       try {
         answer = await confirm({
           title: 'Delete shared draft',
-          message: `Delete shared draft "${name}"? This removes it from the remote for everyone.`,
+          message: `Delete shared draft "${nameOf(name)}"? This removes it from the remote for everyone.`,
           confirmLabel: 'Delete',
           destructive: true,
           offerDontAskAgain: true,
@@ -284,7 +291,10 @@ export function BranchSwitcher() {
     // navigation below lands on the branch that was made. With nobody signed
     // in there is nobody to name it for, and the server would refuse the call.
     if (!text || !user) return;
-    const name = slugifyDraftName(user, text);
+    // In the repository the person is in: a draft made inside a space kept
+    // elsewhere is a branch of that space's repository.
+    const slug = slugifyDraftName(user, text);
+    const name = git.status?.branch ? siblingBranch(git.status.branch, slug) : slug;
     try {
       // Create the branch server-side on the current workspace's clone, then
       // navigate to the new branch's URL. The URL change triggers the
@@ -332,8 +342,8 @@ export function BranchSwitcher() {
     .sort((a, b) => {
       if (a.isProtected !== b.isProtected) return a.isProtected ? -1 : 1;
       if (a.isProtected && b.isProtected) {
-        if (a.name === DEFAULT_BRANCH) return -1;
-        if (b.name === DEFAULT_BRANCH) return 1;
+        if (a.name === repositoryDefault) return -1;
+        if (b.name === repositoryDefault) return 1;
       }
       return a.name.localeCompare(b.name);
     });
@@ -375,7 +385,7 @@ export function BranchSwitcher() {
           <GitBranch size={13} />
         )}
         <span className="max-w-[160px] truncate">
-          {switchingTo ?? branch}
+          {switchingTo ? nameOf(switchingTo) : branch}
         </span>
         <ChevronDown size={12} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
@@ -437,7 +447,7 @@ export function BranchSwitcher() {
                   // Default destination for shared drafts: visually distinguish
                   // the default branch so users see the recommended path without
                   // having to read the slug. Others stay available, just quieter.
-                  const isDefaultTarget = b.name === DEFAULT_BRANCH;
+                  const isDefaultTarget = b.name === repositoryDefault;
                   return (
                     <button
                       key={b.name}
@@ -450,7 +460,7 @@ export function BranchSwitcher() {
                     >
                       {b.isProtected && <Lock size={11} className="text-ink-muted" />}
                       {displayName ? (
-                        <span className="truncate flex-1" title={b.name}>
+                        <span className="truncate flex-1" title={nameOf(b.name)}>
                           {displayName}
                           {isDefaultTarget && (
                             <span className="ml-1.5 text-[10px] uppercase tracking-wide text-emerald-600">
@@ -459,7 +469,7 @@ export function BranchSwitcher() {
                           )}
                         </span>
                       ) : (
-                        <span className="truncate flex-1" title={b.name}>{b.name}</span>
+                        <span className="truncate flex-1" title={nameOf(b.name)}>{nameOf(b.name)}</span>
                       )}
                     </button>
                   );
@@ -532,13 +542,13 @@ export function BranchSwitcher() {
               //      `GitService.deleteBranch` is the authoritative check.
               // The current branch and protected branches are never
               // deletable (regression-guarded server-side too).
-              const isAuthoredByMe = isOwnBranch(b.name, { email: user?.email, id: user?.id });
+              const isAuthoredByMe = isOwnBranch(nameOf(b.name), { email: user?.email, id: user?.id });
               const isOrphan = b.hasRemote === false;
               const canDelete =
                 !b.isProtected && !current && (isOrphan || isAuthoredByMe || isAdmin);
               const deleteTitle = isOrphan
                 ? 'Delete this draft (no longer shared)'
-                : `Delete shared draft "${b.name}": removes it for everyone`;
+                : `Delete shared draft "${nameOf(b.name)}": removes it for everyone`;
               return (
                 <div
                   key={b.name}
@@ -558,7 +568,7 @@ export function BranchSwitcher() {
                   >
                     {current ? <Check size={12} /> : <span className="w-3" />}
                     {b.isProtected && <Lock size={11} className="text-ink-muted" />}
-                    <span className="truncate flex-1" title={b.name}>{b.name}</span>
+                    <span className="truncate flex-1" title={nameOf(b.name)}>{nameOf(b.name)}</span>
                   </button>
                   {canDelete && (
                     <button
