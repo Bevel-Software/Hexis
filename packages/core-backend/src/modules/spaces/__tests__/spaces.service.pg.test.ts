@@ -23,6 +23,8 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
   const checkConnection = vi.fn(async () => host);
   const ensureManagedRepository = vi.fn(async () => undefined);
   let rootNames: string[];
+  /** The first repository's default branch; `''` on a deployment that has not been set up. */
+  let firstDefaultBranch: string;
 
   const build = (opts: { seal?: boolean } = {}) => {
     const kb = testKbContext({ branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } });
@@ -46,7 +48,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       checkConnection,
       ensureManagedRepository,
       first: {
-        defaultBranch: () => 'main',
+        defaultBranch: () => firstDefaultBranch,
         folders: () => ({ knowledge: 'KnowledgeBase', skills: 'Skills', plugins: 'Plugins', dashboards: 'Dashboards' }),
         rootNames: async () => rootNames,
       },
@@ -70,6 +72,7 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
     ensureManagedRepository.mockClear();
     host = { outcome: 'connected', branches: ['main', 'release'], defaultBranch: 'main', empty: false };
     rootNames = ['KnowledgeBase', 'Skills', 'Plugins', 'Data', 'Agents', 'roles.yaml'];
+    firstDefaultBranch = 'main';
   });
 
   describe('the first spaces', () => {
@@ -84,6 +87,18 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       ]);
       // Every path written before spaces existed leads where it led.
       expect(directory.resolve('main', 'KnowledgeBase/a.md')).toMatchObject({ repositoryKey: 'primary', branch: 'main', path: 'KnowledgeBase/a.md' });
+    });
+
+    it('are made when first asked for, on a deployment set up after it started', async () => {
+      // Started before the setup screen was done: no repository, so no spaces.
+      firstDefaultBranch = '';
+      const { service } = build();
+      await service.seedFirstSpaces();
+      expect(await service.list()).toEqual([]);
+      // The setup screen gave it a repository. Nothing starts the server again.
+      firstDefaultBranch = 'main';
+      expect((await service.list()).map((s) => s.name)).toEqual(['KnowledgeBase', 'Plugins', 'Skills']);
+      expect((await service.list('knowledge')).map((s) => s.name)).toEqual(['KnowledgeBase']);
     });
 
     it('include the dashboards folder when the deployment has one', async () => {

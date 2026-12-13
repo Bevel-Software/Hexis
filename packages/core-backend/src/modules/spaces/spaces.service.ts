@@ -163,7 +163,21 @@ export class SpacesService {
 
   /** Every live space, with where its content is kept. */
   async list(app?: SpaceApp): Promise<SpaceSummary[]> {
-    const [records, repositories] = await Promise.all([this.deps.spaces.list(app ? { app } : undefined), this.deps.repositories.list()]);
+    let records = await this.deps.spaces.list(app ? { app } : undefined);
+    if (records.length === 0) {
+      // A deployment set up after it started got its first repository after
+      // the start made the first spaces, so they are made when first asked
+      // for. With any space ever made, this is one query that finds it.
+      const made = await this.seedFirstSpaces().then(
+        () => true,
+        (err: unknown) => {
+          log.warn('the first spaces could not be made yet:', { err });
+          return false;
+        },
+      );
+      if (made) records = await this.deps.spaces.list(app ? { app } : undefined);
+    }
+    const repositories = await this.deps.repositories.list();
     const byId = new Map(repositories.map((repository) => [repository.id, repository]));
     return records.map((record) => summaryOf(record, record.repositoryId ? (byId.get(record.repositoryId) ?? null) : null));
   }

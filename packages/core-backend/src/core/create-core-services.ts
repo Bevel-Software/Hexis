@@ -1817,13 +1817,17 @@ async function buildCoreServices(
     beforeAll: () => kbStartupRunner.prepareOtherRepositories({ onlyNew: true }),
   });
   const releasedPlaces = new ReleasedPlaces(kb, spaceDirectory);
+  // The roles are read on the first repository's default branch. A deployment
+  // that has not been set up has none yet, and so nobody to manage spaces.
+  const managesSpaces = async (email: string): Promise<boolean> =>
+    kb.defaultBranch !== '' && accessControl.holdsCapability(workspaceIdForBranch(kb.defaultBranch), email, 'manage-spaces');
   const spaces: CoreServices['spaces'] = {
     directory: spaceDirectory,
     released: releasedPlaces,
     service: spacesService,
     sync: spaceSync,
     projection: nodeProjection,
-    mayManage: (email) => accessControl.holdsCapability(workspaceIdForBranch(kb.defaultBranch), email, 'manage-spaces'),
+    mayManage: (email) => managesSpaces(email),
     // The first spaces are the three apps everyone has always opened, and
     // what a person reads inside is the access rules' to say. Any other
     // space is listed for whoever may read its folder, and for whoever
@@ -1831,7 +1835,7 @@ async function buildCoreServices(
     maySee: async (email, space) => {
       if (space.source === 'first' || space.defaultBranch === null) return true;
       if (await accessControl.canRead(workspaceIdForBranch(space.defaultBranch), email, space.folder).catch(() => false)) return true;
-      return accessControl.holdsCapability(workspaceIdForBranch(kb.defaultBranch), email, 'manage-spaces');
+      return managesSpaces(email);
     },
     // After the startup phase, which is what gives the first repository its
     // default branch: the first spaces, then the directory. The nodes are
