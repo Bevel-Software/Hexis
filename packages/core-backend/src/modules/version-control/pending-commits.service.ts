@@ -577,8 +577,8 @@ export class PendingCommitsService {
    * `needs_attention` row deliberately does NOT count: its ladder has
    * escalated to a human and nothing will retry it, so a caller asking
    * "is my landed-but-unpushed commit going to be published?" must hear no.
-   * Backs `IVersionControlService.hasQueuedCommit` (the synced-groups committer's
-   * armed-retry proof) and the coordination-release discard guard.
+   * Backs `IVersionControlService.hasQueuedCommit` and the
+   * coordination-release discard guard.
    */
   async hasLiveRowFor(rawWorkspaceId: string, branch: string, path: string): Promise<boolean> {
     const workspaceId = canonicalWorkspaceId(rawWorkspaceId);

@@ -1,7 +1,9 @@
 /**
  * The access index: who an access rule can name, who is in which group, and
- * which rules stand on which node. Written from the rules files; the access
- * engine's verdict stays the truth. Consumers depend on the interfaces; the
+ * which rules stand on which node. Roles, groups and their members are
+ * written from the role and group nodes in the save of each
+ * (`modules/roles-groups`); rules are written from the rules files. The
+ * access engine's verdict stays the truth. Consumers depend on the interfaces; the
  * composition root builds the `Db*` stores.
  */
 export type {

@@ -68,8 +68,8 @@ export interface IVersionControlService {
   draftNameFor(workspaceId: string, name: string, user: AuthUser): Promise<string>;
   /**
    * Delete a branch. Removes both local and origin refs in one call. The
-   * branch's author (per `<email-localpart>/...` naming) OR an admin (per the
-   * workspace's `roles.yaml`) can delete it. Admins can additionally remove
+   * branch's author (per `<email-localpart>/...` naming) OR an admin (a holder
+   * of the Admin role) can delete it. Admins can additionally remove
    * unprefixed CLI-created branches that have no recognisable author.
    *
    * `onlyIfNoRemote: true` is the legacy orphan-cleanup path: bypasses the
@@ -174,12 +174,6 @@ export interface IVersionControlService {
    */
   retireRemoteGoneClone(workspaceId: string): Promise<boolean>;
   /**
-   * Hard-reset the workspace's checked-out branch to `origin/<branch>` (fetch
-   * first), discarding any local divergence. Break-glass primitive for
-   * roles.yaml recovery so the restoring commit can fast-forward on push.
-   */
-  resetToRemote(workspaceId: string, branch: string): Promise<void>;
-  /**
    * Best-fit protected branch that `branch` was forked from — picks the
    * protected branch on origin yielding the smallest "ahead" count.
    * Returns null if no protected branch can be reached.
@@ -211,7 +205,7 @@ export interface IVersionControlService {
    * atomic change, then push. Unlike `commitChange` (one file at a time, guarded
    * at the commit boundary) this commits the whole dirty set together — for the
    * rare case where a group of files must land together or not at all (e.g. a
-   * role rename rewriting `roles.yaml` + every reference). Does NOT write
+   * group rename rewriting every rule that names the group). Does NOT write
    * content: the caller writes the files first (e.g. via the lock-aware
    * filesystem) and is responsible for any validation. Returns null on a
    * no-op — nothing to commit WITHIN SCOPE: with `onlyPaths` given, none of
@@ -343,7 +337,7 @@ export interface IVersionControlService {
    *
    * `opts.coordination` acquires the lock as a PURE MUTEX: the implementation
    * skips its write-permission gate for the path, because the caller only
-   * wants to serialize against the path's writer (e.g. hold a machine-owned
+   * wants to serialize against the path's writer (e.g. hold a
    * file steady across a read → check → decide flow) and will never write the
    * path itself. A coordination hold grants NO write authority — the mode is
    * persisted on the lock row, and every path that would treat "you hold the
@@ -365,8 +359,8 @@ export interface IVersionControlService {
    * making it.
    *
    * `opts.platformRestore` CLAIMS that this acquire is the destination side of
-   * an admin putting a misplaced platform file back (`access.md`, `roles.yaml`,
-   * `.bevelignore`, the agent guide), and names the move's `source` — the path the
+   * an admin putting a misplaced platform file back (`access.md`,
+   * `.bevelignore`), and names the move's `source` — the path the
    * file is coming FROM, in the same spelling as `path`.
    *
    * It is a claim, not an authorisation. The implementation re-asks both
@@ -651,7 +645,7 @@ export interface IVersionControlService {
 
   /**
    * Delete a change request outright: close it and retire its source branch.
-   * Admin-only (write on `roles.yaml` at `origin/<base>`); refuses a merged
+   * For the author or an admin; refuses a merged
    * request.
    */
   deleteChangeRequest(number: number, user: AuthUser): Promise<void>;
@@ -747,11 +741,6 @@ export interface IVersionControlService {
    *     and `user` could not commit every file the merge changes directly to
    *     it. Decided against the target commit the merge is built on, not a
    *     workspace `HEAD` that may be behind it.
-   *   - refused (`VersionControlDomainError`, `kind: 'protected-merge-changes-roles'`,
-   *     status 403) when `targetBranch` is protected and the merge would
-   *     change its `roles.yaml` — whoever the caller is. Roles never change
-   *     through a merge; a change request's merge restores the target's copy
-   *     first, and this path refuses instead. Roles are changed in the app.
    *   - refused (`VersionControlDomainError`, `kind: 'merge-target-busy'`, status
    *     409) when `targetBranch`'s workspace still holds unshared edits: the
    *     merge resets it to the published tip, which would discard them.
@@ -796,21 +785,12 @@ export interface IVersionControlService {
    *     kept on the branch, unpublished, the checkout clean.
    *
    * Per-file read access to what a `conflicts` answer carries is the
-   * CALLER's to check and withhold, as for `fileAtBranch`. Resolutions come
-   * with `validateWrite`, the caller's pre-disk write gate (what its file
-   * writes take before a byte lands — a `roles.yaml` that must parse, say):
-   * required with them, refused without; asked with the workspace path and
-   * the content of every resolution that brings content, inside the merge's
-   * reservation before the merge runs; its throw refuses the update. A side
-   * kept whole brings no new content and is not asked.
+   * CALLER's to check and withhold, as for `fileAtBranch`.
    */
   updateBranch(
     workspaceId: string,
     user: AuthUser,
-    opts?: { from?: string } & (
-      | { resolutions?: undefined; validateWrite?: undefined }
-      | { resolutions: MergeResolution[]; validateWrite: (wsPath: string, content: string) => void | Promise<void> }
-    ),
+    opts?: { from?: string; resolutions?: MergeResolution[] },
   ): Promise<UpdateBranchOutcome>;
   /**
    * One file as `branch` has it, with the commit it was read at (`IGitService.readFileAtBranch`).

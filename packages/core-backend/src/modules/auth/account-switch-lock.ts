@@ -9,8 +9,7 @@ type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 /**
  * How long a switch-off or a promotion waits for the address's lock. The
- * holder may be a promotion committing `roles.yaml` (a git commit and push,
- * seconds), so the wait is generous; it is bounded all the same, for the
+ * holder may be a promotion saving the Admin role, so the wait is generous; it is bounded all the same, for the
  * reason `database/advisory-lock.ts` gives: a waiter blocked for good sits
  * on a pooled connection, and a wedged holder would take the pool with it.
  */

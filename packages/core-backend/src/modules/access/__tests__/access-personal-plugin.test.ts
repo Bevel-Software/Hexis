@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { personalAccessMd, pluginAccessMd } from '../../plugins/plugin-provision.service.js';
 import { closePersonalSpaceRules } from '../../workspace/startup/steps/personal-spaces.step.js';
 

@@ -1,10 +1,5 @@
 import { refAtCommit } from '../../shared/ref-at-commit.js';
-import {
-  PRIMARY_REPOSITORY_KEY,
-  canonicalWorkspaceId,
-  repositoryKeyOfWorkspaceId,
-  workspaceIdForBranch,
-} from '../../shared/workspace-id.js';
+import { canonicalWorkspaceId, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -50,12 +45,8 @@ import type { KbContext } from '../../shared/kb-context.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import type { ISignal } from '../../contracts/state/index.js';
 import {
-  AccessConfigError,
   AccessUnreadableError,
   synthesizePluginPrincipals,
-  GROUPS_YAML,
-  SYNCED_GROUPS_YAML,
-  parseGroupsFile,
   ADMIN_CANONICAL,
   AGENTS_CANONICAL,
   EVERYONE_CANONICAL,
@@ -63,7 +54,6 @@ import {
   isBuiltInPrincipal,
   KNOWN_VERBS,
   ROLE_TOKEN_PREFIX,
-  FIXED_NAME_SOURCES,
   GROUP_TOKEN_PREFIX,
   splitPrincipalToken,
   accessMdSelfEntries,
@@ -75,8 +65,8 @@ import {
   mergeGroupsIntoRoles,
   parseAccessFile,
   parseOwnAccessEntries,
-  parseRolesYaml,
   requiredVerbsFor,
+  rolesIndexOf,
   sourceVerbsFor,
   type GroupsIndex,
   type AccessFile,
@@ -85,10 +75,7 @@ import {
   type RolesIndex,
   type Verb,
 } from '../access-model/index.js';
-import {
-  DIRECTORY_SYNC_BOT_EMAIL,
-  DIRECTORY_SYNC_BOT_NAME,
-} from './directory-sync-bot.js';
+import { activeGroups, type IRolesGroupsSource, type RolesGroupsSnapshot } from '../roles-groups/index.js';
 import { OwnEntriesMemo, type IOwnEntriesMemo, type WorkspaceOwnEntries } from './own-entries-memo.js';
 import { TreeIndexer, type CommitPaths, type ITreeIndexer } from './tree-index.js';
 import { visitTreeListing } from './commit-listing.js';
@@ -156,26 +143,17 @@ export interface AccessModel {
   roles: RolesIndex;
   accessFilesByDir: Map<string, AccessFile>;
   /**
-   * Whether the active groups source loaded cleanly — see {@link GroupsHealth}.
-   * A broken source degrades (groups contribute nothing) but is recorded here
-   * so admin surfaces can banner it instead of silently resolving without
-   * groups.
-   */
-  groupsHealth: GroupsHealth;
-  /**
-   * Canonical emails that count as Admin whatever `roles.yaml` says — the
+   * Canonical emails that count as Admin whoever the Admin role names: the
    * deployment owner (`ADMIN_EMAIL`). Empty when none is configured.
    *
    * An owner IS an Admin, for every verb: resolution gives them the Admin
    * role's own keys (`principalKeysOf`), so they read, download, write and
    * own exactly where a member of the role does and are excluded exactly
-   * where the role is, and they hold the two hardcoded `write` rescues and
-   * the root floor as the role does. The owner is the person who can already
+   * where the role is, and they hold the `access.md` write rescue and the
+   * root floor as the role does. The owner is the person who can already
    * change `ADMIN_EMAIL` itself, so none of this concedes anything they could
-   * not already take — while withholding it turns a `roles.yaml` that has
-   * lost its last Admin into a knowledge base nobody can repair through the
-   * app, and an owner the file does not name into someone the write floor
-   * admits everywhere and the read gate admits nowhere.
+   * not already take. Withholding it would leave a deployment whose Admin
+   * role names nobody who can sign in with no way to repair it in the app.
    */
   deploymentOwners: ReadonlySet<string>;
   /**
@@ -198,57 +176,23 @@ function roleKnown(roles: RolesIndex, canonicalRole: string): boolean {
 
 
 /**
- * Health of the ACTIVE groups source as of the last load. `ok: false` means
- * the source EXISTS but could not be read or parsed — groups contribute
- * nothing, bare grant tokens fall through to roles, and group-backed denies
- * drop (the owner's explicit degrade-loudly decision, NOT fail-closed). The
- * marker is carried on the loaded model and surfaced by the groups admin
- * endpoints so the Groups & Members page can banner it.
+ * The principal index of the deployment's roles and groups: every role, with
+ * the active groups merged in (`mergeGroupsIntoRoles`). Made fresh on every
+ * call, because a branch's model adds its plugin principals to the one it
+ * takes. A role or group whose node could not be read has no members here
+ * and is still known, so an entry that denies it still denies.
  */
-export type GroupsHealth = { ok: true } | { ok: false; file: string; reason: string };
-
-/**
- * Load the ACTIVE group source through `read` (working tree or at-ref — the
- * caller supplies the reader, so both model loaders share one mode rule):
- * `synced-groups.yaml` existing → IdP mode (groups.yaml ignored entirely,
- * even when the synced file is empty or malformed — falling back would
- * resurrect retired manual groups); otherwise `groups.yaml` → manual mode.
- *
- * `read` returns null for a genuinely-absent file — ENOENT/ENOTDIR, the
- * reader's judgement through the fs probe — and THROWS for any other failure.
- * Every thrown error — notably one on `synced-groups.yaml` — is treated as a
- * BROKEN source: no groups, no fallback to the manual file (falling back
- * would resurrect retired groups), and an `ok: false` health marker.
- * Structural parse failures degrade the same way; this function never throws
- * (except to let an `AccessUnreadableError` through — see below).
- */
-export async function loadActiveGroups(
-  read: (filename: string) => Promise<string | null>,
-): Promise<{ groups: GroupsIndex; sourceFile: string; warnings: string[]; health: GroupsHealth }> {
-  const texts = new Map<string, RuleText>();
-  // The synced source first: there (even unreadable), the manual one is retired and not read.
-  for (const name of [SYNCED_GROUPS_YAML, GROUPS_YAML]) {
-    let text: string | null;
-    try {
-      text = await read(name);
-    } catch (err) {
-      // An at-ref `read` throws this when git itself failed — the file's
-      // existence is UNKNOWN, not absent and not broken. That must propagate:
-      // swallowing it into a broken-groups marker builds a model with no groups
-      // in it and caches that model for the commit, so every group-based grant
-      // and denial at that commit is wrong on the strength of a flaky
-      // subprocess. roles.yaml and access.md already fail the build closed on
-      // the same error; groups cannot be the one input that does not.
-      if (err instanceof AccessUnreadableError) throw err;
-      texts.set(name, { unreadable: err instanceof Error ? err.message : String(err) });
-      break;
-    }
-    if (text !== null) {
-      texts.set(name, text);
-      break;
-    }
+function principalIndexOf(principals: RolesGroupsSnapshot): RolesIndex {
+  const index = rolesIndexOf(
+    principals.roles.map((role) => ({ displayName: role.name, emails: role.members, groupRefs: role.groups })),
+  );
+  const groups: GroupsIndex = new Map();
+  for (const group of activeGroups(principals)) {
+    const canonical = canonicalRoleName(group.name);
+    if (!groups.has(canonical)) groups.set(canonical, { displayName: group.name, emails: new Set(group.members) });
   }
-  return groupsFromTexts(texts);
+  for (const warning of mergeGroupsIntoRoles(index, groups)) log.warn(warning);
+  return index;
 }
 
 // ---------------------------------------------------------------------------
@@ -507,7 +451,7 @@ function resolveAtPath(
  * Every principal key a caller holds: the tokens their email is a member of,
  * plus the PUBLIC keys every caller holds regardless (a plugin principal
  * whose plugin grants `everyone`), plus — for a deployment owner — the Admin
- * role's own keys, whether or not `roles.yaml` names them: the owner IS an
+ * role's own keys, whether or not the Admin role names them: the owner IS an
  * Admin (see `AccessModel.deploymentOwners`), so every rule that binds the
  * role binds them, for every verb. Undefined when there is nothing at all,
  * matching the plain `byEmail.get` the tier-2 check used to read.
@@ -576,7 +520,7 @@ function addDerivedKeys(model: AccessModel, keys: Set<string>): Set<string> {
 
 /**
  * Every principal key that being in `group` confers — the group's OWN key,
- * the roles that list the group (`group:<Name>` in roles.yaml), the plugin
+ * the roles assigned to the group (a `group:<Name>` member of the role), the plugin
  * principals whose roster admits the group directly or through one of those
  * roles, and the public keys every caller holds. This is the group-shaped
  * twin of `principalKeysOf`: a member's key set minus everything they hold
@@ -608,7 +552,7 @@ const NO_KEYS: ReadonlySet<string> = new Set();
 /**
  * The tier-2 half of `hasPermissionResolved` on its own: a verdict for a set
  * of principal KEYS with no person behind them — no direct-email tier, no
- * admin rescue, no machine-owned rule — only the Admin floor (write, and the
+ * admin rescue — only the Admin floor (write, and the
  * read it implies), when the keys include the Admin role. Closest scope
  * first; within a scope a grant to any key wins over a denial to another,
  * exactly as for a person.
@@ -650,7 +594,7 @@ function isAdminFloorScope(scope: AccessScope, relativePath: string): boolean {
 }
 
 function isAdminEmail(model: AccessModel, email: string): boolean {
-  // A bot is never an admin, whatever roles.yaml or the environment says.
+  // A bot is never an admin, whatever the Admin role or the environment says.
   if (model.bots.isBot(email)) return false;
   if (model.deploymentOwners.has(email)) return true;
   const roles = model.roles.byEmail.get(email);
@@ -673,23 +617,15 @@ function isAdminEmail(model: AccessModel, email: string): boolean {
  * therefore overrides a farther scope's email deny, and vice versa.
  * Default-deny: no verdict at any scope → no access.
  *
- * Two hardcoded overrides for `write`, applied before scope resolution:
- *   - `roles.yaml` is Admin-only, regardless of any access.md content.
- *     Hard rule — the file that decides who's an admin can't be edited by
- *     a non-admin without creating a privilege-escalation loop.
- *   - Any `access.md` file is always writable by admins, even if the file
- *     itself excludes them or fails to parse cleanly. These are the rescue
- *     mechanism for the rest of the tree — without this, a typo in
- *     `access.md` could permanently lock admins out of fixing it.
+ * One hardcoded override for `write`, applied before scope resolution: any
+ * `access.md` file is always writable by admins, even if the file itself
+ * excludes them or fails to parse cleanly. It is the rescue for the rest of
+ * the tree: without it, a typo in an `access.md` could lock admins out of
+ * fixing it.
  *
- * "Admin" for BOTH rescues means the `Admin` role in `roles.yaml` OR the
- * deployment owner (`ADMIN_EMAIL`). Without the second, the first rule turns
- * into the lockout it exists to prevent: a `roles.yaml` that has lost its last
- * Admin — a bad merge, a renamed address, a restored backup — can then be
- * repaired only by committing to the KB repo by hand, because the one file
- * that decides who may fix it is the one file nobody may write. The deployment
- * owner is whoever can already set `ADMIN_EMAIL`, so this concedes no
- * authority they did not have; it only gives it a door.
+ * "Admin" means a member of the `Admin` role, directly or through a group,
+ * OR the deployment owner (`ADMIN_EMAIL`), who is whoever can already set
+ * `ADMIN_EMAIL` (see `isAdminEmail`).
  *
  * One floor for `write` and the `read` it implies (`holdsAdminFloor`), applied
  * during the walk: an admin (same definition) always holds both at the
@@ -741,13 +677,8 @@ function decidePermissionResolved(
 ): PermissionDecision {
   const email = canonicalEmail(userEmail);
 
-  if (verb === 'write') {
-    if (relativePath === 'roles.yaml') {
-      return { allowed: isAdminEmail(model, email), scope: null, via: 'admin-rescue' };
-    }
-    if (isAccessMdPath(relativePath) && isAdminEmail(model, email)) {
-      return { allowed: true, scope: null, via: 'admin-rescue' };
-    }
+  if (verb === 'write' && isAccessMdPath(relativePath) && isAdminEmail(model, email)) {
+    return { allowed: true, scope: null, via: 'admin-rescue' };
   }
 
   const adminFloor = holdsAdminFloor(verb) && isAdminEmail(model, email);
@@ -1161,9 +1092,9 @@ function canEveryoneReadResolved(
   // been shadowed by a closer-scope `everyone` grant, so re-resolve each
   // candidate through the closeness-first gate rather than trusting the
   // collapsed deny state. The candidates are the same set the eligible-email
-  // lists enumerate — roles.yaml members, inline-named users, and the
+  // lists enumerate — the members of roles, inline-named users, and the
   // deployment owner, whom a `deny Admin` carves out like any member of the
-  // role whether or not roles.yaml names them.
+  // role whether or not the role names them.
   for (const email of namedCandidateEmails(model, byEmail)) {
     if (!hasPermissionResolved(model, 'read', email, relativePath, fileOwn)) return false;
   }
@@ -1275,15 +1206,12 @@ function eligibleHoldersResolved(
   // same row a literal grant produces.
   if (everyone === 'grant' && allowedFor(NO_KEYS)) addPrincipal(EVERYONE_CANONICAL, 'role');
 
-  // Mirror the admin overrides applied in `hasPermissionResolved`: write on
-  // `roles.yaml` and on any `access.md` is granted to Admin even if the
-  // file content doesn't list it. Without surfacing that here, the
-  // "restricted to …" banner under-reports who can actually fix a bad
-  // access.md (it'd say "restricted to no one" when Admin is the answer).
-  if (
-    verb === 'write' &&
-    (relativePath === 'roles.yaml' || isAccessMdPath(relativePath))
-  ) {
+  // Mirror the admin override applied in `hasPermissionResolved`: write on
+  // any `access.md` is granted to Admin even if the file content doesn't
+  // list it. Without surfacing that here, the "restricted to …" banner
+  // under-reports who can actually fix a bad access.md (it'd say
+  // "restricted to no one" when Admin is the answer).
+  if (verb === 'write' && isAccessMdPath(relativePath)) {
     // Look the Admin ROLE up via its explicit alias, the key that is always
     // the role's. The override is the ROLE's capability, so the row's kind is
     // 'role' regardless.
@@ -1468,9 +1396,9 @@ function holderChangesFor(verb: 'read' | 'write', here: MoveSide, there: MoveSid
 }
 
 /**
- * Every individual the model names: `roles.yaml` members, emails named inline
+ * Every individual the model names: the members of roles, emails named inline
  * at this path's scope, and the deployment owner (bound by every rule that
- * names Admin even when `roles.yaml` does not list them).
+ * names Admin even when the Admin role does not list them).
  */
 function namedCandidateEmails(model: AccessModel, byEmail: CollapsedScope['byEmail']): Set<string> {
   const candidates = new Set<string>(model.deploymentOwners);
@@ -1482,13 +1410,13 @@ function namedCandidateEmails(model: AccessModel, byEmail: CollapsedScope['byEma
 /**
  * Expand the eligible-writer set to the underlying emails.
  *
- * Algorithm: for every email in roles.yaml, ask `canWriteResolved` whether
+ * Algorithm: for every email a role or group names, ask `canWriteResolved` whether
  * that email can write this path. That walks both the role-level and
  * email-level state with the correct precedence (user-level entries trump
  * role-level), so we don't have to reimplement the resolution logic — we
  * just enumerate candidates and let the resolver answer each one.
  *
- * Direct user grants (emails named inline with no `roles.yaml` entry) are
+ * Direct user grants (emails named inline that no role or group names) are
  * picked up from `byEmail` separately.
  */
 function eligibleHolderEmailsResolved(
@@ -1500,13 +1428,13 @@ function eligibleHolderEmailsResolved(
   const { byEmail } = resolveAtPath(model, verb, relativePath, fileOwn);
   const out = new Map<string, { name: string; email: string }>();
 
-  // Candidate emails: all emails in roles.yaml, plus everyone named directly
+  // Candidate emails: every email a role or group names, plus everyone named directly
   // in an access.md entry at this path's scope (whether granted or denied —
   // `hasPermissionResolved` filters denials out below). The built-in
   // `everyone` role can grant arbitrary signed-in users, but this finite
   // expansion can only return emails the access tree explicitly names. The
   // deployment owner is a candidate too: the Admin write floor admits them
-  // whether or not `roles.yaml` lists them.
+  // whether or not the Admin role lists them.
   const candidates = namedCandidateEmails(model, byEmail);
 
   for (const email of candidates) {
@@ -1518,7 +1446,7 @@ function eligibleHolderEmailsResolved(
 }
 
 /**
- * The set of explicitly-named individuals (roles.yaml members + emails named
+ * The set of explicitly-named individuals (the members of roles + emails named
  * inline at this path's scope) who do NOT hold `verb` here. This is the
  * general exclusion set used by the merge gate to subtract from a blanket
  * `everyone` grant: it catches denials at *any* tier — a `deny email`, a
@@ -1565,27 +1493,22 @@ type AtRefModel = {
   /** What the model was derived from, as content (see `modelsBySources`). */
   sourcesKey: string;
 };
-/**
- * One build's outcome: a model, no roles.yaml at the commit, or one that
- * doesn't parse. A git read failure is none of these: it throws
- * AccessUnreadableError out of the build instead.
- */
-type AtRefBuild = AtRefModel | 'no-roles' | 'malformed';
 
 /** How many files a batch reads for their own entries at once. */
 const OWN_READS_AT_ONCE = 16;
 
-/** A rule file's text, or why one that is there could not be read (a groups source or a manifest: either degrades). */
+/** A rule file's text, or why one that is there could not be read (a manifest: it degrades). */
 type RuleText = string | { readonly unreadable: string };
 
 /**
  * One branch's rules as they stand: the rule files' texts by repo-relative
- * path (`roles.yaml`, the groups sources, every `access.md`, every plugin
- * manifest) and the model derived from them. Never changed once made: an
- * update makes a new one, so a request that took it answers wholly from it.
+ * path (every `access.md`, every plugin manifest), the roles and groups they
+ * were read with, and the model derived from both. Never changed once made:
+ * an update makes a new one, so a request that took it answers wholly from it.
  */
 interface BranchRules {
   readonly texts: ReadonlyMap<string, RuleText>;
+  readonly principals: RolesGroupsSnapshot;
   readonly model: AccessModel;
 }
 
@@ -1616,25 +1539,8 @@ interface BranchHolder {
   snapshot: string | null;
   /** Whether that snapshot held a save that changed access rules. */
   accessSaved: boolean;
-  /** For a branch of another repository: the home sources its state was derived with. */
-  homeStamp: string | null;
-}
-
-/**
- * The first repository's `roles.yaml` and groups files as its default branch
- * holds them, by name, and a stamp that changes when any of them does.
- */
-interface HomeSources {
-  readonly texts: ReadonlyMap<string, RuleText>;
-  readonly stamp: string;
-}
-
-/** `texts` with its roles and groups sources replaced by `home`'s. */
-function withHomeSources(texts: ReadonlyMap<string, RuleText>, home: HomeSources): Map<string, RuleText> {
-  const out = new Map(texts);
-  for (const name of FIXED_NAME_SOURCES) out.delete(name);
-  for (const [name, text] of home.texts) out.set(name, text);
-  return out;
+  /** The stamp of the roles and groups its state was last derived with. */
+  principalsStamp: string;
 }
 
 /**
@@ -1667,40 +1573,14 @@ function commitOfSnapshot(snapshot: string): string {
   return cut === -1 ? snapshot : snapshot.slice(0, cut);
 }
 
-/**
- * The active groups source from the rule files' texts (see `loadActiveGroups`):
- * `synced-groups.yaml` there (even unreadable) means IdP mode and
- * `groups.yaml` is not read; a source that is there but could not be read
- * or does not parse is broken, and groups contribute nothing.
- */
-function groupsFromTexts(texts: ReadonlyMap<string, RuleText>): {
-  groups: GroupsIndex;
-  sourceFile: string;
-  warnings: string[];
-  health: GroupsHealth;
-} {
-  const synced = texts.get(SYNCED_GROUPS_YAML);
-  const sourceFile = synced !== undefined ? SYNCED_GROUPS_YAML : GROUPS_YAML;
-  const text = synced !== undefined ? synced : texts.get(GROUPS_YAML);
-  const broken = (reason: string) => ({
-    groups: new Map() as GroupsIndex,
-    sourceFile,
-    warnings: [],
-    health: { ok: false as const, file: sourceFile, reason },
-  });
-  if (text === undefined) return { groups: new Map(), sourceFile, warnings: [], health: { ok: true } };
-  if (typeof text !== 'string') return broken(text.unreadable);
-  const parsed = parseGroupsFile(text, sourceFile);
-  if (!parsed.ok) return broken(parsed.errors.join('; '));
-  return { groups: parsed.groups, sourceFile, warnings: parsed.warnings, health: { ok: true } };
-}
-
 export class AccessControlService implements IAccessControl {
   /**
-   * At-ref models keyed by workspace + the COMMIT the ref resolved to. The
-   * tree at a commit is immutable, so an entry can never go stale: a push
-   * that moves `origin/<base>` resolves to a new commit and simply misses.
-   * No TTL, and `invalidate()` leaves it alone, for the same reason.
+   * At-ref models keyed by workspace, the COMMIT the ref resolved to, and the
+   * stamp of the roles and groups it was built with. The tree at a commit is
+   * immutable, so an entry can never go stale: a push that moves
+   * `origin/<base>` resolves to a new commit and simply misses, and a change
+   * to a role or a group changes the stamp and misses too. No TTL, and
+   * `invalidate()` leaves it alone, for the same reason.
    *
    * This is what makes the change-request gates affordable. One detail read
    * plus one approval click runs six at-ref gates, and before this cache
@@ -1718,10 +1598,8 @@ export class AccessControlService implements IAccessControl {
    * every other request waiting behind them. A commit's tree never changes,
    * so a model is good for as long as it is held; the bound only caps memory.
    *
-   * A commit with no roles.yaml is remembered too (`atRefNoRoles`): the batch
-   * read answers "missing" for it from git itself, which is as final as the
-   * commit. What is never cached is a build that saw a git read FAIL: it
-   * throws AccessUnreadableError and the gate fails closed for that call, and
+   * What is never cached is a build that saw a git read FAIL: it throws
+   * AccessUnreadableError and the gate fails closed for that call, and
    * pinning that to a commit would turn one hiccup into a wrong verdict until
    * the branch moved. Concurrent misses on the same commit share one build
    * via `atRefInFlight`.
@@ -1729,16 +1607,15 @@ export class AccessControlService implements IAccessControl {
   private readonly atRefCache = new Map<string, AtRefModel>();
   /**
    * The models the cached commits hold, by what each was derived from: the
-   * files a build reads (roles.yaml, the groups sources, every access.md and
-   * plugin manifest), as path and object id. Most commits change none of
-   * them, so the commits a branch moves through hold ONE model between them,
-   * and a commit whose key is already here is not read or parsed again: its
-   * listing is all a build costs. `holders` counts the cached commits using
-   * a model; it is dropped with the last of them.
+   * files a build reads (every access.md and plugin manifest), as path and
+   * object id, and the stamp of the roles and groups. Most commits change
+   * none of them, so the commits a branch moves through hold ONE model
+   * between them, and a commit whose key is already here is not read or
+   * parsed again: its listing is all a build costs. `holders` counts the
+   * cached commits using a model; it is dropped with the last of them.
    */
   private readonly modelsBySources = new Map<string, { model: AccessModel; holders: number }>();
-  private readonly atRefNoRoles = new Set<string>();
-  private readonly atRefInFlight = new Map<string, Promise<AtRefBuild>>();
+  private readonly atRefInFlight = new Map<string, Promise<AtRefModel>>();
   private static readonly AT_REF_CACHE_MAX = 512;
 
   /**
@@ -1780,10 +1657,15 @@ export class AccessControlService implements IAccessControl {
     private readonly kbDirName: string,
     private readonly disk: ITreeWalker,
     /**
-     * Emails that count as Admin for the two hardcoded `write` rescues,
-     * whatever `roles.yaml` says — in practice `ADMIN_EMAIL`. Optional so the
-     * many test fixtures that construct this service directly keep their
-     * current behaviour (no owner, roles.yaml is the only authority).
+     * The deployment's roles and groups, as they stand now: the same for
+     * every repository, every branch and every commit asked about.
+     */
+    private readonly principals: IRolesGroupsSource,
+    /**
+     * Emails that count as Admin whoever the Admin role names: in practice
+     * `ADMIN_EMAIL`. Optional so the many test fixtures that construct this
+     * service directly run with no owner, and the Admin role is the only
+     * authority.
      */
     deploymentOwners: readonly string[] = [],
     /**
@@ -1982,44 +1864,34 @@ export class AccessControlService implements IAccessControl {
    * question builds in full; a partial model is never kept.
    */
   private async rulesNow(asked: string, place: AccessPlace): Promise<BranchRules> {
-    return this.rulesWith(asked, place, await this.homeSources(asked));
+    return this.rulesWith(asked, place, await this.principals.current());
   }
 
   /**
-   * Who holds which role and who is in which group is one answer for the
-   * whole deployment: `roles.yaml` and the groups files of the first
-   * repository's default branch. A branch of any other repository takes
-   * those texts from there and only its `access.md` files and plugin
-   * manifests from its own files. Null for a branch of the first repository,
-   * which reads its own. Throws when the first repository's rules cannot be
-   * read: the other repository is then refused, not opened.
+   * The roles and groups with nothing of a branch in them: what the
+   * questions about a person and the deployment are answered from (is this
+   * an admin, which groups are they in). One per state of the roles and
+   * groups, never changed once made.
    */
-  private async homeSources(asked: string): Promise<HomeSources | null> {
-    if (repositoryKeyOfWorkspaceId(branchKey(asked)) === PRIMARY_REPOSITORY_KEY) return null;
-    // Fixtures that build this service with a layout alone run on `main`.
-    const home = workspaceIdForBranch(this.kb.defaultBranch ?? 'main');
-    const rules = await this.rulesWith(home, await this.place(home), null);
-    let sources = this.homeSourcesOf.get(rules);
-    if (!sources) {
-      const texts = new Map<string, RuleText>();
-      const stamp = createHash('sha256');
-      for (const name of FIXED_NAME_SOURCES) {
-        const text = rules.texts.get(name);
-        if (text === undefined) continue;
-        texts.set(name, text);
-        stamp.update(`${name}\0${typeof text === 'string' ? text : '\0unreadable'}\0`);
-      }
-      sources = { texts, stamp: stamp.digest('hex') };
-      this.homeSourcesOf.set(rules, sources);
+  private async principalModel(): Promise<AccessModel> {
+    const principals = await this.principals.current();
+    let model = this.principalModels.get(principals);
+    if (!model) {
+      model = {
+        roles: principalIndexOf(principals),
+        accessFilesByDir: new Map(),
+        deploymentOwners: this.deploymentOwners,
+        bots: this.bots,
+      };
+      this.principalModels.set(principals, model);
     }
-    return sources;
+    return model;
   }
 
-  /** The home sources each state of the first repository's rules gives, made once per state. */
-  // eslint-disable-next-line bevel/no-worker-local-state -- derived from this worker's own copy of the rules (`branches`), and dropped with it
-  private readonly homeSourcesOf = new WeakMap<BranchRules, HomeSources>();
+  // eslint-disable-next-line bevel/no-worker-local-state -- derived from the roles and groups this worker holds (`principals`), and dropped with them
+  private readonly principalModels = new WeakMap<RolesGroupsSnapshot, AccessModel>();
 
-  private rulesWith(asked: string, place: AccessPlace, home: HomeSources | null): Promise<BranchRules> {
+  private rulesWith(asked: string, place: AccessPlace, principals: RolesGroupsSnapshot): Promise<BranchRules> {
     const workspaceId = branchKey(asked);
     let holder = this.branches.get(workspaceId);
     if (holder) {
@@ -2028,11 +1900,11 @@ export class AccessControlService implements IAccessControl {
       this.branches.set(workspaceId, holder);
     } else {
       holder = {
-        state: this.buildRules(place, home),
+        state: this.buildRules(place, principals),
         pending: [],
         snapshot: place.snapshot,
         accessSaved: place.fromFiles,
-        homeStamp: home?.stamp ?? null,
+        principalsStamp: principals.stamp,
       };
       this.branches.set(workspaceId, holder);
       while (this.branches.size > AccessControlService.MAX_BRANCHES) {
@@ -2061,17 +1933,18 @@ export class AccessControlService implements IAccessControl {
     }
     if (holder.pending.length > 0) {
       const changes = holder.pending.splice(0);
-      holder.state = holder.state.then((rules) => this.applyChanges(workspaceId, rules, place, changes, home));
+      holder.state = holder.state.then((rules) => this.applyChanges(workspaceId, rules, place, changes));
       this.dropOnFailure(workspaceId, holder);
     }
-    // The first repository's roles or groups changed since this branch's
-    // model was made: the same rule files, derived again with the new texts.
-    if (home !== null && holder.homeStamp !== home.stamp) {
-      holder.homeStamp = home.stamp;
-      holder.state = holder.state.then((rules) => {
-        const texts = withHomeSources(rules.texts, home);
-        return { texts, model: this.deriveModel(texts) };
-      });
+    // A role or a group changed since this branch's model was made: the
+    // same rule files, derived again with the roles and groups as they are.
+    if (holder.principalsStamp !== principals.stamp) {
+      holder.principalsStamp = principals.stamp;
+      holder.state = holder.state.then((rules) =>
+        rules.principals.stamp === principals.stamp
+          ? rules
+          : { texts: rules.texts, principals, model: this.deriveModel(rules.texts, principals) },
+      );
       this.dropOnFailure(workspaceId, holder);
     }
     return holder.state;
@@ -2102,17 +1975,16 @@ export class AccessControlService implements IAccessControl {
     rules: BranchRules,
     place: AccessPlace,
     changes: readonly BranchChange[],
-    home: HomeSources | null,
   ): Promise<BranchRules> {
     const paths = new Set<string>();
     for (const change of changes) {
-      if (change.kind === 'unknown') return this.buildRules(place, home);
+      if (change.kind === 'unknown') return this.buildRules(place, rules.principals);
       if (change.kind === 'paths') {
         for (const p of change.paths) paths.add(p);
         continue;
       }
       const moved = await this.pathsBetween(place.gitDir, change.from, change.to);
-      if (moved === null) return this.buildRules(place, home);
+      if (moved === null) return this.buildRules(place, rules.principals);
       this.ownEntriesMemo.forget(workspaceId, moved);
       for (const p of moved) paths.add(p);
     }
@@ -2124,13 +1996,11 @@ export class AccessControlService implements IAccessControl {
       for (const held of rules.texts.keys()) {
         if (held.startsWith(`${p}/`) && (await this.readRuleInto(texts, place, held))) changed = true;
       }
-      const source = this.ruleSourceOf(p);
-      // A roles or groups file in another repository is not a rule file there.
-      if (source === null || (home !== null && source === 'fixed-name')) continue;
+      if (this.ruleSourceOf(p) === null) continue;
       if (await this.readRuleInto(texts, place, p)) changed = true;
     }
     if (!changed) return rules;
-    return { texts, model: this.deriveModel(texts) };
+    return { texts, principals: rules.principals, model: this.deriveModel(texts, rules.principals) };
   }
 
   /**
@@ -2169,7 +2039,7 @@ export class AccessControlService implements IAccessControl {
   }
 
   /** Which rule file `relativePath` is, as a full build would read it; null for any other file. */
-  private ruleSourceOf(relativePath: string): 'rules' | 'fixed-name' | 'manifest' | null {
+  private ruleSourceOf(relativePath: string): 'rules' | 'manifest' | null {
     if (relativePath.split('/').some((segment) => segment === '' || isSkippedEntry(segment))) return null;
     return accessSourceOf(relativePath, this.kb.layout.pluginsDir);
   }
@@ -2293,26 +2163,11 @@ export class AccessControlService implements IAccessControl {
     return own;
   }
 
-  /**
-   * Validate a candidate `roles.yaml` against the resolver's OWN parser without
-   * writing it. See `IAccessControl.validateRolesYaml` — this is the gate that
-   * makes a malformed-`roles.yaml` admin lockout structurally impossible: the
-   * roles-admin service runs it on every candidate before committing, and
-   * because it IS `parseRolesYaml`, any text that passes here is loadable by
-   * `loadModel`.
-   */
-  validateRolesYaml(text: string): { ok: true } | { ok: false; errors: string[] } {
-    const parsed = parseRolesYaml(text);
-    return parsed.ok ? { ok: true } : { ok: false, errors: parsed.errors };
-  }
-
   async canWrite(
     workspaceId: string,
     userEmail: string,
     relativePath: string,
   ): Promise<boolean> {
-    const machineOwned = this.machineOwnedWriteRule(userEmail, relativePath);
-    if (machineOwned !== null) return machineOwned;
     return this.gateAllows(workspaceId, relativePath, (model, own) =>
       hasPermissionResolved(model, 'write', userEmail, relativePath, own),
     );
@@ -2376,8 +2231,8 @@ export class AccessControlService implements IAccessControl {
     return result;
   }
 
-  async groupsOfUser(workspaceId: string, userEmail: string): Promise<string[]> {
-    const model = await this.loadModel(workspaceId);
+  async groupsOfUser(userEmail: string): Promise<string[]> {
+    const model = await this.principalModel();
     const email = canonicalEmail(userEmail);
     const names: string[] = [];
     // Each group once, through its `group/` alias (the bare key, when the
@@ -2389,10 +2244,10 @@ export class AccessControlService implements IAccessControl {
     return names;
   }
 
-  async visibleGroups(workspaceId: string, userEmail: string, groups: readonly string[]): Promise<string[]> {
+  async visibleGroups(userEmail: string, groups: readonly string[]): Promise<string[]> {
     if (groups.length === 0) return [];
-    if (await this.holdsAdminRootWrite(workspaceId, userEmail)) return [...groups];
-    const mine = new Set(await this.groupsOfUser(workspaceId, userEmail));
+    if (await this.isAdmin(userEmail)) return [...groups];
+    const mine = new Set(await this.groupsOfUser(userEmail));
     return groups.filter((g) => mine.has(g));
   }
 
@@ -2405,8 +2260,7 @@ export class AccessControlService implements IAccessControl {
     const { model, owns } = await this.batchRules(workspaceId, relativePaths);
     const result = new Map<string, boolean>();
     relativePaths.forEach((p, i) => {
-      const machineOwned = this.machineOwnedWriteRule(userEmail, p);
-      result.set(p, machineOwned ?? hasPermissionResolved(model, 'write', userEmail, p, owns[i]));
+      result.set(p, hasPermissionResolved(model, 'write', userEmail, p, owns[i]));
     });
     return result;
   }
@@ -2627,10 +2481,9 @@ export class AccessControlService implements IAccessControl {
       toPath,
       { sourceRemains: opts?.sourceRemains === true, sourceIsFolder: isFolder, landing },
     );
-    const machineOwned = this.machineOwnedWriteRule(userEmail, toPath);
     return {
       read: canReadResolved(model, userEmail, toPath, own),
-      write: machineOwned ?? hasPermissionResolved(model, 'write', userEmail, toPath, own),
+      write: hasPermissionResolved(model, 'write', userEmail, toPath, own),
       download: hasPermissionResolved(model, 'download', userEmail, toPath, own),
       owner: hasPermissionResolved(model, 'owner', userEmail, toPath, own),
     };
@@ -2759,7 +2612,7 @@ export class AccessControlService implements IAccessControl {
         // index the eligible lists use, so a denied group keys as `g:` and a
         // denied role as `r:` — matching the row keys the view is built on. A
         // KNOWN token with no record is a built-in (`everyone`, `admin` before
-        // roles.yaml names it), which displays as the role it is.
+        // a role node names it), which displays as the role it is.
         const record = model.roles.byCanonical.get(entry.role);
         const name = record ? record.displayName : (entry.displayRole || entry.role);
         const kindOf = record?.kind ?? 'role';
@@ -2790,13 +2643,7 @@ export class AccessControlService implements IAccessControl {
       return decisions.find((d) => !d.allowed) ?? decisions[0];
     };
     const out = {} as Record<Verb, AccessDecision>;
-    for (const verb of KNOWN_VERBS) {
-      const machineOwned = verb === 'write' ? this.machineOwnedWriteRule(userEmail, relativePath) : null;
-      out[verb] =
-        machineOwned !== null
-          ? { allowed: machineOwned, source: null, via: 'machine-owned', principal: null }
-          : explainDecision(model, decide(verb), kind, relativePath);
-    }
+    for (const verb of KNOWN_VERBS) out[verb] = explainDecision(model, decide(verb), kind, relativePath);
     return out;
   }
 
@@ -2839,7 +2686,7 @@ export class AccessControlService implements IAccessControl {
         plugins.set(principal.pluginName, principal.pluginDir);
       }
     }
-    // People = roles.yaml member emails (name-less) ∪ access.md `Name <email>`
+    // People = the emails roles and groups name (name-less) ∪ access.md `Name <email>`
     // grants (named). The login-only users table is unioned in by the caller.
     const byEmail = new Map<string, string>(); // email -> display name ('' if unknown)
     for (const email of model.roles.byEmail.keys()) {
@@ -2881,7 +2728,7 @@ export class AccessControlService implements IAccessControl {
 
     // Build a name index from access.md user grants — those carry an
     // explicit `Name <email>` so we can show "Felix Kissel" instead of
-    // "felix.kissel". roles.yaml only has emails, no names. Scan every
+    // "felix.kissel". A role has emails only, no names. Scan every
     // verb's entries so a user named only under `download:` still
     // contributes their display name.
     const namesByEmail = new Map<string, string>();
@@ -2908,28 +2755,12 @@ export class AccessControlService implements IAccessControl {
     return null;
   }
 
-  /**
-   * `synced-groups.yaml` is MACHINE-OWNED: regenerated wholesale from the
-   * directory mirror and committed by the directory-sync bot. The bot is its
-   * ONLY writer — role/grant resolution never applies to it. That cuts both
-   * ways: the bot needs no role to write it (it isn't in roles.yaml, and on a
-   * protected branch nothing else would make it eligible), and no HUMAN can
-   * hand-edit it through the app (an edit would be silently overwritten by
-   * the next provisioning push anyway).
-   */
-  private machineOwnedWriteRule(userEmail: string, relativePath: string): boolean | null {
-    if (relativePath !== SYNCED_GROUPS_YAML) return null;
-    return canonicalEmail(userEmail) === DIRECTORY_SYNC_BOT_EMAIL;
-  }
-
   async canWriteAtRef(
     workspaceId: string,
     ref: string,
     userEmail: string,
     relativePath: string,
   ): Promise<boolean | null> {
-    const machineOwned = this.machineOwnedWriteRule(userEmail, relativePath);
-    if (machineOwned !== null) return machineOwned;
     const at = await this.rulesAtRef(workspaceId, ref, [relativePath]);
     if (!at) return null;
     return hasPermissionResolved(at.model, 'write', userEmail, relativePath, at.owns.get(relativePath) ?? null);
@@ -2952,20 +2783,12 @@ export class AccessControlService implements IAccessControl {
     userEmail: string,
     relativePaths: string[],
   ): Promise<Map<string, boolean> | null> {
-    // Machine-owned paths resolve without the model (see machineOwnedWriteRule)
-    // — matching canWriteAtRef, including on a repo with no rules at the ref.
-    const machineAnswers = new Map<string, boolean>();
-    for (const p of relativePaths) {
-      const machineOwned = this.machineOwnedWriteRule(userEmail, p);
-      if (machineOwned !== null) machineAnswers.set(p, machineOwned);
-    }
-    if (machineAnswers.size === relativePaths.length) return machineAnswers;
+    // No shortcut for an empty path set, as in `canReadBatchAtRef`.
     const at = await this.rulesAtRef(workspaceId, ref, relativePaths);
     if (!at) return null;
     const result = new Map<string, boolean>();
     for (const p of relativePaths) {
-      const machineOwned = machineAnswers.get(p);
-      result.set(p, machineOwned ?? hasPermissionResolved(at.model, 'write', userEmail, p, at.owns.get(p) ?? null));
+      result.set(p, hasPermissionResolved(at.model, 'write', userEmail, p, at.owns.get(p) ?? null));
     }
     return result;
   }
@@ -2993,13 +2816,6 @@ export class AccessControlService implements IAccessControl {
     ref: string,
     relativePath: string,
   ): Promise<{ roles: string[]; users: { name: string; email: string }[] } | null> {
-    if (relativePath === SYNCED_GROUPS_YAML) {
-      // Machine-owned — see machineOwnedWriteRule.
-      return {
-        roles: [],
-        users: [{ name: DIRECTORY_SYNC_BOT_NAME, email: DIRECTORY_SYNC_BOT_EMAIL }],
-      };
-    }
     const at = await this.rulesAtRef(workspaceId, ref, [relativePath]);
     if (!at) return null;
     return eligibleHoldersResolved(at.model, 'write', relativePath, at.owns.get(relativePath) ?? null);
@@ -3009,13 +2825,12 @@ export class AccessControlService implements IAccessControl {
     return this.bots.isBot(canonicalEmail(email));
   }
 
-  async holdsAdminRootWrite(workspaceId: string, userEmail: string): Promise<boolean> {
-    const model = await this.loadModel(workspaceId);
-    return isAdminEmail(model, canonicalEmail(userEmail));
+  async isAdmin(userEmail: string): Promise<boolean> {
+    return isAdminEmail(await this.principalModel(), canonicalEmail(userEmail));
   }
 
-  async holdsCapability(workspaceId: string, userEmail: string, capability: Capability): Promise<boolean> {
-    const model = await this.loadModel(workspaceId);
+  async holdsCapability(userEmail: string, capability: Capability): Promise<boolean> {
+    const model = await this.principalModel();
     const email = canonicalEmail(userEmail);
     // A bot holds no app role, as it is never an admin.
     if (model.bots.isBot(email)) return false;
@@ -3027,20 +2842,8 @@ export class AccessControlService implements IAccessControl {
     return rolesWithCapability(capability).some((role) => held.has(`${ROLE_TOKEN_PREFIX}${role}`));
   }
 
-  async adminEmails(workspaceId: string): Promise<string[]> {
-    let model: AccessModel;
-    try {
-      model = await this.loadModel(workspaceId);
-    } catch (err) {
-      // As canRestorePlatformFile: with no model to ask, the deployment owners
-      // are the only admins left. A `roles.yaml` that does not parse is that
-      // by design; anything else (a clone being read, the disk) is said, so a
-      // list that names fewer admins than there are is diagnosable.
-      if (!(err instanceof AccessConfigError)) {
-        log.warn('the access model could not be loaded; the admins list names the deployment owners only:', { err });
-      }
-      return [...this.deploymentOwners];
-    }
+  async adminEmails(): Promise<string[]> {
+    const model = await this.principalModel();
     const candidates = new Set<string>(model.deploymentOwners);
     for (const email of model.roles.byEmail.keys()) candidates.add(email);
     return [...candidates].filter((email) => isAdminEmail(model, email));
@@ -3053,20 +2856,7 @@ export class AccessControlService implements IAccessControl {
   ): Promise<boolean> {
     const target = platformRestoreDestination(destinationRelativePath, this.kb.layout);
     if (target === null) return false;
-    const email = canonicalEmail(userEmail);
-
-    let admin: boolean;
-    try {
-      admin = isAdminEmail(await this.loadModel(workspaceId), email);
-    } catch {
-      // The repository this rescue exists for is exactly the one whose
-      // `roles.yaml` may be the file that went missing, and `loadModel`
-      // throws when it cannot be read. With no model to ask, the deployment
-      // owner is the only admin left — and they are the person who sets
-      // `ADMIN_EMAIL`, so admitting them concedes nothing they did not have.
-      admin = this.deploymentOwners.has(email);
-    }
-    if (!admin) return false;
+    if (!(await this.isAdmin(userEmail))) return false;
 
     // A restore puts back what is MISSING, so the place it lands must be
     // empty. An `access.md` goes back only into a folder that has none —
@@ -3107,29 +2897,9 @@ export class AccessControlService implements IAccessControl {
     verb: 'write' | 'owner',
   ): Promise<EligibleHoldersAtRef> {
     const result = new Map<string, EligibleHoldersOfPath>();
-    // Machine-owned paths resolve their WRITERS without the model — same
-    // answer eligibleWritersAtRef gives (including at a ref with no usable
-    // roles.yaml), so batched consumers (CR owner-routing, approval state)
-    // agree with the single-path surface. The rule is a write rule only (see
-    // machineOwnedWriteRule): their owners resolve through the model, as
-    // canOwner and eligibleOwners resolve them.
-    for (const p of relativePaths) {
-      if (verb === 'write' && p === SYNCED_GROUPS_YAML) {
-        result.set(p, {
-          roles: [],
-          users: [{ name: DIRECTORY_SYNC_BOT_NAME, email: DIRECTORY_SYNC_BOT_EMAIL }],
-          emails: new Set([DIRECTORY_SYNC_BOT_EMAIL]),
-        });
-      }
-    }
-    // Only short-circuit when there IS a machine-owned path covering the
-    // whole request: an EMPTY request must still answer null for an
-    // unresolvable ref, as documented.
-    if (relativePaths.length > 0 && result.size === relativePaths.length) return result;
     const at = await this.rulesAtRef(workspaceId, ref, relativePaths);
     if (!at) return null;
     for (const p of relativePaths) {
-      if (result.has(p)) continue;
       const own = at.owns.get(p) ?? null;
       const display = eligibleHoldersResolved(at.model, verb, p, own);
       const emails = new Set(eligibleHolderEmailsResolved(at.model, verb, p, own).keys());
@@ -3154,8 +2924,9 @@ export class AccessControlService implements IAccessControl {
    * other ref (a commit, a history or compare view), is answered at its
    * commit, as always, after a fetch. A caller that means what is PUBLISHED,
    * and not the branch as it is now, asks at that commit by its id: the push
-   * gate does (`GitService.assertUnpushedCommitsMayLand`). Null where the ref has no usable rules:
-   * no roles file, one that does not parse, or a ref that does not resolve.
+   * gate does (`GitService.assertUnpushedCommitsMayLand`). Null for a ref
+   * that does not resolve, and for nothing else: roles and groups are the
+   * deployment's, so every commit has rules to be judged by.
    */
   private async rulesAtRef(
     workspaceId: string,
@@ -3164,13 +2935,8 @@ export class AccessControlService implements IAccessControl {
   ): Promise<{ model: AccessModel; owns: ReadonlyMap<string, OwnEntries | null> } | null> {
     const present = await this.presentBranchAt(workspaceId, ref);
     if (present !== null) {
-      try {
-        const { model, owns } = await this.batchRules(present, relativePaths, () => true, true);
-        return { model, owns: new Map(relativePaths.map((p, i) => [p, owns[i] ?? null])) };
-      } catch (err) {
-        if (err instanceof AccessConfigError) return null;
-        throw err;
-      }
+      const { model, owns } = await this.batchRules(present, relativePaths, () => true, true);
+      return { model, owns: new Map(relativePaths.map((p, i) => [p, owns[i] ?? null])) };
     }
     const loaded = await this.loadModelAtRef(workspaceId, ref);
     if (!loaded) return null;
@@ -3204,38 +2970,18 @@ export class AccessControlService implements IAccessControl {
   }
 
   /**
-   * Build a branch's rules in full: `roles.yaml` and the groups sources by
-   * name, then one walk of the branch's files for every `access.md` at any
-   * depth (the access tree is structure-agnostic, the root's included) and
-   * every plugin manifest, keeping each one's text. The walk skips VCS
-   * metadata and `node_modules`; nothing else. Done once per branch per
-   * server-worker, and again only after a change nobody could name or an
-   * update that failed (`rulesNow`).
-   *
-   * Throws as the model has always thrown: `AccessConfigError` for a missing
-   * or malformed `roles.yaml`, and whatever a failed read throws.
+   * Build a branch's rules in full: one walk of the branch's files for every
+   * `access.md` at any depth (the access tree is structure-agnostic, the
+   * root's included) and every plugin manifest, keeping each one's text,
+   * read with the deployment's roles and groups. The walk skips VCS metadata
+   * and `node_modules`; nothing else. Done once per branch per server-worker,
+   * and again only after a change nobody could name or an update that failed
+   * (`rulesNow`). Throws whatever a failed read throws.
    */
-  private async buildRules(place: AccessPlace, home: HomeSources | null): Promise<BranchRules> {
+  private async buildRules(place: AccessPlace, principals: RolesGroupsSnapshot): Promise<BranchRules> {
     const { repoDir, files } = place;
     const pluginsDir = this.kb.layout.pluginsDir;
-    const texts = new Map<string, RuleText>(home?.texts);
-    if (home === null) {
-      try {
-        texts.set('roles.yaml', await files.readText(path.join(repoDir, 'roles.yaml')));
-      } catch {
-        throw new AccessConfigError([`roles.yaml not found in ${this.kbDirName}/`]);
-      }
-      // Groups are read forgivingly (`deriveModel`): a groups source that is
-      // there but cannot be read is kept as a failure, which degrades to
-      // "groups contribute nothing" exactly as a malformed one does.
-      for (const name of [SYNCED_GROUPS_YAML, GROUPS_YAML]) {
-        try {
-          texts.set(name, await files.readText(path.join(repoDir, name)));
-        } catch (err) {
-          if (!isAbsence(err)) texts.set(name, { unreadable: err instanceof Error ? err.message : String(err) });
-        }
-      }
-    }
+    const texts = new Map<string, RuleText>();
     await files.walkKb(repoDir, [
       {
         async onFile(dir, name) {
@@ -3248,39 +2994,25 @@ export class AccessControlService implements IAccessControl {
         },
       },
     ]);
-    return { texts, model: this.deriveModel(texts) };
+    return { texts, principals, model: this.deriveModel(texts, principals) };
   }
 
   /**
-   * The model the rule files' `texts` make, by repo-relative path, with no
+   * The model the rule files' `texts` and the roles and groups make, with no
    * read of any file: how a full build ends, and how an update to a rule
-   * file derives the rules again from what is held (`applyChanges`).
+   * file, a role or a group derives the rules again from what is held
+   * (`applyChanges`, `rulesWith`).
    *
-   * Groups are merged into the roles index, plugin principals are made from
-   * each plugin folder's `access.md` (a plugin being a folder with a
-   * manifest), and entries naming a role nobody declares are dropped with a
-   * warning. A malformed `access.md` is left out with a log line: a typo in
-   * one nested file must not 500 the editor, and admins can still write
-   * `access.md` / `roles.yaml` because `hasPermissionResolved` admin-rescues
-   * those paths. Files are taken in path order, so a model derived again
-   * equals one built fresh over the same files.
+   * Plugin principals are made from each plugin folder's `access.md` (a
+   * plugin being a folder with a manifest), and entries naming a role nobody
+   * declares are dropped with a warning. A malformed `access.md` is left out
+   * with a log line: a typo in one nested file must not 500 the editor, and
+   * admins can still write an `access.md` because `hasPermissionResolved`
+   * admin-rescues that path. Files are taken in path order, so a model
+   * derived again equals one built fresh over the same files.
    */
-  private deriveModel(texts: ReadonlyMap<string, RuleText>): AccessModel {
-    const rolesYaml = texts.get('roles.yaml');
-    if (typeof rolesYaml !== 'string') {
-      throw new AccessConfigError([`roles.yaml not found in ${this.kbDirName}/`]);
-    }
-    const rolesParsed = parseRolesYaml(rolesYaml);
-    if (!rolesParsed.ok) throw new AccessConfigError(rolesParsed.errors);
-
-    const activeGroups = groupsFromTexts(texts);
-    if (!activeGroups.health.ok) {
-      log.error(
-        `groups source ${activeGroups.health.file} is broken (${activeGroups.health.reason}) — groups contribute nothing until it is fixed`,
-      );
-    }
-    for (const w of activeGroups.warnings) log.warn(w);
-    for (const w of mergeGroupsIntoRoles(rolesParsed.index, activeGroups.groups, activeGroups.sourceFile)) log.warn(w);
+  private deriveModel(texts: ReadonlyMap<string, RuleText>, principals: RolesGroupsSnapshot): AccessModel {
+    const roles = principalIndexOf(principals);
 
     const accessFiles = new Map<string, AccessFile>();
     const pluginDirs = new Map<string, string>();
@@ -3311,14 +3043,14 @@ export class AccessControlService implements IAccessControl {
     // Plugin principals (`plugin/<Name>/<verb>`), after groups merged (so their
     // rosters expand through the finished index) and before the unknown-role
     // sweep below (so a grant naming one counts as known).
-    synthesizePluginPrincipals(rolesParsed.index, accessFiles, pluginDirs);
+    synthesizePluginPrincipals(roles, accessFiles, pluginDirs);
 
-    // `everyone` is a built-in role, valid without a roles.yaml entry. Unknown
+    // `everyone` is a built-in role: it needs no role of its own. Unknown
     // refs are dropped (with a warning) so the rest of the file still applies.
     for (const [, file] of accessFiles) {
       for (const verb of KNOWN_VERBS) {
         file.entries[verb] = file.entries[verb].filter((entry) => {
-          if (entry.kind === 'role' && !roleKnown(rolesParsed.index, entry.role)) {
+          if (entry.kind === 'role' && !roleKnown(roles, entry.role)) {
             log.warn(`${file.path}: '${verb}' references unknown role '${entry.displayRole}' — entry ignored`);
             return false;
           }
@@ -3328,9 +3060,8 @@ export class AccessControlService implements IAccessControl {
     }
 
     return {
-      roles: rolesParsed.index,
+      roles,
       accessFilesByDir: accessFiles,
-      groupsHealth: activeGroups.health,
       deploymentOwners: this.deploymentOwners,
       bots: this.bots,
     };
@@ -3393,7 +3124,7 @@ export class AccessControlService implements IAccessControl {
   /**
    * Read the access verbs a file declares FOR ITSELF from the working tree.
    * Returns null when the file has no per-file access config (the common
-   * case). `roles.yaml` is never a node; an `access.md` governs itself only
+   * case). An `access.md` governs itself only
    * in the new (body-governed) format, where its frontmatter is self-access —
    * see {@link accessMdSelfEntries}. A legacy `access.md` still yields null:
    * its frontmatter IS the folder rules the dir chain already applies.
@@ -3406,7 +3137,6 @@ export class AccessControlService implements IAccessControl {
     { repoDir, files, commit }: AccessPlace,
     relativePath: string,
   ): Promise<OwnEntries | null> {
-    if (relativePath === 'roles.yaml') return null;
     const file = path.join(repoDir, relativePath);
     let text: string;
     try {
@@ -3476,10 +3206,8 @@ export class AccessControlService implements IAccessControl {
       if (fromStat?.isSymbolicLink() === true) return nothing;
       if (fromStat?.isDirectory() === true) return { ...nothing, isFolder: true };
     }
-    // `roles.yaml` carries no own-entries wherever it sits, exactly as
-    // `readOwnEntries` has it; a read that fails for any reason is no rules,
-    // which is what the gates would say about the same file.
-    if (fromPath === 'roles.yaml' || toPath === 'roles.yaml') return nothing;
+    // A read that fails for any reason is no rules, which is what the gates
+    // would say about the same file.
     let text: string;
     try {
       text = sourceContent ?? (await files.readText(path.join(repoDir, fromPath)));
@@ -3499,9 +3227,8 @@ export class AccessControlService implements IAccessControl {
    * What each path declares for itself at `ref`: ONE `git cat-file --batch` process reads
    * every path's blob at `ref`, instead of one `git show` SPAWN per path —
    * the difference between minutes and sub-second when a change request
-   * touches hundreds of files. Paths missing at the ref, non-blob paths, and
-   * `access.md`/`roles.yaml` (which carry no own-entries) resolve to null,
-   * mirroring the single-path helper.
+   * touches hundreds of files. Paths missing at the ref and non-blob paths
+   * resolve to null, mirroring the single-path helper.
    */
   private async readOwnEntriesAtRefBatch(
     repoDir: string,
@@ -3513,10 +3240,6 @@ export class AccessControlService implements IAccessControl {
     const wanted: string[] = [];
     const memo = isCommitSha(ref) ? this.ownEntriesAtCommit : null;
     for (const p of relativePaths) {
-      if (p === 'roles.yaml') {
-        result.set(p, null);
-        continue;
-      }
       const key = `${ref}\0${p}`;
       if (memo?.has(key)) {
         result.set(p, memo.get(key) ?? null);
@@ -3572,32 +3295,6 @@ export class AccessControlService implements IAccessControl {
   }
 
   /**
-   * `git show <ref>:<path>`, telling "not there" apart from "git failed".
-   * Absence is what git reports as `path '<p>' does not exist in '<ref>'`
-   * (or `exists on disk, but not in`), plus an unresolvable ref; anything
-   * else (an IO error, a corrupt object, a dying subprocess) is `error`.
-   * `LC_ALL=C` pins the messages this classifies to English.
-   */
-  private async showAtRefOutcome(
-    repoDir: string,
-    ref: string,
-    relativePath: string,
-  ): Promise<{ kind: 'text'; text: string } | { kind: 'absent' } | { kind: 'error' }> {
-    try {
-      const { stdout } = await this.gitRunner.run(repoDir, ['show', `${ref}:${relativePath}`]);
-      return { kind: 'text', text: stdout };
-    } catch (err) {
-      const stderr =
-        (err as { stderr?: string }).stderr ?? (err instanceof Error ? err.message : String(err));
-      return /does not exist in|exists on disk, but not in|invalid object name|unknown revision|bad revision/.test(
-        stderr,
-      )
-        ? { kind: 'absent' }
-        : { kind: 'error' };
-    }
-  }
-
-  /**
    * List every `access.md` path that exists at any depth as of `ref`.
    * The access tree is structure-agnostic: any `access.md` participates
    * regardless of where it sits. Uses `git ls-tree -r -z`: `-z` puts a NUL
@@ -3611,16 +3308,13 @@ export class AccessControlService implements IAccessControl {
   private async listAccessFilesAtRef(
     repoDir: string,
     ref: string,
-  ): Promise<
-    | { accessFiles: string[]; pluginDirs: string[]; named: Set<string>; all: string[]; sourcesKey: string }
-    | 'error'
-  > {
+  ): Promise<{ accessFiles: string[]; pluginDirs: string[]; all: string[]; sourcesKey: string } | 'error'> {
     try {
       // Bytes, decoded one path at a time (`visitTreeListing`): every path
       // below is a string of its own. Cut from one decoded listing, each
       // would be a view onto it, and a cached model keeping any of them
       // would keep the commit's whole listing alive.
-      const args = ['ls-tree', '-r', '-t', '-z', ref];
+      const args = ['ls-tree', '-r', '-z', ref];
       // Outside the workspace's git turn, on purpose, in both modes: `ref` is
       // the commit id `buildModelAtCommit` was given, and this reads its
       // objects, which no write to the checkout changes.
@@ -3628,39 +3322,23 @@ export class AccessControlService implements IAccessControl {
       const out: string[] = [];
       const pluginDirs: string[] = [];
       const all: string[] = [];
-      // The fixed-name sources the tree carries (roles.yaml, the groups
-      // files): a read of one of these that comes back empty is "absent"
-      // only when the tree does not name it.
-      const named = new Set<string>();
       const { pluginsDir } = this.kb.layout;
-      // What the model is derived from, as content: every file the build
-      // reads, by path and object id, in the order git lists them, and the
-      // plugins root that decides which manifests count. Two commits with
-      // the same key hold the same rules (see `modelsBySources`).
+      // What the model is derived from in this tree, as content: every file
+      // the build reads, by path and object id, in the order git lists them,
+      // and the plugins root that decides which manifests count. Two commits
+      // with the same key hold the same rule files (see `modelsBySources`).
       const sources = createHash('sha256').update(`${pluginsDir}\0commit\0`);
-      // A fixed-name source that is a FOLDER at this commit: the build
-      // refuses it (roles) or the model is none (a groups source), so it is
-      // part of what the model is derived from. Without it in the key, a
-      // commit that turned `groups.yaml` into a folder would have the key of
-      // one with no groups file and take that commit's model unrefused.
-      // The listing carries each folder's own record (`-t`), so a folder is
-      // seen by its name even when it is an empty folder object with no
-      // file beneath it.
       visitTreeListing(stdout, (p, file) => {
-        const source = accessSourceOf(p, pluginsDir);
-        if (file.folder) {
-          if (source === 'fixed-name') sources.update(`${p}/\0folder\n`);
-          return;
-        }
+        if (file.folder) return;
         // One past the cap is enough to know the tree is not kept.
         if (all.length <= this.treeIndexMaxPaths) all.push(p);
+        const source = accessSourceOf(p, pluginsDir);
         if (source === null) return;
-        if (source === 'fixed-name') named.add(p);
-        else if (source === 'rules') out.push(p);
+        if (source === 'rules') out.push(p);
         else pluginDirs.push(p.slice(0, -(PLUGIN_MANIFEST_FILE.length + 1)));
         sources.update(`${p}\0${file.objectId()}\n`);
       });
-      return { accessFiles: out, pluginDirs, named, all, sourcesKey: sources.digest('hex') };
+      return { accessFiles: out, pluginDirs, all, sourcesKey: sources.digest('hex') };
     } catch {
       return 'error';
     }
@@ -3670,22 +3348,18 @@ export class AccessControlService implements IAccessControl {
    * Build the access model from the access tree as it exists on a specific
    * commit: the gates at a ref that does not name a branch as it is now
    * (`rulesAtRef`): a commit, a history or compare view, an
-   * `origin/<branch>` this clone does not hold yet. The ref is the
-   * authoritative source, so a malicious user can't grant themselves
-   * approval rights by editing access.md in their working tree (or even on
-   * an unmerged branch).
+   * `origin/<branch>` this clone does not hold yet. The `access.md` files
+   * and plugin manifests are the commit's, so a person can't grant
+   * themselves approval rights by editing an `access.md` in their working
+   * tree (or even on an unmerged branch). The roles and groups are the
+   * deployment's as they stand now, whatever commit is asked: a check at an
+   * old commit uses today's roles. NEVER fall back to the working tree here.
    *
-   * Returns null when the ref doesn't carry usable access config (no
-   * `roles.yaml`, or roles.yaml is malformed). Callers treat null as
-   * "can't determine eligibility, deny." That includes the bootstrap case
-   * where access.md hasn't been merged to the target branch yet — admins
-   * must commit the initial config directly to the protected branch before
-   * the gate becomes useful. NEVER fall back to the working tree here: a
-   * working-tree fallback lets anyone with edit access to access.md grant
-   * themselves approval rights.
+   * Returns null when the ref does not resolve. Callers treat null as
+   * "can't determine eligibility, deny."
    *
-   * Cached per commit (see `atRefCache`): the ref is resolved to the commit
-   * it points at first, and that commit is both the cache key and the ref
+   * Cached per commit and roles stamp (see `atRefCache`): the ref is
+   * resolved to the commit it points at first, and that commit is the ref
    * every read is pinned to. `resolvedRef` in the result is therefore a
    * commit SHA, so the own-entries read callers do afterwards can never
    * straddle a push that lands between the two.
@@ -3693,39 +3367,31 @@ export class AccessControlService implements IAccessControl {
   private async loadModelAtRef(workspaceId: string, ref: string): Promise<AtRefModel | null> {
     const place = await this.place(workspaceId);
     const repoDir = place.gitDir;
-    // A branch of another repository: roles and groups as the first
-    // repository's default branch holds them now, whatever commit is asked.
-    const home = await this.homeSources(workspaceId);
+    const principals = await this.principals.current();
 
     // Refresh remote-tracking refs so a PR branch we've never personally
     // checked out is resolvable. Best-effort — a fetch failure shouldn't
     // block the lookup if the ref already exists locally.
     await this.workspaceService.ensureRemotesFetched(workspaceId).catch(() => undefined);
 
-    // Same candidate order as before the cache existed: the first candidate
-    // that carries a roles.yaml wins, so a local branch without one still
-    // defers to `origin/<branch>`.
+    // The first candidate that resolves is the one asked about.
     for (const candidate of this.refCandidates(ref)) {
       // A branch with no checkout: git runs in the repository, whose `HEAD`
       // is the default branch's, so the branch's own commit stands for it.
       const asked = place.commit === null ? candidate : refAtCommit(candidate, place.commit);
       const commit = asked !== null && asked === place.commit ? asked : await this.revParseCommit(repoDir, asked);
       if (!commit) continue;
-      const key = home === null ? `${workspaceId}\0${commit}` : `${workspaceId}\0${commit}\0${home.stamp}`;
+      const key = `${workspaceId}\0${commit}\0${principals.stamp}`;
       const hit = this.atRefCache.get(key);
       if (hit) return hit;
-      // A commit known to carry no roles.yaml: the next candidate, without a
-      // build (see `atRefNoRoles`).
-      if (this.atRefNoRoles.has(key)) continue;
       // Registered BEFORE the first await on the build path, so concurrent
       // misses on one commit share a single build instead of all racing past
       // an empty in-flight check together.
       let pending = this.atRefInFlight.get(key);
       if (!pending) {
-        pending = this.buildModelAtCommit(repoDir, commit, candidate, home)
+        pending = this.buildModelAtCommit(repoDir, commit, candidate, principals)
           .then((built) => {
-            if (typeof built !== 'string') this.rememberAtRef(key, built);
-            else if (built === 'no-roles') this.rememberNoRolesAtRef(key);
+            this.rememberAtRef(key, built);
             return built;
           })
           .finally(() => {
@@ -3733,10 +3399,7 @@ export class AccessControlService implements IAccessControl {
           });
         this.atRefInFlight.set(key, pending);
       }
-      const built = await pending;
-      if (built === 'no-roles') continue;
-      if (built === 'malformed') return null;
-      return built;
+      return pending;
     }
     return null;
   }
@@ -3813,25 +3476,15 @@ export class AccessControlService implements IAccessControl {
     else shared.holders--;
   }
 
-  private rememberNoRolesAtRef(key: string): void {
-    this.atRefNoRoles.add(key);
-    if (this.atRefNoRoles.size > AccessControlService.AT_REF_CACHE_MAX) {
-      const oldest = this.atRefNoRoles.values().next().value;
-      if (oldest !== undefined) this.atRefNoRoles.delete(oldest);
-    }
-  }
-
   /**
    * The uncached build behind `loadModelAtRef`: the whole access tree read
-   * at `commit`. `label` is the candidate ref the commit came from, kept for
-   * log lines only; every git read here is pinned to the commit. `'no-roles'`
-   * means the commit carries no roles.yaml (the caller tries its next
-   * candidate); `'malformed'` means it does but it doesn't parse (the caller
-   * answers null, as it always has).
+   * at `commit`, with the roles and groups it is given. `label` is the
+   * candidate ref the commit came from, kept for log lines only; every git
+   * read here is pinned to the commit.
    *
    * At most TWO git calls, whatever the tree holds: one `ls-tree` to learn
    * which files the model is made of, then one `cat-file --batch` that reads
-   * all of them — roles.yaml, the groups sources, every access.md and every
+   * all of them — every access.md and every
    * plugin manifest. When a model for the same files is already held (the
    * listing's `sourcesKey` in `modelsBySources`), the build ends after the
    * `ls-tree` and takes that model. It used to be one `git show` per file, and each git call forks
@@ -3844,8 +3497,8 @@ export class AccessControlService implements IAccessControl {
     repoDir: string,
     commit: string,
     label: string,
-    home: HomeSources | null,
-  ): Promise<AtRefBuild> {
+    principals: RolesGroupsSnapshot,
+  ): Promise<AtRefModel> {
     // Every read below tells "absent" apart from "git failed". A failure
     // refuses the whole build: a model missing one access.md could grant what
     // that file denies, so no verdict is answered from it, nothing is cached,
@@ -3862,18 +3515,11 @@ export class AccessControlService implements IAccessControl {
       listed.all.length <= this.treeIndexMaxPaths ? this.treeIndexer.index(listed.all) : null;
     // The same sources as a commit already cached: the same rules, so the
     // model that commit holds is this one's too, and nothing more is read.
-    // With home sources, the roles and groups are theirs: part of what the
-    // model is derived from, and never read from this repository, which may
-    // carry files of those names that mean nothing here.
-    const sourcesKey = home === null ? listed.sourcesKey : `${listed.sourcesKey}\0${home.stamp}`;
-    const named = home === null ? listed.named : new Set(home.texts.keys());
+    // The roles and groups are part of what the model is derived from.
+    const sourcesKey = `${listed.sourcesKey}\0${principals.stamp}`;
     const shared = this.modelsBySources.get(sourcesKey);
     if (shared) return { model: shared.model, resolvedRef: commit, tree: treeOf(), sourcesKey };
-    const wanted = [
-      ...(home === null ? FIXED_NAME_SOURCES : []),
-      ...listed.accessFiles,
-      ...listed.pluginDirs.map((dir) => `${dir}/${PLUGIN_MANIFEST_FILE}`),
-    ];
+    const wanted = [...listed.accessFiles, ...listed.pluginDirs.map((dir) => `${dir}/${PLUGIN_MANIFEST_FILE}`)];
     let outcomes: CatFileOutcome[];
     try {
       outcomes = await catFileBatchOutcomes(this.gitRunner, repoDir, wanted.map((p) => `${commit}:${p}`));
@@ -3891,80 +3537,23 @@ export class AccessControlService implements IAccessControl {
       logger(`access@${tag}`).warn(`${relativePath} ${why}; refusing to decide from a partial tree`);
       throw new AccessUnreadableError(label, relativePath);
     };
-    if (home !== null) {
-      for (const name of FIXED_NAME_SOURCES) {
-        const text = home.texts.get(name);
-        // A source the first repository could not read stays "in the tree
-        // but unreadable": the build refuses below, as it does for its own.
-        fetched.set(name, typeof text === 'string' ? { kind: 'blob', text } : { kind: 'missing' });
-      }
-    }
-    // What the build reads. "Missing" from the batch is "absent" only for a
-    // groups source the tree does not name. A path the tree names — an
-    // access.md, a plugin manifest, or a groups file the listing carried —
-    // that comes back missing has a blob git could not read (a lost object),
-    // and one that is not a file is a tree the model cannot be read from:
-    // either way the build fails closed rather than drop what that file
-    // would deny. A path the build did not prefetch (none today) is read on
-    // its own, told apart from a git failure as before.
-    const inTree = (relativePath: string) =>
-      named.has(relativePath) || !(relativePath === SYNCED_GROUPS_YAML || relativePath === GROUPS_YAML);
-    const read = async (relativePath: string): Promise<string | null> => {
-      const got = fetched.get(relativePath);
-      if (got === undefined) {
-        const outcome = await this.showAtRefOutcome(repoDir, commit, relativePath);
-        if (outcome.kind === 'error') refuse(relativePath, 'could not be read');
-        return outcome.kind === 'text' ? outcome.text : null;
-      }
+    // What the build reads: every path here is one the tree names (an
+    // access.md, a plugin manifest). One that comes back missing has a blob
+    // git could not read (a lost object), and one that is not a file is a
+    // tree the model cannot be read from: either way the build fails closed
+    // rather than drop what that file would deny.
+    const read = (relativePath: string): string => {
+      const got = fetched.get(relativePath) ?? { kind: 'missing' as const };
       if (got.kind === 'blob') return got.text;
       if (got.kind === 'non-blob') return refuse(relativePath, `is a ${got.type}, not a file`);
-      if (!inTree(relativePath)) return null;
       return refuse(relativePath, 'is in the tree but its blob could not be read');
     };
 
-    // roles.yaml decides the build's outcome, so its states are read
-    // directly. Absent from the tree is "no roles here" (the caller tries
-    // its next candidate ref). In the tree but unreadable refuses the build:
-    // answering "no roles" for it would be remembered for the commit and
-    // would send a short ref through to origin, which may grant. A directory
-    // of that name is as malformed as a file that does not parse (the caller
-    // answers null, and never falls through to a ref that might grant what
-    // this one does not).
-    const roles = fetched.get('roles.yaml') ?? { kind: 'missing' as const };
-    if (roles.kind === 'missing') {
-      if (named.has('roles.yaml')) refuse('roles.yaml', 'is in the tree but its blob could not be read');
-      return 'no-roles';
-    }
-    if (roles.kind === 'non-blob') return 'malformed';
-    const rolesParsed = parseRolesYaml(roles.text);
-    if (!rolesParsed.ok) return 'malformed';
-
-    // Same group loading as the working-tree model, read AT THE COMMIT — the
-    // whole point of file-materialized groups is that the merge/push gates
-    // can evaluate them at the commit they gate. `read` throws
-    // `AccessUnreadableError` on a git failure and `loadActiveGroups` lets
-    // that through, so a flaky subprocess fails this build closed exactly as
-    // it does for roles.yaml and access.md; the broken-groups marker below
-    // fires only on a file that was read and would not parse.
-    const activeGroups = await loadActiveGroups(read);
-    if (!activeGroups.health.ok) {
-      logger(`access@${tag}`).error(
-        `groups source ${activeGroups.health.file} is broken (${activeGroups.health.reason}) — groups contribute nothing until it is fixed`,
-      );
-    }
-    for (const w of activeGroups.warnings) logger(`access@${tag}`).warn(w);
-    const mergeWarnings = mergeGroupsIntoRoles(
-      rolesParsed.index,
-      activeGroups.groups,
-      activeGroups.sourceFile,
-    );
-    for (const w of mergeWarnings) logger(`access@${tag}`).warn(w);
+    const roles = principalIndexOf(principals);
 
     const accessFiles = new Map<string, AccessFile>();
     for (const p of listed.accessFiles) {
-      const text = await read(p);
-      if (text === null) continue;
-      const parsed = parseAccessFile(text, p);
+      const parsed = parseAccessFile(read(p), p);
       if (!parsed.ok) continue;
       // Last-writer-wins on dir collisions; the at-ref path should never
       // collide in a healthy tree because the working-tree validator forbids
@@ -3978,30 +3567,27 @@ export class AccessControlService implements IAccessControl {
     // writers exactly as the working tree would.
     const pluginIdentities = new Map<string, string>();
     for (const dir of listed.pluginDirs) {
-      const manifest = parseManifestText(await read(`${dir}/${PLUGIN_MANIFEST_FILE}`));
+      const manifest = parseManifestText(read(`${dir}/${PLUGIN_MANIFEST_FILE}`));
       pluginIdentities.set(dir, pluginIdentityOf(manifest, path.posix.basename(dir)));
     }
-    synthesizePluginPrincipals(rolesParsed.index, accessFiles, pluginIdentities);
+    synthesizePluginPrincipals(roles, accessFiles, pluginIdentities);
 
-    // Mirror `loadModel`: drop entries whose role ref is unknown to roles.yaml,
-    // while preserving the built-in `everyone` role.
+    // Mirror `loadModel`: drop entries that name no known role, while
+    // preserving the built-in `everyone` role.
     for (const [, file] of accessFiles) {
       for (const verb of KNOWN_VERBS) {
         file.entries[verb] = file.entries[verb].filter(
-          (entry) => entry.kind !== 'role' || roleKnown(rolesParsed.index, entry.role),
+          (entry) => entry.kind !== 'role' || roleKnown(roles, entry.role),
         );
       }
     }
 
     return {
       model: {
-        roles: rolesParsed.index,
+        roles,
         accessFilesByDir: accessFiles,
-        groupsHealth: activeGroups.health,
-        // Same owners as the working-tree model. The at-ref model backs the
-        // PUSH gate, so omitting them here would let the deployment owner save
-        // a roles.yaml repair locally and then be refused when it tries to
-        // land — the lockout moved one step later, not removed.
+        // Same owners as the working-tree model: the at-ref model backs the
+        // push gate, which must admit the deployment owner as the write gate does.
         deploymentOwners: this.deploymentOwners,
         bots: this.bots,
       },

@@ -7,7 +7,7 @@ import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import { AccessControlService } from '../../access/access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { AccessMutationService } from '../../access/access-mutation.service.js';
 import { SkillService } from '../../skills/skills.service.js';
 import { ToolManualService } from '../../tool-manuals/tool-manuals.service.js';

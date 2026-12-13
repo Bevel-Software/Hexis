@@ -400,7 +400,6 @@ describe('a viewer who may not read the embedded page, through the routes', () =
       {} as never,
       { getUserId: async () => (opts.linked ? 'u-1' : null) } as never,
       realFileReaders(),
-      async () => undefined,
       createEmbedSealCrypto('test-jwt-secret'),
     );
   }

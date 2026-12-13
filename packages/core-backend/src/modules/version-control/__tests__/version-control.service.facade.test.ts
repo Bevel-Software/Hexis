@@ -149,6 +149,7 @@ function makeAccessControl(): IAccessControl {
   // Stub returns an all-allow map for the rejection broaden path; the
   // delegation-style tests don't exercise that branch.
   return {
+    isAdmin: vi.fn().mockResolvedValue(false),
     canWrite: vi.fn().mockResolvedValue(false),
     canWriteBatch: vi.fn().mockResolvedValue(new Map()),
     canRead: vi.fn().mockResolvedValue(true),
@@ -217,11 +218,10 @@ function makeGit(): GitService {
     diffFileWorking: vi.fn(),
     mergeFromOrigin: vi.fn(),
     commitFile: vi.fn(),
-    // roles.yaml-preservation guard (preserveBaseRolesYaml): default to "no
-    // roles.yaml change" — same content at base and head → the guard no-ops.
-    resetToRemote: vi.fn().mockResolvedValue(undefined),
     commitChanges: vi.fn().mockResolvedValue(null),
-    readFileAtRef: vi.fn().mockResolvedValue('roles:\n  Admin:\n    - admin@x.com\n'),
+    readFileAtRef: vi.fn().mockResolvedValue(null),
+    // The base branch of a request names a commit, unless a case says it does not.
+    commitAtRef: vi.fn().mockResolvedValue('base-sha'),
   } as unknown as GitService;
 }
 
@@ -304,16 +304,6 @@ describe('VersionControlService.updateBranch', () => {
     expect(git.push).not.toHaveBeenCalled();
   });
 
-  it('refuses resolutions that come without a write gate, before asking git anything', async () => {
-    const git = gitThatMerges({ kind: 'merged', sha: 'm', from: 'target-company-state', resolvedPaths: [] });
-    const err = await build(git)
-      .updateBranch('ada%2Fdraft', user, { from: 'target-company-state', resolutions: [{ path: 'A.md', content: 'x' }] } as never)
-      .catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(Error);
-    expect((err as Error).message).toMatch(/validateWrite/);
-    expect((git as unknown as { mergeIntoBranch: ReturnType<typeof vi.fn> }).mergeIntoBranch).not.toHaveBeenCalled();
-  });
-
   it('refuses an update that would land an open change request from `from` into the draft, as the merge tool refuses it', async () => {
     const git = gitThatMerges({ kind: 'merged', sha: 'm', from: 'target-company-state', resolvedPaths: [] });
     const open = [{ number: 5, sourceBranch: 'target-company-state', targetBranch: 'ada/draft', state: 'open' }];
@@ -392,7 +382,7 @@ describe('VersionControlService.updateBranch', () => {
     const git = gitThatMerges({ kind: 'merged', sha: 'merge-1', from: 'target-company-state', resolvedPaths: ['A.md'] });
     const svc = build(git);
     const resolutions = [{ path: 'A.md', content: 'resolved\n' }];
-    const outcome = await svc.updateBranch('ada%2Fdraft', user, { from: 'target-company-state', resolutions, validateWrite: async () => {} });
+    const outcome = await svc.updateBranch('ada%2Fdraft', user, { from: 'target-company-state', resolutions });
     expect(outcome).toEqual({ kind: 'merged', sha: 'merge-1', from: 'target-company-state', resolvedPaths: ['A.md'] });
     const merge = (git as unknown as { mergeIntoBranch: ReturnType<typeof vi.fn> }).mergeIntoBranch;
     expect(merge).toHaveBeenCalledWith(
@@ -457,19 +447,13 @@ describe('VersionControlService.updateBranch', () => {
       asked.push(args);
     };
     const svc = new VersionControlService(makeDb(), git, makePrs(), makeChangeRequestReview(), makeWorkspaceService(), access, makeFileLockService(), makePendingCommits(), testKbContext(), gate);
-    const validated: unknown[][] = [];
-    const validateWrite = vi.fn(async (...args: unknown[]) => { validated.push(args); });
     await svc.updateBranch('ada%2Fdraft', user, {
       from: 'target-company-state',
       resolutions: [{ path: 'knowledge-base/A.md', content: 'x' }, { path: 'B.md', choose: 'theirs' }],
-      validateWrite,
     });
     const merge = (git as unknown as { mergeIntoBranch: ReturnType<typeof vi.fn> }).mergeIntoBranch;
     const opts = (merge.mock.calls[0] as unknown[])[4] as { authorizeResolutions: (m: unknown) => Promise<void> };
     await opts.authorizeResolutions({ ours: 'o', theirs: 't' });
-    // The caller's pre-disk write gate is asked with the workspace path and
-    // the content a resolution brings; a side kept whole brings none.
-    expect(validated).toEqual([['knowledge-base/A.md', 'x']]);
     // Read at the two COMMITS the merge is of — never at a branch ref — then the change gate.
     expect(access.canReadAtRef).toHaveBeenCalledWith('ada%2Fdraft', 'o', 'ada@x.io', 'A.md');
     expect(access.canReadAtRef).toHaveBeenCalledWith('ada%2Fdraft', 't', 'ada@x.io', 'A.md');
@@ -477,10 +461,6 @@ describe('VersionControlService.updateBranch', () => {
     // The gate takes the workspace path, as every save hands it one — a
     // repository-relative path would read as outside the knowledge base.
     expect(asked).toEqual([['ada%2Fdraft', 'ada@x.io', 'knowledge-base/A.md', 'file'], ['ada%2Fdraft', 'ada@x.io', 'knowledge-base/B.md', 'file']]);
-
-    // The write gate's refusal refuses the update (a roles.yaml that would not parse, say).
-    validateWrite.mockRejectedValueOnce(new VersionControlDomainError('roles.yaml would be invalid', 422));
-    await expect(opts.authorizeResolutions({ ours: 'o', theirs: 't' })).rejects.toMatchObject({ status: 422 });
 
     // Not readable at the draft's commit: refused before the change gate is asked.
     (access.canReadAtRef as ReturnType<typeof vi.fn>).mockImplementation(async (_ws: string, ref: string) => ref !== 'o');
@@ -660,7 +640,7 @@ describe('VersionControlService — change request delegation + cache invalidati
       status: 409,
       message: expect.stringContaining('origin was unreachable'),
     });
-    expect(access.canWriteAtRef).not.toHaveBeenCalled();
+    expect(access.isAdmin).not.toHaveBeenCalled();
     expect(changeRequestReview.cancelPr).not.toHaveBeenCalled();
   });
 
@@ -679,9 +659,6 @@ describe('VersionControlService — change request delegation + cache invalidati
     const changeRequestReview = makeChangeRequestReview();
     const mergeResult = { prNumber: 4, sha: 'abc', mergedAt: 't' };
     (changeRequestReview.mergePr as ReturnType<typeof vi.fn>).mockResolvedValue(mergeResult);
-    // The roles.yaml-preservation guard resolves the CR's source branch via
-    // getPr. readFileAtRef (stubbed in makeGit) returns identical roles.yaml for
-    // base + head, so the guard no-ops and the merge proceeds.
     (prs.getPr as ReturnType<typeof vi.fn>).mockResolvedValue({ branch: 'alice/feat', base: 'main' });
 
     const git = makeGit();
@@ -1368,7 +1345,7 @@ describe('VersionControlService — deleteChangeRequest (the author’s and the 
         opts.authorEmail === null ? undefined : hashEmail(opts.authorEmail ?? STRANGER_AUTHOR),
     });
     const access = makeAccessControl();
-    (access.canWriteAtRef as ReturnType<typeof vi.fn>).mockResolvedValue(opts.isAdmin ?? false);
+    (access.isAdmin as ReturnType<typeof vi.fn>).mockResolvedValue(opts.isAdmin ?? false);
     const chain: Record<string, unknown> = {};
     // Two different selects run under one chain mock: the branch-retirement
     // lookup asks for `{ sourceBranch }`, and `openChangeRequestOn` asks for
@@ -1490,11 +1467,11 @@ describe('VersionControlService — deleteChangeRequest (the author’s and the 
   });
 
   it('refuses the AUTHOR with 409 when the base ref does not resolve', async () => {
-    const { svc, db, access } = makeDeleteHarness({
+    const { svc, db, git } = makeDeleteHarness({
       isAdmin: false,
       authorEmail: AUTHOR_EMAIL,
     });
-    (access.canWriteAtRef as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (git.commitAtRef as ReturnType<typeof vi.fn>).mockResolvedValue(null);
     await expect(svc.deleteChangeRequest(9, makeUser())).rejects.toMatchObject({ status: 409 });
     expect(db.update).not.toHaveBeenCalled();
   });
@@ -1672,8 +1649,7 @@ describe('VersionControlService.mergeBranch — an agent merges branches, never 
     const { svc, git, access, merge } = harness({ canWrite: new Map([['Team/Process.md', false]]) });
     const err = await svc.mergeBranch(makeUser(), 'alice/other', PROTECTED).catch((e: unknown) => e);
     expect(err).toMatchObject({ status: 403, payload: { kind: 'protected-merge-target', deniedPaths: ['Team/Process.md'] } });
-    // roles.yaml is not stripped from this merge, and a rename's old path is a
-    // file it deletes, so both are in the check.
+    // A rename's old path is a file the merge deletes, so it is in the check.
     expect(git.changedPathsForPr).toHaveBeenCalledWith(PROTECTED, PROTECTED, 'alice/other', { forAccessCheck: true });
     // Decided at the tip the merge is built on, never the workspace HEAD.
     expect(access.canWriteBatchAtRef).toHaveBeenCalledWith(PROTECTED, TARGET_TIP, 'alice@example.com', ['Team/Process.md']);
@@ -1690,25 +1666,14 @@ describe('VersionControlService.mergeBranch — an agent merges branches, never 
     // through `pullMergeTarget`, which no refusal path gets to anyway.
   });
 
-  it('refuses a protected target whose merge would change roles.yaml, whoever the caller is', async () => {
-    // Every path writable — an admin. The refusal is about the FILE, not the
-    // caller: a change request's merge never lets roles.yaml across either
-    // (`preserveBaseRolesYaml`), and this is the one other path that lands a
-    // draft's content on a protected branch. Roles are changed in the app,
-    // where the file is validated; a merge would land it unvalidated.
+  it('judges a file of the old roles name like any other file of the merge: the write check decides', async () => {
     const { svc, git, access, merge } = harness({
       canWrite: new Map([['Team/Process.md', true], ['roles.yaml', true]]),
     });
     (git.changedPathsForPr as ReturnType<typeof vi.fn>).mockResolvedValue(['Team/Process.md', 'roles.yaml']);
-    const err = await svc.mergeBranch(makeUser(), 'alice/other', PROTECTED).catch((e: unknown) => e);
-    expect(err).toMatchObject({
-      status: 403,
-      payload: { kind: 'protected-merge-changes-roles', targetBranch: PROTECTED, sourceBranch: 'alice/other' },
-    });
-    // Decided on the path set alone, inside the merge's hook: the write check
-    // is never asked, because no answer of its could allow this.
+    expect(await svc.mergeBranch(makeUser(), 'alice/other', PROTECTED)).toEqual({ kind: 'merged', sha: 'merge-sha' });
     expect(merge).toHaveBeenCalledTimes(1);
-    expect(access.canWriteBatchAtRef).not.toHaveBeenCalled();
+    expect(access.canWriteBatchAtRef).toHaveBeenCalledWith(PROTECTED, TARGET_TIP, 'alice@example.com', ['Team/Process.md', 'roles.yaml']);
   });
 
   it('merges into a protected target when the caller could commit every changed file directly', async () => {

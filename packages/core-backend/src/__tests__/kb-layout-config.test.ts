@@ -180,7 +180,6 @@ describe('KB layout — the agent guide\'s file name', () => {
     expect(validateGuideName('claude.md')).toMatch(/pre-rename name/);
     // The other platform files: two platform roles on one path.
     expect(validateGuideName('access.md')).toMatch(/platform file name/);
-    expect(validateGuideName('roles.yaml')).toMatch(/platform file name/);
     expect(validateGuideName('.bevelignore')).toMatch(/platform file name/);
     expect(validateGuideName('mcp-description.md')).toMatch(/platform file name/);
     // The rule every path component passes.
@@ -214,14 +213,16 @@ describe('KB layout — the agent guide\'s file name', () => {
   test('the guide is no platform file under any name: a root AGENTS.md is the organisation\'s own page', () => {
     // The platform's guide is served from code and never written to the
     // repository, so nothing under its name is the platform's to protect.
-    expect(platformFileNames(DEFAULT_KB_LAYOUT)).toEqual(['access.md', 'roles.yaml', '.bevelignore']);
+    expect(platformFileNames(DEFAULT_KB_LAYOUT)).toEqual(['access.md', '.bevelignore']);
     expect(platformFile('AGENTS.md')).toBe(false);
-    expect(platformFile('roles.yaml')).toBe(true);
+    // Roles and groups are not files: a file of one of their old names is nobody's but its author's.
+    expect(platformFile('roles.yaml')).toBe(false);
+    expect(platformFile('groups.yaml')).toBe(false);
 
     // A name a deployment saved for the written guide is a read alias now,
     // not a file, and makes no platform file either.
     configureKbLayout({ ...DEFAULT_KB_LAYOUT, agentsFile: 'HEXIS.md' });
-    expect(platformFileNames(currentKbLayout())).toEqual(['access.md', 'roles.yaml', '.bevelignore']);
+    expect(platformFileNames(currentKbLayout())).toEqual(['access.md', '.bevelignore']);
     expect(platformFile('HEXIS.md')).toBe(false);
     expect(platformFile('AGENTS.md')).toBe(false);
   });

@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { CreatorAccessService } from '../creator-access.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 
@@ -189,10 +189,11 @@ describe('CreatorAccessService.planForCreate', () => {
     expect(await svc.planForCreate(WS, ALICE, `${KB}/KnowledgeBase/Projects`, 'dir')).not.toBeNull();
   });
 
-  it('returns null (never throws) when the access config is unusable', async () => {
-    await fs.rm(path.join(repo, 'roles.yaml'));
-    const plan = await svc.planForCreate(WS, ALICE, `${KB}/KnowledgeBase/Projects`, 'dir');
-    expect(plan).toBeNull();
+  it('returns null (never throws) when the read check cannot be made', async () => {
+    const ws = stubWorkspaceService(path.join(root, WS));
+    const unreadable = { canRead: async () => Promise.reject(new Error('the access rules could not be read')) };
+    const broken = new CreatorAccessService(ws, unreadable as never, testKbContext({ kbDirName: KB }), new NodeFs());
+    expect(await broken.planForCreate(WS, ALICE, `${KB}/KnowledgeBase/Projects`, 'dir')).toBeNull();
   });
 
   it('sanitises a display name that would break the Name <email> entry shape', async () => {

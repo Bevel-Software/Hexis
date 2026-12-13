@@ -75,13 +75,12 @@ function makeService(
     getPr: vi.fn(async () => ({ base: 'main', branch: DRAFT })),
     invalidateDetailCache: vi.fn(),
     // The detail as the gate reads it: open and mergeable, at the two tips the
-    // merge would use, listing the files the review surface lists — every
-    // path of `changed` but roles.yaml, which that list leaves out.
+    // merge would use, listing the files the review surface lists.
     getPrDetail: vi.fn(async () => ({
       state: 'open',
       baseSha: TARGET_TIP,
       headSha: SOURCE_TIP,
-      files: Object.keys(changed).filter((path) => path !== 'roles.yaml').map((path) => ({ path })),
+      files: Object.keys(changed).map((path) => ({ path })),
       mergeableInBevel: true,
       mergeBlockedReasons: [],
       mergeWarnings: [],
@@ -239,19 +238,14 @@ describe("a change request as a bot reads it: its own refusals are among the blo
     expect(d?.mergeableInBevel).toBe(true);
   });
 
-  it('leaves out roles.yaml, whose change the merge restores away first for every account', async () => {
-    // A bot may never write roles.yaml (only an admin may), yet a request
-    // carrying a roles.yaml change is not its to be refused for: the merge
-    // drops that change, as it does for a person.
-    const mayWrite = (email: string, p: string) => email !== BOT.email || p !== 'roles.yaml';
-    const { svc, canWriteBatchAtRef } = makeService(
-      { 'roles.yaml': { base: 'roles: {}\n', head: 'roles:\n  admin: [x]\n' }, 'Team/page.md': { base: '# a\n', head: '# b\n' } },
-      {},
-      mayWrite,
-    );
+  it('judges a file of the old roles name like any other file the merge writes', async () => {
+    const { svc, canWriteBatchAtRef } = makeService({
+      'roles.yaml': { base: 'roles: {}\n', head: 'roles:\n  admin: [x]\n' },
+      'Team/page.md': { base: '# a\n', head: '# b\n' },
+    });
     const d = await detail(svc, BOT);
     expect(d?.mergeBlockedReasons).toEqual([]);
-    expect(canWriteBatchAtRef).toHaveBeenCalledWith('ws-main', TARGET_TIP, BOT.email, ['Team/page.md']);
+    expect(canWriteBatchAtRef).toHaveBeenCalledWith('ws-main', TARGET_TIP, BOT.email, ['roles.yaml', 'Team/page.md']);
   });
 
   it('judges a pair of commits once while its verdict is kept, and judges again once it is not', async () => {

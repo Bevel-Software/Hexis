@@ -98,11 +98,9 @@ export interface KbStartupRunnerOptions {
   templateDir: string;
   defaultBranch: () => string;
   protectedBranches: () => readonly string[];
-  /** Admins written into a freshly-seeded repo's roles.yaml (`ADMIN_EMAIL`). */
-  seedAdminEmails: readonly string[];
   /** The ordered step chain — core's steps plus whatever the distribution appends. */
   steps: readonly OnServerStart[];
-  /** The empty-remote seed commit builder (template tree + roles.yaml), injected
+  /** The empty-remote seed commit builder (the template tree), injected
       so the runner stays free of template knowledge. Receives the temp dir to
       fill; the runner handles init/commit/push around it. Resolves to the
       repo-relative paths the builder GENERATED itself (rather than copied from
@@ -778,18 +776,13 @@ export class KbStartupRunner {
     const defaultBranch = this.opts.defaultBranch();
 
     if (heads.size === 0) {
-      if (this.opts.seedAdminEmails.length === 0) {
-        throw new Error(
-          'KB remote is empty and cannot be seeded: no initial Admin was supplied (ADMIN_EMAIL).',
-        );
-      }
       const seededByOther = await withTempDir(async (dir) => {
         await git(this.opts.gitRunner, dir, ['init', '-b', defaultBranch]);
         await stampIdentity(this.opts.gitRunner, dir);
         const generated = await this.opts.buildSeedTree(dir);
         await git(this.opts.gitRunner, dir, ['add', '-A']);
         // The template may ship a `.gitignore` whose rules happen to match a
-        // GENERATED seed file (roles.yaml, a reserved root's .gitkeep) —
+        // GENERATED seed file (a reserved root's .gitkeep) —
         // `add -A` would silently drop it from the seed commit. Force-add
         // exactly what the builder generated; `-f` on an already-staged path
         // is a no-op.

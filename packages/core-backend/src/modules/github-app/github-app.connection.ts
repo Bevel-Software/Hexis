@@ -224,6 +224,31 @@ export class GitHubAppConnection implements GitHubAppRepository {
     return { repositories: reached.repositories.filter((r) => this.permits(r.fullName)), more: reached.more };
   }
 
+  /**
+   * What a person picks from inside one repository the deployment may be
+   * pointed at: its branches, and the folders at its root on one of them
+   * (its default when none is named). Null for a repository that is not
+   * permitted, or when there is no token to ask with.
+   */
+  async insideOf(
+    repository: string,
+    branch?: string,
+  ): Promise<{ defaultBranch: string; branch: string; branches: string[]; folders: string[] } | null> {
+    if (!this.permits(repository)) return null;
+    const reached = (await this.repositories()).repositories.find((r) => r.fullName.toLowerCase() === repository.trim().toLowerCase());
+    const token = this.token();
+    // Hexis saves into a mirror: a repository it may only read is not one to pick from.
+    if (!reached || !reached.writable || !token) return null;
+    const branches = await this.client.branchesOf(token, reached.fullName);
+    const read = branch && branches.includes(branch) ? branch : reached.defaultBranch || branches[0] || '';
+    return {
+      defaultBranch: reached.defaultBranch,
+      branch: read,
+      branches,
+      folders: read ? await this.client.rootFoldersOf(token, reached.fullName, read) : [],
+    };
+  }
+
   /** Drop the token in hand: the installation it was for is no longer the deployment's. */
   forget(): void {
     this.held = null;

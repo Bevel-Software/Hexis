@@ -19,6 +19,8 @@ export interface SpaceSyncDeps {
   syncBranch: (branchRef: string) => Promise<BranchSyncOutcome | undefined>;
   /** Bring the nodes of the repository's spaces up to its default branch. */
   project: (repositoryKey: string) => Promise<unknown>;
+  /** Bring the pull requests that mirror the repository's change requests along, after each exchange. Absent: none are mirrored. */
+  mirrorChangeRequests?: (repository: RepositoryRecord) => Promise<void>;
 }
 
 /**
@@ -67,6 +69,10 @@ export class SpaceSync {
     // Whatever the exchange came to: the nodes follow what the branch holds now.
     await this.deps.project(repository.key).catch((err: unknown) => {
       log.warn(`the nodes of the repository "${repository.key}" could not be brought up to date:`, { err });
+    });
+    // After the branch is up to its host: a pull request merged there is read with its merge already here.
+    await this.deps.mirrorChangeRequests?.(repository).catch((err: unknown) => {
+      log.warn(`the pull requests of the repository "${repository.key}" could not be brought up to date:`, { err });
     });
   }
 

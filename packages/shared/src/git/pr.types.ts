@@ -91,8 +91,8 @@ export interface PullRequestSummary {
 
 /**
  * What refused an apply: the merge gate (approvals it still waits on), git
- * (conflicts with the target), or anything else (a push, the roles.yaml guard,
- * an internal error). Decides which later change makes the refusal obsolete.
+ * (conflicts with the target), or anything else (a push, an internal
+ * error). Decides which later change makes the refusal obsolete.
  */
 export type ChangeRequestApplyFailureKind = 'gate' | 'conflicts' | 'error';
 
@@ -218,7 +218,7 @@ export interface FileApprovalEntry {
  * the Approve button, and the merge gate.
  *
  * `eligibleApprovers` lists everyone who could approve this file, derived
- * from the access tree (`roles.yaml` + `access.md`) at `origin/<baseBranch>`,
+ * from the rules (`access.md`) at `origin/<baseBranch>` and today's roles,
  * the request's target — never its head, which its author could edit. A file
  * is approved when anyone holding one of those roles (or directly named)
  * submits a non-stale approval, the request's author included:
@@ -373,8 +373,8 @@ export interface PullRequestDetail extends PullRequestSummary {
    */
   mergeWarnings: string[];
   /**
-   * True iff the viewer holds write on `roles.yaml` at `origin/<base>` —
-   * i.e. they're in the Admin role on the canonical access tree. The
+   * True iff the viewer is an admin: they hold the Admin role, or are the
+   * deployment's owner. The
    * frontend uses this to hide / disable the bypass action for non-admins;
    * the backend enforces the same check on the merge route. False when no
    * viewer was passed (anonymous detail fetch) or when the access tree on
@@ -384,8 +384,8 @@ export interface PullRequestDetail extends PullRequestSummary {
   /**
    * True iff the viewer is allowed to cancel this change request: the PR is
    * open AND the viewer is its author (hash-matched against the body
-   * marker), an admin (write on `roles.yaml` at `origin/<base>` — same
-   * predicate `viewerCanBypassMerge` uses), or the holder of write at
+   * marker), an admin (the same answer `viewerCanBypassMerge` gives), or
+   * the holder of write at
    * `origin/<base>` on every path it changes, a moved file's previous path
    * included. Not derived from `viewerCanApprove`, which for a moved file
    * can hold on write at one end alone. The frontend renders the Cancel
@@ -454,7 +454,7 @@ export interface PullRequestDetail extends PullRequestSummary {
    * True iff the viewer may delete this request (close it AND retire its
    * branch): the request is not applied AND the viewer is either its author
    * or an admin (`viewerCanBypassMerge` is the proxy — the same
-   * `canWriteAtRef('roles.yaml')` predicate the DELETE route enforces).
+   * "is an admin" answer the DELETE route enforces).
    * Deliberately NOT `viewerCanCancel`: that one also grants the changed
    * files' owners, who may decline a request but must not destroy someone
    * else's text and branch.

@@ -8,13 +8,13 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { realDisk } from '../../../__tests__/real-disk.js';
+import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
 
-import type { IAccessControl } from '../access-control.interface.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import { realAuthService, noBotAddresses } from '../../../__tests__/real-auth.js';
 import type { VersionControlService } from '../../version-control/index.js';
 import type { VersionControlEventBus } from '../../version-control/index.js';
-import type { FileTreeEntry } from '@bevel-software/platform-shared';
+import { AccessControlService } from '../access-control.service.js';
 import { createAccessRoutes } from '../access.routes.js';
 import { usersDbDouble } from './users-db-double.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
@@ -30,130 +30,38 @@ import { testKbContext } from '../../../__tests__/kb-context.js';
 
 const KB = 'knowledge-base';
 const ADMIN = { id: 'u-admin', email: 'razvan@bevel.software', name: 'Razvan' };
-
-const ROLES = `roles:
-  Admin:
-    - razvan@bevel.software
-    - juan@bevel.software
-  Sales:
-    - felix@example.com
-`;
+const MEMBER = { id: 'u-felix', email: 'felix@example.com', name: 'Felix' };
 
 /** Temp workspace dirs to clean up after each test. */
 const tmpDirs: string[] = [];
 
-async function makeHarness(
-  opts: { isAdmin?: boolean; switchOffOnRolesLock?: string } = {},
-): Promise<{ server: Server; baseUrl: string; txLog: string[] }> {
-  const isAdmin = opts.isAdmin ?? true;
+async function makeHarness(opts: { isAdmin?: boolean } = {}): Promise<{ server: Server; baseUrl: string; txLog: string[] }> {
+  const caller = (opts.isAdmin ?? true) ? ADMIN : MEMBER;
 
-  // Back the harness with a REAL temp workspace dir: the service's single-file
-  // path writes through a real LockingFilesystem (LocalFilesystem → disk under
-  // getWorkspacePath), so an in-memory map would never see the write. The repo
-  // lives at <workspaceDir>/<KB>, mirroring production layout.
+  // A repository with no rule files: the roster's reference scan finds nothing.
   const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-roles-routes-'));
   tmpDirs.push(workspaceDir);
-  const repoDir = path.join(workspaceDir, KB);
-  await fs.mkdir(repoDir, { recursive: true });
-  await fs.writeFile(path.join(repoDir, 'roles.yaml'), ROLES, 'utf-8');
+  await fs.mkdir(path.join(workspaceDir, KB), { recursive: true });
 
-  // The roles routes gate on canWrite(..., 'roles.yaml'); the service reads the
-  // real file and edits it, but for these route tests we only need GET + error
-  // mapping, so a lightweight access stub backed by the real parser is enough.
-  const { AccessControlService } = await import('../access-control.service.js');
-  const realAccess = new AccessControlService(
-    { getWorkspacePath: async () => workspaceDir, readFile: async () => ROLES } as unknown as WorkspaceService,
-    KB,
-    realDisk(),
-  );
-  const accessControl = {
-    // Admin gate: the route's assertCanMutate calls canWrite('roles.yaml').
-    canWrite: vi.fn(async () => isAdmin),
-    eligibleWriters: vi.fn(async () => ({ roles: ['Admin'], users: [] })),
-    invalidate: vi.fn(),
-    filesChanged: vi.fn(),
-    headMoved: vi.fn(),
-    validateRolesYaml: (t: string) => realAccess.validateRolesYaml(t),
-  } as unknown as IAccessControl;
-
-  const resolve = (wsRel: string) => path.join(workspaceDir, wsRel);
-  // Workspace-rooted file tree (paths workspace-relative, skipping `.git`) — the
-  // candidate source getRoster's reference scan walks. No `.md` in this fixture,
-  // so the scan finds nothing, which is what these route tests expect.
-  const buildTree = async (absDir: string): Promise<FileTreeEntry> => {
-    const rel = path.relative(workspaceDir, absDir).replace(/\\/g, '/');
-    const children: FileTreeEntry[] = [];
-    for (const e of await fs.readdir(absDir, { withFileTypes: true })) {
-      if (e.name === '.git') continue;
-      const childAbs = path.join(absDir, e.name);
-      if (e.isDirectory()) children.push(await buildTree(childAbs));
-      else if (e.isFile()) {
-        children.push({
-          name: e.name,
-          relativePath: path.relative(workspaceDir, childAbs).replace(/\\/g, '/'),
-          type: 'file',
-        });
-      }
-    }
-    return { name: path.basename(absDir), relativePath: rel || '.', type: 'directory', children };
-  };
+  const rolesGroups = await rolesGroupsOf({
+    roles: { Admin: ['razvan@bevel.software', 'juan@bevel.software'], Sales: ['felix@example.com'] },
+  });
   const workspaceService = {
-    withPathTurn: async (_id: string, _p: string, op: () => Promise<unknown>) => op(),
     getOrCreateForBranch: vi.fn(async () => ({})),
     getWorkspacePath: vi.fn(async () => workspaceDir),
-    listFiles: vi.fn(async () => buildTree(workspaceDir)),
-    readFile: vi.fn(async (_id: string, wsRel: string) => fs.readFile(resolve(wsRel), 'utf-8')),
-    writeFile: vi.fn(async (_id: string, wsRel: string, c: string) => {
-      await fs.mkdir(path.dirname(resolve(wsRel)), { recursive: true });
-      await fs.writeFile(resolve(wsRel), c, 'utf-8');
-    }),
+    readFile: vi.fn(async (_id: string, wsRel: string) => fs.readFile(path.join(workspaceDir, wsRel), 'utf-8')),
   } as unknown as WorkspaceService;
-
-  // Lock holder tracked so the service's getLock pre-check passes; the single-
-  // file write itself lands on disk via LockingFilesystem → LocalFilesystem.
-  // Strict per-path locks — a live row is contended even for the same user,
-  // exactly like FileLockService (nesting bugs must fail here too).
-  const locks = new Map<string, { id: string; name: string }>();
-  const lockRow = (h: { id: string; name: string }) => ({ holderUserId: h.id, holderName: h.name });
-  const versionControlService = {
-    getLock: vi.fn(async (_w: string, _b: string, p: string) => {
-      const h = locks.get(p);
-      return h ? lockRow(h) : null;
-    }),
-    acquireLock: vi.fn(async (_w: string, _b: string, p: string, user: { id: string; name: string }) => {
-      const h = locks.get(p);
-      if (h) return { acquired: false, lock: lockRow(h) };
-      // An account switched off while the promotion waited for the lock.
-      if (p.endsWith('roles.yaml')) rolesLocked = true;
-      locks.set(p, user);
-      return { acquired: true, lock: lockRow(user) };
-    }),
-    releaseLock: vi.fn(async (_w: string, _b: string, p: string) => void locks.delete(p)),
-    releaseLockNoCommit: vi.fn(async (_w: string, _b: string, p: string) => void locks.delete(p)),
-    // Write-free: the lock-aware filesystem writes to disk; this just commits the
-    // dirty tree. Not exercised by these route tests (no rename), but kept honest.
-    commitChanges: vi.fn(async () => ({})),
-  } as unknown as VersionControlService;
+  // The real access model over the same roles: the routes' admin gate is its `isAdmin`.
+  const accessControl = new AccessControlService(workspaceService, KB, realDisk(), rolesGroups);
+  const versionControlService = {} as unknown as VersionControlService;
 
   const eventBus = { emit: vi.fn() } as unknown as VersionControlEventBus;
-  const accounts = [
-    { email: 'off@example.com', deactivatedAt: new Date('2026-09-01T00:00:00Z') },
-    'on@example.com',
-  ];
-  const before = usersDbDouble(accounts);
-  const after = usersDbDouble(
-    accounts.map((a) =>
-      a === opts.switchOffOnRolesLock ? { email: a, deactivatedAt: new Date('2026-10-10T00:00:00Z') } : a,
-    ),
-  );
-  let rolesLocked = false;
-  const current = () => (rolesLocked ? after : before);
+  const users = usersDbDouble([{ email: 'off@example.com', deactivatedAt: new Date('2026-09-01T00:00:00Z') }, 'on@example.com']);
   // What happened inside each users transaction, in order: the lock taken
-  // with `execute` (rendered), and what roles.yaml held when it ended.
+  // with `execute` (rendered), and who was an Admin when it ended.
   const txLog: string[] = [];
-  const rolesOnDisk = () => fs.readFile(path.join(repoDir, 'roles.yaml'), 'utf-8');
   const db = {
-    select: () => current().select(),
+    select: () => users.select(),
     transaction: async <T>(cb: (tx: unknown) => Promise<T>): Promise<T> => {
       txLog.push('begin');
       const tx = {
@@ -162,29 +70,32 @@ async function makeHarness(
           txLog.push(`${sql} ${JSON.stringify(params)}`);
           return [];
         },
-        select: () => current().select(),
+        select: () => users.select(),
       };
       try {
         return await cb(tx);
       } finally {
-        const onDisk = await rolesOnDisk();
-        txLog.push(`end: ${['on@example.com', 'new@example.com'].filter((e) => onDisk.includes(e)).join(', ') || 'none'}`);
+        const admins = (await rolesGroups.current()).roles.find((r) => r.name === 'Admin')!.members;
+        txLog.push(`end: ${['on@example.com', 'new@example.com'].filter((e) => admins.includes(e)).join(', ') || 'none'}`);
       }
     },
-  } as unknown as typeof before;
+  } as unknown as typeof users;
 
   // The real auth service over the same double, so the promotion's switch
   // lock and read run as they do in production (`whileSwitchedOn`).
   const authService = realAuthService(db, { jwtSecret: 'test', adminEmail: '', adminPassword: '', allowedEmailDomains: [] }, undefined, noBotAddresses);
-  vi.spyOn(authService, 'getUserById').mockImplementation(async () => ADMIN);
+  vi.spyOn(authService, 'getUserById').mockImplementation(async () => caller);
 
   const app = express();
   app.use(express.json());
   app.use('/api', (req, _res, next) => {
-    (req as unknown as { userId: string }).userId = ADMIN.id;
+    (req as unknown as { userId: string }).userId = caller.id;
     next();
   });
-  app.use('/api', createAccessRoutes(accessControl, workspaceService, authService, authService, versionControlService, eventBus, db, testKbContext({ kbDirName: KB }), realDisk()));
+  app.use(
+    '/api',
+    createAccessRoutes(accessControl, workspaceService, authService, authService, versionControlService, eventBus, db, testKbContext({ kbDirName: KB }), realDisk(), rolesGroups),
+  );
 
   const server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, () => resolve(s));
@@ -215,11 +126,12 @@ describe('/api/access/roles routes', () => {
     expect(body.roles.find((r) => r.canonical === 'admin')!.isAdmin).toBe(true);
   });
 
-  it('a non-admin is refused on GET roster too — roster is admin-only (CodeRabbit)', async () => {
+  it('a non-admin is refused on GET roster too: the roster is admin-only, and the refusal says who to ask', async () => {
     const h = await makeHarness({ isAdmin: false });
     server = h.server;
     const res = await fetch(`${h.baseUrl}/api/access/roles`);
     expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'Only an Admin can see and change app roles. Ask an Admin.', kind: 'admin-required' });
   });
 
   it('a non-admin is refused on the surviving mutating routes (403)', async () => {
@@ -276,13 +188,17 @@ describe('/api/access/roles routes', () => {
     expect(body.roles.map((r) => r.canonical)).toEqual(['admin', 'sales', 'create spaces']);
   });
 
-  it('removing own last Admin membership → 409 { kind: self-admin-removal }', async () => {
+  it('the roles health check and the recover action are gone (404)', async () => {
     const h = await makeHarness();
     server = h.server;
-    // Remove the OTHER admin first so razvan is the only one, then razvan
-    // removing himself trips the last-member guard (422). To hit the 409
-    // self-removal path we remove juan (razvan removing juan is not self) —
-    // instead razvan removing himself while juan remains is the self case:
+    expect((await fetch(`${h.baseUrl}/api/access/roles/health`)).status).toBe(404);
+    expect((await fetch(`${h.baseUrl}/api/access/roles/recover`, { method: 'POST' })).status).toBe(404);
+  });
+
+  it('removing own Admin membership → 409 { kind: self-admin-removal }', async () => {
+    const h = await makeHarness();
+    server = h.server;
+    // Razvan removing himself while Juan remains is the self case.
     const res = await fetch(
       `${h.baseUrl}/api/access/roles/admin/members/${encodeURIComponent('razvan@bevel.software')}`,
       { method: 'DELETE' },
@@ -306,8 +222,8 @@ describe('/api/access/roles routes', () => {
   });
 
   // The invite's promotion (`ifActive`) reads whether the account is switched
-  // off inside the roles lock, not from the list the dialog read before the
-  // send nor before the lock was waited for.
+  // off under the address's switch lock, not from the list the dialog read
+  // before the send.
   async function addAdmin(baseUrl: string, body: unknown) {
     return fetch(`${baseUrl}/api/access/roles/admin/members`, {
       method: 'POST',
@@ -340,25 +256,13 @@ describe('/api/access/roles routes', () => {
     );
   });
 
-  it('ifActive reads the account once the roles lock is held: one switched off while it waited is refused', async () => {
-    const h = await makeHarness({ switchOffOnRolesLock: 'on@example.com' });
-    server = h.server;
-    const res = await addAdmin(h.baseUrl, { email: 'on@example.com', ifActive: true });
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: 'This account is switched off', kind: 'deactivated' });
-    const roster = (await (await fetch(`${h.baseUrl}/api/access/roles`)).json()) as {
-      roles: { canonical: string; members: string[] }[];
-    };
-    expect(roster.roles.find((r) => r.canonical === 'admin')!.members).not.toContain('on@example.com');
-  });
-
   // Every switch-off (and an account created switched off) takes the same
   // lock first; see account-deactivation.test for that side.
   it.each([
     ['an existing account', 'On@Example.com', 'on@example.com'],
     ['an address with no account yet', 'new@example.com', 'new@example.com'],
   ])(
-    'ifActive holds the address switch lock until roles.yaml is written, for %s',
+    'ifActive holds the address switch lock until the role is saved, for %s',
     async (_label, email, canonical) => {
       const h = await makeHarness();
       server = h.server;

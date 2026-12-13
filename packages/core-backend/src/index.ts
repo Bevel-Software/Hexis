@@ -121,6 +121,9 @@ export type {
   SyncedGroupsWriteResult,
   SyncedGroupsWriterDeps,
 } from './modules/access/synced-groups-writer.js';
+// The deployment's roles and groups (`CoreServices.rolesGroups`), for an
+// overlay that reads them or changes one.
+export type { IRolesGroups, RolesGroupsDraft, RolesGroupsSnapshot, Role, Group } from './modules/roles-groups/index.js';
 export type { ISessionSink } from './modules/workspace/session-sink.js';
 export type {
   ISystemNoticeSink,

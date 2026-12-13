@@ -557,7 +557,7 @@ describe('VersionControlService.runPendingCommit — worker entry point', () => 
     expect(event.listingUnchanged).toBeUndefined();
   });
 
-  it.each(['knowledge-base/Data/access.md', 'knowledge-base/roles.yaml', 'knowledge-base/groups.yaml', 'knowledge-base/Data/.bevelignore', 'knowledge-base/Plugins/sales/plugin.json'])(
+  it.each(['knowledge-base/Data/access.md', 'knowledge-base/Data/.bevelignore', 'knowledge-base/Plugins/sales/plugin.json'])(
     'does not mark an edit of %s, which decides what others see',
     async (file) => {
       expect((await announced(file, { contentEdit: { frontmatterChanged: false } })).listingUnchanged).toBeUndefined();

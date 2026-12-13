@@ -17,6 +17,7 @@ import {
 } from '../../index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
 import { DbNodeStore } from '../../modules/nodes/index.js';
+import { DbPrincipalStore } from '../../modules/access-index/index.js';
 
 /**
  * Spaces through the whole server: HTTP, the agent tools, real git and a
@@ -294,6 +295,67 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       const keptAgain = join(p.backupsRoot, 'managed-repositories', 'team-handbook-2', 'knowledge-base.git');
       expect(await eventually('the commit in the new repository', () => p.committed(keptAgain, 'Welcome.md'))).toBe('# Welcome back\n');
       expect(await p.committed(kept, 'Welcome.md')).toBe('# Welcome\n');
+    },
+    PG_TEST_TIMEOUT,
+  );
+});
+
+/**
+ * Roles and groups through the whole server: the start brings them over from
+ * the files an older release kept, and from then on they are nodes in the
+ * database, read and changed through the Roles routes and the file tools.
+ */
+describe.skipIf(!PG_ADMIN_URL)('roles and groups through the whole server', () => {
+  it(
+    'brings the roles over at the start, serves and changes them at Nodes/…, and keeps the index of them',
+    async () => {
+      const p = await startPlatform();
+      type Roster = { roles: Array<{ canonical: string; members: string[]; groups: string[] }> };
+      const admin = async () => ((await p.call('GET', '/access/roles')).body as Roster).roles.find((r) => r.canonical === 'admin')!;
+      // The seed's roles file named the admin: the start made the Admin role of it.
+      expect((await admin()).members).toEqual(['admin@example.com']);
+
+      // An agent of the admin's finds roles and groups beside the spaces, and reads one as text.
+      const root = await p.tool('list_files', { branch: 'main', path: KB });
+      expect((root.body.entries as Array<{ name: string }>).map((e) => e.name)).toContain('Nodes');
+      const read = await p.tool('read_file', { branch: 'main', path: `${KB}/Nodes/role/admin` });
+      expect(read.status, JSON.stringify(read.body)).toBe(200);
+      expect(read.body.content).toBe('name: Admin\nmembers:\n  - admin@example.com\n');
+
+      // It makes a group, and gives Admin to it: both apply at once.
+      const made = await p.tool('write_file', {
+        branch: 'main', path: `${KB}/Nodes/group/field-team`, content: 'name: Field Team\nmembers:\n  - fay@example.com\n', mode: 'create',
+      });
+      expect(made.status, JSON.stringify(made.body)).toBe(200);
+      const given = await p.tool('edit_file', {
+        branch: 'main', path: `${KB}/Nodes/role/admin`, old_string: '  - admin@example.com\n', new_string: '  - admin@example.com\n  - group:field team\n',
+      });
+      expect(given.status, JSON.stringify(given.body)).toBe(200);
+      expect(await admin()).toMatchObject({ members: ['admin@example.com'], groups: ['field team'] });
+      expect(await p.core.accessControl.isAdmin('fay@example.com')).toBe(true);
+
+      // The same save wrote the index: the group, its member, and the group as a member of the role.
+      const index = new DbPrincipalStore(p.core.db);
+      const group = (await index.find({ kind: 'group', name: 'Field Team' }))!;
+      expect((await index.membersOf(group.id)).map((m) => m.email)).toEqual(['fay@example.com']);
+      const role = (await index.find({ kind: 'role', name: 'Admin' }))!;
+      expect((await index.membersOf(role.id)).map((m) => m.email ?? `${m.kind}/${m.name}`).sort()).toEqual(['admin@example.com', 'group/Field Team']);
+
+      // Not on a draft: roles and groups are not part of one. And a role is not made by an agent.
+      await p.tool('create_branch', { branch: 'main', name: 'admin/draft' });
+      const onDraft = await p.tool('write_file', {
+        branch: 'admin/draft', path: `${KB}/Nodes/group/field-team`, content: 'name: Field Team\nmembers: []\n', mode: 'overwrite',
+      });
+      expect(onDraft.status).toBeGreaterThanOrEqual(400);
+      expect(String(onDraft.body.error)).toMatch(/not part of a draft/);
+      const newRole = await p.tool('write_file', {
+        branch: 'main', path: `${KB}/Nodes/role/phoenix`, content: 'name: Phoenix\nmembers:\n  - p@example.com\n', mode: 'create',
+      });
+      expect(newRole.status).toBe(422);
+      expect((await p.core.rolesGroups.current()).groups.map((g) => [g.name, g.members])).toEqual([['Field Team', ['fay@example.com']]]);
+
+      // The file the roles came from is left as it was, and is an ordinary file now.
+      expect(await p.committed(p.repository, 'roles.yaml')).toBe('roles:\n  Admin:\n    - admin@example.com\n');
     },
     PG_TEST_TIMEOUT,
   );

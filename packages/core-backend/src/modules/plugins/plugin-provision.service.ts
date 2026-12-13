@@ -847,7 +847,7 @@ export function pluginAccessMd(creator: { name: string; email: string }): string
       '---',
       '# THIS BLOCK (the body) governs the PLUGIN FOLDER — its skills, tools and',
       '# manifest. To admit people, add them under `read:` (use it) or `write:`',
-      '# (change it): a role from roles.yaml, a group from groups.yaml, or a person',
+      '# (change it): a role (`role/<Name>`), a group (`group/<Name>`), or a person',
       '# as `Name <email>`. `everyone` under `read:` HERE opens the plugin to all',
       '# signed-in users. Keep this block pure YAML; explanations go in `#` lines.',
       'read: []',

@@ -105,6 +105,8 @@ export interface INodeStore {
   byPath(spaceId: string, path: string, tx?: DbExecutor): Promise<NodeRecord | null>;
   /** The nodes of the folder `prefix` of a space (`''` is the space itself), by path. */
   listUnder(spaceId: string, prefix: string, options?: ListUnderOptions, tx?: DbExecutor): Promise<NodePage>;
+  /** The nodes of one kind that are in no space (a role, a group), in the order they were made; those made in one save, by name. */
+  listOutsideSpaces(kind: string, tx?: DbExecutor): Promise<NodeRecord[]>;
   /** The names of the folders directly in the folder `prefix` of a space, sorted. */
   foldersUnder(spaceId: string, prefix: string, tx?: DbExecutor): Promise<string[]>;
   /**

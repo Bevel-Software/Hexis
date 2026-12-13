@@ -98,7 +98,7 @@ describe('what tells an agent to read the guide first', () => {
   it('lists the guide under no name as a platform file, and ignores a name a deployment saved for it', () => {
     kb.applyLayout({ ...DEFAULT_KB_LAYOUT, agentsFile: 'HEXIS.md' });
     const rules = sharedFileRulesSection(kb.layout, kb.defaultBranch);
-    expect(rules).toContain('`access.md` or `.bevelignore` in any folder, `roles.yaml` at the repository root');
+    expect(rules).toContain('A platform file (`access.md` or `.bevelignore` in any folder) is never moved');
     expect(rules).not.toContain('HEXIS.md');
     expect(rules).toBe(sharedFileRulesSection(DEFAULT_KB_LAYOUT, kb.defaultBranch));
   });

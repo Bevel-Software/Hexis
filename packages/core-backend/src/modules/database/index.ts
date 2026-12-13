@@ -15,4 +15,5 @@ export type DbExecutor = Pick<Database, 'select' | 'selectDistinct' | 'insert' |
 export { accessHeadSeeds, deploymentSettings } from './core-schema.js';
 export { pgErrorCode } from './pg-error.js';
 export { agentConnections, agentEvents, atlassianAccountLinks, changeRequests, draftReviewBaselines, draftSaves, externalApiKeys, fileLocks, githubFacadeCodes, githubFacadeIdentity, oauthAuthCodes, oauthClients, oauthTokens, pendingCommits, pluginJoinRequests, prFileApprovals, prMergeLog, secrets, users } from './schema.js';
+export { changeRequestMirrors } from './schema.js';
 export { accessGrants, changeQueue, changeQueueItems, edges, nodeVersions, nodes, principalMembers, principals, repositories, spaces } from './schema.js';

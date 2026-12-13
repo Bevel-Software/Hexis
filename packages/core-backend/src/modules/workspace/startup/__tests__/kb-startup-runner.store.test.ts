@@ -128,7 +128,6 @@ function makeRunner(
     templateDir: path.join(root, 'template'),
     defaultBranch: () => DEFAULT_BRANCH,
     protectedBranches: () => PROTECTED,
-    seedAdminEmails: ['admin@example.com'],
     unfinishedCloneQuietMs: 0,
     steps,
     buildSeedTree: async () => [],

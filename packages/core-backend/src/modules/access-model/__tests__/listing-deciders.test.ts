@@ -5,9 +5,10 @@ describe('which files decide what a listing shows', () => {
   it.each([
     ['access.md', true],
     ['Data/Sales/access.md', true],
-    ['roles.yaml', true],
-    ['groups.yaml', true],
-    ['synced-groups.yaml', true],
+    // Roles and groups are not files: a file of one of their old names decides nothing.
+    ['roles.yaml', false],
+    ['groups.yaml', false],
+    ['synced-groups.yaml', false],
     ['.bevelignore', true],
     ['Data/Big/.bevelignore', true],
     ['Plugins/sales/plugin.json', true],

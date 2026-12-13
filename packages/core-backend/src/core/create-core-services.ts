@@ -37,7 +37,9 @@ import {
   ensureManagedSpaceRepository,
   type SpaceSummary,
 } from '../modules/spaces/index.js';
-import { DbNodeStore } from '../modules/nodes/index.js';
+import { AddressableKinds, DbNodeStore, DbNodeVersionStore, type INodeStore } from '../modules/nodes/index.js';
+import { DbPrincipalStore } from '../modules/access-index/index.js';
+import { principalNodeKinds } from '../modules/access/principal-node-kinds.js';
 import { NodeProjection, NodesFollow, projectedSpaces } from '../modules/node-projection/index.js';
 import { repositoryConnectionCheck } from '../modules/settings/connection-check.js';
 import { isBlockedHost } from '../shared/ssrf.js';
@@ -60,7 +62,7 @@ import { PluginManifestsStep } from '../modules/workspace/startup/steps/plugin-m
 import { PersonalSpacesStep } from '../modules/workspace/startup/steps/personal-spaces.step.js';
 import { PersonalPluginsLayoutStep } from '../modules/workspace/startup/steps/personal-plugins-layout.step.js';
 import { TemplateFilesStep } from '../modules/workspace/startup/steps/template-files.step.js';
-import { RolesYamlStep } from '../modules/workspace/startup/steps/roles-yaml.step.js';
+import { RolesGroupsImportStep } from '../modules/workspace/startup/steps/roles-groups-import.step.js';
 import { buildSeedTree } from '../modules/workspace/startup/steps/seed-tree.js';
 import {
   DeploymentSettingsService,
@@ -83,6 +85,8 @@ import { ManagedRepository, MANAGED_DEFAULT_BRANCH } from '../modules/settings/m
 import { RepositorySource, type GitMode } from '../modules/settings/repository-source.js';
 import { AppliedEverywhere } from './applied-everywhere.js';
 import { GitHubAppConnection, githubRepositoryNameOf } from '../modules/github-app/index.js';
+import { ChangeRequestMirror, DbChangeRequestMirrorStore, DbChangeRequestReader } from '../modules/change-request-mirror/index.js';
+import { changeRequestLink, changeRequestLinkBase } from '../modules/version-control/index.js';
 import { AdvisoryLease, AdvisoryLock } from '../modules/database/advisory-lock.js';
 import {
   commitsHeldAcrossWorkers,
@@ -126,7 +130,7 @@ import { AccountHooks, type IAccountHooks } from '../modules/auth/account-hooks.
 import { AccountErasureService } from '../modules/auth/account-erasure.service.js';
 import { OidcAuthProvider, oidcSettingsFrom } from '../modules/auth/oidc-auth-provider.js';
 import { authCookieSecure, createAuthMiddleware, readAuthCookie } from '../modules/auth/auth.middleware.js';
-import { AccessControlService, loadActiveGroups } from '../modules/access/access-control.service.js';
+import { AccessControlService } from '../modules/access/access-control.service.js';
 import { OwnEntriesMemo, OWN_ENTRIES_LIMITS } from '../modules/access/own-entries-memo.js';
 import { TreeIndexer } from '../modules/access/tree-index.js';
 import { AccessMutationService } from '../modules/access/access-mutation.service.js';
@@ -134,7 +138,7 @@ import { CreatorAccessService } from '../modules/access/creator-access.js';
 import { ChangeReadGate } from '../modules/access/change-read-gate.js';
 import { GroupsAdminService } from '../modules/access/groups-admin.service.js';
 import { UserAccessRemovalService } from '../modules/access/user-access-removal.service.js';
-import { makeRolesYamlWriteValidator } from '../modules/access-model/index.js';
+import { DbRolesGroupsStore, RolesGroups, type IRolesGroups } from '../modules/roles-groups/index.js';
 // The implementations, from their files: the module entries offer them as
 // types only, so nothing that imports an entry loads a service.
 import { SkillService } from '../modules/skills/skills.service.js';
@@ -210,7 +214,6 @@ import {
   SyncedGroupsWriter,
   type SyncedGroupsSource,
 } from '../modules/access/synced-groups-writer.js';
-import { createSyncedGroupsCommitter } from '../modules/access/synced-groups-committer.js';
 import { ensureDirectorySyncBot } from '../modules/access/directory-sync-bot.js';
 import { ExternalApiKeyService } from '../modules/tool-auth/external-api-key.service.js';
 import {
@@ -461,6 +464,8 @@ export interface CoreServices {
    * says whether somebody did. Core registers nothing.
    */
   changeRequestHooks: IChangeRequestHooks;
+  /** The pull requests that mirror change requests on a repository's git host, and the link the interface shows for one. */
+  changeRequestMirror: ChangeRequestMirror;
   /** Remote sync (`POST /api/sync`): a git host or pipeline makes the clones catch up. */
   kbSyncService: KbSyncService;
   /** The spaces of the deployment: what every request reads, what makes and changes them, and what keeps them current. */
@@ -473,6 +478,8 @@ export interface CoreServices {
     /** What becomes of a removed space, and the one way a repository leaves this deployment. */
     bin: SpaceBin;
     projection: NodeProjection;
+    /** The files of every space's default branch, as nodes: what an id is looked up in. */
+    nodes: INodeStore;
     /** Whether this person holds the "Create Spaces" capability. */
     mayManage(userEmail: string): Promise<boolean>;
     /** Whether this person is shown the space in a list. */
@@ -488,17 +495,25 @@ export interface CoreServices {
   pendingCommitsWorker: PendingCommitsWorker;
   recoveryBot: AuthUser;
   adminAccess: AdminAccessService;
-  /** Manual-mode groups CRUD + the manual→IdP retirement half. */
+  /**
+   * The deployment's roles and groups: reading them, and changing them in
+   * one checked step (`edit`). What an overlay uses to change a role or a
+   * group itself (a start-up step that renames a role, say).
+   */
+  rolesGroups: IRolesGroups;
+  /** The kinds of node addressed `Nodes/<Kind>/<id>`, which the file tools read and write. */
+  nodeKinds: AddressableKinds;
+  /** Making and changing manual groups, and the switch to directory groups. */
   groupsAdminService: GroupsAdminService;
   /** Removes a deleted account's address from roles, groups and access rules. */
   userAccessRemovalService: UserAccessRemovalService;
   /**
-   * Build the debounced directory → `synced-groups.yaml` materializer for a
-   * directory source an OVERLAY provides (e.g. a SCIM mirror fed by the IdP's
-   * provisioning engine — core ships no directory integration of its own).
-   * Ensures the directory-sync bot user and closes over the git commit
-   * pipeline; the overlay only implements {@link SyncedGroupsSource} and
-   * calls `notifyMutation()` after each directory change.
+   * Build the debounced writer that saves a directory's groups as the
+   * deployment's synced groups, for a directory source an OVERLAY provides
+   * (e.g. a SCIM mirror fed by the IdP's provisioning engine — core ships no
+   * directory integration of its own). Ensures the directory-sync bot user;
+   * the overlay only implements {@link SyncedGroupsSource} and calls
+   * `notifyMutation()` after each directory change.
    */
   createSyncedGroupsMaterializer: (
     source: SyncedGroupsSource,
@@ -1170,6 +1185,13 @@ async function buildCoreServices(
     put: (bytes, workspaceId) => draftStoreOf(branchForWorkspaceId(workspaceId)).putContent(bytes),
     get: (id, workspaceId) => storeObjectsOf(branchForWorkspaceId(workspaceId)).blob(id),
   });
+  // Roles and groups: who holds which role and who is in which group, for the
+  // whole deployment. Nodes in the database, read once per server-worker and
+  // dropped on every worker when one changes (the signal). The access model
+  // reads them for every repository and branch.
+  const nodeStore = new DbNodeStore(db);
+  // The same save writes the index of them in `principals` and `principal_members`.
+  const rolesGroups = new RolesGroups(new DbRolesGroupsStore(db, nodeStore, new DbNodeVersionStore(db), new DbPrincipalStore(db)), state.signal);
   // The KB startup phase: every seeding, scaffolding and migration concern,
   // run through one runner at the deployment's quiet moments (boot + setup
   // completion) instead of lazily on branch loads. Root folders this
@@ -1190,6 +1212,11 @@ async function buildCoreServices(
     // read-only, needs no remote, and must be said even on a deployment whose
     // setup never finished — so `noteBesideCheckout` runs once from the server
     // builder, ahead of this gated phase.)
+    //
+    // First, before anything can ask an access question: a deployment with
+    // no role yet gets its roles and groups, from the files an older release
+    // kept them in or, when it is new, the Admin role for `ADMIN_EMAIL`.
+    new RolesGroupsImportStep(disk, rolesGroups, [config.adminEmail]),
     new GroupsToPluginsStep(startupFs, kb),
     new PluginManifestsStep(startupFs, kb),
     // After the manifests step: a folder that only just got its manifest got
@@ -1207,7 +1234,6 @@ async function buildCoreServices(
     ),
     new PersonalSpacesStep(startupFs, kb),
     new TemplateFilesStep(disk, kb, extraDirs),
-    new RolesYamlStep(disk, [config.adminEmail]),
     ...(ports.kbStartupSteps ?? []),
   ];
   const kbStartupRunner = new KbStartupRunner({
@@ -1249,11 +1275,8 @@ async function buildCoreServices(
     templateDir: config.kbTemplateDir,
     defaultBranch: () => kb.defaultBranch,
     protectedBranches: () => [...kb.protectedBranches],
-    // The deployment owner is the initial Admin of a freshly seeded KB — the
-    // same answer `SEED_ADMIN_EMAILS` used to ask for a second time.
-    seedAdminEmails: [config.adminEmail],
     steps: kbStartupSteps,
-    buildSeedTree: buildSeedTree(disk, config.kbTemplateDir, extraDirs, [config.adminEmail], kb),
+    buildSeedTree: buildSeedTree(disk, config.kbTemplateDir, extraDirs, kb),
     gitRunner,
     // The work on a working copy that is about to be set aside leaves first:
     // its queued commits and the locks on its branch (see
@@ -1362,12 +1385,9 @@ async function buildCoreServices(
   // The worker threads every office/PDF/email extraction runs in, under a
   // 10 s budget per file (see `WorkerDocumentExtractor`).
   const documentExtractor = new WorkerDocumentExtractor({ poolMax: sizing.extractionThreads });
-  // The deployment owner counts as Admin for the two hardcoded `write`
-  // rescues (`roles.yaml` and any `access.md`) — the SAME list
-  // `AdminAccessService` below is given, so the admin surfaces and the write
-  // gate cannot disagree about who the owner is. They did: the owner could
-  // open App roles and then be refused the save, with the UI showing
-  // them as an admin and the gate saying "Eligible: Admin".
+  // The deployment owner counts as Admin whoever the Admin role names — the
+  // SAME list `AdminAccessService` below is given, so the admin surfaces and
+  // the write gate cannot disagree about who the owner is.
   // Which addresses are bots': decided with on every access check, kept
   // current by the bot service built below (once the distribution's
   // directory can be), so the two share this one book.
@@ -1376,6 +1396,7 @@ async function buildCoreServices(
     workspaceService,
     kbDirName,
     disk,
+    rolesGroups,
     [config.adminEmail],
     gitRunner,
     kb,
@@ -1767,7 +1788,6 @@ async function buildCoreServices(
   // spaces; the projection keeps the `nodes` table equal to each
   // repository's default branch; the sync is "Sync now" and the check every
   // five minutes of the repositories edited on both sides.
-  const nodeStore = new DbNodeStore(db);
   const spaceStore = new DbSpaceStore(db, nodeStore);
   const repositoryStore = new DbRepositoryStore(db);
   const spaceDirectory = new SpaceDirectory({
@@ -1861,6 +1881,7 @@ async function buildCoreServices(
         .filter((repository) => repository.writable)
         .map((repository) => ({ fullName: repository.fullName, url: `https://github.com/${repository.fullName}.git` }));
     },
+    connectedRepositoryInside: (fullName, branch) => githubApp.insideOf(fullName, branch),
     first: {
       defaultBranch: () => kb.defaultBranch,
       folders: () => ({
@@ -1883,11 +1904,41 @@ async function buildCoreServices(
     nodes: nodeStore,
     transact: (fn) => db.transaction((tx) => fn(tx)),
   });
+  // ── Change requests mirrored as pull requests ─────────────────────────
+  // A repository that says so (`cr_mirror`) has one pull request on its git
+  // host per change request. Opened through the change-request hook, kept in
+  // step through the events of an edit, a merge and a close, and read back
+  // at each exchange of the repository with its host (`SpaceSync`).
+  const changeRequestLinkBaseInEffect = changeRequestLinkBase(config.configuredPublicFrontendUrl);
+  const changeRequestMirror = new ChangeRequestMirror({
+    store: new DbChangeRequestMirrorStore(db),
+    changeRequests: new DbChangeRequestReader(db),
+    repositoryOf: (key) => repositoryRegistry.byKey(key),
+    credentialsOf: (key) => repositoryRegistry.credentialsOf(key),
+    // A draft the mirror has not pushed yet is pushed first, as a merge does (`GitService.mergeChangeRequest`).
+    ensurePublished: async (branchRef) => {
+      const mirror = mirrorOfRepository?.(kbRepositories.ofBranch(branchRef));
+      if (mirror && (await mirror.isAhead(branchRef))) await mirror.flush(branchRef);
+    },
+    linkTo: (number) => (changeRequestLinkBaseInEffect ? changeRequestLink(number, changeRequestLinkBaseInEffect).url : null),
+  });
+  // Not awaited: the host's answer must not hold up the open's own.
+  changeRequestHooks.onChangeRequestOpened(async (event) => {
+    void changeRequestMirror.changeRequestOpened(event);
+    return null;
+  });
+  // On the worker the change was made on: the call to the host is an effect, and one is enough.
+  eventBus.onEmit((event) => {
+    if (event.kind === 'change-request-edited' || event.kind === 'change-request-merged' || event.kind === 'change-request-rejected') {
+      void changeRequestMirror.changeRequestChanged(event.number);
+    }
+  }, 'origin-worker');
   const spaceSync = new SpaceSync({
     repositories: repositoryStore,
     spaces: spacesService,
     syncBranch: async (branch) => (await kbSyncService.sync({ branches: [branch], by: 'spaces' })).results.find((r) => r.branch === branch),
     project: (key) => nodeProjection.projectRepository(key),
+    mirrorChangeRequests: (repository) => changeRequestMirror.exchange(repository),
   });
   const spacesLog = logger('spaces');
   // The nodes follow the default branches: one read at a time, and none once
@@ -1899,10 +1950,8 @@ async function buildCoreServices(
     beforeAll: () => kbStartupRunner.prepareOtherRepositories({ onlyNew: true }),
   });
   const releasedPlaces = new ReleasedPlaces(kb, spaceDirectory);
-  // The roles are read on the first repository's default branch. A deployment
-  // that has not been set up has none yet, and so nobody to manage spaces.
-  const managesSpaces = async (email: string): Promise<boolean> =>
-    kb.defaultBranch !== '' && accessControl.holdsCapability(workspaceIdForBranch(kb.defaultBranch), email, 'manage-spaces');
+  // Roles are the deployment's, whatever repositories it has.
+  const managesSpaces = (email: string): Promise<boolean> => accessControl.holdsCapability(email, 'manage-spaces');
   const spaces: CoreServices['spaces'] = {
     directory: spaceDirectory,
     released: releasedPlaces,
@@ -1910,6 +1959,7 @@ async function buildCoreServices(
     sync: spaceSync,
     bin: spaceBin,
     projection: nodeProjection,
+    nodes: nodeStore,
     mayManage: (email) => managesSpaces(email),
     // The first spaces are the three apps everyone has always opened, and
     // what a person reads inside is the access rules' to say. Any other
@@ -2022,15 +2072,13 @@ async function buildCoreServices(
   // Every branch's access model follows each write's bytes as they land, path by path.
   registerAccessChangeReports({ eventBus, kb, accessControl });
 
-  // Admin = `Admin` role in roles.yaml, resolved through the access model on the
-  // default branch (no env allow-list).
+  // Admin = the access model's one answer (`isAdmin`): a member of the Admin
+  // role, or the deployment owner.
   const adminAccess = new AdminAccessService(
     accessControl,
-    workspaceService,
-    () => kb.defaultBranch,
-    // The deployment owner administers accounts/roles even before the KB's
-    // roles.yaml lists them, and whatever the sign-in method — this list is
-    // consulted before any roles.yaml lookup, so it holds for SSO too.
+    // The deployment owner administers accounts and roles even when the roles
+    // cannot be read, and whatever the sign-in method: this list is consulted
+    // before the roles are, so it holds for SSO too.
     // Required by CoreConfig, hence no empty case.
     [config.adminEmail],
   );
@@ -2231,10 +2279,6 @@ async function buildCoreServices(
       // embed answer to "is this text, or bytes a renderer fetches?" cannot
       // disagree with what a read of the file returns.
       readers: createFileReaderRegistry(docExtractService),
-      // The SAME pre-disk gate the file editor and the agent tools run: a
-      // `roles.yaml` that would not parse is refused before it is written, from
-      // a chat exactly as from the app.
-      validateWrite: makeRolesYamlWriteValidator(kbDirName),
     },
     // A node-id reference resolves only where a node graph is: the
     // distribution's, when it registers one (`ports.embedNodeIdResolver`).
@@ -2477,7 +2521,6 @@ async function buildCoreServices(
     events: eventBus,
     kbDirName: kbDirName,
     creatorAccess,
-    loadActiveGroups,
     draftWrites,
   });
   const writeAccess = ports.writeAccess ?? alwaysWritable;
@@ -2793,10 +2836,15 @@ async function buildCoreServices(
     }),
   );
 
-  // Materializer factory for an overlay-provided directory source: every
-  // provisioning burst regenerates `synced-groups.yaml` on the default branch
-  // (debounced), committed by the sync bot — that file is what puts access
-  // resolution in IdP mode. Core itself ships no directory integration, so
+  // A role or a group changed: every server-worker has dropped its copy (the
+  // signal), and every open browser is told to ask again for what it shows
+  // of them (who may read what, the admin pages, the menu).
+  rolesGroups.onChanged(() => eventBus.emit({ kind: 'roles-groups-changed' }));
+
+  // Writer factory for an overlay-provided directory source: every
+  // provisioning burst saves the directory's groups as the deployment's
+  // synced groups (debounced), as the sync bot, and records that groups come
+  // from the directory. Core itself ships no directory integration, so
   // nothing is constructed here until an overlay brings a source.
   const createSyncedGroupsMaterializer = async (
     source: SyncedGroupsSource,
@@ -2805,22 +2853,17 @@ async function buildCoreServices(
     const bot = await ensureDirectorySyncBot(db);
     return new SyncedGroupsWriter({
       source,
-      ...createSyncedGroupsCommitter({
-        workspaceService,
-        versionControlService,
-        eventBus,
-        kbDirName,
-        bot,
-        defaultBranchOf: () => kb.defaultBranch,
-      }),
+      rolesGroups,
+      bot,
       debounceMs: opts?.debounceMs,
       log: opts?.log ?? ((message) => logger('directory-sync').warn(message)),
     });
   };
-  // Groups — the "who you are" principal sets. Manual-mode CRUD on
-  // groups.yaml, IdP-mode refusals, and the connect-time retirement the
-  // directory token route drives.
+  // Groups — the "who you are" principal sets. Making and changing manual
+  // groups, the refusals in directory mode, and the switch to directory
+  // groups the directory connect flow drives.
   const groupsAdminService = new GroupsAdminService(
+    rolesGroups,
     workspaceService,
     versionControlService,
     accessControl,
@@ -2829,10 +2872,16 @@ async function buildCoreServices(
     () => kb.defaultBranch,
     eventBus,
   );
-  // Account deletion's optional half: the erased address out of roles.yaml,
-  // groups.yaml and every access rule, in one commit on the default branch.
+  // The nodes that are in no space and are addressed `Nodes/<Kind>/<id>`:
+  // roles and groups are the first two kinds. An agent reads and writes
+  // them with the file tools (`workspace/node-address-tools.ts`).
+  const nodeKinds = new AddressableKinds();
+  for (const kind of principalNodeKinds({ rolesGroups, accessControl, groups: groupsAdminService })) nodeKinds.register(kind);
+  // Account deletion's optional half: the erased address out of every access
+  // rule (one commit on the default branch) and out of roles and groups.
   // The deployment owner is never removed this way.
   const userAccessRemovalService = new UserAccessRemovalService(
+    rolesGroups,
     workspaceService,
     versionControlService,
     accessControl,
@@ -2945,6 +2994,7 @@ async function buildCoreServices(
     fileLockService,
     versionControlService,
     changeRequestHooks,
+    changeRequestMirror,
     kbSyncService,
     spaces,
     eventBus,
@@ -2953,6 +3003,8 @@ async function buildCoreServices(
     pendingCommitsWorker,
     recoveryBot,
     adminAccess,
+    rolesGroups,
+    nodeKinds,
     groupsAdminService,
     userAccessRemovalService,
     createSyncedGroupsMaterializer,

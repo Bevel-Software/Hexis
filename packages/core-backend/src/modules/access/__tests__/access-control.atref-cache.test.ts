@@ -1,14 +1,16 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 // The real disk, from the fixture that stands in for the composition root.
 import { realDisk } from '../../../__tests__/real-disk.js';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 
 import type { WorkspaceService } from '../../workspace/index.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
+import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
+import { AccessControlService as RealAccessControlService } from '../access-control.service.js';
 import { AccessUnreadableError } from '../../access-model/index.js';
 
 /**
@@ -324,38 +326,17 @@ describe('AccessControlService — at-ref model cache', () => {
     expect(fileShows()).toBe(0);
   });
 
-  it('does not take the model of a commit without a groups file for one whose groups file is a folder', async () => {
-    // No groups file at this commit: the model is built and held.
-    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
+  it('answers a commit it holds with the roles as they are now: a change to a role needs no new commit', async () => {
+    const rolesGroups = await rolesGroupsOf({ roles: { Admin: [admin] } });
+    const live = new RealAccessControlService(stub, PROCESS_MAP_DIR, realDisk(), rolesGroups);
+    expect(await live.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
+    expect(await live.canWriteAtRef(workspaceId, BASE, 'new-admin@bevel.software', DOC)).toBe(false);
 
-    // The next commit holds a FOLDER named `groups.yaml`. Every file the
-    // model is read from is unchanged, and the build must still refuse: a
-    // groups source that is there and is no file cannot be read as absent.
-    await pushFromOther('groups.yaml is a folder', async () => {
-      await fs.mkdir(path.join(other, 'groups.yaml'), { recursive: true });
-      await fs.writeFile(path.join(other, 'groups.yaml', 'note.md'), '# not a groups file\n');
-    });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await expect(svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).rejects.toBeInstanceOf(AccessUnreadableError);
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/groups\.yaml is a tree, not a file/));
-  });
-
-  it('does not take that model for a commit whose groups file is an empty folder object either', async () => {
-    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
-
-    // A folder with nothing in it has no file to show it by: only git's
-    // plumbing makes one, as an entry for the empty tree. The commit's files
-    // are those of the commit before it, every one of them.
-    const plumb = (args: string[], input: string) =>
-      execFileSync('git', ['-C', other, ...args], { input, encoding: 'utf-8' }).trim();
-    const emptyTree = plumb(['mktree'], '');
-    const entries = await git(other, 'ls-tree', 'HEAD');
-    const tree = plumb(['mktree'], `${entries}\n040000 tree ${emptyTree}\tgroups.yaml\n`);
-    const commit = await git(other, 'commit-tree', tree, '-p', 'HEAD', '-m', 'groups.yaml is an empty folder');
-    await git(other, 'push', '-q', 'origin', `${commit}:refs/heads/main`);
-
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await expect(svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).rejects.toBeInstanceOf(AccessUnreadableError);
+    await rolesGroups.edit({ id: null }, (draft) => void (draft.roles[0].members = ['new-admin@bevel.software']));
+    // The same commit, and the answer is today's: the model held for it was made with the roles before.
+    expect(await live.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(false);
+    expect(await live.canWriteAtRef(workspaceId, BASE, 'new-admin@bevel.software', DOC)).toBe(true);
+    expect(await live.canWriteBatchAtRef(workspaceId, BASE, admin, [DOC])).toEqual(new Map([[DOC, false]]));
   });
 
   it('refuses to decide from a listing it cannot read whole, and decides once git answers again', async () => {
@@ -401,11 +382,11 @@ describe('AccessControlService — at-ref model cache', () => {
     expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
     expect(lsTreeBuilds()).toBe(1);
 
-    // Revoke razvan on the remote's main from the other clone: roles.yaml is part
-    // of the MODEL (not the per-file own-entries read), so a stale cache
-    // would keep answering true.
+    // Revoke razvan on the remote's main from the other clone: a folder's
+    // access.md is part of the MODEL (not the per-file own-entries read), so
+    // a stale cache would keep answering true.
     await pushFromOther('revoke razvan', () =>
-      fs.writeFile(path.join(other, 'roles.yaml'), 'roles:\n  Admin:\n    - someone-else@bevel.software\n'),
+      fs.writeFile(path.join(other, 'Team/access.md'), '---\nwrite:\n  - deny Admin\n  - Someone <someone-else@bevel.software>\n---\n'),
     );
 
     expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(false);
@@ -419,30 +400,27 @@ describe('AccessControlService — at-ref model cache', () => {
     expect(lsTreeBuilds()).toBe(2);
   });
 
-  it('keeps the short-ref fallthrough: a local branch without roles.yaml defers to origin/<branch>', async () => {
-    // `feature` on origin carries roles.yaml (and a commit of its own, so it
-    // is not the main tip); the LOCAL `feature` has roles.yaml deleted, not
-    // pushed. Asking for `feature` must fall through to `origin/feature`
-    // exactly as before the cache existed.
-    await git(repo, 'checkout', '-q', '-b', 'feature');
-    await fs.writeFile(path.join(repo, 'Team/Other.md'), '# other\n');
-    await git(repo, 'add', '-A');
-    await git(repo, 'commit', '-qm', 'feature work');
-    await git(repo, 'push', '-q', '-u', 'origin', 'feature');
-    await git(repo, 'rm', '-q', 'roles.yaml');
-    await git(repo, 'commit', '-qm', 'drop roles locally');
+  it('keeps the short-ref fallthrough: a branch name with no local branch is answered at origin/<branch>', async () => {
+    // `feature` is on origin only (pushed from the other clone, with a
+    // commit of its own, so it is not the main tip). Asking for `feature`
+    // falls through to `origin/feature`.
+    await git(other, 'checkout', '-q', '-b', 'feature');
+    await fs.writeFile(path.join(other, 'Team/Other.md'), '# other\n');
+    await git(other, 'add', '-A');
+    await git(other, 'commit', '-qm', 'feature work');
+    await git(other, 'push', '-q', '-u', 'origin', 'feature');
+    await git(repo, 'fetch', '-q', 'origin');
 
     spawnLog.length = 0;
     const map = await svc.eligibleWritersForPathsAtRef(workspaceId, 'feature', [DOC]);
     expect(map).not.toBeNull();
     expect(map!.get(DOC)!.roles).toContain('Admin');
-    // Two commits were read: the local tip, found to carry no roles.yaml,
-    // then origin/feature's.
-    expect(lsTreeBuilds()).toBe(2);
-    // ...and both answers are remembered: the fallthrough result under
-    // origin/feature's commit, the local tip as a commit with no roles.
+    // One commit was read: origin/feature's.
+    expect(lsTreeBuilds()).toBe(1);
     expect(await svc.canWriteAtRef(workspaceId, 'feature', admin, DOC)).toBe(true);
-    expect(lsTreeBuilds()).toBe(2);
+    expect(lsTreeBuilds()).toBe(1);
+    // A name that is a branch nowhere decides nothing.
+    expect(await svc.canWriteAtRef(workspaceId, 'no-such-branch', admin, DOC)).toBeNull();
   });
 
   it('refuses to decide from a build that lost a git read, and never caches it', async () => {
@@ -474,20 +452,14 @@ describe('AccessControlService — at-ref model cache', () => {
     expect(lsTreeBuilds()).toBe(2);
   });
 
-  it('remembers a commit with no roles.yaml, and keeps answering null for it without another read', async () => {
+  it('decides at a commit that holds no roles file: the roles are the deployment\'s, not the commit\'s', async () => {
     await git(other, 'checkout', '-qb', 'bare');
     await git(other, 'rm', '-q', 'roles.yaml');
-    await git(other, 'commit', '-qm', 'no roles here');
+    await git(other, 'commit', '-qm', 'no roles file here');
     await git(other, 'push', '-q', '-u', 'origin', 'bare');
 
-    spawnLog.length = 0;
-    expect(await svc.canWriteAtRef(workspaceId, 'upstream/bare', admin, DOC)).toBeNull();
-    expect(await svc.canWriteAtRef(workspaceId, 'upstream/bare', admin, DOC)).toBeNull();
-    // Git said "missing" for roles.yaml at that commit once, which is as
-    // final as the commit; the second call read nothing.
-    expect(lsTreeBuilds()).toBe(1);
-    expect(catFileBatches()).toBe(1);
-    expect(fileShows()).toBe(0);
+    expect(await svc.canWriteAtRef(workspaceId, 'upstream/bare', admin, DOC)).toBe(true);
+    expect(await svc.canWriteAtRef(workspaceId, 'upstream/bare', 'stranger@bevel.software', DOC)).toBe(false);
   });
 
   it('reads the whole access tree at a commit in two git calls, never one per file', async () => {
@@ -524,101 +496,20 @@ describe('AccessControlService — at-ref model cache', () => {
     expect(fileShows()).toBe(0);
   });
 
-  it('answers null for a ref whose roles.yaml is a directory, and never falls through to origin for it', async () => {
-    // `feature` on origin grants the admin; the LOCAL `feature` replaced
-    // roles.yaml with a directory of that name. That is malformed config, as
-    // a roles file that does not parse is: the gate answers null for the
-    // ref, rather than reading the next candidate and granting from it.
-    await git(repo, 'checkout', '-q', '-b', 'feature');
-    await git(repo, 'push', '-q', '-u', 'origin', 'feature');
-    await git(repo, 'rm', '-q', 'roles.yaml');
-    await fs.mkdir(path.join(repo, 'roles.yaml'));
-    await fs.writeFile(path.join(repo, 'roles.yaml/README.md'), 'not roles\n');
-    await git(repo, 'add', '-A');
-    await git(repo, 'commit', '-qm', 'roles.yaml is a folder now');
-
-    spawnLog.length = 0;
-    expect(await svc.canWriteAtRef(workspaceId, 'feature', admin, DOC)).toBeNull();
-    expect(lsTreeBuilds()).toBe(1);
-  });
-
-  it('refuses to decide, twice, for a ref whose roles.yaml blob is lost, and never falls through to a granting origin', async () => {
-    // `feature` on origin carries a roles.yaml that grants the admin. The
-    // LOCAL `feature` is one commit ahead, with a roles.yaml of its own
-    // whose blob is then lost from the object store (real git: the loose
-    // object file removed). The tree still names roles.yaml, so the batch's
-    // "missing" is an unreadable file, not an absent one: the build must
-    // fail closed on both attempts, remember nothing for the commit, and
-    // never read the next candidate, origin/feature, which would grant.
-    await git(repo, 'checkout', '-q', '-b', 'feature');
-    await fs.writeFile(path.join(repo, 'roles.yaml'), 'roles:\n  Admin:\n    - razvan@bevel.software\n# on origin\n');
-    await git(repo, 'commit', '-qam', 'roles on origin/feature');
-    await git(repo, 'push', '-q', '-u', 'origin', 'feature');
-    await fs.writeFile(path.join(repo, 'roles.yaml'), 'roles:\n  Admin:\n    - razvan@bevel.software\n# local only\n');
-    await git(repo, 'commit', '-qam', 'roles on the local feature tip');
-    const lost = await git(repo, 'rev-parse', 'HEAD:roles.yaml');
-    await fs.rm(path.join(repo, '.git/objects', lost.slice(0, 2), lost.slice(2)));
-
-    spawnLog.length = 0;
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    for (const attempt of [1, 2]) {
-      await expect(svc.canWriteAtRef(workspaceId, 'feature', admin, DOC)).rejects.toBeInstanceOf(
-        AccessUnreadableError,
-      );
-      // One listing per attempt: the local tip, and never origin/feature.
-      expect(lsTreeBuilds()).toBe(attempt);
-      expect(catFileBatches()).toBe(attempt);
-    }
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/roles\.yaml is in the tree but its blob could not be read/));
-  });
-
-  it.each(['synced-groups.yaml', 'groups.yaml'])(
-    'refuses to decide, twice, for a ref whose %s blob is lost, and never reads it as absent',
-    async (file) => {
-      // The groups source the model reads at origin/main — the synced file,
-      // which supersedes a manual one still naming a retired team, or the
-      // manual file alone — has its blob lost from the workspace's object
-      // store (real git: the loose object file removed after the fetch).
-      // The tree still names it, so the batch's "missing" is an unreadable
-      // file, not an absent one: the build fails closed on both attempts and
-      // remembers nothing. Reading the synced file as absent would revive
-      // the manual groups; reading the manual one as absent would drop what
-      // it grants.
-      await pushFromOther(`${file} on main`, async () => {
-        if (file === 'synced-groups.yaml') {
-          await fs.writeFile(path.join(other, 'synced-groups.yaml'), 'groups:\n  Platform:\n    - zoe@x.io\n');
-        }
-        await fs.writeFile(path.join(other, 'groups.yaml'), 'groups:\n  Retired Team:\n    - ghost@x.io\n');
-      });
-      await git(repo, 'fetch', '-q', 'upstream');
-      const lost = await git(repo, 'rev-parse', `${BASE}:${file}`);
-      await fs.rm(path.join(repo, '.git/objects', lost.slice(0, 2), lost.slice(2)));
-
-      spawnLog.length = 0;
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      for (const attempt of [1, 2]) {
-        await expect(svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).rejects.toBeInstanceOf(
-          AccessUnreadableError,
-        );
-        expect(lsTreeBuilds()).toBe(attempt);
-        expect(catFileBatches()).toBe(attempt);
-      }
-      expect(warn).toHaveBeenCalledWith(
-        expect.stringMatching(new RegExp(`${file.replaceAll('.', '\\.')} is in the tree but its blob could not be read`)),
-      );
-    },
-  );
-
-  it('refuses to decide when a groups source is a directory rather than a file', async () => {
-    await pushFromOther('groups.yaml as a folder', async () => {
+  it('a folder or a lost file under one of the old roles and groups names decides nothing: those are ordinary paths', async () => {
+    // The old names as a folder, and as a file whose blob is then lost from
+    // the object store. The model reads neither, so the commit still answers.
+    await pushFromOther('old names as ordinary paths', async () => {
       await fs.mkdir(path.join(other, 'groups.yaml'));
       await fs.writeFile(path.join(other, 'groups.yaml/README.md'), 'not groups\n');
+      await fs.writeFile(path.join(other, 'synced-groups.yaml'), 'groups:\n  Platform:\n    - zoe@x.io\n');
     });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await expect(svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).rejects.toBeInstanceOf(
-      AccessUnreadableError,
-    );
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/groups\.yaml is a tree, not a file; refusing to decide/));
+    await git(repo, 'fetch', '-q', 'upstream');
+    const lost = await git(repo, 'rev-parse', `${BASE}:synced-groups.yaml`);
+    await fs.rm(path.join(repo, '.git/objects', lost.slice(0, 2), lost.slice(2)));
+
+    expect(await svc.canWriteAtRef(workspaceId, BASE, admin, DOC)).toBe(true);
+    expect(await svc.canWriteAtRef(workspaceId, BASE, 'zoe@x.io', DOC)).toBe(false);
   });
 
   it.each([

@@ -51,6 +51,10 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
       ensureManagedRepository,
       connectedToken: async (url) => (connection?.reaches.some((r) => r.url === url) ? connection.token : null),
       connectedRepositories: async () => connection?.reaches ?? null,
+      connectedRepositoryInside: async (fullName, branch) =>
+        connection?.reaches.some((r) => r.fullName === fullName)
+          ? { defaultBranch: 'main', branch: branch ?? 'main', branches: ['main', 'release'], folders: ['guides', 'skills'] }
+          : null,
       first: {
         defaultBranch: () => firstDefaultBranch,
         folders: () => ({ knowledge: 'KnowledgeBase', skills: 'Skills', plugins: 'Plugins', dashboards: 'Dashboards' }),
@@ -251,6 +255,36 @@ describe.skipIf(!PG_ADMIN_URL)('SpacesService', () => {
           { fullName: 'acme/handbook', url: 'https://github.com/acme/handbook.git', spaces: 0 },
         ],
       });
+    });
+
+    it('says what can be picked inside a repository of the connection, and which folder is a space already', async () => {
+      connection = { token: 'app-token', reaches: [{ fullName: 'acme/docs', url: mirror.url }] };
+      const { service } = build();
+      // Not mirrored yet: every branch, and no folder is a space.
+      expect(await service.repositoryChoice('acme/docs', 'release')).toEqual({
+        defaultBranch: 'main',
+        branch: 'release',
+        branches: ['main', 'release'],
+        folders: [
+          { folder: '', space: null },
+          { folder: 'guides', space: null },
+          { folder: 'skills', space: null },
+        ],
+      });
+      await service.create({ app: 'knowledge', name: 'Guides', mirror: { url: mirror.url, folder: 'guides' } });
+      // Mirrored: on its one branch, and the folder that is a space says which.
+      expect(await service.repositoryChoice('acme/docs', 'release')).toEqual({
+        defaultBranch: 'main',
+        branch: 'main',
+        branches: ['main'],
+        folders: [
+          { folder: '', space: null },
+          { folder: 'guides', space: 'Guides' },
+          { folder: 'skills', space: null },
+        ],
+      });
+      // A repository the connection does not reach.
+      expect(await service.repositoryChoice('acme/other')).toBeNull();
     });
 
     it('needs the deployment\'s encryption key to store a token', async () => {

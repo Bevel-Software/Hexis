@@ -1271,7 +1271,7 @@ export function createVersionControlRoutes(
         // about the request itself — it goes to the clicker alone.
         const aboutTheCaller = status === 401 || status === 403 || status === 404;
         // The gate's refusal carries the reasons it still waits on; an approval
-        // can answer it. Anything else (a push, the roles.yaml guard, an internal
+        // can answer it. Anything else (a push, an internal
         // error) an approval does not touch.
         const gateRefusal = Array.isArray(errBody.mergeBlockedReasons);
         await reportFailure(

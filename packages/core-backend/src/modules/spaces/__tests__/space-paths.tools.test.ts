@@ -15,7 +15,7 @@ import { RoutineWritePolicyService } from '../../workspace/routine-write-policy.
 import { VersionControlHooks } from '../../version-control/version-control-hooks.js';
 import { ToolDescriptionNotes } from '../../workspace/agent-access.gate.js';
 import { DocExtractService, WorkerDocumentExtractor } from '../../workspace/index.js';
-import { AccessControlService } from '../../access/access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import { branchRefFor, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { BranchNotFoundError } from '../../../shared/domain-errors.js';

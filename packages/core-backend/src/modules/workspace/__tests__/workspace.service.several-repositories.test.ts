@@ -232,7 +232,6 @@ describe('WorkspaceService over several repositories', () => {
       templateDir: path.join(root, 'template'),
       defaultBranch: () => kb.defaultBranch,
       protectedBranches: () => [...kb.protectedBranches],
-      seedAdminEmails: ['admin@example.com'],
       steps: [],
       buildSeedTree: async () => [],
       repository: first,

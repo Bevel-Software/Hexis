@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { AccessMutationService } from '../access-mutation.service.js';
 import { resolveAccessView } from '../access-view.js';
 import type { Principal } from '../../access-model/access-splice.js';

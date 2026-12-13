@@ -27,10 +27,10 @@
 - **Connect page**: where each person sets their personal secrets and signs in
   to tools.
 - **Role**: a capability the platform defines, such as `Admin`, with the people
-  who hold it, in `roles.yaml`. Roles are pre-set: never create one.
-- **Group**: a named set of people, such as a team or a project, in
-  `groups.yaml` or synced from the organisation's directory. Groups are what
-  `access.md` files usually grant.
+  who hold it, at `Nodes/role/<id>`. Roles are pre-set: never create one.
+- **Group**: a named set of people, such as a team or a project, at
+  `Nodes/group/<id>`, made in the app or synced from the organisation's
+  directory. Groups are what `access.md` files usually grant.
 - **`access.md`**: a folder's rules: who may `read`, `write`, `download` or be
   `owner` of what is in it. A folder inherits from the folders above it, and
   the nearest rule that names you decides.

@@ -76,8 +76,7 @@ const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
  * to stable, English, locale-independent text. Callers that classify errors by
  * message — `readFileAtRef` distinguishing a "path does not exist in <ref>"
  * absence from a hard failure — would otherwise misread a translated message
- * on a non-English host and, for the fail-closed roles.yaml preservation path,
- * fail OPEN.
+ * on a non-English host and fail OPEN.
  *
  * `GIT_TERMINAL_PROMPT=0` makes a credential prompt fail instead of wait. A
  * server process has no terminal for git to ask at; before the deadline

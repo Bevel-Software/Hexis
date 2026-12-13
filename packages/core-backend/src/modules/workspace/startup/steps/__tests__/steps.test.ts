@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { realDisk } from '../../../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../../../../version-control/index.js';
-import { renderRolesYaml } from '../../../../access-model/index.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
@@ -13,7 +12,8 @@ import { PluginDisplayNamesStep } from '../plugin-display-names.step.js';
 import { PluginManifestsStep } from '../plugin-manifests.step.js';
 import { PersonalSpacesStep } from '../personal-spaces.step.js';
 import { PersonalPluginsLayoutStep, claimedBy } from '../personal-plugins-layout.step.js';
-import { RolesYamlStep } from '../roles-yaml.step.js';
+import { RolesGroupsImportStep } from '../roles-groups-import.step.js';
+import { seededRolesGroups } from '../../../../../__tests__/roles-groups.js';
 import { TemplateFilesStep } from '../template-files.step.js';
 import { buildSeedTree } from '../seed-tree.js';
 import { defaultKbTemplateDir } from '../../../../../assets.js';
@@ -116,7 +116,6 @@ function makeRunner(steps: OnServerStart[], templateDir: string = TEMPLATE_DIR) 
     templateDir,
     defaultBranch: () => DEFAULT_BRANCH,
     protectedBranches: () => PROTECTED,
-    seedAdminEmails: ['admin@example.com'],
     steps,
     buildSeedTree: async (dir: string) => {
       await fs.writeFile(path.join(dir, 'seeded.md'), 'from template', 'utf8');
@@ -217,7 +216,7 @@ describe('TemplateFilesStep', () => {
     expect(ignore).not.toContain('plugins/');
     expect(ignore).not.toContain('skills/');
     expect(ignore).not.toContain('Plugins/');
-    expect(ignore).toContain('roles.yaml');
+    expect(ignore).not.toContain('roles.yaml');
     expect(await exists(dir, 'docs/.gitkeep')).toBe(true);
 
     // And a second boot sees the rendered guide as current: no churn commit.
@@ -418,7 +417,7 @@ describe('TemplateFilesStep', () => {
 
     const dir = path.join(root, 'seeded-gitlink');
     await fs.mkdir(dir, { recursive: true });
-    await buildSeedTree(realDisk(), customTemplate, [], ['admin@example.com'], kbContext)(dir);
+    await buildSeedTree(realDisk(), customTemplate, [], kbContext)(dir);
 
     await expect(fs.readFile(path.join(dir, 'notes.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(fs.readdir(path.join(dir, '.git'))).rejects.toMatchObject({ code: 'ENOENT' });
@@ -440,7 +439,7 @@ describe('TemplateFilesStep', () => {
     // The empty-remote seed is the one path that copies a whole template.
     const dir = path.join(root, 'seeded-bytes');
     await fs.mkdir(dir, { recursive: true });
-    await buildSeedTree(realDisk(), customTemplate, [], ['admin@example.com'], kbContext)(dir);
+    await buildSeedTree(realDisk(), customTemplate, [], kbContext)(dir);
 
     expect(await fs.readFile(path.join(dir, 'assets', '.logo.bin'))).toEqual(binary);
     expect(norm(await fs.readFile(path.join(dir, 'scripts', 'run.sh'), 'utf8'))).toBe('#!/bin/sh\necho Skills\n');
@@ -793,64 +792,102 @@ describe('TemplateFilesStep: the guide copies earlier releases wrote', () => {
   });
 });
 
-describe('RolesYamlStep', () => {
-  it('generates roles.yaml with the configured admins on every protected branch', async () => {
+describe('RolesGroupsImportStep', () => {
+  const OLD_ROLES =
+    '# Identity → role mapping.\nroles:\n  Admin:\n    - Ada@Example.com\n  Product:\n    - pat@example.com\n    - group:GTM Team\n    - not-an-email\n  everyone:\n    - eve@example.com\n';
+  const importer = async (seedAdmins: string[] = ['admin@example.com']) => {
+    const { rolesGroups, store } = await seededRolesGroups();
+    return { rolesGroups, store, run: () => makeRunner([new RolesGroupsImportStep(realDisk(), rolesGroups, seedAdmins)]).runAll() };
+  };
+
+  it('gives a new deployment the Admin role, held by the configured admin, and writes no file', async () => {
     await seedUpstream({ 'marker.txt': 'seeded' });
-    await makeRunner([new RolesYamlStep(realDisk(), ['admin@example.com'], kbContext)]).runAll();
-
-    for (const b of PROTECTED) {
-      const dir = await checkout(b);
-      // norm: a Windows checkout may hand the file back CRLF.
-      const roles = norm(await fs.readFile(path.join(dir, 'roles.yaml'), 'utf8'));
-      expect(roles).toContain('# Identity → role mapping for access control.');
-      expect(roles).toContain('  Admin:\n    - admin@example.com');
-      const subject = (await git(dir, ['log', '--format=%s', '-1'])).trim();
-      expect(subject).toBe('Add roles.yaml granting Admin to the configured seed admins');
-    }
-  });
-
-  it('throws — naming the branch and path — when a directory squats the roles.yaml name', async () => {
-    // A dir (or symlink) named roles.yaml would read as "present" to a
-    // skip-if-present check, reporting success over a KB whose access roster
-    // cannot be read. Fail closed instead.
-    await seedUpstream({ 'roles.yaml/placeholder.txt': 'squatter' });
-    await expect(makeRunner([new RolesYamlStep(realDisk(), ['admin@example.com'], kbContext)]).runAll()).rejects.toThrow(
-      /"roles\.yaml" on branch "current-company-state" exists but is not a regular file \(directory\)/,
-    );
-  });
-
-  it('declares a skip when the file is missing and no admins are configured', async () => {
-    await seedUpstream({ 'marker.txt': 'seeded' });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await makeRunner([new RolesYamlStep(realDisk(), [])]).runAll(); // resolves — a declared skip, not a failure
-
-    expect(warn.mock.calls.some((c) => String(c[0]).includes('roles-yaml: skipped'))).toBe(true);
+    const { rolesGroups, run } = await importer();
+    await run();
+    expect(await rolesGroups.current()).toMatchObject({
+      roles: [{ id: 'admin', name: 'Admin', members: ['admin@example.com'], groups: [] }],
+      groups: [],
+      groupsSource: 'manual',
+    });
     const dir = await checkout(DEFAULT_BRANCH);
     expect(await exists(dir, 'roles.yaml')).toBe(false);
     expect((await git(dir, ['rev-list', '--count', 'HEAD'])).trim()).toBe('1');
   });
-});
 
-describe('renderRolesYaml', () => {
-  it('renders trimmed admin emails', () => {
-    const yaml = renderRolesYaml(['  admin@example.com  ']);
-    expect(yaml).toContain('  Admin:\n    - admin@example.com\n');
+  it('brings an older deployment over from the files on its default branch, and leaves the files as they are', async () => {
+    await seedUpstream({ 'roles.yaml': OLD_ROLES, 'groups.yaml': 'groups:\n  GTM Team:\n    - gil@example.com\n  Design: []\n' });
+    const { rolesGroups, store, run } = await importer();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await run();
+    const snapshot = await rolesGroups.current();
+    expect(snapshot.roles).toEqual([
+      { id: 'admin', name: 'Admin', members: ['ada@example.com'], groups: [] },
+      { id: 'product', name: 'Product', members: ['pat@example.com'], groups: ['gtm team'] },
+    ]);
+    expect(snapshot.groups).toEqual([
+      { id: 'gtm-team', name: 'GTM Team', members: ['gil@example.com'], synced: false },
+      { id: 'design', name: 'Design', members: [], synced: false },
+    ]);
+    expect(snapshot.groupsSource).toBe('manual');
+    // The platform saved them: nobody's name is on the first version.
+    expect(store.versionsOf('role', 'product')).toMatchObject([{ version: 1, savedBy: null }]);
+    // What could not be saved today is said, without the address.
+    const said = warn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(said).toMatch(/Role "everyone" was left out/);
+    expect(said).toMatch(/Role "Product": a member that is not an email address was left out/);
+    expect(said).not.toContain('not-an-email');
+    // The files stay in the repository, untouched and uncommitted over.
+    const dir = await checkout(DEFAULT_BRANCH);
+    expect(norm(await fs.readFile(path.join(dir, 'roles.yaml'), 'utf8'))).toBe(OLD_ROLES);
+    expect((await git(dir, ['rev-list', '--count', 'HEAD'])).trim()).toBe('1');
   });
 
-  it('throws on an email that would corrupt roles.yaml instead of rendering an adminless file', () => {
-    // Empty after trim, a YAML comment, embedded whitespace/newline — each
-    // would render a file with no working Admin, silently.
-    for (const bad of ['', '   ', '#admin@example.com', 'admin@example.com\nextra', 'a b@example.com']) {
-      expect(() => renderRolesYaml([bad]), JSON.stringify(bad)).toThrow(/admin email/i);
-    }
+  it('takes the synced groups, and records the directory as their source, when the synced file is there', async () => {
+    await seedUpstream({
+      'roles.yaml': 'roles:\n  Admin:\n    - ada@example.com\n',
+      'groups.yaml': 'groups:\n  Retired:\n    - old@example.com\n',
+      'synced-groups.yaml': '# machine generated\ngroups:\n  Staff:\n    - sy@example.com\n',
+    });
+    const { rolesGroups, run } = await importer();
+    await run();
+    const snapshot = await rolesGroups.current();
+    expect(snapshot.groupsSource).toBe('directory');
+    expect(snapshot.groups).toEqual([{ id: 'staff', name: 'Staff', members: ['sy@example.com'], synced: true }]);
   });
 
-  it('throws on anything the real access parser would reject, via parse-back', () => {
-    // Passes the character-level checks above but fails the parser's email
-    // grammar — e.g. an address-book "Name <email>" shape or a non-email.
-    for (const bad of ['<admin@example.com>', 'not-an-email']) {
-      expect(() => renderRolesYaml([bad]), JSON.stringify(bad)).toThrow(/would not parse/i);
-    }
+  it('does nothing once the deployment has a role: the files are never read again', async () => {
+    await seedUpstream({ 'roles.yaml': 'roles:\n  Admin:\n    - ada@example.com\n' });
+    const { rolesGroups, run } = await importer();
+    await run();
+    await rolesGroups.edit({ id: null }, (draft) => void draft.roles[0].members.push('bo@example.com'));
+    const before = await rolesGroups.current();
+    await run();
+    expect(await rolesGroups.current()).toEqual(before);
+  });
+
+  it('adds the configured admin when the old file gives Admin no member, or cannot be read at all', async () => {
+    await seedUpstream({ 'roles.yaml': 'roles:\n  Admin: []\n  Sales:\n    - sy@example.com\n' });
+    const first = await importer();
+    await first.run();
+    expect((await first.rolesGroups.current()).roles).toMatchObject([
+      { name: 'Admin', members: ['admin@example.com'] },
+      { name: 'Sales', members: ['sy@example.com'] },
+    ]);
+  });
+
+  it('saves nothing, and says why, when there is no Admin to name: no member in the file and no configured admin', async () => {
+    await seedUpstream({ 'marker.txt': 'seeded' });
+    const { rolesGroups, run } = await importer([]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await run(); // resolves: a declared skip, not a failure
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('roles-groups-import: skipped'))).toBe(true);
+    expect((await rolesGroups.current()).roles).toEqual([]);
+  });
+
+  it('stops the start on a configured admin that is no email address', async () => {
+    await seedUpstream({ 'marker.txt': 'seeded' });
+    const { run } = await importer(['not an address']);
+    await expect(run()).rejects.toThrow(/Fix ADMIN_EMAIL/);
   });
 });
 
@@ -868,15 +905,16 @@ describe('buildSeedTree', () => {
 
     const dest = path.join(root, 'seed-dest');
     await fs.mkdir(dest, { recursive: true });
-    const generated = await buildSeedTree(realDisk(),templateDir, [], ['admin@example.com'], kbContext)(dest);
+    const generated = await buildSeedTree(realDisk(),templateDir, [], kbContext)(dest);
 
     expect(await exists(dest, '.git')).toBe(false);
     expect(await exists(dest, 'docs/.git')).toBe(false);
     expect(await fs.readFile(path.join(dest, 'docs/guide.md'), 'utf8')).toBe('guide');
     expect(await fs.readFile(path.join(dest, 'access.md'), 'utf8')).toBe('policy');
     // The generated paths — what the runner force-adds past a template .gitignore.
-    expect(generated.sort()).toEqual(['KnowledgeBase/.gitkeep', 'Plugins/.gitkeep', 'Skills/.gitkeep', 'roles.yaml']);
-    expect(await exists(dest, 'roles.yaml')).toBe(true);
+    expect(generated.sort()).toEqual(['KnowledgeBase/.gitkeep', 'Plugins/.gitkeep', 'Skills/.gitkeep']);
+    // Roles are not a file of the repository: the seed writes none.
+    expect(await exists(dest, 'roles.yaml')).toBe(false);
   });
 
   it('seeds the shared rules naming the default branch, and naming none for a caller that hands only the layout', async () => {
@@ -886,7 +924,7 @@ describe('buildSeedTree', () => {
     const seed = async (kb: Parameters<typeof buildSeedTree>[4], name: string): Promise<string> => {
       const dest = path.join(root, name);
       await fs.mkdir(dest, { recursive: true });
-      await buildSeedTree(realDisk(), templateDir, [], ['admin@example.com'], kb)(dest);
+      await buildSeedTree(realDisk(), templateDir, [], kb)(dest);
       return fs.readFile(path.join(dest, 'rules.md'), 'utf8');
     };
 
@@ -903,19 +941,19 @@ describe('buildSeedTree', () => {
     await fs.mkdir(templateDir, { recursive: true });
     await fs.writeFile(path.join(templateDir, 'access.md'), 'policy', 'utf8');
     // Composed at boot, under the defaults…
-    const seed = buildSeedTree(realDisk(), templateDir, [], ['admin@example.com'], kbContext);
+    const seed = buildSeedTree(realDisk(), templateDir, [], kbContext);
     // …and run after the completing save applied the admin's names.
     kbContext.applyLayout({ knowledgeBaseDir: 'Docs', skillsDir: 'skills', pluginsDir: 'Plugins' });
     const dest = path.join(root, 'seed-dest-layout');
     await fs.mkdir(dest, { recursive: true });
     const generated = await seed(dest);
-    expect(generated.sort()).toEqual(['Docs/.gitkeep', 'Plugins/.gitkeep', 'roles.yaml', 'skills/.gitkeep']);
+    expect(generated.sort()).toEqual(['Docs/.gitkeep', 'Plugins/.gitkeep', 'skills/.gitkeep']);
   });
 
   it('seeds no guide, and no rule hiding one: the platform serves the guide', async () => {
     const dest = path.join(root, 'seed-dest-no-guide');
     await fs.mkdir(dest, { recursive: true });
-    await buildSeedTree(realDisk(), TEMPLATE_DIR, [], ['admin@example.com'], kbContext)(dest);
+    await buildSeedTree(realDisk(), TEMPLATE_DIR, [], kbContext)(dest);
     expect(await exists(dest, 'AGENTS.md')).toBe(false);
     expect(await exists(dest, 'CLAUDE.md')).toBe(false);
     const ignore = norm(await fs.readFile(path.join(dest, '.bevelignore'), 'utf8')).split('\n').map((l) => l.trim());
@@ -938,7 +976,7 @@ describe('buildSeedTree', () => {
     await fs.writeFile(path.join(stale, 'LEGACY-GUIDE.MD'), MANAGED_GUIDE_COPY, 'utf8');
     const staleDest = path.join(root, 'seed-dest-stale-guide');
     await fs.mkdir(staleDest, { recursive: true });
-    await buildSeedTree(realDisk(), stale, [], ['admin@example.com'], kbContext)(staleDest);
+    await buildSeedTree(realDisk(), stale, [], kbContext)(staleDest);
     expect(await exists(staleDest, 'AGENTS.md')).toBe(false);
     expect(await exists(staleDest, 'OLD-GUIDE.md')).toBe(false);
     expect(await exists(staleDest, 'LEGACY-GUIDE.MD')).toBe(false);
@@ -950,14 +988,14 @@ describe('buildSeedTree', () => {
     await fs.writeFile(path.join(own, 'AGENTS.md'), '# Acme conventions\n', 'utf8');
     const ownDest = path.join(root, 'seed-dest-own-guide');
     await fs.mkdir(ownDest, { recursive: true });
-    await buildSeedTree(realDisk(), own, [], ['admin@example.com'], kbContext)(ownDest);
+    await buildSeedTree(realDisk(), own, [], kbContext)(ownDest);
     expect(norm(await fs.readFile(path.join(ownDest, 'AGENTS.md'), 'utf8'))).toBe('# Acme conventions\n');
   });
 
   it('names a template that is not there — a missing directory is a broken build, not an empty seed', async () => {
     const dest = path.join(root, 'seed-dest-missing');
     await fs.mkdir(dest, { recursive: true });
-    await expect(buildSeedTree(realDisk(),path.join(root, 'no-such-template'), [], ['admin@example.com'], kbContext)(dest)).rejects.toThrow(
+    await expect(buildSeedTree(realDisk(),path.join(root, 'no-such-template'), [], kbContext)(dest)).rejects.toThrow(
       /KB template ".*no-such-template" is not a directory/,
     );
   });
@@ -973,7 +1011,7 @@ describe('buildSeedTree', () => {
 
     const dest = path.join(root, 'seed-dest-links');
     await fs.mkdir(dest, { recursive: true });
-    await buildSeedTree(realDisk(),templateDir, [], ['admin@example.com'], kbContext)(dest);
+    await buildSeedTree(realDisk(),templateDir, [], kbContext)(dest);
     // The link's CONTENT, under the link's own name, as a real file.
     expect(await fs.readFile(path.join(dest, 'docs/linked.md'), 'utf8')).toBe('shared');
     expect((await fs.lstat(path.join(dest, 'docs/linked.md'))).isSymbolicLink()).toBe(false);
@@ -982,7 +1020,7 @@ describe('buildSeedTree', () => {
     await fs.symlink(path.join(root, 'nowhere.md'), path.join(templateDir, 'dangling.md'), 'file');
     const dest2 = path.join(root, 'seed-dest-links-2');
     await fs.mkdir(dest2, { recursive: true });
-    await expect(buildSeedTree(realDisk(),templateDir, [], ['admin@example.com'], kbContext)(dest2)).rejects.toThrow(
+    await expect(buildSeedTree(realDisk(),templateDir, [], kbContext)(dest2)).rejects.toThrow(
       /KB template entry "dangling.md" links to nothing/,
     );
     // …and so is a link to a folder, named for what it is.
@@ -990,7 +1028,7 @@ describe('buildSeedTree', () => {
     await fs.symlink(elsewhere, path.join(templateDir, 'dirlink'), process.platform === 'win32' ? 'junction' : 'dir');
     const dest3 = path.join(root, 'seed-dest-links-3');
     await fs.mkdir(dest3, { recursive: true });
-    await expect(buildSeedTree(realDisk(),templateDir, [], ['admin@example.com'], kbContext)(dest3)).rejects.toThrow(
+    await expect(buildSeedTree(realDisk(),templateDir, [], kbContext)(dest3)).rejects.toThrow(
       /KB template entry "dirlink" links to a directory/,
     );
   });
@@ -1008,7 +1046,7 @@ describe('buildSeedTree', () => {
 
     const dest = path.join(root, 'proto-dest');
     await fs.mkdir(dest, { recursive: true });
-    await buildSeedTree(realDisk(), templateDir, [], ['admin@example.com'], kbContext)(dest);
+    await buildSeedTree(realDisk(), templateDir, [], kbContext)(dest);
     expect(await fs.readFile(path.join(dest, 'constructor'), 'utf8')).toBe('not a function');
     expect(await fs.readFile(path.join(dest, 'toString'), 'utf8')).toBe('nor this');
   });

@@ -6,7 +6,7 @@ import { repositoryKeyOfBranch, repositoryKeyOfWorkspaceId, workspaceIdForBranch
  * Which of `paths` `userEmail` may read at `origin/<base>`, as a membership
  * set — ONE rule for the change-request reads (their file lists, judged at
  * the request's base) and for `branch_status` (the paths a request would
- * carry). A null answer (the ref, or its `roles.yaml`, does not resolve)
+ * carry). A null answer (the ref does not resolve)
  * withholds everything, which is the same reading the app's fork-point
  * route gives it.
  */

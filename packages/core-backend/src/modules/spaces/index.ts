@@ -28,6 +28,7 @@ export {
   type UpdateSpaceRequest,
 } from './spaces.service.js';
 export { createSpacesRoutes, type SpacesRoutesDeps } from './spaces.routes.js';
+export { createNodeIdRoutes, type NodeIdRoutesDeps } from './node-id.routes.js';
 export { SPACE_SYNC_EVERY_MS, SpaceSync, type SpaceSyncDeps } from './space-sync.js';
 export { ensureManagedSpaceRepository, firstAccessMdOf, type ManagedSpaceAuthor } from './managed-space-repository.js';
 // Changing where an existing space keeps its content, and what becomes of a removed space and its repository.

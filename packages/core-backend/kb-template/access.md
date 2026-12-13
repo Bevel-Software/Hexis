@@ -19,8 +19,8 @@ owner:
 #
 # Each entry is a grant (a bare principal) or a denial (the lowercase word
 # `deny`, a space, then the principal — capitalised forms like `Deny` are
-# treated as part of a name). A principal is a role name from roles.yaml
-# (matched case-insensitively), a group name from groups.yaml, a person as
+# treated as part of a name). A principal is a role (`role/<Name>`, matched
+# case-insensitively), a group (`group/<Name>`), a person as
 # `Name <email>`, or `everyone` — every signed-in person and their agents, the
 # whole organisation. `read: everyone` in a folder's BODY opens that folder to
 # all; the same line in a file's frontmatter only makes that one file visible.
@@ -41,7 +41,8 @@ owner:
 #
 # Resolution walks the repo root down to the file's own directory; for each
 # principal, the closest rule naming them wins. Rules are enforced at runtime,
-# so a malformed roles.yaml or access.md surfaces when access is resolved.
+# so a malformed access.md surfaces when access is resolved. Roles and groups
+# are managed in the app (Roles and Groups pages), not in a file.
 write:
   - Admin
 download:

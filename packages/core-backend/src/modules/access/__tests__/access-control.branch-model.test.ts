@@ -11,6 +11,8 @@ import type { IGitRunner } from '../../../shared/git.contract.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { ISignal } from '../../../contracts/state/index.js';
+import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
+import type { RolesGroups } from '../../roles-groups/index.js';
 import { AccessControlService } from '../access-control.service.js';
 
 /**
@@ -34,11 +36,30 @@ const BOB = 'bob@x.io';
 const OUT = 'out@x.io';
 const USERS = [ADMIN, ANN, BOB, OUT];
 
-const ROLES = `roles:\n  Admin:\n    - ${ADMIN}\n  Sales:\n    - ${ANN}\n`;
+const ROLES = { Admin: [ADMIN], Sales: [ANN] };
 const rules = (body: string) => `---\nread:\n  - Admin\n---\n${body}`;
 
 let root: string;
 let repo: string;
+/** The deployment's roles and groups: every service of a test reads these. */
+let rolesGroups: RolesGroups;
+
+/** Make the members of each named role, or group, exactly these; one is made when it is not there. */
+async function setMembers(kind: 'roles' | 'groups', sets: Record<string, string[]>): Promise<void> {
+  await rolesGroups.edit({ id: null }, (draft) => {
+    for (const [name, members] of Object.entries(sets)) {
+      if (kind === 'roles') {
+        const role = draft.roles.find((r) => r.name === name);
+        if (role) role.members = [...members];
+        else draft.roles.push({ name, members: [...members], groups: [] });
+      } else {
+        const group = draft.groups.find((g) => g.name === name);
+        if (group) group.members = [...members];
+        else draft.groups.push({ name, members: [...members], synced: false });
+      }
+    }
+  });
+}
 
 async function put(rel: string, text: string): Promise<void> {
   await fs.mkdir(path.dirname(path.join(repo, rel)), { recursive: true });
@@ -91,7 +112,7 @@ function service(opts: { signal?: ISignal; workspacePath?: (id: string) => strin
     getWorkspacePath: async (id: string) => opts.workspacePath?.(id) ?? path.join(root, id),
     ensureRemotesFetched: async () => undefined,
   } as unknown as WorkspaceService;
-  const svc = new AccessControlService(workspaces, KB, disk, [], counting.runner, undefined, {}, undefined, undefined, opts.signal);
+  const svc = new AccessControlService(workspaces, KB, disk, rolesGroups, [], counting.runner, undefined, {}, undefined, undefined, opts.signal);
   return { svc, git: counting, walks: () => walk.mock.calls.length };
 }
 
@@ -124,7 +145,7 @@ async function answers(svc: AccessControlService, paths: string[], folders: stri
     const writers = await svc.eligibleWriters(WS, p);
     out[`writers ${p}`] = { roles: writers.roles, users: writers.users };
   }
-  out['plugin members'] = await svc.groupsOfUser(WS, ANN);
+  out['plugin members'] = await svc.groupsOfUser(ANN);
   // The gates at the branch's present state: the write gate (`HEAD`) and the approval gates of a
   // change request into it (`origin/<branch>`, asked of another workspace), when the ref is there.
   for (const [asker, ref] of [[WS, 'HEAD'], ['ws-source', `origin/${WS}`]] as const) {
@@ -143,7 +164,7 @@ beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-branch-model-'));
   repo = path.join(root, WS, KB);
   await fs.mkdir(repo, { recursive: true });
-  await put('roles.yaml', ROLES);
+  rolesGroups = await rolesGroupsOf({ roles: ROLES });
   await put('access.md', rules('read:\n  - everyone\nwrite:\n  - Sales\n'));
   await put('Sales/access.md', rules('read:\n  - Sales\n  - deny everyone\nwrite:\n  - Sales\n'));
   await put('Sales/Plan.md', '# plan\n');
@@ -195,7 +216,7 @@ describe('AccessControlService: one live model for each branch', () => {
     expect(walks()).toBe(1);
   });
 
-  it('reads only the changed roles, groups or plugin manifest, and derives the rules from what it holds', async () => {
+  it('reads no file for a changed role or group, only a changed plugin manifest or rule file, and derives the rules from what it holds', async () => {
     await put('Plugins/Tools/plugin.json', '{"name":"tools"}');
     await put('Plugins/Tools/access.md', rules('read:\n  - Sales\n'));
     await put('ForTools/access.md', rules('read:\n  - plugin/tools/read\n  - deny everyone\n'));
@@ -205,18 +226,17 @@ describe('AccessControlService: one live model for each branch', () => {
     expect(await svc.canRead(WS, BOB, 'ForTools/Page.md')).toBe(false);
 
     const { reads } = watchReads();
-    await put('roles.yaml', `${ROLES}    - ${BOB}\n`);
-    svc.filesChanged(WS, ['roles.yaml']);
+    // A role gains a member: nothing is told to the service, and nothing is read.
+    await setMembers('roles', { Sales: [ANN, BOB] });
     expect(await svc.canRead(WS, BOB, 'Sales/Plan.md')).toBe(true);
     expect(await svc.canRead(WS, BOB, 'ForTools/Page.md')).toBe(true);
-    expect(reads()).toEqual(['roles.yaml']);
+    expect(reads()).toEqual([]);
 
-    await put('groups.yaml', `groups:\n  Partners:\n    - ${OUT}\n`);
+    await setMembers('groups', { Partners: [OUT] });
     await put('Sales/access.md', rules('read:\n  - Sales\n  - Partners\n  - deny everyone\n'));
-    svc.filesChanged(WS, ['groups.yaml']);
     svc.filesChanged(WS, ['Sales/access.md']);
     expect(await svc.canRead(WS, OUT, 'Sales/Plan.md')).toBe(true);
-    expect(reads()).toEqual(['roles.yaml', 'groups.yaml', 'Sales/access.md']);
+    expect(reads()).toEqual(['Sales/access.md']);
 
     await remove('Plugins/Tools/plugin.json');
     svc.filesChanged(WS, ['Plugins/Tools/plugin.json']);
@@ -270,8 +290,8 @@ describe('AccessControlService: one live model for each branch', () => {
       'not: [valid',
     ];
     const OWN = ['# plain\n', `---\nread:\n  - Out <${OUT}>\n---\n# mine\n`, '---\nread:\n  - deny everyone\n---\n# closed\n'];
-    const ROLE_TEXTS = [ROLES, `${ROLES}    - ${BOB}\n`, `roles:\n  Admin:\n    - ${ADMIN}\n  Sales:\n    - ${OUT}\n`];
-    const GROUP_TEXTS = [`groups:\n  Partners:\n    - ${OUT}\n`, `groups:\n  Partners:\n    - ${ANN}\n    - ${BOB}\n`];
+    const SALES = [[ANN], [ANN, BOB], [OUT]];
+    const PARTNERS = [[OUT], [ANN, BOB]];
 
     for (const seed of [1, 2, 3]) {
       let state = seed;
@@ -282,7 +302,7 @@ describe('AccessControlService: one live model for each branch', () => {
       const pick = <T,>(xs: readonly T[]): T => xs[rand(xs.length)]!;
       await remove('.');
       await fs.mkdir(repo, { recursive: true });
-      await put('roles.yaml', pick(ROLE_TEXTS));
+      rolesGroups = await rolesGroupsOf({ roles: { Admin: [ADMIN], Sales: pick(SALES) } });
       await put('access.md', rules('read:\n  - everyone\nwrite:\n  - Sales\n'));
       for (const p of PAGES) await put(p, pick(OWN));
       await put('Plugins/Tools/plugin.json', '{"name":"tools"}');
@@ -309,11 +329,10 @@ describe('AccessControlService: one live model for each branch', () => {
           await remove(p);
           changed.push(p);
         } else if (kind === 3) {
-          await put('roles.yaml', pick(ROLE_TEXTS));
-          changed.push('roles.yaml');
+          // A role or a group changes: no file does, and the service is told nothing.
+          await setMembers('roles', { Sales: pick(SALES) });
         } else if (kind === 4) {
-          await put('groups.yaml', pick(GROUP_TEXTS));
-          changed.push('groups.yaml');
+          await setMembers('groups', { Partners: pick(PARTNERS) });
         } else if (kind === 5) {
           // A folder moved: its rules go with it, and the folder it left is answered by the rules above.
           const from = pick(['Sales/Deep', 'Team']);
@@ -329,8 +348,8 @@ describe('AccessControlService: one live model for each branch', () => {
           changed.push('Plugins/Tools/plugin.json');
         } else {
           // A head move: committed elsewhere, applied from the paths between the two heads.
-          const p = pick(['Team/access.md', 'Sales/access.md', 'roles.yaml']);
-          await put(p, p === 'roles.yaml' ? pick(ROLE_TEXTS) : pick(RULE_TEXTS));
+          const p = pick(['Team/access.md', 'Sales/access.md']);
+          await put(p, pick(RULE_TEXTS));
           const next = await commitAll(`step ${step}`);
           svc.headMoved(WS, head, next);
           head = next;

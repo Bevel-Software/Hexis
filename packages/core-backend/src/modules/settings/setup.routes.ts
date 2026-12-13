@@ -148,7 +148,7 @@ export type RepositoryChangeChoice = 'keep' | 'close';
  * WHY THESE ROUTES ARE AUTHENTICATED BUT NOT KB-DEPENDENT: the whole point is
  * to be reachable on a deployment that has no knowledge base yet. That works
  * because the bootstrap admin (`ADMIN_EMAIL`) is recognised without consulting
- * `roles.yaml` — `AdminAccessService` short-circuits on it before any clone is
+ * any role — `AdminAccessService` short-circuits on it before any clone is
  * attempted — so the one person who can finish setup can always sign in, and
  * nobody else is let near it.
  */

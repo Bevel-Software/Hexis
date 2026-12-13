@@ -26,7 +26,8 @@ export { registerChangeRequestReadTools } from '../modules/version-control/agent
 export { registerEmbedTools } from '../modules/embed/embed.tools.js';
 export { UuidSessionSink } from '../modules/workspace/session-sink.js';
 export { RoutineWritePolicyService } from '../modules/workspace/routine-write-policy.js';
-export { AccessControlService, loadActiveGroups } from '../modules/access/access-control.service.js';
+// The access service over a fixture repository that keeps its roles in the old files (see `real-access.ts`).
+export { FixtureAccessControlService as AccessControlService } from './real-access.js';
 export { VersionControlHooks, type AgentOperationContext } from '../modules/version-control/version-control-hooks.js';
 export { createManualAuthMiddleware } from '../modules/tool-auth/tool-auth.middleware.js';
 export { readAuthCookie } from '../modules/auth/auth.middleware.js';

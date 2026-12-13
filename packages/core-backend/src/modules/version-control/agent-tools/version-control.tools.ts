@@ -603,8 +603,7 @@ export function registerVersionControlTools(
       'Merge branch `source` into branch `target` as you, and publish `target`. This never lands a change ' +
       'request: it refuses while one from `source` into `target` is open (naming it), and ' +
       '`merge_change_request` applies that one, under its approvals. It refuses ' +
-      'when `target` is a protected branch unless you could commit every changed file directly to it (never ' +
-      'for a change to `roles.yaml`). ' +
+      'when `target` is a protected branch unless you could commit every changed file directly to it. ' +
       'SYNC: merging the target into your draft (`source` = the change request\'s target, `target` = your draft) ' +
       'is always allowed, even with the draft\'s request open. ' +
       'Writes are committed asynchronously; it waits up to 20s for those on `source`. ' +
@@ -766,8 +765,8 @@ export function registerVersionControlTools(
       'user the `url` for its approvers. The refusal says what it waits on only when you may read every file of ' +
       'the request, and lists as `approved` the files this call approved. ' +
       'Returns `merged` with the merge commit, or `conflicts-need-resolution` with the conflicting paths (nothing ' +
-      'is merged: sync the draft with `update_branch`, resolve, and merge again). A change to `roles.yaml` is ' +
-      'never carried across. A request you may not see answers 404, as `get_change_request` does.',
+      'is merged: sync the draft with `update_branch`, resolve, and merge again). ' +
+      'A request you may not see answers 404, as `get_change_request` does.',
     // Keyed by change-request number; the merge runs in the target's workspace.
     skipBranch: true,
     inputs: {
@@ -1412,18 +1411,10 @@ export function registerVersionControlTools(
         }
         await assertAgentWriteAllowed(agentAccessGate, ctx, branch, wsPath);
       }
-      // A resolution's content lands on the draft by the merge, not by the
-      // file tools' filesystem: it takes the same pre-disk gate that
-      // filesystem runs (`roles.yaml` must parse, no new role, no unknown
-      // group), handed to the service to ask before the merge.
-      const outcome =
-        resolutions !== undefined
-          ? await ctx.versionControlService.updateBranch(workspaceId, ctx.user, {
-              ...(from !== undefined ? { from } : {}),
-              resolutions,
-              validateWrite: await ctx.getWriteValidator(branch),
-            })
-          : await ctx.versionControlService.updateBranch(workspaceId, ctx.user, from !== undefined ? { from } : {});
+      const outcome = await ctx.versionControlService.updateBranch(workspaceId, ctx.user, {
+        ...(from !== undefined ? { from } : {}),
+        ...(resolutions !== undefined ? { resolutions } : {}),
+      });
       if (outcome.kind !== 'conflicts') return outcome;
       // A conflict answer carries the file on both branches, and a path's
       // name is information too: a file the caller may not read on both is

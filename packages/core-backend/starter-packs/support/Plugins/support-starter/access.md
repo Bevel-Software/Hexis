@@ -8,7 +8,7 @@ read:
 # THIS BLOCK (the body) governs the PLUGIN FOLDER - its skills, tools and
 # manifest. A starter plugin is for the whole team, so everyone may use it
 # and admins change it. To narrow it, replace `everyone` under `read:` with a
-# role from roles.yaml (as `role/<Name>`, so a group of the same name can
+# role (as `role/<Name>`, so a group of the same name can
 # never stand in for it), a group as `group/<Name>`, or a person as
 # `Name <email>`. Keep this block pure YAML; explanations go in `#` lines.
 read:

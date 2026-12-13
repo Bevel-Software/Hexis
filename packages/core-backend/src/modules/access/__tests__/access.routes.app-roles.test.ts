@@ -10,6 +10,7 @@ import type { WorkspaceService } from '../../workspace/index.js';
 import type { AuthService } from '../../auth/index.js';
 import type { VersionControlEventBus, VersionControlService } from '../../version-control/index.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
+import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
 import { createAccessRoutes } from '../access.routes.js';
 import { usersDbDouble } from './users-db-double.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
@@ -37,14 +38,14 @@ afterEach(async () => {
 async function serve(appRoles: { displayName: string; description: string }[]): Promise<string> {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-app-roles-route-'));
   await fs.mkdir(path.join(dir, KB), { recursive: true });
-  await fs.writeFile(path.join(dir, KB, 'roles.yaml'), `roles:\n  Admin:\n    - ${ADMIN.email}\n`, 'utf-8');
+  const rolesGroups = await rolesGroupsOf({ roles: { Admin: [ADMIN.email] } });
   const workspaceDir = dir;
   const workspaceService = {
     getOrCreateForBranch: vi.fn(async () => ({})),
     getWorkspacePath: vi.fn(async () => workspaceDir),
     readFile: vi.fn(async (_id: string, wsRel: string) => fs.readFile(path.join(workspaceDir, wsRel), 'utf-8')),
   } as unknown as WorkspaceService;
-  const accessControl = new AccessControlService(workspaceService, KB, realDisk(), []);
+  const accessControl = new AccessControlService(workspaceService, KB, realDisk(), rolesGroups, []);
   const authService = { getUserById: vi.fn(async () => ADMIN) } as unknown as AuthService;
   const app = express();
   app.use(express.json());
@@ -64,6 +65,7 @@ async function serve(appRoles: { displayName: string; description: string }[]): 
       usersDbDouble([ADMIN]),
       testKbContext({ kbDirName: KB }),
       realDisk(),
+      rolesGroups,
       [],
       appRoles,
     ),
@@ -81,7 +83,7 @@ describe('GET /api/access/roles with roles the app defines', () => {
     expect(res.status).toBe(200);
     const { roles } = (await res.json()) as { roles: Array<{ canonical: string; members: string[]; capability: { description: string } | null }> };
     expect(roles.map((r) => r.canonical)).toEqual(['admin', 'create spaces', 'infrastructure engineer']);
-    expect(roles[1]).toMatchObject({ members: [], capability: { description: INFRA.description } });
+    expect(roles[2]).toMatchObject({ members: [], capability: { description: INFRA.description } });
   });
 
   it('lists only core\'s roles when the app defines none', async () => {

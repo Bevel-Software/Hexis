@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { realDisk } from '../../../__tests__/real-disk.js';
+import { seededRolesGroups, type RolesGroupsSeed } from '../../../__tests__/roles-groups.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { fileURLToPath } from 'node:url';
 
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { VersionControlService } from '../../version-control/index.js';
@@ -11,23 +11,22 @@ import type { AuthUser } from '@bevel-software/platform-shared';
 import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { PushNeedsAgentResolutionError } from '../../../shared/domain-errors.js';
 import type { ITreeWalker } from '../../../shared/fs.contract.js';
+import type { IRolesGroups, MemoryRolesGroupsStore, RolesGroups } from '../../roles-groups/index.js';
 import { AccessControlService } from '../access-control.service.js';
 import {
   UserAccessRemovalService,
   countUserEntriesInAccessText,
-  removeEmailListLines,
   removeUserFromAccessText,
 } from '../user-access-removal.service.js';
 
 const KB = 'knowledge-base';
-const TEMPLATE_BEVELIGNORE = fileURLToPath(new URL('../../../../kb-template/.bevelignore', import.meta.url));
 const ADMIN: AuthUser = { id: 'u-admin', email: 'admin@x.io', name: 'Admin' } as AuthUser;
 const LEE = 'lee@x.io';
 
-// The seeded header comments must survive the edit.
-const ROLES_HEADER = '# Identity → role mapping for access control.\n# only Admins may edit this file.\n';
-const ROLES = `${ROLES_HEADER}roles:\n  Admin:\n    - admin@x.io\n    - lee@x.io\n  Reviewer:\n    - lee@x.io\n    - rev@x.io\n`;
-const GROUPS = `groups:\n  Product:\n    - Lee@x.io\n    - felix@x.io\n  GTM Team:\n    - sara@x.io\n`;
+const SEED: RolesGroupsSeed = {
+  roles: { Admin: ['admin@x.io', LEE], Reviewer: [LEE, 'rev@x.io'] },
+  groups: { Product: [LEE, 'felix@x.io'], 'GTM Team': ['sara@x.io'] },
+};
 const ROOT_ACCESS = '---\nwrite:\n  - Admin\n---\n# The knowledge base\n\n- Lee <lee@x.io> is mentioned in prose\n';
 // Body-governed access.md: the frontmatter governs the file, the body the folder.
 const SALES_ACCESS =
@@ -46,8 +45,8 @@ function stubWorkspace(workspaceDir: string): WorkspaceService {
     getWorkspacePath: async () => workspaceDir,
     getOrCreateForBranch: async () => ({}) as unknown,
     // The real listFiles honours .bevelignore, and the seeded template hides
-    // every access.md and roles.yaml — a scan built on it finds no rule at
-    // all. The service must walk the disk instead, so this stub refuses.
+    // every access.md: a scan built on it finds no rule at all. The service
+    // must walk the disk instead, so this stub refuses.
     listFiles: async () => {
       throw new Error('listFiles honours .bevelignore and must not drive the scan');
     },
@@ -67,10 +66,6 @@ function stubVersionControl(opts: { failCommit?: boolean; pushNeedsResolution?: 
   const locks = new Map<string, AuthUser>();
   const lockRow = (h: AuthUser) => ({ holderUserId: h.id, holderName: h.name });
   const svc = {
-    getLock: async (_w: string, _b: string, p: string) => {
-      const h = locks.get(p);
-      return h ? lockRow(h) : null;
-    },
     acquireLock: async (_w: string, _b: string, p: string, user: AuthUser) => {
       const h = locks.get(p);
       if (h) return { acquired: false, lock: lockRow(h) };
@@ -131,270 +126,169 @@ describe('access-file text helpers', () => {
   });
 });
 
-describe('removeEmailListLines', () => {
-  it('drops the list lines in place and empties a key it leaves bare', () => {
-    const text = '# header\nroles:\n  Admin:\n    - admin@x.io  # owner\n  Ops:\n    - LEE@x.io # temp\n  Empty: []\n';
-    expect(removeEmailListLines(text, LEE)).toBe('# header\nroles:\n  Admin:\n    - admin@x.io  # owner\n  Ops: []\n  Empty: []\n');
-    expect(removeEmailListLines(text, 'nobody@x.io')).toBe(text);
-  });
-});
-
 describe('UserAccessRemovalService', () => {
   let root: string;
   let repo: string;
-  let workspace: WorkspaceService;
+  let rolesGroups: RolesGroups;
+  let store: MemoryRolesGroupsStore;
+
+  const build = async (
+    opts: { seed?: RolesGroupsSeed; vc?: Parameters<typeof stubVersionControl>[0]; disk?: ITreeWalker; rolesGroups?: IRolesGroups; owners?: string[] } = {},
+  ) => {
+    ({ rolesGroups, store } = await seededRolesGroups(opts.seed ?? SEED));
+    const workspace = stubWorkspace(root);
+    const versionControl = stubVersionControl(opts.vc);
+    const access = new AccessControlService(workspace as never, KB, realDisk(), rolesGroups);
+    const service = new UserAccessRemovalService(
+      opts.rolesGroups ?? rolesGroups,
+      workspace,
+      versionControl.svc,
+      access,
+      opts.disk ?? realDisk(),
+      KB,
+      () => DEFAULT_BRANCH,
+      undefined,
+      opts.owners ?? [],
+    );
+    return { service, access, ...versionControl };
+  };
 
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-user-access-removal-'));
     repo = path.join(root, KB);
-    await write(repo, 'roles.yaml', ROLES);
-    await write(repo, 'groups.yaml', GROUPS);
     await write(repo, 'access.md', ROOT_ACCESS);
     await write(repo, 'Sales/access.md', SALES_ACCESS);
-    await write(repo, 'Sales/Plan.md', NODE);
-    // The seeded template's ignore file, verbatim — it hides **/access.md.
-    await write(
-      repo,
-      '.bevelignore',
-      await fs.readFile(TEMPLATE_BEVELIGNORE, 'utf-8'),
-    );
-    workspace = stubWorkspace(root);
+    await write(repo, 'Plan.md', NODE);
+    await write(repo, 'Other.md', '# Nothing about anyone\n');
   });
-
   afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
   const read = (rel: string) => fs.readFile(path.join(repo, rel), 'utf-8');
 
-  function build(versionControl = stubVersionControl(), owners: string[] = ['owner@x.io'], disk: ITreeWalker = realDisk()) {
-    const access = new AccessControlService(workspace as never, KB, realDisk());
-    return {
-      versionControl,
-      service: new UserAccessRemovalService(workspace, versionControl.svc, access, disk, KB, () => DEFAULT_BRANCH, undefined, owners),
-    };
-  }
-
-  it('reports how many places name the address, by kind', async () => {
-    const { service } = build();
-    const report = await service.report('LEE@x.io');
-    expect(report).toEqual({
+  it('reports how many places name the address, by kind, with roles and groups by their address', async () => {
+    const { service } = await build();
+    expect(await service.report('Lee@X.io', ADMIN.email)).toEqual({
       roles: 2,
       groups: 1,
       accessRules: 3,
       fileGrants: 1,
       total: 7,
-      files: ['Sales/Plan.md', 'Sales/access.md', 'groups.yaml', 'roles.yaml'],
+      files: ['Nodes/group/product', 'Nodes/role/admin', 'Nodes/role/reviewer', 'Plan.md', 'Sales/access.md'],
       removable: true,
       blockedReason: null,
       unwritable: [],
     });
   });
 
-  it('reads the candidate files through a bounded pool, not all at once', async () => {
-    // 200 nodes, only one of which names the user. The old unbounded
-    // Promise.all opened every one of them simultaneously — EMFILE on a real
-    // knowledge base, three times per deletion.
-    for (let i = 0; i < 200; i++) {
-      await write(repo, `Bulk/Note-${i}.md`, `---\nnodeType: note\nread:\n  - Product\n---\n# Note ${i}\n`);
-    }
-    await write(repo, 'Bulk/Note-7.md', '---\nnodeType: note\nread:\n  - Lee <lee@x.io>\n---\n# Note 7\n');
-    let inFlight = 0;
-    let peak = 0;
-    const plain = workspace.readFile.bind(workspace);
-    workspace.readFile = async (id: string, wsRel: string) => {
-      peak = Math.max(peak, ++inFlight);
-      try {
-        return await plain(id, wsRel);
-      } finally {
-        inFlight--;
-      }
-    };
-
-    const report = await build().service.report(LEE);
-
-    expect(peak).toBeLessThanOrEqual(16);
-    // Bounding the reads did not lose a file: the one bulk note that names
-    // them is counted, the 199 that do not are not.
-    expect(report.files).toEqual(['Bulk/Note-7.md', 'Sales/Plan.md', 'Sales/access.md', 'groups.yaml', 'roles.yaml']);
-    expect(report.fileGrants).toBe(2);
+  it('names what the acting admin cannot change, before the delete: a file out of their reach, a group the directory wrote', async () => {
+    await write(repo, 'Vault/access.md', '---\n---\nread:\n  - Lee <lee@x.io>\nwrite:\n  - deny Admin\n');
+    await write(repo, 'Vault/Secret.md', '---\nread:\n  - Lee <lee@x.io>\n---\n# Secret\n');
+    const { service } = await build({ seed: { ...SEED, syncedGroups: { Staff: [LEE] }, groupsSource: 'directory' } });
+    const report = await service.report(LEE, ADMIN.email);
+    expect(report.unwritable).toEqual(['Nodes/group/staff', 'Vault/Secret.md']);
+    expect(report.groups).toBe(2);
   });
 
-  it('names the files the acting admin cannot write, before the delete', async () => {
-    const canWrite = vi
-      .spyOn(AccessControlService.prototype, 'canWriteBatchAtRef')
-      .mockImplementation(async (_ws, _ref, _email, paths) => new Map(paths.map((p) => [p, p !== 'Sales/Plan.md'])));
-    try {
-      const { service } = build();
-      const report = await service.report('LEE@x.io', 'admin@x.io');
-      expect(report.unwritable).toEqual(['Sales/Plan.md']);
-      // Judged for the ACTING admin, against every file that names the target.
-      expect(canWrite).toHaveBeenCalledWith(expect.any(String), 'HEAD', 'admin@x.io', report.files);
-    } finally {
-      canWrite.mockRestore();
-    }
+  it('removes the address from the rule files in ONE commit named by the anonymised id, then from roles and groups', async () => {
+    const { service, commits, access } = await build();
+    expect(await access.isAdmin(LEE)).toBe(true);
+    const result = await service.remove(ADMIN, LEE, 'erased-123');
+
+    expect(commits).toEqual([
+      {
+        summary: 'Remove erased account erased-123 from access rules',
+        paths: [`${KB}/Plan.md`, `${KB}/Sales/access.md`],
+        author: ADMIN.email,
+      },
+    ]);
+    expect(commits[0].summary).not.toContain(LEE);
+    expect(countUserEntriesInAccessText(await read('Plan.md'), 'Plan.md', LEE)).toBe(0);
+    expect(countUserEntriesInAccessText(await read('Sales/access.md'), 'Sales/access.md', LEE)).toBe(0);
+    // Prose that mentions the person is not a rule, and stays.
+    expect(await read('access.md')).toBe(ROOT_ACCESS);
+
+    const snapshot = await rolesGroups.current();
+    expect(snapshot.roles.map((r) => r.members)).toEqual([['admin@x.io'], ['rev@x.io']]);
+    expect(snapshot.groups.map((g) => g.members)).toEqual([['felix@x.io'], ['sara@x.io']]);
+    expect(await access.isAdmin(LEE)).toBe(false);
+    // Each changed role and group kept a version saved by the acting admin.
+    expect(store.versionsOf('role', 'reviewer').at(-1)).toMatchObject({ savedBy: ADMIN.id, deleted: false });
+
+    expect(result).toEqual({
+      removedFrom: ['Plan.md', 'Sales/access.md', 'Nodes/role/admin', 'Nodes/role/reviewer', 'Nodes/group/product'],
+      stillNamedIn: [],
+    });
   });
 
-  it('removes the address from all four kinds of file in ONE commit named by the anonymised id', async () => {
-    const { service, versionControl } = build();
-    const before = await read('access.md');
-    const result = await service.remove(ADMIN, LEE, 'deleted-1234');
-
-    expect(versionControl.commits).toHaveLength(1);
-    const [commit] = versionControl.commits;
-    expect(commit.summary).toBe('Remove erased account deleted-1234 from roles, groups and access rules');
-    expect(commit.summary).not.toContain('lee');
-    expect(commit.author).toBe('admin@x.io');
-    expect(commit.paths.sort()).toEqual(
-      ['Sales/Plan.md', 'Sales/access.md', 'groups.yaml', 'roles.yaml'].map((p) => `${KB}/${p}`).sort(),
-    );
-    expect(result.removedFrom.sort()).toEqual(['Sales/Plan.md', 'Sales/access.md', 'groups.yaml', 'roles.yaml']);
-    expect(result.stillNamedIn).toEqual([]);
-
-    expect(await read('roles.yaml')).toBe(`${ROLES_HEADER}roles:\n  Admin:\n    - admin@x.io\n  Reviewer:\n    - rev@x.io\n`);
-    expect(await read('groups.yaml')).toBe('groups:\n  Product:\n    - felix@x.io\n  GTM Team:\n    - sara@x.io\n');
-    expect(await read('access.md')).toBe(before);
-    // The nested access.md the template's .bevelignore hides is really edited.
-    expect(await read('Sales/access.md')).not.toContain('lee@x.io');
-    expect((await service.report(LEE)).total).toBe(0);
-    // No locks left behind.
-    expect(versionControl.locks.size).toBe(0);
+  it('never changes a group the directory wrote, and reports it as still naming the person', async () => {
+    const { service } = await build({ seed: { roles: { Admin: ['admin@x.io'] }, syncedGroups: { Staff: [LEE, 'sam@x.io'] } } });
+    const result = await service.remove(ADMIN, LEE, 'erased-1');
+    expect((await rolesGroups.current()).groups[0].members).toEqual([LEE, 'sam@x.io']);
+    expect(result.stillNamedIn).toContain('Nodes/group/staff');
+    expect(result.removedFrom).toEqual(['Plan.md', 'Sales/access.md']);
   });
 
-  it('counts synced groups but never writes them, reporting the file as still naming the user', async () => {
-    await write(repo, 'synced-groups.yaml', 'groups:\n  Engineering:\n    - lee@x.io\n');
-    const { service, versionControl } = build();
-    expect((await service.report(LEE)).groups).toBe(2);
-    const result = await service.remove(ADMIN, LEE, 'deleted-1');
-    expect(versionControl.commits[0].paths).not.toContain(`${KB}/synced-groups.yaml`);
-    expect(result.stillNamedIn).toEqual(['synced-groups.yaml']);
+  it('cleans every file the admin may write and reports the one they may not', async () => {
+    await write(repo, 'Vault/access.md', '---\n---\nread:\n  - everyone\nwrite:\n  - deny Admin\n');
+    await write(repo, 'Vault/Secret.md', '---\nread:\n  - Lee <lee@x.io>\n---\n# Secret\n');
+    const { service, commits } = await build();
+    const result = await service.remove(ADMIN, LEE, 'erased-2');
+    expect(commits[0].paths).toEqual([`${KB}/Plan.md`, `${KB}/Sales/access.md`]);
+    expect(await read('Vault/Secret.md')).toContain(LEE);
+    expect(result.stillNamedIn).toEqual(['Vault/Secret.md']);
   });
 
-  it('cleans every writable file in ONE commit and reports the one it may not write', async () => {
-    // A grant in a folder that excludes Admin (see #210): the lock gate would
-    // refuse that ONE file, and the cleanup used to abort entirely — leaving
-    // roles.yaml, groups.yaml and the other access.md naming the user too.
-    const canWrite = vi
-      .spyOn(AccessControlService.prototype, 'canWriteBatchAtRef')
-      .mockImplementation(async (_ws, _ref, _email, paths) => new Map(paths.map((p) => [p, p !== 'Sales/Plan.md'])));
-    try {
-      const { service, versionControl } = build();
-      const result = await service.remove(ADMIN, LEE, 'deleted-1');
-
-      expect(versionControl.commits).toHaveLength(1);
-      expect(versionControl.commits[0].paths.sort()).toEqual(
-        ['Sales/access.md', 'groups.yaml', 'roles.yaml'].map((p) => `${KB}/${p}`).sort(),
-      );
-      expect(result.removedFrom.sort()).toEqual(['Sales/access.md', 'groups.yaml', 'roles.yaml']);
-      expect(result.stillNamedIn).toEqual(['Sales/Plan.md']);
-      // The unwritable file is untouched; the rest really were cleaned.
-      expect(await read('Sales/Plan.md')).toBe(NODE);
-      expect(await read('roles.yaml')).not.toContain('lee@x.io');
-      expect(await read('Sales/access.md')).not.toContain('lee@x.io');
-      expect(versionControl.locks.size).toBe(0);
-    } finally {
-      canWrite.mockRestore();
-    }
+  it('refuses the owner and the last Admin, changing nothing', async () => {
+    const { service, commits } = await build({ seed: { roles: { Admin: [LEE], Reviewer: [LEE] } }, owners: ['OWNER@x.io'] });
+    expect(await service.report(LEE)).toMatchObject({ removable: false, blockedReason: expect.stringMatching(/last Admin/) });
+    await expect(service.remove(ADMIN, LEE, 'erased-3')).rejects.toMatchObject({ status: 409, payload: { kind: 'access-removal-blocked' } });
+    await expect(service.assertRemovable('owner@x.io')).rejects.toThrow(/owner stays/);
+    expect(commits).toEqual([]);
+    expect(await read('Plan.md')).toBe(NODE);
+    expect((await rolesGroups.current()).roles[1].members).toEqual([LEE]);
   });
 
-  it('a write check that cannot run reports unknown, and still attempts every file', async () => {
-    const canWrite = vi
-      .spyOn(AccessControlService.prototype, 'canWriteBatchAtRef')
-      .mockRejectedValue(new Error('access tree unreadable'));
-    try {
-      // The dialog must not be told "no unwritable files" when the question
-      // could not be asked at all.
-      expect((await build().service.report(LEE, 'admin@x.io')).unwritable).toBeNull();
-
-      // The pre-check only ever narrows the set; with nothing known, attempt
-      // them all — the lock gate remains the authority.
-      const { service, versionControl } = build();
-      const result = await service.remove(ADMIN, LEE, 'deleted-1');
-      expect(versionControl.commits).toHaveLength(1);
-      expect(result.removedFrom.sort()).toEqual(['Sales/Plan.md', 'Sales/access.md', 'groups.yaml', 'roles.yaml']);
-      expect(result.stillNamedIn).toEqual([]);
-    } finally {
-      canWrite.mockRestore();
-    }
-  });
-
-  it('a null verdict is bootstrap default-allow, not uncertainty', async () => {
-    // GitService.assertCanWriteAtRef default-ALLOWS on the same signal, so
-    // "no file is unwritable" is the answer that matches the gate.
-    const canWrite = vi.spyOn(AccessControlService.prototype, 'canWriteBatchAtRef').mockResolvedValue(null);
-    try {
-      expect((await build().service.report(LEE, 'admin@x.io')).unwritable).toEqual([]);
-    } finally {
-      canWrite.mockRestore();
-    }
-  });
-
-  it('refuses the owner and the last Admin, writing nothing', async () => {
-    const { service, versionControl } = build(stubVersionControl(), ['Lee@x.io']);
-    const report = await service.report(LEE);
-    expect(report.removable).toBe(false);
-    expect(report.blockedReason).toBe('The owner stays in roles and access rules.');
-    await expect(service.remove(ADMIN, LEE, 'deleted-1')).rejects.toMatchObject({ status: 409 });
-
-    const other = build(stubVersionControl(), []);
-    expect((await other.service.report('admin@x.io')).removable).toBe(true);
-    await write(repo, 'roles.yaml', 'roles:\n  Admin:\n    - lee@x.io\n');
-    expect((await other.service.report(LEE)).blockedReason).toMatch(/last Admin/);
-    await expect(other.service.remove(ADMIN, LEE, 'deleted-1')).rejects.toMatchObject({ status: 409 });
-
-    expect(versionControl.commits).toHaveLength(0);
-    expect(other.versionControl.commits).toHaveLength(0);
-    expect(await read('groups.yaml')).toBe(GROUPS);
-  });
-
-  it('a failed commit restores every file and leaves them naming the user', async () => {
-    const { service } = build(stubVersionControl({ failCommit: true }));
-    await expect(service.remove(ADMIN, LEE, 'deleted-1')).rejects.toThrow(/push rejected/);
-    expect(await read('roles.yaml')).toBe(ROLES);
+  it('a failed commit restores every file, and leaves the roles and groups as they were', async () => {
+    const { service } = await build({ vc: { failCommit: true } });
+    await expect(service.remove(ADMIN, LEE, 'erased-4')).rejects.toThrow(/push rejected/);
+    expect(await read('Plan.md')).toBe(NODE);
     expect(await read('Sales/access.md')).toBe(SALES_ACCESS);
-    expect(await service.filesNaming(LEE)).toEqual(['Sales/Plan.md', 'Sales/access.md', 'groups.yaml', 'roles.yaml']);
+    expect((await rolesGroups.current()).roles[0].members).toEqual(['admin@x.io', LEE]);
   });
 
   it('refuses to commit a partial cleanup when a folder cannot be listed', async () => {
     const real = realDisk();
-    const holey = {
-      walkKb: async (...args: Parameters<ITreeWalker['walkKb']>) => {
-        const result = await real.walkKb(...args);
-        return { ...result, holes: [...result.holes, 'Secret'] };
-      },
-    } as unknown as ITreeWalker;
-    const { service, versionControl } = build(stubVersionControl(), ['owner@x.io'], holey);
-    await expect(service.remove(ADMIN, LEE, 'deleted-1')).rejects.toMatchObject({
-      status: 422,
-      message: expect.stringMatching(/could not be read \(Secret\)/),
-    });
-    expect(versionControl.commits).toHaveLength(0);
-    expect(await read('roles.yaml')).toBe(ROLES);
+    const holed: ITreeWalker = { ...real, walkKb: async (dir, listeners) => ({ ...(await real.walkKb(dir, listeners)), holes: ['Locked'] }) } as ITreeWalker;
+    const { service, commits } = await build({ disk: holed });
+    await expect(service.remove(ADMIN, LEE, 'erased-5')).rejects.toMatchObject({ payload: { kind: 'access-removal-incomplete-scan' } });
+    expect(commits).toEqual([]);
+    expect((await rolesGroups.current()).roles[0].members).toContain(LEE);
   });
 
-  it('a failure refreshing clients after the commit still reports the removal as done', async () => {
-    const emit = vi.fn(() => {
-      throw new Error('bus gone');
-    });
-    const versionControl = stubVersionControl();
-    const access = new AccessControlService(workspace as never, KB, realDisk());
-    const service = new UserAccessRemovalService(workspace, versionControl.svc, access, realDisk(), KB, () => DEFAULT_BRANCH, { emit } as never, ['owner@x.io']);
-    const result = await service.remove(ADMIN, LEE, 'deleted-1');
-    expect(versionControl.commits).toHaveLength(1);
-    expect(result.removedFrom.sort()).toEqual(['Sales/Plan.md', 'Sales/access.md', 'groups.yaml', 'roles.yaml']);
-    expect(result.stillNamedIn).toEqual([]);
-    // The refresh really ran after the commit and really threw.
-    expect(emit).toHaveBeenCalledTimes(1);
-    expect(emit.mock.results[0].type).toBe('throw');
-  });
-
-  it('a commit whose push needs resolution is reported as removed, publishing pending', async () => {
-    const { service, versionControl } = build(stubVersionControl({ pushNeedsResolution: true }));
-    const result = await service.remove(ADMIN, LEE, 'deleted-1');
-    expect(versionControl.commits).toHaveLength(1);
+  it('a commit whose push needs resolution is reported as removed, publishing pending, and the roles and groups still change', async () => {
+    const { service } = await build({ vc: { pushNeedsResolution: true } });
+    const result = await service.remove(ADMIN, LEE, 'erased-6');
     expect(result.publishPending).toBe(true);
-    expect(result.removedFrom.sort()).toEqual(['Sales/Plan.md', 'Sales/access.md', 'groups.yaml', 'roles.yaml']);
-    expect(result.stillNamedIn).toEqual([]);
-    expect(await read('roles.yaml')).not.toContain('lee@x.io');
+    expect(result.removedFrom).toContain('Nodes/role/admin');
+    expect((await rolesGroups.current()).roles[0].members).toEqual(['admin@x.io']);
+  });
+
+  it('when the change to roles and groups fails after the commit, the grants are gone and the result names what still holds the address', async () => {
+    const { rolesGroups: real } = await seededRolesGroups(SEED);
+    const failing: IRolesGroups = {
+      current: () => real.current(),
+      onChanged: () => undefined,
+      edit: async () => {
+        throw new Error('the database is down');
+      },
+    };
+    const { service, commits } = await build({ rolesGroups: failing });
+    const result = await service.remove(ADMIN, LEE, 'erased-7');
+    expect(commits).toHaveLength(1);
+    expect(countUserEntriesInAccessText(await read('Sales/access.md'), 'Sales/access.md', LEE)).toBe(0);
+    expect(result.removedFrom).toEqual(['Plan.md', 'Sales/access.md']);
+    expect(result.stillNamedIn).toEqual(['Nodes/group/product', 'Nodes/role/admin', 'Nodes/role/reviewer']);
   });
 });

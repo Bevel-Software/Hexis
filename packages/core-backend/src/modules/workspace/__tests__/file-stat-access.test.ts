@@ -16,7 +16,7 @@ import { VersionControlHooks } from '../../version-control/version-control-hooks
 import { ToolDescriptionNotes } from '../../workspace/agent-access.gate.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
-import { AccessControlService } from '../../access/access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { WorkspaceService } from '../workspace.service.js';

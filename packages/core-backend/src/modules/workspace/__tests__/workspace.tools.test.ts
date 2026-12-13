@@ -3976,16 +3976,14 @@ describe('preflight for moves and deletes', () => {
       expect(await exists(args.src)).toBe(true);
     });
 
-    it('every one of the three platform files gets the same sentence, and the agent never gets the admin restore', async () => {
+    it('each of the two platform files gets the same sentence, and the agent never gets the admin restore', async () => {
       // The agent move tool has no exception: the recovery move is a person's,
       // made as an admin, and an agent is neither.
       const base = await seeded();
-      await fs.writeFile(KB('roles.yaml'), 'roles: {}\n');
       await fs.writeFile(KB('.bevelignore'), '*.tmp\n');
       await fs.writeFile(KB('Misplaced/access.md'), '---\nread: everyone\n---\n');
       const cases: [string, string][] = [
         [KB('access.md'), KB('Sales/access.md')],
-        [KB('roles.yaml'), KB('Sales/roles.yaml')],
         [KB('.bevelignore'), KB('Sales/.bevelignore')],
         // Including the shape of the admin's recovery move: a misplaced
         // access.md into a folder that has none. A person holding the Admin
@@ -4129,10 +4127,9 @@ describe('preflight for moves and deletes', () => {
       expect(await exists(KB('Locked/access.md'))).toBe(true);
     });
 
-    it('the root access.md and roles.yaml are the repository\'s own: refused for everyone, and they stay', async () => {
+    it('the root access.md is the repository\'s own: refused for everyone, and it stays', async () => {
       const base = await seeded();
-      await fs.writeFile(KB('roles.yaml'), 'roles: {}\n');
-      for (const name of ['access.md', 'roles.yaml']) {
+      for (const name of ['access.md']) {
         // The caller here may write and own everything: the refusal is not about who asks.
         expect((await call(base, 'file_stat', { path: KB(name) })).body).toMatchObject({
           managed: true, movable: false, deletable: false,
@@ -4170,7 +4167,7 @@ describe('preflight for moves and deletes', () => {
   describe('what counts as the platform\'s own, and what a move or delete may reach', () => {
     const caseSensitiveDisk = process.platform === 'linux';
 
-    it('roles.yaml is a platform file only at the root; access.md and .bevelignore at any depth; AGENTS.md nowhere', async () => {
+    it('access.md and .bevelignore are platform files at any depth; roles.yaml and AGENTS.md nowhere', async () => {
       const base = await seeded();
       await fs.writeFile(KB('roles.yaml'), 'roles: {}\n');
       await fs.writeFile(KB('Sales/roles.yaml'), 'content');
@@ -4178,7 +4175,9 @@ describe('preflight for moves and deletes', () => {
       await fs.writeFile(KB('Sales/AGENTS.md'), 'content');
       await fs.writeFile(KB('Sales/.bevelignore'), '*.tmp\n');
       const managed = async (p: string) => (await call(base, 'file_stat', { path: KB(p) })).body.managed;
-      expect(await managed('roles.yaml')).toBe(true);
+      // Roles are not a file: a file of that name is content, at the root too.
+      expect(await managed('roles.yaml')).toBe(false);
+      expect((await call(base, 'delete_file', { path: KB('roles.yaml') })).status).toBe(200);
       expect(await managed('Sales/roles.yaml')).toBe(false);
       // The organisation's own conventions file: the guide is served from
       // code, so nothing under this name is the platform's.

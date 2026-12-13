@@ -3,7 +3,6 @@ import { createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { TokenCrypto } from '../../../shared/token-crypto.js';
 import { realFileReaders } from '../../../__tests__/real-readers.js';
-import { makeRolesYamlWriteValidator } from '../../access-model/index.js';
 import { ACCOUNT_DEACTIVATED_MESSAGE } from '../../auth/index.js';
 import { testKbContext, TEST_BRANCH_MODEL } from '../../../__tests__/kb-context.js';
 import { EmbedService, createEmbedSealCrypto, type EmbedConfig } from '../embed.service.js';
@@ -130,9 +129,6 @@ function build(opts: Opts = {}) {
     gitService as never,
     accountLinks as never,
     realFileReaders(),
-    // The real gate: the property under test is that an embed write cannot
-    // put on disk what the app's editor would refuse.
-    makeRolesYamlWriteValidator(KB),
     opts.sealCipher ?? createEmbedSealCrypto(embedConfig.jwtSecret),
     opts.resolveNodeId ?? null,
   );
@@ -953,13 +949,6 @@ describe('EmbedService: proposing as a non-writer', () => {
   });
 });
 
-/**
- * The embed writes through `workspaceService.writeFile`, which puts bytes on
- * disk with no gate of its own — the app's editor and the agent tools write
- * through a filesystem that refuses a `roles.yaml` that would not parse. The
- * embed asks that same gate first, so a chat cannot commit what the app
- * would refuse.
- */
 describe('EmbedService: a switched-off account', () => {
   it('reads, saves and proposes nothing on a token minted for it, and is told why', async () => {
     const { service, workspaceService, versionControlService } = build({ active: false });
@@ -1018,39 +1007,13 @@ describe('EmbedService: who is looking through a token', () => {
   });
 });
 
-describe('EmbedService: the roles.yaml write gate', () => {
-  const ROLES = `${KB}/roles.yaml`;
-  const VALID = 'roles:\n  Admin:\n    - a@x.eu\n';
-
-  it('refuses to save a roles.yaml that would not parse, writing nothing and taking no lock', async () => {
-    const { service, workspaceService, versionControlService } = build({ files: { [ROLES]: VALID } });
+describe('EmbedService: a file of the old roles name', () => {
+  it('is saved like any other file: its content is not checked', async () => {
+    const ROLES = `${KB}/roles.yaml`;
+    const { service, workspaceService } = build({ files: { [ROLES]: 'roles:\n  Admin:\n    - a@x.eu\n' } });
     const { token } = await service.mintForUser({ userId: USER.id, reference: 'roles.yaml' });
-    await expect(service.save(token, 'roles: [oops')).rejects.toMatchObject({ status: 422, payload: { kind: 'roles-yaml-invalid' } });
-    expect(workspaceService.writeFile).not.toHaveBeenCalled();
-    expect(versionControlService.acquireLock).not.toHaveBeenCalled();
-    expect(versionControlService.releaseLock).not.toHaveBeenCalled();
-  });
-
-  it('refuses to propose a roles.yaml that would not parse, before any branch is made', async () => {
-    const { service, workspaceService, versionControlService } = build({
-      canWrite: false,
-      files: { [ROLES]: VALID },
-    });
-    const { token } = await service.mintForUser({ userId: USER.id, reference: 'roles.yaml' });
-    await expect(service.propose(token, 'roles: [oops')).rejects.toMatchObject({ status: 422, payload: { kind: 'roles-yaml-invalid' } });
-    expect(versionControlService.createBranch).not.toHaveBeenCalled();
-    expect(workspaceService.writeFile).not.toHaveBeenCalled();
-    expect(versionControlService.commitChanges).not.toHaveBeenCalled();
-  });
-
-  it('saves a roles.yaml that parses, and any other file untouched by the gate', async () => {
-    const { service, workspaceService } = build({ files: { [ROLES]: VALID, [WS]: PAGE } });
-    const roles = await service.mintForUser({ userId: USER.id, reference: 'roles.yaml' });
-    await service.save(roles.token, `${VALID}  Editor:\n    - e@x.eu\n`);
-    expect(workspaceService.writeFile).toHaveBeenCalledWith(encodeURIComponent(BRANCH), ROLES, expect.any(String));
-    const page = await service.mintForUser({ userId: USER.id, reference: REPO });
-    await service.save(page.token, 'roles: [oops');
-    expect(workspaceService.writeFile).toHaveBeenCalledWith(encodeURIComponent(BRANCH), WS, 'roles: [oops');
+    await service.save(token, 'roles: [oops');
+    expect(workspaceService.writeFile).toHaveBeenCalledWith(encodeURIComponent(BRANCH), ROLES, 'roles: [oops');
   });
 });
 

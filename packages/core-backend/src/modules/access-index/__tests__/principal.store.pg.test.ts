@@ -168,4 +168,37 @@ describe.skipIf(!PG_ADMIN_URL)('access index', () => {
       expect(await grants.forPrincipal(who.id)).toEqual([]);
     });
   });
+
+  describe('what the index of roles and groups is written with', () => {
+    it('makes many people at once, each once, and more than one statement holds', async () => {
+      const emails = Array.from({ length: 1203 }, (_, i) => `many-${i}@x.io`);
+      const known = await store.ensure({ kind: 'person', email: 'many-7@x.io' });
+      const ids = await store.ensurePeople([...emails, 'MANY-7@x.io']);
+      expect(new Set(ids).size).toBe(1203);
+      expect(ids).toContain(known.id);
+      expect([...(await store.ensurePeople(emails))].sort()).toEqual([...ids].sort());
+      const team = await store.ensure({ kind: 'group', name: 'Many' });
+      await store.setMembers(team.id, ids);
+      expect(await store.membersOf(team.id)).toHaveLength(1203);
+      await store.remove(team.id);
+    });
+
+    it('takes a principal out with its memberships, and then the people nothing names, keeping one a rule names', async () => {
+      const [folder, rules] = await Promise.all(['h', 'access.md'].map(async (name) => (await db.insert(nodes).values({ kind: 'file', name }).returning({ id: nodes.id }))[0].id));
+      const crew = await store.ensure({ kind: 'group', name: 'Crew' });
+      const [inCrew, inRule] = await store.ensurePeople(['in-crew@x.io']).then(async ([a]) => [a, (await store.ensure({ kind: 'person', email: 'in-rule@x.io' })).id]);
+      await store.setMembers(crew.id, [inCrew]);
+      await grants.replaceForSource(rules, [{ nodeId: folder, principalId: inRule, verb: 'read' }]);
+      expect((await store.ofKind('group')).map((g) => g.name)).toContain('Crew');
+
+      await store.remove(crew.id);
+      expect(await store.find({ kind: 'group', name: 'Crew' })).toBeNull();
+      await store.dropUnusedPeople();
+      expect(await store.find({ kind: 'person', email: 'in-crew@x.io' })).toBeNull();
+      expect((await store.find({ kind: 'person', email: 'in-rule@x.io' }))?.id).toBe(inRule);
+      // Everyone left is in a group or named by a rule.
+      const [left] = (await db.execute(sql`select count(*)::int as n from principals p where p.kind = 'person' and not exists (select 1 from principal_members m where m.member_id = p.id) and not exists (select 1 from access_grants g where g.principal_id = p.id)`)).rows;
+      expect(left).toEqual({ n: 0 });
+    });
+  });
 });

@@ -15,6 +15,7 @@ import type { VersionControlEventBus } from '../../version-control/event-bus.js'
 import { createAccessRoutes } from '../access.routes.js';
 import { usersDbDouble } from './users-db-double.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { rolesGroupsOf, type RolesGroupsSeed } from '../../../__tests__/roles-groups.js';
 
 /**
  * `GET /api/access/admins`: who the admins are, for anyone signed in. It
@@ -26,28 +27,15 @@ import { testKbContext } from '../../../__tests__/kb-context.js';
 const KB = 'knowledge-base';
 const MEMBER = { id: 'u-lena', email: 'lena@acme.com', name: 'Lena Park' };
 
-const ROLES = `roles:
-  Admin:
-    - sam.ortiz@acme.com
-    - group:Ops
-  Sales:
-    - felix@acme.com
-`;
-
-const GROUPS = `groups:
-  Ops:
-    - dana@acme.com
-    - sam.ortiz@acme.com
-  Product:
-    - priya@acme.com
-`;
+const ROLES = { Admin: ['sam.ortiz@acme.com', 'group:ops'], Sales: ['felix@acme.com'] };
+const GROUPS = { Ops: ['dana@acme.com', 'sam.ortiz@acme.com'], Product: ['priya@acme.com'] };
 
 const tmpDirs: string[] = [];
 
 async function makeHarness(
   opts: {
-    roles?: string;
-    groups?: string;
+    roles?: RolesGroupsSeed['roles'];
+    groups?: RolesGroupsSeed['groups'];
     signedIn?: boolean;
     deploymentAdmins?: string[];
     accounts?: { email: string; name?: string; deactivatedAt?: Date | null }[];
@@ -55,10 +43,8 @@ async function makeHarness(
 ): Promise<{ server: Server; baseUrl: string }> {
   const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-admins-route-'));
   tmpDirs.push(workspaceDir);
-  const repoDir = path.join(workspaceDir, KB);
-  await fs.mkdir(repoDir, { recursive: true });
-  await fs.writeFile(path.join(repoDir, 'roles.yaml'), opts.roles ?? ROLES, 'utf-8');
-  await fs.writeFile(path.join(repoDir, 'groups.yaml'), opts.groups ?? GROUPS, 'utf-8');
+  await fs.mkdir(path.join(workspaceDir, KB), { recursive: true });
+  const rolesGroups = await rolesGroupsOf({ roles: opts.roles ?? ROLES, groups: opts.groups ?? GROUPS });
 
   const workspaceService = {
     getOrCreateForBranch: vi.fn(async () => ({})),
@@ -68,7 +54,7 @@ async function makeHarness(
   // The real resolver: the admins read is its own membership answer. Nobody
   // signed in here is an Admin, so nobody may read the roster either.
   const deploymentAdmins = opts.deploymentAdmins ?? ['Owner@Acme.com'];
-  const accessControl = new AccessControlService(workspaceService, KB, new NodeFs(), deploymentAdmins);
+  const accessControl = new AccessControlService(workspaceService, KB, new NodeFs(), rolesGroups, deploymentAdmins);
   const authService = { getUserById: vi.fn(async () => MEMBER) } as unknown as AuthService;
   const db = usersDbDouble(
     opts.accounts ?? [
@@ -98,6 +84,7 @@ async function makeHarness(
       db,
       testKbContext({ kbDirName: KB }),
       new NodeFs(),
+      rolesGroups,
       deploymentAdmins,
     ),
   );
@@ -146,26 +133,15 @@ describe('GET /api/access/admins', () => {
     for (const admin of body.admins) expect(Object.keys(admin).sort()).toEqual(['email', 'name']);
   });
 
-  it('answers only the deployment admins when roles.yaml does not parse, as the resolver does', async () => {
-    const h = await makeHarness({ roles: 'roles:\n  Admin: not-a-list\n' });
-    server = h.server;
-    const body = (await (await fetch(`${h.baseUrl}/api/access/admins`)).json()) as { admins: unknown[] };
-    expect(body.admins).toEqual([{ name: 'owner@acme.com', email: 'owner@acme.com' }]);
-  });
-
-  it('answers only the deployment admins when the resolver rejects roles.yaml the editing model would read', async () => {
-    // A role named with the reserved plugin prefix: the resolver refuses the
-    // whole file, so nobody in it is an Admin — and nobody is listed as one.
-    const h = await makeHarness({
-      roles: 'roles:\n  Admin:\n    - sam.ortiz@acme.com\n    - group:Ops\n  plugin/x:\n    - felix@acme.com\n',
-    });
+  it('answers only the deployment admins in a deployment with no roles saved', async () => {
+    const h = await makeHarness({ roles: {}, groups: {} });
     server = h.server;
     const body = (await (await fetch(`${h.baseUrl}/api/access/admins`)).json()) as { admins: unknown[] };
     expect(body.admins).toEqual([{ name: 'owner@acme.com', email: 'owner@acme.com' }]);
   });
 
   it('does not count the members of a GROUP named Admin, as the resolver does not', async () => {
-    const h = await makeHarness({ groups: 'groups:\n  Admin:\n    - priya@acme.com\n' });
+    const h = await makeHarness({ roles: { Admin: ['sam.ortiz@acme.com'] }, groups: { Admin: ['priya@acme.com'] } });
     server = h.server;
     const text = await (await fetch(`${h.baseUrl}/api/access/admins`)).text();
     expect(text).not.toContain('priya');

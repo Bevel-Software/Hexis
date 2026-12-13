@@ -81,7 +81,6 @@ function makeRunner(
     templateDir: path.join(root, 'template'),
     defaultBranch: () => DEFAULT_BRANCH,
     protectedBranches: () => PROTECTED,
-    seedAdminEmails: ['admin@example.com'],
     steps,
     buildSeedTree: async (dir: string) => {
       await fs.writeFile(path.join(dir, 'seeded.md'), 'from template', 'utf8');

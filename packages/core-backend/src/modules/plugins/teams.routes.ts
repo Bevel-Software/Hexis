@@ -17,8 +17,8 @@ import type { IPluginIndexService, PluginCatalogEntry } from './plugins.contract
 /**
  * What one team can use, by id — the Library's "Your teams" lens.
  *
- * A team is a group from the active group source (`groups.yaml`, or the
- * IdP-synced file), and what it can use is what being IN it lets a person
+ * A team is a group that counts under the groups source (the manual groups,
+ * or the directory's), and what it can use is what being IN it lets a person
  * read: the plugins whose rules admit the group, the skills those plugins
  * link or hold, a shared skill whose own folder names the group, the tools
  * declared in an admitted plugin. The verdict is the resolver's own
@@ -129,7 +129,7 @@ export function createTeamsRoutes(
       // customer a group of their own would otherwise show every member the
       // whole roster, even though the slices of groups they are not in come
       // back empty.
-      const listed = await accessControl.visibleGroups(wsId, email, groups);
+      const listed = await accessControl.visibleGroups(email, groups);
 
       const teams: TeamAccess[] = [
         slice(EVERYONE_TEAM, await accessControl.canReadAsEveryoneBatch(wsId, probes)),

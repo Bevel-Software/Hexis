@@ -20,6 +20,17 @@ export type {
   UpsertFileResult,
 } from './nodes.contract.js';
 export { NodeRefusedError, assertNodePath, nodePathProblem } from './node-path.js';
+// Nodes outside any space: their addresses, and the kinds that can be addressed.
+export {
+  AddressableKinds,
+  NODE_ADDRESS_ROOT,
+  nodeAddress,
+  parseNodeAddress,
+  type AddressableKind,
+  type ListedNode,
+  type NodeAddress,
+  type NodeCaller,
+} from './node-addresses.js';
 export { DbNodeStore } from './node.store.js';
 export { DbNodeVersionStore } from './node-version.store.js';
 export { DbEdgeStore } from './edge.store.js';

@@ -14,7 +14,7 @@
  * HOW THE PACK LANDS. As ONE commit on the default branch, authored by the
  * admin who chose it ("Add starter pages and skills for Sales"), through the
  * platform's own multi-file write: `LockingFilesystem.writeFiles`, the batch
- * the roles admin and the synced-groups writer use. It takes every path's
+ * a group rename uses. It takes every path's
  * lock, writes, commits the set as one change and pushes it, and the
  * protected branch's write gate applies to it as to any write — which an
  * admin passes, as the root's `write: Admin` says. Nothing is overwritten: a

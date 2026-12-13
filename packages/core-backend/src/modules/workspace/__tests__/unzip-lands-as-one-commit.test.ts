@@ -269,7 +269,6 @@ async function startTools(
     versionControlService: lockTable.vcs,
     events: {} as never,
     getFilesystem: async () => lockingFs,
-    getWriteValidator: async () => async () => undefined,
   });
   const router = express.Router();
   extractor = new WorkerDocumentExtractor();
@@ -672,10 +671,10 @@ describe.each(doors)('an archive the person cannot read, extracted through %s', 
   });
 });
 
-describe.each(doors)('an archive extracted through %s that carries a file read by its fixed name at the root', (_door, start) => {
+describe.each(doors)('an archive extracted through %s that carries a file of a name the roles and groups once had', (_door, start) => {
   beforeEach(() => seed(BRANCH, DRAFT_TREE));
 
-  it.each(['roles.yaml', 'groups.yaml', 'synced-groups.yaml'])('is refused whole when it carries %s, and lands nothing', async (name) => {
+  it.each(['roles.yaml', 'groups.yaml', 'synced-groups.yaml'])('lands %s at the root as content, with the rest, in one commit', async (name) => {
     const unzip = await start();
     const zip = new AdmZip();
     zip.addFile('Finance/notes.md', Buffer.from('# Notes\n'));
@@ -685,16 +684,13 @@ describe.each(doors)('an archive extracted through %s that carries a file read b
 
     const res = await unzip({ path: `${KB}/Finance/root-drop.zip`, destination: KB });
 
-    expect(res.status).toBe(422);
-    expect(((await res.json()) as { error: string }).error).toBe(
-      `${name} never comes from an archive: edit the file itself, where the change is checked. Nothing in the archive was landed.`,
-    );
-    expect(await commitCount()).toBe(before);
-    expect(await exists('Finance/notes.md')).toBe(false);
+    expect(res.status).toBe(200);
+    expect(await commitCount()).toBe(before + 1);
+    expect((await filesOfHead()).sort()).toEqual(['Finance/notes.md', name].sort());
     expect(lockTable.held.size).toBe(0);
   });
 
-  it('lands a file of one of those names below the root, where the platform does not read it, as content', async () => {
+  it('lands a file of one of those names below the root as content too', async () => {
     const unzip = await start();
     const zip = new AdmZip();
     zip.addFile('roles.yaml', Buffer.from('just a page\n'));

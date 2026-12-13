@@ -502,6 +502,19 @@ export const CORE_SETTINGS: SettingDef[] = [
     internal: true,
     validate: (v) => (/^\S+ \d+$/.test(v) ? null : 'A claim is a user id and a time.'),
   },
+  {
+    /**
+     * Where the deployment's groups come from: `manual` (admins make them in
+     * the app) or `directory` (the directory sync writes them). Absent means
+     * `manual`. Written by the roles and groups store in the same transaction
+     * as the groups it goes with (`modules/roles-groups`), and read there, so
+     * it is declared here only to be a known setting.
+     */
+    key: 'groupsSource',
+    section: 'sign-in',
+    internal: true,
+    validate: (v) => (v === 'manual' || v === 'directory' ? null : 'Groups come from "manual" or "directory".'),
+  },
 ];
 
 /**

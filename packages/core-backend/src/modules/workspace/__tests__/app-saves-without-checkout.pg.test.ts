@@ -489,7 +489,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
   );
 
   it(
-    'has a file taken out of its request, and its roles file put back when the request is applied, by commits made with no checkout',
+    'has a file taken out of its request by a commit made with no checkout, and is applied with no checkout and no commit put on it first',
     async () => {
       const p = await startPlatform();
       const draft = 'admin/declined';
@@ -512,13 +512,14 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       expect(await git('log', '-1', '--format=%s|%ae', draft)).toBe(`Revert KnowledgeBase/Guide.md (declined in change request #${opened.number})|admin@example.com`);
       expect((await p.call('GET', file('KnowledgeBase/Guide.md'))).body.content).toBe('# Guide\n\nAs committed.\n');
 
-      // The draft changes the roles file, which never changes through a request: applying puts the target's back first.
+      // The draft changes a file of the name the roles once had. It is a file like any other: applying
+      // the request lands it, and puts no commit of its own on the draft first.
       const roles = await git('show', 'main:roles.yaml');
       await p.core.workspaceService.writeFile(ws, 'roles.yaml', `${roles}\n# changed on the draft\n`, { author: { email: 'admin@example.com', name: 'Admin' } });
       await p.tool('merge_change_request', { number: opened.number });
-      expect(await git('show', 'main:roles.yaml')).toBe(roles);
+      expect(await git('show', 'main:roles.yaml')).toBe(`${roles}\n# changed on the draft`);
       expect(await git('show', 'main:KnowledgeBase/Keep.md')).toBe('# Keep');
-      expect(await git('log', '--format=%s', 'main')).toContain('Preserve official roles.yaml (not editable via change request)');
+      expect(await git('log', '--format=%s', 'main')).not.toContain('Preserve official roles.yaml (not editable via change request)');
 
       // None of it asked for a checkout of the draft.
       expect(made.mock.calls.map(([branch]) => branch)).not.toContain(draft);

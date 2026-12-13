@@ -1,17 +1,9 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import type { LocalFilesystem } from '@mastra/core/workspace';
 import type { IVersionControlService } from '@bevel-software/platform-shared';
 import { LockingFilesystem, ReadOnlyFilesystem } from '../kb-fs/index.js';
-import type { WriteValidator } from '../kb-fs/index.js';
-import {
-  makeAgentRolesYamlWriteValidator,
-  ROLES_YAML_BASENAME,
-} from '../access-model/index.js';
-import type { ICreatorAccess, GroupsIndex } from '../access-model/index.js';
+import type { ICreatorAccess } from '../access-model/index.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { LockingFilesystemContext } from '../kb-fs/index.js';
-import { isAbsence } from '../../shared/fs.contract.js';
 import { assertBranchProvided } from '../../shared/domain-errors.js';
 import { branchForWorkspaceId, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
@@ -25,7 +17,7 @@ export interface ToolContextDeps {
   workspaceService: WorkspaceService;
   versionControlService: IVersionControlService;
   events: VersionControlEventBus;
-  /** KB dir name — used to recognise (and validate) writes to `roles.yaml`. */
+  /** The name of the repository's folder in a workspace. */
   kbDirName: string;
   /**
    * Creator read-grant planner, threaded into the LockingFilesystem so agent
@@ -33,15 +25,6 @@ export interface ToolContextDeps {
    * `modules/access/creator-access`).
    */
   creatorAccess: ICreatorAccess;
-  /**
-   * The resolver's active-group-source loader (`loadActiveGroups` in
-   * `modules/access`), injected so an agent's `roles.yaml` write adding a
-   * `- group:<Name>` entry is checked against the groups on that branch.
-   * Absent → group entries go unchecked.
-   */
-  loadActiveGroups?: (
-    read: (filename: string) => Promise<string | null>,
-  ) => Promise<{ groups: GroupsIndex; sourceFile: string; health: { ok: boolean } }>;
   /**
    * Saves of a draft with no checkout, held in the database until a bundle
    * commits them: where its writes land (`StoreLockingFilesystem`). Absent,
@@ -55,16 +38,6 @@ export interface ToolContextDeps {
      */
     writerFor(workspaceId: string, lock: LockingFilesystemContext): Promise<LocalFilesystem | null>;
   };
-}
-
-/** A file's text, or null when it does not exist. Any other failure throws. */
-async function readTextIfExists(absolutePath: string): Promise<string | null> {
-  try {
-    return await fs.readFile(absolutePath, 'utf-8');
-  } catch (err) {
-    if (isAbsence(err)) return null;
-    throw err;
-  }
 }
 
 export type ResolveToolContext = (
@@ -102,53 +75,6 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
     if ('refused' in acting) throw new ToolError(acting.refused, 401);
     const { user } = acting;
 
-    const { loadActiveGroups } = deps;
-    const validatorCache = new Map<string, WriteValidator>();
-    /**
-     * The agent's pre-disk `roles.yaml` gate for `branch`'s workspace
-     * (cached): refuses a write that would leave the file unparseable (an
-     * app-wide admin lockout), that creates a role, or that adds a
-     * `- group:` entry naming no group — agents manage membership; roles are
-     * pre-set. ONE gate for every agent write to the workspace: the file
-     * tools take it before a byte lands, and `update_branch` takes it for a
-     * resolution's content before the merge.
-     */
-    const getWriteValidator = async (branch: string): Promise<WriteValidator> => {
-      assertBranchProvided(branch);
-      const cached = validatorCache.get(branch);
-      if (cached) return cached;
-      // A draft with no checkout is read now from the repository with its
-      // saves; any other from its checkout, made if it is missing.
-      const fromStore = deps.draftWrites ? await deps.workspaceService.storeWritePlaceOf(workspaceIdForBranch(branch)) : null;
-      let readAt: (file: string) => Promise<string | null>;
-      if (fromStore) {
-        readAt = async (file) => {
-          try {
-            return await (await fromStore.read.files()).readTextFile(path.join(fromStore.repoDir, file));
-          } catch (err) {
-            if (isAbsence(err)) return null;
-            throw err;
-          }
-        };
-      } else {
-        const ws = await deps.workspaceService.getOrCreateForUser(user, branch);
-        const basePath = await deps.workspaceService.getWorkspacePath(ws.id);
-        readAt = (file) => readTextIfExists(path.join(basePath, deps.kbDirName, file));
-      }
-      const validator = makeAgentRolesYamlWriteValidator(
-        deps.kbDirName,
-        () => readAt(ROLES_YAML_BASENAME),
-        loadActiveGroups &&
-          (async () => {
-            // A source that exists but cannot be read leaves group entries
-            // unchecked rather than refusing every one.
-            const active = await loadActiveGroups((file) => readAt(file));
-            return active.health.ok ? active : null;
-          }),
-      );
-      validatorCache.set(branch, validator);
-      return validator;
-    };
     const fsCache = new Map<string, LocalFilesystem>();
     const getFilesystem = async (branch: string): Promise<LocalFilesystem> => {
       // THE choke point: every knowledge-base tool resolves its workspace
@@ -167,7 +93,6 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
       assertBranchProvided(branch);
       const cached = fsCache.get(branch);
       if (cached) return cached;
-      // (The write validator below is built through `getWriteValidator`.)
       // A draft with no checkout: its writes are saves held in the database
       // and its reads are of the repository with its saves; no checkout is made.
       if (deps.draftWrites) {
@@ -182,7 +107,6 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
                 branch: branchForWorkspaceId(workspaceId),
                 user,
                 kbDirName: deps.kbDirName,
-                validateWrite: await getWriteValidator(branch),
                 creatorAccess: deps.creatorAccess,
               })
             : await fromStore.read.reader();
@@ -204,10 +128,6 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
                 branch: branchForWorkspaceId(workspaceId),
                 user,
                 kbDirName: deps.kbDirName,
-                // The agent's pre-disk roles.yaml gate (`getWriteValidator`):
-                // the file tools and `update_branch`'s resolutions take the
-                // same one.
-                validateWrite: await getWriteValidator(branch),
                 creatorAccess: deps.creatorAccess,
                 // A batch answers once committed here, as a single file's write does; the commit queue pushes it.
                 queueBatchPush: true,
@@ -256,7 +176,6 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
       events: deps.events,
       getFilesystem,
       getReadFilesystem,
-      getWriteValidator,
     };
   };
 }

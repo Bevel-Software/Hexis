@@ -123,7 +123,7 @@ function dirOf(repoRelPath: string): string {
 /**
  * `ParsedEntry` → wire principal. The canonical built-in `everyone` role
  * becomes its own kind rather than a role named "everyone": it is not a
- * roles.yaml role, it has no members to look up, and the UI says "Everyone"
+ * role anyone saved, it has no members to look up, and the UI says "Everyone"
  * about it — collapsing it here keeps that decision out of three renderers.
  */
 function toPrincipal(entry: ParsedEntry): DeclarationPrincipal {

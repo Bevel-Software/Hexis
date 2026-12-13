@@ -12,7 +12,7 @@ import type { AuthService } from '../../auth/auth.service.js';
 import type { VersionControlService } from '../../version-control/version-control.service.js';
 import type { VersionControlEventBus } from '../../version-control/event-bus.js';
 import { usersDbDouble } from './users-db-double.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import {
   ADMIN_ROOT_WRITE_MESSAGE,
   AccessMutationError,
@@ -190,11 +190,11 @@ describe('Admin write floor at the repository root', () => {
       });
     });
 
-    it('holdsAdminRootWrite is true for an Admin member and the deployment owner only', async () => {
+    it('isAdmin is true for an Admin member and the deployment owner only', async () => {
       const svc = service();
-      expect(await svc.holdsAdminRootWrite(WS, ADMIN)).toBe(true);
-      expect(await svc.holdsAdminRootWrite(WS, OWNER)).toBe(true);
-      expect(await svc.holdsAdminRootWrite(WS, ENGINEER)).toBe(false);
+      expect(await svc.isAdmin(ADMIN)).toBe(true);
+      expect(await svc.isAdmin(OWNER)).toBe(true);
+      expect(await svc.isAdmin(ENGINEER)).toBe(false);
     });
 
     it('gives the spaces capability to an Admin, the deployment owner and a holder of "Create Spaces", directly or through a group', async () => {
@@ -207,14 +207,14 @@ describe('Admin write floor at the repository root', () => {
       await write(repo, 'groups.yaml', `groups:\n  Editors:\n    - ${GROUPED}\n  Create Spaces:\n    - named@bevel.software\n`);
       const svc = service();
       for (const who of [ADMIN, OWNER, ENGINEER, GROUPED]) {
-        expect(await svc.holdsCapability(WS, who, 'manage-spaces')).toBe(true);
+        expect(await svc.holdsCapability(who, 'manage-spaces')).toBe(true);
       }
       // A role of another name, a group that only shares the role's name, and a stranger hold nothing.
       for (const who of ['other@bevel.software', 'named@bevel.software', 'nobody@bevel.software']) {
-        expect(await svc.holdsCapability(WS, who, 'manage-spaces')).toBe(false);
+        expect(await svc.holdsCapability(who, 'manage-spaces')).toBe(false);
       }
       // The role opens spaces and nothing of Admin's.
-      expect(await svc.holdsCapability(WS, ENGINEER, 'manage-roles')).toBe(false);
+      expect(await svc.holdsCapability(ENGINEER, 'manage-roles')).toBe(false);
     });
   });
 

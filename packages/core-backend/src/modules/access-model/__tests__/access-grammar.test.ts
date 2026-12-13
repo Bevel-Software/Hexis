@@ -5,11 +5,12 @@ import {
   registerAccessFrontmatterExtensions,
   accessFrontmatterExtensionList,
   parseOwnAccessEntries,
-  parseRolesYaml,
   parseAccessEntry,
   mergeGroupsIntoRoles,
+  roleNameProblem,
+  rolesIndexOf,
 } from '../access-grammar.js';
-import { parseGroupsFile, unsafeNameReason } from '../group-files.js';
+import { groupMemberProblem, groupNameProblem, unsafeNameReason } from '../group-names.js';
 
 describe('principal spellings — a bare name is the role, group/<Name> the group', () => {
   it('parses group/<Name> into the canonical group token, spacing normalised', () => {
@@ -21,27 +22,60 @@ describe('principal spellings — a bare name is the role, group/<Name> the grou
   });
 
   it('reserves the group/ prefix for roles and groups alike', () => {
-    const roles = parseRolesYaml('roles:\n  Admin:\n    - a@x.io\n  group/Ops:\n    - b@x.io\n');
-    expect(roles.ok).toBe(false);
-    if (!roles.ok) expect(roles.errors.join(' ')).toMatch(/reserved 'group\/' prefix/);
+    expect(roleNameProblem('group/Ops')).toMatch(/cannot start with 'group\/'/);
+    expect(roleNameProblem('role/Ops')).toMatch(/cannot start with 'role\/'/);
     expect(unsafeNameReason('group/Ops')).toMatch(/group\//);
+    expect(groupNameProblem('role/Ops')).toMatch(/role\//);
+  });
+
+  it('a role is named by a name that is not empty and not a built-in word; a group by one that is also safe to write', () => {
+    expect(roleNameProblem('Usage Manager')).toBeNull();
+    expect(roleNameProblem('  ')).toBe('a role needs a name');
+    expect(roleNameProblem('Everyone')).toMatch(/special meaning/);
+    expect(groupNameProblem('GTM Team')).toBeNull();
+    expect(groupNameProblem('everyone')).toMatch(/reserved name/);
+    for (const unsafe of ['', 'Bad<Name>', '-lead', 'a: b', 'Dev #ops', 'two\nlines']) expect(groupNameProblem(unsafe), unsafe).not.toBeNull();
+  });
+
+  it('a group member is a person\'s address, never the token a role names a group with', () => {
+    expect(groupMemberProblem(' Lee@X.io ')).toBeNull();
+    expect(groupMemberProblem('not-an-address')).toBe('is not an email address');
+    expect(groupMemberProblem('group:lee@x.io')).toMatch(/groups cannot contain other groups/);
+  });
+
+  it('the index of roles is forgiving: an entry that is no address, or a second role of one name, is left out', () => {
+    const index = rolesIndexOf([
+      { displayName: 'Admin', emails: [' Admin@X.io ', 'not-an-address'], groupRefs: ['ops'] },
+      { displayName: 'admin', emails: ['second@x.io'], groupRefs: [] },
+    ]);
+    expect([...index.byCanonical.get('admin')!.emails]).toEqual(['admin@x.io']);
+    expect(index.byEmail.has('second@x.io')).toBe(false);
   });
 
   it('merging keeps the bare key for the role and registers group/ for every group', () => {
-    const parsed = parseRolesYaml('roles:\n  Admin:\n    - admin@x.io\n');
-    if (!parsed.ok) throw new Error('roles');
-    const groups = parseGroupsFile('groups:\n  Admin:\n    - mallory@x.io\n  Sales:\n    - sam@x.io\n', 'groups.yaml');
-    if (!groups.ok) throw new Error('groups');
-    const warnings = mergeGroupsIntoRoles(parsed.index, groups.groups, 'groups.yaml');
-    const idx = parsed.index.byCanonical;
+    const index = rolesIndexOf([{ displayName: 'Admin', emails: ['admin@x.io'], groupRefs: [] }]);
+    const groups = new Map([
+      ['admin', { displayName: 'Admin', emails: new Set(['mallory@x.io']) }],
+      ['sales', { displayName: 'Sales', emails: new Set(['sam@x.io']) }],
+    ]);
+    const warnings = mergeGroupsIntoRoles(index, groups);
+    const idx = index.byCanonical;
     expect(idx.get('admin')?.kind).toBe('role');
     expect(idx.get('role/admin')).toBe(idx.get('admin'));
     expect(idx.get('group/admin')?.kind).toBe('group');
     expect(idx.get('sales')?.kind).toBe('group');
     expect(idx.get('group/sales')).toBe(idx.get('sales'));
     // The group's member holds only the group's keys, never the role's.
-    expect([...(parsed.index.byEmail.get('mallory@x.io') ?? [])]).toEqual(['group/admin']);
-    expect(warnings.join(' ')).toMatch(/resolves to the ROLE; use 'group\/admin'/);
+    expect([...(index.byEmail.get('mallory@x.io') ?? [])]).toEqual(['group/admin']);
+    expect(warnings.join(' ')).toMatch(/group\/admin/);
+  });
+
+  it('merging gives a role to the members of the group it is assigned to, and says when that group is not there', () => {
+    const index = rolesIndexOf([{ displayName: 'Leads', emails: ['lee@x.io'], groupRefs: ['ops', 'ghosts'] }]);
+    const warnings = mergeGroupsIntoRoles(index, new Map([['ops', { displayName: 'Ops', emails: new Set(['dana@x.io']) }]]));
+    expect([...index.byCanonical.get('leads')!.emails].sort()).toEqual(['dana@x.io', 'lee@x.io']);
+    expect([...(index.byEmail.get('dana@x.io') ?? [])].sort()).toEqual(['group/ops', 'leads', 'ops', 'role/leads']);
+    expect(warnings).toEqual(["role 'Leads' is assigned to a group 'ghosts' that does not exist. The assignment is ignored."]);
   });
 });
 
@@ -60,33 +94,12 @@ describe('parseYamlSubset — inline empty collections', () => {
 });
 
 describe("the reserved 'plugin/' prefix — no role or group may pose as a plugin principal", () => {
-  it('parseGroupsFile skips such a group with a warning and keeps the rest', () => {
-    const res = parseGroupsFile('groups:\n  plugin/GTM/read:\n    - mallory@x.io\n  Sales:\n    - sam@x.io\n', 'groups.yaml');
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-    expect([...res.groups.keys()]).toEqual(['sales']);
-    expect(res.warnings.some((w) => w.includes("reserved 'plugin/'"))).toBe(true);
+  it('is no name for a group', () => {
+    expect(groupNameProblem('plugin/GTM/read')).toMatch(/reserved 'plugin\/'/);
   });
 
-  it('parseRolesYaml refuses such a role outright', () => {
-    const res = parseRolesYaml('roles:\n  Admin:\n    - admin@x.io\n  plugin/GTM/read:\n    - mallory@x.io\n');
-    expect(res.ok).toBe(false);
-    if (res.ok) return;
-    expect(res.errors.some((e) => e.includes("reserved 'plugin/'"))).toBe(true);
-  });
-});
-
-describe('parseGroupsFile — empty group sources', () => {
-  it('accepts a bare `groups:` as a valid empty set', () => {
-    const res = parseGroupsFile('groups:\n', 'groups.yaml');
-    expect(res.ok).toBe(true);
-    if (res.ok) expect(res.groups.size).toBe(0);
-  });
-
-  it('accepts the hand-written `groups: {}` as the same valid empty set', () => {
-    const res = parseGroupsFile('groups: {}\n', 'groups.yaml');
-    expect(res.ok).toBe(true);
-    if (res.ok) expect(res.groups.size).toBe(0);
+  it('is no name for a role', () => {
+    expect(roleNameProblem('plugin/GTM/read')).toMatch(/cannot start with 'plugin\/'/);
   });
 });
 

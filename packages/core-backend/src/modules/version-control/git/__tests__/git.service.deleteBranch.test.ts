@@ -102,12 +102,10 @@ const CAROL: AuthUser = {
 };
 
 /**
- * Minimal `IAccessControl` stub. `deleteBranch` only consults `canWrite` with
- * a `relativePath` of `'roles.yaml'` — which the production service already
- * uses as the admin-membership signal. Returns true for that path iff the
- * caller's email is in the admin allowlist; every other method throws so an
- * unexpected dependency surfaces loudly in the test rather than silently
- * passing through.
+ * Minimal `IAccessControl` stub. `deleteBranch` only asks `isAdmin`. It
+ * answers true iff the caller's email is in the admin allowlist; every other
+ * method throws so an unexpected dependency surfaces loudly in the test
+ * rather than silently passing through.
  */
 function fakeAccessControl(adminEmails: string[]): IAccessControl {
   const admins = new Set(adminEmails.map((e) => e.trim().toLowerCase()));
@@ -115,12 +113,8 @@ function fakeAccessControl(adminEmails: string[]): IAccessControl {
     throw new Error('IAccessControl method not stubbed for this test');
   };
   return {
-    canWrite: async (_ws, email, relativePath) => {
-      if (relativePath !== 'roles.yaml') {
-        throw new Error(`unexpected canWrite path "${relativePath}" in deleteBranch test`);
-      }
-      return admins.has(email.trim().toLowerCase());
-    },
+    isAdmin: async (email: string) => admins.has(email.trim().toLowerCase()),
+    canWrite: async () => notImpl(),
     canWriteBatch: async () => notImpl(),
     eligibleWriters: async () => notImpl(),
     eligibleOwners: async () => notImpl(),
@@ -137,12 +131,11 @@ function fakeAccessControl(adminEmails: string[]): IAccessControl {
     invalidate: () => {},
     findEmailByHash: async () => null,
     kbPrincipals: async () => ({ plugins: [], people: [] }),
-    validateRolesYaml: () => ({ ok: true }),
     canWriteAtRef: async () => null,
     canWriteBatchAtRef: async () => null,
     eligibleWritersAtRef: async () => null,
     eligibleWritersForPathsAtRef: async () => null,
-  };
+  } as unknown as IAccessControl;
 }
 
 describe('GitService.deleteBranch — authorship + remote delete', () => {
@@ -308,8 +301,7 @@ describe('GitService.deleteBranch — authorship + remote delete', () => {
     ).rejects.toBeInstanceOf(VersionControlValidationError);
   });
 
-  // Admin-can-delete: when the user is in the `Admin` role per `roles.yaml`
-  // (detected via canWrite on that file — its existing source of truth), the
+  // Admin-can-delete: when the user is an admin (`isAdmin`), the
   // gate opens for any non-protected, non-current branch, including teammates'
   // drafts and unprefixed CLI branches with no recognisable author.
   function makeServiceWithAccess(ac: IAccessControl): GitService {

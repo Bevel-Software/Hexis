@@ -1,11 +1,11 @@
 /**
- * Access-control service interface. The implementation reads `roles.yaml`,
- * the active group file (`synced-groups.yaml` / `groups.yaml`), and the
- * `access.md` tree from the workspace's `knowledge-base` clone and resolves
- * the access verbs (read / write / download / owner) against them.
+ * Access-control service interface. The implementation reads the
+ * deployment's roles and groups from the database, and the `access.md` tree
+ * from the workspace's `knowledge-base` clone, and resolves the access verbs
+ * (read / write / download / owner) against them.
  *
  * All `relativePath` arguments are repo-relative POSIX paths inside the KB
- * repo (e.g. `Knowledge/Sales/Foo.md`, `roles.yaml`) — NOT workspace-relative
+ * repo (e.g. `Knowledge/Sales/Foo.md`, `access.md`) — NOT workspace-relative
  * (the workspace contains `knowledge-base/` and other reserved files).
  */
 /**
@@ -158,8 +158,8 @@ export type AccessDecisionSource = {
 /**
  * ONE caller's verdict on one verb, with its reason — what `canRead` /
  * `canWrite` / `canDownload` / `canOwner` answer, explained. `source` is null
- * when no access rule decided it: the admin rescue on `access.md` /
- * `roles.yaml`, a machine-owned file, or default-deny (nothing grants it).
+ * when no access rule decided it: the admin rescue on an `access.md`, or
+ * default-deny (nothing grants it).
  * `via` names the tier that matched and `principal` the display name of the
  * group, role or plugin principal it matched on (the caller's own email for
  * `person`, `everyone` for the built-in). `admin-floor` is Admin's write at
@@ -180,7 +180,6 @@ export interface AccessDecision {
     | 'everyone'
     | 'admin-rescue'
     | 'admin-floor'
-    | 'machine-owned'
     | 'default-deny';
   principal: string | null;
 }
@@ -192,7 +191,7 @@ export interface EligibleHoldersOfPath {
   /** Expanded email set — role members + direct user grants minus denials. */
   emails: Set<string>;
   /**
-   * Named individuals (roles.yaml members + inline emails) who do NOT hold
+   * Named individuals (members of roles + inline emails) who do NOT hold
    * the verb here. Used to subtract from a blanket `everyone` grant: it
    * catches exclusions at any tier — `deny email`, `deny role`, or a
    * `deny everyone` carve-out — not just direct user denials.
@@ -245,7 +244,7 @@ export interface IAccessControl {
 
   /**
    * Batched read for a GROUP rather than a person: what being in `group`
-   * (a `groups.yaml` display name, or the active group source's) confers on
+   * (the display name of a group that counts under the groups source) confers on
    * each path, through the same closeness-first walk `canReadBatch` runs —
    * the group's own key, every role that lists the group, every plugin
    * principal whose roster the group is part of, and the public keys every
@@ -275,16 +274,16 @@ export interface IAccessControl {
   canReadAsEveryoneBatch(workspaceId: string, relativePaths: string[]): Promise<Map<string, boolean>>;
 
   /**
-   * The display names of the groups `userEmail` is a member of, in the
-   * active group source (`groups.yaml`, or the IdP-synced file), spelled as
-   * `kbPrincipals` spells them. Direct membership only: a role that lists a
-   * group does not make its holders members of it. Empty when the person is
-   * in no group.
+   * The display names of the groups `userEmail` is a member of, among the
+   * deployment's active groups (the manual ones, or the directory's), spelled
+   * as `kbPrincipals` spells them. Direct membership only: a role assigned to
+   * a group does not make its holders members of it. Empty when the person
+   * is in no group.
    */
-  groupsOfUser(workspaceId: string, userEmail: string): Promise<string[]>;
+  groupsOfUser(userEmail: string): Promise<string[]>;
 
   /**
-   * Which of `groups` (names from the active group source) `userEmail` may
+   * Which of `groups` (names of active groups) `userEmail` may
    * SEE: every one for an admin, who manages them all, and only the groups
    * they are a member of ({@link groupsOfUser}) for anyone else. A group's
    * name is information — on a deployment that gives each client, author or
@@ -294,7 +293,7 @@ export interface IAccessControl {
    * is treated as one that does not exist. Order and spelling of `groups` are
    * kept.
    */
-  visibleGroups(workspaceId: string, userEmail: string, groups: readonly string[]): Promise<string[]>;
+  visibleGroups(userEmail: string, groups: readonly string[]): Promise<string[]>;
 
   /**
    * Batched canWrite for PR diffs and commit-time gating. Returns a map keyed
@@ -318,8 +317,8 @@ export interface IAccessControl {
    * level down: a `download:` grant confers `read` (see `canRead`), so a
    * download-only grantee can open the file as well as save it.
    *
-   * No admin override (unlike `canWrite` on `access.md` / `roles.yaml`,
-   * which admin-rescues). Admins are only granted download if an
+   * No admin override (unlike `canWrite` on the root's own files, which
+   * admin-rescues). Admins are only granted download if an
    * access.md explicitly lists them (directly or as an owner).
    */
   canDownload(
@@ -653,26 +652,14 @@ export interface IAccessControl {
   headMoved(workspaceId: string, from: string | null, to: string): void;
 
   /**
-   * Validate a candidate `roles.yaml` text against the resolver's OWN loader,
-   * WITHOUT writing it. The single safety gate behind the admin App roles
-   * surface: `roles.yaml` has no admin-rescue and `loadModel` hard-throws on a
-   * parse failure (which `isAdmin` swallows into `false` for everyone), so a
-   * malformed write would be a permanent, app-wide, in-app-unrecoverable admin
-   * lockout. The roles-admin service runs this on every candidate file before
-   * the atomic commit; on any error it writes zero bytes. Because the gate IS the
-   * resolver's loader, any text that passes is provably loadable.
-   */
-  validateRolesYaml(text: string): { ok: true } | { ok: false; errors: string[] };
-
-  /**
    * Enumerate the grantable principals known to the KB, for the share-dialog
    * autocomplete. `roles` are the built-in `everyone` role plus the declared
-   * `roles.yaml` role display names — ROLE principals only, never groups
+   * roles' display names — ROLE principals only, never groups
    * (`everyone` is surfaced so the UI can grant public read; the grant route
    * gates it to the `read` verb only). `groups` are the ACTIVE group source's
    * display names as merged into the resolver's cached model — served from
    * that cache precisely so suggest/grant don't re-read the files per call.
-   * `people` are every email named in `roles.yaml` (name defaults to the
+   * `people` are every email a role names (name defaults to the
    * local part) unioned with every `Name <email>` grant in any `access.md`
    * (named). The login-only `users` table is unioned in by the caller — this
    * method covers the KB-canonical people the users table misses.
@@ -692,10 +679,10 @@ export interface IAccessControl {
   /**
    * Reverse-lookup an email by its SHA-256 hash (per `hashEmail` semantics)
    * against the working-tree access tree. Scans every email mentioned in
-   * `roles.yaml` plus every direct user grant in any `access.md`.
+   * a role plus every direct user grant in any `access.md`.
    *
    * Used by PR author attribution as a fallback when the users-table lookup
-   * misses — a teammate listed in `roles.yaml` may not yet have a row in
+   * misses — a teammate a role lists may not yet have a row in
    * the `users` table (e.g. they haven't logged in since a DB reseed, but
    * their JWT is still valid). Returns null when no hash matches.
    */
@@ -713,9 +700,9 @@ export interface IAccessControl {
    * branch's live model, so a grant or a revoke saved on the target applies
    * at once; any other ref (a commit) is answered at its commit.
    *
-   * Returns null when the ref doesn't resolve or required config files
-   * (`roles.yaml`) are absent at that ref — the caller treats null as
-   * "can't determine eligibility, fall through to deny".
+   * Returns null when the ref doesn't resolve, and only then — the caller
+   * treats null as "can't determine eligibility, deny". The roles and groups
+   * are the deployment's as they stand now, whatever ref is asked.
    */
   canWriteAtRef(
     workspaceId: string,
@@ -729,7 +716,7 @@ export interface IAccessControl {
    * on a specific git ref**. Mirror of `canWriteAtRef` for parity — read gates
    * that need post-merge semantics (rather than the reviewer's working tree)
    * use this. Returns null with the same semantics as `canWriteAtRef` (ref
-   * unresolvable / required config absent → caller treats null as deny).
+   * unresolvable → caller treats null as deny).
    */
   canReadAtRef(
     workspaceId: string,
@@ -754,7 +741,7 @@ export interface IAccessControl {
 
   /**
    * Batched variant of `canReadAtRef`, with the same null-semantics (the whole
-   * call returns null when the ref or its `roles.yaml` can't be resolved, and
+   * call returns null when the ref can't be resolved, and
    * the caller must read that as deny). One access-tree load and one
    * `git cat-file --batch` for the path set, the way `canWriteBatchAtRef`
    * does it — a change request with forty files would otherwise cost forty
@@ -779,33 +766,32 @@ export interface IAccessControl {
   ): Promise<{ roles: string[]; users: { name: string; email: string }[] } | null>;
 
   /**
-   * Whether `userEmail` holds the Admin write floor at the repository root —
-   * a member of the Admin role or the deployment owner — in the working-tree
-   * model. The share dialog asks before restricting a PERSON's write at the
-   * root: the floor keeps it, so the deny could only be rolled back.
+   * Whether `userEmail` is an admin of the deployment: a member of the Admin
+   * role, directly or through a group the role is assigned to, or a
+   * deployment owner. A bot is never one. The one answer to "is this person
+   * an admin", the same on every repository and branch, and the one every
+   * admin gate asks. An admin holds the write floor at every repository's
+   * root, so the share dialog asks this too before restricting a person's
+   * write there: the floor keeps it, and the deny could only be rolled back.
    */
-  holdsAdminRootWrite(workspaceId: string, userEmail: string): Promise<boolean>;
+  isAdmin(userEmail: string): Promise<boolean>;
 
   /**
-   * Every address the resolver treats as an Admin in the working-tree model,
-   * each once: the Admin role's members — through a group too — and the
-   * deployment owners. The same membership answer {@link holdsAdminRootWrite}
-   * gives one address at a time, enumerated. When the model cannot be loaded
-   * (a `roles.yaml` that does not parse makes nobody an Admin), the
-   * deployment owners alone.
+   * Every address {@link isAdmin} answers true for, each once: the Admin
+   * role's members, through a group too, and the deployment owners.
    */
-  adminEmails(workspaceId: string): Promise<string[]>;
+  adminEmails(): Promise<string[]>;
 
   /**
    * Whether `userEmail` may put a misplaced platform file back at
    * `destinationRelativePath` — the ONE write that is allowed to land on a
    * destination whose own rules would refuse it.
    *
-   * A repository whose `access.md` or `roles.yaml` was moved out of the root
+   * A repository whose `access.md` was moved out of the root
    * is one nobody can repair through the app: the root then resolves to
    * default-deny and the move that would fix it is the move the gate refuses.
    * So an admin (the `Admin` role or the deployment owner) may move a file
-   * named `roles.yaml`, `.bevelignore` or the agent guide into the repository
+   * named `.bevelignore` into the repository
    * root, and a file named `access.md` into a folder that has none.
    *
    * Only where the file is MISSING: a destination that already holds it is

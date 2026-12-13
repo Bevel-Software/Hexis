@@ -559,7 +559,7 @@ export const draftSaves = pgTable('draft_saves', {
   saveId: uuid('save_id').defaultRandom().notNull(),
   /**
    * Whether the save changed the access rules: a rules file (`access.md`,
-   * `roles.yaml`, a groups file, a plugin manifest), or a file whose own
+   * a plugin manifest), or a file whose own
    * frontmatter carries rules before or after the save. While a draft holds
    * one, its access is read from its files with the saves, never from its
    * commit alone.
@@ -1194,6 +1194,44 @@ export const repositories = pgTable('repositories', {
   crMirrorCheck: check(
     'repositories_cr_mirror',
     sql`${t.crMirror} IS NULL OR ${t.crMirror} IN ('github', 'gitlab', 'azure-devops')`,
+  ),
+}));
+
+/**
+ * Which pull request on a git host mirrors which change request
+ * (`modules/change-request-mirror`). One row per mirrored change request, made
+ * at the first attempt to open its pull request.
+ *
+ * `host_id` is the host's own name for the pull request (GitHub's number,
+ * GitLab's iid, Azure DevOps' id); null until the host has opened it.
+ * `host_state` is the state the host last answered. `sent_hash` is a hash of
+ * the title and description last sent, so an edit is told from no change
+ * without keeping the text a second time. `last_error` is what the last
+ * failed call said, cleared by the next one that works.
+ */
+export const changeRequestMirrors = pgTable('change_request_mirrors', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  changeRequestNumber: integer('change_request_number').notNull().references(() => changeRequests.number, { onDelete: 'cascade' }),
+  // A repository that is removed takes the record of its pull requests with it.
+  repositoryId: uuid('repository_id').notNull().references(() => repositories.id, { onDelete: 'cascade' }),
+  host: text('host').notNull(),
+  hostId: text('host_id'),
+  url: text('url'),
+  hostState: text('host_state'),
+  mergeCommit: text('merge_commit'),
+  sentHash: text('sent_hash'),
+  // Encrypted: a host's refusal can quote a branch name or a title.
+  lastError: encryptedText('last_error'),
+  lastErrorAt: timestamp('last_error_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+}, (t) => ({
+  numberUnq: uniqueIndex('change_request_mirrors_number_unq').on(t.changeRequestNumber),
+  byRepository: index('change_request_mirrors_by_repository').on(t.repositoryId),
+  hostCheck: check('change_request_mirrors_host', sql`${t.host} IN ('github', 'gitlab', 'azure-devops')`),
+  hostStateCheck: check(
+    'change_request_mirrors_host_state',
+    sql`${t.hostState} IS NULL OR ${t.hostState} IN ('open', 'merged', 'closed')`,
   ),
 }));
 

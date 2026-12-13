@@ -89,8 +89,8 @@ export const ADMIN_ROOT_WRITE_MESSAGE =
  * root folder's `access.md`, or a file directly in the root. The resolver
  * ignores such a rule anyway (the Admin write floor), so writing it would only
  * leave a line that says something the app does not do. A bare `Admin` is the
- * role (a bare name is always the role when one exists, and roles.yaml always
- * declares Admin); `group/Admin` is a group and never the role. Targets arrive
+ * role (a bare name is always the role when one exists, and a deployment
+ * always has Admin); `group/Admin` is a group and never the role. Targets arrive
  * in one spelling: the routes refuse `.` and `..` segments.
  */
 export function removesAdminRootWrite(
@@ -473,7 +473,7 @@ export class AccessMutationService {
     if (
       principal.kind === 'user' &&
       touchesRootWrite(kind, repoRelTarget, verb) &&
-      (await this.accessControl.holdsAdminRootWrite(workspaceId, principal.email))
+      (await this.accessControl.isAdmin(principal.email))
     ) {
       throw adminRootWriteRefusal();
     }
@@ -534,7 +534,7 @@ export class AccessMutationService {
    * access — not just "is there a removable file entry."
    *
    * For a USER, that distinction matters: effective access includes admin-rescue
-   * on `access.md`/`roles.yaml`, role/group membership, and the built-in `everyone` —
+   * on the root's `access.md`, role/group membership, and the built-in `everyone` —
    * none of which `grantSources` reports (it is MECE over file-backed
    * direct/ancestor entries only). So we ask the same `canRead/canWrite/
    * canDownload/canOwner` resolver every real access decision uses; if the
@@ -587,7 +587,7 @@ export class AccessMutationService {
    * Sync placeholder for "is this a real principal" — role validity is checked
    * asynchronously in the route (it needs the roles model). Here we only run the
    * cheap injection/shape validation so a malformed principal never reaches the
-   * splice. Role-exists-in-roles.yaml is the route's job (so it can offer
+   * splice. Whether the role exists is the route's job (so it can offer
    * an honest 404 for an unknown role/group).
    */
   private assertPrincipalSafe(principal: Principal): void {

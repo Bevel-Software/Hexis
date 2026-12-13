@@ -1,119 +1,55 @@
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import os from 'node:os';
 import express from 'express';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
-// Another module's implementation is never constructed here: the real disk,
-// the admin check and the account routes come from the root fixtures that
-// stand in for the composition root, as the entries hold contracts only.
-import { realDisk } from '../../../__tests__/real-disk.js';
+// Another module's implementation is never constructed here: the admin check
+// and the account routes come from the root fixtures that stand in for the
+// composition root, as the entries hold contracts only.
 import { realAccountRoutes, realAdminAccess } from '../../../__tests__/account-admin.js';
+import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
+import { MemorySignalHub } from '../../../__tests__/memory-signal-hub.js';
+import { MemoryRolesGroupsStore, RolesGroups } from '../../roles-groups/index.js';
 import { AccessControlService } from '../access-control.service.js';
 import { RolesAdminService } from '../roles-admin.service.js';
 import type { AuthService, IAccountErasureService } from '../../auth/index.js';
-import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
-import type { WorkspaceService } from '../../workspace/index.js';
-import type { VersionControlService } from '../../version-control/index.js';
 import type { AuthUser } from '@bevel-software/platform-shared';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 
 /**
  * SECURITY: the revocation the tester could not reproduce.
  *
  * The report was "I removed an account from Admin and it kept every admin
  * screen" — true only because that account was the DEPLOYMENT ADMIN
- * (`ADMIN_EMAIL`), which the resolver admits ahead of `roles.yaml` on purpose
- * (the rescue path for a roles file with no Admin left). For a REGULAR
- * account, removal must bite on the very next request, with no sign-out and
- * no cache to wait out.
+ * (`ADMIN_EMAIL`), which the resolver admits ahead of the Admin role on
+ * purpose (the rescue path for a deployment with no Admin left). For a
+ * REGULAR account, removal must bite on the very next request, with no
+ * sign-out and no cache to wait out.
  *
- * So this pins both halves end-to-end, against a real `roles.yaml` on disk, a
- * real resolver, and a real admin-only HTTP route (`GET /api/admin/accounts`,
+ * So this pins both halves end-to-end, against the real roles source, a real
+ * resolver, and a real admin-only HTTP route (`GET /api/admin/accounts`,
  * gated by the same `AdminAccessService.isAdmin` every admin surface uses):
- *   1. remove a regular admin  → their next admin-only request is 403;
- *   2. remove the deployment admin's address from the FILE → still 200,
- *      because the server configuration, not the file, makes them an admin.
+ *   1. remove a regular admin  → their next admin-only request is 403, on
+ *      the server-worker that removed them and on another one;
+ *   2. the deployment admin, whom no role names → still 200, because the
+ *      server configuration, not a role, makes them an admin.
  */
-
-const KB = 'knowledge-base';
-const WS = workspaceIdForBranch(DEFAULT_BRANCH);
 
 const OWNER = 'owner@bevel.software';
 const ACTOR: AuthUser = { id: 'u-actor', email: 'razvan@bevel.software', name: 'Razvan' } as AuthUser;
 const ALICE = 'alice@bevel.software';
-
-const ROLES = `roles:
-  Admin:
-    - razvan@bevel.software
-    - ${ALICE}
-  Sales:
-    - felix@example.com
-`;
-
-/** Minimal WorkspaceService over a real temp workspace dir. */
-function stubWorkspace(workspaceDir: string): WorkspaceService {
-  const resolve = (wsRel: string) => path.join(workspaceDir, wsRel);
-  return {
-    getWorkspacePath: async () => workspaceDir,
-    getOrCreateForBranch: async () => ({}) as unknown,
-    listFiles: async () => ({
-      name: path.basename(workspaceDir),
-      relativePath: '.',
-      type: 'directory',
-      children: [],
-    }),
-    readFile: async (_id: string, wsRel: string) => fs.readFile(resolve(wsRel), 'utf-8'),
-    writeFile: async (_id: string, wsRel: string, content: string) => {
-      await fs.mkdir(path.dirname(resolve(wsRel)), { recursive: true });
-      await fs.writeFile(resolve(wsRel), content, 'utf-8');
-    },
-  } as unknown as WorkspaceService;
-}
-
-/**
- * Lock/commit stub: the real LockingFilesystem writes the bytes to disk. A
- * commit reports its paths (workspace-relative) as the git layer does
- * (`GitService.landed`).
- */
-function stubVersionControl(landed: (paths: string[]) => void): VersionControlService {
-  const locks = new Map<string, AuthUser>();
-  const row = (h: AuthUser) => ({ holderUserId: h.id, holderName: h.name });
-  return {
-    getLock: async (_w: string, _b: string, p: string) => {
-      const h = locks.get(p);
-      return h ? row(h) : null;
-    },
-    acquireLock: async (_w: string, _b: string, p: string, user: AuthUser) => {
-      const h = locks.get(p);
-      if (h) return { acquired: false, lock: row(h) };
-      locks.set(p, user);
-      return { acquired: true, lock: row(user) };
-    },
-    releaseLock: async (_w: string, _b: string, p: string) => void locks.delete(p),
-    releaseLockNoCommit: async (_w: string, _b: string, p: string) => void locks.delete(p),
-    commitChanges: async (_w: string, _u: AuthUser, _s: string, paths: string[]) => {
-      landed(paths);
-      return {} as unknown;
-    },
-  } as unknown as VersionControlService;
-}
+const SEED = { roles: { Admin: [ACTOR.email, ALICE], Sales: ['felix@example.com'] } };
 
 function close(s: Server): Promise<void> {
   return new Promise((resolve, reject) => s.close((e) => (e ? reject(e) : resolve())));
 }
 
 describe('SECURITY: Admin-role removal takes effect on the next request', () => {
-  let repo: string;
-  let access: AccessControlService;
+  let rolesGroups: RolesGroups;
   let rolesAdmin: RolesAdminService;
   let baseUrl: string;
-  // Both stay undefined until `beforeEach` gets that far. Vitest runs
-  // `afterEach` even when setup threw, so tear-down must not throw over the
-  // top of the real failure.
-  let root: string | undefined;
+  // Stays undefined until `beforeEach` gets that far. Vitest runs `afterEach`
+  // even when setup threw, so tear-down must not throw over the top of the
+  // real failure.
   let server: Server | undefined;
 
   /** The admin-only request under test, made AS `email`. */
@@ -123,22 +59,14 @@ describe('SECURITY: Admin-role removal takes effect on the next request', () => 
   }
 
   beforeEach(async () => {
-    root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-roles-security-'));
-    const workspaceDir = path.join(root, WS);
-    repo = path.join(workspaceDir, KB);
-    await fs.mkdir(repo, { recursive: true });
-    await fs.writeFile(path.join(repo, 'roles.yaml'), ROLES, 'utf-8');
-
-    const ws = stubWorkspace(workspaceDir);
+    rolesGroups = await rolesGroupsOf(SEED);
     // ONE resolver instance shared by the mutation path and the gate — exactly
     // how the composition root wires it. A second instance would have its own
     // cache and could pass this test while production still served stale
     // verdicts, which is the failure mode worth guarding.
-    access = new AccessControlService(ws, KB, realDisk(), [OWNER]);
-    rolesAdmin = new RolesAdminService(ws, stubVersionControl((paths) => access.filesChanged(WS, paths.map((p) => p.slice(KB.length + 1)))), access, realDisk(), KB, () => DEFAULT_BRANCH, undefined, [
-      OWNER,
-    ]);
-    const adminAccess = realAdminAccess(access, ws, DEFAULT_BRANCH, [OWNER]);
+    const access = new AccessControlService({} as never, 'kb', {} as never, rolesGroups, [OWNER]);
+    rolesAdmin = new RolesAdminService(rolesGroups, {} as never, access, {} as never, 'kb', () => '', undefined, [OWNER]);
+    const adminAccess = realAdminAccess(access, [OWNER]);
 
     const authService = {
       listAccounts: async () => [],
@@ -164,18 +92,16 @@ describe('SECURITY: Admin-role removal takes effect on the next request', () => 
   afterEach(async () => {
     if (server) await close(server);
     server = undefined;
-    if (root) await fs.rm(root, { recursive: true, force: true });
-    root = undefined;
   });
 
   it('a regular account removed from Admin is denied its NEXT admin-only request', async () => {
-    // Before: Alice holds Admin through roles.yaml and the gate lets her in.
+    // Before: Alice holds Admin and the gate lets her in.
     expect(await adminOnlyRequest(ALICE)).toBe(200);
 
     await rolesAdmin.removeMember(ACTOR, 'admin', ALICE, false);
-    // The write really landed — the gate is reading a file that no longer
-    // names her, not a stubbed verdict.
-    expect(await fs.readFile(path.join(repo, 'roles.yaml'), 'utf-8')).not.toContain(ALICE);
+    // The save really landed: the gate is reading roles that no longer name
+    // her, not a stubbed verdict.
+    expect((await rolesGroups.current()).roles.find((r) => r.name === 'Admin')!.members).toEqual([ACTOR.email]);
 
     // After: denied immediately. No sign-out, no token refresh, no TTL wait —
     // this is the same process, the very next request.
@@ -184,17 +110,31 @@ describe('SECURITY: Admin-role removal takes effect on the next request', () => 
     expect(await adminOnlyRequest(ACTOR.email)).toBe(200);
   });
 
-  it('the deployment admin keeps access even when the roles FILE never named them', async () => {
-    // The by-design half of the report. `owner@` is not in roles.yaml at all,
-    // yet the server configuration makes them an admin — this is the rescue
-    // path, and it is why the page now lists them as a fixed member.
-    expect(ROLES).not.toContain(OWNER);
+  it('another server-worker refuses her too, once the change has been announced', async () => {
+    // Two workers over one store, each with its own copy of the roles and its own resolver.
+    const hub = new MemorySignalHub();
+    const store = new MemoryRolesGroupsStore();
+    const here = new RolesGroups(store, hub.join());
+    const there = new RolesGroups(store, hub.join());
+    await here.edit({ id: null }, (draft) => void draft.roles.push({ name: 'Admin', members: [ACTOR.email, ALICE], groups: [] }));
+    const accessThere = new AccessControlService({} as never, 'kb', {} as never, there, []);
+    expect(await accessThere.isAdmin(ALICE)).toBe(true);
+
+    const accessHere = new AccessControlService({} as never, 'kb', {} as never, here, []);
+    await new RolesAdminService(here, {} as never, accessHere, {} as never, 'kb', () => '').removeMember(ACTOR, 'admin', ALICE, false);
+    expect(await accessThere.isAdmin(ALICE)).toBe(false);
+    expect(await accessThere.isAdmin(ACTOR.email)).toBe(true);
+  });
+
+  it('the deployment admin keeps access though no role names them', async () => {
+    // The by-design half of the report. `owner@` is in no role, yet the
+    // server configuration makes them an admin — this is the rescue path,
+    // and it is why the page lists them as a fixed member.
+    expect((await rolesGroups.current()).roles.flatMap((r) => r.members)).not.toContain(OWNER);
     expect(await adminOnlyRequest(OWNER)).toBe(200);
 
-    // Rewriting the file without them changes nothing, which is exactly the
-    // confusion the fixed member row exists to explain.
-    await fs.writeFile(path.join(repo, 'roles.yaml'), `roles:\n  Admin:\n    - ${ACTOR.email}\n`, 'utf-8');
-    access.invalidate(WS);
+    // Changing who holds Admin changes nothing for them.
+    await rolesAdmin.removeMember(ACTOR, 'admin', ALICE, false);
     expect(await adminOnlyRequest(OWNER)).toBe(200);
   });
 

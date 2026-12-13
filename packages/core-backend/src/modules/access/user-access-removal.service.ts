@@ -1,29 +1,36 @@
 /**
- * Removing a deleted account's ADDRESS from the knowledge base's access
- * files — the optional half of account deletion ("Also remove them from
- * roles, groups and access rules").
+ * Removing a deleted account's ADDRESS from roles, groups and access rules:
+ * the optional half of account deletion ("Also remove them from roles,
+ * groups and access rules").
  *
- * Erasure (`AccountErasureService`) cleans the database; the address itself
- * also sits in files: `roles.yaml` members, group files, `access.md` entries
- * under any verb, and node-frontmatter grants. This service counts those
- * places (for the confirmation dialog) and removes them in ONE commit on the
- * default branch, authored by the acting admin, with a message that names the
- * erased account by its anonymised id — never the email. Git history keeps
- * the old entries, by policy (see AccountErasureService).
+ * Erasure (`AccountErasureService`) cleans the account's own rows; the
+ * address itself also sits in two places. In files: `access.md` entries
+ * under any verb, and node-frontmatter grants. In the database: the members
+ * of roles and of groups. This service counts those places (for the
+ * confirmation dialog) and removes them: the files in ONE commit on the
+ * default branch, authored by the acting admin, with a message that names
+ * the erased account by its anonymised id, never the email; then the roles
+ * and groups in one change. Git history, and the kept versions of a role or
+ * group, keep the old entries, by policy (see AccountErasureService).
+ *
+ * The commit comes first. When the change to roles and groups then fails,
+ * the person's grants are gone and their memberships are still there: the
+ * result names the roles and groups that still hold the address
+ * (`stillNamedIn`, as `Nodes/role/<id>` and `Nodes/group/<id>`), and an admin
+ * removes them on the Roles and Groups pages.
  *
  * Guards (the ones the roles admin already enforces stay in force here): the
  * deployment owner (`ADMIN_EMAIL`) and the Admin role's last direct email
  * member are never removed this way.
  *
- * `synced-groups.yaml` is machine-owned (only the directory-sync bot may
- * write it), so it is counted but never written — its entries go away when
- * the identity provider stops sending the person, and until then the file is
- * reported as still naming them.
+ * A group the directory sync wrote is never changed here: its members go
+ * away when the identity provider stops sending the person, and until then
+ * the group is reported as still naming them.
  *
  * The cleanup is NOT all-or-nothing across files the acting admin cannot
  * write. A subfolder may exclude Admin, and the lock gate refuses per file, so
  * one such grant would otherwise abort everything and leave the address in
- * `roles.yaml`, the group file and every other `access.md` too. Those files
+ * every other `access.md` too. Those files
  * are skipped, reported in `stillNamedIn`, and named in the confirmation
  * dialog beforehand (`UserReferenceReport.unwritable`). A folder that cannot
  * be LISTED remains a hard refusal: an incomplete scan would commit a partial
@@ -56,9 +63,9 @@ import {
   type ParsedEntry,
   type Verb,
 } from '../access-model/index.js';
-import { spliceRevoke, scanFrontmatter, GROUPS_YAML, SYNCED_GROUPS_YAML, validateGroupsFile, makeRolesYamlWriteValidator } from '../access-model/index.js';
-import { emitRolesModel, isGroupRefMember, parseRolesModel } from './roles-edit.js';
-import { emitGroupsModel, parseGroupsModel } from './groups-edit.js';
+import { spliceRevoke, scanFrontmatter } from '../access-model/index.js';
+import { GROUP_KIND, ROLE_KIND, type IRolesGroups, type RolesGroupsSnapshot } from '../roles-groups/index.js';
+import { nodeAddress } from '../nodes/index.js';
 import { AdminLockedCommits, type LockedWrite } from './admin-locked-commit.js';
 import { logger } from '../../shared/logging.js';
 import { printable } from '../../shared/printable.js';
@@ -66,8 +73,6 @@ import type { ITreeWalker } from '../../shared/fs.contract.js';
 import { mapPooled } from '../../shared/map-pooled.js';
 
 const log = logger('user-access-removal');
-
-const ROLES_YAML = 'roles.yaml';
 
 /**
  * How many access files are read at once. A knowledge base holds thousands of
@@ -87,7 +92,7 @@ export class UserAccessRemovalError extends VersionControlDomainError {
 
 /** How many places in the knowledge base name one address, by kind. */
 export interface UserReferenceCounts {
-  /** Roles in `roles.yaml` listing the address as a member. */
+  /** Roles listing the address as a direct member. */
   roles: number;
   /** Groups (manual and synced) listing the address. */
   groups: number;
@@ -96,7 +101,11 @@ export interface UserReferenceCounts {
   /** Entries in other files' own frontmatter (`.md`, `.tool`). */
   fileGrants: number;
   total: number;
-  /** Repo-relative paths of every file that names the address, sorted. */
+  /**
+   * Every place that names the address, sorted: the repo-relative path of a
+   * file, and the address of a role or group (`Nodes/role/<id>`,
+   * `Nodes/group/<id>`).
+   */
   files: string[];
 }
 
@@ -106,8 +115,8 @@ export interface UserReferenceReport extends UserReferenceCounts {
   /** Why removal is refused, in words the dialog shows; null when removable. */
   blockedReason: string | null;
   /**
-   * Of `files`, the ones the ACTING ADMIN may not write (a folder that
-   * excludes Admin, or the machine-owned `synced-groups.yaml`). The cleanup
+   * Of `files`, the ones the ACTING ADMIN may not change (a file in a folder
+   * that excludes Admin, or a group the directory sync wrote). The cleanup
    * skips these and reports them; the dialog says so before the delete.
    * `null` when write access could not be judged at all — never read as
    * "none", same convention as {@link UserAccessRemovalResult.stillNamedIn}.
@@ -117,11 +126,12 @@ export interface UserReferenceReport extends UserReferenceCounts {
 
 /** The outcome of a committed removal. */
 export interface UserAccessRemovalResult {
-  /** Files the commit changed. */
+  /** The files the commit changed, and the roles and groups that were changed (by address). */
   removedFrom: string[];
   /**
-   * Files that still name the address afterwards (e.g. synced-groups.yaml);
-   * null when they could not be checked — never read as "none".
+   * The files, roles and groups that still name the address afterwards (a
+   * group the directory wrote, for one); null when they could not be checked
+   * — never read as "none".
    */
   stillNamedIn: string[] | null;
   /** The commit landed but its push did not; publishing is retried. */
@@ -264,70 +274,25 @@ export function removeQuotedOrFlowFrontmatterEntries(text: string, email: string
   return [...scan.open, ...out, ...scan.post].join(scan.eol);
 }
 
-/**
- * Remove `email` from every member list of a roles/groups file by deleting
- * its list lines in place — comments, the header and ordering survive. A key
- * left with no items becomes `Key: []`. Callers check the result parses to
- * the model they expect and fall back to a canonical re-emit otherwise.
- */
-export function removeEmailListLines(text: string, email: string): string {
-  const eol = text.includes('\r\n') ? '\r\n' : '\n';
-  const lines = text.split(eol);
-  const out: string[] = [];
-  let removed = false;
-  for (const line of lines) {
-    const m = /^(\s*)-\s+(.*)$/.exec(stripComment(line).replace(/\s+$/, ''));
-    if (m && canonicalEmail(m[2]) === email) {
-      removed = true;
-      continue;
-    }
-    out.push(line);
-  }
-  if (!removed) return text;
-  // A mapping key whose list is now empty: `  Name:` with no deeper item next.
-  const indentOf = (l: string) => /^( *)/.exec(l)![1].length;
-  for (let i = 0; i < out.length; i++) {
-    const content = stripComment(out[i]).replace(/\s+$/, '');
-    if (!/^\s*[^\s-][^:]*:$/.test(content)) continue;
-    let j = i + 1;
-    while (j < out.length && !stripComment(out[j]).trim()) j++;
-    const next = j < out.length ? stripComment(out[j]).replace(/\s+$/, '') : '';
-    const opensChild = next !== '' && indentOf(next) > indentOf(content);
-    const opensList = next !== '' && indentOf(next) === indentOf(content) && /^\s*-(\s|$)/.test(next);
-    if (!opensChild && !opensList && indentOf(content) > 0) {
-      out[i] = `${content} []${out[i].slice(content.length)}`;
-    }
-  }
-  return out.join(eol);
-}
-
-function sameModel(a: { displayName: string; members: string[] }[], b: { displayName: string; members: string[] }[]): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
-/** Roles listing `email` as a direct member; null when roles.yaml won't parse. */
-function rolesNaming(text: string, email: string): string[] | null {
-  try {
-    return parseRolesModel(text)
-      .filter((r) => r.members.includes(email))
-      .map((r) => r.displayName);
-  } catch {
-    return null;
-  }
-}
-
-function groupsNaming(text: string, email: string): number {
-  try {
-    return parseGroupsModel(text).filter((g) => g.members.includes(email)).length;
-  } catch {
-    return 0;
-  }
+/** The addresses of the roles and groups that name `email`, and which of them the directory sync owns. */
+function principalsNaming(
+  snapshot: RolesGroupsSnapshot,
+  email: string,
+): { roles: string[]; groups: string[]; synced: string[] } {
+  const roles = snapshot.roles.filter((r) => r.members.includes(email)).map((r) => nodeAddress(ROLE_KIND, r.id));
+  const naming = snapshot.groups.filter((g) => g.members.includes(email));
+  return {
+    roles,
+    groups: naming.map((g) => nodeAddress(GROUP_KIND, g.id)),
+    synced: naming.filter((g) => g.synced).map((g) => nodeAddress(GROUP_KIND, g.id)),
+  };
 }
 
 export class UserAccessRemovalService {
   private readonly locked: AdminLockedCommits;
 
   constructor(
+    private readonly rolesGroups: IRolesGroups,
     private readonly workspaceService: IWorkspaceService,
     versionControlService: IVersionControlService,
     private readonly accessControl: IAccessControl,
@@ -352,8 +317,7 @@ export class UserAccessRemovalService {
       defaultBranchOf,
       makeError: (message, status, payload) => new UserAccessRemovalError(message, status, payload),
       logTag: 'user-access-removal',
-      contendedSubject: 'Roles, groups or access rules',
-      validateWrite: makeRolesYamlWriteValidator(kbDirName),
+      contendedSubject: 'Access rules',
     });
   }
 
@@ -361,7 +325,13 @@ export class UserAccessRemovalService {
     return this.defaultBranchOf();
   }
 
-  private async ensureWorkspace(): Promise<string> {
+  /**
+   * The workspace of the first repository's default branch, whose access
+   * files are scanned and rewritten. Null before a repository is set up:
+   * there is then no file that could name anyone.
+   */
+  private async ensureWorkspace(): Promise<string | null> {
+    if (!this.defaultBranch) return null;
     await this.workspaceService.getOrCreateForBranch(this.defaultBranch);
     return workspaceIdForBranch(this.defaultBranch);
   }
@@ -389,23 +359,16 @@ export class UserAccessRemovalService {
   }
 
   /**
-   * Read every file that could name `email`: roles, both group files, and the
-   * access files whose text actually contains the address. Reads run through a
-   * bounded pool, and a candidate the address does not even appear in is
+   * Read every access file whose text contains the address. Reads run through
+   * a bounded pool, and a candidate the address does not even appear in is
    * dropped before either parser sees it — the parsers only ever confirm and
    * count entries for this one address, so a file without the substring can
-   * hold none. The roster files are always kept: `blockedReason` reads
-   * `roles.yaml` whether or not the address is in it.
+   * hold none.
    */
-  private async readAll(workspaceId: string, email: string): Promise<{ texts: Map<string, string>; holes: string[] }> {
-    const { files: candidates, holes } = await this.accessFiles(workspaceId);
-    const roster = [ROLES_YAML, GROUPS_YAML, SYNCED_GROUPS_YAML];
+  private async readAll(workspaceId: string | null, email: string): Promise<{ texts: Map<string, string>; holes: string[] }> {
     const out = new Map<string, string>();
-    const rosterTexts = await mapPooled(roster, READ_CONCURRENCY, (p) => this.locked.readKbFile(workspaceId, p));
-    roster.forEach((p, i) => {
-      const text = rosterTexts[i];
-      if (text !== null) out.set(p, text);
-    });
+    if (workspaceId === null) return { texts: out, holes: [] };
+    const { files: candidates, holes } = await this.accessFiles(workspaceId);
     const needle = email.toLowerCase();
     const hits = await mapPooled(candidates, READ_CONCURRENCY, async (p) => {
       const text = await this.locked.readKbFile(workspaceId, p);
@@ -422,50 +385,42 @@ export class UserAccessRemovalService {
    *
    * Since #210 a subfolder may exclude Admin, and the lock gate refuses per
    * file: without this split ONE such grant would abort the whole cleanup —
-   * nothing committed, and the address left in `roles.yaml`, the group file
-   * and every other `access.md` too, with the admin learning it only from the
-   * outcome.
+   * nothing committed, and the address left in every other `access.md` too,
+   * with the admin learning it only from the outcome.
    *
-   * A `null` VERDICT is a real answer, not uncertainty: it means no usable
-   * access config resolves at the ref, and `GitService.assertCanWriteAtRef`
-   * default-ALLOWS on exactly that signal (bootstrap — you cannot create
-   * `roles.yaml` if writing it needs `roles.yaml`). Reporting `[]` there
-   * matches the gate that will actually run. A THROWN lookup is different:
-   * nothing is known, so say so rather than claim "none".
+   * A `null` VERDICT (the branch does not resolve) and a THROWN lookup both
+   * mean nothing is known, so say so rather than claim "none".
    */
   private async unwritableAmong(
-    workspaceId: string,
+    workspaceId: string | null,
     actorEmail: string,
     files: string[],
   ): Promise<string[] | null> {
-    if (files.length === 0 || !actorEmail) return [];
-    let verdicts: Map<string, boolean> | null;
+    if (workspaceId === null || files.length === 0 || !actorEmail) return [];
     try {
-      verdicts = await this.accessControl.canWriteBatchAtRef(workspaceId, 'HEAD', actorEmail, files);
+      const verdicts = await this.accessControl.canWriteBatchAtRef(workspaceId, 'HEAD', actorEmail, files);
+      return verdicts === null ? null : files.filter((f) => verdicts.get(f) === false);
     } catch (err) {
       log.warn(`could not judge write access to the files naming the account: ${printable(err instanceof Error ? err.message : String(err))}`);
       return null;
     }
-    // null verdict = bootstrap default-allow, matching the commit gate.
-    if (!verdicts) return [];
-    return files.filter((f) => verdicts.get(f) === false);
   }
 
-  private countIn(texts: Map<string, string>, email: string): UserReferenceCounts {
-    const counts: UserReferenceCounts = { roles: 0, groups: 0, accessRules: 0, fileGrants: 0, total: 0, files: [] };
+  /** What names `email`: the access files in `texts`, and the roles and groups of `snapshot`. */
+  private countIn(texts: Map<string, string>, snapshot: RolesGroupsSnapshot, email: string): UserReferenceCounts {
+    const principals = principalsNaming(snapshot, email);
+    const counts: UserReferenceCounts = {
+      roles: principals.roles.length,
+      groups: principals.groups.length,
+      accessRules: 0,
+      fileGrants: 0,
+      total: 0,
+      files: [...principals.roles, ...principals.groups],
+    };
     for (const [repoRel, text] of texts) {
-      let n = 0;
-      if (repoRel === ROLES_YAML) {
-        n = rolesNaming(text, email)?.length ?? 0;
-        counts.roles += n;
-      } else if (repoRel === GROUPS_YAML || repoRel === SYNCED_GROUPS_YAML) {
-        n = groupsNaming(text, email);
-        counts.groups += n;
-      } else {
-        n = countUserEntriesInAccessText(text, repoRel, email);
-        if (isAccessMdPath(repoRel)) counts.accessRules += n;
-        else counts.fileGrants += n;
-      }
+      const n = countUserEntriesInAccessText(text, repoRel, email);
+      if (isAccessMdPath(repoRel)) counts.accessRules += n;
+      else counts.fileGrants += n;
       if (n > 0) counts.files.push(repoRel);
     }
     counts.total = counts.roles + counts.groups + counts.accessRules + counts.fileGrants;
@@ -473,22 +428,13 @@ export class UserAccessRemovalService {
     return counts;
   }
 
-  /** Why `email` may not be removed from access files, or null when it may. */
-  private blockedReason(rolesText: string | undefined, email: string): string | null {
+  /** Why `email` may not be removed from roles and access rules, or null when it may. */
+  private blockedReason(snapshot: Pick<RolesGroupsSnapshot, 'roles'>, email: string): string | null {
     if (this.deploymentOwners.some((o) => canonicalEmail(o) === email)) {
       return 'The owner stays in roles and access rules.';
     }
-    const admin = rolesText
-      ? (() => {
-          try {
-            return parseRolesModel(rolesText).find((r) => canonicalRoleName(r.displayName) === ADMIN_CANONICAL);
-          } catch {
-            return undefined;
-          }
-        })()
-      : undefined;
-    const direct = (admin?.members ?? []).filter((m) => !isGroupRefMember(m));
-    if (direct.includes(email) && direct.length <= 1) {
+    const admin = snapshot.roles.find((r) => canonicalRoleName(r.name) === ADMIN_CANONICAL);
+    if (admin && admin.members.includes(email) && admin.members.length <= 1) {
       return 'This is the last Admin; the Admin role must keep at least one direct email member.';
     }
     return null;
@@ -503,39 +449,40 @@ export class UserAccessRemovalService {
   async report(rawEmail: string, actorEmail = ''): Promise<UserReferenceReport> {
     const email = canonicalEmail(rawEmail);
     const workspaceId = await this.ensureWorkspace();
+    const snapshot = await this.rolesGroups.current();
     const { texts } = await this.readAll(workspaceId, email);
-    const blockedReason = this.blockedReason(texts.get(ROLES_YAML), email);
-    const counts = this.countIn(texts, email);
-    const unwritable = await this.unwritableAmong(workspaceId, canonicalEmail(actorEmail), counts.files);
+    const blockedReason = this.blockedReason(snapshot, email);
+    const counts = this.countIn(texts, snapshot, email);
+    const judged = await this.unwritableAmong(workspaceId, canonicalEmail(actorEmail), [...texts.keys()].filter((f) => counts.files.includes(f)));
+    // A group the directory wrote is nobody's to change here.
+    const unwritable = judged === null ? null : [...judged, ...principalsNaming(snapshot, email).synced].sort();
     return { ...counts, removable: blockedReason === null, blockedReason, unwritable };
   }
 
   /** Throws a 409 when the guards refuse removing `email`. */
   async assertRemovable(rawEmail: string): Promise<void> {
-    const email = canonicalEmail(rawEmail);
-    const workspaceId = await this.ensureWorkspace();
-    const rolesText = await this.locked.readKbFile(workspaceId, ROLES_YAML);
-    const reason = this.blockedReason(rolesText ?? undefined, email);
+    const reason = this.blockedReason(await this.rolesGroups.current(), canonicalEmail(rawEmail));
     if (reason) throw new UserAccessRemovalError(reason, 409, { kind: 'access-removal-blocked' });
   }
 
-  /** Files that still name `email` right now (best-effort reporting). */
+  /** The files, roles and groups that still name `email` right now (best-effort reporting). */
   async filesNaming(rawEmail: string): Promise<string[]> {
     const email = canonicalEmail(rawEmail);
     const workspaceId = await this.ensureWorkspace();
-    return this.countIn((await this.readAll(workspaceId, email)).texts, email).files;
+    return this.countIn((await this.readAll(workspaceId, email)).texts, await this.rolesGroups.current(), email).files;
   }
 
   /**
-   * Remove `email` from roles.yaml, groups.yaml and every access file the
-   * ACTING ADMIN may write, in ONE commit. `erasedId` names the account in the
-   * commit message. A file naming the address that this admin may not write is
-   * skipped rather than aborting the cleanup, and comes back in
-   * `stillNamedIn`. Throws on any failure BEFORE the commit (guard, a folder
-   * that cannot be listed, lock contention, invalid candidate, commit) with
-   * nothing committed. Once the commit has landed it never throws: a push that
-   * needs resolution is reported as `publishPending`, and a failed re-scan as
-   * `stillNamedIn: null`.
+   * Remove `email` from every access file the ACTING ADMIN may write, in ONE
+   * commit, and then from every role and every manual group, in one change.
+   * `erasedId` names the account in the commit message. A file naming the
+   * address that this admin may not write is skipped rather than aborting the
+   * cleanup, and comes back in `stillNamedIn`. Throws on any failure BEFORE
+   * the commit (guard, a folder that cannot be listed, lock contention,
+   * commit) with nothing changed. Once the commit has landed it never throws:
+   * a push that needs resolution is reported as `publishPending`, a change to
+   * roles and groups that failed leaves them in `stillNamedIn`, and a failed
+   * re-scan is `stillNamedIn: null`.
    */
   async remove(actor: AuthUser, rawEmail: string, erasedId: string): Promise<UserAccessRemovalResult> {
     const email = canonicalEmail(rawEmail);
@@ -552,7 +499,7 @@ export class UserAccessRemovalService {
         { kind: 'access-removal-incomplete-scan' },
       );
     }
-    const named = this.countIn(texts, email).files.filter((f) => f !== SYNCED_GROUPS_YAML);
+    const named = [...texts.entries()].filter(([repoRel, text]) => countUserEntriesInAccessText(text, repoRel, email) > 0).map(([repoRel]) => repoRel).sort();
     // Clean what this admin CAN write; the rest stay named and are reported.
     // A scan hole is still a hard refusal above — not knowing what exists is
     // not the same as knowing a file is out of reach.
@@ -577,24 +524,24 @@ export class UserAccessRemovalService {
     }
     let removedFrom: string[] = [];
     let publishPending = false;
-    if (planned.length > 0) {
+    if (workspaceId !== null && planned.length > 0) {
       let attempted: string[] = [];
       try {
         await this.locked.withFileLocks(workspaceId, actor, planned, async () => {
-        const writes: LockedWrite[] = [];
-        for (const repoRel of planned) {
-          const original = await this.locked.readKbFile(workspaceId, repoRel);
-          if (original === null) continue;
-          const content = this.removeFrom(repoRel, original, email);
-          if (content !== original) writes.push({ repoRel, content, original });
-        }
+          const writes: LockedWrite[] = [];
+          for (const repoRel of planned) {
+            const original = await this.locked.readKbFile(workspaceId, repoRel);
+            if (original === null) continue;
+            const content = removeUserFromAccessText(original, repoRel, email);
+            if (content !== original) writes.push({ repoRel, content, original });
+          }
           if (writes.length === 0) return;
           attempted = writes.map((w) => w.repoRel);
           await this.locked.writeAndCommitLocked(
             workspaceId,
             actor,
             writes,
-            `Remove erased account ${erasedId} from roles, groups and access rules`,
+            `Remove erased account ${erasedId} from access rules`,
           );
           removedFrom = attempted;
         });
@@ -606,7 +553,7 @@ export class UserAccessRemovalService {
         publishPending = true;
       }
     }
-    if (removedFrom.length > 0) {
+    if (workspaceId !== null && removedFrom.length > 0) {
       // The commit has landed (and reported its paths): a failed client nudge must not
       // turn a done removal into a reported failure.
       try {
@@ -614,6 +561,14 @@ export class UserAccessRemovalService {
       } catch (err) {
         log.warn(`erased account ${printable(erasedId)} was removed, but refreshing access and clients failed: ${printable(err instanceof Error ? err.message : String(err))}`);
       }
+    }
+    // The roles and groups, after the commit. A failure here is not thrown:
+    // the grants are already gone, and the re-scan below names the roles and
+    // groups that still hold the address.
+    try {
+      removedFrom = [...removedFrom, ...(await this.removeFromRolesAndGroups(actor, email))];
+    } catch (err) {
+      log.warn(`erased account ${printable(erasedId)}: their grants were removed, but removing them from roles and groups failed: ${printable(err instanceof Error ? err.message : String(err))}`);
     }
     let stillNamedIn: string[] | null = null;
     try {
@@ -624,58 +579,32 @@ export class UserAccessRemovalService {
     return { removedFrom, stillNamedIn, ...(publishPending ? { publishPending } : {}) };
   }
 
-  /** The candidate text for one file with `email` removed (validated). */
-  private removeFrom(repoRel: string, text: string, email: string): string {
-    if (repoRel === ROLES_YAML) {
-      const reason = this.blockedReason(text, email);
+  /**
+   * Take `email` out of every role and every manual group, in one change.
+   * The guard is asked again inside it, on the roles as they are then.
+   * Answers the addresses of the roles and groups that changed.
+   */
+  private async removeFromRolesAndGroups(actor: AuthUser, email: string): Promise<string[]> {
+    const { value } = await this.rolesGroups.edit(actor, (draft) => {
+      const reason = this.blockedReason({ roles: draft.roles.map((r) => ({ ...r, id: r.id ?? '' })) }, email);
       if (reason) throw new UserAccessRemovalError(reason, 409, { kind: 'access-removal-blocked' });
-      const model = parseRolesModel(text);
-      let changed = false;
-      for (const role of model) {
-        const idx = role.members.indexOf(email);
-        if (idx >= 0) {
-          role.members.splice(idx, 1);
-          changed = true;
-        }
+      const changed: string[] = [];
+      for (const role of draft.roles) {
+        if (!role.members.includes(email)) continue;
+        role.members = role.members.filter((m) => m !== email);
+        if (role.id !== undefined) changed.push(nodeAddress(ROLE_KIND, role.id));
       }
-      if (!changed) return text;
-      const spliced = removeEmailListLines(text, email);
-      let candidate = emitRolesModel(model);
-      try {
-        if (sameModel(parseRolesModel(spliced), model)) candidate = spliced;
-      } catch {
-        // The in-place edit did not parse — the canonical re-emit stands.
+      for (const group of draft.groups) {
+        if (group.synced || !group.members.includes(email)) continue;
+        group.members = group.members.filter((m) => m !== email);
+        if (group.id !== undefined) changed.push(nodeAddress(GROUP_KIND, group.id));
       }
-      const v = this.accessControl.validateRolesYaml(candidate);
-      if (!v.ok) throw new UserAccessRemovalError(`roles.yaml would be invalid: ${v.errors.join('; ')}`, 422);
-      return candidate;
-    }
-    if (repoRel === GROUPS_YAML) {
-      const model = parseGroupsModel(text);
-      let changed = false;
-      for (const group of model) {
-        const idx = group.members.indexOf(email);
-        if (idx >= 0) {
-          group.members.splice(idx, 1);
-          changed = true;
-        }
-      }
-      if (!changed) return text;
-      const spliced = removeEmailListLines(text, email);
-      let candidate = emitGroupsModel(model);
-      try {
-        if (sameModel(parseGroupsModel(spliced), model) && validateGroupsFile(spliced, GROUPS_YAML).ok) candidate = spliced;
-      } catch {
-        // The in-place edit did not parse — the canonical re-emit stands.
-      }
-      const v = validateGroupsFile(candidate, GROUPS_YAML);
-      if (!v.ok) throw new UserAccessRemovalError(`groups.yaml would be invalid: ${v.errors.join('; ')}`, 422);
-      return candidate;
-    }
-    return removeUserFromAccessText(text, repoRel, email);
+      return changed;
+    });
+    return value;
   }
 
-  /** Same nudge the roles/groups admins send: open clients refetch. */
+  /** Tell open clients the rewritten files changed. */
   private emitWrites(workspaceId: string, actor: AuthUser, repoRelPaths: string[]): void {
     if (!this.eventBus) return;
     for (const repoRel of repoRelPaths) {

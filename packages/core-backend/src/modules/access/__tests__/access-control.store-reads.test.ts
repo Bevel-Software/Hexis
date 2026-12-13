@@ -8,7 +8,10 @@ import { realDisk } from '../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { GitDraftStore, GitStoreObjects, type WorkspaceService } from '../../workspace/index.js';
-import { AccessControlService, refAtCommit } from '../access-control.service.js';
+import { refAtCommit } from '../access-control.service.js';
+import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
+import type { IRolesGroupsSource } from '../../roles-groups/index.js';
+import { AccessControlService } from '../access-control.service.js';
 
 /**
  * The access check of a draft with no checkout: every answer is the one the
@@ -28,9 +31,12 @@ async function git(cwd: string, args: string[]): Promise<string> {
   return (await execFileAsync('git', args, { cwd, env })).stdout.toString();
 }
 
+/** The deployment's roles and groups: the same for the default branch and for the draft. */
+const seededRoles = rolesGroupsOf({ roles: { Admin: ['admin@x.io'], Member: ['mem@x.io'] }, groups: { Outside: ['out@x.io'] } });
+const ROLES_SOURCE: IRolesGroupsSource = { current: async () => (await seededRoles).current() };
+
 /** The default branch: `Hidden/` is the admins', `Open/Doc.md` everyone's. */
 const MAIN: Record<string, string> = {
-  'roles.yaml': 'roles:\n  Admin:\n    - admin@x.io\n  Member:\n    - mem@x.io\n',
   'access.md': '---\nread:\n  - everyone\nwrite:\n  - Admin\n  - Member\n---\n',
   'Hidden/access.md': '---\nread:\n  - deny everyone\n  - Admin\nwrite:\n  - Admin\n---\n',
   'Hidden/Plan.md': '# plan\n',
@@ -46,7 +52,6 @@ const MAIN: Record<string, string> = {
 const DRAFT_CHANGES: Record<string, string> = {
   'Hidden/access.md': '---\nread:\n  - everyone\nwrite:\n  - everyone\n---\n',
   'Open/Doc.md': '---\nread:\n  - deny everyone\n  - Admin\nwrite:\n  - deny everyone\n  - Admin\n---\n# doc\n',
-  'groups.yaml': 'groups:\n  Outside:\n    - out@x.io\n',
   'Team/access.md': '---\nread:\n  - Member\n  - Outside\n  - deny everyone\n---\n',
   'Draft/New.md': '# new\n',
 };
@@ -106,7 +111,7 @@ function workspaces(): WorkspaceService {
 }
 
 function accessOf(ws: WorkspaceService): AccessControlService {
-  const svc = new AccessControlService(ws, KB.kbDirName, realDisk(), [], new NodeGitRunner());
+  const svc = new AccessControlService(ws, KB.kbDirName, realDisk(), ROLES_SOURCE, [], new NodeGitRunner());
   svc.readCheckoutlessFromStore();
   return svc;
 }
@@ -135,7 +140,7 @@ async function answers(svc: AccessControlService): Promise<Record<string, unknow
   out.everyone = Object.fromEntries(await svc.canReadAsEveryoneBatch(WS, PATHS));
   out.writersAtHead = await svc.eligibleWritersAtRef(WS, 'HEAD', 'Open/Doc.md');
   out.holders = await svc.prospectiveHolders(WS, 'Open/Doc.md', 'Team/Doc.md');
-  out.admins = (await svc.adminEmails(WS)).sort();
+  out.admins = (await svc.adminEmails()).sort();
   out.restoreHiddenRules = await svc.canRestorePlatformFile(WS, 'admin@x.io', 'Hidden/access.md');
   out.restoreDraftRules = await svc.canRestorePlatformFile(WS, 'admin@x.io', 'Draft/access.md');
   return out;

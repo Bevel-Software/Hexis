@@ -1,11 +1,10 @@
 /**
- * SHARED transactional lock/commit helper for the admin roster services
- * (roles + groups). The two services used to carry twin copies of this
- * machinery, which diverged once into a real bug — this is the single
- * implementation both delegate to, parameterized only by the domain-error
- * constructor, log tag, and contention wording.
- *
- * The shape of every roster write:
+ * The lock and commit helper for the two admin operations that rewrite
+ * `access.md` files and node frontmatter on the default branch: renaming a
+ * group (its `group/<name>` tokens) and erasing a person (their grants).
+ * Roles and groups themselves are not files: they are saved in the database
+ * (`modules/roles-groups`), and each of the two operations makes its git
+ * commit here first and its database change after.
  *
  *   withFileLocks(paths, fn)          — acquire every path's lock (sorted,
  *     all-or-nothing; strict even for the same user), run `fn`, release.
@@ -32,10 +31,10 @@
  *     Every release is per-path best-effort: one failed release logs and
  *     moves on so it can never strand the REST of the held locks.
  *
- *   writeAndCommitLocked(files)       — the write half of a withFileLocks
- *     flow: plain-write each file (the lock is already ours — strict
- *     same-user acquire forbids LockingFilesystem here) and commit them as
- *     ONE path-scoped change. On a PRE-commit failure, best-effort restore of
+ *   writeAndCommitLocked(files)       — plain-write each file and commit
+ *     them as ONE path-scoped change. Inside a withFileLocks flow the locks
+ *     are already ours (strict same-user acquire forbids LockingFilesystem
+ *     there). On a PRE-commit failure, best-effort restore of
  *     each file's original bytes (`original: null` = the file did not exist,
  *     so restoration DELETES it). A POST-commit failure — the push after a
  *     landed commit (`PushNeedsAgentResolutionError`, thrown with the commit
@@ -48,7 +47,6 @@
 import path from 'node:path';
 import { logger } from '../../shared/logging.js';
 
-import { type WriteValidator, LockingFilesystem, PathHeldError } from '../kb-fs/index.js';
 import type { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { PushNeedsAgentResolutionError } from '../../shared/domain-errors.js';
 import { isAbsence } from '../../shared/fs.contract.js';
@@ -63,14 +61,12 @@ export interface LockedCommitDeps {
   kbDirName: string;
   /** Live-binding thunk — DEFAULT_BRANCH stays empty until setup. */
   defaultBranchOf: () => string;
-  /** Domain-error constructor (RolesAdminError / GroupsAdminError). */
+  /** Domain-error constructor of the service using this helper. */
   makeError: (message: string, status: number, payload?: Record<string, unknown>) => VersionControlDomainError;
-  /** Log prefix, e.g. 'roles-admin' / 'groups-admin'. */
+  /** Log prefix, e.g. 'groups-admin'. */
   logTag: string;
   /** Contention wording: what is "being edited by <holder>". */
   contendedSubject: string;
-  /** Pre-disk write validator handed to LockingFilesystem writes. */
-  validateWrite?: WriteValidator;
 }
 
 export interface LockedWrite {
@@ -106,12 +102,7 @@ export class AdminLockedCommits {
     return `${this.deps.kbDirName}/${repoRel}`;
   }
 
-  async repoDir(workspaceId: string): Promise<string> {
-    const wsDir = await this.deps.workspaceService.getWorkspacePath(workspaceId);
-    return path.join(wsDir, this.deps.kbDirName);
-  }
-
-  /** Read a KB-root file; null when genuinely absent. */
+  /** Read a KB file; null when genuinely absent. */
   async readKbFile(workspaceId: string, repoRel: string): Promise<string | null> {
     try {
       return await this.deps.workspaceService.readFile(
@@ -125,88 +116,25 @@ export class AdminLockedCommits {
   }
 
   /**
-   * A lock-aware filesystem scoped to `actor` — writes auto-commit + push as
-   * the actor on release, through the same pipeline as the human editor and
-   * agent. Built per-op because the lock context captures the acting user.
-   * Only for flows that do NOT already hold the file locks (acquire is strict
-   * even same-user); a withFileLocks flow writes via writeAndCommitLocked.
-   */
-  async lockingFsForActor(workspaceId: string, actor: AuthUser): Promise<LockingFilesystem> {
-    const basePath = await this.deps.workspaceService.getWorkspacePath(workspaceId);
-    return new LockingFilesystem(
-      { basePath, contained: true },
-      {
-        versionControl: this.deps.versionControlService,
-        workspaceId,
-        branch: this.defaultBranch,
-        user: actor,
-        kbDirName: this.deps.kbDirName,
-        validateWrite: this.deps.validateWrite,
-      },
-    );
-  }
-
-  /**
-   * Map LockingFilesystem's held-lock refusal (`PathHeldError`) to the
-   * friendly 409. Callers pre-check the common case,
-   * but that is a TOCTOU check — this catches the race so contention always
-   * surfaces as a 409, never an unhandled 500.
-   */
-  async mapLockContention<T>(write: () => Promise<T>): Promise<T> {
-    try {
-      return await write();
-    } catch (err) {
-      if (err instanceof PathHeldError) {
-        throw this.deps.makeError(
-          `${this.deps.contendedSubject} are being edited by another admin. Try again in a moment.`,
-          409,
-        );
-      }
-      throw err;
-    }
-  }
-
-  /**
    * Run `fn` while HOLDING the named KB-file locks (sorted, all-or-nothing):
    * read-modify-write flows must keep the lock across the READ too, or two
-   * concurrent edits (another tab, another admin, a conversion) both snapshot
-   * the same base and the second write silently discards the first. See the
-   * module doc for the release semantics.
-   *
-   * `opts.coordinationFiles` names files locked ONLY to serialize with their
-   * writer — `fn` never writes them. They're acquired with the version-control
-   * service's coordination flag (a pure mutex that skips the per-path write
-   * gate — required for machine-owned files like `synced-groups.yaml`, which
-   * a human actor may not, and need not, write) and always released with
-   * `releaseLockNoCommit`: there is never anything of ours to commit there,
-   * and enqueueing a release commit as an actor the path's write rule
-   * refuses would only feed the worker a doomed row. The discard inside that
-   * release no-ops: the machine writer commits synchronously under its own
-   * lock, so the path is clean whenever we could acquire it.
+   * concurrent edits (another tab, another admin) both snapshot the same
+   * base and the second write silently discards the first. See the module
+   * doc for the release semantics.
    */
   async withFileLocks<T>(
     workspaceId: string,
     actor: AuthUser,
     repoRelFiles: string[],
     fn: () => Promise<T>,
-    opts?: { coordinationFiles?: string[] },
   ): Promise<T> {
-    const coordination = new Set((opts?.coordinationFiles ?? []).map((f) => this.wsRel(f)));
-    // One globally-sorted acquire order across BOTH kinds of path — a split
-    // order would reintroduce the deadlock the sort exists to prevent.
-    const paths = [...new Set([...repoRelFiles.map((f) => this.wsRel(f)), ...coordination])].sort();
+    const paths = [...new Set(repoRelFiles.map((f) => this.wsRel(f)))].sort();
     const held: string[] = [];
     let failure: unknown | null = null;
     let unrestored: Set<string> | null = null;
     try {
       for (const p of paths) {
-        const res = await this.deps.versionControlService.acquireLock(
-          workspaceId,
-          this.defaultBranch,
-          p,
-          actor,
-          coordination.has(p) ? { coordination: true } : undefined,
-        );
+        const res = await this.deps.versionControlService.acquireLock(workspaceId, this.defaultBranch, p, actor);
         if (!res.acquired) {
           throw this.deps.makeError(
             `${this.deps.contendedSubject} are being edited by ${res.lock.holderName || 'another admin'}. Try again in a moment.`,
@@ -241,10 +169,7 @@ export class AdminLockedCommits {
         const committedClean =
           this.committedCleanPaths.delete(this.cleanKey(workspaceId, h)) && !pushRetry;
         try {
-          if (coordination.has(h) || committedClean || unrestored?.has(h)) {
-            // Coordination-only hold (see the method doc): `fn` never wrote
-            // it, so no outcome — push-retry included — has anything to
-            // commit there; the no-commit release just drops the row. Or:
+          if (committedClean || unrestored?.has(h)) {
             // Batch-committed path (clean tree — discard no-ops) — even when
             // `fn` threw AFTER the commit+push landed: the failure says
             // nothing about the tree, and releaseLock would enqueue a
@@ -271,9 +196,9 @@ export class AdminLockedCommits {
   }
 
   /**
-   * Plain-write `files` and commit them as ONE path-scoped change — the write
-   * half of a `withFileLocks` flow. See the module doc for the pre- vs
-   * post-commit failure split; only PRE-commit failures restore.
+   * Plain-write `files` and commit them as ONE path-scoped change. See the
+   * module doc for the pre- vs post-commit failure split; only PRE-commit
+   * failures restore.
    */
   async writeAndCommitLocked(
     workspaceId: string,

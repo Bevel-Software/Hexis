@@ -1,7 +1,6 @@
 import type { IGitService, IVersionControlService } from '@bevel-software/platform-shared';
 import type { KbContext } from '../shared/kb-context.js';
 import type { IAccessControl } from '../modules/access/access-control.interface.js';
-import type { WriteValidator } from '../modules/kb-fs/index.js';
 import type { FileReaderRegistry } from '../modules/workspace/index.js';
 import type { CorePorts } from './core-ports.js';
 import type { IAccountLinkService } from '../modules/embed/account-link.service.js';
@@ -20,8 +19,6 @@ export interface EmbedComposition {
   accountLinks: IAccountLinkService;
   /** The SAME extension-to-reader registry `read_file` dispatches on. */
   readers: FileReaderRegistry;
-  /** The SAME pre-disk gate the file editor and the agent tools run. */
-  validateWrite: WriteValidator;
 }
 
 /**
@@ -44,7 +41,6 @@ export function composeEmbedService(deps: EmbedComposition, ports: Pick<CorePort
     deps.gitService,
     deps.accountLinks,
     deps.readers,
-    deps.validateWrite,
     createEmbedSealCrypto(deps.config.jwtSecret),
     ports.embedNodeIdResolver ?? null,
   );

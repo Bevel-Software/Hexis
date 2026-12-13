@@ -48,8 +48,9 @@ import { listAccessDeclarationsUnder } from './access-declarations.js';
 import { emailsInView, holderPrincipals, labelAccountHolders, resolveAccessView } from './access-view.js';
 import type { AccessView, LabelledAccessView } from './access-view.js';
 import { toHttpError as sharedToHttpError, requireNonEmptyString as sharedRequireNonEmptyString } from './admin-route-helpers.js';
-import { RolesAdminService } from './roles-admin.service.js';
+import { RolesAdminError, RolesAdminService } from './roles-admin.service.js';
 import type { AppRole } from './capability-registry.js';
+import type { IRolesGroups } from '../roles-groups/index.js';
 import type { Database } from '../database/index.js';
 import { users } from '../database/index.js';
 import { canonicalEmail } from '../../shared/email-identity.js';
@@ -97,34 +98,28 @@ export function createAccessRoutes(
   kb: KbContext,
   /** The composition root's walk, for the roles admin's reference scan. */
   disk: ITreeWalker,
-  /** This deployment's configured admins — the break-glass recovery roster. */
-  recoveryAdmins: readonly string[] = [],
+  /**
+   * The deployment's roles and groups, which the App roles routes
+   * (`/access/roles…`, `/access/admins`) read and change. Absent (a harness
+   * about the sharing routes), those routes are not mounted.
+   */
+  rolesGroups?: IRolesGroups,
+  /** This deployment's configured admins (`ADMIN_EMAIL`): fixed members of the Admin role. */
+  deploymentAdmins: readonly string[] = [],
   /** The roles the app built on core defines (`ServerExtensions.appRoles`). */
   appRoles: readonly AppRole[] = [],
 ): express.Router {
   const router = express.Router({ mergeParams: true });
   const { kbDirName } = kb;
   const mutation = new AccessMutationService(workspaceService, accessControl, kbDirName);
-  const rolesAdmin = new RolesAdminService(
-    workspaceService,
-    versionControlService,
-    accessControl,
-    disk,
-    kbDirName,
-    () => kb.defaultBranch,
-    eventBus,
-    recoveryAdmins,
-    appRoles,
-  );
 
-  // Roles and groups are authoritative on the DEFAULT branch — the Roles
-  // admin screen only ever edits roles.yaml there, and the ACTIVE group
-  // source (IdP-synced or manual) lives there. Resolve both from the
-  // default-branch workspace's CACHED resolver model (one call, no per-
-  // keystroke file reads) so the share dialog suggests — and the grant route
-  // accepts — the same principals the admin screens manage, regardless of
-  // which branch the caller is viewing. People stay branch-local (the
-  // caller's own workspace).
+  // Roles and groups are the deployment's, the same on every branch. Plugins
+  // are read on the first repository's DEFAULT branch. All three come from
+  // that workspace's CACHED resolver model (one call, no per-keystroke file
+  // reads) so the share dialog suggests — and the grant route accepts — the
+  // same principals the admin screens manage, regardless of which branch
+  // the caller is viewing. People stay branch-local (the caller's own
+  // workspace).
   const defaultBranchPrincipals = async (): Promise<{
     roles: string[];
     groups: string[];
@@ -140,13 +135,12 @@ export function createAccessRoutes(
    * The groups `email` may be offered as a grantee, or name in a grant: the
    * resolver's ONE answer to who sees which group (`visibleGroups`: every
    * group for an admin, only their own for anyone else), the same the
-   * Library's Groups tab lists. Read on the default branch, where the active
-   * group source lives. The picker never names a group the caller has no
-   * part in, and the grant route refuses one with the same words as a group
-   * that does not exist.
+   * Library's Groups tab lists. The picker never names a group the caller
+   * has no part in, and the grant route refuses one with the same words as a
+   * group that does not exist.
    */
   const visibleGroups = (email: string, groups: string[]): Promise<string[]> =>
-    accessControl.visibleGroups(kb.defaultWorkspaceId(), email, groups);
+    accessControl.visibleGroups(email, groups);
 
   /**
    * The plugins `email` may DISCOVER — read the folder's access.md, the same
@@ -188,7 +182,7 @@ export function createAccessRoutes(
    *                 so a bare group grant could silently mean someone else.
    *   - role      → the explicit `role/<Name>` token. Bare spellings in
    *                 existing files remain read-compatible. The built-in
-   *                 `everyone` stays bare: it is not a roles.yaml role and
+   *                 `everyone` stays bare: it is no role of the deployment's and
    *                 has no `role/` alias.
    */
   const asSplicePrincipal = (p: RoutePrincipal): Principal => {
@@ -202,7 +196,7 @@ export function createAccessRoutes(
         ? canonical.slice(ROLE_TOKEN_PREFIX.length)
         : canonical;
       // A built-in (`everyone`, `Agents`) has NO `role/` alias in the principal
-      // index (it is not a roles.yaml role), so `role/everyone` would be a
+      // index (it is no role of the deployment's), so `role/everyone` would be a
       // DEAD token — granted but resolving to nothing. Normalize either
       // spelling to the bare built-in (keeping the caller's casing, e.g.
       // `Everyone`), on grant and revoke symmetrically.
@@ -536,7 +530,7 @@ export function createAccessRoutes(
 
   /**
    * GET /api/workspace/:id/access/suggest?q=<query>
-   * Autocomplete for the share dialog. Returns matching roles (roles.yaml role
+   * Autocomplete for the share dialog. Returns matching roles (role
    * names — resolved from the DEFAULT branch, the authoritative source),
    * groups (the ACTIVE group source, same authority), and people (branch-local
    * to `:id`). Roles/groups come from the resolver's CACHED model — no fresh
@@ -544,7 +538,7 @@ export function createAccessRoutes(
    * show; GROUPS are the caller's own unless they are an admin (see
    * `visibleGroups`); PEOPLE are withheld until `q` is ≥ 2 chars, so an empty query
    * can't dump the whole directory (email-harvesting guard). People are the
-   * union of the KB-canonical set (roles.yaml + access.md grants) and the
+   * union of the KB-canonical set (role and group members + access.md grants) and the
    * `users` table (logged-in users). Results are capped. Each person carries
    * `hasAccount` — false for someone named only in the KB, who has never
    * signed in — so the dialog can label them; it withholds nobody.
@@ -764,8 +758,7 @@ export function createAccessRoutes(
    * privilege hole at exactly the bootstrap state this feature first hits. Here
    * we require an explicit, resolved write permission on the access-config path,
    * and on a protected branch additionally require the caller to be writable
-   * per the resolver (admins via rescue, or an explicit grant). Absent/
-   * unparseable config → AccessConfigError surfaces (not silent allow).
+   * per the resolver (admins via rescue, or an explicit grant).
    */
   async function assertCanMutate(
     workspaceId: string,
@@ -782,7 +775,7 @@ export function createAccessRoutes(
         eligibleUsers: eligible.users,
       });
     }
-    // On a protected branch, write is admin-only for access.md/roles.yaml. The
+    // An admin may always write an access.md. The
     // canWrite check above already encodes that (admin-rescue), so a non-admin
     // resolves to false and is rejected above. Nothing extra needed here — but
     // keep the branch check explicit so the intent is legible.
@@ -985,11 +978,9 @@ export function createAccessRoutes(
       }
       const { repoRelTarget, kind, principal } = parseMutationBody(req.body);
 
-      // For a role grant, the role must exist in roles.yaml. Reject loudly
-      // otherwise. Validate against the DEFAULT-branch roles (same
-      // authoritative source the suggest autocomplete uses) so a
-      // default-branch role can't be suggested then rejected here on a
-      // feature branch whose roles.yaml has diverged. No collision refusals:
+      // For a role grant, the role must exist. Reject loudly otherwise.
+      // Validated against the same list the suggest autocomplete uses, so a
+      // role can't be suggested and then rejected here. No collision refusals:
       // a name shared with a group is fine — the grant is WRITTEN as the
       // explicit `role/<Name>` token, which precedence always resolves to the
       // role.
@@ -1284,24 +1275,35 @@ export function createAccessRoutes(
   });
 
   // -------------------------------------------------------------------------
-  // App roles (admin) — MEMBERSHIP editing on the DEFAULT-branch
-  // roles.yaml. Roles are app-defined capabilities: there is deliberately NO
+  // App roles (admin) — MEMBERSHIP editing of the deployment's roles.
+  // Roles are app-defined capabilities: there is deliberately NO
   // create/rename/delete route — the admin surface cannot mint, rebrand, or
   // retire a role (legacy people-set roles migrate out via convert-to-group).
-  // Routes are GLOBAL (no `:id`): the handler resolves the default-branch
-  // workspace internally, because that is the file admin status derives from.
-  // Mutating routes are admin-gated by `assertRolesAdmin` (the same admin-only
-  // `canWrite('roles.yaml')` check the rest of the app uses); the service's
-  // lock acquisition re-enforces it at HEAD. Path prefix is `/access/roles`,
-  // NOT `/admin/roles` — the access router owns roles.yaml mutation (the
-  // `/admin/*` namespace belongs to the admin router + its requireAdmin
+  // Routes are GLOBAL (no `:id`): roles are the deployment's, not a
+  // branch's. Every route but `/access/admins` is admin-gated by
+  // `assertRolesAdmin`. Path prefix is `/access/roles`, NOT `/admin/roles`
+  // (the `/admin/*` namespace belongs to the admin router + its requireAdmin
   // middleware, which we deliberately do not borrow here).
   // -------------------------------------------------------------------------
 
-  /** Fail-fast admin gate for the roles routes. Throws AccessDeniedError. */
+  // The last routes of this router, and only where there are roles to serve.
+  if (!rolesGroups) return router;
+  const rolesAdmin = new RolesAdminService(
+    rolesGroups,
+    workspaceService,
+    accessControl,
+    disk,
+    kbDirName,
+    () => kb.defaultBranch,
+    eventBus,
+    deploymentAdmins,
+    appRoles,
+  );
+
+  /** The admin gate of the roles routes: the access model's one answer to "is this person an admin". */
   async function assertRolesAdmin(userEmail: string): Promise<void> {
-    await workspaceService.getOrCreateForBranch(kb.defaultBranch);
-    await assertCanMutate(kb.defaultWorkspaceId(), kb.defaultBranch, userEmail, 'roles.yaml');
+    if (await accessControl.isAdmin(userEmail)) return;
+    throw new RolesAdminError('Only an Admin can see and change app roles. Ask an Admin.', 403, { kind: 'admin-required' });
   }
 
   router.get('/access/roles', async (req, res) => {
@@ -1364,9 +1366,8 @@ export function createAccessRoutes(
       const canonical = canonicalRoleName(req.params.canonical);
       const email = requireNonEmptyString((req.body ?? {}).email, 'email');
       // `ifActive`: the invite's promotion, which leaves a switched-off
-      // account unchanged. Inside the roles file's lock, auth reads the
-      // account under the address's switch lock and keeps that transaction
-      // open until roles.yaml is written and committed
+      // account unchanged. Auth reads the account under the address's switch
+      // lock and keeps that transaction open until the role is saved
       // (`IAccountSwitchGuard.whileSwitchedOn`). So a switch-off either committed
       // before the read (the promotion is refused) or waits until the
       // promotion is written (it lands after, as for any Admin switched off
@@ -1388,9 +1389,9 @@ export function createAccessRoutes(
 
   // Assign / unassign a GROUP to a role (capability-follows-membership). Any
   // roster role accepts group references, Admin included — Admin's safety net
-  // is the parse-time invariant that it always keeps at least one DIRECT
-  // email member (a group-only Admin is rejected as hard as an adminless
-  // roles.yaml), so a broken or hostile directory can never leave the
+  // is the invariant, checked at every save, that it always keeps at least
+  // one DIRECT email member (a group-only Admin is refused as hard as no
+  // Admin at all), so a broken or hostile directory can never leave the
   // deployment adminless.
   router.post('/access/roles/:canonical/groups', async (req, res) => {
     const user = await requireUser(req, res);
@@ -1428,43 +1429,6 @@ export function createAccessRoutes(
       await assertRolesAdmin(user.email);
       const canonical = canonicalRoleName(req.params.canonical);
       res.json({ roles: await rolesAdmin.convertRoleToGroup(user, canonical) });
-    } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
-    }
-  });
-
-  /**
-   * GET /access/roles/health
-   * Auth-only (NOT admin-gated): a corrupted roles.yaml resolves nobody as
-   * admin, so an admin gate could never report the state this exists to detect.
-   * Returns `{ ok, errors }` for the default-branch roles.yaml; drives the
-   * "roles file corrupted" banner.
-   */
-  router.get('/access/roles/health', async (req, res) => {
-    const user = await requireUser(req, res);
-    if (!user) return;
-    try {
-      res.json(await rolesAdmin.getHealth());
-    } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
-    }
-  });
-
-  /**
-   * POST /access/roles/recover — the "Bevel Recovery" button.
-   * Auth-only by design: see `RolesAdminService.recover`. It self-gates on the
-   * file actually being corrupted (409 if it parses), backs the corrupted bytes
-   * up to old-roles.yaml, and restores the known-good default.
-   */
-  router.post('/access/roles/recover', async (req, res) => {
-    const user = await requireUser(req, res);
-    if (!user) return;
-    try {
-      const roles = await rolesAdmin.recover(user);
-      logger('access.roles.recover').warn(`roles.yaml recovered byUserId=${user.id}`);
-      res.json({ roles });
     } catch (err) {
       const { status, body } = toHttpError(err);
       res.status(status).json(body);

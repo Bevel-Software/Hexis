@@ -99,7 +99,6 @@ function boot(kb: KbContext) {
     templateDir: defaultKbTemplateDir(),
     defaultBranch: () => kb.defaultBranch,
     protectedBranches: () => [...kb.protectedBranches],
-    seedAdminEmails: ['admin@example.com'],
     // A step that works on every branch, so the phase makes each its working copy.
     steps: [templateFilesStep(kb)],
     buildSeedTree: async (dir) => {

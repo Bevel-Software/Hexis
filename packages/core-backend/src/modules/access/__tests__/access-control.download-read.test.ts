@@ -5,7 +5,7 @@ import os from 'node:os';
 
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { sourceVerbsFor } from '../../access-model/access-grammar.js';
 
 /**

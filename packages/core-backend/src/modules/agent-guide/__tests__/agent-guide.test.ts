@@ -1,6 +1,7 @@
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { describe, expect, it } from 'vitest';
-import { mergeGroupsIntoRoles, parseRolesYaml } from '../../access-model/index.js';
+import { mergeGroupsIntoRoles, rolesIndexOf } from '../../access-model/index.js';
+import { parseRoleContent } from '../../roles-groups/index.js';
 import { sharedFileRulesSection } from '../../agent-instructions/index.js';
 import {
   CORE_SECTION_IDS,
@@ -392,13 +393,19 @@ describe('what the guide tells an agent', () => {
     }
   });
 
-  it('says that roles are pre-set and a "new role" is usually a group', async () => {
-    const prose = section(await composeAgentGuide(DEFAULT_KB_LAYOUT), '### Roles are pre-set').replace(/\s+/g, ' ');
-    expect(prose).toContain('A role in `roles.yaml` is an app role');
-    expect(prose).toContain('**Agents never create roles.**');
-    expect(prose).toContain('**Is it really a group?**');
-    expect(prose).toContain('**What to do instead.**');
-    expect(prose).toContain('add people to existing roles, and use a GROUP for a task- or team-scoped set of people');
+  it('says where roles and groups are, that roles are pre-set, and that a "new role" is usually a group', async () => {
+    const prose = section(await composeAgentGuide(DEFAULT_KB_LAYOUT), '### Roles and groups').replace(/\s+/g, ' ');
+    expect(prose).toContain('Roles and groups are not files of a branch');
+    expect(prose).toContain('`Nodes/role/<id>` is one role, `Nodes/group/<id>` is one group');
+    expect(prose).toContain('a write on a draft is refused');
+    expect(prose).toContain('**A role** is an app role');
+    expect(prose).toContain('**Agents never create or rename roles.**');
+    expect(prose).toContain('**A "new role" is usually a group.**');
+    expect(prose).toContain('**Delete a group** with `delete_file`');
+    expect(prose).toContain('**Rename a group** on the app\'s Groups page');
+    // The names the roles and groups had as files are gone from the guide.
+    const whole = await composeAgentGuide(DEFAULT_KB_LAYOUT);
+    for (const gone of ['roles.yaml', 'groups.yaml', 'synced-groups.yaml']) expect(whole, gone).not.toContain(gone);
   });
 
   it('describes delete_branch where it says what happens to a draft', async () => {
@@ -414,31 +421,28 @@ describe('what the guide tells an agent', () => {
     expect(prose).toContain('`lastCommit`');
   });
 
-  it('documents giving a role to a group, with an example that parses as a valid roles.yaml', async () => {
-    const text = section(await composeAgentGuide(DEFAULT_KB_LAYOUT), '### Giving a role to a group');
+  it('documents giving a role to a group, with an example that reads as a role and gives the role to the group', async () => {
+    const text = section(await composeAgentGuide(DEFAULT_KB_LAYOUT), '### Roles and groups');
     const prose = text.replace(/\s+/g, ' ');
-    expect(prose).toContain('`- group:<Name>`');
-    expect(prose).toContain('case- and whitespace-insensitively against the active group source');
-    expect(prose).toContain('validation error');
-    expect(prose).toContain("removes the role's contribution for everyone in the group");
+    expect(prose).toContain('**A member `group:<name>` gives the role to a group**');
+    expect(prose).toContain('matched without regard to case');
+    expect(prose).toContain('refused with a 422');
     expect(prose).toContain('`deny role/Reviewer`');
-    expect(prose).toContain('A group under `Admin` makes every member a full admin');
-    // A change request cannot carry a roles.yaml edit, so the guide says who
-    // changes roles and where, and never walks an agent through drafting one.
-    expect(prose).toContain('Only an Admin changes `roles.yaml`');
-    expect(prose).toContain('Do not propose one');
+    expect(prose).toContain('`Admin` must keep at least one member listed by email');
+    // A role is changed at once, by an Admin: the guide never walks an agent through drafting one.
+    expect(prose).toContain('there is no draft and no change request for it');
     for (const tool of ['create_branch', 'commit_change', 'open_change_request']) {
       expect(prose).not.toContain(`\`${tool}\``);
     }
     const example = /```yaml\n([\s\S]*?)```/.exec(text)?.[1] ?? '';
-    expect(example).toContain('- group:Platform Team');
-    const parsed = parseRolesYaml(example);
-    expect(parsed.ok).toBe(true);
+    const parsed = parseRoleContent(example);
+    expect(parsed).toEqual({ ok: true, value: { name: 'Reviewer', members: ['lee@example.com'], groups: ['platform team'] } });
     if (!parsed.ok) return;
+    const index = rolesIndexOf([{ displayName: parsed.value.name, emails: parsed.value.members, groupRefs: parsed.value.groups }]);
     const groups = new Map([['platform team', { displayName: 'Platform Team', emails: new Set(['pat@example.com']) }]]);
-    expect(mergeGroupsIntoRoles(parsed.index, groups, 'groups.yaml')).toEqual([]);
-    expect(parsed.index.byEmail.get('pat@example.com')?.has('reviewer')).toBe(true);
-    expect(parsed.index.byEmail.get('pat@example.com')?.has('role/admin')).toBe(false);
+    expect(mergeGroupsIntoRoles(index, groups)).toEqual([]);
+    expect(index.byEmail.get('pat@example.com')?.has('reviewer')).toBe(true);
+    expect(index.byEmail.get('pat@example.com')?.has('role/admin')).toBe(false);
   });
 });
 

@@ -3,9 +3,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import type { WorkspaceService } from '../../workspace/index.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { ChangeReadGate, isNewTopLevelFolderPath } from '../change-read-gate.js';
-import { SYNCED_GROUPS_YAML, type AccessDeniedError } from '../../access-model/index.js';
+import type { AccessDeniedError } from '../../access-model/index.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
@@ -57,6 +57,8 @@ describe('ChangeReadGate', () => {
     await write(repo, 'roles.yaml', ROLES_YAML);
     const ws = stubWorkspaceService(workspaceDir);
     access = new AccessControlService(ws, KB, realDisk());
+    // The gate's first question can be "is this person an admin", which names no workspace.
+    access.readsRolesFrom(WS);
     gate = new ChangeReadGate(ws, access, testKbContext({ kbDirName: KB }), realDisk());
   });
 
@@ -248,12 +250,6 @@ describe('ChangeReadGate', () => {
       });
     });
 
-    it('a roles.yaml that is there but unusable is not an open door', async () => {
-      await fs.mkdir(path.join(repo, 'KnowledgeBase/Sealed'), { recursive: true });
-      await write(repo, 'roles.yaml', 'roles: [not: valid\n');
-      await expect(judge(ALICE, `${KB}/KnowledgeBase/Sealed/x.md`)).rejects.toThrow(/Access-control config is invalid/);
-    });
-
     it('a link where the new folder would be is something there, not a new folder', async () => {
       await fs.symlink(path.join(root, 'elsewhere'), path.join(repo, 'KnowledgeBase/Linked'));
       expect(await judge(ALICE, `${KB}/KnowledgeBase/Linked/a.md`)).toEqual({
@@ -262,14 +258,12 @@ describe('ChangeReadGate', () => {
       });
     });
 
-    it('the directory-sync file is machine-owned: the write rule names its writer, not this gate', async () => {
-      expect(await judge(ALICE, `${KB}/${SYNCED_GROUPS_YAML}`)).toEqual({ allowed: true, via: 'machine-owned' });
-    });
-
-    it('a tree with no usable access config decides nothing, like the write gate', async () => {
+    it('a deployment with no roles at all is not an open door: the rules decide, and nobody is an admin', async () => {
       await fs.mkdir(path.join(repo, 'KnowledgeBase/Sealed'), { recursive: true });
+      // This fixture's roles are brought over from its file: without the file there are none.
       await fs.rm(path.join(repo, 'roles.yaml'));
-      expect(await judge(ALICE, `${KB}/KnowledgeBase/Sealed/x.md`)).toEqual({ allowed: true, via: 'no-rules' });
+      expect(await judge(ALICE, `${KB}/KnowledgeBase/Sealed/x.md`)).toEqual({ allowed: false, unreadable: 'KnowledgeBase/Sealed/x.md' });
+      expect(await judge(ADMIN, `${KB}/access.md`)).toEqual({ allowed: false, unreadable: 'access.md' });
     });
   });
 

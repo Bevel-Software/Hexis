@@ -16,6 +16,8 @@ import type { ToolHandlerFactory } from '../tool-helpers/index.js';
 import { requireInternalSource, requireExternalSource } from '../tool-auth/index.js';
 import { PRIMARY_REPOSITORY_KEY, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { toWorkspaceArgs, withOutwardPaths, type ISpaceDirectory } from '../spaces/index.js';
+import type { AddressableKinds } from '../nodes/index.js';
+import { createNodeAddressTools } from './node-address-tools.js';
 import { GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
 import { landingObstacle } from './landing-obstacle.js';
 // Leaf-level shared primitive (same exception `workspace.service.ts` already
@@ -31,7 +33,7 @@ import {
 } from '../kb-fs/index.js';
 import { GitGuardedFilesystem, MoveLockedError, MoveRacedError, type LockingFilesystem } from '../kb-fs/index.js';
 import { assertNoGitInternalsSegment, assertNotGitInternals, hasGitInternalsSegment } from '../../shared/git-internals.js';
-import { FIXED_NAME_SOURCES, toKbRelative, resolveReadableMap, AccessDeniedError, unwritableRefusal } from '../access-model/index.js';
+import { toKbRelative, resolveReadableMap, AccessDeniedError, unwritableRefusal } from '../access-model/index.js';
 import type { ISessionSink } from './session-sink.js';
 import { isAbsence, type EntryStat, type ITreeWalker } from '../../shared/fs.contract.js';
 import { StoreLockingFilesystem } from './store-locking-filesystem.js';
@@ -1250,9 +1252,7 @@ const isCallerRefusal = (err: unknown): err is Error & { status: number } =>
  *
  *  - the path rules: inside the repository, never the git folder in any
  *    spelling, never the checkout's own name at the repository root;
- *  - the platform's rule files. A file the platform reads by its fixed name
- *    at the root (`roles.yaml`, `groups.yaml`, `synced-groups.yaml`) never
- *    comes from an archive: an archive carrying one is refused whole. A
+ *  - the platform's rule files. A
  *    folder's rules (`access.md` and `.bevelignore`, at any depth) land in
  *    the same commit as the files beside them, when the person may write
  *    them, and when one will not land, for any reason, nothing in the archive
@@ -1266,7 +1266,7 @@ const isCallerRefusal = (err: unknown): err is Error & { status: number } =>
  *    protected branch, then read-before-write for a folder.
  *
  * `also` is the caller's own checks of each entry (the agent's write hook and
- * its run's write policy), asked after the path rules and the fixed-name rule;
+ * its run's write policy), asked after the path rules;
  * what it throws is passed on as it is. A gate that fails rather than refuses
  * (anything but a 4xx), the archive's read, a folder's or a file's at its
  * lock, is logged, and the caller is told only that it could not be checked.
@@ -1279,28 +1279,18 @@ export function archiveEntryJudge(
 ): ArchiveEntryJudge {
   const { accessControl, kb, changeGate } = gates;
   /**
-   * Which rule file an entry is: `never` (refuses the archive), `rule` (lands
-   * with the files or none do), or null (content). An entry whose name gives
-   * it no place is judged by its last segment, which names a folder's rules
-   * at any depth.
+   * Whether an entry is a rule file, which lands with the files or none do.
+   * An entry whose name gives it no place is judged by its last segment,
+   * which names a folder's rules at any depth.
    */
-  const ruleFileOf = (wsPath: string | null, entryName: string): 'never' | 'rule' | null => {
+  const isRuleFile = (wsPath: string | null, entryName: string): boolean => {
     if (wsPath === null) {
       const name = entryName.replace(/\/+$/, '').split('/').pop() ?? '';
-      return platformFilesByDepth(kb.layout).anyDepth.includes(name) ? 'rule' : null;
+      return platformFilesByDepth(kb.layout).anyDepth.includes(name);
     }
     const rel = toKbRelative(wsPath, kb.kbDirName);
-    if (rel === null) return null;
-    if ((FIXED_NAME_SOURCES as readonly string[]).includes(rel)) return 'never';
-    return isPlatformFile(rel, kb.layout) ? 'rule' : null;
+    return rel !== null && isPlatformFile(rel, kb.layout);
   };
-  const neverRefusal = (wsPath: string): ArchiveRefusedError =>
-    new ArchiveRefusedError(
-      wsPath,
-      `${displayPath(wsPath.slice(wsPath.lastIndexOf('/') + 1))} never comes from an archive: edit the file itself, ` +
-        'where the change is checked. Nothing in the archive was landed.',
-      422,
-    );
   /** Asked when it fails rather than refuses: logged, and named to the caller as unchecked. */
   const unchecked = (what: string, wsPath: string, err: unknown): ToolError => {
     log.warn(`archive: checking ${printable(wsPath)} on ${printable(branch)} failed: ${printable(err instanceof Error ? err.message : String(err))}`);
@@ -1334,7 +1324,6 @@ export function archiveEntryJudge(
       assertInsideRepo(wsPath, kb.kbDirName);
       assertNoGitInternalsSegment(wsPath);
       assertRepoRootNameFree(wsPath, kb.kbDirName, kb.layout.pluginsDir);
-      if (ruleFileOf(wsPath, wsPath) === 'never') throw neverRefusal(wsPath);
       await also?.(wsPath);
       if (kind === 'file') return;
       try {
@@ -1356,10 +1345,8 @@ export function archiveEntryJudge(
       throw unchecked('Whether these files may be written could not be checked, so nothing was landed.', wsPath, err);
     },
     skipped: (wsPath, entryName, why) => {
-      const rule = ruleFileOf(wsPath, entryName);
-      if (rule === null) return null;
+      if (!isRuleFile(wsPath, entryName)) return null;
       const at = wsPath ?? entryName;
-      if (rule === 'never') return neverRefusal(at);
       const reason = (why instanceof Error ? why.message : String(why)).replace(/\.\s*$/, '');
       return new ArchiveRefusedError(
         at,
@@ -1460,6 +1447,14 @@ export function registerWorkspaceTools(
    * file primitives; without it a path is a path of the first repository.
    */
   spaces?: Pick<ISpaceDirectory, 'resolve' | 'spacePathOf' | 'spaces'>,
+  /**
+   * The kinds of node that are in no space and are addressed
+   * `<kbDirName>/Nodes/<Kind>/<id>` (a role, a group: see
+   * `nodes/node-addresses.ts`). With this, the file tools read and write
+   * such a node (`node-address-tools.ts`). Optional for the harnesses about
+   * the file primitives; without it `Nodes` is a path like any other.
+   */
+  nodeKinds?: AddressableKinds,
 ): WorkspaceToolsPorts {
   const { kbDirName } = kb;
   /**
@@ -1945,7 +1940,7 @@ export function registerWorkspaceTools(
    * undefined when the caller's write access decides. Narrower than
    * {@link managedReason}: a nested `access.md` never moves, but whoever may
    * write it may delete it — as in the app — and its folder then follows its
-   * parent's rules. The root's `access.md` and `roles.yaml` are deleted by
+   * parent's rules. The root's `access.md` is deleted by
    * nobody. Judged on the on-disk spelling, as `managedReason` is.
    */
   const fileDeleteRefusal = (path: string): string | undefined => {
@@ -2180,6 +2175,22 @@ export function registerWorkspaceTools(
   const linkRefusal = (path: string): string =>
     `"${path}" is a symbolic link; the agent tools never follow or remove links.`;
 
+  /** The file tools' answers for a node outside any space; null when no kind is registered. */
+  const nodeAddresses = nodeKinds
+    ? createNodeAddressTools({
+        kinds: nodeKinds,
+        kbDirName,
+        defaultBranch: () => kb.defaultBranch,
+        beforeRead: (ctx, branch, path) => notifyAgentRead(agentAccessGate, ctx, branch, path),
+        beforeWrite: async (ctx, branch, path) => {
+          writePolicy.assertPathWritable(ctx.sessionId, path);
+          await assertAgentWriteAllowed(agentAccessGate, ctx, branch, path);
+        },
+        modeOf,
+        decideWrite,
+      })
+    : null;
+
   const mount = (spec: {
     name: string;
     /**
@@ -2301,6 +2312,11 @@ export function registerWorkspaceTools(
             tool: spec.name,
             tmpRefInputs: TMP_REF_INPUTS[spec.name],
           });
+          // A node outside any space (`<kbDirName>/Nodes/<Kind>/<id>`) is no
+          // file of a branch: a call that names one is answered from the
+          // database, here, and no handler runs.
+          const ofNode = nodeAddresses?.answer(spec.name, named, ctx);
+          if (ofNode !== undefined) return ofNode;
           // A path names its space first. For a space in a repository of
           // its own, the call runs on that repository's branch, at the path
           // from its root; a space of the first repository is its folder
@@ -2325,7 +2341,10 @@ export function registerWorkspaceTools(
           if (spec.fileTool !== false) await assertToolPathsNotGitInternals(normalized, ctx);
           if (!spec.proposable) {
             const result = await spec.handler(normalized, ctx);
-            if (spec.name === 'list_files') return answered(await withOtherSpaces(result, named, ctx));
+            if (spec.name === 'list_files') {
+              const listed = await withOtherSpaces(result, named, ctx);
+              return answered(nodeAddresses ? await nodeAddresses.withNodesRoot(listed, named, ctx) : listed);
+            }
             return answered(result);
           }
           try {
@@ -2935,7 +2954,7 @@ export function registerWorkspaceTools(
             why: {
               type: ['object', 'null'],
               description:
-                'Only with `explainAccess: true`. `why.<verb>` is `{ source, via, principal }`: `source` is `{ kind: folder | frontmatter, path, inherited }` (null when no rule decided it — default-deny, admin rescue, a machine-owned file, or Admin\'s write at a root with no rules); `via` is `person`, `group`, `role`, `plugin`, `everyone`, `admin-rescue`, `admin-floor` (Admin always keeps write at the repository root), `machine-owned` or `default-deny`. Null for a path outside the repository.',
+                'Only with `explainAccess: true`. `why.<verb>` is `{ source, via, principal }`: `source` is `{ kind: folder | frontmatter, path, inherited }` (null when no rule decided it — default-deny, admin rescue, or Admin\'s write at a root with no rules); `via` is `person`, `group`, `role`, `plugin`, `everyone`, `admin-rescue`, `admin-floor` (Admin always keeps write at the repository root) or `default-deny`. Null for a path outside the repository.',
             },
             roster: {
               type: ['object', 'null'],
@@ -4315,7 +4334,7 @@ export function registerWorkspaceTools(
     description:
       'Extract a .zip already in the workspace (defaults to the zip\'s parent). Returns extracted files + skipped entries. Existing files are overwritten. ' +
       'The extracted files are committed and shared as one change, like any write; if someone is editing any of them, nothing is extracted. ' +
-      'An `access.md` or `.bevelignore` in it lands with its files or nothing lands; an archive that would land `roles.yaml` or a groups file at the root is refused whole.',
+      'An `access.md` or `.bevelignore` in it lands with its files or nothing lands.',
     inputs: {
       type: 'object',
       properties: {
@@ -4399,8 +4418,7 @@ export function registerWorkspaceTools(
    * `symlink`, `exists` or `missing`. A path that fails one
    * is that path's outcome and no more, with one exception the judge decides:
    * when one of the upload's own access rules (`access.md`, `.bevelignore`)
-   * will not land, or the upload would land a `roles.yaml` or a groups file at
-   * the repository root, nothing lands. What is judged ONCE for the whole call is the destination —
+   * will not land, nothing lands. What is judged ONCE for the whole call is the destination —
    * a caller who may not write the folder at all gets one refusal naming the
    * change-request route, rather than the same refusal repeated per entry.
    */
@@ -4656,7 +4674,7 @@ export function registerWorkspaceTools(
         '`replaced` / `updated`, or `refused` with `error` (the code) and `message` (why). `count` is how many of the ' +
         '`total` paths landed; `files` is cut to the first 25 unless you pass `all: true`. ' +
         'A refused path does not stop the others, except: an `access.md` or `.bevelignore` lands with its files or nothing lands; ' +
-        '`roles.yaml` or a groups file at the root refuses the whole upload; and if someone is editing any of the paths, nothing lands. ' +
+        'and if someone is editing any of the paths, nothing lands. ' +
         'The token is single-use, spent by an apply that answers `files` (even with every path refused) or lands a commit, ' +
         'and refused if used twice, expired, or issued to somebody else. `mode` means what it means on `write_file`.',
       inputs: {

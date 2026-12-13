@@ -79,6 +79,10 @@ async function harness(opts: { email?: string | null; hidden?: string[] } = {}) 
           connected: true,
           repositories: [{ fullName: 'acme/docs', url: 'https://github.com/acme/docs.git', spaces: 1 }],
         }),
+        repositoryChoice: async (fullName, branch) =>
+          fullName === 'acme/docs'
+            ? { defaultBranch: 'main', branch: branch ?? 'main', branches: ['main', 'release'], folders: [{ folder: '', space: null }, { folder: 'guides', space: 'Guides' }] }
+            : null,
       },
       mayManage: async (who) => who === MANAGER,
       owns: async (who, s) => {
@@ -246,6 +250,21 @@ describe('making, changing and removing a space', () => {
     expect(res.body).toEqual({ connected: true, repositories: [{ fullName: 'acme/docs', url: 'https://github.com/acme/docs.git', spaces: 1 }] });
     const reader = await harness({ email: READER });
     expect((await reader.call('GET', '/repositories')).status).toBe(403);
+  });
+
+  it('answers what can be picked inside one of them: its branches, and its folders with the space each already is', async () => {
+    const manager = await harness();
+    const res = await manager.call('GET', '/repositories/acme/docs?branch=release');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      defaultBranch: 'main',
+      branch: 'release',
+      branches: ['main', 'release'],
+      folders: [{ folder: '', space: null }, { folder: 'guides', space: 'Guides' }],
+    });
+    expect((await manager.call('GET', '/repositories/acme/other')).body).toMatchObject({ kind: 'repository-not-connected' });
+    const reader = await harness({ email: READER });
+    expect((await reader.call('GET', '/repositories/acme/docs')).status).toBe(403);
   });
 
   it('syncs a space for anyone who may read it, and answers 404 for one they may not', async () => {

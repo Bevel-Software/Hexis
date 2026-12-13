@@ -232,11 +232,10 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
    * deployment without one has no way to be administered:
    *
    *  - always recognized as an admin (see AdminAccessService), whatever the
-   *    sign-in method, so a KB whose `roles.yaml` does not list them yet is
-   *    still administrable;
-   *  - written as the sole Admin into the `roles.yaml` generated when an EMPTY
-   *    KB remote is seeded (this replaced `SEED_ADMIN_EMAILS`, which asked for
-   *    the same answer a second time);
+   *    sign-in method, so a deployment whose Admin role does not list them
+   *    is still administrable;
+   *  - made the first member of the Admin role when a deployment starts with
+   *    no roles yet (`RolesGroupsImportStep`);
    *  - half of the bootstrap password credential below.
    */
   readonly adminEmail: string;

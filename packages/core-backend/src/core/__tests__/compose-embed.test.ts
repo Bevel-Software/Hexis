@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { testKbContext, TEST_BRANCH_MODEL } from '../../__tests__/kb-context.js';
-import { makeRolesYamlWriteValidator } from '../../modules/access-model/roles-yaml-guard.js';
 import { createFileReaderRegistry } from '../../modules/workspace/file-readers/file-reader.registry.js';
 import type { DocExtractOutcome, DocExtractService } from '../../modules/workspace/file-readers/doc-extract.service.js';
 import { composeEmbedService, type EmbedComposition } from '../compose-embed.js';
@@ -30,7 +29,6 @@ function deps(): EmbedComposition {
     gitService: {} as never,
     accountLinks: { getUserId: async () => null, link: async () => undefined, listForUser: async () => [], unlink: async () => true },
     readers: createFileReaderRegistry({ extract } satisfies Pick<DocExtractService, 'extract'> as DocExtractService),
-    validateWrite: makeRolesYamlWriteValidator(KB),
   };
 }
 

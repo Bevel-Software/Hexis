@@ -9,7 +9,7 @@ import type { IGitRunner } from '../../../shared/git.contract.js';
 import { accessSourceOf } from '../../access-model/index.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import type { WorkspaceService } from '../../workspace/index.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 
 /**
  * The measurement of the access service on a large knowledge base: a seeded

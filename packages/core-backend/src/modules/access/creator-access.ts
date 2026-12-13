@@ -70,7 +70,7 @@ export class CreatorAccessService implements ICreatorAccess {
    * Decide whether creating `wsRelPath` (workspace-relative) needs a creator
    * read grant, and compute it. Returns null when no grant is needed or none
    * is possible: the path is outside the KB repo, is itself access config
-   * (`access.md` / `roles.yaml`) or a `.gitkeep` placeholder, already exists
+   * (`access.md`) or a `.gitkeep` placeholder, already exists
    * on disk (not a create), is already readable by the creator, or does not
    * bring a new folder directly under one of the three roots into existence
    * — the only creation the read-before-write gate lets past an unreadable
@@ -98,8 +98,7 @@ export class CreatorAccessService implements ICreatorAccess {
       if (await exists(path.join(repoDir, rel))) return null; // not a create
       if (await this.accessControl.canRead(workspaceId, creator.email, rel)) return null;
     } catch (err) {
-      // Unusable access config (e.g. missing roles.yaml) or workspace lookup
-      // failure — read gating is inoperative there, so there is nothing to
+      // The read check or the workspace lookup failed: there is nothing to
       // grant against. Never fail the creation over the grant.
       warnSkipped(rel, err);
       return null;
@@ -175,13 +174,13 @@ export class CreatorAccessService implements ICreatorAccess {
   /**
    * Map a workspace-relative path to its KB-repo-relative form when it is a
    * grantable creation target; null for non-KB paths, access config files
-   * (`access.md` frontmatter governs its directory, `roles.yaml` is
-   * admin-only), and `.gitkeep` placeholders (invisible in the tree anyway).
+   * (`access.md` frontmatter governs its directory), and `.gitkeep`
+   * placeholders (invisible in the tree anyway).
    */
   private grantablePath(wsRelPath: string): string | null {
     const rel = toKbRelative(wsRelPath, this.kbDirName);
     if (rel === null) return null;
-    if (isAccessMdPath(rel) || rel === 'roles.yaml') return null;
+    if (isAccessMdPath(rel)) return null;
     if ((rel.split('/').pop() ?? '') === '.gitkeep') return null;
     return rel;
   }

@@ -83,7 +83,6 @@ function runnerOpts(steps: OnServerStart[], overrides: Record<string, unknown> =
     templateDir: path.join(root, 'template'),
     defaultBranch: () => DEFAULT_BRANCH,
     protectedBranches: () => PROTECTED,
-    seedAdminEmails: ['admin@example.com'],
     // An unfinished clone made by a suite is abandoned the moment it exists.
     unfinishedCloneQuietMs: 0,
     steps,

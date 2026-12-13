@@ -23,12 +23,10 @@ import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases
  * commit left the approved file alone (hx-approval-survives-the-update-apply-makes).
  *
  * The whole server over HTTP, a real git repository and a scratch Postgres.
- * The server moves a draft's head itself in two places, and both are here:
- * the roles.yaml restore Apply makes, and an update from the target.
- *
- * The first test is the failure production showed four times on 2026-11-24:
- * a draft cut before the target's roles.yaml last changed was approved, and
- * Apply answered "need to re-approve" seconds later.
+ * The server moves a draft's head itself in one place, an update from the
+ * target. Apply puts no commit on the draft: the first test holds that down
+ * (Apply once restored the target's roles file onto the draft, which moved
+ * the head an approval had been given on).
  */
 const stops: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -45,6 +43,7 @@ async function startPlatform() {
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const seed = join(root, 'seed');
   await cp(defaultKbTemplateDir(), seed, { recursive: true });
+  // A file of the name the roles once had: an ordinary file here, which the tests change on the target.
   await writeFile(join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
   await writeFile(join(seed, SHARED), SHARED_TEXT);
   const identity = ['-c', 'user.name=Test', '-c', 'user.email=admin@example.com'];
@@ -94,6 +93,8 @@ async function startPlatform() {
   };
   const core = await createCoreServices(config, { mirrorSharedBindings: false });
   stops.push(() => stopCore(core));
+  // This server is not booted, so no start-up step makes the Admin role: it is made here, as the Roles page would.
+  await core.rolesGroups.edit({ id: null }, (draft) => void draft.roles.push({ name: 'Admin', members: ['admin@example.com'], groups: [] }));
   const app = await createCoreServer(core, {}, { boot: false });
   server.on('request', app);
 
@@ -172,9 +173,10 @@ async function startPlatform() {
 const addRole = (file: string) => appendFile(file, '  Sales:\n    - sam@example.com\n');
 
 describe.skipIf(!PG_ADMIN_URL)('an approval survives a commit the server puts on the draft', () => {
-  it('Apply goes through in one go on a draft cut before roles.yaml changed on the target', async () => {
+  it('Apply goes through in one go on a draft cut before a file changed on the target, and puts no commit of its own on the draft', async () => {
     const p = await startPlatform();
     const number = await p.openRequest('ada/note', { 'KnowledgeBase/Note.md': '# Note\n\nA new page.\n' });
+    // A file of the name the roles once had: an ordinary file now.
     await p.changeOnMain('roles.yaml', addRole);
 
     await p.approveAll(number);
@@ -185,13 +187,11 @@ describe.skipIf(!PG_ADMIN_URL)('an approval survives a commit the server puts on
     expect(applied.lastApplyFailure ?? null).toBeNull();
     expect(applied.state).toBe('merged');
 
-    // The case is the one meant: Apply did put its restore commit on the
-    // draft, so the approval was given on a head that then moved. The draft
-    // is retired once applied; its commits are on the target.
+    // Nothing was put on the draft before the merge: the approval was given
+    // on the head that was merged.
     const landed = await p.onBranch('main', ['log', '--format=%s', '-6', '<branch>']);
-    expect(landed).toContain('Preserve official roles.yaml');
-    // And the target has the page, with the roles.yaml it had: the restore
-    // still does its job.
+    expect(landed).not.toContain('Preserve official roles.yaml');
+    // And the target has the page, and the file as the target had it.
     const onMain = await p.onBranch('main', ['show', '<branch>:roles.yaml']);
     expect(onMain).toContain('sam@example.com');
     expect(await p.onBranch('main', ['show', '<branch>:KnowledgeBase/Note.md'])).toContain('A new page.');
@@ -236,25 +236,29 @@ describe.skipIf(!PG_ADMIN_URL)('an approval survives a commit the server puts on
     await p.changeOnMain('roles.yaml', addRole);
     await p.approveAll(number);
 
-    // The copy of the approvals fails once, as it does when the approval lock
-    // cannot be had in time on a slow server.
+    // The copy of the approvals fails for a while, as it does when the
+    // approval lock cannot be had in time on a slow server: at the update
+    // from the target, and at every retry until the server is quick again.
     const review = p.core.changeRequestReviewService;
     const carry = review.carryApprovalsForward.bind(review);
-    let failures = 0;
+    let slow = true;
     review.carryApprovalsForward = async (...args) => {
-      if (failures++ === 0) throw new Error('could not take the approval lock in time');
+      if (slow) throw new Error('could not take the approval lock in time');
       return carry(...args);
     };
+    await p.send<ChangeRequestUpdateResult>(p.token, 'POST', `/workflow/change-requests/${number}/update-from-target`);
 
-    const refused = await p.apply(number);
-    expect(refused.state).toBe('open');
+    const stillSlow = await p.apply(number);
+    expect(stillSlow.state).toBe('open');
+    slow = false;
+    const refused = await p.detail(number);
     expect(refused.lastApplyFailure?.reason).toMatch(/could not yet carry the approvals/);
     expect(refused.lastApplyFailure?.reason).toMatch(/Applying again tries once more to carry over/);
     expect(refused.lastApplyFailure?.reason).not.toMatch(/no file needs approving/i);
     // The file the gate waits on is named, by path alone: no approver's name or address.
     expect(refused.lastApplyFailure?.reason).toMatch(/Approval is still awaited on KnowledgeBase\/Note\.md;/);
     expect(refused.lastApplyFailure?.reason).not.toMatch(/@|re-approve/);
-    // The read above already tried the carry again, and it worked.
+    // The read above tried the carry again, and it worked.
     expect(p.approvalOf(refused, 'KnowledgeBase/Note.md')).toEqual({ approved: true, entries: ['out of date', 'current'] });
 
     // Nobody approves anything. Apply again.

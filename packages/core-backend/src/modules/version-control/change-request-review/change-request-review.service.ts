@@ -147,7 +147,7 @@ class ApprovalAccountGoneError extends VersionControlDomainError {
 class BypassAuthError extends VersionControlDomainError {
   constructor() {
     super(
-      "Only admins can merge with bypass. You need write access to roles.yaml on the base branch to skip approval warnings.",
+      'Only an Admin can merge with bypass and skip the approval warnings. Ask an Admin.',
       403,
     );
     this.name = 'BypassAuthError';
@@ -390,7 +390,7 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     let eligibilityByPath: Map<string, PathEligibility> = new Map();
     // Viewer-can-approve runs the same gate the Approve route applies, but
     // batched per PR. Default is false — both when the access tree can't be
-    // resolved (no workspace, fetch failure, no roles.yaml on base) and when
+    // resolved (no workspace, fetch failure, a base that does not resolve) and when
     // the caller is unauthenticated. The frontend can still surface the
     // eligible roles/users list; it just won't render an Approve button.
     let viewerCanApproveByPath: Map<string, boolean> = new Map();
@@ -767,22 +767,11 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
       throw new MergeBlockedError(gate.warnings, { awaitingApprovals: true, waitingPaths: gate.waitingPaths });
     }
 
-    // Bypass authority: admin-only. Resolved against `origin/<baseBranch>`
-    // (same authoritative source the approval gate uses) so a PR author
-    // can't grant themselves bypass rights by editing roles.yaml in their
-    // own branch. Using `canWriteAtRef(..., 'roles.yaml')` because
-    // `canWriteResolved` short-circuits that path to "is the caller in the
-    // Admin role"; that's exactly the predicate we want here. A null result
-    // (no usable access config on origin/<base>) is treated as "no admin can
-    // be identified, no bypass" — the safe default for a misconfigured tree.
-    if (opts.bypass && gate.warnings.length > 0) {
-      const isAdmin = await this.accessControl.canWriteAtRef(
-        workspaceId,
-        `origin/${baseBranch}`,
-        user.email,
-        'roles.yaml',
-      );
-      if (isAdmin !== true) throw new BypassAuthError();
+    // Bypass authority: admin-only. Roles are the deployment's, not a
+    // branch's, so nothing a request's author writes on their own branch can
+    // make them one.
+    if (opts.bypass && gate.warnings.length > 0 && !(await this.accessControl.isAdmin(user.email))) {
+      throw new BypassAuthError();
     }
 
     // Authoritative branches come from the CR row, not the passed baseBranch
@@ -1124,34 +1113,10 @@ export class ChangeRequestReviewService implements IChangeRequestReviewService {
     if (state === 'merged') throw new CancelStateError('already-applied');
     if (state === 'closed') throw new CancelStateError('already-cancelled');
 
-    // Authorization: author OR admin. Author check is a pure hash compare; the
-    // admin check shells through to the access tree on origin/<base>. Same
-    // canWriteAtRef call mergePr's bypass uses — never resolve against the PR
-    // head or working tree (privilege-escalation paths). Fetch remotes first so
-    // the ref resolves on a clone that hasn't seen recent base updates.
+    // Authorization: author OR admin. Author check is a pure hash compare;
+    // the admin check is the one mergePr's bypass uses.
     const viewerIsAuthor = !!(authorIdHash && authorIdHash === hashEmail(user.email));
-    let viewerIsAdmin = false;
-    if (!viewerIsAuthor) {
-      // Fetch failure is non-authoritative: skip the admin check rather than
-      // resolve roles.yaml against a stale local ref (could grant admin to
-      // someone who was just demoted on origin).
-      let fetchOk = true;
-      try {
-        await this.workspaceService.ensureRemotesFetched(workspaceId);
-      } catch {
-        fetchOk = false;
-      }
-      if (fetchOk) {
-        const isAdmin = await this.accessControl.canWriteAtRef(
-          workspaceId,
-          `origin/${baseBranch}`,
-          user.email,
-          'roles.yaml',
-        );
-        viewerIsAdmin = isAdmin === true;
-      }
-    }
-    if (!viewerIsAuthor && !viewerIsAdmin) throw new CancelAuthError();
+    if (!viewerIsAuthor && !(await this.accessControl.isAdmin(user.email))) throw new CancelAuthError();
 
     // Close = flip the row to `closed`. Guard on `state = 'open'` so a race
     // (someone merged/closed it between the pre-check and here) updates zero

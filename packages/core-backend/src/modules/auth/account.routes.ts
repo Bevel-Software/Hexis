@@ -24,7 +24,7 @@ import './auth.middleware.js'; // Express Request augmentation
  * {@link AccountErasureService}'s participants), optionally removing the
  * address from roles, groups and access rules too
  * ({@link UserAccessRemovalService}). Gated per request by
- * {@link IAdminAccessService} — the Admin role in `roles.yaml`, plus the env
+ * {@link IAdminAccessService} — the Admin role, plus the env
  * bootstrap admin (always-admin, see AdminAccessService).
  */
 export function createAccountRoutes(
@@ -206,7 +206,7 @@ export function createAccountRoutes(
         return;
       }
       // The address's switch lock is held by a change still being saved (an
-      // invite's promotion committing roles.yaml, say): the 409 the lock
+      // invite's promotion saving the Admin role, say): the 409 the lock
       // promises, with its words, so the admin tries again rather than
       // reading an outage.
       if (error instanceof VersionControlDomainError) {
@@ -268,8 +268,8 @@ export function createAccountRoutes(
   // erasure (moved from the enterprise admin router with the split-repair:
   // deleting accounts is core platform functionality, not an enterprise
   // extra). With `removeFromAccess`, the address is also removed from
-  // roles.yaml, group files and every access rule in ONE commit, AFTER the
-  // erasure: a failed commit never un-deletes the account, it reports the
+  // every access rule in ONE commit, and then from every role and group,
+  // AFTER the erasure: a failed commit never un-deletes the account, it reports the
   // files that still name the user (200 + `accessRemoval`) so the admin can
   // fix them. Without it, the account is deleted as before (204).
   router.delete('/admin/accounts/:userId', requireAdmin, async (req, res) => {

@@ -410,9 +410,22 @@ export interface AgentConnectedEvent {
   at: string;
 }
 
+/**
+ * A role or a group of the deployment changed: its members, its name, a
+ * group made or removed, or where groups come from. Roles and groups are the
+ * deployment's, the same on every repository and branch, so this is global:
+ * every session asks again for what it shows of them (who may read and
+ * write what, the admin pages, what the menu offers). It carries nothing
+ * about the change itself.
+ */
+export interface RolesGroupsChangedEvent {
+  kind: 'roles-groups-changed';
+}
+
 // ── Union + helpers ──────────────────────────────────────────────────────────
 
 export type VersionControlEventPayload =
+  | RolesGroupsChangedEvent
   | FileChangedEvent
   | LockAcquiredEvent
   | LockReleasedEvent

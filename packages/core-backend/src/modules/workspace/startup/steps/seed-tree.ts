@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { IFsProbe, ITreeWalker } from '../../../../shared/fs.contract.js';
-import { renderRolesYaml } from '../../../access-model/index.js';
 import { reservedRootDirs } from './template-files.step.js';
 import { TEMPLATE_SOURCE_FALLBACKS, TemplateSource, renderTemplateText, type TemplateKb } from './template-source.js';
 import { assertNotGitInternals, hasGitInternalsSegment } from '../../../../shared/git-internals.js';
@@ -11,11 +10,11 @@ import { utf8Text } from '../../../../shared/utf8-text.js';
 
 /**
  * The empty-remote seed builder the runner takes as `buildSeedTree`: the full
- * template tree, every reserved root, and a generated roles.yaml. DIRECT fs
+ * template tree and every reserved root. DIRECT fs
  * writes are correct here — the target is a temp directory the runner inits,
  * commits and pushes itself, not a branch handle with buffered ops.
  *
- * Resolves to the repo-relative paths it GENERATED (roles.yaml plus each
+ * Resolves to the repo-relative paths it GENERATED (each
  * reserved root's .gitkeep): a template `.gitignore` rule could match any of
  * them, and the runner force-adds them after `git add -A` so a required seed
  * file can never be silently dropped from the seed commit.
@@ -32,13 +31,12 @@ export function buildSeedTree(
   disk: IFsProbe & ITreeWalker,
   templateDir: string,
   extraRootDirs: readonly string[],
-  seedAdminEmails: readonly string[],
   /** Read per seed, never captured: the setup-completing save may apply the layout after this builder was composed. */
   kb: TemplateKb,
 ): (dir: string) => Promise<string[]> {
   // Validated eagerly; resolved per seed.
   reservedRootDirs(extraRootDirs, kb.layout);
-  const seeder = new KbSeedTree(disk, new TemplateSource(disk, templateDir, kb), extraRootDirs, seedAdminEmails, kb);
+  const seeder = new KbSeedTree(disk, new TemplateSource(disk, templateDir, kb), extraRootDirs, kb);
   return (dir) => seeder.seed(dir);
 }
 
@@ -55,7 +53,6 @@ class KbSeedTree {
     private readonly disk: ITreeWalker & IFsProbe,
     private readonly templates: TemplateSource,
     private readonly extraRootDirs: readonly string[],
-    private readonly seedAdminEmails: readonly string[],
     private readonly kb: TemplateKb,
   ) {}
 
@@ -84,14 +81,10 @@ class KbSeedTree {
       await fs.writeFile(path.join(abs, '.gitkeep'), '', 'utf8');
       generated.push(`${rootDir}/.gitkeep`);
     }
-    // Generated, never templated — see roles-yaml.step.ts. The runner refuses
-    // to seed an empty remote with no admins, so the list is non-empty here.
-    await fs.writeFile(path.join(dir, 'roles.yaml'), renderRolesYaml(this.seedAdminEmails), 'utf8');
-    generated.push('roles.yaml');
     return generated;
   }
 
-  /** Copy the entire template tree into `dest` (roles.yaml isn't in it — it's generated). */
+  /** Copy the entire template tree into `dest`. */
   private async copyTemplateTree(dest: string): Promise<void> {
     // A template that is not there is a broken build, not an empty seed.
     const templateStat = await this.templates.rootStat();

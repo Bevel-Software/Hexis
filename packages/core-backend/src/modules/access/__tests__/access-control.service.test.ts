@@ -5,8 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import { AccessControlService } from '../access-control.service.js';
-import { AccessConfigError } from '../../access-model/access-errors.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 
 const PROCESS_MAP_DIR = 'knowledge-base';
 
@@ -134,7 +133,7 @@ describe('AccessControlService', () => {
     expect(await svc.canWrite(workspaceId, 'ali@bevel.software', 'Knowledge/Foo.md')).toBe(false);
   });
 
-  it('roles.yaml is editable only by Admin (hard-coded bypass)', async () => {
+  it('a file named roles.yaml is an ordinary file: whoever may write its folder may write it', async () => {
     const { workspaceDir, repo } = await seedWorkspace(root, workspaceId);
     await writeFile(repo, 'roles.yaml', ROLES_YAML);
     await writeFile(
@@ -145,8 +144,9 @@ describe('AccessControlService', () => {
 
     const svc = new AccessControlService(stubWorkspaceService(workspaceId, workspaceDir), PROCESS_MAP_DIR, new NodeFs());
     expect(await svc.canWrite(workspaceId, 'razvan@bevel.software', 'roles.yaml')).toBe(true);
-    expect(await svc.canWrite(workspaceId, 'felix@example.com', 'roles.yaml')).toBe(false);
-    expect(await svc.canWrite(workspaceId, 'ali@bevel.software', 'roles.yaml')).toBe(false);
+    expect(await svc.canWrite(workspaceId, 'felix@example.com', 'roles.yaml')).toBe(true);
+    expect(await svc.canWrite(workspaceId, 'ali@bevel.software', 'roles.yaml')).toBe(true);
+    expect(await svc.canWrite(workspaceId, 'nobody@example.com', 'roles.yaml')).toBe(false);
   });
 
   it('canWriteBatch returns one entry per input path', async () => {
@@ -271,7 +271,7 @@ describe('AccessControlService', () => {
     expect(await svc.canRead(workspaceId, 'ali@bevel.software', 'Knowledge/Foo.md')).toBe(true);
   });
 
-  it('rejects roles.yaml definitions that use the built-in everyone role name', async () => {
+  it('a role named after the built-in everyone is not brought over, and gives its members nothing', async () => {
     const { workspaceDir, repo } = await seedWorkspace(root, workspaceId);
     await writeFile(
       repo,
@@ -286,9 +286,9 @@ describe('AccessControlService', () => {
     await writeFile(repo, 'access.md', '---\nwrite:\n  - Admin\n---\n');
 
     const svc = new AccessControlService(stubWorkspaceService(workspaceId, workspaceDir), PROCESS_MAP_DIR, new NodeFs());
-    await expect(
-      svc.canWrite(workspaceId, 'razvan@bevel.software', 'Knowledge/Foo.md'),
-    ).rejects.toBeInstanceOf(AccessConfigError);
+    expect(await svc.canWrite(workspaceId, 'razvan@bevel.software', 'Knowledge/Foo.md')).toBe(true);
+    expect(await svc.canWrite(workspaceId, 'felix@example.com', 'Knowledge/Foo.md')).toBe(false);
+    expect((await svc.kbPrincipals(workspaceId)).roles).toEqual(['Everyone', 'Admin']);
   });
 
   it('eligibleWriters lists role display names + direct user emails', async () => {
@@ -312,14 +312,15 @@ describe('AccessControlService', () => {
     expect(onAccessMd.principals).toContainEqual({ name: 'Admin', kind: 'role' });
   });
 
-  it('throws AccessConfigError when roles.yaml is missing', async () => {
+  it('with no role at all, nobody is an Admin and a rule that names a role grants nothing', async () => {
     const { workspaceDir, repo } = await seedWorkspace(root, workspaceId);
-    await writeFile(repo, 'access.md', '---\nwrite:\n  - Admin\n---\n');
+    await writeFile(repo, 'access.md', '---\nread:\n  - everyone\nwrite:\n  - Admin\n---\n');
 
     const svc = new AccessControlService(stubWorkspaceService(workspaceId, workspaceDir), PROCESS_MAP_DIR, new NodeFs());
-    await expect(
-      svc.canWrite(workspaceId, 'razvan@bevel.software', 'Knowledge/Foo.md'),
-    ).rejects.toBeInstanceOf(AccessConfigError);
+    expect(await svc.canWrite(workspaceId, 'razvan@bevel.software', 'Knowledge/Foo.md')).toBe(false);
+    expect(await svc.canRead(workspaceId, 'razvan@bevel.software', 'Knowledge/Foo.md')).toBe(true);
+    expect(await svc.isAdmin('razvan@bevel.software')).toBe(false);
+    expect(await svc.adminEmails()).toEqual([]);
   });
 
   it('drops unknown-role entries from access.md instead of throwing', async () => {
@@ -409,14 +410,10 @@ describe('AccessControlService', () => {
       expect(await svc.canDownload(workspaceId, 'razvan@bevel.software', 'Knowledge/Foo.md')).toBe(false);
     });
 
-    it('throws AccessConfigError when roles.yaml is missing', async () => {
-      // canDownload reuses loadModel, so the missing-roles.yaml failure
-      // surfaces identically to canWrite. The download route catches and
-      // routes through sendError so the caller sees the rich payload.
+    it('answers no, and does not throw, in a deployment with no role and no rule', async () => {
       const { workspaceDir } = await seedWorkspace(root, workspaceId);
       const svc = new AccessControlService(stubWorkspaceService(workspaceId, workspaceDir), PROCESS_MAP_DIR, new NodeFs());
-      await expect(svc.canDownload(workspaceId, 'razvan@bevel.software', 'Knowledge/Foo.md'))
-        .rejects.toBeInstanceOf(AccessConfigError);
+      expect(await svc.canDownload(workspaceId, 'razvan@bevel.software', 'Knowledge/Foo.md')).toBe(false);
     });
   });
 

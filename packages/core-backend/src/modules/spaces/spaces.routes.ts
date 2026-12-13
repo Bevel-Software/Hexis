@@ -8,7 +8,7 @@ import '../auth/index.js'; // Express Request augmentation
 
 /** What the routes need beside the service: who may see a space, and who may make, change or remove one. */
 export interface SpacesRoutesDeps {
-  spaces: Pick<SpacesService, 'list' | 'get' | 'create' | 'update' | 'remove' | 'repositoryChoices'>;
+  spaces: Pick<SpacesService, 'list' | 'get' | 'create' | 'update' | 'remove' | 'repositoryChoices' | 'repositoryChoice'>;
   /** Whether this person holds the "Create Spaces" capability. */
   mayManage(userEmail: string): Promise<boolean>;
   /** Whether this person may read the space at all: one they may not is not listed. */
@@ -183,6 +183,22 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
     try {
       if (!(await managerOf(req, res))) return;
       res.json(await deps.spaces.repositoryChoices());
+    } catch (err) {
+      sendError(res, err, 'spaces');
+    }
+  });
+
+  // Inside one of those repositories: its branches, and the folders at its root with the space each already is.
+  router.get('/repositories/:owner/:name', async (req, res) => {
+    try {
+      if (!(await managerOf(req, res))) return;
+      const branch = typeof req.query.branch === 'string' && req.query.branch ? req.query.branch : undefined;
+      const choice = await deps.spaces.repositoryChoice(`${req.params.owner}/${req.params.name}`, branch);
+      if (!choice) {
+        res.status(404).json({ error: 'That repository is not one of the connected organisation.', kind: 'repository-not-connected' });
+        return;
+      }
+      res.json(choice);
     } catch (err) {
       sendError(res, err, 'spaces');
     }

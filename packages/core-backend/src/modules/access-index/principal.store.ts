@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { DbExecutor } from '../database/index.js';
-import { principalMembers, principals } from '../database/index.js';
+import { accessGrants, principalMembers, principals } from '../database/index.js';
 import { canonicalEmail } from '../../shared/email-identity.js';
 import type { IPrincipalStore, PrincipalKey, PrincipalKind, PrincipalRecord } from './access-index.contract.js';
 
@@ -12,6 +12,8 @@ const COLUMNS = {
   email: principals.email,
   userId: principals.userId,
 };
+
+const PEOPLE_PER_STATEMENT = 500;
 
 /** The principals and group memberships of the access index, in `principals` and `principal_members`. */
 export class DbPrincipalStore implements IPrincipalStore {
@@ -44,9 +46,47 @@ export class DbPrincipalStore implements IPrincipalStore {
     return row ? toRecord(row) : null;
   }
 
-  async find(key: PrincipalKey): Promise<PrincipalRecord | null> {
-    const [row] = await this.db.select(COLUMNS).from(principals).where(matching(key)).limit(1);
+  async find(key: PrincipalKey, tx?: DbExecutor): Promise<PrincipalRecord | null> {
+    const [row] = await (tx ?? this.db).select(COLUMNS).from(principals).where(matching(key)).limit(1);
     return row ? toRecord(row) : null;
+  }
+
+  async ensurePeople(emails: readonly string[], tx?: DbExecutor): Promise<string[]> {
+    const q = tx ?? this.db;
+    const wanted = [...new Set(emails.map(canonicalEmail))];
+    const ids: string[] = [];
+    // In parts: a directory group can hold more people than one statement takes parameters.
+    for (let from = 0; from < wanted.length; from += PEOPLE_PER_STATEMENT) {
+      const part = wanted.slice(from, from + PEOPLE_PER_STATEMENT);
+      await q
+        .insert(principals)
+        .values(part.map((email) => ({ kind: 'person', email, emailBidx: email })))
+        .onConflictDoNothing({ target: principals.emailBidx, where: sql`kind = 'person'` });
+      const rows = await q
+        .select({ id: principals.id })
+        .from(principals)
+        .where(and(eq(principals.kind, 'person'), inArray(principals.emailBidx, part)));
+      for (const row of rows) ids.push(row.id);
+    }
+    return ids;
+  }
+
+  async ofKind(kind: PrincipalKind, tx?: DbExecutor): Promise<PrincipalRecord[]> {
+    const rows = await (tx ?? this.db).select(COLUMNS).from(principals).where(eq(principals.kind, kind)).orderBy(asc(principals.name), asc(principals.id));
+    return rows.map(toRecord);
+  }
+
+  async remove(principalId: string, tx?: DbExecutor): Promise<void> {
+    // Its memberships and the rules that name it go with it: both reference it with a cascade.
+    await (tx ?? this.db).delete(principals).where(eq(principals.id, principalId));
+  }
+
+  async dropUnusedPeople(tx?: DbExecutor): Promise<void> {
+    await (tx ?? this.db).execute(sql`
+      delete from ${principals} p
+      where p.kind = 'person'
+        and not exists (select 1 from ${principalMembers} m where m.member_id = p.id)
+        and not exists (select 1 from ${accessGrants} g where g.principal_id = p.id)`);
   }
 
   async linkUser(principalId: string, userId: string | null, tx?: DbExecutor): Promise<void> {
@@ -57,8 +97,9 @@ export class DbPrincipalStore implements IPrincipalStore {
     const members = [...new Set(memberIds)];
     await (tx ?? this.db).transaction(async (t) => {
       await t.delete(principalMembers).where(eq(principalMembers.groupId, groupId));
-      if (members.length > 0) {
-        await t.insert(principalMembers).values(members.map((memberId) => ({ groupId, memberId })));
+      for (let from = 0; from < members.length; from += PEOPLE_PER_STATEMENT) {
+        const part = members.slice(from, from + PEOPLE_PER_STATEMENT);
+        await t.insert(principalMembers).values(part.map((memberId) => ({ groupId, memberId })));
       }
     });
   }

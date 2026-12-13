@@ -54,7 +54,7 @@ approval.
   commits (`behindRemote`). `merge_branch` (`source` = the target, `target` =
   the draft) does the same without conflict handling.
 - **`merge_branch` into a protected branch** merges only what you could write
-  there directly, never a change to `roles.yaml`, and refuses a draft whose
+  there directly, and refuses a draft whose
   open request targets that branch: apply that request instead.
 - **Read history** with `list_file_changes` (a file's commits: who, when,
   subject), `read_file_at` (the file at a commit, given as the full sha, or on

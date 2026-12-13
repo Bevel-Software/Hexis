@@ -8,8 +8,7 @@ import {
 /**
  * The files the platform reads as configuration, not content. `access.md`
  * governs the folder it sits in and `.bevelignore` layers like `.gitignore`,
- * so both count at any depth; `roles.yaml` is read from the repository root
- * only, so a nested file of that name is ordinary content. Moving one changes
+ * so both count at any depth. Moving one changes
  * what the platform enforces, so moves refuse them.
  *
  * The agent guide is NOT among them. It was, while the platform wrote it to
@@ -27,7 +26,7 @@ export function platformFileNames(_layout: KbLayout): readonly string[] {
   return [...FIXED_PLATFORM_FILE_NAMES];
 }
 
-/** The platform file names under the DEFAULT layout — the same three on every deployment. */
+/** The platform file names under the DEFAULT layout — the same two on every deployment. */
 export const PLATFORM_FILE_NAMES: readonly string[] = Object.freeze(
   platformFileNames(DEFAULT_KB_LAYOUT),
 );
@@ -38,13 +37,13 @@ const PLATFORM_FILES_AT_ANY_DEPTH = new Set(['access.md', '.bevelignore']);
 /**
  * The platform files split by the DEPTH they count at, which is the half of
  * {@link isPlatformFile} that a name alone does not tell you: `access.md` and
- * `.bevelignore` are platform files in any folder, `roles.yaml` only in the
- * repository root.
+ * `.bevelignore` are platform files in any folder. No platform file counts at
+ * the repository root only today, so `rootOnly` is empty.
  *
  * Exported because the agent-facing rules state that split in prose, and a
  * prose list written by hand drifts from the predicate that actually refuses
- * the move — an agent then declines a nested `roles.yaml` it may rename, or
- * trusts that a nested `access.md` is ordinary content.
+ * the move — an agent then trusts that a nested `access.md` is ordinary
+ * content.
  */
 export function platformFilesByDepth(layout: KbLayout): { anyDepth: readonly string[]; rootOnly: readonly string[] } {
   const names = platformFileNames(layout);
@@ -149,15 +148,15 @@ export function isRootPlatformFile(repoRelativePath: string, layout: KbLayout): 
 }
 
 /**
- * The platform files that govern the WHOLE repository: the root's `access.md`,
- * which every folder without its own falls back to, and `roles.yaml`, which
- * says what the roles are. Deleting either leaves the repository ungoverned,
- * so no surface deletes them — not the agent tools, not the app. A nested
+ * The platform file that governs the WHOLE repository: the root's `access.md`,
+ * which every folder without its own falls back to. Deleting it leaves the
+ * repository ungoverned, so no surface deletes it — not the agent tools, not
+ * the app. A nested
  * `access.md` is not among them: it narrows its own folder, and whoever may
  * write it may delete it, which hands the folder back to its parent's rules.
  * `.bevelignore` is not among them either; its delete rules are untouched.
  */
-const REPOSITORY_OWN_FILES: ReadonlySet<string> = new Set(['access.md', 'roles.yaml']);
+const REPOSITORY_OWN_FILES: ReadonlySet<string> = new Set(['access.md']);
 
 /** Whether `repoRelativePath` is one of the files no surface deletes (see above). Exact spelling. */
 export function isRepositoryOwnFile(repoRelativePath: string, layout: KbLayout): boolean {
@@ -173,9 +172,8 @@ export function repositoryOwnFileDeleteRefusal(pathOrName: string): string {
  * The place a misplaced platform file is allowed to be put back, when
  * `repoRelativeDestination` names one, and null when it does not.
  *
- * `roles.yaml` is read from the repository root and
- * nowhere else, so their one required location is the root. A nested `.bevelignore` is
- * read too (it layers, see `BevelIgnoreStack`), yet a restore of one lands at
+ * A nested `.bevelignore` is
+ * read (it layers, see `BevelIgnoreStack`), yet a restore of one lands at
  * the root only — a deliberate narrowing of the exception, not a claim about
  * where the file is read: the root's copy is the one whose absence breaks the
  * workspace, and a folder that never had a `.bevelignore` is not missing one.
@@ -212,12 +210,8 @@ export function platformRestoreDestination(
  * Three things make the shape, and all three are about the move rather than
  * about the source's current standing:
  *
- *  - the source is NAMED like a platform file. A nested `roles.yaml` is
- *    ordinary content where it sits
- *    (`isPlatformFile` says so, and moving it needs no exception), but it is
- *    still the copy a restore carries back to the root — judging the shape on
- *    `isPlatformFile` would skip the exception for exactly the two files the
- *    root can lose;
+ *  - the source is NAMED like a platform file, wherever it sits: it is the
+ *    copy a restore carries back;
  *  - the source is not the root's own copy, which is the copy a restore puts
  *    back, never the one it takes out;
  *  - the destination is a required location for that same name, so the file

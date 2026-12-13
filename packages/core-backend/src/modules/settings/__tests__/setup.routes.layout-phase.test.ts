@@ -114,7 +114,6 @@ function boot() {
     templateDir: defaultKbTemplateDir(),
     defaultBranch: () => BRANCH,
     protectedBranches: () => [BRANCH],
-    seedAdminEmails: ['admin@example.com'],
     steps: [templateFilesStep(kb)],
     buildSeedTree: async () => [],
   });

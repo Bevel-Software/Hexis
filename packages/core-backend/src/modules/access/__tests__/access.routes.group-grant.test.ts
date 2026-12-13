@@ -4,7 +4,7 @@ import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 
 import type { IAccessControl } from '../access-control.interface.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { AuthService } from '../../auth/index.js';
 import type { VersionControlEventBus, VersionControlService } from '../../version-control/index.js';
@@ -53,12 +53,12 @@ async function makeHarness(opts: {
       groups: opts.groups ?? [],
       people: [],
     })),
-    holdsAdminRootWrite: vi.fn(async () => opts.admin ?? true),
+    isAdmin: vi.fn(async () => opts.admin ?? true),
     groupsOfUser: vi.fn(async () => opts.memberOf ?? []),
     // The real policy over the two stubs above: who sees which group is the
     // resolver's one answer, not something a route (or this double) decides.
-    visibleGroups: (wsId: string, email: string, groups: readonly string[]) =>
-      AccessControlService.prototype.visibleGroups.call(accessControl, wsId, email, groups),
+    visibleGroups: (email: string, groups: readonly string[]) =>
+      AccessControlService.prototype.visibleGroups.call(accessControl, email, groups),
     eligibleWriters: vi.fn(async () => ({ roles: [], users: [] })),
     eligibleReaders: vi.fn(async () => ({ restricted: true, roles: [], users: [] })),
     eligibleOwners: vi.fn(async () => ({ roles: [], users: [] })),

@@ -7,8 +7,7 @@ import os from 'node:os';
 
 import { realDisk } from '../../../__tests__/real-disk.js';
 import type { WorkspaceService } from '../../workspace/index.js';
-import { AccessControlService } from '../access-control.service.js';
-import { DIRECTORY_SYNC_BOT_EMAIL } from '../directory-sync-bot.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
@@ -100,16 +99,6 @@ describe('AccessControlService.eligibleOwnersForPathsAtRef', () => {
   it('`owner: everyone` reads as the `everyone` row', async () => {
     const owners = await svc.eligibleOwnersForPathsAtRef(workspaceId, 'main', [OPEN]);
     expect(owners!.get(OPEN)!.roles).toContain('everyone');
-  });
-
-  it('the machine-owned `synced-groups.yaml` keeps the sync bot as its writer, never its owner: owners agree with canOwner', async () => {
-    const SYNCED = 'synced-groups.yaml';
-    const owners = await svc.eligibleOwnersForPathsAtRef(workspaceId, 'main', [SYNCED]);
-    // The root names no owner, so nobody owns it — the bot included.
-    expect(owners!.get(SYNCED)!.emails.size).toBe(0);
-    expect(await svc.canOwner(workspaceId, DIRECTORY_SYNC_BOT_EMAIL, SYNCED)).toBe(false);
-    const writers = await svc.eligibleWritersForPathsAtRef(workspaceId, 'main', [SYNCED]);
-    expect([...writers!.get(SYNCED)!.emails]).toEqual([DIRECTORY_SYNC_BOT_EMAIL]);
   });
 
   it('answers null for a ref that cannot be resolved', async () => {

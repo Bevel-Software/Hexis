@@ -284,7 +284,7 @@ export interface IGitService {
    *
    * Authorisation: the branch's author OR an admin can delete it. Authorship
    * is inferred from the `<email-localpart>/...` naming convention — see
-   * `isBranchAuthoredBy`. Admins (per the workspace's `roles.yaml`) can
+   * `isBranchAuthoredBy`. Admins (holders of the Admin role) can
    * additionally remove unprefixed CLI-created branches that have no
    * recognisable author.
    *

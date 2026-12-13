@@ -162,17 +162,6 @@ export class MoveUndoError extends Error {
 }
 
 /**
- * A pre-disk write validator: called with the (workspace-relative path, full
- * candidate content) of a write; throw (or reject) to refuse it. `appliesTo`
- * names the paths it guards — only a validator that declares it is also run
- * for the ops whose candidate has to be read first (append, copy, move), so an
- * unrelated copy never pays for reading its source.
- */
-export type WriteValidator = ((path: string, content: FileContent) => void | Promise<void>) & {
-  appliesTo?: (path: string) => boolean;
-};
-
-/**
  * Dependencies the wrapper needs to talk to the version-control lock service.
  * Captured at construction time so every per-method call resolves to the
  * same `(workspace, branch, user)` triple — the agent can't accidentally
@@ -193,19 +182,6 @@ export interface LockingFilesystemContext {
    * still be cleaned up.
    */
   kbDirName: string;
-  /**
-   * Optional pre-disk write validator. Invoked with the (workspace-relative
-   * path, full content) of every WHOLE-FILE write BEFORE the bytes land. Throw
-   * to refuse the write — nothing hits disk. It runs before the lock (so an
-   * ordinary refusal takes none) and again once the lock is held, on exactly
-   * the bytes that land, so a validator reading the current file judges the
-   * state it replaces; a refusal there releases the lock untouched. Used to
-   * reject a `roles.yaml` edit that would lock out admins (and, for agents,
-   * one that creates a role); see `roles-yaml-guard.ts`. `appendFile`,
-   * `copyFile` and `moveFile` are validated too, with the resulting content,
-   * when the destination is a path the validator's `appliesTo` claims.
-   */
-  validateWrite?: WriteValidator;
   /**
    * Optional creator read-grant planner (see `modules/access/creator-access`).
    * When present, a write/mkdir that starts a NEW FOLDER directly under one
@@ -239,8 +215,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
 
   /**
    * `check` is the CALLER's under-lock judgement: it runs once the path's lock
-   * is held and before a byte lands — the same slot `validateWrite` uses,
-   * opened up so a caller whose verdict depends on what the path CURRENTLY
+   * is held and before a byte lands, so a caller whose verdict depends on what the path CURRENTLY
    * holds (the write tools' `mode` gate: does this path exist?) reads a state
    * nobody else can move. Judged before the lock instead, such a verdict is a
    * guess: a human editor saving between the stat and the write would have its
@@ -255,11 +230,6 @@ export class LockingFilesystem extends GitGuardedFilesystem {
   ): Promise<void> {
     await this.assertNotGitInternals(inputPath);
     this.assertInsideRepo(inputPath);
-    // Pre-disk gate (e.g. reject a roles.yaml edit that would lock out admins).
-    // Runs OUTSIDE the lock first so an ordinary refusal never acquires one,
-    // then again under the lock on the bytes that land (see withLock's check).
-    const validate = this.lockContext.validateWrite;
-    await validate?.(inputPath, content);
     // Creator read grant (see LockingFilesystemContext.creatorAccess): planned
     // BEFORE the write so the new-folder detection sees the pre-creation
     // tree. The seed lands first in its own lock+commit cycle so the grant is
@@ -276,13 +246,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     return this.withLock(
       inputPath,
       () => (options?.overwrite === false ? this.asTakenRefusal(inputPath, land) : land()),
-      (check || validate) &&
-        (async () => {
-          // The caller's verdict first: it decides whether this write happens
-          // at all, so the content validator only judges bytes that will land.
-          await check?.();
-          await validate?.(inputPath, toWrite);
-        }),
+      check && (async () => void (await check())),
     );
   }
 
@@ -308,17 +272,12 @@ export class LockingFilesystem extends GitGuardedFilesystem {
   ): Promise<void> {
     await this.assertNotGitInternals(inputPath);
     this.assertInsideRepo(inputPath);
-    const validate = this.lockContext.validateWrite;
     let toWrite: FileContent | null = null;
     return this.withLock(
       inputPath,
       () => this.rawWrite(inputPath, toWrite as FileContent),
       async () => {
-        const next = await rewrite(await this.readIfExists(inputPath));
-        // The pre-disk gate judges the bytes that will land, as it does for
-        // every other write, and here those exist only now.
-        await validate?.(inputPath, next);
-        toWrite = next;
+        toWrite = await rewrite(await this.readIfExists(inputPath));
       },
     );
   }
@@ -326,19 +285,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
   override async appendFile(inputPath: string, content: FileContent): Promise<void> {
     await this.assertNotGitInternals(inputPath);
     this.assertInsideRepo(inputPath);
-    const candidate = async () =>
-      Buffer.concat([asBuffer((await this.readIfExists(inputPath)) ?? ''), asBuffer(content)]);
-    await this.validateResultingWrite(inputPath, candidate);
-    // Under the lock the resulting file is judged again and, when a validator
-    // claims the path, written whole — so the bytes that land are the ones judged.
-    let checked: Buffer | null = null;
-    return this.withLock(
-      inputPath,
-      () => (checked === null ? this.rawAppend(inputPath, content) : this.rawWrite(inputPath, checked)),
-      async () => {
-        checked = await this.validateResultingWrite(inputPath, candidate);
-      },
-    );
+    return this.withLock(inputPath, () => this.rawAppend(inputPath, content));
   }
 
   override async deleteFile(inputPath: string, options?: RemoveOptions): Promise<void> {
@@ -350,33 +297,18 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     await this.assertNotGitInternals(src);
     await this.assertNotGitInternals(dest);
     this.assertInsideRepo(dest);
-    await this.validateResultingWrite(dest, () => this.readFile(src));
     // Lock on `dest`. `src` is read-only from this op's perspective — copy
-    // creates a new file at dest without disturbing src on disk. Because `src`
-    // is not locked, a claimed destination gets the source bytes read and
-    // judged under the lock, and exactly those bytes are written.
+    // creates a new file at dest without disturbing src on disk.
     //
     // A copy lands bytes at a name of its own, so it never replaces what is
     // already there — the rule a move follows. Unless the caller explicitly
-    // asks to overwrite, both landings below run exclusively: `copyFile` with
-    // `overwrite: false` uses `COPYFILE_EXCL` and `writeFile` the `wx` flag,
-    // each of which FAILS rather than replaces if the name was taken in the
-    // meantime. That is what makes the tool's own look at the destination a
-    // message rather than the whole guarantee.
+    // asks to overwrite, the landing below runs exclusively: `copyFile` with
+    // `overwrite: false` uses `COPYFILE_EXCL`, which FAILS rather than
+    // replaces if the name was taken in the meantime. That is what makes the
+    // tool's own look at the destination a message rather than the whole
+    // guarantee.
     const noReplace: CopyOptions = { ...options, overwrite: options?.overwrite === true };
-    let checked: FileContent | null = null;
-    return this.withLock(
-      dest,
-      () =>
-        this.asTakenRefusal(dest, () =>
-          checked === null
-            ? this.rawCopy(src, dest, noReplace)
-            : this.rawWrite(dest, checked, { overwrite: noReplace.overwrite }),
-        ),
-      async () => {
-        checked = await this.validateResultingWrite(dest, () => this.readFile(src));
-      },
-    );
+    return this.withLock(dest, () => this.asTakenRefusal(dest, () => this.rawCopy(src, dest, noReplace)));
   }
 
   /**
@@ -415,7 +347,6 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // Only the destination is gated: moving a stray INTO the repository is how
     // a file the old behaviour left beside the clone gets rescued.
     this.assertInsideRepo(dest);
-    await this.validateResultingWrite(dest, () => this.readFile(src));
     // A move mutates two paths: the source is deleted and the destination
     // is created. Only locking `dest` would let a concurrent writer hold
     // the source's lock and mutate it under us, and would also leave the
@@ -428,21 +359,14 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     // the inner lock's release commits its path — each move lands as two
     // single-file changes (one delete, one create). Git's rename
     // detection on log/blame still groups them visually after the fact.
-    //
-    // The destination is judged again once BOTH locks are held (the inner
-    // lock's check): the source cannot change under its lock, so the bytes
-    // judged there are the bytes the move lands.
-    const check = async () => {
-      await this.validateResultingWrite(dest, () => this.readFile(src));
-    };
     const move = () => this.rawMove(src, dest, options);
     if (src === dest) {
-      return this.withLock(dest, move, check);
+      return this.withLock(dest, move);
     }
     const [first, second] = src < dest ? [src, dest] : [dest, src];
     // The inner cycle is the raw one, so its refusal reaches the outer lock
     // still marked as a refusal and both release untouched.
-    return this.withLock(first, () => this.lockedCycle(second, move, check));
+    return this.withLock(first, () => this.lockedCycle(second, move));
   }
 
   /**
@@ -524,10 +448,6 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       await this.assertNotGitInternals(e.path);
       this.assertInsideRepo(e.path);
     }
-    await this.validateResultingWrite(dest, () => this.readFile(src));
-    if (this.lockContext.validateWrite) {
-      for (const e of edits) await this.lockContext.validateWrite(e.path, e.content);
-    }
     // A folder's files are locked one by one at both ends: a save to one of
     // them mid-move would otherwise recreate the old path, or ride this
     // move's commit, whose scope names every one of them.
@@ -587,8 +507,6 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       }
       acquired.push(p);
     }
-    // Judged again under the locks, on the bytes that land: a validator that
-    // reads the current file must see the state each edit replaces.
     try {
       // The folder's files, listed again now that every lock is held: a file
       // saved into it between the listing above and the locks would ride
@@ -607,10 +525,6 @@ export class LockingFilesystem extends GitGuardedFilesystem {
       await this.assertNoLinkBelowBase(src);
       await this.assertNoLinkBelowBase(dest);
       for (const e of edits) await this.assertNoLinkBelowBase(e.path);
-      await this.validateResultingWrite(dest, () => this.readFile(src));
-      if (this.lockContext.validateWrite) {
-        for (const e of edits) await this.lockContext.validateWrite(e.path, e.content);
-      }
       await check?.();
     } catch (err) {
       await release('untouched');
@@ -712,8 +626,8 @@ export class LockingFilesystem extends GitGuardedFilesystem {
   /**
    * Write several files and commit them as ONE atomic change — the multi-file
    * counterpart to `writeFile`, for the rare case where a set of files must
-   * land together or not at all (e.g. a role rename rewriting `roles.yaml` plus
-   * every reference; a partial rewrite would be a silent access drop). Where
+   * land together or not at all (e.g. a group rename rewriting every rule
+   * that names the group; a partial rewrite would be a silent access drop). Where
    * `writeFile` takes one lock cycle per file and lets the deferred queue commit
    * it, this wraps the WHOLE batch in one cycle: acquire every path's lock up
    * front, write every file to disk, then commit the whole set synchronously as
@@ -783,7 +697,7 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     refused?: (path: string, err: unknown) => void,
   ): Promise<Change | null> {
     const { versionControl, workspaceId, branch, user } = this.lockContext;
-    // Fail the whole batch before any plan, validator or lock: one stray path
+    // Fail the whole batch before any plan or lock: one stray path
     // must not let its siblings land while it silently misses git. Here only
     // what the spelling says; where a path resolves on disk is asked once its
     // lock is held (below).
@@ -814,11 +728,6 @@ export class LockingFilesystem extends GitGuardedFilesystem {
         if (!origins.some((o) => writes.some((w) => w.path === o))) seeds.delete(seedPath);
       }
     };
-    // Pre-disk gate every file BEFORE acquiring any lock (fail-closed): a
-    // refusal must not leave a lock held or a partial batch on disk.
-    if (this.lockContext.validateWrite) {
-      for (const w of writes) await this.lockContext.validateWrite(w.path, w.content);
-    }
     // Deterministic lock order (string sort) so two concurrent batch writes
     // can't deadlock by acquiring the same paths in opposite orders — the same
     // discipline `moveFile` uses for its two paths, generalized to N. Deletes are
@@ -952,19 +861,6 @@ export class LockingFilesystem extends GitGuardedFilesystem {
         // Nothing left to write: no commit, for the reason given below.
         await releaseAll(() => 'untouched');
         return null;
-      }
-    }
-
-    // Judge every file again now that its lock is held: a validator that reads
-    // the current file (the agent roles.yaml gate) must see the bytes this
-    // batch replaces, not the ones before the locks. Nothing is written yet,
-    // so a refusal leaves every locked path exactly as it was.
-    if (this.lockContext.validateWrite) {
-      try {
-        for (const w of writes) await this.lockContext.validateWrite(w.path, w.content);
-      } catch (err) {
-        await releaseAll(() => 'untouched');
-        throw err;
       }
     }
 
@@ -1232,28 +1128,11 @@ export class LockingFilesystem extends GitGuardedFilesystem {
 
   /**
    * Refuse a path that would put bytes beside the repository instead of in
-   * it. Runs before any side effect (plan, validator, lock, disk) so a refusal
+   * it. Runs before any side effect (plan, lock, disk) so a refusal
    * leaves nothing behind. See `LockingFilesystemContext.kbDirName`.
    */
   private assertInsideRepo(inputPath: string): void {
     assertInsideRepo(inputPath, this.lockContext.kbDirName);
-  }
-
-  /**
-   * Validate an op whose resulting bytes at `dest` are not in hand (append,
-   * copy, move): `candidate` is read only when the validator claims `dest`.
-   * Runs before the lock, like `writeFile`'s gate, and again under it. Returns
-   * the bytes judged, or null when no validator claims `dest`.
-   */
-  private async validateResultingWrite<C extends FileContent>(
-    dest: string,
-    candidate: () => Promise<C>,
-  ): Promise<C | null> {
-    const validate = this.lockContext.validateWrite;
-    if (!validate?.appliesTo?.(dest)) return null;
-    const bytes = await candidate();
-    await validate(dest, bytes);
-    return bytes;
   }
 
   /**
@@ -1335,8 +1214,8 @@ export class LockingFilesystem extends GitGuardedFilesystem {
   // every commit and release step goes through the methods below. Here they
   // are the disk and the queue, as they always were. A filesystem over a
   // draft with no checkout (`StoreLockingFilesystem`) answers them from the
-  // repository and the database instead, and inherits every lock, gate,
-  // validator and rollback above unchanged.
+  // repository and the database instead, and inherits every lock, gate
+  // and rollback above unchanged.
 
   /** Write `content` at `inputPath` (`overwrite: false`: only where nothing is). */
   protected rawWrite(inputPath: string, content: FileContent, options?: WriteOptions): Promise<void> {
@@ -1489,8 +1368,8 @@ export class LockingFilesystem extends GitGuardedFilesystem {
    * out a human typing a quick edit, short enough that the agent doesn't
    * stall a whole turn waiting for someone to step away from a file.
    *
-   * `check` runs once the lock is held and before `op`: a validator that
-   * depends on what is on disk judges the state the op will actually replace.
+   * `check` runs once the lock is held and before `op`: a judgement that
+   * depends on what is on disk is made on the state the op will actually replace.
    * A check refusal releases the lock UNTOUCHED — nothing was written, and the
    * no-commit release would reset the path to HEAD, destroying a prior save's
    * still-queued bytes — and so does every enclosing lock cycle it unwinds
@@ -1580,10 +1459,6 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     await this.releaseSaved(inputPath);
     return result;
   }
-}
-
-function asBuffer(content: FileContent): Buffer {
-  return typeof content === 'string' ? Buffer.from(content, 'utf-8') : Buffer.from(content);
 }
 
 function sleep(ms: number): Promise<void> {

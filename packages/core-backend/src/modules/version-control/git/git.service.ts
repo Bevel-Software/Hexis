@@ -597,15 +597,13 @@ export class GitService implements IGitService {
    * answers it from the branch's rules as they stand now, which every write
    * that went through the platform's own gate has reached: a write is
    * judged before its bytes land, on the rules as they were, so a user
-   * cannot grant themselves access by saving `roles.yaml` or an `access.md`.
+   * cannot grant themselves access by saving an `access.md`.
    * The push gate does not come through here: it asks at the published
    * commit by its id (`assertUnpushedCommitsMayLand`), so local rebases or
    * commit-tree manipulation cannot slip changes past it.
    *
-   * Bootstrap: if the ref doesn't carry usable config (no `roles.yaml` /
-   * malformed / first commit creating the system), `canWriteBatchAtRef`
-   * returns null and we treat that as "no rules in force yet" → allow.
-   * Once config exists at the ref, gating kicks in.
+   * A ref that does not resolve has no answer (`canWriteBatchAtRef` returns
+   * null), and no answer allows nothing: every path is refused.
    *
    * `accessControl` is optional on the constructor so existing tests that
    * don't exercise these paths can keep their stub WorkspaceService — when
@@ -625,9 +623,8 @@ export class GitService implements IGitService {
       userEmail,
       paths,
     );
-    if (!result) return; // bootstrap: no config at ref → default-allow
     for (const p of paths) {
-      if (!result.get(p)) {
+      if (!result?.get(p)) {
         const eligible = await this.accessControl.eligibleWritersAtRef(workspaceId, ref, p);
         throw new AccessDeniedError({
           path: p,
@@ -1131,12 +1128,9 @@ export class GitService implements IGitService {
   /**
    * The author-or-Admin rule for deleting `name`. The branch's author (per
    * the `<email-localpart>/...` naming convention — see `isBranchAuthoredBy`)
-   * can always delete their own draft. Admins (per the workspace's
-   * `roles.yaml`) can additionally clean up anyone's branch, including
+   * can always delete their own draft. Admins (`IAccessControl.isAdmin`)
+   * can additionally clean up anyone's branch, including
    * unprefixed CLI branches like `fix/...` that have no recognisable author.
-   * Admin is detected via `canWrite(_, _, 'roles.yaml')` because that
-   * predicate is the existing source of truth for `Admin`-role membership
-   * inside the access model — no separate `isAdmin()` plumbing needed.
    *
    * Authorship is read by `isOwnBranch`, the one predicate the branch
    * switcher's delete button reads too. Two conventions make a branch
@@ -1145,11 +1139,9 @@ export class GitService implements IGitService {
    * resetting THEIR OWN bundle is deleting their own branch) and the drafts
    * of a person whose address has no usable localpart.
    */
-  async mayDeleteBranch(workspaceId: string, name: string, user: AuthUser): Promise<boolean> {
+  async mayDeleteBranch(_workspaceId: string, name: string, user: AuthUser): Promise<boolean> {
     if (isOwnBranch(name, { email: user.email, id: user.id })) return true;
-    return this.accessControl
-      ? await this.accessControl.canWrite(workspaceId, user.email, 'roles.yaml')
-      : false;
+    return this.accessControl ? await this.accessControl.isAdmin(user.email) : false;
   }
 
   /**
@@ -1359,7 +1351,7 @@ export class GitService implements IGitService {
    *
    * `git add <path>` then `git commit` — other dirty paths in the working
    * tree are left alone. Validation + protected-branch access gating still
-   * run, since `path` could itself be `roles.yaml` / `access.md`.
+   * run, since `path` could itself be an `access.md`.
    *
    * Returns `null` when the path has nothing to commit (no diff against
    * HEAD, not untracked) — keeps lock-release idempotent on "I opened the
@@ -2250,7 +2242,7 @@ export class GitService implements IGitService {
    * (files of one draft that go back to different commits, still in one
    * commit: published whole or not at all). What
    * a checkout does with `restorePathFromRef`, a commit and a push: taking
-   * a file out of a change request, putting the target's `roles.yaml` back.
+   * a file out of a change request.
    *
    * Answers the commit, or null when the draft already holds every path as
    * `fromRef` does (nothing to commit). Published only onto the tip it was
@@ -2952,13 +2944,13 @@ export class GitService implements IGitService {
 
   /**
    * The paths of `paths` that `email` may not write at `ref`, in the order
-   * given. None when the ref holds no access rules yet (bootstrap:
-   * default-allow, as `assertCanWriteAtRef` reads it).
+   * given. Every one when the ref does not resolve: no answer allows
+   * nothing, as `assertCanWriteAtRef` reads it.
    */
   private async unwritableAtRef(workspaceId: string, ref: string, email: string, paths: string[]): Promise<string[]> {
     if (!this.accessControl || paths.length === 0) return [];
     const result = await this.accessControl.canWriteBatchAtRef(workspaceId, ref, email, paths);
-    return result ? paths.filter((p) => !result.get(p)) : [];
+    return result ? paths.filter((p) => !result.get(p)) : paths;
   }
 
   /**
@@ -3112,8 +3104,8 @@ export class GitService implements IGitService {
    * perturbing anyone else's `FETCH_HEAD` in turn. Nothing here reads shared
    * mutable state, so no concurrent git process can steer or break it.
    *
-   * Shared by the two refresh paths (`pull`, `resetToRemote`) so they can't
-   * drift apart — which is precisely the failure class this guards against.
+   * Shared by every refresh path, so they can't drift apart — which is
+   * precisely the failure class this guards against.
    */
   private async refreshRemoteBranchRef(cwd: string, branch: string): Promise<string> {
     for (const args of cloneTrackingConfigArgs(branch)) {
@@ -3583,36 +3575,6 @@ export class GitService implements IGitService {
   }
 
   /**
-   * Whether this clone's HEAD already holds everything origin has on its
-   * branch: a push would then fast-forward origin to HEAD, and no cooperative
-   * pull-rebase would replay origin's commits INTO HEAD first. Asked after a
-   * fetch, about the fetched ref.
-   *
-   * The roles.yaml preservation asks this before pushing a restore it finds
-   * already committed. "HEAD's roles.yaml is the base version" is only worth
-   * publishing when origin ends up AT HEAD — a clone behind origin would have
-   * origin's divergent copy rebased into it on the way, and the push would
-   * land exactly what the restore exists to keep off the base.
-   *
-   * Exit 1 is git's "not an ancestor". Every other failure propagates — a
-   * tracking ref that does not exist, a broken repository — so a probe that
-   * cannot answer fails the guard closed, never open.
-   */
-  async headContainsOrigin(workspaceId: string): Promise<boolean> {
-    return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
-      const branch = await this.currentBranch(cwd);
-      try {
-        await this.git(cwd, ['merge-base', '--is-ancestor', `refs/remotes/origin/${branch}`, 'HEAD']);
-        return true;
-      } catch (err) {
-        if (err instanceof GitRunError && !err.timedOut && err.exitCode === 1) return false;
-        throw err;
-      }
-    });
-  }
-
-  /**
    * `hasUnpushedCommits` without the workspace reservation — for a caller that
    * already holds one (`mergeChangeRequest`, which has to ask inside the same
    * reservation as the reset that would discard the answer). Fails closed: a
@@ -3731,37 +3693,6 @@ export class GitService implements IGitService {
     );
   }
 
-
-  /**
-   * Hard-reset the workspace's checked-out branch to `origin/<branch>`, fetching
-   * first. This is the break-glass primitive behind roles.yaml recovery: it
-   * makes the local clone EXACTLY match origin, discarding any local divergence
-   * (e.g. a half-finished recovery commit from a prior failed push, or commits
-   * the clone was behind on). The caller then writes its fix on top of the
-   * current origin tip, so the follow-up push fast-forwards instead of being
-   * rejected non-fast-forward.
-   *
-   * Destructive by design and intentionally NOT gated on the protected-branch
-   * rule — it only ever moves the LOCAL ref to match origin (no remote mutation),
-   * and recovery must work precisely on the protected default branch. Under
-   * save=share there is no precious unpushed local work to lose (every save
-   * auto-pushes); the one exception is a failed recovery commit, which the
-   * caller re-creates.
-   */
-  async resetToRemote(workspaceId: string, branch: string): Promise<void> {
-    assertValidBranchName(branch);
-    return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
-      // Same self-heal + FETCH_HEAD-free refresh as `pull`, then reset to the
-      // remote-tracking ref it returns — never `FETCH_HEAD`. The stakes here
-      // are higher than a failed refresh: this is a hard reset, so a raced
-      // FETCH_HEAD would silently reset the workspace to whatever branch the
-      // other fetch happened to write. Deliberately no rebase — a divergent
-      // local commit can never conflict.
-      const remoteRef = await this.refreshRemoteBranchRef(cwd, branch);
-      await this.resetHardReported(workspaceId, cwd, remoteRef);
-    });
-  }
 
   /**
    * `git reset --hard <ref>`, reported to the branch's access model: the
@@ -4231,7 +4162,7 @@ export class GitService implements IGitService {
    * Separated from the ref resolution because a change request has a second
    * diff that means exactly the same thing and resolves nothing: the one a
    * MERGE COMMIT holds, read against its first parent. Both must filter
-   * `roles.yaml` and the folder placeholder the same way and zip the two
+   * the folder placeholder the same way and zip the two
    * `--name-status` / `--numstat` lists by the same index, or a merged request
    * would answer a different file list from the one it answered while open.
    *
@@ -4248,15 +4179,9 @@ export class GitService implements IGitService {
     ]);
     let statuses = parseNameStatusZ(nameStatusOut);
     let counts = parseNumstatZ(numstatOut);
-    // roles.yaml can NEVER change through a merge — `preserveBaseRolesYaml`
-    // restores the base copy onto the source branch before every merge — so
-    // listing it as "changed" claims something the merge will not do, and
-    // (worse) makes its approval a requirement for a change that cannot
-    // land. Filter it from the review surface entirely; the neutralisation
-    // reads the raw refs itself and is unaffected. Both lists are filtered
-    // IN STEP so the index-zip below stays aligned.
-    // The empty-folder placeholder is filtered the same way: it is never
-    // content, so it is not a file to review or approve. It still merges
+    // The empty-folder placeholder is filtered out: it is never
+    // content, so it is not a file to review or approve. Both lists are
+    // filtered IN STEP so the index-zip below stays aligned. It still merges
     // with the rest, and `changedPathsForPr` keeps it, so a request that
     // only creates a folder is not mistaken for an empty one and closed.
     // An empty file deleted as its folder gets the (equally empty)
@@ -4264,8 +4189,8 @@ export class GitService implements IGitService {
     // a pair is first made the plain removal (or addition) it is, so
     // dropping the placeholder never drops the file with it.
     statuses = statuses.map(withoutPlaceholderRename);
-    if (statuses.some((s) => s.path === 'roles.yaml' || isFolderPlaceholder(s.path))) {
-      const keep = statuses.map((s) => s.path !== 'roles.yaml' && !isFolderPlaceholder(s.path));
+    if (statuses.some((s) => isFolderPlaceholder(s.path))) {
+      const keep = statuses.map((s) => !isFolderPlaceholder(s.path));
       statuses = statuses.filter((_, i) => keep[i]);
       if (counts.length === keep.length) counts = counts.filter((_, i) => keep[i]);
     }
@@ -4508,8 +4433,7 @@ export class GitService implements IGitService {
       fetch?: boolean;
       /**
        * Every path the change WRITES, for authorizing it rather than
-       * describing it: `roles.yaml` kept (a merge, unlike a change request's,
-       * does not strip it) and BOTH sides of every rename. A rename writes the
+       * describing it: BOTH sides of every rename. A rename writes the
        * old path too — it deletes it — so an access check that saw only the
        * new name would clear a caller who cannot touch what the merge removes.
        */
@@ -4547,7 +4471,7 @@ export class GitService implements IGitService {
   /**
    * Every path a change request's merge WRITES, between the two commits a
    * caller already holds (a detail's `baseSha` and `headSha`): the
-   * authorizing set (`forAccessCheck`) — `roles.yaml` kept, both sides of
+   * authorizing set (`forAccessCheck`) — both sides of
    * every rename — so a reader judging "may this be applied" asks about
    * exactly the paths the merge's own check will. Read through
    * `prChangedEntriesBetweenCommits`, which memoizes per pair of commits: a
@@ -5463,10 +5387,10 @@ export class GitService implements IGitService {
       // <ref>:<path>` reports that as `fatal: path '<p>' does not exist in
       // '<ref>'` (or `... exists on disk, but not in '<ref>'`). Any other
       // failure — an unresolvable ref, a corrupt object, a repo/IO error —
-      // must PROPAGATE, not be misread as "absent": callers like
-      // `preserveBaseRolesYaml` compare base-vs-head content and rely on the
-      // absent/present distinction being truthful, so a swallowed error
-      // (both refs → null → "identical") would fail OPEN. Fail closed instead.
+      // must PROPAGATE, not be misread as "absent": a caller that compares
+      // base-vs-head content relies on the absent/present distinction being
+      // truthful, so a swallowed error (both refs → null → "identical") would
+      // fail OPEN. Fail closed instead.
       const stderr =
         (err as { stderr?: string }).stderr ?? (err instanceof Error ? err.message : String(err));
       if (/does not exist in|exists on disk, but not in/.test(stderr)) return null;
@@ -5794,10 +5718,10 @@ export class GitService implements IGitService {
    * escalates the row to a needs-attention notice rather than dropping it.
    *
    * The stray has to be PROVABLE, because some callers pass repo-relative
-   * paths on purpose (the decline-revert flow, the merge-time `roles.yaml`
-   * preservation): bytes at the workspace-relative location AND nothing at
+   * paths on purpose (the decline-revert flow): bytes at the
+   * workspace-relative location AND nothing at
    * the same repo-relative location inside the clone. A clean, committed
-   * `roles.yaml` keeps its null even if something of that name sits beside the
+   * file keeps its null even if something of that name sits beside the
    * clone, so an unrelated stray cannot abort a merge. Only ENOENT (or a
    * parent that is not a directory) means "absent"; any other stat failure
    * surfaces, so an unreadable stray is never reported as committed.
@@ -5919,11 +5843,7 @@ function flattenChangedPaths(
           (opts.forAccessCheck || isFolderPlaceholder(s.path) || isFolderPlaceholder(s.previousPath))
             ? [s.previousPath, s.path]
             : [s.path],
-        )
-        // Same rule as `changedFilesForPr`: a roles.yaml change never
-        // survives a merge, so it is not a touched path for routing or
-        // summaries either.
-        .filter((p) => opts.forAccessCheck || p !== 'roles.yaml'),
+        ),
     ),
   ];
 }
@@ -5946,7 +5866,7 @@ function changedPathPairs(entries: NameStatusEntry[]): ChangedPathPair[] {
     // addition of the real side; after this, the placeholder filter below
     // cannot take the file with it.
     const entry = withoutPlaceholderRename(raw);
-    if (isFolderPlaceholder(entry.path) || entry.path === 'roles.yaml') continue;
+    if (isFolderPlaceholder(entry.path)) continue;
     byPath.set(entry.path, {
       path: entry.path,
       ...(entry.previousPath ? { previousPath: entry.previousPath } : {}),

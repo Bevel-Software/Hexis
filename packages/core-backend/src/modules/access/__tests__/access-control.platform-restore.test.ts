@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 
 /**
@@ -140,14 +140,16 @@ describe('restoring a platform file', () => {
     }
   });
 
-  it('with roles.yaml itself missing, the deployment owner is the only admin left', async () => {
-    // The lockout in its worst form: the file that says who is an Admin is
-    // the file that was moved. There is no model to read, so the answer comes
-    // from the person who can already set ADMIN_EMAIL — and from nobody else.
+  it('in a deployment with no roles at all, the deployment owner is the only admin', async () => {
+    // Nobody holds Admin, so the answer comes from the person who can
+    // already set ADMIN_EMAIL, and from nobody else. (This fixture's roles
+    // are brought over from its file: without the file there are none.)
     await fs.rm(path.join(repo, 'roles.yaml'));
     const svc = service();
-    expect(await svc.canRestorePlatformFile(WS, OWNER, 'roles.yaml')).toBe(true);
-    expect(await svc.canRestorePlatformFile(WS, ADMIN, 'roles.yaml')).toBe(false);
-    expect(await svc.canRestorePlatformFile(WS, ENGINEER, 'roles.yaml')).toBe(false);
+    expect(await svc.canRestorePlatformFile(WS, OWNER, 'access.md')).toBe(true);
+    expect(await svc.canRestorePlatformFile(WS, ADMIN, 'access.md')).toBe(false);
+    expect(await svc.canRestorePlatformFile(WS, ENGINEER, 'access.md')).toBe(false);
+    // A file of the old name is no platform file: nobody restores it past the rules.
+    expect(await svc.canRestorePlatformFile(WS, OWNER, 'roles.yaml')).toBe(false);
   });
 });

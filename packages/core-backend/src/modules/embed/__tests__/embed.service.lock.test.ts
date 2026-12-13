@@ -4,7 +4,6 @@ import { FileLockService } from '../../version-control/file-lock.service.js';
 import { makeFakeLockDb, type FakeLockDb } from '../../version-control/__tests__/fake-file-lock-db.js';
 import { createFileReaderRegistry } from '../../workspace/file-readers/file-reader.registry.js';
 import type { DocExtractOutcome, DocExtractService } from '../../workspace/file-readers/doc-extract.service.js';
-import { makeRolesYamlWriteValidator } from '../../access-model/roles-yaml-guard.js';
 import { testKbContext, TEST_BRANCH_MODEL } from '../../../__tests__/kb-context.js';
 import { EmbedService, createEmbedSealCrypto } from '../embed.service.js';
 import { EmbedLockedError } from '../embed.errors.js';
@@ -84,7 +83,6 @@ function build() {
     { remoteBranchExists: async () => false } as never,
     { getUserId: async () => null } as never,
     createFileReaderRegistry(noDocExtract()),
-    makeRolesYamlWriteValidator(KB),
     createEmbedSealCrypto('s'),
   );
   return { service, workspaceService, versionControlService };

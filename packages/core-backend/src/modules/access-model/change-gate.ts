@@ -40,17 +40,8 @@ export type ChangeReadVerdict =
         | 'new-top-level-folder'
         /** Outside the knowledge-base repository: no read rules apply. */
         | 'outside-kb'
-        /** A machine-owned file whose writer the write rule already names. */
-        | 'machine-owned'
         /** An admin on a file directly in the repository root — the rescue path. */
-        | 'admin-rescue'
-        /**
-         * No `roles.yaml` on this tree at all — a repository before its first
-         * one: nothing to decide against. A `roles.yaml` that is THERE but
-         * unusable is not this: a broken rule set is an error, never an open
-         * door.
-         */
-        | 'no-rules';
+        | 'admin-rescue';
     }
   | {
       allowed: false;

@@ -27,7 +27,7 @@ import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { AuthService } from '../auth/index.js';
 import { frontmatterHead, frontmatterHeadOfBytes, frontmatterHeadOfStart, type IAccessControl } from '../access/index.js';
-import { canReadWorkspacePath, resolveReadableMap, toKbRelative, isRolesYamlPath, assertRolesYamlParsable, decidesListing, fencedHead } from '../access-model/index.js';
+import { canReadWorkspacePath, resolveReadableMap, toKbRelative, decidesListing, fencedHead } from '../access-model/index.js';
 import type { ICreatorAccess, IChangeReadGate } from '../access-model/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
 import { PathTraversalError, PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
@@ -624,21 +624,17 @@ export function createWorkspaceRoutes(
   // enterprise server extension. Same paths, so the frontend is unchanged.)
 
   /**
-   * Gate a download request on the dedicated `Download` role from roles.yaml.
+   * Gate a download request on the `download` permission of the path.
    * Returns `true` if the request was authorised (the caller proceeds);
    * returns `false` if a response was already sent (401 / 403 / 500) and the
    * caller should bail. Centralised so the file and folder download routes
-   * can't drift on the check, the role name, or the error wording.
+   * can't drift on the check or the error wording.
    *
-   * Orthogonal to admin: a user listed in `Admin` does NOT implicitly get
-   * Download. The two roles are independent grants in roles.yaml.
+   * Orthogonal to admin: an Admin does NOT implicitly get download.
    *
-   * `hasRole` can throw `AccessConfigError` when `roles.yaml` / `access.md`
-   * fails to load (missing role refs, malformed YAML). Without a catch the
-   * async rejection bubbles past Express and the request hangs. Route it
-   * through `sendError` so the rich `VersionControlDomainError` payload (status +
-   * `accessConfigErrors`) surfaces to the caller — same shape the
-   * `/access/has-role` endpoint returns.
+   * The check can throw. Without a catch the async rejection bubbles past
+   * Express and the request hangs. Route it through `sendError` so a
+   * `VersionControlDomainError` answers with its status and payload.
    */
   async function requireDownloadPermission(
     req: express.Request,
@@ -1067,10 +1063,9 @@ export function createWorkspaceRoutes(
         res.status(413).json({ error: error.message });
         return;
       }
-      // A traversal refusal (`PathTraversalError`), or the access tree failing
-      // to load while the entries were judged (`AccessConfigError`): both are
-      // domain errors carrying their own status and payload, the same ones
-      // the single-file gate answers with.
+      // A traversal refusal (`PathTraversalError`), or another domain error
+      // raised while the entries were judged: each carries its own status
+      // and payload, the same ones the single-file gate answers with.
       if (error instanceof VersionControlDomainError) {
         sendError(res, error);
         return;
@@ -1178,7 +1173,7 @@ export function createWorkspaceRoutes(
       }
       if (stat?.isDirectory()) {
         // A platform folder — the repository root, whose sweep would take the
-        // root's `access.md` and `roles.yaml` with it, or one of the reserved
+        // root's `access.md` with it, or one of the reserved
         // top-level folders that hold a whole section of the knowledge base —
         // is refused here as `delete_folder` refuses it, by the same rule.
         const trimmedFolder = filePath.replace(/\/+$/, '');
@@ -1259,8 +1254,8 @@ export function createWorkspaceRoutes(
         res.json({ status: 'deleted', count: filesInDir.length });
         return;
       }
-      // The root's `access.md` and `roles.yaml` govern the whole repository:
-      // nobody deletes them, here or through the agent tools. A nested
+      // The root's `access.md` governs the whole repository:
+      // nobody deletes it, here or through the agent tools. A nested
       // `access.md` is deleted like any file its caller may write.
       const rel = toKbRelative(filePath, kbDirName);
       if (rel !== null && isRepositoryOwnFile(rel, kb.layout)) {
@@ -1315,7 +1310,7 @@ export function createWorkspaceRoutes(
       // copy BACK. `isPlatformRestoreShape` says whether the MOVE is that
       // repair — it is judged on the source's name and the destination, not
       // on the source being a platform file where it currently sits, because
-      // a stray `roles.yaml` in a folder is ordinary content there and is
+      // a stray `.bevelignore` in a folder is ordinary content there and is
       // still the copy the root is missing. `canRestorePlatformFile` then
       // decides who may make it, and whether the disk agrees.
       const oldRel = toKbRelative(oldPath, kbDirName);
@@ -1449,11 +1444,6 @@ export function createWorkspaceRoutes(
     // save, just not ask questions about what is there.
     if (ifMatch !== undefined && !(await requireReadPermission(req, res, id, filePath))) return;
     try {
-      // Refuse a hand-edit that would leave roles.yaml unparseable BEFORE any
-      // byte hits disk — a broken roles.yaml is an app-wide admin lockout
-      // (loadModel hard-throws). The dedicated App roles surface has its
-      // own validate gate; this covers the raw-text editor path.
-      if (isRolesYamlPath(filePath, kbDirName)) assertRolesYamlParsable(content);
       // One turn for the whole sequence, because the DECISION spans three
       // steps that must agree about the same file: check the precondition,
       // plan a creator-access grant that COMMITS, then write. A save landing

@@ -387,7 +387,7 @@ export class SkillService implements ISkillService {
    * same verdict about the same skill — see the note at the `getSkill` call.
    *
    * Each skill is judged in the workspace it was READ from, at its path
-   * there, so a branch's answer is judged by the `roles.yaml`, groups and
+   * there, so a branch's answer is judged by the
    * `access.md` tree that branch has — which is the point: a draft may be
    * where a skill's access rules are being changed, and judging it by the
    * default branch's rules would answer about a tree the caller is not

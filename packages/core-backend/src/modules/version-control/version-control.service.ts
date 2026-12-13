@@ -27,7 +27,6 @@ const mergeLog = logger('merge');
 
 /** Who the leftover cleanup deletes as. Its deletions skip the authorship check, and the log names them `system`. */
 const SYSTEM_ACTOR: AuthUser = { id: 'system', email: 'system', name: 'system' };
-import { promises as fs } from 'node:fs';
 import type {
   AcquireLockResult,
   AuthUser,
@@ -107,7 +106,6 @@ import {
   DuplicateChangeRequestError,
   OpenChangeRequestBlocksMergeError,
   ProtectedBranchError,
-  RolesYamlPreservationError,
   PullRebaseConflictError,
   PushNeedsAgentResolutionError,
   RemoteBranchGoneError,
@@ -116,7 +114,7 @@ import {
 } from '../../shared/domain-errors.js';
 import { ApprovalCarryPendingError } from './approval-carry-pending-error.js';
 import { RECOVERY_BOT_EMAIL, RECOVERY_BOT_NAME } from './recovery-bot.js';
-import { EVERYONE_CANONICAL, PushAccessRefusedError, ROLES_YAML_BASENAME, listingUnchangedBy, pushAccessRefusalSentence, toKbRelative, unwritableRefusal, type IChangeReadGate } from '../access-model/index.js';
+import { EVERYONE_CANONICAL, PushAccessRefusedError, listingUnchangedBy, pushAccessRefusalSentence, toKbRelative, unwritableRefusal, type IChangeReadGate } from '../access-model/index.js';
 import { printable } from '../../shared/printable.js';
 
 const execFileAsync = promisify(execFile);
@@ -1315,8 +1313,8 @@ export class VersionControlService implements IVersionControlService {
    * Head moves whose approval carry a change request is still OWED, per
    * request number, oldest first.
    *
-   * The server moves a draft's head itself in two places: an update from the
-   * target, and the roles.yaml restore Apply makes. Each time, the approvals
+   * The server moves a draft's head itself in an update from the
+   * target. Each time, the approvals
    * on the files that commit left alone are copied onto the new head
    * (`carryApprovalsAcross`). When that copy fails, the approvals stay on the
    * old head and read as out of date, and nothing later would repair them:
@@ -1583,10 +1581,6 @@ export class VersionControlService implements IVersionControlService {
     }
   }
 
-  resetToRemote(workspaceId: string, branch: string): Promise<void> {
-    return this.git.resetToRemote(workspaceId, branch);
-  }
-
   resolveForkBase(workspaceId: string, branch: string): Promise<string | null> {
     return this.git.resolveForkBase(workspaceId, branch);
   }
@@ -1748,13 +1742,10 @@ export class VersionControlService implements IVersionControlService {
   /**
    * Resolve write permission for `targetPath` against the access tree at
    * `HEAD` of `branch`. Throws `AccessDeniedError` on denial with the
-   * eligible-writers payload attached. Bootstrap-friendly: when no rules are
-   * in force at the ref yet, treats the call as allow (matches the legacy
-   * commit-time gate's behavior).
+   * eligible-writers payload attached.
    *
    * Always reads at-ref, never at the working tree, so a user can't broaden
-   * their own access by editing `roles.yaml` / `access.md` in the same
-   * session.
+   * their own access by editing an `access.md` in the same session.
    *
    * Resolves to `'restore'` when the write passed ONLY as a platform-file
    * restore — the caller then knows the destination denies this admin, and
@@ -1790,8 +1781,8 @@ export class VersionControlService implements IVersionControlService {
       userEmail,
       [repoRelative],
     );
-    if (!result) return 'granted'; // no config at ref → default-allow (bootstrap)
-    if (result.get(repoRelative)) return 'granted';
+    // No answer (the ref did not resolve) grants nothing.
+    if (result?.get(repoRelative)) return 'granted';
     // The one write allowed past a destination that denies it: an admin
     // putting a platform file back where the platform reads it. The access
     // module decides who — a repository whose root `access.md` is the file
@@ -1856,8 +1847,8 @@ export class VersionControlService implements IVersionControlService {
     // gate). On feature/draft branches anyone can write; canonical state
     // changes go through change-request approval, which is where the real
     // security boundary lives. Checking at HEAD (not at the working tree) so a
-    // user can't grant themselves access by editing `roles.yaml` in the same
-    // session.
+    // user can't grant themselves access by editing an `access.md` in the
+    // same session.
     //
     // **Read gate — every branch.** Nothing is created, changed or removed
     // where its author cannot read, drafts included: a proposal that lands in
@@ -1870,11 +1861,10 @@ export class VersionControlService implements IVersionControlService {
     // destination whose rules deny the admin making it.
     //
     // **Coordination acquires skip both gates** (see the interface doc): the
-    // caller wants only mutual exclusion with the path's writer — e.g. the
-    // roles admin holding machine-owned `synced-groups.yaml` steady across
-    // its IdP-mode recheck — and will never write the path. Gating those on
-    // write permission would make a pure serialization hold impossible for
-    // exactly the paths (machine-owned ones) that need it most. No write
+    // caller wants only mutual exclusion with the path's writer, and will
+    // never write the path. Gating those on write permission would make a
+    // pure serialization hold impossible for a path the caller may not
+    // write. (Nothing in core takes one today.) No write
     // authority flows from the hold: the mode is persisted on the lock row
     // and `commitFileWhileLocked` / `releaseLock` refuse to treat a
     // coordination hold as write possession (see those methods).
@@ -1967,8 +1957,8 @@ export class VersionControlService implements IVersionControlService {
     // A coordination hold is NOT write possession (see `acquireLock`): it was
     // acquired past the write-authorization gate on the promise that nothing
     // gets written under it. Treating it like an edit lock here would let the
-    // holder checkpoint bytes onto a path — machine-owned files included —
-    // whose write rule they never passed.
+    // holder checkpoint bytes onto a path whose write rule they never
+    // passed.
     if (lock.mode === 'coordination') {
       throw new VersionControlValidationError(
         `Cannot commit "${targetPath}": the lock is a coordination hold, which grants no write authority.`,
@@ -2423,8 +2413,7 @@ export class VersionControlService implements IVersionControlService {
    * `releaseLock`; this method is the de-duplicated body.
    *
    * EVERY version-control push goes through here — saves, sharing a branch, opening
-   * a request, update-from-target, the decline revert, the roles.yaml
-   * restore — so a push the host refuses answers one way everywhere: the
+   * a request, update-from-target, the decline revert — so a push the host refuses answers one way everywhere: the
    * commit stays local, the sync banner goes up, and the caller gets the
    * 409 saved-locally sentence instead of a raw git error (which a route
    * would turn into a 500). A later successful push of the branch carries
@@ -2796,9 +2785,7 @@ export class VersionControlService implements IVersionControlService {
    * request, the bot's own refusal of an apply — a file outside its write
    * access — is among its `mergeBlockedReasons`, judged by the check its
    * merge runs (`assertBotMayWriteMerged`) at the head and target the detail
-   * was read at, over the paths the merge writes (`writtenPathsBetweenCommits`,
-   * less roles.yaml, whose change the merge restores away first, as for
-   * every account: `preserveBaseRolesYaml`). So
+   * was read at, over the paths the merge writes (`writtenPathsBetweenCommits`). So
    * whatever a reader derives from the blockers ("may I apply this?") says
    * what the merge would answer for the bot; the merge itself still asks
    * again, inside its reservation. A verdict is kept briefly per pair of
@@ -2841,7 +2828,7 @@ export class VersionControlService implements IVersionControlService {
     let refusal: string | null;
     try {
       const written = await this.git.writtenPathsBetweenCommits(at.workspaceId, at.sha, at.sourceSha);
-      const target = { ...at, changedPaths: written.filter((p) => p !== ROLES_YAML_BASENAME) };
+      const target = { ...at, changedPaths: written };
       await this.assertBotMayWriteMerged(email, target);
       refusal = null;
     } catch (err) {
@@ -3617,8 +3604,7 @@ export class VersionControlService implements IVersionControlService {
   /**
    * Decline ONE file of an open change request: restore its merge-base
    * version on the SOURCE branch (commit + push), so the file drops out of
-   * the request's three-dot diff — the same mechanics
-   * `preserveBaseRolesYaml` uses to neutralise roles.yaml, offered as a
+   * the request's three-dot diff, offered as a
    * reviewer's verb. Accept-or-revert per file is how a reviewer takes the
    * good half of a proposal without rejecting the whole thing.
    *
@@ -3825,17 +3811,9 @@ export class VersionControlService implements IVersionControlService {
       }
       return ws;
     };
-    const adminByBase = new Map<string, Promise<boolean>>();
-    const adminOn = (base: string): Promise<boolean> => {
-      let admin = adminByBase.get(base);
-      if (!admin) {
-        admin = baseWorkspace(base).then(
-          async (wsId) => (await this.accessControl.canWriteAtRef(wsId, `origin/${base}`, user.email, 'roles.yaml')) === true,
-        );
-        adminByBase.set(base, admin);
-      }
-      return admin;
-    };
+    // Asked once: an admin is an admin on every base.
+    let admin: Promise<boolean> | null = null;
+    const isAdmin = (): Promise<boolean> => (admin ??= this.accessControl.isAdmin(user.email));
     const writerOfAll = async (base: string, paths: string[]): Promise<boolean> => {
       const answers = await this.accessControl.canWriteBatchAtRef(
         await baseWorkspace(base),
@@ -3856,7 +3834,7 @@ export class VersionControlService implements IVersionControlService {
           mine,
           paths,
         };
-        if (mine || (await adminOn(cr.base)) || (await writerOfAll(cr.base, paths))) {
+        if (mine || (await isAdmin()) || (await writerOfAll(cr.base, paths))) {
           return { ...listed, mayRemove: true };
         }
         return {
@@ -4120,8 +4098,8 @@ export class VersionControlService implements IVersionControlService {
    * carried it are gone in one verb. The request's AUTHOR or an admin, and
    * nobody else: it is the author's own proposal and their own branch to throw
    * away, and it is the moderation verb for a shared deployment. Admin rights
-   * resolve the same way every other admin check here does (write on
-   * `roles.yaml` at `origin/<base>`, never a local ref); authorship is the
+   * resolve the same way every other admin check does
+   * (`IAccessControl.isAdmin`); authorship is the
    * STORED `authorId` hash, never anything the caller sends.
    *
    * Stronger than reject, which the changed files' owners may also do and which
@@ -4135,25 +4113,22 @@ export class VersionControlService implements IVersionControlService {
       throw new VersionControlDomainError('This change request has already been applied.', 422);
     }
 
-    // Which `roles.yaml` authorizes this? The base branch's, exactly as every
-    // other admin check here. When the base branch itself is gone, this
-    // bootstrap (or the at-ref check below) fails; that failure is NOT proven
-    // absence, so it never re-keys authorization to some other branch. It
-    // kicks the deleted-branch sweep instead: the one mechanism that proves a
-    // branch is missing (fresh fetch, then a set lookup) and closes every
-    // request stranded by it, this one included. This call still fails; by
-    // the next attempt the sweep has either closed the row (nothing left to
-    // delete) or shown the base alive, meaning the failure was transient and
-    // a retry can succeed.
+    // The base branch must be there: its branch is what the delete retires
+    // the source against. When the base branch itself is gone, this
+    // bootstrap (or the check below) fails; that failure is NOT proven
+    // absence. It kicks the deleted-branch sweep instead: the one mechanism
+    // that proves a branch is missing (fresh fetch, then a set lookup) and
+    // closes every request stranded by it, this one included. This call
+    // still fails; by the next attempt the sweep has either closed the row
+    // (nothing left to delete) or shown the base alive, meaning the failure
+    // was transient and a retry can succeed.
     let ws: { id: string };
-    let isAdmin: boolean | null;
+    let baseResolves: boolean;
+    let isAdmin: boolean;
     try {
       ws = await this.workspaceService.getOrCreateForBranch(summary.base);
-      // STRICT: the admin check below reads roles.yaml at `origin/<base>`,
-      // and on a swallowed fetch failure that ref is whatever the clone last
-      // saw — a user whose rights were since revoked would still pass
-      // against the stale tree. Authorization never runs against refs of
-      // unknown age.
+      // STRICT: a delete must not close the request while the branch removal
+      // silently fails against an unreachable origin.
       try {
         await this.workspaceService.ensureRemotesFetched(ws.id, { strict: true });
       } catch {
@@ -4162,23 +4137,20 @@ export class VersionControlService implements IVersionControlService {
           409,
         );
       }
-      isAdmin = await this.accessControl.canWriteAtRef(
-        ws.id,
-        `origin/${summary.base}`,
-        user.email,
-        'roles.yaml',
-      );
+      baseResolves = (await this.git.commitAtRef(ws.id, `origin/${summary.base}`)) !== null;
+      isAdmin = await this.accessControl.isAdmin(user.email);
     } catch (err) {
       this.kickDeletedBranchSweep();
       throw err;
     }
-    // null is "the ref did not resolve", not "denied" — and saying "only an
-    // admin can do this" to an admin whose base branch is merely unfetchable
-    // sent people chasing their role instead of the branch. Kick the sweep
-    // (it proves absence itself, with a strict fetch, and closes the
-    // stranded rows) and fail with the honest condition; by the next
-    // attempt the sweep has either closed the row or shown the base alive.
-    if (isAdmin === null) {
+    // A base that does not resolve is its own refusal, said before the
+    // permission one: saying "only an admin can do this" to someone whose
+    // base branch is merely unfetchable sent people chasing their role
+    // instead of the branch. Kick the sweep (it proves absence itself, with a
+    // strict fetch, and closes the stranded rows) and fail with the honest
+    // condition; by the next attempt the sweep has either closed the row or
+    // shown the base alive.
+    if (!baseResolves) {
       this.kickDeletedBranchSweep();
       throw new VersionControlDomainError(
         `The base branch "${summary.base}" could not be resolved — it may have been deleted, or origin was unreachable. A background check is running; retry in a moment.`,
@@ -4187,14 +4159,14 @@ export class VersionControlService implements IVersionControlService {
     }
     // Authorship is decided from the STORED author hash, never from anything
     // the caller sends. Note what is deliberately NOT short-circuited for an
-    // author: the strict fetch and the `null` check above still run. An
-    // author's grant needs no `roles.yaml` read, so skipping them would look
+    // author: the strict fetch and the base check above still run. Skipping
+    // them for an author would look
     // free — but it would let a delete close the request while the branch
     // removal silently failed against an unreachable origin, and "the shared
     // repository was down, so nothing changed" is the one refusal that has to
     // stay honest.
     const callerIsAuthor = !!(summary.authorId && summary.authorId === hashEmail(user.email));
-    if (!callerIsAuthor && isAdmin !== true) {
+    if (!callerIsAuthor && !isAdmin) {
       throw new VersionControlDomainError("Only the request's author or an admin can delete it.", 403);
     }
 
@@ -4222,7 +4194,7 @@ export class VersionControlService implements IVersionControlService {
    * The one rule for who may DECIDE an open change request — close it
    * (`rejectChangeRequest`) or rewrite what it asks (`updateChangeRequest`):
    *   - its author (the stored author hash, never anything the caller sends),
-   *   - an admin (write on `roles.yaml` at `origin/<base>`), or
+   *   - an admin (`IAccessControl.isAdmin`), or
    *   - the holder of write on every file it changes at `origin/<base>`
    *     (a moved file's previous path included), i.e. anyone who may merge it.
    * Returns which grant the caller holds, or `null` for none.
@@ -4256,17 +4228,11 @@ export class VersionControlService implements IVersionControlService {
         409,
       );
     }
-    const isAdmin = await this.accessControl.canWriteAtRef(
-      workspaceId,
-      `origin/${baseBranch}`,
-      user.email,
-      'roles.yaml',
-    );
-    if (isAdmin === true) return 'admin';
+    if (await this.accessControl.isAdmin(user.email)) return 'admin';
     // A base that cannot be read decides nothing further: the per-file check
-    // below reads the same tree and would answer the same, after a detail
-    // read and a batch lookup done for nothing.
-    if (isAdmin === null) {
+    // below reads its tree and could only answer "no", after a detail read
+    // and a batch lookup done for nothing.
+    if ((await this.git.commitAtRef(workspaceId, `origin/${baseBranch}`)) === null) {
       this.kickDeletedBranchSweep();
       throw new VersionControlDomainError(
         `The base branch "${baseBranch}" could not be resolved — it may have been deleted, or origin was unreachable. A background check is running; retry in a moment.`,
@@ -5074,81 +5040,13 @@ export class VersionControlService implements IVersionControlService {
     // Conflicts are surfaced by the local merge itself now (with the actual
     // conflicting paths) — no provider "mergeable" pre-check needed.
 
-    // roles.yaml is the file that decides admin membership, and only an admin
-    // may edit it (enforced at lock-acquire on protected branches). Feature
-    // branches are a free-for-all, so a non-admin CAN edit roles.yaml on their
-    // own draft — and a CR merge is the one path that lands draft content on a
-    // protected branch. To stop that becoming a privilege-escalation vector, we
-    // never let a CR carry a roles.yaml change across the merge: if the CR's
-    // roles.yaml differs from the base branch's, we restore the base version on
-    // the source branch (commit + push) BEFORE merging, so the merged diff
-    // carries no roles.yaml change. roles.yaml is mutable ONLY via the admin
-    // App roles surface (itself admin-gated). The rest of the CR merges
-    // normally. Best-effort by design is NOT acceptable here — a failure to
-    // neutralise must abort the merge, never fall through.
-    //
-    // A bot is held to this as every account is, and to one thing more,
-    // asked inside the merge: every file the merge changes must be one it
-    // may write (`assertBotMayWriteMerged`), since no approval of others
-    // stands in for its own grants.
+    // A bot is held to one thing more than every account, asked inside the
+    // merge: every file the merge changes must be one it may write
+    // (`assertBotMayWriteMerged`), since no approval of others stands in for
+    // its own grants.
     const bot = this.isBot(user.email);
-    const preserved = await this.preserveBaseRolesYaml(number, user, baseBranch);
-
-    // When preservation pushed a restore commit, the source-branch head advanced,
-    // so the caller's `headSha`/`approvals` (resolved against the pre-preservation
-    // head) are now stale — wrong for the merge log's `headShaAtMerge` and for the
-    // approval-staleness the gate reads. Re-resolve from the live PR before merging.
-    // Fail CLOSED: if the fresh detail can't be loaded we abort rather than fall
-    // back to the stale inputs — merging on outdated gate inputs after a
-    // security-sensitive rewrite is exactly what this path exists to prevent.
-    //
-    // The restore commit is the SERVER's, and it touches roles.yaml alone, so
-    // the approvals given on the head it replaced are carried across it by
-    // content, exactly as an update from the target carries them. From the
-    // head the restore REPLACED, as the guard resolved it, not from the
-    // caller's `headSha`: if the author pushed in between, the approvals on
-    // the caller's head are out of date by that push and stay so. Without the
-    // carry every approval on the request went out of date here, seconds after
-    // it was given, and the gate below told the approver to approve again
-    // files nobody had changed. That happened to every draft cut before the
-    // target's roles.yaml last changed: the guard compares the draft's copy
-    // with the target's current one, so an old copy counts as a change.
-    let mergeHeadSha = headSha;
-    let mergeApprovals = approvals;
-    if (preserved) {
-      const reload = async (): Promise<ChangeRequestDetail> => {
-        const fresh = await this.getChangeRequestDetail(number, {
-          fresh: true,
-          workspaceId,
-          viewerEmail: user.email,
-        });
-        if (!fresh) {
-          throw new RolesYamlPreservationError(
-            `could not reload change request #${number} after roles.yaml preservation; refusing to merge on stale gate inputs`,
-          );
-        }
-        return fresh;
-      };
-      let fresh = await reload();
-      const replacedHead = preserved.replacedHead;
-      if (replacedHead && fresh.headSha && fresh.headSha !== replacedHead) {
-        const carry = await this.carryApprovalsAcross(
-          number,
-          workspaceId,
-          replacedHead,
-          fresh.headSha,
-          'after restoring roles.yaml',
-        );
-        // The detail above was assembled before the rows existed. Read again
-        // only when rows were written; this is the restore path alone.
-        if (carry && carry.carried > 0) {
-          this.prs.invalidateDetailCache(number);
-          fresh = await reload();
-        }
-      }
-      mergeHeadSha = fresh.headSha;
-      mergeApprovals = fresh.approvals;
-    }
+    const mergeHeadSha = headSha;
+    const mergeApprovals = approvals;
 
     let result;
     try {
@@ -5268,9 +5166,7 @@ export class VersionControlService implements IVersionControlService {
     // tree nobody reconciled. The merge ran in THIS workspace — the target
     // branch's own, resolved above — before pushing, so the merged bytes were
     // on that disk before the pull was attempted, and a pull that could not
-    // run cannot un-merge them. (For a change request, `targetBranch` is the
-    // branch the merge acted on: `preserveBaseRolesYaml` refuses the merge
-    // outright if it disagrees with the request's own base.) The failure the
+    // run cannot un-merge them. The failure the
     // pull reports is about OTHER people's commits not arriving, which leaves
     // the catalogs no staler than they were.
     //
@@ -5664,41 +5560,20 @@ export class VersionControlService implements IVersionControlService {
           // merge is built on rather than a workspace HEAD that may be behind
           // it — so the rules read are the ones the merge is about to change.
           //
-          // `changedPaths` is the authorizing set: roles.yaml kept (unlike a
-          // change request's merge, nothing strips it here — so its presence
-          // is what the hook refuses on) and both sides of a rename, since the
-          // old name is a file this merge deletes.
+          // `changedPaths` is the authorizing set, with both sides of a
+          // rename, since the old name is a file this merge deletes.
           authorize: this.kb.isProtectedBranch(targetBranch)
             ? async (target) => {
                 const { sha, changedPaths } = target;
                 if (changedPaths.length === 0) return;
-                // roles.yaml never changes through a merge. A change request's
-                // merge restores the target's copy on the source first
-                // (`preserveBaseRolesYaml`): a draft is a free-for-all, and the
-                // merge is what lands its content on a protected branch. This
-                // path lands draft content the same way, so it refuses rather
-                // than authorizing — even an admin, who could write the file
-                // directly, gets the app's roles surface for that, where the
-                // file is validated (parsable, groups that exist); the agent's
-                // own write tools refuse it under the same guard. A merged
-                // roles.yaml would bypass both, on the one file the access
-                // model cannot survive being wrong.
-                if (changedPaths.includes('roles.yaml')) {
-                  throw new VersionControlDomainError(
-                    `"${targetBranch}" is protected and this merge would change its roles.yaml. ` +
-                      `Roles never change through a merge: restore roles.yaml on "${sourceBranch}" to the version on ` +
-                      `"${targetBranch}" and merge again, and ask the user to change roles in the app.`,
-                    403,
-                    { kind: 'protected-merge-changes-roles', targetBranch, sourceBranch },
-                  );
-                }
                 const allowed = await this.accessControl.canWriteBatchAtRef(
                   targetWorkspaceId,
                   sha,
                   user.email,
                   changedPaths,
                 );
-                const denied = allowed ? changedPaths.filter((p) => !allowed.get(p)) : [];
+                // No answer (the target tip did not resolve) allows nothing.
+                const denied = allowed ? changedPaths.filter((p) => !allowed.get(p)) : changedPaths;
                 if (denied.length === 0) return;
                 throw new VersionControlDomainError(
                   `"${targetBranch}" is protected and you cannot commit directly to it: ` +
@@ -5959,187 +5834,6 @@ export class VersionControlService implements IVersionControlService {
   }
 
   /**
-   * Guarantee a CR carries NO `roles.yaml` change across its merge: if the CR's
-   * `roles.yaml` differs from the base branch's, restore the base version on the
-   * SOURCE branch (commit + push) so the merged diff has no roles.yaml change.
-   * No-op when the CR doesn't touch roles.yaml. Always resolves identity from
-   * `origin/<base>` and `origin/<head>` (the published state) — never the local
-   * working tree, which a caller could have dirtied.
-   *
-   * Fail-CLOSED: any error restoring the base version throws
-   * {@link RolesYamlPreservationError}, aborting the merge. We must never let a
-   * roles.yaml change slip through because the neutralisation step failed.
-   *
-   * Answers `null` when nothing was restored, else the published head the
-   * restore replaced (`replacedHead`, `null` when it could not be resolved).
-   */
-  private async preserveBaseRolesYaml(
-    number: number,
-    user: AuthUser,
-    baseBranch: string,
-  ): Promise<{ replacedHead: string | null } | null> {
-    const ROLES_YAML = 'roles.yaml';
-    let headBranch: string;
-    try {
-      const summary = await this.prs.getPr(number);
-      if (!summary) throw new Error(`change request #${number} not found`);
-      // Use the PR's own authoritative base rather than trusting the caller's
-      // baseBranch arg throughout — cross-check to catch stale/mismatched inputs.
-      if (summary.base !== baseBranch)
-        throw new Error(
-          `change request #${number} base mismatch: expected "${baseBranch}", PR reports "${summary.base}"`,
-        );
-      headBranch = summary.branch;
-      // A CR into a protected branch is the only escalation vector we're closing;
-      // base is always a protected branch here, head is always a feature branch.
-      // Guard against a degenerate self-targeting CR (head === base) just in case.
-      if (!headBranch || headBranch === summary.base) return null;
-
-      // Work in the SOURCE branch's own per-branch workspace (already checked out
-      // on that branch). Fetch so we read the CR's TRUE published roles.yaml from
-      // the origin refs below (the comparison never touches the working tree) and
-      // so a restoring commit fast-forwards on push. We deliberately DON'T
-      // `resetToRemote` here: that workspace is shared per-branch and can carry
-      // disk-first edits whose commits are still queued (see PendingCommitsService),
-      // and a hard reset would silently discard them.
-      // Opened to be read: a draft with no checkout gets none for this check,
-      // which finds nothing to restore on almost every apply.
-      const ws = await this.workspaceService.openForReading(headBranch);
-      await this.git.fetch(ws.id);
-
-      const baseRoles = await this.git.readFileAtRef(ws.id, `origin/${summary.base}`, ROLES_YAML);
-      const headRoles = await this.git.readFileAtRef(ws.id, `origin/${headBranch}`, ROLES_YAML);
-
-      // Identical (incl. both-absent) → the CR doesn't change roles.yaml. Done.
-      if (baseRoles === headRoles) return null;
-
-      // The published head the restore commit is about to replace: the head
-      // the approvals are carried FROM. Resolved here, from the refs the
-      // fetch above just brought, and not taken from the caller: an author
-      // may have pushed since the caller read the request, and approvals
-      // given before that push are out of date by the author's commit, which
-      // no carry may undo. Bookkeeping only, so a failure costs the carry and
-      // never the guard.
-      let replacedHead: string | null = null;
-      try {
-        replacedHead = (await this.git.resolvePrShas(ws.id, summary.base, headBranch)).headSha;
-      } catch (err) {
-        mergeLog.warn(
-          `could not resolve the published head of change request #${number} before restoring roles.yaml; its approvals will not be carried across the restore`,
-          { err },
-        );
-      }
-
-      // The restore below writes roles.yaml directly to the shared per-branch
-      // working tree. `LockingFilesystem` serializes every OTHER roles.yaml edit
-      // (human save button, agent write) through the SAME per-file lock, keyed on
-      // the workspace-relative path (`<kbDirName>/roles.yaml`) — see
-      // `access.routes.ts` (`wsEditPath`) and `LockingFilesystem.withLock`. Take
-      // that lock here too, or a concurrent same-branch editor can overwrite our
-      // restore between the write and the commit (or slip a fresh roles.yaml
-      // change past the neutralisation). Contended → the editor holds it → fail
-      // CLOSED: abort the merge rather than race. TTL-expiry on abandoned locks
-      // means a stale holder can't wedge merges forever.
-      const rolesLockPath = `${this.kbDirName}/${ROLES_YAML}`;
-      const lock = await this.fileLocks.acquire(ws.id, headBranch, rolesLockPath, user);
-      if (!lock.acquired) {
-        throw new Error(
-          `roles.yaml is being edited on "${headBranch}" (locked by ${lock.lock.holderName}); refusing to merge until the edit settles`,
-        );
-      }
-
-      try {
-        // Restore the base version on the source branch so the change disappears
-        // from the merge diff. (If base has no roles.yaml at all — baseRoles ===
-        // null — restore by deleting the file.)
-        if (await this.writesToStore(ws.id)) {
-          // Put back by a commit made in the repository, on the draft's published tip, and published as it is made.
-          await this.git.restorePathsInStore(
-            ws.id,
-            `refs/remotes/origin/${summary.base}`,
-            [ROLES_YAML],
-            user,
-            'Preserve official roles.yaml (not editable via change request)',
-          );
-          return { replacedHead };
-        }
-        const repoDir = path.join(await this.workspaceService.getWorkspacePath(ws.id), this.kbDirName);
-        const abs = path.join(repoDir, ROLES_YAML);
-        if (baseRoles === null) {
-          await fs.rm(abs, { force: true });
-        } else {
-          await fs.writeFile(abs, baseRoles, 'utf-8');
-        }
-
-        // Commit ONLY roles.yaml via commitFile (`git add -- roles.yaml`), never
-        // an unscoped `commitChanges` (`git add -A`): on this shared per-branch workspace other
-        // files may be dirty from a concurrent same-branch save, and `add -A` would
-        // sweep those unrelated edits into our "preserve roles.yaml" commit under the
-        // wrong author/message. Feature branch → the protected-branch gate doesn't
-        // fire, so this commits cleanly. Then publish so the merge sees the
-        // neutralised source. A push that still fails after the cooperative
-        // pull-rebase throws PushNeedsAgentResolutionError → the merge aborts,
-        // fail-closed, with the restore kept locally for the next push.
-        const committed = await this.git.commitFile(
-          ws.id,
-          user,
-          ROLES_YAML,
-          'Preserve official roles.yaml (not editable via change request)',
-          true, // skipValidator — this restores an already-validated base version
-        );
-
-        // We are past the `baseRoles === headRoles` check, so origin/<head> and
-        // origin/<base> DO differ — a restore commit is REQUIRED to protect the
-        // remote. If commitFile produced nothing (the local working tree already
-        // matched the base version, e.g. the per-branch checkout is out of sync
-        // with origin/<head>), then origin/<head> STILL carries the divergent
-        // roles.yaml and the merge would land it. Treat that as a hard failure —
-        // returning false here would fail OPEN. Fail closed instead.
-        //
-        // One shape of "nothing to commit" is not out of sync: a restore an
-        // earlier merge attempt committed, whose push the host refused. The
-        // clone's HEAD already carries the base version — that is why there
-        // was nothing new to commit — and only the push is owed. Without this,
-        // the retry the refusal promises could never succeed: every attempt
-        // would find the file already restored and stop here, and the merge
-        // would stay refused until some unrelated save pushed the branch.
-        //
-        // The question is NOT "does the clone hold unpushed commits" — any
-        // queued save answers yes. It is whether HEAD already holds all of
-        // origin/<head>, so that the push fast-forwards origin to a head whose
-        // roles.yaml is the base version. A clone BEHIND origin would have
-        // origin's divergent copy rebased into HEAD by the cooperative pull on
-        // the way to the push, and the merge would land it: that clone is the
-        // out-of-sync one this guard refuses. A probe that cannot answer
-        // throws, and the guard fails closed with it.
-        if (!committed && !(await this.git.headContainsOrigin(ws.id))) {
-          throw new Error(
-            'roles.yaml restore produced no commit while origin still diverges from base — source workspace out of sync; refusing to merge',
-          );
-        }
-        await this.pushWithRecovery(ws.id, headBranch, ROLES_YAML, user);
-        return { replacedHead };
-      } finally {
-        // We already committed inline, so drop the lock row directly rather than
-        // going through `releaseLock` (which would enqueue a duplicate commit).
-        await this.fileLocks.release(ws.id, headBranch, rolesLockPath, user);
-      }
-    } catch (err) {
-      // A refused push: the restore is committed on the source locally and the
-      // merge does not run (origin still carries the divergent roles.yaml).
-      // Answer it like every other refused push — 409, the saved-locally
-      // sentence, the banner already raised — so the merge can be retried
-      // once the host accepts the push.
-      if (err instanceof PushNeedsAgentResolutionError) throw err;
-      const detail = err instanceof Error ? err.message : String(err);
-      // Log the raw git/push detail server-side; the thrown error keeps it OFF
-      // the client-facing 502 message (see RolesYamlPreservationError).
-      mergeLog.warn(`roles.yaml preservation failed for #${number}:`, { detail });
-      throw new RolesYamlPreservationError(detail);
-    }
-  }
-
-  /**
    * Names of files changed between the target branch (on origin) and the
    * source (HEAD) — the diff the CR will surface. Three-dot range so
    * commits that exist only on origin/target but not on source don't
@@ -6198,20 +5892,11 @@ export class VersionControlService implements IVersionControlService {
   async updateBranch(
     workspaceId: string,
     user: AuthUser,
-    opts: { from?: string } & (
-      | { resolutions?: undefined; validateWrite?: undefined }
-      | { resolutions: MergeResolution[]; validateWrite: (wsPath: string, content: string) => void | Promise<void> }
-    ) = {},
+    opts: { from?: string; resolutions?: MergeResolution[] } = {},
   ): Promise<UpdateBranchOutcome> {
     const branch = branchForWorkspaceId(workspaceId);
     // The branch being updated says the repository; a bare `from` is a branch of it.
     const from = opts.from ? branchInRepositoryOf(branch, opts.from) : branch;
-    // A resolution writes on the draft: it is somebody's to gate, and a
-    // caller that brings none gates nothing (closed) — the type says so for
-    // a compiled caller, this for any other.
-    if ((opts.resolutions?.length ?? 0) > 0 && typeof opts.validateWrite !== 'function') {
-      throw new Error('updateBranch: resolutions need a `validateWrite` to be asked before the merge');
-    }
     if (this.kb.isProtectedBranch(branch)) {
       throw new VersionControlDomainError(
         `"${branch}" is protected: it is changed through change requests, never merged into directly.`,
@@ -6307,10 +5992,6 @@ export class VersionControlService implements IVersionControlService {
             // one: a repository-relative path reads as outside the knowledge
             // base there, which the gate waves through.
             await this.changeGate.assertMayChange(workspaceId, user.email, `${this.kbDirName}/${rel}`, 'file');
-            // Content the resolution brings takes the caller's pre-disk write
-            // gate, as its file writes do before a byte lands; a side kept
-            // whole is a commit's own bytes and brings none.
-            if (r.content !== undefined && opts.validateWrite) await opts.validateWrite(`${this.kbDirName}/${rel}`, r.content);
           }
         },
       });

@@ -34,7 +34,19 @@ export interface IPrincipalStore {
   ensure(key: PrincipalKey, tx?: DbExecutor): Promise<PrincipalRecord>;
   byId(id: string): Promise<PrincipalRecord | null>;
   /** The principal with this key, or null. Makes nothing. */
-  find(key: PrincipalKey): Promise<PrincipalRecord | null>;
+  find(key: PrincipalKey, tx?: DbExecutor): Promise<PrincipalRecord | null>;
+  /** The people with these addresses, each made if it was not there. Answers their ids, in no order. */
+  ensurePeople(emails: readonly string[], tx?: DbExecutor): Promise<string[]>;
+  /** Every principal of one kind. */
+  ofKind(kind: PrincipalKind, tx?: DbExecutor): Promise<PrincipalRecord[]>;
+  /** Take a principal out, with its memberships on both sides and the rules that name it. */
+  remove(principalId: string, tx?: DbExecutor): Promise<void>;
+  /**
+   * Take out every person who is in no role or group and whom no rule
+   * names. A person is in the index only for those two reasons, so an
+   * address nothing uses is not kept.
+   */
+  dropUnusedPeople(tx?: DbExecutor): Promise<void>;
   /** Say which account a principal is, or with null that it is none. */
   linkUser(principalId: string, userId: string | null, tx?: DbExecutor): Promise<void>;
   /** Make `memberIds` the members of a group, in place of the ones it had. */

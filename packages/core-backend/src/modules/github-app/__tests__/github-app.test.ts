@@ -522,7 +522,7 @@ describe('registering a deployment its own GitHub App', () => {
     expect(manifest).toMatchObject({
       name: 'Hexis kb.acme.test',
       public: false,
-      default_permissions: { contents: 'write', metadata: 'read' },
+      default_permissions: { contents: 'write', metadata: 'read', pull_requests: 'write' },
       default_events: [],
       redirect_url: 'https://kb.acme.test/api/setup/github-app/registered',
       callback_urls: ['https://kb.acme.test/api/setup/github-app/callback'],

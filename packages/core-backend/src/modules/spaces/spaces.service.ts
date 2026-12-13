@@ -144,6 +144,11 @@ export interface SpacesServiceDeps {
   connectedToken?: (url: string) => Promise<string | null>;
   /** The repositories that connection reaches, for a person to pick from. Absent, or null: there is none. */
   connectedRepositories?: () => Promise<Array<{ fullName: string; url: string }> | null>;
+  /** The branches of one of those repositories, and the folders at its root on one branch. Null when the connection does not reach it. */
+  connectedRepositoryInside?: (
+    fullName: string,
+    branch?: string,
+  ) => Promise<{ defaultBranch: string; branch: string; branches: string[]; folders: string[] } | null>;
   /** Changes where an existing space keeps its content. Absent: such a change is refused. */
   sourceChange?: Pick<SpaceSourceChange, 'change'>;
   /** What becomes of a removed space and of the repository it leaves. Absent: a removed space keeps everything. */
@@ -240,6 +245,34 @@ export class SpacesService {
         const id = idOf.get(normalizedRepositoryUrl(choice.url).toLowerCase());
         return { ...choice, spaces: id ? spaces.filter((space) => space.repositoryId === id).length : 0 };
       }),
+    };
+  }
+
+  /**
+   * What a person picks from inside one of those repositories: its branches,
+   * and the folders at its root with the space each already is. The whole
+   * repository is the folder `''`. Null for a repository the connection does
+   * not reach.
+   */
+  async repositoryChoice(
+    fullName: string,
+    branch?: string,
+  ): Promise<{ defaultBranch: string; branch: string; branches: string[]; folders: Array<{ folder: string; space: string | null }> } | null> {
+    const inside = (await this.deps.connectedRepositoryInside?.(fullName, branch)) ?? null;
+    if (!inside) return null;
+    const choice = ((await this.deps.connectedRepositories?.()) ?? []).find((c) => c.fullName.toLowerCase() === fullName.toLowerCase());
+    const [spaces, repositories] = await Promise.all([this.deps.spaces.list(), this.deps.repositories.list()]);
+    const mirrored = choice
+      ? repositories.find((repository) => repository.url !== null && normalizedRepositoryUrl(repository.url).toLowerCase() === normalizedRepositoryUrl(choice.url).toLowerCase())
+      : undefined;
+    const spaceOf = (folder: string): string | null =>
+      mirrored ? (spaces.find((space) => space.repositoryId === mirrored.id && space.folder.toLowerCase() === folder.toLowerCase())?.name ?? null) : null;
+    return {
+      defaultBranch: inside.defaultBranch,
+      // A repository that is mirrored already is mirrored on one branch (C15): that is the only one to pick.
+      branch: mirrored ? mirrored.defaultBranch : inside.branch,
+      branches: mirrored ? [mirrored.defaultBranch] : inside.branches,
+      folders: ['', ...inside.folders].map((folder) => ({ folder, space: spaceOf(folder) })),
     };
   }
 

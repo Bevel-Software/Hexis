@@ -52,7 +52,8 @@ export function githubAppManifest(publicBackendUrl: string, publicFrontendUrl: s
     // deployment check that the installation they name is one they hold.
     request_oauth_on_install: true,
     public: false,
-    default_permissions: { contents: 'write', metadata: 'read' },
+    // Pull requests: a space can mirror its change requests to the repository.
+    default_permissions: { contents: 'write', metadata: 'read', pull_requests: 'write' },
     default_events: [],
   };
 }

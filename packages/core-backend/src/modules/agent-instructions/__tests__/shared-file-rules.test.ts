@@ -115,7 +115,8 @@ describe('the shared file rules are one text, in two places', () => {
     expect(composeAgentInstructions(null, layout).instructions).toContain(section);
     // The guide is not a platform file under any name: the list a move
     // refuses does not carry it.
-    expect(section).toContain('`access.md` or `.bevelignore` in any folder, `roles.yaml` at the repository root');
+    expect(section).toContain('A platform file (`access.md` or `.bevelignore` in any folder) is never moved');
+    expect(section).not.toContain('roles.yaml');
   });
 
 });
@@ -227,7 +228,7 @@ describe('the delete rule for platform files', () => {
     const body = managedItems();
     expect(body).toContain('delete_file deletes a nested `access.md` for whoever may write it');
     expect(body).toContain("its folder then follows its parent's rules");
-    expect(body).toContain("the repository root's `access.md` and `roles.yaml` are deleted by nobody");
+    expect(body).toContain("the repository root's `access.md` is deleted by nobody");
     // The sentence the refusal actually carries, as the tools and the app say it.
     expect(body).toContain("\"<name> is the repository's own file and cannot be deleted.\"");
     expect(await composeAgentGuide(DEFAULT_KB_LAYOUT)).toContain(body);

@@ -6,7 +6,7 @@ import os from 'node:os';
 import { parse as parseYaml } from 'yaml';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { AccessMutationService, AccessMutationError } from '../access-mutation.service.js';
 import type { Principal } from '../../access-model/access-splice.js';
 

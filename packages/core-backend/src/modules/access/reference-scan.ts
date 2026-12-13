@@ -59,7 +59,7 @@ const log = logger('access');
  *
  *   - A file with leading `---` frontmatter (folder `access.md`, node `.md`):
  *     only the lines BETWEEN the opening and closing `---` are eligible.
- *   - A fence-less file (e.g. a bare `roles.yaml`-style access config with no
+ *   - A fence-less file (e.g. a bare YAML access config with no
  *     `---`): the whole file is config, so all lines are eligible.
  *   - A `.md` file with no frontmatter fence: no config region → empty range,
  *     nothing is rewritten.
@@ -588,9 +588,7 @@ export class KbReferenceScanner {
    * dependencies skipped, `.bevelignore` NOT honoured) — the resolver
    * enforces an `access.md` the explorer hides, so a scan that honoured the
    * ignore file would leave its rules out of the roster's reports and a
-   * rename would strand them. Paths are relative to the KB dir. (`roles.yaml`
-   * matches no scanned extension, so it's excluded; callers commit it
-   * separately.)
+   * rename would strand them. Paths are relative to the KB dir.
    *
    * `holes` names every folder the walk could not list: the candidate set
    * is INCOMPLETE when it is non-empty, and each caller decides what that

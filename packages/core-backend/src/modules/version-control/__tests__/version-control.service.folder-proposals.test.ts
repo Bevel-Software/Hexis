@@ -42,7 +42,7 @@ function summary(over: Partial<PullRequestSummary> & { number: number; branch: s
 }
 
 interface Access {
-  /** Emails with write on roles.yaml at the base. */
+  /** The admins. */
   admins?: string[];
   /** Email → the folder prefixes it may write under at the base. */
   writes?: Record<string, string[]>;
@@ -83,11 +83,7 @@ function makeHarness(requests: PullRequestSummary[], access: Access = {}) {
   } as unknown as PullRequestService;
 
   const accessControl = {
-    canWriteAtRef: vi.fn(async (_ws: string, ref: string, email: string, p: string) => {
-      expect(ref).toBe('origin/main');
-      if (p === 'roles.yaml') return (access.admins ?? []).includes(email);
-      return false;
-    }),
+    isAdmin: vi.fn(async (email: string) => (access.admins ?? []).includes(email)),
     canWriteBatchAtRef: vi.fn(async (_ws: string, ref: string, email: string, paths: string[]) => {
       expect(ref).toBe('origin/main');
       const prefixes = access.writes?.[email] ?? [];

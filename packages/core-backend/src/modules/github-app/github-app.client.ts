@@ -201,6 +201,38 @@ export class GitHubAppClient {
     return this.listRepositories(`${API}/user/installations/${encodeURIComponent(installationId)}/repositories`, userToken);
   }
 
+  /** The branches of a repository, by name: the first hundred. `fullName` is `owner/name`, checked by the caller. */
+  async branchesOf(token: string, fullName: string): Promise<string[]> {
+    const body = await this.call<unknown>(`${API}/repos/${repositoryPath(fullName)}/branches?per_page=100`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    return (Array.isArray(body) ? body : [])
+      .map((item) => (item as { name?: unknown }).name)
+      .filter((name): name is string => typeof name === 'string');
+  }
+
+  /**
+   * The folders at the root of a repository on one branch, by name. A
+   * repository with nothing in it yet has none: GitHub answers 404 for its
+   * contents, as it does for a branch it does not have.
+   */
+  async rootFoldersOf(token: string, fullName: string, branch: string): Promise<string[]> {
+    let body: unknown;
+    try {
+      body = await this.call<unknown>(`${API}/repos/${repositoryPath(fullName)}/contents?ref=${encodeURIComponent(branch)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch (err) {
+      if (err instanceof GitHubAppError && err.kind === 'not-found') return [];
+      throw err;
+    }
+    return (Array.isArray(body) ? body : [])
+      .filter((item) => (item as { type?: unknown }).type === 'dir')
+      .map((item) => (item as { name?: unknown }).name)
+      .filter((name): name is string => typeof name === 'string')
+      .sort((a, b) => a.localeCompare(b));
+  }
+
   private async listRepositories(url: string, token: string): Promise<{ repositories: InstallationRepository[]; more: boolean }> {
     const repositories: InstallationRepository[] = [];
     let total = 0;
@@ -255,6 +287,11 @@ export class GitHubAppClient {
     }
     return (await res.json().catch(() => ({}))) as T;
   }
+}
+
+/** `owner/name` as two path segments of an address. */
+function repositoryPath(fullName: string): string {
+  return fullName.split('/').map(encodeURIComponent).join('/');
 }
 
 function installationOf(raw: unknown): Installation {

@@ -1,5 +1,5 @@
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
-import { nodePathProblem } from '../nodes/index.js';
+import { NODE_ADDRESS_ROOT, nodePathProblem } from '../nodes/index.js';
 
 /** A space could not be made or changed as asked. `payload.kind` says which rule refused. */
 export class SpaceRefusedError extends VersionControlDomainError {
@@ -10,7 +10,7 @@ export class SpaceRefusedError extends VersionControlDomainError {
 }
 
 /** The first part of the path of a node outside any space (`Nodes/<Kind>/<id>`), so no space may take it. */
-export const RESERVED_SPACE_NAME = 'Nodes';
+export const RESERVED_SPACE_NAME = NODE_ADDRESS_ROOT;
 
 /**
  * What is wrong with `name` as the name of a space, or null when nothing is.

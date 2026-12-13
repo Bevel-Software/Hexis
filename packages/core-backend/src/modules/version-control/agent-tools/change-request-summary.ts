@@ -138,7 +138,7 @@ export function changeKindOf(status: PrFileStatus | undefined): ChangeKind {
 /**
  * How the answer names one approver: the display name when there is one, the
  * email otherwise. The resolver hands back an empty name for an owner that
- * `roles.yaml` lists by email, so the name alone left the agent `[""]` while
+ * a role lists by email, so the name alone left the agent `[""]` while
  * `mergeBlockedReasons` named the same owner by email.
  */
 function approverName(user: { name?: string; email?: string }): string {

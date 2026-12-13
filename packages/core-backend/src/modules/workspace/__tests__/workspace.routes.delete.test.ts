@@ -227,10 +227,11 @@ describe('DELETE /workspace/:id/file — one file identity', () => {
 });
 
 /**
- * The root's `access.md` and `roles.yaml` govern the whole repository, so the
- * app's delete route refuses them — with the sentence `delete_file` and the
- * explorer use — before a lock is taken. A nested `access.md` is a file like
- * any other here: the lock gate decides whether the caller may write it.
+ * The root's `access.md` governs the whole repository, so the app's delete
+ * route refuses it — with the sentence `delete_file` and the explorer use —
+ * before a lock is taken. A nested `access.md` is a file like any other
+ * here: the lock gate decides whether the caller may write it. So is a
+ * `roles.yaml`, at the root too: roles are not a file.
  */
 describe('DELETE /workspace/:id/file — the repository\'s own files', () => {
   let h: Harness | null = null;
@@ -245,7 +246,7 @@ describe('DELETE /workspace/:id/file — the repository\'s own files', () => {
   const del = (base: string, p: string) =>
     fetch(`${base}/api/workspace/${WORKSPACE_ID}/file?path=${encodeURIComponent(p)}`, { method: 'DELETE' });
 
-  it.each(['access.md', 'roles.yaml'])('refuses the root %s with one sentence and leaves it', async (name) => {
+  it.each(['access.md'])('refuses the root %s with one sentence and leaves it', async (name) => {
     h = await makeHarness();
     await fs.mkdir(h.repoDir, { recursive: true });
     await fs.writeFile(path.join(h.repoDir, name), 'x', 'utf-8');
@@ -258,15 +259,16 @@ describe('DELETE /workspace/:id/file — the repository\'s own files', () => {
     expect(await exists(path.join(h.repoDir, name))).toBe(true);
   });
 
-  it('deletes a nested access.md like any file, and a nested roles.yaml too', async () => {
+  it('deletes a nested access.md like any file, and a roles.yaml wherever it is', async () => {
     h = await makeHarness();
     await fs.mkdir(path.join(h.repoDir, 'Team'), { recursive: true });
     await fs.writeFile(path.join(h.repoDir, 'Team/access.md'), '---\nread: Admin\n---\n', 'utf-8');
     await fs.writeFile(path.join(h.repoDir, 'Team/roles.yaml'), 'content', 'utf-8');
+    await fs.writeFile(path.join(h.repoDir, 'roles.yaml'), 'content', 'utf-8');
     // Not emptied by these deletes, so no placeholder needs keeping.
     await fs.writeFile(path.join(h.repoDir, 'Team/notes.md'), 'n', 'utf-8');
 
-    for (const p of ['Team/access.md', 'Team/roles.yaml']) {
+    for (const p of ['Team/access.md', 'Team/roles.yaml', 'roles.yaml']) {
       const res = await del(h.baseUrl, p);
       expect(res.status).toBe(200);
       expect(h.deleteFileMock).toHaveBeenCalledWith(WORKSPACE_ID, `${KB}/${p}`, expect.objectContaining({ email: USER.email }));

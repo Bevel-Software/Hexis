@@ -11,6 +11,8 @@ import vm from 'node:vm';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import { NO_GIT_CREDENTIALS, type IGitRunner } from '../../../shared/git.contract.js';
+import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
+import type { IRolesGroupsSource } from '../../roles-groups/index.js';
 import { AccessControlService } from '../access-control.service.js';
 import {
   OwnEntriesMemo,
@@ -48,6 +50,10 @@ function heapAfterGc(): number {
 // At-ref models
 // ---------------------------------------------------------------------------
 
+/** The deployment's roles, the same in every case here: no commit and no checkout holds them. */
+const seededRoles = rolesGroupsOf({ roles: { Admin: ['razvan@bevel.software'], 'Product Manager': ['felix@example.com'] } });
+const ROLES_SOURCE: IRolesGroupsSource = { current: async () => (await seededRoles).current() };
+/** A file of the old roles name, in every commit below: an ordinary file the model does not read. */
 const ROLES = 'roles:\n  Admin:\n    - razvan@bevel.software\n';
 const ROOT_ACCESS = '---\nwrite:\n  - Admin\n---\n';
 const DENIES_ADMIN = '---\nwrite:\n  - deny Admin\n---\n# mine\n';
@@ -133,7 +139,7 @@ describe('AccessControlService — what a cached at-ref model holds', () => {
       getWorkspacePath: async () => path.join(root, workspaceId),
       ensureRemotesFetched: async () => undefined,
     } as unknown as WorkspaceService;
-    return new AccessControlService(stub, KB, realDisk(), [], fakeRepository(commits), undefined, limits);
+    return new AccessControlService(stub, KB, realDisk(), ROLES_SOURCE, [],fakeRepository(commits), undefined, limits);
   }
 
   /** Bytes git prints for one commit's listing. */
@@ -304,7 +310,7 @@ describe('AccessControlService — what the own-entries memo holds', () => {
     const stub = { getWorkspacePath: async () => workspaceDir } as unknown as WorkspaceService;
     const now = () => clock;
     const memo = new OwnEntriesMemo(now, { ...OWN_ENTRIES_LIMITS, ...limits });
-    return new AccessControlService(stub, KB, realDisk(), [], undefined, undefined, { now }, undefined, memo);
+    return new AccessControlService(stub, KB, realDisk(), ROLES_SOURCE, [],undefined, undefined, { now }, undefined, memo);
   }
 
   const DENIED = '---\nread:\n  - deny everyone\n---\n# denied\n';
@@ -501,6 +507,7 @@ describe('AccessControlService — its cache collaborators are substitutable beh
       stub,
       KB,
       realDisk(),
+      ROLES_SOURCE,
       [],
       fakeRepository(commits),
       undefined,
@@ -534,7 +541,7 @@ describe('AccessControlService — its cache collaborators are substitutable beh
       drop: (ws) => void calls.push(`drop ${ws}`),
     };
     const stub = { getWorkspacePath: async () => path.join(root, 'ws') } as unknown as WorkspaceService;
-    const svc = new AccessControlService(stub, KB, realDisk(), [], undefined, undefined, {}, undefined, memo);
+    const svc = new AccessControlService(stub, KB, realDisk(), ROLES_SOURCE, [],undefined, undefined, {}, undefined, memo);
     const paths = ['Knowledge/Open/Denied.md', 'Knowledge/Open/access.md'];
     const answers = await svc.canReadBatch('ws-1', 'ali@bevel.software', paths);
     expect(answers.get(paths[0]!)).toBe(false);

@@ -70,7 +70,6 @@ async function startSession(kb: KbContext, defaultWorkspaceDir?: string): Promis
     versionControlService: {} as never,
     events: {} as never,
     getFilesystem: async () => ({}) as never,
-    getWriteValidator: async () => ({}) as never,
   });
   const auth = (req: express.Request, _res: express.Response, next: express.NextFunction) => {
     req.toolAuth = { source: 'external', userId: 'user-42', scope: 'write' };

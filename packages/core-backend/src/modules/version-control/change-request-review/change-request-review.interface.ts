@@ -53,7 +53,7 @@ export interface IChangeRequestReviewService {
    * the DB, marking stale approvals and flagging self-approvals.
    *
    * Why base, not head: the PR's head can carry arbitrary edits to
-   * `roles.yaml` or `access.md`, so resolving against head would let a PR
+   * `access.md`, so resolving against head would let a PR
    * author grant themselves approval rights by editing access config in
    * their own branch. The base is fast-forward-only (protected branches
    * are gated by their own PR review), so it's the authoritative source
@@ -195,8 +195,8 @@ export interface IChangeRequestReviewService {
     /**
      * When true, proceed even if missing approvals (files of any type with an
      * eligible approver who hasn't approved) exist. Hard blocks are refused regardless. The bypassed warnings are
-     * recorded in the merge commit body for audit. Bypass requires admin
-     * write access at `origin/<baseBranch>` (i.e. write on `roles.yaml`) —
+     * recorded in the merge commit body for audit. Bypass requires an admin
+     * (`IAccessControl.isAdmin`) —
      * non-admins get a 403 even when warnings would otherwise be skippable.
      *
      * `authorize` is a further check of the merge, run inside its reservation
@@ -217,9 +217,8 @@ export interface IChangeRequestReviewService {
   /**
    * Close a change request without merging — flips the `change_requests` row to
    * `closed` (guarded on `state = 'open'`). Authorized when the caller is the PR
-   * author (hash-matched against `authorIdHash`) OR an admin on the base branch
-   * (write on `roles.yaml` at `origin/<baseBranch>` — the same predicate
-   * `mergePr`'s bypass uses). Refused with 422 when the CR is already merged or
+   * author (hash-matched against `authorIdHash`) OR an admin (the same
+   * answer `mergePr`'s bypass uses). Refused with 422 when the CR is already merged or
    * closed. The source branch is left intact.
    */
   cancelPr(

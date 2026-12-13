@@ -103,9 +103,8 @@ describe('access-map measurement, at a small size', () => {
     expect(kb.places.accessFiles).toBe(paths.filter((p) => p === 'access.md' || p.endsWith('/access.md')).length);
     expect(kb.places.pluginManifests).toBe(paths.filter((p) => p.endsWith('/plugin.json')).length);
     expect(kb.places.ownEntryFiles).toBe(paths.filter(declaresInFrontmatter).length);
-    expect(kb.places.total).toBe(
-      ['roles.yaml', 'groups.yaml'].filter((p) => kb.files.has(p)).length + kb.places.accessFiles + kb.places.pluginManifests + kb.places.ownEntryFiles,
-    );
+    // Roles and groups are not files of the tree: only what the tree holds decides access there.
+    expect(kb.places.total).toBe(kb.places.accessFiles + kb.places.pluginManifests + kb.places.ownEntryFiles);
   });
 
   describe('the command line', () => {

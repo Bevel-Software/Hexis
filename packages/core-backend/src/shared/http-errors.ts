@@ -10,8 +10,7 @@ import type { VersionControlDomainError } from './domain-errors.js';
  * lists no closed set. The discriminator to reach for is `kind`
  * (`path-traversal`, `unreadable-archive`, `no-shared-history`, …), which
  * most refusals carry; beside it they add whatever context that kind needs
- * (`branchName`, `head`/`base`, `conflictedPaths`, `feature`), and
- * `AccessConfigError` carries `accessConfigErrors` instead. Read the
+ * (`branchName`, `head`/`base`, `conflictedPaths`, `feature`). Read the
  * subclass to know what its own refusal brings.
  *
  * Eight route surfaces built this object by hand, and seven of them spread
@@ -27,8 +26,8 @@ import type { VersionControlDomainError } from './domain-errors.js';
  *
  * The STATUS is deliberately not decided here. Each surface keeps its own
  * 5xx policy — the admin roster routes never leak a 5xx detail, while the
- * workspace routes surface `AccessConfigError`'s message because an admin
- * has to read it — and those differ on purpose, not by drift.
+ * workspace routes surface a domain error's message — and those differ on
+ * purpose, not by drift.
  */
 export function domainErrorBody(err: VersionControlDomainError): Record<string, unknown> {
   // Payload FIRST, `error` LAST: the message always wins.

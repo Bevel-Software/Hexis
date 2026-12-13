@@ -47,7 +47,7 @@ export function unreadableRefusalSentence(repoRelative: string): string {
 
 /**
  * Thrown when a user lacks the `write` permission on a path under the
- * access-control rules in `roles.yaml` + `access.md` — or, with `unreadable`
+ * access-control rules (roles and `access.md`) — or, with `unreadable`
  * set, when they may not READ where the write would land (see
  * `AccessDeniedDetails.unreadable`).
  *
@@ -213,8 +213,8 @@ export class PushAccessRefusedError extends VersionControlDomainError {
  * subprocess failed on the way), as opposed to being absent or malformed.
  * Nothing was decided: a verdict from a partially read tree could grant what
  * a lost `access.md` would have denied, so the operation fails closed with a
- * 503 and the caller retries. Distinct from AccessConfigError (the config is
- * there and wrong) and AccessDeniedError (a real permission decision).
+ * 503 and the caller retries. Distinct from AccessDeniedError (a real
+ * permission decision).
  */
 export class AccessUnreadableError extends VersionControlDomainError {
   constructor(ref: string, relativePath: string) {
@@ -224,24 +224,5 @@ export class AccessUnreadableError extends VersionControlDomainError {
       { ref, path: relativePath },
     );
     this.name = 'AccessUnreadableError';
-  }
-}
-
-/**
- * Thrown when the access-control config (roles.yaml or access.md) is missing
- * or malformed at runtime — distinct from AccessDeniedError because the cause
- * is a config bug, not a permission decision.
- */
-export class AccessConfigError extends VersionControlDomainError {
-  readonly errors: string[];
-
-  constructor(errors: string[]) {
-    super(
-      `Access-control config is invalid: ${errors.join('; ')}`,
-      500,
-      { accessConfigErrors: errors },
-    );
-    this.name = 'AccessConfigError';
-    this.errors = errors;
   }
 }

@@ -23,7 +23,7 @@ import {
   EventDelivery,
 } from '../modules/version-control/index.js';
 import { createAccessRoutes } from '../modules/access/access.routes.js';
-import { createSpacesRoutes } from '../modules/spaces/index.js';
+import { createNodeIdRoutes, createSpacesRoutes } from '../modules/spaces/index.js';
 import type { AppRole } from '../modules/access/index.js';
 import { createAccessRequestRoutes } from '../modules/access/access-requests.routes.js';
 import { AccessRequestsService } from '../modules/access/access-requests.service.js';
@@ -531,7 +531,7 @@ export async function createCoreServer(
   // because they are the only ones that gate their whole payload on the
   // caller's read access, so they take the access service and nothing else.
   registerChangeRequestReadTools(core.toolRegistry, toolsRouter, ta, th, core.accessControl, core.kb);
-  const workspaceTools = registerWorkspaceTools(core.toolRegistry, toolsRouter, ta, th, core.docExtractService, core.accessControl, core.kb, agentAccessGate, core.routineWritePolicy, core.sessionSink, allowedToolsChecker, core.changeGate, core.agentUploadStore, core.agentGuideStart, core.agentDownloadStore, core.starterPackService, core.disk, core.patternMatcher, core.spaces.directory);
+  const workspaceTools = registerWorkspaceTools(core.toolRegistry, toolsRouter, ta, th, core.docExtractService, core.accessControl, core.kb, agentAccessGate, core.routineWritePolicy, core.sessionSink, allowedToolsChecker, core.changeGate, core.agentUploadStore, core.agentGuideStart, core.agentDownloadStore, core.starterPackService, core.disk, core.patternMatcher, core.spaces.directory, core.nodeKinds);
   // `open_page` — the knowledge-base page shown inside a chat. Registered
   // here, on the same router as the file tools, because it answers with
   // `read_file`'s own read: the read hook, the access gate and the
@@ -813,6 +813,13 @@ export async function createCoreServer(
     owns: async (email, space) =>
       space.defaultBranch !== null && core.accessControl.canOwner(workspaceIdForBranch(space.defaultBranch), email, space.folder),
   }));
+  // The file an id names and the id a file declares: what makes a link by id, and an address by id, work.
+  app.use('/api', core.authMiddleware, createNodeIdRoutes({
+    nodes: core.spaces.nodes,
+    spaces: core.spaces.directory,
+    kbDirName: () => core.kb.kbDirName,
+    canRead: (workspaceId, email, repositoryPath) => core.accessControl.canRead(workspaceId, email, repositoryPath),
+  }));
   app.use('/api', core.authMiddleware, createAccessRoutes(
     core.accessControl,
     core.workspaceService,
@@ -823,6 +830,7 @@ export async function createCoreServer(
     core.db,
     core.kb,
     core.disk,
+    core.rolesGroups,
     [core.config.adminEmail],
     ext.appRoles ?? [],
   ));

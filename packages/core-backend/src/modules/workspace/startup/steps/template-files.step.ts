@@ -37,11 +37,9 @@ const PRE_RENAME_AGENTS_FILE = 'CLAUDE.md';
  *    branch that already has content under `KnowledgeBase/` never gets a
  *    pointless placeholder.
  *
- * `roles.yaml` is in neither, and is not part of the template at all: it is
- * generated from `ADMIN_EMAIL` (see roles-yaml.step.ts), so a repo can't be
- * seeded with a stale hard-coded Admin list. The agent guide is in neither
- * either, any more: it is served from code (see modules/agent-guide), and the
- * copies earlier releases wrote are REMOVED here, not refreshed.
+ * The agent guide is in neither, any more: it is served from code (see
+ * modules/agent-guide), and the copies earlier releases wrote are REMOVED
+ * here, not refreshed.
  */
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the list is a function of the layout to its callers, though no name in it is configurable today
 export function requiredFiles(_layout: Required<KbLayout>): readonly string[] {
@@ -56,15 +54,6 @@ export function requiredFiles(_layout: Required<KbLayout>): readonly string[] {
     PREAMBLE_FILE,
   ];
 }
-
-/**
- * Repo-root files the startup phase GENERATES rather than copies — today just
- * `roles.yaml`, rendered from `ADMIN_EMAIL` (see roles-yaml.step.ts and
- * seed-tree.ts). Reserved-root validation must treat these exactly like
- * {@link requiredFiles}: a root claiming a generated name is the same silent
- * typo with the same silent outcome.
- */
-export const GENERATED_FILES: readonly string[] = ['roles.yaml'];
 
 /**
  * The three roots CORE gives a knowledge base: the ontologies, the shared
@@ -122,14 +111,12 @@ function assertRootSegment(dir: string): void {
 export function reservedRootDirs(extraRootDirs: readonly string[], layout: Required<KbLayout>): readonly string[] {
   for (const dir of extraRootDirs) {
     assertRootSegment(dir);
-    // A root named after a required OR generated FILE is a typo with a silent
+    // A root named after a required FILE is a typo with a silent
     // outcome: the file is laid down first, so the dir check finds the path
     // taken and skips it, and the directory the caller asked for never appears
     // with nothing said about why.
-    if (requiredFiles(layout).includes(dir) || GENERATED_FILES.includes(dir)) {
-      throw new Error(
-        `Reserved KB root "${dir}" collides with a required or generated file of the same name`,
-      );
+    if (requiredFiles(layout).includes(dir)) {
+      throw new Error(`Reserved KB root "${dir}" collides with a required file of the same name`);
     }
   }
   return [...coreRequiredDirs(layout), ...extraRootDirs];

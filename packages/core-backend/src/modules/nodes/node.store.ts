@@ -67,6 +67,16 @@ export class DbNodeStore implements INodeStore {
     return { nodes: page, next: rows.length > limit ? page[page.length - 1].path : null };
   }
 
+  async listOutsideSpaces(kind: string, tx?: DbExecutor): Promise<NodeRecord[]> {
+    const rows = await (tx ?? this.db)
+      .select()
+      .from(nodes)
+      .where(and(eq(nodes.kind, kind), isNull(nodes.spaceId), isNull(nodes.path), isNull(nodes.deletedAt)))
+      // Nodes made in one transaction share a time: among them the name decides, so the order is the same at every read.
+      .orderBy(nodes.createdAt, nodes.name, nodes.id);
+    return rows.map(toRecord);
+  }
+
   async foldersUnder(spaceId: string, prefix: string, tx?: DbExecutor): Promise<string[]> {
     const folder = folderPrefix(prefix);
     const below = folder === '' ? '' : `${likeLiteral(folder)}/`;

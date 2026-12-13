@@ -6,9 +6,8 @@
 │   └── personal/<email part>-<id>/  ← one per person: their private knowledge
 ├── {{skillsDir}}/               ← shared skills, organised by who owns them
 ├── {{pluginsDir}}/              ← one folder per plugin: its tools, and links to skills
-├── roles.yaml            ← who holds which role
-├── groups.yaml           ← who is in which group
-└── access.md             ← the access rules at the root
+├── access.md             ← the access rules at the root
+└── Nodes/                ← not files of a branch: roles and groups (`Nodes/role/<id>`, `Nodes/group/<id>`)
 ```
 
 (The three root names are this deployment's own: a deployment may rename them

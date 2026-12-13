@@ -656,7 +656,8 @@ describe("a person's writes to a draft with no checkout", () => {
     await svc.writeFile(WS, 'KnowledgeBase/Team/access.md', '---\nread: [everyone]\n---\n', { author: ANN });
     await svc.writeFile(WS, 'KnowledgeBase/Plain.md', '# Plain\n', { author: ANN });
     const flags = Object.fromEntries((await table.savesOf(WS)).map((r) => [r.path, r.touchesAccess]));
-    expect(flags).toEqual({ 'roles.yaml': true, 'KnowledgeBase/Team/access.md': true, 'KnowledgeBase/Plain.md': false });
+    // Roles are not a file: a file of that old name changes no rule.
+    expect(flags).toEqual({ 'roles.yaml': false, 'KnowledgeBase/Team/access.md': true, 'KnowledgeBase/Plain.md': false });
   }, 120_000);
 
   it('deletes a file, every file of a folder, and a link itself, and refuses a path through a link', async () => {

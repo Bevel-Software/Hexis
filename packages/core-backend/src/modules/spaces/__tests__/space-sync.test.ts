@@ -30,7 +30,8 @@ function harness(
   const recorded: Array<{ id: string; outcome: RepositorySyncOutcome }> = [];
   const projected: string[] = [];
   const asked: string[] = [];
-  const space = (id: string, repositoryKey: string | null) => ({ id, name: id, repositoryKey }) as unknown as SpaceSummary;
+  const mirrored: string[] = [];
+  const space =(id: string, repositoryKey: string | null) => ({ id, name: id, repositoryKey }) as unknown as SpaceSummary;
   const sync = new SpaceSync({
     repositories: {
       list: async () => table,
@@ -52,8 +53,13 @@ function harness(
     project: async (key) => {
       projected.push(key);
     },
+    mirrorChangeRequests: async (record) => {
+      // Told after the branch was asked for: what was asked by then is kept beside the key.
+      mirrored.push(`${record.key} after ${asked.join(',')}`);
+      if (record.key === 'broken') throw new Error('the host is away');
+    },
   });
-  return { sync, recorded, projected, asked };
+  return { sync, recorded, projected, asked, mirrored };
 }
 
 describe('the exchange between a repository and its host', () => {
@@ -125,6 +131,18 @@ describe('the exchange between a repository and its host', () => {
     expect(h.recorded[1]!.outcome).toEqual({ commit: 'c', error: null });
     const [job] = h.sync.jobs();
     expect(job).toMatchObject({ runs: 'once', everyMs: 5 * 60_000 });
+  });
+
+  it('brings the mirrored pull requests along after each exchange, whatever came of the sync, and survives their failure', async () => {
+    const table = [repository({ key: 'broken', syncDirection: 'both' }), repository({ key: 'shared', syncDirection: 'both' })];
+    const h = harness(
+      { '~broken~main': new Error('unreachable'), '~shared~main': { branch: '~shared~main', outcome: 'up-to-date', to: 'c' } },
+      table,
+    );
+    await h.sync.checkAll();
+    expect(h.mirrored).toEqual(['broken after ~broken~main', 'shared after ~broken~main,~shared~main']);
+    await h.sync.syncRepository('shared');
+    expect(h.mirrored).toHaveLength(3);
   });
 
   it('leaves alone, at the check, a repository no space shows any more', async () => {

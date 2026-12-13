@@ -211,29 +211,21 @@ function errno(code: string, message: string): NodeJS.ErrnoException {
   return err;
 }
 
-describe('PUT /workspace/:id/file — roles.yaml from the editor', () => {
+describe('PUT /workspace/:id/file — a file of the name the roles once had', () => {
   let h: Harness | null = null;
   afterEach(async () => {
     if (h) await close(h.server);
     h = null;
   });
 
-  it('can still create a role: the agents-never-create-roles rule is not the editor\'s', async () => {
+  it('is saved like any other file: its content is not checked', async () => {
     h = await makeHarness();
     const roles = `${KB}/roles.yaml`;
-    const content = 'roles:\n  Admin:\n    - alice@example.com\n  Project Phoenix:\n    - p@example.com\n';
-
-    const res = await put(h, { content }, roles);
-
-    expect(res.status).toBe(200);
-    expect(h.writeFileMock).toHaveBeenCalledWith(WS, roles, content, expect.anything());
-  });
-
-  it('still refuses an unparseable roles.yaml with the 422', async () => {
-    h = await makeHarness();
-    const res = await put(h, { content: 'roles: [oops' }, `${KB}/roles.yaml`);
-    expect(res.status).toBe(422);
-    expect(h.writeFileMock).not.toHaveBeenCalled();
+    for (const content of ['roles:\n  Admin:\n    - alice@example.com\n', 'roles: [oops']) {
+      const res = await put(h, { content }, roles);
+      expect(res.status).toBe(200);
+      expect(h.writeFileMock).toHaveBeenCalledWith(WS, roles, content, expect.anything());
+    }
   });
 });
 

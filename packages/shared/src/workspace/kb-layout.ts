@@ -15,7 +15,6 @@ import { validateFilename } from './filename.js';
  *   ├── Data/            ← agent-produced records; parsed like KnowledgeBase/
  *   ├── Agents/          ← .agent files — agent role configurations (not the graph)
  *   ├── Workflows/       ← .workflow files — execution-layer processes (not the graph)
- *   ├── roles.yaml       ← identity → role mapping
  *   └── access.md        ← repo-root access-control rules
  *
  * RESERVED IS NOT THE SAME AS CREATED. Core seeds the first two only
@@ -153,7 +152,6 @@ export const LEGACY_AGENTS_FILE = 'AGENTS.md';
  */
 export const FIXED_PLATFORM_FILE_NAMES: readonly string[] = Object.freeze([
   'access.md',
-  'roles.yaml',
   '.bevelignore',
 ]);
 
@@ -253,7 +251,7 @@ export function validateAgentsFileName(
   const lower = v.toLowerCase();
   // The taken names come FIRST, so a name that is wrong for a specific reason
   // is refused with that reason rather than with whichever general rule it
-  // happens to break as well (`roles.yaml` is not merely 'not markdown').
+  // happens to break as well (`.bevelignore` is not merely 'not markdown').
   if (lower === 'claude.md') {
     return 'CLAUDE.md is the guide\'s pre-rename name and stays reserved for it.';
   }

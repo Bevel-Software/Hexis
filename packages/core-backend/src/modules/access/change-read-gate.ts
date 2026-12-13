@@ -20,7 +20,7 @@ import type { IFsProbe } from '../../shared/fs.contract.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { IAccessControl } from './access-control.interface.js';
-import { AccessConfigError, AccessDeniedError, SYNCED_GROUPS_YAML, toKbRelative } from '../access-model/index.js';
+import { AccessDeniedError, toKbRelative } from '../access-model/index.js';
 import type { ChangeReadVerdict, ChangeTargetKind, IChangeReadGate } from '../access-model/index.js';
 
 /**
@@ -50,7 +50,7 @@ export async function isNewTopLevelFolderPath(
 export class ChangeReadGate implements IChangeReadGate {
   constructor(
     private readonly workspaceService: Pick<WorkspaceService, 'getWorkspacePath'> & Partial<Pick<WorkspaceService, 'readPlaceOf'>>,
-    private readonly accessControl: Pick<IAccessControl, 'canRead' | 'holdsAdminRootWrite'>,
+    private readonly accessControl: Pick<IAccessControl, 'canRead' | 'isAdmin'>,
     private readonly kb: KbContext,
     private readonly disk: IFsProbe,
   ) {}
@@ -75,40 +75,20 @@ export class ChangeReadGate implements IChangeReadGate {
     if (rel === null) return { allowed: true, via: 'outside-kb' };
 
     const exists = (p: string) => this.exists(workspaceId, p);
-    try {
-      // The two rescues the write rule already has, for FILE targets only —
-      // both name files, and a folder target is never one of them.
-      if (kind === 'file') {
-        // The directory-sync bot's file: its writer is named by the write
-        // rule (`machineOwnedWriteRule`), and read rules never name a machine.
-        if (rel === SYNCED_GROUPS_YAML) return { allowed: true, via: 'machine-owned' };
-        // The admin rescue, in the same shape the write floor has it: an
-        // admin holds write on the repository root's own files (`roles.yaml`,
-        // `access.md`, `groups.yaml`, the agent guide, …) whatever the root rules
-        // say, so that a tree whose root grants nobody can still be repaired
-        // from inside the app. A subfolder's `access.md` is an ordinary path:
-        // an admin who cannot read the folder cannot change it either.
-        if (!rel.includes('/') && (await this.accessControl.holdsAdminRootWrite(workspaceId, userEmail))) {
-          return { allowed: true, via: 'admin-rescue' };
-        }
-      }
-      if (await isNewTopLevelFolderPath(rel, kind, exists, this.kb.layout)) {
-        return { allowed: true, via: 'new-top-level-folder' };
-      }
-      if (await this.accessControl.canRead(workspaceId, userEmail, rel)) {
-        return { allowed: true, via: 'readable' };
-      }
-    } catch (err) {
-      // No config on this tree at all (a repository before its first
-      // `roles.yaml`): the write gate treats the same state as "nothing to
-      // decide against" and so does this one. A `roles.yaml` that is THERE
-      // but unusable is a different thing — a broken rule set must not read
-      // as an open door — and propagates, as does any other failure: a
-      // verdict from a half-read tree is not a verdict.
-      if (err instanceof AccessConfigError && !(await exists('roles.yaml'))) {
-        return { allowed: true, via: 'no-rules' };
-      }
-      throw err;
+    // The admin rescue, for FILE targets only, in the same shape the write
+    // floor has it: an admin holds write on the repository root's own files
+    // (`access.md`, the agent guide, …) whatever the root rules say, so that
+    // a tree whose root grants nobody can still be repaired from inside the
+    // app. A subfolder's `access.md` is an ordinary path: an admin who cannot
+    // read the folder cannot change it either.
+    if (kind === 'file' && !rel.includes('/') && (await this.accessControl.isAdmin(userEmail))) {
+      return { allowed: true, via: 'admin-rescue' };
+    }
+    if (await isNewTopLevelFolderPath(rel, kind, exists, this.kb.layout)) {
+      return { allowed: true, via: 'new-top-level-folder' };
+    }
+    if (await this.accessControl.canRead(workspaceId, userEmail, rel)) {
+      return { allowed: true, via: 'readable' };
     }
     // The refusal names the path being changed, whether or not something is
     // at it. Naming the file when it is there and its folder when it is not

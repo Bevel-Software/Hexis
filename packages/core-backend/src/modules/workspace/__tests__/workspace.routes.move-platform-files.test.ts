@@ -138,14 +138,13 @@ describe('a platform file stays in its folder', () => {
     await fs.rm(h.workspaceDir, { recursive: true, force: true });
   });
 
-  // Each of the three, at a place the platform reads it from. `access.md` and
-  // `.bevelignore` are read wherever they sit; `roles.yaml` is read from the
-  // repository root only. (`AGENTS.md` is not among them: the agent guide is
-  // served from code, so a root `AGENTS.md` is the organisation's own page.)
+  // Each of the two, at a place the platform reads it from: `access.md` and
+  // `.bevelignore` are read wherever they sit. (`AGENTS.md` is not among them:
+  // the agent guide is served from code, so a root `AGENTS.md` is the
+  // organisation's own page. Nor is `roles.yaml`: roles are not a file.)
   const PLATFORM_FILES = [
     { name: 'access.md', at: `${KB}/Sales/access.md` },
     { name: '.bevelignore', at: `${KB}/Sales/.bevelignore` },
-    { name: 'roles.yaml', at: `${KB}/roles.yaml` },
   ];
 
   it.each(PLATFORM_FILES)('refuses a rename of $name with the sentence', async ({ name, at }) => {
@@ -190,12 +189,11 @@ describe('a platform file stays in its folder', () => {
     },
   );
 
-  // The recovery move, for each of the three, from the place a misplaced copy
+  // The recovery move, for each of the two, from the place a misplaced copy
   // is actually found to the place the platform reads it.
   const RESTORES = [
     { name: 'access.md', from: `${KB}/Misplaced/access.md`, to: `${KB}/access.md`, dest: 'access.md' },
     { name: '.bevelignore', from: `${KB}/Misplaced/.bevelignore`, to: `${KB}/.bevelignore`, dest: '.bevelignore' },
-    { name: 'roles.yaml', from: `${KB}/Misplaced/roles.yaml`, to: `${KB}/roles.yaml`, dest: 'roles.yaml' },
   ];
 
   it.each(RESTORES)(
@@ -227,18 +225,10 @@ describe('a platform file stays in its folder', () => {
     const res = await move(h, from, to);
     expect(h.canRestorePlatformFile).toHaveBeenCalledWith(WORKSPACE_ID, USER.email, name);
     expect(res.status).toBe(409);
-    // Two sentences, because two different things are wrong. `access.md` and
-    // `.bevelignore` are read wherever they sit, so the misplaced copy is
-    // itself a platform file and the refusal is about MOVING one. A nested
-    // `roles.yaml` / `AGENTS.md` is ordinary content, so nothing is being
-    // moved out of place — what is refused is the file the destination would
-    // BECOME, which is the root's own `roles.yaml`, written by someone the
-    // access module just said may not restore it.
-    expect(res.body.error).toBe(
-      name === 'access.md' || name === '.bevelignore'
-        ? `${name} is a platform file and stays in its folder.`
-        : `${name} is a platform file name; a move cannot create a platform file.`,
-    );
+    // `access.md` and `.bevelignore` are read wherever they sit, so the
+    // misplaced copy is itself a platform file and the refusal is about
+    // MOVING one.
+    expect(res.body.error).toBe(`${name} is a platform file and stays in its folder.`);
     expect(h.moveEntry).not.toHaveBeenCalled();
     expect(h.acquireLock).not.toHaveBeenCalled();
   });
@@ -327,15 +317,17 @@ describe('a platform file stays in its folder', () => {
     }
   });
 
-  it('a nested roles.yaml, and an AGENTS.md anywhere, are ordinary content and move freely', async () => {
-    // `roles.yaml` is read from the root and nowhere else, so a nested file
-    // of that name carries no platform meaning to protect. An `AGENTS.md` is
-    // never read as configuration: the platform's guide is served from code,
-    // so the organisation's own file moves and renames like any page, at the
-    // root included.
+  it('a roles.yaml and an AGENTS.md, anywhere, are ordinary content and move freely', async () => {
+    // Roles are not a file, so a file of that name carries no platform
+    // meaning to protect, at the root included. An `AGENTS.md` is never read
+    // as configuration: the platform's guide is served from code, so the
+    // organisation's own file moves and renames like any page, at the root
+    // included.
     expect((await move(h, `${KB}/Sales/roles.yaml`, `${KB}/Sales/old-roles.yaml`)).status).toBe(200);
+    expect((await move(h, `${KB}/roles.yaml`, `${KB}/Sales/roles.yaml`)).status).toBe(200);
+    expect((await move(h, `${KB}/Misplaced/roles.yaml`, `${KB}/roles.yaml`)).status).toBe(200);
     expect((await move(h, `${KB}/Sales/AGENTS.md`, `${KB}/Legal/AGENTS.md`)).status).toBe(200);
     expect((await move(h, `${KB}/AGENTS.md`, `${KB}/Handbook/AGENTS.md`)).status).toBe(200);
-    expect(h.moveEntry).toHaveBeenCalledTimes(3);
+    expect(h.moveEntry).toHaveBeenCalledTimes(5);
   });
 });

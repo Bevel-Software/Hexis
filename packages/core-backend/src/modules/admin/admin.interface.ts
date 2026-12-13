@@ -1,8 +1,8 @@
 /**
  * Contract for the deployment admin check. A user is an admin iff they hold the
- * `Admin` role in the KB's `roles.yaml` — the same source of truth the access
- * model uses for `canWrite('roles.yaml')`. Async because resolving it reads the
- * access model from the default-branch workspace. Kept as an interface so tests
+ * `Admin` role, or are the deployment's owner — the access model's own answer
+ * (`isAdmin`). Async because resolving it reads the deployment's roles and
+ * groups. Kept as an interface so tests
  * can swap a static stub without loading the access tree.
  */
 export interface IAdminAccessService {

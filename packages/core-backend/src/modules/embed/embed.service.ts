@@ -10,7 +10,6 @@ import type { KbContext } from '../../shared/kb-context.js';
 import type { IAccessControl } from '../access/index.js';
 import { changeRequestLink, changeRequestLinkBase } from '../version-control/index.js';
 import type { FileReaderRegistry } from '../workspace/index.js';
-import type { WriteValidator } from '../kb-fs/index.js';
 import type {
   EmbedAuthPort,
   EmbedFileView,
@@ -146,13 +145,6 @@ export class EmbedService implements IEmbedService {
     private readonly gitService: IGitService,
     private readonly accountLinks: IAccountLinkService,
     private readonly readers: FileReaderRegistry,
-    /**
-     * The pre-disk write gate every other write surface runs — the file
-     * editor's and the agent tools' `roles.yaml` validity check. An embed
-     * save or proposal writes through `workspaceService.writeFile`, which
-     * puts bytes on disk without one, so the gate is asked here first.
-     */
-    private readonly validateWrite: WriteValidator,
     /** Seals the path and heading inside a token: {@link createEmbedSealCrypto}. */
     private readonly sealCrypto: EmbedSealCipher,
     /** See {@link EmbedNodeIdResolver} — core has none, so core refuses an id reference. */
@@ -433,9 +425,6 @@ export class EmbedService implements IEmbedService {
   async save(token: string, content: string): Promise<void> {
     const { claims, user, wsPath } = await this.requireEditor(token);
     await this.assertTextEditable(claims.repoRelative);
-    // The write gate before the lock: a text the gate refuses (a `roles.yaml`
-    // that would not parse) never takes a lock it has nothing to write under.
-    await this.validateWrite(wsPath, content);
     const workspaceId = this.defaultWorkspaceId();
     // Bytes reach the disk ONLY under a lock this viewer holds. ASK who holds
     // it rather than acquiring again: `acquire` is strict and refuses a live
@@ -503,10 +492,6 @@ export class EmbedService implements IEmbedService {
     // are refused here as they are on Save, not committed as text.
     await this.assertTextEditable(claims.repoRelative);
     const wsPath = this.wsPathFor(claims.repoRelative);
-    // The same write gate as a save, before a branch is made for the text: a
-    // proposal is a commit, and a commit of an unparseable `roles.yaml` is
-    // exactly what the gate exists to keep out of the repository.
-    await this.validateWrite(wsPath, content);
     const branch = `${suggestionsBranchPrefixFor({ email: user.email, id: user.id })}knowledge`;
     // Create the branch when it is not there yet; an existing one is reused,
     // which is what bundles a person's proposals into one request. Asked of

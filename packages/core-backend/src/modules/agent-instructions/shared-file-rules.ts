@@ -197,7 +197,7 @@ export function sharedFileRules(layout: KbLayout, defaultBranch = ''): readonly 
         `A platform file (${platformFileList(layout)}) is never moved: "<name> is a platform file and stays in its folder." ` +
         'A folder moved or deleted takes its own along, in one change. delete_file deletes a nested `access.md` for ' +
         "whoever may write it (its folder then follows its parent's rules) and refuses `.bevelignore`; the repository " +
-        "root's `access.md` and `roles.yaml` are deleted by nobody: \"<name> is the repository's own file and cannot be " +
+        "root's `access.md` is deleted by nobody: \"<name> is the repository's own file and cannot be " +
         'deleted." A platform folder (the root, or a reserved one like ' +
         `\`${layout.knowledgeBaseDir}/\`), git metadata, and making a platform file or folder at a destination are ` +
         'refused; so is a path that is or crosses a symlink: links are never followed or removed. On a protected ' +
@@ -231,15 +231,15 @@ export function sharedFileRules(layout: KbLayout, defaultBranch = ''): readonly 
  *
  * WITH THE DEPTH each name counts at, because the name alone is half the rule:
  * `access.md` governs the folder it sits in and `.bevelignore` layers, so both
- * are platform files wherever they are; `roles.yaml` is read from the
- * repository root only, so a nested copy is ordinary content that moves and
- * deletes like any page. An agent told only the names refuses a rename it may
- * make, and trusts a nested `access.md` it may not.
+ * are platform files wherever they are. A name that counted at the
+ * repository root only would be said apart: an agent told only the names
+ * refuses a rename it may make, and trusts a nested `access.md` it may not.
  */
 function platformFileList(layout: KbLayout): string {
   const { anyDepth, rootOnly } = platformFilesByDepth(layout);
   const quoted = (names: readonly string[]): string => names.map((name) => `\`${name}\``).join(' or ');
-  return `${quoted(anyDepth)} in any folder, ${quoted(rootOnly)} at the repository root`;
+  const everywhere = `${quoted(anyDepth)} in any folder`;
+  return rootOnly.length === 0 ? everywhere : `${everywhere}, ${quoted(rootOnly)} at the repository root`;
 }
 
 /**

@@ -17,6 +17,7 @@ import { ToolRegistry } from '../../tool-registry/index.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { realAccessControl } from '../../../__tests__/real-access.js';
+import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
 import { realSkillService } from '../../../__tests__/real-skills.js';
 
 /**
@@ -53,7 +54,6 @@ describe('compileMarketplace', () => {
       ensureRemotesFetched: async () => undefined,
     } as unknown as WorkspaceService;
 
-    await write('roles.yaml', 'roles:\n  Admin:\n    - admin@x.io\n');
     await write('access.md', '---\nwrite:\n  - Admin\n---\n');
     // GTM: Sam is a member. One inline skill, one MCP server with a vault header.
     await write(
@@ -97,7 +97,7 @@ describe('compileMarketplace', () => {
     const disk = realDisk();
     const kb = testKbContext({ kbDirName: KB_DIR });
     source = new KbPluginSource(disk, kb);
-    access = realAccessControl(workspaceService, KB_DIR, disk);
+    access = realAccessControl(workspaceService, KB_DIR, disk, undefined, await rolesGroupsOf({ roles: { Admin: ['admin@x.io'] } }));
     const skills = realSkillService(workspaceService, access, kb, disk);
     catalog = skills;
     links = new PluginLinkIndex(workspaceService, skills, access, kb, source);

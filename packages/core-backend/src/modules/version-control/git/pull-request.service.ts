@@ -468,7 +468,7 @@ export class PullRequestService implements IPullRequestService {
     const summary = this.rowToSummary(
       row,
       touched.paths.filter((p) => !isFolderPlaceholder(p)),
-      // Already placeholder-free and roles.yaml-free (see `changedPathPairs`),
+      // Already placeholder-free (see `changedPathPairs`),
       // so the pairs need no filtering of their own here.
       touched.pairs,
     );
@@ -917,20 +917,14 @@ export class PullRequestService implements IPullRequestService {
         })
       : { mergeable: false, reasons: ['review workflow unavailable'], warnings: [] };
 
-    // Mirror the backend's merge-bypass admin check (same `canWriteAtRef` call
-    // `mergePr` runs) so the frontend can hide/disable the bypass affordance for
-    // non-admins. Best-effort — null/error → false (safe default). The merge
+    // Mirror the backend's merge-bypass admin check (the same `isAdmin`
+    // `mergePr` asks) so the frontend can hide/disable the bypass affordance for
+    // non-admins. Best-effort — an error → false (safe default). The merge
     // route re-checks server-side; this is a UX hint, not a security boundary.
     let viewerCanBypassMerge = false;
     if (workspaceId && opts.viewerEmail) {
       try {
-        const isAdmin = await this.accessControl.canWriteAtRef(
-          workspaceId,
-          `origin/${summary.base}`,
-          opts.viewerEmail,
-          'roles.yaml',
-        );
-        viewerCanBypassMerge = isAdmin === true;
+        viewerCanBypassMerge = await this.accessControl.isAdmin(opts.viewerEmail);
       } catch (err) {
         log.warn(`viewerCanBypassMerge lookup failed for #${prNumber}:`, { err });
       }
@@ -1113,8 +1107,8 @@ export async function writesEveryChangedPath(
 /**
  * Pure predicate for the `viewerCanCancel` hint. The viewer can cancel iff
  * the PR is open AND they're the author (hash-match against the stored
- * author), an admin (`viewerCanBypassMerge` is the proxy — same
- * `canWriteAtRef('roles.yaml')` predicate), or they hold write on EVERY
+ * author), an admin (`viewerCanBypassMerge` is the proxy — the same
+ * `isAdmin` answer), or they hold write on EVERY
  * changed path (`viewerWritesAllFiles`, see `writesEveryChangedPath`) — the reject route's full
  * authorization set, mirrored exactly so the hint never claims less (or
  * more) than the server enforces. Fail-closed: no viewer email → false,
@@ -1168,7 +1162,7 @@ export function computeViewerCanUpdate(input: {
  * Pure predicate for the `viewerCanDelete` hint — who may delete a request
  * outright, closing it AND retiring its branch. The author (their own
  * proposal and their own branch) or an admin (`viewerCanBypassMerge` is the
- * proxy — the same `canWriteAtRef('roles.yaml')` predicate the DELETE route
+ * proxy — the same `isAdmin` answer the DELETE route
  * enforces). Mirrors `deleteChangeRequest` exactly, which is why it differs
  * from its two siblings in both directions:
  *

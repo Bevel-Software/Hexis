@@ -1083,18 +1083,16 @@ describe('apply_file_upload', () => {
     expect(await readFile(join(tempDir, KB_DIR, 'Team/access.md'), 'utf8')).toBe('---\nread:\n  - Finance\n---\n');
   });
 
-  // Scenario: a zip that carries a file the platform reads by its fixed name at the root.
-  it.each(['roles.yaml', 'groups.yaml', 'synced-groups.yaml'])('refuses the whole upload when it carries %s, and lands nothing', async (name) => {
+  // Scenario: a zip that carries a file of a name the roles and groups once had at the root.
+  // Roles and groups are not files: it lands like any other file.
+  it.each(['roles.yaml', 'groups.yaml', 'synced-groups.yaml'])('lands %s at the root like any other file', async (name) => {
     const base = await start();
     const { token } = await request(base);
     await send(base, token, 'drop.zip', zipOf({ 'ok.md': 'ok', [name]: 'roles: {}\n' }));
-    const res = await call(base, 'apply_file_upload', { branch: DRAFT, token, destination: KB_DIR });
-    expect(res.status).toBe(422);
-    expect((await json<ApplyAnswer & { kind?: string }>(res)).error).toBe(
-      `${name} never comes from an archive: edit the file itself, where the change is checked. Nothing in the archive was landed.`,
-    );
-    expect(batches).toEqual([]);
-    await expect(readFile(join(tempDir, KB_DIR, 'ok.md'))).rejects.toThrow();
+    const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    expect(outcomeAt(answer, `${KB_DIR}/${name}`)).toMatchObject({ outcome: 'created' });
+    expect(answer.count).toBe(2);
+    expect(await readFile(join(tempDir, KB_DIR, name), 'utf8')).toBe('roles: {}\n');
   });
 
   it('lands a plugin manifest like any other file', async () => {

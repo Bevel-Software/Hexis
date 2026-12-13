@@ -6,7 +6,6 @@ import type { AuthUser, IVersionControlService } from '@bevel-software/platform-
 import { LocalFilesystem } from '@mastra/core/workspace';
 import { LockingFilesystem, PathHeldError } from '../locking-filesystem.js';
 import { PushNeedsAgentResolutionError, VersionControlValidationError } from '../../../shared/domain-errors.js';
-import { makeAgentRolesYamlWriteValidator } from '../../access-model/index.js';
 
 /** The clone folder at the workspace root: every path the filesystem mutates lives under it. */
 const KB = 'knowledge-base';
@@ -440,32 +439,6 @@ describe('LockingFilesystem — the caller judges under the lock', () => {
     });
     expect(seen).toBeNull();
     expect(await fs.readFile(path.join(root, 'knowledge-base/New.md'), 'utf-8')).toBe('made\n');
-  });
-
-  it('rewriteFile judges the bytes it is about to write with the pre-disk validator, under the lock', async () => {
-    await fs.mkdir(path.join(root, 'knowledge-base'), { recursive: true });
-    await fs.writeFile(path.join(root, 'knowledge-base/Foo.md'), 'ok\n');
-    const versionControl = makeVersionControl();
-    const refusal = new Error('refused by the validator');
-    const judged: string[] = [];
-    const guarded = new LockingFilesystem(
-      { basePath: root, contained: true },
-      {
-        versionControl,
-        workspaceId: 'ws-feat',
-        branch: 'feat',
-        user: USER,
-        kbDirName: KB,
-        validateWrite: async (_p, content) => {
-          judged.push(String(content));
-          throw refusal;
-        },
-      },
-    );
-    await expect(guarded.rewriteFile('knowledge-base/Foo.md', () => 'bad\n')).rejects.toBe(refusal);
-    expect(judged).toEqual(['bad\n']);
-    expect(await fs.readFile(path.join(root, 'knowledge-base/Foo.md'), 'utf-8')).toBe('ok\n');
-    expect(versionControl.releaseLockUntouched).toHaveBeenCalled();
   });
 
   it('rewriteFile refuses a path outside the repository before any lock', async () => {
@@ -1794,204 +1767,34 @@ describe('LockingFilesystem refuses to create anything outside the repository fo
   });
 });
 
-describe('LockingFilesystem — the agent roles.yaml gate covers every op that lands bytes there', () => {
-  const ROLES = `${KB}/roles.yaml`;
-  const DRAFT = `${KB}/KnowledgeBase/draft.yaml`;
-  const CURRENT = 'roles:\n  Admin:\n    - a@x.eu\n';
-  const NEW_ROLE = '  Phoenix:\n    - p@x.eu\n';
+describe('LockingFilesystem — a writeFile check that throws something that is no Error', () => {
   let root: string;
 
   beforeEach(async () => {
     root = await mkTmpRoot();
     await fs.mkdir(path.join(root, KB, 'KnowledgeBase'), { recursive: true });
-    await fs.writeFile(path.join(root, ROLES), CURRENT);
-    await fs.writeFile(path.join(root, DRAFT), CURRENT + NEW_ROLE);
   });
 
   afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  function layer(versionControl: IVersionControlService) {
-    const validateWrite = makeAgentRolesYamlWriteValidator(KB, () =>
-      fs.readFile(path.join(root, ROLES), 'utf-8').catch(() => null),
-    );
-    return new LockingFilesystem(
-      { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, validateWrite },
-    );
-  }
-
-  async function expectRefused(op: Promise<unknown>, versionControl: IVersionControlService): Promise<void> {
-    await expect(op).rejects.toMatchObject({ status: 422, payload: { kind: 'roles-yaml-new-role' } });
-    expect(versionControl.acquireLock).not.toHaveBeenCalled();
-    expect(await fs.readFile(path.join(root, ROLES), 'utf-8')).toBe(CURRENT);
-  }
-
-  it('writeFile', async () => {
+  it('still releases untouched, and the caller gets that value', async () => {
+    const PAGE = `${KB}/KnowledgeBase/page.md`;
+    await fs.writeFile(path.join(root, PAGE), 'as it was');
     const versionControl = makeVersionControl();
-    await expectRefused(layer(versionControl).writeFile(ROLES, CURRENT + NEW_ROLE), versionControl);
-  });
-
-  it('writeFiles refuses the whole batch', async () => {
-    const versionControl = makeVersionControl();
-    await expectRefused(
-      layer(versionControl).writeFiles([{ path: `${KB}/KnowledgeBase/ok.md`, content: 'fine' }, { path: ROLES, content: CURRENT + NEW_ROLE }], 'batch'),
-      versionControl,
-    );
-    await expect(fs.access(path.join(root, KB, 'KnowledgeBase/ok.md'))).rejects.toBeDefined();
-  });
-
-  it('appendFile, judged by the file it would leave', async () => {
-    const versionControl = makeVersionControl();
-    await expectRefused(layer(versionControl).appendFile(ROLES, NEW_ROLE), versionControl);
-  });
-
-  it('copyFile, judged by the source bytes', async () => {
-    const versionControl = makeVersionControl();
-    await expectRefused(layer(versionControl).copyFile(DRAFT, ROLES, { overwrite: true }), versionControl);
-  });
-
-  it('moveFile, leaving the source where it was', async () => {
-    const versionControl = makeVersionControl();
-    await expectRefused(layer(versionControl).moveFile(DRAFT, ROLES, { overwrite: true }), versionControl);
-    expect(await fs.readFile(path.join(root, DRAFT), 'utf-8')).toBe(CURRENT + NEW_ROLE);
-  });
-
-  it('a members-only write and append land as before', async () => {
-    const versionControl = makeVersionControl();
-    const fsLayer = layer(versionControl);
-    await fsLayer.writeFile(ROLES, `${CURRENT}    - b@x.eu\n`);
-    await fsLayer.appendFile(ROLES, '    - c@x.eu\n');
-    expect(await fs.readFile(path.join(root, ROLES), 'utf-8')).toBe(`${CURRENT}    - b@x.eu\n    - c@x.eu\n`);
-    expect(versionControl.releaseLock).toHaveBeenCalledTimes(2);
-  });
-
-  describe('judged again under the lock, against what a concurrent writer left there', () => {
-    const WITH_PHOENIX = CURRENT + NEW_ROLE;
-
-    /** A version-control service whose acquire lets `race` rewrite disk first — the lock holder that finished just before us. */
-    function racingVersionControl(race: () => Promise<void>): IVersionControlService {
-      const versionControl = makeVersionControl();
-      const acquired = (versionControl.acquireLock as ReturnType<typeof vi.fn>).getMockImplementation()!;
-      let raced = false;
-      (versionControl.acquireLock as ReturnType<typeof vi.fn>).mockImplementation(async (...args: unknown[]) => {
-        if (!raced) {
-          raced = true;
-          await race();
-        }
-        return acquired(...args);
-      });
-      return versionControl;
-    }
-
-    async function expectRefusedUnderLock(op: Promise<unknown>, versionControl: IVersionControlService, locks: number): Promise<void> {
-      await expect(op).rejects.toMatchObject({ status: 422, payload: { kind: 'roles-yaml-new-role' } });
-      expect(versionControl.releaseLockUntouched).toHaveBeenCalledTimes(locks);
-      expect(versionControl.releaseLockNoCommit).not.toHaveBeenCalled();
-      expect(versionControl.releaseLock).not.toHaveBeenCalled();
-      expect(versionControl.commitChanges).not.toHaveBeenCalled();
-      expect(await fs.readFile(path.join(root, ROLES), 'utf-8')).toBe(CURRENT);
-    }
-
-    const deletePhoenix = () => fs.writeFile(path.join(root, ROLES), CURRENT);
-
-    beforeEach(async () => {
-      await fs.writeFile(path.join(root, ROLES), WITH_PHOENIX);
-    });
-
-    it('writeFile cannot reinstate a role deleted while it waited for the lock', async () => {
-      const versionControl = racingVersionControl(deletePhoenix);
-      await expectRefusedUnderLock(layer(versionControl).writeFile(ROLES, `${WITH_PHOENIX}    - q@x.eu\n`), versionControl, 1);
-    });
-
-    it('writeFiles re-judges the whole batch once every lock is held', async () => {
-      const versionControl = racingVersionControl(deletePhoenix);
-      await expectRefusedUnderLock(
-        layer(versionControl).writeFiles([{ path: `${KB}/KnowledgeBase/ok.md`, content: 'fine' }, { path: ROLES, content: WITH_PHOENIX }], 'batch'),
-        versionControl,
-        2,
-      );
-      await expect(fs.access(path.join(root, KB, 'KnowledgeBase/ok.md'))).rejects.toBeDefined();
-    });
-
-    it('appendFile is judged by the file it would leave after the concurrent write', async () => {
-      // Appending never adds a role the file had before, so what a race can
-      // change is validity: the same line appended to the rewritten file breaks it.
-      const rewritten = 'roles:\n  Admin:\n    - a@x.eu';
-      const versionControl = racingVersionControl(() => fs.writeFile(path.join(root, ROLES), rewritten));
-      await expect(layer(versionControl).appendFile(ROLES, '    - b@x.eu\n')).rejects.toMatchObject({ status: 422, payload: { kind: 'roles-yaml-invalid' } });
-      expect(versionControl.releaseLockUntouched).toHaveBeenCalledTimes(1);
-      expect(versionControl.releaseLockNoCommit).not.toHaveBeenCalled();
-      expect(await fs.readFile(path.join(root, ROLES), 'utf-8')).toBe(rewritten);
-    });
-
-    it('copyFile judges — and writes — the source bytes read under the lock', async () => {
-      await fs.writeFile(path.join(root, DRAFT), WITH_PHOENIX);
-      const versionControl = racingVersionControl(deletePhoenix);
-      await expectRefusedUnderLock(layer(versionControl).copyFile(DRAFT, ROLES, { overwrite: true }), versionControl, 1);
-    });
-
-    it('moveFile re-judges with both locks held, and both release untouched', async () => {
-      await fs.writeFile(path.join(root, DRAFT), WITH_PHOENIX);
-      const versionControl = racingVersionControl(deletePhoenix);
-      await expectRefusedUnderLock(layer(versionControl).moveFile(DRAFT, ROLES, { overwrite: true }), versionControl, 2);
-      expect(await fs.readFile(path.join(root, DRAFT), 'utf-8')).toBe(WITH_PHOENIX);
-    });
-
-    it('a members-only write whose roles all survive the wait still lands', async () => {
-      const versionControl = racingVersionControl(() => fs.writeFile(path.join(root, ROLES), `${WITH_PHOENIX}    - q@x.eu\n`));
-      await layer(versionControl).writeFile(ROLES, `${CURRENT}    - b@x.eu\n`);
-      expect(await fs.readFile(path.join(root, ROLES), 'utf-8')).toBe(`${CURRENT}    - b@x.eu\n`);
-      expect(versionControl.releaseLock).toHaveBeenCalledTimes(1);
-    });
-
-    /** A validator that passes before the lock and refuses under it by throwing a bare string. */
-    function refusesUnderLockWith(reason: string) {
-      let calls = 0;
-      return Object.assign(
-        async () => {
-          if (++calls > 1) throw reason;
-        },
-        { appliesTo: (p: string) => p === ROLES },
-      );
-    }
-
-    it('a check that throws a non-Error still releases untouched, and the caller gets that value', async () => {
-      const versionControl = makeVersionControl();
-      const fsLayer = new LockingFilesystem(
-        { basePath: root, contained: true },
-        { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, validateWrite: refusesUnderLockWith('refused') },
-      );
-      await expect(fsLayer.writeFile(ROLES, CURRENT)).rejects.toBe('refused');
-      expect(versionControl.releaseLockUntouched).toHaveBeenCalledTimes(1);
-      expect(versionControl.releaseLockNoCommit).not.toHaveBeenCalled();
-      expect(await fs.readFile(path.join(root, ROLES), 'utf-8')).toBe(WITH_PHOENIX);
-    });
-
-    it('a move whose check throws a non-Error releases BOTH locks untouched', async () => {
-      const versionControl = makeVersionControl();
-      const fsLayer = new LockingFilesystem(
-        { basePath: root, contained: true },
-        { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, validateWrite: refusesUnderLockWith('refused') },
-      );
-      await expect(fsLayer.moveFile(DRAFT, ROLES, { overwrite: true })).rejects.toBe('refused');
-      expect(versionControl.releaseLockUntouched).toHaveBeenCalledTimes(2);
-      expect(versionControl.releaseLockNoCommit).not.toHaveBeenCalled();
-      expect(await fs.readFile(path.join(root, DRAFT), 'utf-8')).toBe(WITH_PHOENIX);
-    });
-  });
-
-  it('a copy elsewhere never reads its source for a validator that does not claim the destination', async () => {
-    const versionControl = makeVersionControl();
-    const validateWrite = Object.assign(vi.fn(), { appliesTo: vi.fn(() => false) });
     const fsLayer = new LockingFilesystem(
       { basePath: root, contained: true },
-      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB, validateWrite },
+      { versionControl, workspaceId: 'ws-feat', branch: 'feat', user: USER, kbDirName: KB },
     );
-    await fsLayer.copyFile(DRAFT, `${KB}/KnowledgeBase/copy.yaml`);
-    expect(validateWrite.appliesTo).toHaveBeenCalledWith(`${KB}/KnowledgeBase/copy.yaml`);
-    expect(validateWrite).not.toHaveBeenCalled();
+    await expect(
+      fsLayer.writeFile(PAGE, 'new', undefined, () => {
+        throw 'refused';
+      }),
+    ).rejects.toBe('refused');
+    expect(versionControl.releaseLockUntouched).toHaveBeenCalledTimes(1);
+    expect(versionControl.releaseLockNoCommit).not.toHaveBeenCalled();
+    expect(await fs.readFile(path.join(root, PAGE), 'utf-8')).toBe('as it was');
   });
 });
 
