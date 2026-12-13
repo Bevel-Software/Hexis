@@ -15,6 +15,7 @@ import { PluginLinkIndex } from '../plugin-links.js';
 import { PluginLinksService, PluginLinkError } from '../plugin-links.service.js';
 import type { ProvisionCommitDriver } from '../plugin-provision.service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 
 /**
  * Linking end to end over a real tree: the real resolver decides who may
@@ -63,17 +64,20 @@ describe('PluginLinksService', () => {
     subjects = [];
     failCommitsUnder = null;
     failGrantsUnder = null;
-    const workspaceService = {
-      getOrCreateForBranch: async () => ({ id: wsId }),
-      getWorkspacePath: async (id: string) => path.join(root, id),
-      readFile: async (id: string, rel: string) => fs.readFile(path.join(root, id, rel), 'utf-8'),
-      writeFile: async (id: string, rel: string, text: string) => {
-        const abs = path.join(root, id, rel);
-        await fs.mkdir(path.dirname(abs), { recursive: true });
-        await fs.writeFile(abs, text);
+    const workspaceService = withWorkingCopyReads(
+      {
+        getOrCreateForBranch: async () => ({ id: wsId }),
+        getWorkspacePath: async (id: string) => path.join(root, id),
+        readFile: async (id: string, rel: string) => fs.readFile(path.join(root, id, rel), 'utf-8'),
+        writeFile: async (id: string, rel: string, text: string) => {
+          const abs = path.join(root, id, rel);
+          await fs.mkdir(path.dirname(abs), { recursive: true });
+          await fs.writeFile(abs, text);
+        },
+        ensureRemotesFetched: async () => undefined,
       },
-      ensureRemotesFetched: async () => undefined,
-    } as unknown as WorkspaceService;
+      KB_DIR,
+    ) as unknown as WorkspaceService;
     const driver: ProvisionCommitDriver = {
       runPendingCommit: async (_ws, _branch, target, _user, opts) => {
         if (failCommitsUnder !== null && target.includes(failCommitsUnder)) {
@@ -100,8 +104,8 @@ describe('PluginLinksService', () => {
     const disk = new NodeFs();
     access = new AccessControlService(workspaceService, KB_DIR, disk);
     const kb = testKbContext({ kbDirName: KB_DIR });
-    skills = new SkillService(workspaceService, access, kb, disk);
-    index = new PluginLinkIndex(workspaceService, skills, access, kb, new KbPluginSource(disk, kb));
+    skills = withSpaces(new SkillService(workspaceService, access, kb, disk), kb);
+    index = withSpaces(new PluginLinkIndex(workspaceService, skills, access, kb, new KbPluginSource(disk, kb)), kb);
     // The real write side, with a switch that makes a grant below one folder fail.
     const mutation = access.mutation();
     const grants: IAccessMutation = {
