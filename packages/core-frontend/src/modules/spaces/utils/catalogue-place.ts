@@ -21,6 +21,24 @@ export function cataloguePrefixOf(space: Pick<ReachableSpace, 'name'>): string {
 }
 
 /**
+ * A catalogue path as the workspace's file routes take it: the workspace id
+ * of its space's default branch, and `<kb folder>/<path in the repository>`.
+ * Null when no space holds it.
+ */
+export function catalogueFileOf(
+  cataloguePath: string,
+  kbDirName: string,
+): { branch: string; workspaceId: string; workspacePath: string } | null {
+  const place = cataloguePlaceOf(cataloguePath);
+  if (!place) return null;
+  return {
+    branch: place.branch,
+    workspaceId: encodeURIComponent(place.branch),
+    workspacePath: place.path ? `${kbDirName}/${place.path}` : kbDirName,
+  };
+}
+
+/**
  * Where a catalogue path is kept, or null when no space holds it.
  * The spaces are the ones an address can name (`configureSpaceAddresses`):
  * one list, said by the provider that loads them.

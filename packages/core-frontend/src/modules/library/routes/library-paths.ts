@@ -142,9 +142,12 @@ export function urlForItemFile(kbDirName: string, cataloguePath: string): string
   return (place && kbFileUrl(place.branch, `${kbDirName}/${place.path}`)) ?? LIBRARY_ROOT;
 }
 
-/** {@link urlForItemFile} for a caller that holds the file's workspace path (`<kb folder>/<path in the repository>`). */
-export function urlForWorkspaceFile(workspacePath: string): string {
-  return kbFileUrl(DEFAULT_BRANCH, workspacePath) ?? LIBRARY_ROOT;
+/**
+ * {@link urlForItemFile} for a caller that holds the file's workspace path
+ * (`<kb folder>/<path in the repository>`) and the branch it is on.
+ */
+export function urlForWorkspaceFile(workspacePath: string, branch: string = DEFAULT_BRANCH): string {
+  return kbFileUrl(branch, workspacePath) ?? LIBRARY_ROOT;
 }
 
 /** The canonical URL of one file of a skill (default: its SKILL.md). */

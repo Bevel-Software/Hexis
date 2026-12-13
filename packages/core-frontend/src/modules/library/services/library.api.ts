@@ -1,4 +1,4 @@
-import { DEFAULT_BRANCH, PLUGINS_DIR, type PullRequestSummary } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH, type PullRequestSummary } from '@bevel-software/platform-shared';
 import { authFetch } from '../../../lib/api';
 import { handleApiResponse, createBranch } from '../../git';
 import {
@@ -10,6 +10,7 @@ import {
 import { openChangeRequest, updateChangeRequest } from '../../pr';
 import { branchSegment } from '../../change-requests';
 import type { AccessRequestRow } from '../../access';
+import { cataloguePlaceOf, siblingBranch } from '../../spaces';
 import { ensurePersonalPlugin } from './plugins.api';
 
 /**
@@ -197,6 +198,8 @@ export interface ProposeChangeInput {
   userName: string;
   /** The caller's open change request for this skill, if any. */
   existingCr?: PullRequestSummary | null;
+  /** The default branch of the repository the file is kept in: what the proposal starts from and is proposed into. */
+  homeBranch?: string;
 }
 
 /**
@@ -215,11 +218,13 @@ export interface ProposeChangeInput {
 export async function proposeChange(
   input: ProposeChangeInput,
 ): Promise<{ branch: string; kbDirName: string; warnings?: SkillToolWarning[] }> {
-  const branch = input.existingCr?.branch ?? suggestionBranchFor(input.userEmail, input.skillName);
+  const home = input.homeBranch ?? DEFAULT_BRANCH;
+  // The suggestion branch is made in the repository that keeps the file.
+  const branch = input.existingCr?.branch ?? siblingBranch(home, suggestionBranchFor(input.userEmail, input.skillName));
 
   if (!input.existingCr) {
     try {
-      await createBranch(defaultWorkspaceId(), branch, DEFAULT_BRANCH);
+      await createBranch(encodeURIComponent(home), branch, home);
     } catch {
       // Branch may already exist from an earlier (merged/cancelled) round —
       // reuse it; the change request below is what makes it reviewable again.
@@ -244,7 +249,7 @@ export async function proposeChange(
   } else {
     await openChangeRequest({
       sourceBranch: branch,
-      targetBranch: DEFAULT_BRANCH,
+      targetBranch: home,
       title: `Changes from ${input.userName}. ${input.skillName}`,
       description: input.note || undefined,
     });
@@ -281,19 +286,16 @@ export type CreateSkillInput = {
   userName: string;
 } & (
   | {
-      /** Repo-root-relative plugin folder the skill lands in — `Plugins/GTM`. */
+      /** The folder the skill lands in, as the catalogue names it: `<Space>/<folder>`. */
       parentPath: string;
       /** False (or unknown) routes the new file through a change request instead. */
       canWrite: boolean;
     }
   | {
       /**
-       * The skill is the caller's own: it lands in their personal folder
-       * (`Plugins/personal/<email part>-<id>/`, or the legacy
-       * `Plugins/personal-<id>/` while the start-up move could not move it,
-       * or a plugin already holds `Plugins/personal`: use the path the
-       * endpoint answers, never this one), which the provisioning endpoint ensures —
-       * and commits — first. Always a direct write: the ensured folder's
+       * The skill is the caller's own: it lands in their personal folder, at
+       * the path the provisioning endpoint answers after it has ensured and
+       * committed the folder. Always a direct write: the ensured folder's
        * rules name the caller as owner, so the write gate passes on its
        * own, with no permission special-case anywhere.
        */
@@ -326,11 +328,11 @@ export interface CreatedSkill {
  * back so they can say which of the two happened rather than guess.
  */
 export async function createEmptySkill(input: CreateSkillInput): Promise<CreatedSkill> {
-  const parentPath =
-    'personal' in input
-      ? `${PLUGINS_DIR}/${(await ensurePersonalPlugin()).folder}`
-      : input.parentPath;
-  const repoRelativePath = `${parentPath}/${input.name}/SKILL.md`;
+  const parentPath = 'personal' in input ? (await ensurePersonalPlugin()).folder : input.parentPath;
+  // Kept where its folder's space is: that space's default branch, at the path from its repository's root.
+  const place = cataloguePlaceOf(parentPath);
+  if (!place) throw new Error(`${parentPath} is in no space.`);
+  const repoRelativePath = `${place.path}/${input.name}/SKILL.md`;
   const content = newSkillMarkdown(input.name);
 
   if (!('personal' in input) && !input.canWrite) {
@@ -340,6 +342,7 @@ export async function createEmptySkill(input: CreateSkillInput): Promise<Created
       content,
       userEmail: input.userEmail,
       userName: input.userName,
+      homeBranch: place.branch,
     });
     return {
       repoRelativePath,
@@ -349,24 +352,27 @@ export async function createEmptySkill(input: CreateSkillInput): Promise<Created
     };
   }
 
-  const { workspace } = await getOrCreateWorkspace(DEFAULT_BRANCH);
+  const { workspace } = await getOrCreateWorkspace(place.branch);
   const workspacePath = `${workspace.kbDirName}/${repoRelativePath}`;
   // Exclusive create: the panel's collision check runs against a skill list
   // that can be stale, so the backend must be the one to refuse a name that
   // was claimed since — a plain write here would silently empty the existing
   // SKILL.md. The 409 surfaces through the panel's normal error toast.
   await writeFile(workspace.id, workspacePath, content, { ifAbsent: true });
-  return { repoRelativePath, workspacePath, branch: DEFAULT_BRANCH, direct: true };
+  return { repoRelativePath, workspacePath, branch: place.branch, direct: true };
 }
 
 /**
- * Delete a skill folder or tool file from the default branch — the plugin
- * manager's "remove from plugin". One call for both shapes: the backend's
- * delete route recurses a folder into per-file lock+commit cycles, and every
- * one of those locks runs the per-path ACL gate, so a caller who does not
- * manage the plugin is refused by the same rule that governs editing it.
+ * Delete a skill folder or tool file, named by its catalogue path, from its
+ * space's default branch — the plugin manager's "remove from plugin". One
+ * call for both shapes: the backend's delete route recurses a folder into
+ * per-file lock+commit cycles, and every one of those locks runs the
+ * per-path ACL gate, so a caller who does not manage the plugin is refused
+ * by the same rule that governs editing it.
  */
-export async function removeLibraryItem(repoRelativePath: string): Promise<void> {
-  const { workspace } = await getOrCreateWorkspace(DEFAULT_BRANCH);
-  await deleteFile(workspace.id, `${workspace.kbDirName}/${repoRelativePath}`);
+export async function removeLibraryItem(cataloguePath: string): Promise<void> {
+  const place = cataloguePlaceOf(cataloguePath);
+  if (!place) throw new Error(`${cataloguePath} is in no space.`);
+  const { workspace } = await getOrCreateWorkspace(place.branch);
+  await deleteFile(workspace.id, `${workspace.kbDirName}/${place.path}`);
 }

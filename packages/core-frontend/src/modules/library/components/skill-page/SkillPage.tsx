@@ -35,7 +35,8 @@ import {
   refusalLine,
   useApplyChangeRequest,
 } from '../../../change-requests';
-import { useCrFileDiffs, useDefaultBranchFile, useFileOnBranch, changeAuthorName, formatWhen, conflictResolutionPrompt } from '../../../change-requests';
+import { cataloguePlaceOf } from '../../../spaces';
+import { useCrFileDiffs, useFileOnBranch, changeAuthorName, formatWhen, conflictResolutionPrompt } from '../../../change-requests';
 import { useLibrary } from '../../state/library-data';
 import { useLibraryToast } from '../../state/toast.context';
 import { CONNECT_TOOLS_PATH, LIBRARY_ROOT, libraryHomeForItemPath, urlForSkillFile } from '../../routes/library-paths';
@@ -139,8 +140,14 @@ export function SkillPage({
   const canWrite = entry?.canWrite === true;
 
   const skill = detail.skill;
+  /** The skill's catalogue path, `<Space>/<path in the space>`. */
   const skillPath = skill?.path ?? '';
-  const prefix = `${skillPath}/`;
+  // Where the skill is kept: its space's default branch, at its path from that
+  // repository's root. Every read and write of its files goes there.
+  const place = skillPath ? cataloguePlaceOf(skillPath) : null;
+  const homeBranch = place?.branch ?? DEFAULT_BRANCH;
+  const repoSkillPath = place?.path ?? skillPath;
+  const prefix = `${repoSkillPath}/`;
 
   /** Every plugin holding this skill, from the catalog's decoration. */
   const memberships = useMemo(
@@ -166,9 +173,9 @@ export function SkillPage({
   const skillFolderEntry = useMemo<FileTreeEntry | null>(
     () =>
       kbDirName && skillPath
-        ? { name, relativePath: `${kbDirName}/${skillPath}`, type: 'directory' }
+        ? { name, relativePath: `${kbDirName}/${repoSkillPath}`, type: 'directory' }
         : null,
-    [kbDirName, skillPath, name],
+    [kbDirName, skillPath, repoSkillPath, name],
   );
   /**
    * What the ONE access dialog is open on. Share and the access-requests
@@ -219,8 +226,8 @@ export function SkillPage({
 
   /** Open change requests touching anything inside this skill's folder. */
   const skillCrs = useMemo(
-    () => (skillPath ? data.crs.filter((c) => touchesSkill(c, skillPath)) : []),
-    [data.crs, skillPath],
+    () => (skillPath ? data.crs.filter((c) => touchesSkill(c, repoSkillPath)) : []),
+    [data.crs, skillPath, repoSkillPath],
   );
   /**
    * The caller's own open change request for this skill, resolved by BRANCH.
@@ -258,7 +265,7 @@ export function SkillPage({
     return set;
   }, [skillCrs, prefix]);
 
-  const fileRepoPath = `${skillPath}/${active}`;
+  const fileRepoPath = `${repoSkillPath}/${active}`;
 
   /**
    * May the caller WRITE this file — the real per-file ACL answer, resolved
@@ -269,7 +276,7 @@ export function SkillPage({
    */
   const fileAccess = useFileAccess(
     kbDirName && skillPath ? `${kbDirName}/${fileRepoPath}` : null,
-    DEFAULT_BRANCH,
+    homeBranch,
   );
 
   /** Bumped after every write so the branch reads re-run against fresh content. */
@@ -432,7 +439,7 @@ export function SkillPage({
    * parsed off); this is what gets diffed and edited. Mixing the two marks the
    * frontmatter as a deletion and, on submit, would commit it away.
    */
-  const rawOnMain = useDefaultBranchFile(skillPath ? fileRepoPath : null, revision);
+  const rawOnMain = useFileOnBranch(homeBranch, skillPath ? fileRepoPath : null, revision);
 
   /**
    * What the reading pane renders: the file's RAW bytes for every tab —
@@ -496,7 +503,7 @@ export function SkillPage({
   const openLinkInEditor = useCallback(
     (href: string, scrollToSection: (hash: string) => void) => {
       if (fileWorkspacePath) {
-        openLink(href, fileWorkspacePath, { homeBranch: DEFAULT_BRANCH, onSection: scrollToSection });
+        openLink(href, fileWorkspacePath, { homeBranch: homeBranch, onSection: scrollToSection });
       }
     },
     [fileWorkspacePath, openLink],
@@ -507,11 +514,11 @@ export function SkillPage({
    * the skill.
    */
   const pageLinkHome = useMemo(
-    () => (fileWorkspacePath ? { path: fileWorkspacePath, branch: DEFAULT_BRANCH } : undefined),
+    () => (fileWorkspacePath ? { path: fileWorkspacePath, branch: homeBranch } : undefined),
     [fileWorkspacePath],
   );
   const fileLinkTarget = useCallback(
-    (href: string) => (fileWorkspacePath ? linkTarget(href, fileWorkspacePath, DEFAULT_BRANCH) : null),
+    (href: string) => (fileWorkspacePath ? linkTarget(href, fileWorkspacePath, homeBranch) : null),
     [fileWorkspacePath, linkTarget],
   );
   /**
@@ -523,14 +530,14 @@ export function SkillPage({
    * tell from the address. Any other id names a node on the default
    * branch too, where this file was read from, whatever is checked out.
    */
-  const ownNodeId = useFileNodeId(fileWorkspacePath, DEFAULT_BRANCH);
+  const ownNodeId = useFileNodeId(fileWorkspacePath, homeBranch);
   const openNodeIdInFile = useCallback(
     (idOrLink: string, scrollToSection: (hash: string) => void) =>
-      openNodeId(idOrLink, ownNodeId, { homeBranch: DEFAULT_BRANCH, onSection: scrollToSection }),
+      openNodeId(idOrLink, ownNodeId, { homeBranch: homeBranch, onSection: scrollToSection }),
     [openNodeId, ownNodeId],
   );
   const nodeIdLinkTarget = useCallback(
-    (idOrLink: string) => nodeIdTarget(idOrLink, ownNodeId, DEFAULT_BRANCH),
+    (idOrLink: string) => nodeIdTarget(idOrLink, ownNodeId, homeBranch),
     [nodeIdTarget, ownNodeId],
   );
 
@@ -541,7 +548,7 @@ export function SkillPage({
    * with another copy of the picture, or none. The revision keeps an open page
    * current when a teammate replaces a screenshot under the same name.
    */
-  const skillWorkspaceId = encodeURIComponent(DEFAULT_BRANCH);
+  const skillWorkspaceId = encodeURIComponent(homeBranch);
   const resolveImage = useWorkspaceImageResolver(skillWorkspaceId, fileWorkspacePath);
 
   /**
@@ -551,7 +558,7 @@ export function SkillPage({
    * editor goes when the notice comes, and the notice is then the only place
    * left to copy it from.
    */
-  const skillFolder = kbDirName && skillPath ? `${kbDirName}/${skillPath}` : null;
+  const skillFolder = kbDirName && skillPath ? `${kbDirName}/${repoSkillPath}` : null;
   const deletedBy = useDeletedElsewhere({
     workspaceId: skillWorkspaceId,
     itemPath: skillFolder,
@@ -569,10 +576,10 @@ export function SkillPage({
    */
   const headingLink = useCallback(
     (slug: string) => {
-      const address = kbDirName && skillPath ? kbFileUrl(DEFAULT_BRANCH, `${kbDirName}/${skillPath}/${active}`) : null;
+      const address = kbDirName && skillPath ? kbFileUrl(homeBranch, `${kbDirName}/${fileRepoPath}`) : null;
       return `${window.location.origin}${address ?? window.location.pathname}#${slug}`;
     },
-    [kbDirName, skillPath, active],
+    [kbDirName, skillPath, homeBranch, fileRepoPath],
   );
 
   /**
@@ -582,7 +589,7 @@ export function SkillPage({
    * save the Knowledge editor performs, minus the app switch.
    */
   async function saveDirect(content: string) {
-    const { workspace } = await getOrCreateWorkspace(DEFAULT_BRANCH);
+    const { workspace } = await getOrCreateWorkspace(homeBranch);
     const saved = await writeFile(workspace.id, `${workspace.kbDirName}/${fileRepoPath}`, content);
     // Only a SKILL.md save has a say: a bundled file's answer carries no
     // warnings, and taking it as "none" would hide the loaded skill's.
@@ -602,6 +609,7 @@ export function SkillPage({
       userEmail: user.email,
       userName: user.name,
       existingCr: ownCr,
+      homeBranch,
     });
     if (active === 'SKILL.md') setSavedWarnings(proposed?.warnings ?? []);
     setEditing(false);
@@ -650,7 +658,7 @@ export function SkillPage({
     return (
       <DeletedFileNotice
         fileName={`${skillPath.slice(skillPath.lastIndexOf('/') + 1)}/SKILL.md`}
-        branch={DEFAULT_BRANCH}
+        branch={homeBranch}
         deletedBy={deletedBy}
         edits={draft}
         onClose={() => {
@@ -781,7 +789,7 @@ export function SkillPage({
           // The Library speaks the DEFAULT branch: a skill's rules are edited
           // where the catalog reads them, whatever branch the ambient
           // workspace happens to be on.
-          workspaceId={encodeURIComponent(DEFAULT_BRANCH)}
+          workspaceId={encodeURIComponent(homeBranch)}
           entry={manageTarget}
           onManageAncestor={setManageTarget}
           onClose={() => {
@@ -927,7 +935,7 @@ export function SkillPage({
           // route straight back here (every file under a skill's folder IS
           // the skill page); the file-page URL asks for the file route.
           onOpenInPlatform={
-            fileWorkspacePath ? () => openFilePage(fileWorkspacePath, DEFAULT_BRANCH) : undefined
+            fileWorkspacePath ? () => openFilePage(fileWorkspacePath, homeBranch) : undefined
           }
           linkHome={pageLinkHome}
           /*

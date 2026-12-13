@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
+import { catalogueFileOf } from '../../spaces';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Banner, Button } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
@@ -72,6 +73,7 @@ export function PluginPage() {
    * `setManageFolder` is the openers' door in, and builds one from a folder.
    */
   const [manageTarget, setManageTarget] = useState<FileTreeEntry | null>(null);
+  const [manageWorkspace, setManageWorkspace] = useState('');
   /** Bumped when an access edit lands, so the join-request surface refetches. */
   const [accessRevision, setAccessRevision] = useState(0);
   /** The proposal — skill or tool — being reviewed, if the reader opened one. */
@@ -245,21 +247,17 @@ export function PluginPage() {
   }
 
   /**
-   * Open the access dialog on a repo-relative folder — what every opener on
-   * this page names, from the title row's `Share` to a skill card's.
-   *
-   * `kbDirName` gates it because the resolver addresses files repo-relative
-   * and the dialog strips that prefix — without it the path we would hand over
-   * is not the path we mean. Same guard the skill dialog uses.
+   * Open the access dialog on a folder named by its catalogue path — what
+   * every opener on this page names, from the title row's `Share` to a skill
+   * card's. The rules are edited on the default branch of the space that
+   * keeps the folder: a linked skill can be in another space than the plugin.
    */
   const setManageFolder = useCallback(
     (folder: string) => {
-      if (!kbDirName) return;
-      setManageTarget({
-        name: folder.split('/').pop() ?? folder,
-        relativePath: `${kbDirName}/${folder}`,
-        type: 'directory',
-      });
+      const file = kbDirName ? catalogueFileOf(folder, kbDirName) : null;
+      if (!file) return;
+      setManageWorkspace(file.workspaceId);
+      setManageTarget({ name: folder.split('/').pop() ?? folder, relativePath: file.workspacePath, type: 'directory' });
     },
     [kbDirName],
   );
@@ -277,11 +275,9 @@ export function PluginPage() {
         // Keyed on the path, so retargeting at an ancestor remounts it against
         // that folder — the gallery's arrangement exactly.
         key={manageTarget.relativePath}
-        // The Library speaks the DEFAULT branch: this page lists what is on
-        // it, so the rules it shares are edited where it read them, whatever
-        // branch the ambient workspace happens to be on. Same choice the
-        // gallery's Share and the skill page's make.
-        workspaceId={encodeURIComponent(DEFAULT_BRANCH)}
+        // The default branch of the space that keeps the folder, whatever
+        // branch the ambient workspace happens to be on.
+        workspaceId={manageWorkspace}
         entry={manageTarget}
         // The `Manage <Folder> →` walk. A skill card's Share lands on a folder
         // that usually inherits its rules from this plugin, and without this

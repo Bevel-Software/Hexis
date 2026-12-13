@@ -1,10 +1,10 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import '../library.css';
 import { useLibrary, type LibraryItem } from '../state/library-data';
 import { urlForLibraryItem } from '../routes/library-paths';
-import { spacesOfApp, useSpaces } from '../../spaces';
+import { catalogueFileOf, spacesOfApp, useSpaces } from '../../spaces';
 import { useWorkspace } from '../../workspace';
 import { EVERYONE_TEAM, emptyMessageFor, filterLibraryItems, type LibraryFilter } from '../utils/status';
 import { pluginEntriesFor } from '../utils/plugin-entries';
@@ -79,28 +79,31 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
    * can be open anyway.
    */
   const [manageTarget, setManageTarget] = useState<FileTreeEntry | null>(null);
+  /** The workspace of the space that keeps the folder the dialog is open on. */
+  const [manageWorkspace, setManageWorkspace] = useState('');
 
   /**
-   * A repo-relative folder as the access dialog addresses it — the same entry
-   * the explorer's right-click hands over, and the same one the skill page
-   * builds for its Share. Null until the KB directory has resolved: a
-   * half-built path would manage the wrong folder, or the KB root, so a page
-   * that does not have it yet offers no Share at all.
+   * A folder, named by its catalogue path, as the access dialog addresses it
+   * — the same entry the explorer's right-click hands over, and the same one
+   * the skill page builds for its Share. Null until the KB directory has
+   * resolved, and for a folder in no space: a half-built path would manage
+   * the wrong folder, so a page that does not have it yet offers no Share.
    */
   const folderTarget = useCallback(
-    (folder: string): FileTreeEntry | null => {
-      if (!kbDirName) return null;
-      const entry: FileTreeEntry = {
-        name: folder.split('/').pop() ?? folder,
-        relativePath: `${kbDirName}/${folder}`,
-        type: 'directory',
-      };
-      return offersManageAccess(entry) ? entry : null;
+    (folder: string): { entry: FileTreeEntry; workspaceId: string } | null => {
+      const file = kbDirName ? catalogueFileOf(folder, kbDirName) : null;
+      if (!file) return null;
+      const entry: FileTreeEntry = { name: folder.split('/').pop() ?? folder, relativePath: file.workspacePath, type: 'directory' };
+      return offersManageAccess(entry) ? { entry, workspaceId: file.workspaceId } : null;
     },
     [kbDirName],
   );
   const shareFolder = useCallback(
-    (folder: string) => setManageTarget(folderTarget(folder)),
+    (folder: string) => {
+      const target = folderTarget(folder);
+      if (target) setManageWorkspace(target.workspaceId);
+      setManageTarget(target?.entry ?? null);
+    },
     [folderTarget],
   );
 
@@ -296,11 +299,9 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
           // Keyed on the path, so retargeting at an ancestor remounts it
           // against that folder — the explorer's arrangement exactly.
           key={manageTarget.relativePath}
-          // The Library speaks the DEFAULT branch: the gallery lists what is
-          // on it, so the rules it shares are edited where it read them,
-          // whatever branch the ambient workspace happens to be on. Same
-          // choice the skill page's Share makes.
-          workspaceId={encodeURIComponent(DEFAULT_BRANCH)}
+          // The default branch of the space that keeps the folder, whatever
+          // branch the ambient workspace happens to be on.
+          workspaceId={manageWorkspace}
           entry={manageTarget}
           onManageAncestor={setManageTarget}
           onClose={() => {

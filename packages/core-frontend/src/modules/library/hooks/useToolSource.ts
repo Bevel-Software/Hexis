@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { readFileOnBranch } from '../../change-requests';
+import { cataloguePlaceOf } from '../../spaces';
 
 /**
  * The raw bytes of a tool's definition file, read LAZILY — nothing is asked
  * for until the caller says the source section is open.
  *
  * Why the official version and not the reader's current branch: the tool
- * catalog is resolved against the default branch, so that is the file the
+ * catalog is resolved against each space's default branch, so that is the file the
  * platform actually runs AND the file whose read verdict admitted the tool to
  * the page in the first place. Reading any other branch could 404 (or refuse)
  * a file the listing just showed, and would show a draft as if it were live.
@@ -62,7 +62,13 @@ export function useToolSource(path: string | null, open: boolean): ToolSourceSta
     const request = ++requestRef.current;
     if (key === null) return;
 
-    readFileOnBranch(DEFAULT_BRANCH, key)
+    // `key` is the tool's catalogue path: read where its space keeps it.
+    const place = cataloguePlaceOf(key);
+    if (!place) {
+      setState(FAILED);
+      return;
+    }
+    readFileOnBranch(place.branch, place.path)
       .then((content) => {
         if (requestRef.current === request) setState({ status: 'loaded', content });
       })
