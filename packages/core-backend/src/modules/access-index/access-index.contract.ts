@@ -204,6 +204,29 @@ export function ruleWordText(word: RuleWord): string {
 }
 
 /**
+ * A principal as an `access.md` and the access tools spell it: `role/<Name>`,
+ * `group/<Name>`, `plugin/<id>/<verb>`, `Name <email>`, `everyone` or
+ * `Agents`. Null for a principal that has no such word (an agent's own row).
+ */
+export function ruleHolderText(holder: RuleHolder): string | null {
+  switch (holder.kind) {
+    case 'person':
+      // One line, whatever the name holds.
+      return holder.email ? `${holder.displayName?.replace(/\s+/g, ' ').trim() || holder.email.split('@')[0]} <${holder.email}>` : null;
+    case 'role':
+    case 'group':
+    case 'plugin':
+      return holder.name ? `${holder.kind}/${holder.name}` : null;
+    case 'everyone':
+      return 'everyone';
+    case 'agents':
+      return 'Agents';
+    default:
+      return null;
+  }
+}
+
+/**
  * The access rules: rows that say who may do what on which node, and the
  * record of every change to them. The one place rules are kept.
  */

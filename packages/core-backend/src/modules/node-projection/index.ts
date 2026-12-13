@@ -11,4 +11,6 @@ export {
   type ProjectionOutcome,
 } from './node-projection.js';
 export { projectedSpaces } from './projected-spaces.js';
+// What a commit holds, for whoever else reads a default branch as the nodes do.
+export { filesAt, headOf, type TreeFile } from './git-tree-reads.js';
 export { NodesFollow, type NodesFollowDeps } from './nodes-follow.js';

@@ -8,7 +8,6 @@ import { printable } from '../../shared/printable.js';
 const grantLog = logger('access.grant');
 const revokeLog = logger('access.revoke');
 import type { AuthUser } from '@bevel-software/platform-shared';
-import { pluginManifestName } from '@bevel-software/platform-shared';
 import type {
   IAccessControl,
   GrantPrincipal,
@@ -21,16 +20,11 @@ import type { VersionControlEventBus } from '../version-control/index.js';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { AccessDeniedError } from '../access-model/index.js';
 import type { IAccessRules, RuleChangeBy } from '../access-index/index.js';
-import { AccessMutationError, mayChangeRules, type AccessMutationService, type TargetKind } from './access-mutation.service.js';
+import { AccessMutationError, type AccessMutationService, type TargetKind } from './access-mutation.service.js';
+import { assertGrantable, assertMayChangeRules, changeBy, discoverablePlugins, storedPrincipal, type ChangePrincipal } from './access-change.js';
 import {
   canonicalRoleName,
-  EVERYONE_CANONICAL,
-  isBuiltInPrincipal,
-  PLUGIN_TOKEN_PREFIX,
   PLUGIN_TOKEN_VERBS,
-  ROLE_TOKEN_PREFIX,
-  GROUP_TOKEN_PREFIX,
-  splitPrincipalToken,
   type PluginTokenVerb,
   type Principal,
   type Verb,
@@ -103,82 +97,8 @@ export function createAccessRoutes(
   const visibleGroups = (email: string, groups: string[]): Promise<string[]> =>
     accessControl.visibleGroups(email, groups);
 
-  /**
-   * The plugins `email` may discover: read the plugin's folder. Both the
-   * suggest list and the grant route go through this, so a plugin hidden
-   * from the picker cannot be named in a grant either, and one that cannot
-   * be discovered answers exactly like one that does not exist.
-   */
-  const discoverablePlugins = async (
-    workspaceId: string,
-    email: string,
-    plugins: { name: string; folder: string }[],
-  ): Promise<{ name: string; folder: string }[]> => {
-    if (plugins.length === 0) return [];
-    const verdicts = await accessControl.canReadBatch(workspaceId, email, plugins.map((p) => p.folder));
-    return plugins.filter((p) => verdicts.get(p.folder) === true);
-  };
-
-  /**
-   * What the mutation routes accept as a principal. `group` and `plugin`
-   * exist only at this boundary: in the access.md entry grammar a group grant
-   * is the `group/<Name>` token and a plugin grant is the
-   * `plugin/<Name>/<verb>` token, so both are spliced as role-shaped
-   * principals — the separate kinds buy validation against the right
-   * namespace and honest 404s.
-   */
-  type RoutePrincipal =
-    | Principal
-    | { kind: 'group'; group: string }
-    | { kind: 'plugin'; plugin: string; verb: PluginTokenVerb };
-
-  /**
-   * The role-shaped principal the splice layer actually writes/matches.
-   *   - group     → the explicit `group/<Name>` token. Never the bare name:
-   *                 a bare name is the ROLE whenever one of that name exists,
-   *                 so a bare group grant could silently mean someone else.
-   *   - role      → the explicit `role/<Name>` token. Bare spellings in
-   *                 existing files remain read-compatible. The built-in
-   *                 `everyone` stays bare: it is no role of the deployment's and
-   *                 has no `role/` alias.
-   */
-  const asSplicePrincipal = (p: RoutePrincipal): Principal => {
-    if (p.kind === 'group') return { kind: 'role', role: `${GROUP_TOKEN_PREFIX}${groupName(p.group)}` };
-    // Written with the folder's own casing; `parseAccessEntry` canonicalises
-    // the name half to the manifest slug on the way back in.
-    if (p.kind === 'plugin') return { kind: 'role', role: `${PLUGIN_TOKEN_PREFIX}${p.plugin.trim()}/${p.verb}` };
-    if (p.kind === 'role') {
-      const canonical = canonicalRoleName(p.role);
-      const bare = canonical.startsWith(ROLE_TOKEN_PREFIX)
-        ? canonical.slice(ROLE_TOKEN_PREFIX.length)
-        : canonical;
-      // A built-in (`everyone`, `Agents`) has NO `role/` alias in the principal
-      // index (it is no role of the deployment's), so `role/everyone` would be a
-      // DEAD token — granted but resolving to nothing. Normalize either
-      // spelling to the bare built-in (keeping the caller's casing, e.g.
-      // `Everyone`), on grant and revoke symmetrically.
-      if (isBuiltInPrincipal(bare)) {
-        const raw = p.role.trim();
-        return {
-          kind: 'role',
-          role: canonical.startsWith(ROLE_TOKEN_PREFIX)
-            ? raw.slice(ROLE_TOKEN_PREFIX.length).trim()
-            : raw,
-        };
-      }
-      if (canonical.startsWith(ROLE_TOKEN_PREFIX)) return p;
-      return { kind: 'role', role: `${ROLE_TOKEN_PREFIX}${p.role.trim()}` };
-    }
-    return p;
-  };
-
-  /** A group as the caller named it, without a `group/` prefix it may carry (casing kept). */
-  function groupName(group: string): string {
-    const raw = group.trim();
-    return splitPrincipalToken(canonicalRoleName(raw)).prefix === 'group'
-      ? raw.slice(GROUP_TOKEN_PREFIX.length).trim()
-      : raw;
-  }
+  /** What the mutation routes accept as a principal (see `access-change.ts`, the one policy they share with `set_access`). */
+  type RoutePrincipal = ChangePrincipal;
 
   // Authentication gate only. Per PLAN §3 the workspace `:id` is a branch
   // identifier — any authenticated user can read its access tree.
@@ -532,6 +452,7 @@ export function createAccessRoutes(
       // tokens are built client-side; the name is what a person searches for.
       const matchedPlugins = (
         await discoverablePlugins(
+          accessControl,
           req.params.id,
           user.email,
           plugins.filter((p) => !q || p.name.toLowerCase().includes(q)),
@@ -691,17 +612,11 @@ export function createAccessRoutes(
    * written. Someone who may not read the target is told only that, admin or
    * not: who may write it would say that it is there.
    */
-  async function assertCanMutate(workspaceId: string, userEmail: string, repoRelTarget: string): Promise<void> {
-    if (await mayChangeRules(accessControl, workspaceId, userEmail, repoRelTarget)) return;
-    if (!(await accessControl.canRead(workspaceId, userEmail, repoRelTarget))) {
-      throw new AccessDeniedError({ path: repoRelTarget, eligibleRoles: [], eligibleUsers: [], unreadable: repoRelTarget });
-    }
-    const eligible = await accessControl.eligibleWriters(workspaceId, repoRelTarget);
-    throw new AccessDeniedError({ path: repoRelTarget, eligibleRoles: eligible.roles, eligibleUsers: eligible.users });
-  }
+  const assertCanMutate = (workspaceId: string, userEmail: string, repoRelTarget: string): Promise<void> =>
+    assertMayChangeRules(accessControl, workspaceId, userEmail, repoRelTarget);
 
   /** Who makes a change, for the record. */
-  const actorOf = (user: AuthUser): RuleChangeBy => ({ userId: user.id, bot: accessControl.isBot(user.email) ? user.email : null });
+  const actorOf = (user: AuthUser): RuleChangeBy => changeBy(accessControl, user);
 
   /**
    * Which of `emails` have an ACCOUNT — a row in `users`, which exists only
@@ -830,70 +745,8 @@ export function createAccessRoutes(
         );
       }
       const { repoRelTarget, kind, principal } = parseMutationBody(req.body);
-
-      // For a role grant, the role must exist. Reject loudly otherwise.
-      // Validated against the same list the suggest autocomplete uses, so a
-      // role can't be suggested and then rejected here. No collision refusals:
-      // a name shared with a group is fine — the grant is WRITTEN as the
-      // explicit `role/<Name>` token, which precedence always resolves to the
-      // role.
-      if (principal.kind === 'role') {
-        const { roles } = await principalsOf(workspaceId);
-        const bare = canonicalRoleName(principal.role).startsWith(ROLE_TOKEN_PREFIX)
-          ? canonicalRoleName(principal.role).slice(ROLE_TOKEN_PREFIX.length)
-          : canonicalRoleName(principal.role);
-        const known = roles.some((g) => canonicalRoleName(g) === bare);
-        if (!known) {
-          throw new AccessMutationError(
-            `No role named "${principal.role}". Pick an existing role.`,
-            404,
-            { kind: 'unknown-role', role: principal.role },
-          );
-        }
-        // The built-in `everyone` role is grantable from the share UI for READ
-        // only (public read). Write/owner/download to everyone would make the
-        // node world-writable from a casual dialog, so those stay a direct
-        // access.md edit.
-        if (bare === EVERYONE_CANONICAL && verb !== 'read') {
-          throw new AccessMutationError(
-            '"Everyone" can only be granted read access (public). Grant other access levels to specific people or roles.',
-          );
-        }
-      } else if (principal.kind === 'group') {
-        // A group grant must name a group in the ACTIVE source (IdP-synced or
-        // manual) on the default branch — same authority the suggest list
-        // uses — and one the caller may see (`visibleGroups`): a group hidden
-        // from the picker is refused here with the same words as one that
-        // does not exist, so the grant route is no oracle for group names.
-        // No role-collision refusal: the grant is written `group/<Name>`,
-        // which always resolves to the group.
-        const groups = await visibleGroups(user.email, (await principalsOf(workspaceId)).groups);
-        const canonical = canonicalRoleName(groupName(principal.group));
-        if (!groups.some((g) => canonicalRoleName(g) === canonical)) {
-          throw new AccessMutationError(
-            `No group named "${principal.group}". Pick an existing group.`,
-            404,
-            { kind: 'unknown-group', group: principal.group },
-          );
-        }
-      } else if (principal.kind === 'plugin') {
-        // A plugin grant must name a plugin the caller can DISCOVER on the
-        // default branch — the same set the suggest list offers, so a plugin
-        // hidden from the picker is refused here with the same words as one
-        // that does not exist. Matched on the manifest slug, the identity the
-        // token canonicalises to.
-        const { plugins } = await principalsOf(workspaceId);
-        const slug = pluginManifestName(principal.plugin);
-        const visible = await discoverablePlugins(workspaceId, user.email, plugins);
-        if (!visible.some((p) => pluginManifestName(p.name) === slug)) {
-          throw new AccessMutationError(
-            `No plugin named "${principal.plugin}". Pick an existing plugin.`,
-            404,
-            { kind: 'unknown-plugin', plugin: principal.plugin },
-          );
-        }
-      }
-      const splicePrincipal = asSplicePrincipal(principal);
+      await assertGrantable(accessControl, workspaceId, user.email, principal, verb as Verb);
+      const splicePrincipal = storedPrincipal(principal);
       await assertCanMutate(workspaceId, user.email, repoRelTarget);
       const done = await mutation.grant(workspaceId, kind, repoRelTarget, verb as Verb, splicePrincipal, actorOf(user));
       if (done.changed) announce(workspaceId, branch);
@@ -951,7 +804,7 @@ export function createAccessRoutes(
       // keep working). Which spellings a revoke strips is the mutation
       // service's call: `group/<Name>` never matches `role/<Name>`, and the
       // bare name only when no role of that name owns it.
-      const principal = asSplicePrincipal(routePrincipal);
+      const principal = storedPrincipal(routePrincipal);
       // Optional `verb` scopes ALL three paths to a single verb: a default revoke
       // strips just that verb; remove-from-parent removes just that verb on the
       // ancestor; deny-here denies just that verb at the target. Absent ⇒ the

@@ -259,4 +259,57 @@ describe.skipIf(!PG_ADMIN_URL)('NodeProjection', () => {
     expect(await nodes.byPath(space.id, 'small.md')).toMatchObject({ content: 'small\n' });
     expect(await nodes.byPath(space.id, 'large.md')).toMatchObject({ content: null, sizeBytes: 2000 });
   });
+
+  describe('a folder named by its access.md', () => {
+    const accessFile = (folderId: string) => `---\nfolder: ${folderId}\n# Written by Hexis from the access settings. Changes made here are not read.\n---\nread:\n  - role/Sales\n`;
+
+    /** A space with `Team/plan.md`, `Team/Deep/notes.md` and `Team/access.md` naming the folder `Team`. Answers the folder's node id. */
+    async function teamFolder() {
+      await write('Team/plan.md', '# Plan\n');
+      await write('Team/Deep/notes.md', '# Notes\n');
+      await commit('first');
+      const space = await spaceOn('');
+      const { projection, nodes } = build();
+      await projection.projectAll();
+      const team = (await nodes.byPath(space.id, 'Team'))!;
+      await write('Team/access.md', accessFile(team.id));
+      await commit('the access file');
+      await projection.projectAll();
+      return { space, team, projection, nodes };
+    }
+
+    it('keeps the node of a folder moved on the git host, and what was in it', async () => {
+      const { space, team, projection, nodes } = await teamFolder();
+      await run('mv', 'Team', 'Crew');
+      await commit('renamed on the host');
+
+      expect((await projection.projectAll())[0]).toMatchObject({ read: 'changes' });
+      expect((await nodes.byPath(space.id, 'Crew'))).toMatchObject({ id: team.id, name: 'Crew' });
+      expect(await nodes.byPath(space.id, 'Team')).toBeNull();
+      expect(await shape(space.id)).toEqual(['Crew folder', 'Crew/Deep folder', 'Crew/Deep/notes.md page', 'Crew/access.md access-rules', 'Crew/plan.md page']);
+    });
+
+    it('keeps it when the whole folder is read again, as after a merge the remembered commit cannot follow', async () => {
+      const { space, team, projection, nodes } = await teamFolder();
+      await run('mv', 'Team', 'Crew');
+      await write('Crew/plan.md', '# Plan, changed in the same commit\n');
+      await commit('moved and changed');
+      await build().spaces.setNodesCommit(space.id, 'f'.repeat(40));
+
+      expect((await projection.projectAll())[0]).toMatchObject({ read: 'whole' });
+      expect((await nodes.byPath(space.id, 'Crew'))!.id).toBe(team.id);
+      expect(await shape(space.id)).toEqual(['Crew folder', 'Crew/Deep folder', 'Crew/Deep/notes.md page', 'Crew/access.md access-rules', 'Crew/plan.md page']);
+    });
+
+    it('leaves the folder where it is when a copy of its access.md is somewhere else', async () => {
+      const { space, team, projection, nodes } = await teamFolder();
+      await write('Copy/access.md', accessFile(team.id));
+      await write('Copy/other.md', '# Other\n');
+      await commit('a copy');
+
+      await projection.projectAll();
+      expect((await nodes.byPath(space.id, 'Team'))!.id).toBe(team.id);
+      expect((await nodes.byPath(space.id, 'Copy'))!.id).not.toBe(team.id);
+    });
+  });
 });

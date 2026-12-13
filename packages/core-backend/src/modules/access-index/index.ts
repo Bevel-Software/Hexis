@@ -6,7 +6,7 @@
  * (`modules/roles-groups`). Consumers depend on the interfaces; the
  * composition root builds the `Db*` stores.
  */
-export { ruleWordText } from './access-index.contract.js';
+export { ruleHolderText, ruleWordText } from './access-index.contract.js';
 export type {
   AccessChangeRecord,
   AccessRulesSnapshot,

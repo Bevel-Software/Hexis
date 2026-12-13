@@ -39,6 +39,8 @@ export interface AccessImporterDeps {
   readonly repositoryDir: (repositoryKey: string) => string;
   /** Say that the rules of these nodes changed. */
   readonly rulesChanged: (nodeIds: readonly string[]) => void;
+  /** Say that a space was brought in: from now on its `access.md` files are the platform's to write. */
+  readonly imported?: (space: ImportedSpace) => void;
   /**
    * The kinds of node that were kept in `roles.yaml` at the root of a
    * repository. Their nodes start readable by whoever that root's rules let
@@ -114,6 +116,7 @@ export class AccessImporter {
     for (const line of outcome.skipped) log.warn(`${space.name}: ${line}`);
     log.info(`brought in ${outcome.rules} access rule(s) of the space "${space.name}"`);
     this.deps.rulesChanged(outcome.nodeIds);
+    this.deps.imported?.(space);
   }
 
   /** The text of a file of the space's repository at the commit its nodes reflect, by its path from the root. Null when it is not there. */

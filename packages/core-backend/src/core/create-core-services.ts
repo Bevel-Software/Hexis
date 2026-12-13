@@ -43,6 +43,7 @@ import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, typ
 import { importAccessRules } from '../modules/access/access-import.js';
 import { principalNodeKinds } from '../modules/access/principal-node-kinds.js';
 import { NodeProjection, NodesFollow, projectedSpaces } from '../modules/node-projection/index.js';
+import { AccessMirror } from '../modules/access-mirror/index.js';
 import { repositoryConnectionCheck } from '../modules/settings/connection-check.js';
 import { isBlockedHost } from '../shared/ssrf.js';
 import { BOT_EMAIL, BOT_NAME } from '../modules/workspace/startup/kb-git.js';
@@ -1892,16 +1893,61 @@ async function buildCoreServices(
     git: gitRunner,
     repositoryDir: (key) => repositoryDirOf(kbRepository.dir, key),
     rulesChanged: (nodeIds) => accessControl.rulesChanged(nodeIds),
+    imported: (space) => accessMirror.repositoryRead(space.repositoryKey),
     kindsOfRolesFile: [ROLE_KIND, GROUP_KIND],
   });
+  // The rules, written into each space's repository as generated `access.md`
+  // files: after a rule changes, and after the nodes moved. One server-worker
+  // writes (the job below), as the platform, on the default branch.
+  const accessMirror = new AccessMirror({
+    rules: accessRules,
+    spaces: async () => {
+      const [records, repositories] = await Promise.all([spaceStore.list(), repositoryStore.list()]);
+      const byId = new Map(repositories.map((repository) => [repository.id, repository]));
+      return records.flatMap((space) => {
+        const repository = space.repositoryId ? byId.get(space.repositoryId) : undefined;
+        if (!repository) return [];
+        return [{ id: space.id, repositoryKey: repository.key, folder: space.folder, gitBranch: repository.defaultBranch, imported: space.accessImportedAt !== null }];
+      });
+    },
+    folderId: async (spaceId, folder) => {
+      const node = await nodeStore.byPath(spaceId, folder);
+      return node?.kind === FOLDER_KIND ? node.id : null;
+    },
+    git: gitRunner,
+    repositoryDir: (key) => repositoryDirOf(kbRepository.dir, key),
+    commit: async (repositoryKey, files) => {
+      const branch = kb.defaultBranchOfRepository(repositoryKey);
+      if (!branch) throw new Error(`the repository "${repositoryKey}" has no default branch on this server yet`);
+      const workspace = await workspaceService.getOrCreateForBranch(branch);
+      const paths: string[] = [];
+      for (const [file, text] of files) {
+        const wsPath = `${kbDirName}/${file}`;
+        if (text === null) await workspaceService.deleteFile(workspace.id, wsPath);
+        else await workspaceService.writeFile(workspace.id, wsPath, text);
+        paths.push(wsPath);
+      }
+      // As the platform: the commit carries its name, and the account its events are told under is the platform's own.
+      await versionControlService.commitAccessFiles(workspace.id, { id: recoveryBot.id, name: BOT_NAME, email: BOT_EMAIL }, paths);
+    },
+    signal: state.signal,
+  });
+  accessControl.onRulesChanged((nodeIds) => accessMirror.rulesChanged(nodeIds));
   let principalsTied: Promise<void> | null = null;
-  /** What follows every read of a repository into the nodes: paths may lead to other rules now. */
-  const afterProjection = async <T extends ReadonlyArray<{ read: string }>>(outcomes: T): Promise<T> => {
-    if (outcomes.some((outcome) => outcome.read !== 'none')) accessControl.nodesChanged();
-    await (principalsTied ??= rolesGroupsStore.rebuildIndex());
-    await accessImporter.importPending();
-    return outcomes;
-  };
+  /**
+   * What follows every read of a repository into the nodes: paths may lead
+   * to other rules now, and a folder that moved has its `access.md` to write.
+   */
+  const afterProjection =
+    (repositoryKey: string | null) =>
+    async <T extends ReadonlyArray<{ read: string }>>(outcomes: T): Promise<T> => {
+      const moved = outcomes.some((outcome) => outcome.read !== 'none');
+      if (moved) accessControl.nodesChanged();
+      await (principalsTied ??= rolesGroupsStore.rebuildIndex());
+      await accessImporter.importPending();
+      if (moved) accessMirror.repositoryRead(repositoryKey);
+      return outcomes;
+    };
   // ── Change requests mirrored as pull requests ─────────────────────────
   // A repository that says so (`cr_mirror`) has one pull request on its git
   // host per change request. Opened through the change-request hook, kept in
@@ -1935,7 +1981,7 @@ async function buildCoreServices(
     repositories: repositoryStore,
     spaces: spacesService,
     syncBranch: async (branch) => (await kbSyncService.sync({ branches: [branch], by: 'spaces' })).results.find((r) => r.branch === branch),
-    project: (key) => nodeProjection.projectRepository(key).then(afterProjection),
+    project: (key) => nodeProjection.projectRepository(key).then(afterProjection(key)),
     mirrorChangeRequests: (repository) => changeRequestMirror.exchange(repository),
   });
   const spacesLog = logger('spaces');
@@ -1943,8 +1989,8 @@ async function buildCoreServices(
   // this graph stops. A repository that is new here is put on this disk
   // first (the runner takes callers in turn).
   const nodesFollow = new NodesFollow({
-    projectRepository: (key) => nodeProjection.projectRepository(key).then(afterProjection),
-    projectAll: () => nodeProjection.projectAll().then(afterProjection),
+    projectRepository: (key) => nodeProjection.projectRepository(key).then(afterProjection(key)),
+    projectAll: () => nodeProjection.projectAll().then(afterProjection(null)),
     beforeAll: () => kbStartupRunner.prepareOtherRepositories({ onlyNew: true }),
   });
   const releasedPlaces = new ReleasedPlaces(kb, spaceDirectory);
@@ -2916,6 +2962,7 @@ async function buildCoreServices(
     ...versionControlService.jobs(),
     ...spaceSync.jobs(),
     ...spaceBin.jobs(),
+    ...accessMirror.jobs(),
   ]) {
     state.jobs.register(job);
   }

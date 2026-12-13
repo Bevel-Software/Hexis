@@ -1674,6 +1674,24 @@ export class VersionControlService implements IVersionControlService {
     return change;
   }
 
+  /**
+   * Commit and push the `access.md` files the platform wrote into the
+   * working tree from the access rules, as one commit by `author`. The one
+   * write of an `access.md` there is: a person's or an agent's is refused at
+   * the lock ({@link acquireLock}), and this takes no lock and asks no write
+   * rule, because the files are the platform's own. It commits nothing that
+   * is not named `access.md` (`GitService.commitAccessFiles`). Called by the
+   * access mirror alone.
+   *
+   * A push the host refuses leaves the commit here; it goes out with the
+   * next push of the branch.
+   */
+  async commitAccessFiles(workspaceId: string, author: AuthUser, paths: string[]): Promise<void> {
+    const change = await this.git.commitAccessFiles(workspaceId, author, 'Update access.md from the access settings', paths);
+    if (!change) return;
+    await this.pushWithRecovery(workspaceId, branchForWorkspaceId(workspaceId), '(access.md)', author);
+  }
+
   listChangesForFile(workspaceId: string, path: string, limit?: number): Promise<Change[]> {
     return this.git.logForFile(workspaceId, path, limit);
   }

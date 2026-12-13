@@ -24,6 +24,7 @@ import {
   type IAccessRules,
   type RuleChangeBy,
   type RuleEditOutcome,
+  type RuleNode,
   type RulePrincipal,
   type RuleTarget,
   type RuleWord,
@@ -125,6 +126,31 @@ export class AccessMutationService {
     const pathInSpace =
       space.folder === '' ? repoRelTarget : repoRelTarget === space.folder ? '' : repoRelTarget.slice(space.folder.length + 1);
     return { target: { spaceId: space.id, path: pathInSpace }, pathInSpace };
+  }
+
+  /** The node of the main branch at a path of a repository; null when only a draft has the path. Throws when no space holds it. */
+  async nodeAt(workspaceId: string, repoRelTarget: string): Promise<RuleNode | null> {
+    return this.deps.rules.nodeAt(this.targetOf(workspaceId, repoRelTarget).target);
+  }
+
+  /**
+   * Grant, revoke or deny one verb for one principal on the node of a kind
+   * (`Nodes/<Kind>`). Its rules apply to every node of the kind, and nothing
+   * is inherited into it, so a denial takes effect unless the principal is
+   * an Admin, who keeps it through the floor.
+   */
+  async changeOnKind(kind: string, action: 'grant' | 'revoke' | 'deny', verb: Verb, principal: Principal, by: RuleChangeBy): Promise<AccessMutationResult> {
+    const who = await this.principalOf(principal);
+    const done = await this.edit(by, { kind }, who, action, verb, (now) => {
+      const others = now.filter((word) => word.verb !== verb);
+      return action === 'revoke' ? others : [...others, { verb, deny: action === 'deny' }];
+    });
+    if (action === 'deny' && done.changed && principal.kind === 'user' && (await this.deps.accessControl.canOnKind(principal.email, kind, verb))) {
+      const before = done.before;
+      await this.edit(by, { kind }, who, 'revoke', verb, () => before);
+      throw new AccessMutationError('The restriction had no effect: this person still has access here.', 409, { kind: 'deny-ineffective' });
+    }
+    return { changed: done.changed, nodeId: done.nodeId };
   }
 
   /** Who a principal of the Share dialog is, among the principals that exist. */

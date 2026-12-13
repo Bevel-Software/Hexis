@@ -48,7 +48,7 @@ export function branchInRepositoryOf(within: string, name: string): string {
 
 /** What the git service asks of a repository's draft mirror. */
 type DraftsMirror = Pick<DraftMirror, 'advance' | 'isAhead' | 'exclusions' | 'heal' | 'forget' | 'flush' | 'aroundFetch'>;
-import { ORIGIN_FETCH_REFSPEC, WorkspaceIdMutex, type WorkspaceMutex, assertInsideRepo, cloneTrackingConfigArgs, fetchEveryBranchArgs, readRefSha } from '../../kb-fs/index.js';
+import { ORIGIN_FETCH_REFSPEC, WorkspaceIdMutex, type WorkspaceMutex, assertInsideRepo, cloneTrackingConfigArgs, fetchEveryBranchArgs, isAccessFile, readRefSha } from '../../kb-fs/index.js';
 import { isAbsence } from '../../../shared/fs.contract.js';
 import { utf8Text } from '../../../shared/utf8-text.js';
 import { lstatOrNull } from '../../../shared/rename-no-replace.js';
@@ -1547,6 +1547,31 @@ export class GitService implements IGitService {
     summary: string,
     onlyPaths?: string[],
   ): Promise<CommitAttribution | null> {
+    return this.commitBatch(workspaceId, user, summary, onlyPaths, true);
+  }
+
+  /**
+   * Commit the `access.md` files the platform itself wrote into the working
+   * tree, as one commit, with no write gate: they are generated from the
+   * access rules, and no person's write rule covers them. Only paths named
+   * `access.md` are taken; anything else is refused before git is asked, so
+   * this never carries other content past the gate. The one caller is the
+   * access mirror. No route and no tool reaches it.
+   */
+  async commitAccessFiles(workspaceId: string, author: AuthUser, summary: string, paths: string[]): Promise<CommitAttribution | null> {
+    const other = paths.find((p) => !isAccessFile(p));
+    if (other !== undefined) throw new VersionControlValidationError(`"${other}" is not an access.md: only those are committed by the platform itself`);
+    return this.commitBatch(workspaceId, author, summary, paths, false);
+  }
+
+  /** `commitChanges`'s body. `gated` false leaves out the protected-branch write gate (see {@link commitAccessFiles}). */
+  private async commitBatch(
+    workspaceId: string,
+    user: AuthUser,
+    summary: string,
+    onlyPaths: string[] | undefined,
+    gated: boolean,
+  ): Promise<CommitAttribution | null> {
     assertValidAuthor(user);
     const subject = summary?.trim();
     if (!subject) throw new VersionControlValidationError('commit summary is required');
@@ -1585,7 +1610,7 @@ export class GitService implements IGitService {
       // Protected-branch access gate (defence in depth — callers already gate at
       // lock-acquire / upload-mint, but this primitive is generic). Gate every
       // touched path against the access tree at HEAD, like `commit()`.
-      if (this.kb.isProtectedBranch(branch)) {
+      if (gated && this.kb.isProtectedBranch(branch)) {
         await this.assertCanWrite(workspaceId, user.email, touched);
       }
 
@@ -2978,7 +3003,11 @@ export class GitService implements IGitService {
       }
       const key = canonicalEmail(email);
       const entry = judged.get(key) ?? { email, paths: new Set<string>() };
-      for (const p of commit.paths) entry.paths.add(p);
+      // An `access.md` is not judged: the platform writes it from the access
+      // rules, it decides nobody's access, and no person's write rule covers
+      // it. Judged, a commit of the platform's that a failed push left here
+      // would refuse the next person's push.
+      for (const p of commit.paths) if (!isAccessFile(p)) entry.paths.add(p);
       judged.set(key, entry);
     }
     for (const [key, { email, paths }] of judged) {

@@ -13,6 +13,8 @@ export type { AccessMutationService, IAccessMutation, TargetKind } from './acces
 export { mayChangeRules } from './access-mutation.service.js';
 export type { AccessRequestsService, AccessRequestSummary, IAccessRequests } from './access-requests.service.js';
 export { accessRoster, resolveAccessView } from './access-view.js';
+// What the agent's `get_access` and `set_access` run.
+export { createAccessTools, type AccessAction, type AccessAnswer, type AccessToolsDeps } from './access.tools.js';
 export { sendError } from './admin-route-helpers.js';
 export { DIRECTORY_SYNC_BOT_EMAIL } from './directory-sync-bot.js';
 export type { UserAccessRemovalService } from './user-access-removal.service.js';

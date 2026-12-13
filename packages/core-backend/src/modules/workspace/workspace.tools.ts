@@ -16,7 +16,7 @@ import type { ToolHandlerFactory } from '../tool-helpers/index.js';
 import { requireInternalSource, requireExternalSource } from '../tool-auth/index.js';
 import { PRIMARY_REPOSITORY_KEY, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { toWorkspaceArgs, withOutwardPaths, type ISpaceDirectory } from '../spaces/index.js';
-import type { AddressableKinds } from '../nodes/index.js';
+import { parseNodeAddress, type AddressableKinds } from '../nodes/index.js';
 import { createNodeAddressTools } from './node-address-tools.js';
 import { GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
 import { landingObstacle } from './landing-obstacle.js';
@@ -40,7 +40,7 @@ import { StoreLockingFilesystem } from './store-locking-filesystem.js';
 import { StoreReadFilesystem } from './store-read-filesystem.js';
 import { DraftSearch, type DraftSearchPlace } from './draft-search.js';
 import { ruledMoveInDraft } from './ruled-move.js';
-import type { AccessDecisionSource, AccessTargetKind, IAccessControl } from '../access/index.js';
+import type { AccessAction, AccessDecisionSource, AccessTargetKind, IAccessControl, createAccessTools } from '../access/index.js';
 import { accessRoster, resolveAccessView } from '../access/index.js';
 import type { DocExtractService } from './file-readers/doc-extract.service.js';
 import { displayPath, type FileKind, type FileReader, type FileReaderRegistry, type ReadOrigin, type ReadResult } from './file-readers/file-reader.js';
@@ -1451,6 +1451,12 @@ export function registerWorkspaceTools(
    * the file primitives; without it `Nodes` is a path like any other.
    */
   nodeKinds?: AddressableKinds,
+  /**
+   * What `get_access` and `set_access` run (`access/access.tools.ts`).
+   * Optional for the harnesses about the file primitives; without it the two
+   * tools are not mounted.
+   */
+  accessTools?: ReturnType<typeof createAccessTools>,
 ): WorkspaceToolsPorts {
   const { kbDirName } = kb;
   /**
@@ -2218,6 +2224,12 @@ export function registerWorkspaceTools(
     writeScope?: boolean;
     /** Arguments this tool refuses by name itself, with its own wording (see `ToolDefSpec.refusesItself`). */
     refusesItself?: string[];
+    /**
+     * The tool takes no branch: it runs on the default branch of the
+     * repository its path is in, and it answers a `Nodes/<Kind>` path itself
+     * (the access tools: access is the same on every branch).
+     */
+    everyBranch?: boolean;
     handler: ToolHandler;
   }): void => {
     const path = `/api/agent/tools/${spec.name}`;
@@ -2295,20 +2307,25 @@ export function registerWorkspaceTools(
           if (spec.fileTool !== false) await assertToolPathsNotGitInternals(args, ctx);
           // The normaliser admits a tmp ref in exactly the inputs
           // `TMP_REF_INPUTS` names and refuses it in every other one first.
-          const named = normalizePathArgs(args, kbDirName, {
+          const named = normalizePathArgs(spec.everyBranch ? { ...args, branch: kb.defaultBranch } : args, kbDirName, {
             tool: spec.name,
             tmpRefInputs: TMP_REF_INPUTS[spec.name],
           });
+          const isNodeAddress = (value: string): boolean => {
+            const rel = toKbRelative(value, kbDirName);
+            return rel !== null && parseNodeAddress(rel) !== null;
+          };
           // A node outside any space (`<kbDirName>/Nodes/<Kind>/<id>`) is no
           // file of a branch: a call that names one is answered from the
           // database, here, and no handler runs.
-          const ofNode = nodeAddresses?.answer(spec.name, named, ctx);
+          const ofNode = spec.everyBranch ? undefined : nodeAddresses?.answer(spec.name, named, ctx);
           if (ofNode !== undefined) return ofNode;
           // A path names its space first. For a space in a repository of
           // its own, the call runs on that repository's branch, at the path
           // from its root; a space of the first repository is its folder
           // there, and nothing changes.
-          const placed = spaces ? toWorkspaceArgs(spaces, kbDirName, named, { skip: isTmpRef }) : null;
+          const skip = spec.everyBranch ? (value: string) => isTmpRef(value) || isNodeAddress(value) : isTmpRef;
+          const placed = spaces ? toWorkspaceArgs(spaces, kbDirName, named, { skip }) : null;
           const normalized = placed?.args ?? named;
           // What a handler answers names paths of the repository it ran in:
           // turned back into the paths the caller would pass.
@@ -2889,6 +2906,86 @@ export function registerWorkspaceTools(
       return { path: a.path ?? '', entries: listed.map((e) => ({ ...e, canWrite: verdicts.get(wsPathOf(e)) === true })) };
     },
   });
+
+  if (accessTools) {
+    const accessPath = str(
+      `A file or folder under \`${kbDirName}/<Space>/\`, or \`${kbDirName}/Nodes/<Kind>\` (such as \`${kbDirName}/Nodes/role\`) for every node of a kind. ` +
+        'Access is the same on every branch, so no branch is named. A path only a draft has has no access of its own yet: publish it first.',
+    );
+    const holders = { type: 'array', items: { type: 'object' } } as JsonSchema;
+    const accessOutputs: JsonSchema = {
+      type: 'object',
+      properties: {
+        path: str('The path asked about.'),
+        target: str('`folder`, `file` or `kind`.'),
+        read: holders,
+        write: holders,
+        download: holders,
+        owner: holders,
+        denied: { type: 'array', items: { type: 'string' }, description: 'Principals a rule on this item denies, spelled `deny <principal>`.' },
+        mayChange: { type: 'boolean', description: 'Whether you may change this access with `set_access`.' },
+      },
+      required: ['path', 'target', 'read', 'write', 'download', 'owner', 'denied', 'mayChange'],
+    };
+
+    mount({
+      name: 'get_access',
+      everyBranch: true,
+      description:
+        'Who may read, write, download and own a file, a folder, or every node of a kind (`Nodes/<Kind>`). ' +
+        'Each holder is `{ principal, from, path? }`: `principal` is spelled `role/<Name>`, `group/<Name>`, `Name <email>`, ' +
+        '`plugin/<id>/<verb>`, `everyone` or `Agents`; `from` is `this item`, `folder above` (with its `path`) or `implied` ' +
+        '(held through a verb that includes this one). `mayChange` says whether you may change it with `set_access`. ' +
+        'A path you cannot read is refused with the same words whether it exists or not.',
+      inputs: {
+        type: 'object',
+        properties: { path: accessPath, sessionId: SESSION_ID_INPUT },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      outputs: accessOutputs,
+      write: false,
+      handler: (a, ctx: ToolContext) => accessTools.getAccess({ path: a.path as string, branch: a.branch as string }, ctx.user),
+    });
+
+    mount({
+      name: 'set_access',
+      everyBranch: true,
+      write: true,
+      description:
+        'Grant, revoke or deny one verb for one principal on a file, a folder, or every node of a kind (`Nodes/<Kind>`). ' +
+        'It applies at once on every branch, is not part of a draft or a change request, and is recorded. ' +
+        'The same rules as the Share dialog: you may change it when you may write the item, or are an Admin who may read it. ' +
+        'A grant on a folder reaches everything in it; `deny` here takes the verb away for this item and what is in it. ' +
+        'Revoking a grant that comes from a folder above is refused with that folder\'s path: revoke it there, or deny it here. ' +
+        'Answers the access afterwards, as `get_access` does, with `changed`.',
+      inputs: {
+        type: 'object',
+        properties: {
+          path: accessPath,
+          action: { type: 'string', enum: ['grant', 'revoke', 'deny'], description: '`grant` adds the verb, `revoke` takes a rule here away, `deny` refuses the verb here even when a folder above grants it.' },
+          verb: {
+            type: 'string',
+            enum: ['read', 'write', 'download', 'owner'],
+            description: '`owner` includes write and download; write and download each include read. `everyone` can be granted read only.',
+          },
+          principal: str(
+            'Who, as `role/<Name>`, `group/<Name>`, `Name <email>`, `plugin/<id>/<read|write|owner>`, `everyone` or `Agents`. ' +
+              'A bare name is the role. A person may be named before they have signed in.',
+          ),
+          sessionId: SESSION_ID_INPUT,
+        },
+        required: ['path', 'action', 'verb', 'principal'],
+        additionalProperties: false,
+      },
+      outputs: accessOutputs,
+      handler: (a, ctx: ToolContext) =>
+        accessTools.setAccess(
+          { path: a.path as string, branch: a.branch as string, action: a.action as AccessAction, verb: a.verb as 'read' | 'write' | 'download' | 'owner', principal: a.principal as string },
+          ctx.user,
+        ),
+    });
+  }
 
   mount({
     name: 'file_stat',

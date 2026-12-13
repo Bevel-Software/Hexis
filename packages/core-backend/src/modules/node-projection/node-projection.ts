@@ -6,7 +6,7 @@ import type { IGitRunner } from '../../shared/git.contract.js';
 import { logger } from '../../shared/logging.js';
 import { isTextBytes } from '../../shared/utf8-text.js';
 import type { DbExecutor } from '../database/index.js';
-import { NodeRefusedError, type INodeStore, type UpsertFileInput } from '../nodes/index.js';
+import { NodeRefusedError, type INodeStore, type NodeRecord, type UpsertFileInput } from '../nodes/index.js';
 import { changesBetween, filesAt, hasCommit, headOf, sizesOf, type TreeChange, type TreeFile } from './git-tree-reads.js';
 
 const log = logger('node-projection');
@@ -55,6 +55,8 @@ export interface ProjectionOutcome {
 
 /** The kind of the node of a folder. */
 export const FOLDER_NODE_KIND = 'folder';
+/** The kind of the node of an `access.md`. */
+const ACCESS_FILE_NODE_KIND = 'access-rules';
 
 const DEFAULT_MAX_TEXT_BYTES = 4 * 1024 * 1024;
 /** More changes than this between two commits, and reading the whole folder is the cheaper way. */
@@ -80,7 +82,7 @@ function foldersOf(path: string): string[] {
 export function fileNodeKind(path: string): string {
   const name = baseName(path);
   if (name === 'SKILL.md') return 'skill';
-  if (name === 'access.md') return 'access-rules';
+  if (name === 'access.md') return ACCESS_FILE_NODE_KIND;
   const lower = name.toLowerCase();
   if (lower.endsWith('.tool')) return 'tool';
   if (lower.endsWith('.md')) return 'page';
@@ -99,6 +101,27 @@ function frontmatterOf(text: string): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+/** A generated `access.md` and the folder it says it was written for. */
+interface FolderClaim {
+  /** The folder the file is in, by its path in the space. */
+  readonly path: string;
+  /** The id of the folder node the file names (`folder:` in its frontmatter). */
+  readonly folderId: string;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The folders the `access.md` files among `inputs` name. The one at the top of a space names the space, which does not move. */
+function folderClaimsOf(inputs: readonly UpsertFileInput[]): FolderClaim[] {
+  const claims: FolderClaim[] = [];
+  for (const input of inputs) {
+    if (input.kind !== ACCESS_FILE_NODE_KIND || !input.path.includes('/')) continue;
+    const folderId = (input.meta?.frontmatter as Record<string, unknown> | undefined)?.folder;
+    if (typeof folderId === 'string' && UUID.test(folderId)) claims.push({ path: input.path.slice(0, input.path.lastIndexOf('/')), folderId });
+  }
+  return claims;
 }
 
 /**
@@ -196,6 +219,8 @@ export class NodeProjection {
       let removed = 0;
       for (const path of stillRemoved) removed += await this.deps.nodes.softDeleteUnder(space.id, path, tx);
       for (const input of inputs) await this.write(input, tx);
+      // Before the folders are made: a folder that moved keeps its node.
+      await this.followFolders(space.id, folderClaimsOf(inputs), (path) => this.holdsFile(space.id, path, tx), tx);
       await this.ensureFolders(space.id, inputs.map((input) => input.path), tx);
       await this.dropEmptyFolders(space.id, [...removedPaths, ...[...movedFrom.values()].map((from) => this.inSpace(space, from))], tx);
       await this.deps.setNodesCommit(space.id, head, tx);
@@ -206,6 +231,7 @@ export class NodeProjection {
   private async readWhole(space: ProjectedSpace, dir: string, head: string): Promise<ProjectionOutcome> {
     const files = await filesAt(this.deps.git, dir, head, space.folder);
     const kept = new Set<string>();
+    const claims: FolderClaim[] = [];
     for (let at = 0; at < files.length; at += WHOLE_READ_CHUNK) {
       const inputs = await this.inputsFor(space, dir, files.slice(at, at + WHOLE_READ_CHUNK));
       await this.deps.transact(async (tx) => {
@@ -216,6 +242,14 @@ export class NodeProjection {
         kept.add(input.path);
         for (const folder of foldersOf(input.path)) kept.add(folder);
       }
+      claims.push(...folderClaimsOf(inputs));
+    }
+    // A folder that moved keeps its node: before what the commit no longer holds is removed.
+    if (claims.length > 0) {
+      await this.deps.transact(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`node-projection:${space.id}`}))`);
+        await this.followFolders(space.id, claims, async (path) => kept.has(path), tx);
+      });
     }
     // Whatever the nodes hold that the commit does not: removed, page by page.
     // Not a folder that has access rules: it was reserved for what is about to be put in it.
@@ -299,6 +333,77 @@ export class NodeProjection {
     } catch (err) {
       if (!(err instanceof NodeRefusedError) || !input.publicId) throw err;
       await this.deps.nodes.upsertFile({ ...input, publicId: null, meta: { ...input.meta, idTakenByAnotherNode: input.publicId } }, tx);
+    }
+  }
+
+  /** Whether a file is below `folder` in the nodes as they are now. */
+  private async holdsFile(spaceId: string, folder: string, tx: DbExecutor): Promise<boolean> {
+    for (let after: string | undefined; ; ) {
+      const page = await this.deps.nodes.listUnder(spaceId, folder, { recursive: true, limit: 200, after }, tx);
+      if (page.nodes.some((node) => node.kind !== FOLDER_NODE_KIND)) return true;
+      if (page.next === null) return false;
+      after = page.next;
+    }
+  }
+
+  /**
+   * Keep the node of a folder that moved, or came back.
+   *
+   * A generated `access.md` names the folder it was written for. When the
+   * node it names is a folder of this space that is somewhere else, and that
+   * place holds no file any more (`holds`), the folder moved: its node is
+   * put where the file now is, and the rules on it go with it. A node that
+   * was removed is brought back the same way: a folder that is restored has
+   * its rules again. This holds for a move merged from a draft and for one
+   * made on the git host.
+   *
+   * A file that names a folder which still holds files where it is, is
+   * ignored: of two files that claim one folder, the one at the node's own
+   * path wins. So is a file in a place whose folder node has rules of its
+   * own. Only the folder's identity is read from the file, never a rule.
+   */
+  private async followFolders(spaceId: string, claims: readonly FolderClaim[], holds: (path: string) => Promise<boolean>, tx: DbExecutor): Promise<void> {
+    if (claims.length === 0) return;
+    const named: Array<{ claim: FolderClaim; node: NodeRecord }> = [];
+    for (const claim of claims) {
+      const node = await this.deps.nodes.get(claim.folderId, tx);
+      if (node?.spaceId === spaceId && node.kind === FOLDER_NODE_KIND && node.path !== null) named.push({ claim, node });
+    }
+    if (named.length === 0) return;
+    const ruled = (await this.deps.foldersWithRules?.(spaceId)) ?? new Set<string>();
+    // Deepest first: a folder inside a moved folder is followed before what is left of its old place goes.
+    named.sort((a, b) => b.node.path!.length - a.node.path!.length || (a.claim.path < b.claim.path ? -1 : 1));
+    for (const { claim, node: asNamed } of named) {
+      try {
+        // A savepoint, so a move that is refused leaves the transaction usable.
+        await tx.transaction(async (inner) => {
+          // Read again: an earlier claim may have moved it.
+          const node = await this.deps.nodes.get(asNamed.id, inner);
+          if (!node || node.path === null) return;
+          const live = node.deletedAt === null;
+          if (live && (node.path === claim.path || (await holds(node.path)))) return;
+          const there = await this.deps.nodes.byPath(spaceId, claim.path, inner);
+          if (there && there.id !== node.id && (there.kind !== FOLDER_NODE_KIND || ruled.has(there.id))) return;
+          if (live) {
+            // What is left below the old place is in the commit no more.
+            for (;;) {
+              const below = await this.deps.nodes.listUnder(spaceId, node.path, { recursive: true, limit: 500 }, inner);
+              for (const left of below.nodes) await this.deps.nodes.softDelete(left.id, inner);
+              if (below.next === null) break;
+            }
+          } else if (!(await this.deps.nodes.restore(node.id, inner))) {
+            // Its old place is taken: it stays removed, and nothing here changed.
+            return;
+          }
+          // The folder node made for the new place gives way to the one that moved there.
+          if (there && there.id !== node.id) await this.deps.nodes.softDelete(there.id, inner);
+          if (node.path !== claim.path) await this.deps.nodes.move(spaceId, node.path, claim.path, inner);
+          await this.deps.nodes.update(node.id, { name: baseName(claim.path) }, inner);
+        });
+      } catch (err) {
+        if (!(err instanceof NodeRefusedError)) throw err;
+        log.warn(`the folder ${asNamed.id} of space ${spaceId} could not follow its access.md to "${claim.path}": ${err.message}`);
+      }
     }
   }
 
