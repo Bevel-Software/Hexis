@@ -72,6 +72,29 @@ export function withSpaces<T extends { setSpaces(places: ReleasedPlaces): void }
   return catalogue;
 }
 
+/**
+ * A Skills & Tools space kept in a second repository: the context is told
+ * the repository and its default branch, as the repository registry tells
+ * it. Its branch reference is `~<key>~<branch>`, so a workspace stand-in
+ * that keeps one folder per workspace id keeps its files apart.
+ */
+export function secondRepositorySpace(
+  kb: { applyRepositories(defaults: ReadonlyMap<string, string>): void },
+  opts: { name: string; folder?: string; key?: string; branch?: string; app?: SpaceView['app'] },
+): SpaceView {
+  const key = opts.key ?? 'second';
+  kb.applyRepositories(new Map([[key, opts.branch ?? 'main']]));
+  return {
+    id: `space-${key}-${opts.name}`,
+    app: opts.app ?? 'skills',
+    name: opts.name,
+    kind: 'space',
+    repositoryKey: key,
+    folder: opts.folder ?? '',
+    formerNames: [],
+  };
+}
+
 /** The real places over these spaces; the first repository's by default. */
 export function releasedPlacesOf(
   kb: DefaultBranches & { layout?: Pick<KbLayout, 'knowledgeBaseDir' | 'skillsDir' | 'pluginsDir'> },

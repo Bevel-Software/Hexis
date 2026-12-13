@@ -31,6 +31,8 @@ import { testKbContext } from '../../../__tests__/kb-context.js';
 
 const disk = new NodeFs();
 const KB_DIR = 'knowledge-base';
+/** One scan walks each Skills & Tools space once: the first repository has two (Skills and Plugins). */
+const WALKS_PER_SCAN = 2;
 const wsId = workspaceIdForBranch(DEFAULT_BRANCH);
 
 const WEATHER = JSON.stringify({
@@ -538,7 +540,7 @@ describe('a malformed `.tool` is isolated, named, and forgotten the moment it is
       service.listAccessibleCatalog('user@x.eu'),
       service.listAccessible('user@x.eu'),
     ]);
-    expect(walks).toBe(1);
+    expect(walks).toBe(WALKS_PER_SCAN);
     // One access pass per CALLER — the ACL answer is per-user, so it is not
     // shared — but never two per response half.
     expect(aclBatches).toBe(3);
@@ -550,7 +552,7 @@ describe('a malformed `.tool` is isolated, named, and forgotten the moment it is
     // the TTL scans again rather than serving the first one forever.
     nextListing();
     await service.listAccessibleCatalog('user@x.eu');
-    expect(walks).toBe(2);
+    expect(walks).toBe(2 * WALKS_PER_SCAN);
   });
 
   test('an invalidate() mid-scan is not served the tree it replaced', async () => {
@@ -578,7 +580,9 @@ describe('a malformed `.tool` is isolated, named, and forgotten the moment it is
     await write('added.tool', JSON.stringify({ name: 'added', type: 'http', url: 'https://c.example/u' }));
     const second = await service.listAccessibleCatalog('user@x.eu');
 
-    expect(walks).toBe(2);
+    // A fresh scan ran: more walks than one scan makes. How far the stale one
+    // got by now depends on timing, one walk per space.
+    expect(walks).toBeGreaterThan(WALKS_PER_SCAN);
     expect(second.tools.map((m) => m.name).sort()).toEqual(['added', 'billing', 'weather']);
 
     // …and the stale scan is still out there. When it lands it must not POISON
@@ -588,8 +592,10 @@ describe('a malformed `.tool` is isolated, named, and forgotten the moment it is
     // and no clock advance. A third walk would mean the cache was emptied; the
     // pre-merge catalog coming back would mean it was overwritten.
     await first;
+    const settled = walks;
+    expect(settled).toBeLessThanOrEqual(2 * WALKS_PER_SCAN);
     const third = await service.listAccessibleCatalog('user@x.eu');
-    expect(walks).toBe(2);
+    expect(walks).toBe(settled);
     expect(third.tools.map((m) => m.name).sort()).toEqual(['added', 'billing', 'weather']);
   });
 });

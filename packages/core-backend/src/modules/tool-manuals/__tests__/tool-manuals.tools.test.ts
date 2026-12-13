@@ -11,6 +11,7 @@ import {
 import { registerToolManualsTools } from '../tool-manuals.tools.js';
 import type { IToolManualService } from '../tool-manuals.contract.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
 import type { HiddenTool, HiddenToolSource } from '../../../shared/hidden-tools.js';
 
 /**
@@ -132,6 +133,7 @@ async function start(hiddenTools?: HiddenToolSource): Promise<string> {
     accessControl,
     variableStatus: { statusFor },
     kb: testKbContext(),
+    places: releasedPlacesOf(testKbContext()),
     hiddenTools,
   });
   app.use('/api', router);

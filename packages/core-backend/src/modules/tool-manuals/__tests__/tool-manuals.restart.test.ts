@@ -21,6 +21,7 @@ import { createToolContextResolver } from '../../tool-helpers/tool-context.js';
 import { createToolHandlerFactory } from '../../tool-helpers/tool-handler.js';
 import { registerToolManualsTools } from '../tool-manuals.tools.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf, withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 
 /**
  * A server restart must not cost a tool or a sign-in. Everything a registered
@@ -189,12 +190,15 @@ describe('external tools and their sign-ins across a restart', () => {
         ),
     } as unknown as WorkspaceService;
     const vault = vaultOver(rows);
-    const catalog = new ToolManualService(
-      workspaceService,
-      allowAll,
+    const catalog = withSpaces(
+      new ToolManualService(
+        withWorkingCopyReads(workspaceService, KB_DIR),
+        allowAll,
+        testKbContext({ kbDirName: KB_DIR }),
+        disk,
+        new KbPluginSource(disk, testKbContext({ kbDirName: KB_DIR })),
+      ),
       testKbContext({ kbDirName: KB_DIR }),
-      disk,
-      new KbPluginSource(disk, testKbContext({ kbDirName: KB_DIR })),
     );
     catalog.setMcpAuthDiscovery(new McpOAuthDiscoveryService({ secretsVault: vault, redirectUri: REDIRECT_URI, fetchFn }));
 
@@ -221,6 +225,7 @@ describe('external tools and their sign-ins across a restart', () => {
       accessControl: allowAll,
       variableStatus: vault,
       kb: testKbContext({ kbDirName: KB_DIR }),
+      places: releasedPlacesOf(testKbContext({ kbDirName: KB_DIR })),
     });
     app.use('/api', router);
     const server = await new Promise<HttpServer>((r) => {
