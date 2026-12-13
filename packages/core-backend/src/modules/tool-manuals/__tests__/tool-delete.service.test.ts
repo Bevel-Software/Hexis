@@ -13,6 +13,7 @@ import type { PluginSource, Discovery } from '../../plugins/discovery/plugin-sou
 import type { IToolManualService, ToolManualSummary } from '../tool-manuals.contract.js';
 import { ToolDeleteError, ToolDeleteService } from '../tool-delete.service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 
 /**
  * Deleting one tool, over a real temp KB: the two shapes a tool comes in (a
@@ -57,8 +58,13 @@ const catalog: PluginCatalogEntry[] = [
     readers: { people: [], roles: [] } as unknown as PluginCatalogEntry['readers'],
     isPrivate: false,
     warnings: [],
+    linkedRoots: [],
   },
 ];
+// Sales and Secret link a skill whose id the catalogue resolves to a folder inside GTM's.
+for (const name of ['sales', 'secret']) {
+  catalog.push({ ...catalog[0], name, displayName: name, folders: [`Plugins/${name}`], linkedRoots: ['Plugins/GTM'] });
+}
 
 async function write(rel: string, content: unknown): Promise<void> {
   const abs = path.join(repo, rel);
@@ -139,17 +145,21 @@ function build(
       invalidatedPlugins += 1;
     }),
   } as unknown as IPluginIndexService;
-  return new ToolDeleteService(
-    workspaceService,
-    commits,
-    accessControl,
-    toolManuals,
-    opts.skills ?? skillsWith({}),
-    pluginIndex,
-    opts.source ?? discovery([]),
-    vault as never,
-    testKbContext({ kbDirName: KB }),
-    new NodeFs(),
+  const kb = testKbContext({ kbDirName: KB });
+  return withSpaces(
+    new ToolDeleteService(
+      withWorkingCopyReads(workspaceService, KB),
+      commits,
+      accessControl,
+      toolManuals,
+      opts.skills ?? skillsWith({}),
+      pluginIndex,
+      opts.source ?? discovery([]),
+      vault as never,
+      kb,
+      new NodeFs(),
+    ),
+    kb,
   );
 }
 
