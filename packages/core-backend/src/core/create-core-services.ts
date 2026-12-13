@@ -42,7 +42,7 @@ import { AddressableKinds, DbNodeStore, DbNodeVersionStore, type INodeStore } fr
 import { DbAccessRequestStore, DbAccessRules, DbPrincipalStore, FOLDER_KIND, type IAccessRules } from '../modules/access-index/index.js';
 import { importAccessRules } from '../modules/access/access-import.js';
 import { principalNodeKinds } from '../modules/access/principal-node-kinds.js';
-import { NodeProjection, NodesFollow, projectedSpaces } from '../modules/node-projection/index.js';
+import { IdRepair, NodeProjection, NodesFollow, headOf, projectedSpaces, type TakenId } from '../modules/node-projection/index.js';
 import { AccessMirror } from '../modules/access-mirror/index.js';
 import { repositoryConnectionCheck } from '../modules/settings/connection-check.js';
 import { isBlockedHost } from '../shared/ssrf.js';
@@ -1718,7 +1718,8 @@ async function buildCoreServices(
     },
     pluginSource,
     disk,
-    gitRunner,
+    // The head of a branch, read in its own repository as the nodes are.
+    (branch) => headOf(gitRunner, repositoryDirOf(kbRepository.dir, repositoryKeyOfBranch(branch)), gitBranchOf(branch)),
   );
   // Sibling of the workspaces root: one bare repo, one
   // git namespace per caller (see marketplace-repo.service.ts).
@@ -1940,14 +1941,43 @@ async function buildCoreServices(
    * What follows every read of a repository into the nodes: paths may lead
    * to other rules now, and a folder that moved has its `access.md` to write.
    */
+  // An id is unique in the deployment: a Markdown file that declares one a
+  // node already has gets the next free number written into it, as the
+  // platform, on its space's default branch.
+  const inRepository = async (spaceId: string, path: string) => {
+    const space = spaceDirectory.byId(spaceId);
+    if (!space || space.repositoryKey === null) return null;
+    const branch = kb.defaultBranchOfRepository(space.repositoryKey);
+    if (!branch) return null;
+    const workspace = await workspaceService.getOrCreateForBranch(branch);
+    return { branch, wsId: workspace.id, wsPath: `${kbDirName}/${space.folder === '' ? path : `${space.folder}/${path}`}` };
+  };
+  const idRepair = new IdRepair({
+    taken: async (id) => (await nodeStore.byPublicId(id)) !== null,
+    read: async (spaceId, path) => {
+      const at = await inRepository(spaceId, path);
+      return at ? workspaceService.readFile(at.wsId, at.wsPath).catch(() => null) : null;
+    },
+    write: async (spaceId, path, text) => {
+      const at = await inRepository(spaceId, path);
+      if (!at) return;
+      await workspaceService.writeFile(at.wsId, at.wsPath, text);
+      await versionControlService.runPendingCommit(at.wsId, at.branch, at.wsPath, recoveryBot, {
+        systemAuthorized: true,
+        summary: `Give ${path} an id of its own`,
+      });
+    },
+  });
   const afterProjection =
     (repositoryKey: string | null) =>
-    async <T extends ReadonlyArray<{ read: string }>>(outcomes: T): Promise<T> => {
+    async <T extends ReadonlyArray<{ read: string; idsTaken?: TakenId[] }>>(outcomes: T): Promise<T> => {
       const moved = outcomes.some((outcome) => outcome.read !== 'none');
       if (moved) accessControl.nodesChanged();
       await (principalsTied ??= rolesGroupsStore.rebuildIndex());
       await accessImporter.importPending();
       if (moved) accessMirror.repositoryRead(repositoryKey);
+      const taken = outcomes.flatMap((outcome) => outcome.idsTaken ?? []);
+      if (taken.length > 0) await idRepair.repair(taken);
       return outcomes;
     };
   // ── Change requests mirrored as pull requests ─────────────────────────

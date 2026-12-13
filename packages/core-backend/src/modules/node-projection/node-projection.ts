@@ -8,6 +8,7 @@ import { isTextBytes } from '../../shared/utf8-text.js';
 import type { DbExecutor } from '../database/index.js';
 import { NodeRefusedError, type INodeStore, type NodeRecord, type UpsertFileInput } from '../nodes/index.js';
 import { changesBetween, filesAt, hasCommit, headOf, sizesOf, type TreeChange, type TreeFile } from './git-tree-reads.js';
+import type { TakenId } from './id-repair.js';
 
 const log = logger('node-projection');
 
@@ -51,6 +52,8 @@ export interface ProjectionOutcome {
   readonly written: number;
   /** Files removed. */
   readonly removed: number;
+  /** Markdown files kept without the id they declare, because another node has it: for `IdRepair`. */
+  readonly idsTaken?: TakenId[];
 }
 
 /** The kind of the node of a folder. */
@@ -218,13 +221,14 @@ export class NodeProjection {
       }
       let removed = 0;
       for (const path of stillRemoved) removed += await this.deps.nodes.softDeleteUnder(space.id, path, tx);
-      for (const input of inputs) await this.write(input, tx);
+      const idsTaken: TakenId[] = [];
+      for (const input of inputs) await this.write(input, tx, idsTaken);
       // Before the folders are made: a folder that moved keeps its node.
       await this.followFolders(space.id, folderClaimsOf(inputs), (path) => this.holdsFile(space.id, path, tx), tx);
       await this.ensureFolders(space.id, inputs.map((input) => input.path), tx);
       await this.dropEmptyFolders(space.id, [...removedPaths, ...[...movedFrom.values()].map((from) => this.inSpace(space, from))], tx);
       await this.deps.setNodesCommit(space.id, head, tx);
-      return { spaceId: space.id, commit: head, read: 'changes' as const, written: inputs.length, removed };
+      return { spaceId: space.id, commit: head, read: 'changes' as const, written: inputs.length, removed, idsTaken };
     });
   }
 
@@ -232,10 +236,11 @@ export class NodeProjection {
     const files = await filesAt(this.deps.git, dir, head, space.folder);
     const kept = new Set<string>();
     const claims: FolderClaim[] = [];
+    const idsTaken: TakenId[] = [];
     for (let at = 0; at < files.length; at += WHOLE_READ_CHUNK) {
       const inputs = await this.inputsFor(space, dir, files.slice(at, at + WHOLE_READ_CHUNK));
       await this.deps.transact(async (tx) => {
-        for (const input of inputs) await this.write(input, tx);
+        for (const input of inputs) await this.write(input, tx, idsTaken);
         await this.ensureFolders(space.id, inputs.map((input) => input.path), tx);
       });
       for (const input of inputs) {
@@ -270,7 +275,7 @@ export class NodeProjection {
       let removed = 0;
       for (const id of gone) if (await this.deps.nodes.softDelete(id, tx)) removed += 1;
       await this.deps.setNodesCommit(space.id, head, tx);
-      return { spaceId: space.id, commit: head, read: 'whole' as const, written: files.length, removed };
+      return { spaceId: space.id, commit: head, read: 'whole' as const, written: files.length, removed, idsTaken };
     });
   }
 
@@ -325,14 +330,18 @@ export class NodeProjection {
     return texts;
   }
 
-  /** Write one file's node. An id another node already has is not taken: the file is kept without it, and says so. */
-  private async write(input: UpsertFileInput, tx: DbExecutor): Promise<void> {
+  /**
+   * Write one file's node. An id another node already has is not taken: the
+   * file is kept without it, and the clash is added to `taken` for the repair.
+   */
+  private async write(input: UpsertFileInput, tx: DbExecutor, taken: TakenId[]): Promise<void> {
     try {
       // A savepoint, so a refused id leaves the transaction usable.
       await tx.transaction((inner) => this.deps.nodes.upsertFile(input, inner));
     } catch (err) {
       if (!(err instanceof NodeRefusedError) || !input.publicId) throw err;
       await this.deps.nodes.upsertFile({ ...input, publicId: null, meta: { ...input.meta, idTakenByAnotherNode: input.publicId } }, tx);
+      taken.push({ spaceId: input.spaceId, path: input.path, id: input.publicId });
     }
   }
 

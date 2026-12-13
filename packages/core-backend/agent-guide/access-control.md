@@ -25,8 +25,9 @@ node of a kind. Both belong to the whole deployment, not to a branch.
   (`group/<Name>`), a person as
   `Name <email>`, a plugin's group, or **`everyone`**: every signed-in person
   and their agents. A bare name means the role when one has that name, the
-  group otherwise. A person's personal folders deny `everyone` outright,
-  Admin included, so opening a parent folder never opens them.
+  group otherwise. A person's personal folders grant their owner access and
+  deny `everyone` outright, Admin included, so opening a parent folder never
+  opens them.
 - **Plugin groups.** `plugin/<name>/read`, `plugin/<name>/write` and
   `plugin/<name>/owner` mean everyone the plugin's own folder grants that verb
   or a higher one. This is how a shared skill reaches a plugin's members:

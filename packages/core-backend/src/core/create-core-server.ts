@@ -597,6 +597,7 @@ export async function createCoreServer(
     variableStatus: core.secretsVaultService,
     kb: core.kb,
     places: core.spaces.released,
+    plugins: core.pluginIndexService,
     // What the proxy's schema check found when each server's tools were last
     // loaded — reported to a caller who may write the tool, nobody else.
     hiddenTools: core.mcpService.hiddenTools,
@@ -637,6 +638,7 @@ export async function createCoreServer(
       kb: core.kb,
       disk: core.disk,
       pluginIndex: core.pluginIndexService,
+      places: core.spaces.released,
     },
     // The readers the MCP endpoint calls in process: one each, two callers.
     core.readManualList,

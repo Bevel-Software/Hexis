@@ -61,9 +61,14 @@ function notReadable(path: string): AccessMutationError {
 
 const verbLists = (): Record<Verb, AccessHolder[]> => ({ read: [], write: [], download: [], owner: [] });
 
+/** A person as the file spells one: their name, or the part of the address before the `@`. */
+function personText(name: string | undefined, email: string): string {
+  return ruleHolderText({ kind: 'person', name: null, email, displayName: name ?? null }) ?? email;
+}
+
 /** A holder of the roster, spelled as the file spells it. */
 function rosterPrincipal(entry: RosterEntry): string {
-  if (entry.kind === 'person') return `${entry.name} <${entry.email ?? ''}>`;
+  if (entry.kind === 'person') return personText(entry.name, entry.email ?? '');
   if (entry.kind === 'group') return `group/${entry.name}`;
   if (entry.kind === 'plugin') return `plugin/${entry.name}`;
   return isBuiltInPrincipal(canonicalRoleName(entry.name)) ? entry.name : `role/${entry.name}`;
@@ -141,7 +146,7 @@ export function createAccessTools(deps: AccessToolsDeps) {
     }
     const denied = [
       ...view.deniedHere.principals.map((p) => `deny ${rosterPrincipal({ kind: p.kind, name: p.name, sources: [] })}`),
-      ...view.deniedHere.users.map((u) => `deny ${u.name} <${u.email}>`),
+      ...view.deniedHere.users.map((u) => `deny ${personText(u.name, u.email)}`),
     ];
     return {
       path: args.path,

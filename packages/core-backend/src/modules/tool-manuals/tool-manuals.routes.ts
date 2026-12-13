@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import AdmZip from 'adm-zip';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
-import type { CataloguePlaces } from '../spaces/index.js';
+import type { CataloguePlaces, ReleasedPlaces } from '../spaces/index.js';
 import { isAbsence, type IFsProbe, type ITreeWalker } from '../../shared/fs.contract.js';
 import type { IAccessControl } from '../access/index.js';
 import type { IPluginIndexService } from '../plugins/index.js';
@@ -152,16 +152,13 @@ export function createToolManualsAgentRoutes(
   archiveDeps?: {
     workspaceService: WorkspaceService;
     accessControl: IAccessControl;
-    /** The checkout folder, the released branch, and the layout that names the plugins root. */
-    kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'defaultWorkspaceId' | 'layout'>;
+    /** The checkout folder's name. */
+    kb: Pick<KbContext, 'kbDirName'>;
     disk: ITreeWalker & IFsProbe;
-    /**
-     * Resolves a plugin IDENTITY (its manifest name) to its folder, so a
-     * plugin nested below the root — `Plugins/departments/eng/ado` — is
-     * archived by the one name every client knows it by. Without it only a
-     * folder directly under the root can be named.
-     */
-    pluginIndex?: Pick<IPluginIndexService, 'catalog'>;
+    /** Resolves a plugin's id (its manifest name) to its folder, in whichever space holds it. */
+    pluginIndex: Pick<IPluginIndexService, 'catalog'>;
+    /** Where a catalogue folder is kept: its repository's default branch, and its path there. */
+    places: Pick<ReleasedPlaces, 'of'>;
   },
   /**
    * The reader `all-tools` answers with. The composition root passes the one
@@ -213,14 +210,15 @@ export function createToolManualsAgentRoutes(
    * read verdicts `list_files` uses, so a file the key cannot read is a file
    * that is not in the archive — not an error, an absence.
    */
-  router.get('/agent/plugins/:folder/archive', manualAuth, async (req, res) => {
+  router.get('/agent/plugins/:plugin/archive', manualAuth, async (req, res) => {
     if (!archiveDeps) return void res.status(404).json({ error: 'Not available' });
     try {
       const email = await callerEmail(req);
       if (!email) return void res.status(403).json({ error: 'Forbidden' });
-      const folder = String(Array.isArray(req.params.folder) ? req.params.folder[0] : req.params.folder);
+      // The plugin's id: the name every client knows it by, wherever it lies.
+      const folder = String(Array.isArray(req.params.plugin) ? req.params.plugin[0] : req.params.plugin);
       if (!folder || folder === '.' || folder === '..' || /[/\\]/.test(folder)) {
-        return void res.status(422).json({ error: 'Not a plugin folder name' });
+        return void res.status(422).json({ error: 'Not a plugin id' });
       }
       // A connection that loads nothing materializes no plugin — the archive
       // is how the local MCP server runs one, and nothing else asks for it.
@@ -236,26 +234,15 @@ export function createToolManualsAgentRoutes(
           code: NOT_AVAILABLE_TO_CONNECTION,
         });
       }
-      const { workspaceService, accessControl, kb, disk, pluginIndex } = archiveDeps;
-      const { kbDirName } = kb;
-      const pluginsDir = kb.layout.pluginsDir;
-      const wsId = kb.defaultWorkspaceId();
-      await workspaceService.getOrCreateForBranch(kb.defaultBranch);
-      const wsDir = await workspaceService.getWorkspacePath(wsId);
-      // The name is a folder directly under the root, as it always was — or,
-      // when no such folder exists, a plugin's IDENTITY, which the index maps
-      // to its folder at any depth (`Plugins/departments/eng/ado`). Identity
-      // second, so a folder that spells a nested plugin's name keeps meaning
-      // the folder.
-      let pluginRel = `${pluginsDir}/${folder}`;
-      let pluginDir = path.join(wsDir, kbDirName, pluginsDir, folder);
-      if (pluginIndex && (await disk.lstatOrNull(pluginDir))?.isDirectory() !== true) {
-        const byIdentity = (await pluginIndex.catalog()).find((p) => p.name === folder)?.folders[0];
-        if (byIdentity) {
-          pluginRel = byIdentity;
-          pluginDir = path.join(wsDir, kbDirName, ...byIdentity.split('/'));
-        }
-      }
+      const { workspaceService, accessControl, kb, disk, pluginIndex, places } = archiveDeps;
+      // The index maps the id to its folder; the folder is read on the
+      // default branch of the repository that holds it.
+      const listed = (await pluginIndex.catalog()).find((p) => p.name === folder)?.folders[0];
+      if (!listed) return void res.status(404).json({ error: 'Not found' });
+      const at = places.of(listed);
+      const wsId = (await workspaceService.getOrCreateForBranch(at.branch)).id;
+      const pluginRel = at.path;
+      const pluginDir = path.join(await workspaceService.getWorkspacePath(wsId), kb.kbDirName, ...at.path.split('/'));
       // SYMLINKS ARE NOT SUPPORTED IN PLUGINS, anywhere. Access control
       // resolves rules by path, and a symlink is a second path to the same
       // content — a standing invitation for the spelling the ACL judged and
