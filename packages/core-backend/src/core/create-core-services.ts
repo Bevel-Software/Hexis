@@ -2068,6 +2068,7 @@ async function buildCoreServices(
   skillService.setSpaces(releasedPlaces);
   toolManualService.setSpaces(releasedPlaces);
   pluginLinkIndex.setSpaces(releasedPlaces);
+  pluginLinksService.setSpaces(releasedPlaces);
   pluginIndexService.setSpaces(releasedPlaces);
   marketplaceCompiler.setSpaces(releasedPlaces);
   // And a default branch moved: a commit landed on it (a save, a merge), or
