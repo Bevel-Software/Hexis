@@ -225,6 +225,56 @@ describe('GitService.commitChanges', () => {
     expect(nameStatus).toMatch(/A\s+New-B\.md/);
   });
 
+  it('commitAccessFiles refuses a path not named access.md, and commits nothing of the batch', async () => {
+    const { workspaceDir, repo } = await seedWorkspace(root, workspaceId);
+    const svc = new GitService(stubWorkspaceService(workspaceId, workspaceDir), makeValidator(), testKbContext({ kbDirName: PROCESS_MAP_DIR }));
+
+    await fs.mkdir(path.join(repo, 'Sales'), { recursive: true });
+    await fs.writeFile(path.join(repo, 'Sales/access.md'), '---\nfolder: f-1\n---\nread:\n  - everyone\n');
+    await fs.writeFile(path.join(repo, 'Old.md'), 'smuggled\n');
+    await fs.writeFile(path.join(repo, 'Sales/access.md.bak'), 'not one\n');
+
+    for (const other of ['Old.md', 'Sales/access.md.bak', 'Sales/Access.md.txt']) {
+      await expect(
+        svc.commitAccessFiles(workspaceId, USER, 'Update access.md', [`${PROCESS_MAP_DIR}/Sales/access.md`, `${PROCESS_MAP_DIR}/${other}`]),
+      ).rejects.toThrow(/is not an access\.md/);
+    }
+    const { stdout } = await execFileAsync('git', ['-C', repo, 'log', '--oneline']);
+    expect(stdout.trim().split('\n')).toHaveLength(1);
+  });
+
+  it('commitAccessFiles carries no file that sits in a folder named access.md', async () => {
+    const { workspaceDir, repo } = await seedWorkspace(root, workspaceId);
+    const svc = new GitService(stubWorkspaceService(workspaceId, workspaceDir), makeValidator(), testKbContext({ kbDirName: PROCESS_MAP_DIR }));
+
+    await fs.mkdir(path.join(repo, 'Sales/access.md'), { recursive: true });
+    await fs.writeFile(path.join(repo, 'Sales/access.md/Payload.md'), 'smuggled\n');
+
+    await svc.commitAccessFiles(workspaceId, USER, 'Update access.md', [`${PROCESS_MAP_DIR}/Sales/access.md`]).catch(() => null);
+    const { stdout: lsTree } = await execFileAsync('git', ['-C', repo, 'ls-tree', '-r', '--name-only', 'HEAD']);
+    expect(lsTree).not.toContain('Payload.md');
+  });
+
+  it('commitAccessFiles commits the access.md files named, and leaves other dirty files out', async () => {
+    const { workspaceDir, repo } = await seedWorkspace(root, workspaceId);
+    const svc = new GitService(stubWorkspaceService(workspaceId, workspaceDir), makeValidator(), testKbContext({ kbDirName: PROCESS_MAP_DIR }));
+
+    await fs.mkdir(path.join(repo, 'Sales'), { recursive: true });
+    await fs.writeFile(path.join(repo, 'access.md'), '---\nfolder: s-1\n---\nread:\n  - everyone\n');
+    await fs.writeFile(path.join(repo, 'Sales/access.md'), '---\nfolder: f-1\n---\nwrite:\n  - role/Admin\n');
+    await fs.writeFile(path.join(repo, 'Old.md'), 'someone else mid-save\n');
+
+    const change = await svc.commitAccessFiles(workspaceId, USER, 'Update access.md', [
+      `${PROCESS_MAP_DIR}/access.md`,
+      `${PROCESS_MAP_DIR}/Sales/access.md`,
+    ]);
+    expect(change?.sha).toBeTruthy();
+    const { stdout: names } = await execFileAsync('git', ['-C', repo, 'show', '--name-only', '--pretty=format:', 'HEAD']);
+    expect(names.split('\n').filter(Boolean).sort()).toEqual(['Sales/access.md', 'access.md']);
+    const { stdout: status } = await execFileAsync('git', ['-C', repo, 'status', '--porcelain']);
+    expect(status).toContain('Old.md');
+  });
+
   it('onlyPaths with nothing of its own dirty is a no-op even when other files are dirty', async () => {
     const { workspaceDir, repo } = await seedWorkspace(root, workspaceId);
     const svc = new GitService(stubWorkspaceService(workspaceId, workspaceDir), makeValidator(), testKbContext({ kbDirName: PROCESS_MAP_DIR }));
