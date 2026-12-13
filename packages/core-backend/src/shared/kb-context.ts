@@ -9,7 +9,14 @@ import {
   type BranchModelValue,
   type KbLayout,
 } from '@bevel-software/platform-shared';
-import { workspaceIdForBranch } from './workspace-id.js';
+import {
+  PRIMARY_REPOSITORY_KEY,
+  branchRefFor,
+  isRepositoryKey,
+  partsOfBranchRef,
+  repositoryKeyOfBranch,
+  workspaceIdForBranch,
+} from './workspace-id.js';
 
 /**
  * What ONE knowledge base is called, on disk and in git: the checkout folder
@@ -38,6 +45,8 @@ export class KbContext {
   private layoutValue: Required<KbLayout>;
   private readonly layoutListeners = new Set<() => void>();
   private readonly branchModelListeners = new Set<() => void>();
+  /** The git name of the default branch of every repository but the first, by repository key. */
+  private otherDefaults: ReadonlyMap<string, string> = new Map();
 
   constructor(
     /** The checkout folder inside each workspace directory (`knowledge-base` by default). */
@@ -74,8 +83,58 @@ export class KbContext {
     return this.model.protectedBranches;
   }
 
+  /**
+   * Whether writes to this branch go through a change request. For the first
+   * repository that is its branch model. Every other repository has exactly
+   * one such branch, its default: asked with a branch reference
+   * (`~<key>~<branch>`), the answer is whether it names that one.
+   */
   isProtectedBranch(name: string | null | undefined): boolean {
-    return isProtectedBranch(this.model, name);
+    if (!name) return false;
+    const { repositoryKey, branch } = partsOfBranchRef(name);
+    if (repositoryKey === PRIMARY_REPOSITORY_KEY) return isProtectedBranch(this.model, name);
+    return this.otherDefaults.get(repositoryKey) === branch;
+  }
+
+  /**
+   * The default branch of the repository `ref` belongs to, as a branch
+   * reference: the one people read, and the usual target of a change request
+   * made from `ref`. `''` for a repository this context has not been told
+   * about, as for a first repository that is not configured yet.
+   */
+  defaultBranchOf(ref: string): string {
+    return this.defaultBranchOfRepository(repositoryKeyOfBranch(ref));
+  }
+
+  /** The default branch of the repository with this key, as a branch reference; `''` when unknown. */
+  defaultBranchOfRepository(repositoryKey: string): string {
+    if (repositoryKey === PRIMARY_REPOSITORY_KEY) return this.model.defaultBranch;
+    const branch = this.otherDefaults.get(repositoryKey);
+    return branch ? branchRefFor(repositoryKey, branch) : '';
+  }
+
+  /** Whether `ref` is the default branch of its own repository. */
+  isDefaultBranch(ref: string | null | undefined): boolean {
+    return !!ref && ref === this.defaultBranchOf(ref);
+  }
+
+  /** The default branch of every repository, the first repository's first; unconfigured ones left out. */
+  defaultBranches(): string[] {
+    const others = [...this.otherDefaults.keys()].sort().map((key) => this.defaultBranchOfRepository(key));
+    return [this.model.defaultBranch, ...others].filter((ref) => ref !== '');
+  }
+
+  /**
+   * Say which repositories the deployment has beside its first, and the git
+   * name of each one's default branch. Called by the repository registry
+   * whenever the list is read; replaces what was said before.
+   */
+  applyRepositories(defaultBranchByKey: ReadonlyMap<string, string>): void {
+    const next = new Map<string, string>();
+    for (const [key, branch] of defaultBranchByKey) {
+      if (key !== PRIMARY_REPOSITORY_KEY && isRepositoryKey(key) && branch) next.set(key, branch);
+    }
+    this.otherDefaults = next;
   }
 
   isBranchModelConfigured(): boolean {

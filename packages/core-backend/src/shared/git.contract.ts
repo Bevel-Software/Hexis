@@ -86,6 +86,21 @@ export interface GitCredentials {
   prepare?(opts?: { refused?: boolean }): Promise<void>;
 }
 
+/**
+ * What the runner knows about a deployment that holds several repositories:
+ * which one a folder belongs to, and what each authenticates with. Given to
+ * the runner once; with it, a command run in a folder of another repository
+ * carries that repository's credential, and the branch references among its
+ * arguments (`~<key>~<branch>`, `workspace-id.ts`) reach git as git names
+ * (`git-branch-args.ts`). A runner without one knows the first repository only.
+ */
+export interface GitRepositories {
+  /** The key of the repository the folder `cwd` belongs to; the first repository's for a folder that names none. */
+  keyOfDir(cwd: string): string;
+  /** The credential of the repository with this key. Never asked for the first repository, whose credential the runner holds. */
+  credentialsOf(repositoryKey: string): GitCredentials;
+}
+
 /** The username git is given when a deployment names none. */
 export const DEFAULT_GIT_USERNAME = 'x-access-token';
 

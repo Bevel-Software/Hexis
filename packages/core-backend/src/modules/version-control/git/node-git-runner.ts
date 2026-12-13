@@ -5,10 +5,13 @@ import {
   NO_GIT_CREDENTIALS,
   redactGitToken,
   type GitCredentials,
+  type GitRepositories,
   type GitRunOptions,
   type GitRunResult,
   type IGitRunner,
 } from '../../../shared/git.contract.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
+import { PRIMARY_REPOSITORY_KEY } from '../../../shared/workspace-id.js';
 import { logger } from '../../../shared/logging.js';
 import { credentialHelperValue, sharedCheckoutFlock } from '../../kb-fs/index.js';
 
@@ -282,7 +285,20 @@ export class NodeGitRunner implements IGitRunner {
      * in a test gets.
      */
     readonly credentials: GitCredentials = NO_GIT_CREDENTIALS,
+    /**
+     * The other repositories of the deployment, when it has any: see
+     * {@link GitRepositories}. `credentials` above stays the first
+     * repository's.
+     */
+    private readonly repositories: GitRepositories | null = null,
   ) {}
+
+  /** The repository a command run in `cwd` is for, and what it authenticates with. */
+  private repositoryOf(cwd: string): { key: string; credentials: GitCredentials } {
+    const key = this.repositories?.keyOfDir(cwd) ?? PRIMARY_REPOSITORY_KEY;
+    if (key === PRIMARY_REPOSITORY_KEY || !this.repositories) return { key: PRIMARY_REPOSITORY_KEY, credentials: this.credentials };
+    return { key, credentials: this.repositories.credentialsOf(key) };
+  }
 
   /**
    * The environment one invocation runs under. The token in effect goes in
@@ -293,10 +309,10 @@ export class NodeGitRunner implements IGitRunner {
    * over the provider's (the setup probe runs with the token it is checking,
    * not the one in effect), and the fixed entries win over everything.
    */
-  private childEnv(overrides: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv {
+  private childEnv(credentials: GitCredentials, overrides: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env };
     delete env[GIT_TOKEN_ENV];
-    const token = this.credentials.token();
+    const token = credentials.token();
     if (token) env[GIT_TOKEN_ENV] = token;
     return { ...env, ...overrides, ...FIXED_ENV };
   }
@@ -312,10 +328,10 @@ export class NodeGitRunner implements IGitRunner {
    * runner without a token, and nothing when the username cannot be made
    * into a helper (the stamp refuses the same one, and says so).
    */
-  private helperArgs(): string[] {
-    if (!this.credentials.token()) return [];
+  private helperArgs(credentials: GitCredentials): string[] {
+    if (!credentials.token()) return [];
     try {
-      const helper = credentialHelperValue(this.credentials);
+      const helper = credentialHelperValue(credentials);
       return helper ? ['-c', `credential.helper=${helper}`] : [];
     } catch {
       return [];
@@ -324,14 +340,19 @@ export class NodeGitRunner implements IGitRunner {
 
   run(cwd: string, args: string[], opts: GitRunOptions & { encoding: 'buffer' }): Promise<GitRunResult<Buffer>>;
   run(cwd: string, args: string[], opts?: GitRunOptions & { encoding?: 'utf8' }): Promise<GitRunResult>;
-  async run(cwd: string, args: string[], opts: GitRunOptions = {}): Promise<GitRunResult<string | Buffer>> {
+  async run(cwd: string, given: string[], opts: GitRunOptions = {}): Promise<GitRunResult<string | Buffer>> {
+    // The folder says which repository the command is for. Its credential is
+    // the one the command carries, and git is given git's own names for the
+    // branches of that repository (see `git-branch-args.ts`).
+    const { key, credentials } = this.repositoryOf(cwd);
+    const args = gitArgsWithBranchNames(key, given);
     // A credential that expires is renewed before it is read. Renewing is
     // the credential's own business and its failure is not this call's:
     // plenty of git never leaves the disk, and a call that does is told by
     // the host what the token in hand is worth.
-    await this.credentials.prepare?.().catch(() => undefined);
+    await credentials.prepare?.().catch(() => undefined);
     try {
-      return await this.attempt(cwd, args, opts);
+      return await this.attempt(cwd, args, opts, credentials);
     } catch (err) {
       if (!isCredentialRefusal(err)) throw err;
       // A credential the CALLER laid over the provider's (the setup probe
@@ -345,12 +366,12 @@ export class NodeGitRunner implements IGitRunner {
       // is not the one just refused. The same token again would only be
       // refused again, and a renewal that failed leaves none.
       const subcommand = subcommandOf(args);
-      const refused = this.credentials.token();
-      const renewal = await this.credentials.prepare?.({ refused: true }).then(
+      const refused = credentials.token();
+      const renewal = await credentials.prepare?.({ refused: true }).then(
         () => null,
         (e: unknown) => (e instanceof Error ? e.message : String(e)),
       );
-      const renewed = this.credentials.token();
+      const renewed = credentials.token();
       if (!renewed || renewed === refused) {
         log.warn(
           `git ${subcommand} was refused a credential, and no other token could be had to run it again` +
@@ -359,11 +380,16 @@ export class NodeGitRunner implements IGitRunner {
         throw err;
       }
       log.warn(`git ${subcommand} was refused a credential; the token was renewed and the command runs again`);
-      return await this.attempt(cwd, args, opts);
+      return await this.attempt(cwd, args, opts, credentials);
     }
   }
 
-  private async attempt(cwd: string, args: string[], opts: GitRunOptions): Promise<GitRunResult<string | Buffer>> {
+  private async attempt(
+    cwd: string,
+    args: string[],
+    opts: GitRunOptions,
+    credentials: GitCredentials,
+  ): Promise<GitRunResult<string | Buffer>> {
     const timeoutMs = opts.timeoutMs ?? this.defaultTimeoutMs;
     const timers: NodeJS.Timeout[] = [];
     let timedOut = false;
@@ -376,9 +402,9 @@ export class NodeGitRunner implements IGitRunner {
       // long as it and anything it starts live, no other process removes
       // the checkout's `index.lock` as a leftover (`leftoverIndexLockRemover`).
       const under = await sharedCheckoutFlock(cwd);
-      const { promise: pending, child } = spawnGit([...this.helperArgs(), ...args], args, {
+      const { promise: pending, child } = spawnGit([...this.helperArgs(credentials), ...args], args, {
         cwd,
-        env: this.childEnv(opts.env),
+        env: this.childEnv(credentials, opts.env),
         maxBuffer: MAX_OUTPUT_BYTES,
         stdoutLimit: opts.stdoutLimit,
         // Makes the child a process-group leader so that `killTree` can signal
@@ -449,7 +475,7 @@ export class NodeGitRunner implements IGitRunner {
             : undefined;
       // Scrubbed with the token THIS runner handed the child, and the one a
       // caller laid over it for the call: both can be echoed back by git.
-      const secrets = [this.credentials.token(), opts.env?.[GIT_TOKEN_ENV]];
+      const secrets = [credentials.token(), opts.env?.[GIT_TOKEN_ENV]];
       const scrub = (text: string): string => secrets.reduce<string>((out, token) => redactGitToken(out, token), text);
       const exitCode = typeof original.code === 'number' ? original.code : undefined;
       if (INDEX_LOCK_EXISTS.test(`${stderr ?? ''}\n${message}`)) {
