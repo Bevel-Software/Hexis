@@ -18,6 +18,7 @@ import { PluginLinksService } from '../plugin-links.service.js';
 import { KbPluginSource } from '../discovery/kb-plugin-source.js';
 import { MarketplaceCompilerService } from '../compile/marketplace-compiler.service.js';
 import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
+import { withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 
 /**
  * A customer's repository, read as-is: lowercase `skills/` and `plugins/`
@@ -52,12 +53,15 @@ describe('bundle dialect, end to end', () => {
     const kb = testKbContext({ kbDirName: KB_DIR, layout: { knowledgeBaseDir: 'docs', skillsDir: 'skills', pluginsDir: 'plugins' } });
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-dialect-'));
     repo = path.join(root, wsId, KB_DIR);
-    const workspaceService = {
-      getOrCreateForBranch: async () => ({ id: wsId }),
-      getWorkspacePath: async (id: string) => path.join(root, id),
-      readFile: async (id: string, rel: string) => fs.readFile(path.join(root, id, rel), 'utf-8'),
-      ensureRemotesFetched: async () => undefined,
-    } as unknown as WorkspaceService;
+    const workspaceService = withWorkingCopyReads(
+      {
+        getOrCreateForBranch: async () => ({ id: wsId }),
+        getWorkspacePath: async (id: string) => path.join(root, id),
+        readFile: async (id: string, rel: string) => fs.readFile(path.join(root, id, rel), 'utf-8'),
+        ensureRemotesFetched: async () => undefined,
+      },
+      KB_DIR,
+    ) as unknown as WorkspaceService;
 
     await write('roles.yaml', 'roles:\n  Admin:\n    - admin@x.io\n');
     // Their scopes decide readability; everything here is open to signed-in people.
@@ -99,12 +103,19 @@ describe('bundle dialect, end to end', () => {
     const disk = new NodeFs();
     const source = new KbPluginSource(disk, kb);
     access = new AccessControlService(workspaceService, KB_DIR, disk, [], new NodeGitRunner(), kb);
-    skills = new SkillService(workspaceService, access, kb, disk);
-    tools = new ToolManualService(workspaceService, access, kb, disk, source);
-    links = new PluginLinkIndex(workspaceService, skills, access, kb, source);
-    index = new PluginIndexService(workspaceService, access, skills, tools, kb, source, Date.now, links);
-    compiler = new MarketplaceCompilerService(workspaceService, access, skills, links, kb, { name: 'acme', owner: 'Acme' }, source, disk, new NodeGitRunner());
-    linkService = new PluginLinksService(workspaceService, { runPendingCommit: async () => undefined }, access, new AccessMutationService(workspaceService, access, kb.kbDirName), skills, links, kb);
+    skills = withSpaces(new SkillService(workspaceService, access, kb, disk), kb);
+    tools = withSpaces(new ToolManualService(workspaceService, access, kb, disk, source), kb);
+    links = withSpaces(new PluginLinkIndex(workspaceService, skills, access, kb, source), kb);
+    index = withSpaces(new PluginIndexService(workspaceService, access, skills, tools, kb, source, Date.now, links), kb);
+    // The tree is not a git checkout; the compile stamps what it cannot read as unknown.
+    compiler = withSpaces(
+      new MarketplaceCompilerService(workspaceService, access, skills, links, kb, { name: 'acme', owner: 'Acme' }, source, disk, async () => null),
+      kb,
+    );
+    linkService = withSpaces(
+      new PluginLinksService(workspaceService, { runPendingCommit: async () => undefined }, access, new AccessMutationService(workspaceService, access, kb.kbDirName), skills, links, kb),
+      kb,
+    );
   });
   afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true });

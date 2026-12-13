@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { pluginDisplayNameOf, pluginIdentityOf, type AuthUser } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH, pluginDisplayNameOf, pluginIdentityOf, type AuthUser } from '@bevel-software/platform-shared';
+import { releasedPlacesOf, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import { PluginProvisionService } from '../plugin-provision.service.js';
 import { createPluginCreationRoutes } from '../plugins.routes.js';
@@ -16,7 +17,7 @@ import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
 import { repositoryKeyOfWorkspaceId, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { SpaceView } from '../../spaces/index.js';
 
-const WS = workspaceIdForBranch('main');
+const WS = workspaceIdForBranch(DEFAULT_BRANCH);
 
 /**
  * Both doors into plugin creation, through the code each one really runs.
@@ -60,7 +61,7 @@ async function makeHarness(
   beforeWrite?: (abs: string) => Promise<void>,
 ): Promise<Harness> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-create-names-'));
-  const workspaceService = {
+  const workspaceStub = {
     getOrCreateForBranch: async () => ({ id: WS }),
     getWorkspacePath: async () => dir,
     writeFile: async (_id: string, rel: string, content: string, opts?: { failIfExists?: boolean }) => {
@@ -76,7 +77,8 @@ async function makeHarness(
         throw err;
       }
     },
-  } as unknown as WorkspaceService;
+  };
+  const workspaceService = withWorkingCopyReads(workspaceStub, KB) as unknown as WorkspaceService;
   // The real rules, kept in memory, over one space that is the whole repository.
   const spaces = [
     { id: 'space-all', app: 'knowledge', name: 'All', kind: 'git', repositoryKey: repositoryKeyOfWorkspaceId(WS), folder: '', formerNames: [] } as SpaceView,
@@ -89,6 +91,7 @@ async function makeHarness(
     access,
     rules,
     () => spaces,
+    releasedPlacesOf(testKbContext({ kbDirName: KB })),
     testKbContext({ kbDirName: KB }),
     undefined,
     realPluginSource(realDisk(), testKbContext({ kbDirName: KB })),
@@ -112,7 +115,8 @@ async function makeHarness(
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name, parent }),
+      // Made in the Plugins space, or a folder of it.
+      body: JSON.stringify({ name, in: parent ? `Plugins/${parent}` : 'Plugins' }),
     });
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
   };
@@ -167,7 +171,7 @@ describe('creation derives and stores the display name the same way through ever
     const nested = await h.byTool('Sales Team', 'Teams');
     expect(nested.status).toBe(201);
     expect(nested.body).toMatchObject({
-      folder: 'Teams/Sales Team',
+      folder: 'Plugins/Teams/Sales Team',
       name: 'sales-team',
       displayName: 'Sales Team',
     });
@@ -192,7 +196,7 @@ describe('creation derives and stores the display name the same way through ever
   it('trims what was typed, and the folder takes the trimmed spelling too', async () => {
     const h = await makeHarness();
     const { body } = await h.byTool('  Growth Lab  ');
-    expect(body).toMatchObject({ folder: 'Growth Lab', name: 'growth-lab', displayName: 'Growth Lab' });
+    expect(body).toMatchObject({ folder: 'Plugins/Growth Lab', name: 'growth-lab', displayName: 'Growth Lab' });
     expect(await h.manifestOf('Growth Lab')).toMatchObject({ name: 'growth-lab', displayName: 'Growth Lab' });
   });
 
@@ -202,7 +206,7 @@ describe('creation derives and stores the display name the same way through ever
     await h.byTool('design');
     // The manifest is what makes a folder a plugin to discovery; provisioning
     // wrote it, so the catalog sees both plugins.
-    const { plugins } = await realPluginSource(realDisk(), testKbContext({ kbDirName: KB })).discover(path.join(h.dir, KB));
+    const { plugins } = await realPluginSource(realDisk(), testKbContext({ kbDirName: KB })).discover(path.join(h.dir, KB), { folder: 'Plugins' });
     // Walk order, which is the folders' — `design` before `Sales Team`.
     expect(plugins.map((p) => [p.name, p.displayName])).toEqual([
       ['design', 'design'],
@@ -266,7 +270,7 @@ describe('creation derives and stores the display name the same way through ever
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       created: false,
-      folder: 'personal/alice-u-alice',
+      folder: 'Plugins/personal/alice-u-alice',
       name: 'qa-toolkit',
       displayName: 'QA Toolkit',
     });
