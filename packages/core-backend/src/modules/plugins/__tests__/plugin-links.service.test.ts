@@ -4,7 +4,7 @@ import { KbPluginSource } from '../discovery/kb-plugin-source.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { DEFAULT_BRANCH, withLinkedSkillRoots, type AuthUser } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH, withLinkedSkillIds, type AuthUser } from '@bevel-software/platform-shared';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
@@ -115,7 +115,7 @@ describe('PluginLinksService', () => {
       },
       revoke: (...args) => mutation.revoke(...args),
     };
-    svc = new PluginLinksService(workspaceService, driver, access, grants, skills, index, kb);
+    svc = withSpaces(new PluginLinksService(workspaceService, driver, access, grants, skills, index, kb), kb);
   });
 
   /** The rules on the folder at a path, each as `<verb> <who>`, sorted. A plugin's group is `plugin/<id>/<verb>`. */
@@ -140,7 +140,8 @@ describe('PluginLinksService', () => {
 
     const manifest = JSON.parse(await read('Plugins/GTM/plugin.json'));
     expect(manifest.version).toBe('1.0.0'); // untouched
-    expect(manifest.extensions['software.bevel.hexis'].skills).toEqual(['Skills/Eng/deploy']);
+    // The manifest names the skill by its id, not its folder.
+    expect(manifest.extensions['software.bevel.hexis'].skills).toEqual(['deploy']);
     expect(await rulesAt('Skills/Eng/deploy')).toEqual(['read plugin/gtm/read', 'write plugin/gtm/write']);
     // The rules are rows: the manifest is the one file that changes.
     expect(commits).toEqual([`${KB_DIR}/Plugins/GTM/plugin.json`]);
@@ -185,8 +186,8 @@ describe('PluginLinksService', () => {
     await write('Skills/Eng/access.md', '---\n---\nwrite:\n  - Eve <eve@x.io>\n  - Mia <mia@x.io>\n');
     access.invalidate(wsId);
 
-    await Promise.all([svc.link(manager, 'gtm', 'Skills/Eng'), svc.link(manager, 'ops', 'Skills/Eng')]);
-    expect(await pluginRulesAt('Skills/Eng')).toEqual([
+    await Promise.all([svc.link(manager, 'gtm', 'Skills/Eng/deploy'), svc.link(manager, 'ops', 'Skills/Eng/deploy')]);
+    expect(await pluginRulesAt('Skills/Eng/deploy')).toEqual([
       'read plugin/gtm/read',
       'read plugin/ops/read',
       'write plugin/gtm/write',
@@ -203,15 +204,13 @@ describe('PluginLinksService', () => {
     expect(await fs.readFile(path.join(repo, 'Plugins/GTM/plugin.json'), 'utf-8')).not.toContain('skills');
   });
 
-  it('a folder of skills links every skill beneath it with one grant on the folder', async () => {
+  it('refuses a folder of skills: only a skill folder is linked', async () => {
     await write('Skills/Eng/access.md', '---\n---\nwrite:\n  - Eve <eve@x.io>\n  - Mia <mia@x.io>\n');
     access.invalidate(wsId);
-    const result = await svc.link(manager, 'gtm', 'Skills/Eng');
-    expect(result.skills.sort()).toEqual(['Skills/Eng/deploy', 'Skills/Eng/rollback']);
-    expect(await pluginRulesAt('Skills/Eng')).toEqual(['read plugin/gtm/read', 'write plugin/gtm/write']);
-    expect(await access.canRead(wsId, member.email, 'Skills/Eng/rollback/SKILL.md')).toBe(true);
-    const m = await index.membership();
-    expect(m.byPlugin.get('gtm')?.linkedSkills.sort()).toEqual(['Skills/Eng/deploy', 'Skills/Eng/rollback']);
+    await expect(svc.link(manager, 'gtm', 'Skills/Eng')).rejects.toMatchObject({ status: 422, payload: { kind: 'no-skills' } });
+    expect(commits).toEqual([]);
+    expect(await pluginRulesAt('Skills/Eng')).toEqual([]);
+    expect(await access.canRead(wsId, member.email, 'Skills/Eng/rollback/SKILL.md')).toBe(false);
   });
 
   it('is fail-closed on the plugin side: a non-manager, or an unknown plugin, gets the same 404', async () => {
@@ -236,8 +235,8 @@ describe('PluginLinksService', () => {
     access.invalidate(wsId);
     skills.invalidate();
 
-    const result = await svc.link(manager, 'gtm', 'Skills/Eng');
-    expect(result.skills.sort()).toEqual(['Skills/Eng/deploy', 'Skills/Eng/old-deploy', 'Skills/Eng/rollback']);
+    const result = await svc.link(manager, 'gtm', 'Skills/Eng/old-deploy');
+    expect(result.skills).toEqual(['Skills/Eng/old-deploy']);
     expect(await access.canRead(wsId, member.email, 'Skills/Eng/old-deploy/SKILL.md')).toBe(true);
   });
 
@@ -312,7 +311,7 @@ describe('PluginLinksService', () => {
     index.invalidate();
 
     await svc.link(manager, 'deep', 'Skills/Eng/rollback');
-    expect(JSON.parse(await read('Plugins/teams/Deep/plugin.json')).extensions['software.bevel.hexis'].skills).toEqual(['Skills/Eng/rollback']);
+    expect(JSON.parse(await read('Plugins/teams/Deep/plugin.json')).extensions['software.bevel.hexis'].skills).toEqual(['rollback']);
     expect(await rulesAt('Skills/Eng/rollback')).toEqual(['read plugin/deep/read', 'write plugin/deep/write']);
     expect(await access.canRead(wsId, member.email, 'Skills/Eng/rollback/SKILL.md')).toBe(true);
     expect(await index.pluginsOf('Skills/Eng/rollback')).toEqual([{ name: 'deep', linked: true, granted: true }]);
@@ -330,10 +329,12 @@ describe('PluginLinksService', () => {
    * whole surface exists for. `link()` writes both lines; every test below is
    * about what the index and the repair say when they are absent.
    */
-  const linkByHand = async (...roots: string[]) => {
+  const linkByHand = async (...skillFolders: string[]) => {
+    // A manifest names a linked skill by its id: the catalogue name, here the folder's own name.
+    const ids = skillFolders.map((folder) => folder.split('/').pop()!);
     await write(
       'Plugins/GTM/plugin.json',
-      `${JSON.stringify(withLinkedSkillRoots({ name: 'gtm', version: '1.0.0' }, roots), null, 2)}\n`,
+      `${JSON.stringify(withLinkedSkillIds({ name: 'gtm', version: '1.0.0' }, ids), null, 2)}\n`,
     );
     access.invalidate(wsId);
     skills.invalidate();
@@ -369,16 +370,11 @@ describe('PluginLinksService', () => {
       expect(await grantedOf('Skills/Eng/deploy')).toBe(false);
     });
 
-    it('both lines at the root are granted; a deny BELOW the root is not', async () => {
-      await write(
-        'Skills/Eng/access.md',
-        '---\n---\nread:\n  - plugin/gtm/read\nwrite:\n  - Eve <eve@x.io>\n  - plugin/gtm/write\n',
-      );
-      await write('Skills/Eng/rollback/access.md', '---\n---\nread:\n  - deny plugin/gtm/read\n');
-      await linkByHand('Skills/Eng');
+    it('both lines on the skill\'s own folder are granted', async () => {
+      await write('Skills/Eng/deploy/access.md', '---\n---\nread:\n  - plugin/gtm/read\nwrite:\n  - plugin/gtm/write\n');
+      await linkByHand('Skills/Eng/deploy');
 
       expect(await grantedOf('Skills/Eng/deploy')).toBe(true);
-      expect(await grantedOf('Skills/Eng/rollback')).toBe(false);
     });
 
     it('a deny AT the root beside the lines is not granted — the deny is the operator\'s', async () => {
