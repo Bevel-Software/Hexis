@@ -298,7 +298,9 @@ export class ToolDeleteService {
     const catalog = await this.pluginIndex.catalog();
     const candidates = discovered.filter((p) => {
       if (p.folder === folder || p.name === home.name) return false;
-      const links = p.linkedRoots.some((r) => tool.path === r || tool.path.startsWith(`${r.replace(/\/+$/, '')}/`));
+      // The catalogue's roots: a native plugin's links resolved from skill ids to folders.
+      const roots = catalog.find((c) => c.name === p.name)?.linkedRoots ?? [];
+      const links = roots.some((r) => tool.path === r || tool.path.startsWith(`${r.replace(/\/+$/, '')}/`));
       const declares = p.mcpServers !== null && hasOwn(p.mcpServers, tool.name);
       return links || declares;
     });

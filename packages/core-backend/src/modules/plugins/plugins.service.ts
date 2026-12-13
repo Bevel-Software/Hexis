@@ -148,6 +148,10 @@ export class PluginIndexService implements IPluginIndexService {
       const complete = await this.scanSpaces(scanned);
       if (scanned.size === 0) return { entries: [], complete };
       const folders = new Map([...scanned].map(([name, p]) => [name, p.folders]));
+      // A native manifest names its linked skills by id: show and count them
+      // by the folders those ids resolve to. Without a link index, no links.
+      const resolved = this.links ? (await this.links.membership()).byPlugin : new Map<string, { roots: string[] }>();
+      for (const [name, p] of scanned) p.linkedRoots = resolved.get(name)?.roots ?? [];
 
       const [{ skillCounts, brokenLinkCounts }, toolCounts] = await Promise.all([
         this.countThroughLinks(folders),
@@ -283,7 +287,7 @@ export class PluginIndexService implements IPluginIndexService {
     const plugins = [...scanned].map(([name, p]) => ({
       name,
       folders: p.folders,
-      roots: this.links ? p.linkedRoots : [],
+      roots: p.linkedRoots,
     }));
     const bump = (name: string) => counts.set(name, (counts.get(name) ?? 0) + 1);
     for (const tool of await this.toolManualService.listAllSummaries()) {

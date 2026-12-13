@@ -43,7 +43,11 @@ export interface DiscoveredPlugin {
   manifest: Record<string, unknown> | null;
   /** The manifest's raw text, for readers that want the extension block verbatim (native only). */
   manifestText: string | null;
-  /** Repo-relative roots the plugin LINKS skills from — a skill folder or a folder of skills. */
+  /**
+   * What the plugin LINKS: skill ids for this platform's manifest
+   * (`linksAreManaged`), folder paths a bundle names (a skill folder or a
+   * folder of skills). The link index resolves both to skills.
+   */
   linkedRoots: string[];
   /** The `mcpServers` map of the plugin's `mcp.json`, parsed; null when it has none. */
   mcpServers: Record<string, unknown> | null;

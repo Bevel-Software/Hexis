@@ -2,12 +2,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   PLUGIN_MANIFEST_FILE,
-  linkedSkillRoots,
+  linkedSkillIds,
   normalizeSkillRoot,
   pluginManifestName,
   renderPluginManifest,
-  skillUnderRoot,
-  withLinkedSkillRoots,
+  withLinkedSkillIds,
   type AuthUser,
 } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../workspace/index.js';
@@ -23,6 +22,15 @@ import { logger } from '../../shared/logging.js';
 import type { ProvisionCommitDriver } from './plugin-provision.service.js';
 import type { PluginLinkIndex } from './plugin-links.js';
 import type { KbContext } from '../../shared/kb-context.js';
+import type { ReleasedPlaces } from '../spaces/index.js';
+
+/** A plugin's manifest, and the repository and branch it is read from and committed to. */
+interface ManifestAt {
+  manifest: Record<string, unknown>;
+  manifestRel: string;
+  wsId: string;
+  branch: string;
+}
 
 const log = logger('plugins');
 
@@ -135,17 +143,12 @@ export class PluginLinksService {
   async link(user: AuthUser, plugin: string, rawRoot: string): Promise<{ root: string; skills: string[] }> {
     const folder = await this.pluginFolder(plugin);
     const root = this.rootOrThrow(rawRoot);
-    const wsId = this.kb.defaultWorkspaceId();
-    await this.requirePluginWrite(wsId, user, folder);
-    const skills = await this.resolvedSkills(root);
-    if (skills.length === 0) {
-      throw new PluginLinkError(
-        `"${root}" holds no released skill. Link a skill folder, or a folder that contains skills.`,
-        422,
-        { kind: 'no-skills', root },
-      );
+    await this.requirePluginWrite(user, folder);
+    const id = await this.skillIdAt(root);
+    if (id === null) {
+      throw new PluginLinkError(`"${root}" is no released skill. Link a skill folder.`, 422, { kind: 'no-skills', root });
     }
-    if (!(await this.mayChangeRules(wsId, user.email, root))) {
+    if (!(await this.mayChangeRules(user.email, root))) {
       // The manager may edit the plugin but not the skill's rules — the link
       // would share nothing. The UI offers the request path on this shape.
       throw new PluginLinkError(
@@ -155,8 +158,8 @@ export class PluginLinksService {
       );
     }
     return this.locks.runAll(this.lockKeys(folder, root), async () => {
-      const { manifest, manifestRel } = await this.readManifest(wsId, folder);
-      const roots = linkedSkillRoots(manifest);
+      const manifestAt = await this.readManifest(folder);
+      const ids = linkedSkillIds(manifestAt.manifest);
       // Manifest FIRST, grant second — two commits, deliberately in this
       // order. The two files live in different folders and the commit
       // pipeline is path-scoped, so there is no single commit to be had; what
@@ -165,29 +168,22 @@ export class PluginLinksService {
       // the card wears the amber dot, and Repair finishes the job. The other
       // order would leave shared-but-not-listed — an over-share nothing
       // surfaces.
-      if (!roots.includes(root)) {
-        await this.workspaceService.writeFile(
-          wsId,
-          manifestRel,
-          `${JSON.stringify(withLinkedSkillRoots(manifest, [...roots, root]), null, 2)}\n`,
-        );
-        await this.commits.runPendingCommit(wsId, this.kb.defaultBranch, manifestRel, user);
-      }
-      await this.grantTokens(wsId, user, folder, root);
-      this.changed(wsId);
-      return { root, skills };
+      if (!ids.includes(id)) await this.writeManifest(user, manifestAt, withLinkedSkillIds(manifestAt.manifest, [...ids, id]));
+      await this.grantTokens(user, folder, root);
+      this.changed(manifestAt);
+      return { root, skills: [root] };
     });
   }
 
   async unlink(user: AuthUser, plugin: string, rawRoot: string): Promise<{ root: string; revoked: boolean }> {
     const folder = await this.pluginFolder(plugin);
     const root = this.rootOrThrow(rawRoot);
-    const wsId = this.kb.defaultWorkspaceId();
-    await this.requirePluginWrite(wsId, user, folder);
+    await this.requirePluginWrite(user, folder);
     return this.locks.runAll(this.lockKeys(folder, root), async () => {
-      const { manifest, manifestRel } = await this.readManifest(wsId, folder);
-      const roots = linkedSkillRoots(manifest);
-      if (!roots.includes(root)) {
+      const manifestAt = await this.readManifest(folder);
+      const ids = linkedSkillIds(manifestAt.manifest);
+      const id = await this.skillIdAt(root);
+      if (id === null || !ids.includes(id)) {
         throw new PluginLinkError(`"${root}" is not linked into ${folder}.`, 404, { kind: 'not-linked', root });
       }
 
@@ -198,19 +194,15 @@ export class PluginLinksService {
       // edit the skill's rules; otherwise the grant stays for a skill editor
       // to remove — never a silent no-op that pretends it happened.
       let revoked = false;
-      if (await this.mayChangeRules(wsId, user.email, root)) {
+      if (await this.mayChangeRules(user.email, root)) {
+        const at = this.places.of(root);
         for (const principal of this.tokens(folder)) {
-          await this.mutation.revoke(wsId, 'folder', root, principal, { userId: user.id });
+          await this.mutation.revoke(at.wsId, 'folder', at.path, principal, { userId: user.id });
         }
         revoked = true;
       }
-      await this.workspaceService.writeFile(
-        wsId,
-        manifestRel,
-        `${JSON.stringify(withLinkedSkillRoots(manifest, roots.filter((r) => r !== root)), null, 2)}\n`,
-      );
-      await this.commits.runPendingCommit(wsId, this.kb.defaultBranch, manifestRel, user);
-      this.changed(wsId);
+      await this.writeManifest(user, manifestAt, withLinkedSkillIds(manifestAt.manifest, ids.filter((other) => other !== id)));
+      this.changed(manifestAt);
       return { root, revoked };
     });
   }
@@ -229,23 +221,23 @@ export class PluginLinksService {
   async repair(user: AuthUser, plugin: string, rawRoot: string): Promise<{ root: string; written: boolean }> {
     const folder = await this.pluginFolder(plugin);
     const root = this.rootOrThrow(rawRoot);
-    const wsId = this.kb.defaultWorkspaceId();
     // Everything under the lock, the manifest read included: a repair that
-    // checked the link and then waited on an unlink would re-grant a root the
-    // manifest no longer names.
+    // checked the link and then waited on an unlink would re-grant a skill
+    // the manifest no longer names.
     return this.locks.runAll(this.lockKeys(folder, root), async () => {
-      const { manifest } = await this.readManifest(wsId, folder);
-      if (!linkedSkillRoots(manifest).includes(root)) {
+      const manifestAt = await this.readManifest(folder);
+      const id = await this.skillIdAt(root);
+      if (id === null || !linkedSkillIds(manifestAt.manifest).includes(id)) {
         throw new PluginLinkError(`"${root}" is not linked into ${folder}.`, 404, { kind: 'not-linked', root });
       }
-      if (!(await this.mayChangeRules(wsId, user.email, root))) {
+      if (!(await this.mayChangeRules(user.email, root))) {
         throw new PluginLinkError(`You can't change who may read "${root}".`, 403, {
           kind: 'needs-skill-write',
           root,
         });
       }
-      const written = await this.grantTokens(wsId, user, folder, root);
-      this.changed(wsId);
+      const written = await this.grantTokens(user, folder, root);
+      this.changed(manifestAt);
       return { root, written };
     });
   }
@@ -276,8 +268,7 @@ export class PluginLinksService {
    */
   async repairAll(user: AuthUser, plugin: string): Promise<LinkRepairReport> {
     const folder = await this.pluginFolder(plugin);
-    const wsId = this.kb.defaultWorkspaceId();
-    await this.requirePluginWrite(wsId, user, folder);
+    await this.requirePluginWrite(user, folder);
     // Read the work list ONCE, before the first write: `repair` invalidates
     // the index, and re-reading it per root would rebuild the whole membership
     // between every commit.
@@ -291,7 +282,7 @@ export class PluginLinksService {
         root: item.root,
         reason,
         skills: item.skills.map((path) => ({ path, name: named.get(path) ?? path.split('/').pop() ?? path })),
-        editors: await this.editorsOf(wsId, item.root),
+        editors: await this.editorsOf(item.root),
       });
     };
     for (const item of work) {
@@ -321,9 +312,10 @@ export class PluginLinksService {
    * ask. A lookup that fails names nobody rather than failing the whole
    * repair — the banner has a sentence for that.
    */
-  private async editorsOf(wsId: string, root: string): Promise<LinkEditors> {
+  private async editorsOf(root: string): Promise<LinkEditors> {
     try {
-      const writers = await this.accessControl.eligibleWriters(wsId, root);
+      const at = this.places.of(root);
+      const writers = await this.accessControl.eligibleWriters(at.wsId, at.path);
       return {
         roles: writers.principals
           ? writers.principals.filter((p) => p.kind !== 'plugin').map((p) => p.name)
@@ -365,16 +357,18 @@ export class PluginLinksService {
    * The two rules of a link. Returns whether anything changed, so a caller
    * can tell a repair that wrote from one that had nothing to write.
    */
-  private async grantTokens(wsId: string, user: AuthUser, folder: string, root: string): Promise<boolean> {
+  private async grantTokens(user: AuthUser, folder: string, root: string): Promise<boolean> {
     const [read, write] = this.tokens(folder);
-    const a = await this.mutation.grant(wsId, 'folder', root, 'read', read!, { userId: user.id });
-    const b = await this.mutation.grant(wsId, 'folder', root, 'write', write!, { userId: user.id });
+    const at = this.places.of(root);
+    const a = await this.mutation.grant(at.wsId, 'folder', at.path, 'read', read!, { userId: user.id });
+    const b = await this.mutation.grant(at.wsId, 'folder', at.path, 'write', write!, { userId: user.id });
     return a.changed || b.changed;
   }
 
-  /** Whoever may change the rules of a skill root: its writers, and an admin who may read it. */
-  private mayChangeRules(wsId: string, email: string, root: string): Promise<boolean> {
-    return mayChangeRules(this.accessControl, wsId, email, root);
+  /** Whoever may change the rules of a skill: its writers, and an admin who may read it. Asked where it is kept. */
+  private mayChangeRules(email: string, root: string): Promise<boolean> {
+    const at = this.places.of(root);
+    return mayChangeRules(this.accessControl, at.wsId, email, at.path);
   }
 
   private rootOrThrow(raw: string): string {
@@ -385,14 +379,9 @@ export class PluginLinksService {
     return root;
   }
 
-  /**
-   * Released skills under the root — the catalog's answer, not the file
-   * system's. The grant lands on the ROOT folder, so every skill beneath it
-   * is reached by the link.
-   */
-  private async resolvedSkills(root: string): Promise<string[]> {
-    const under = (await this.skillService.listSkills(undefined)).filter((s) => skillUnderRoot(s.path, root));
-    return under.map((s) => s.path);
+  /** The id of the released skill whose folder is `root` — the catalog's answer — or null. */
+  private async skillIdAt(root: string): Promise<string | null> {
+    return (await this.skillService.listSkills(undefined)).find((s) => s.path === root)?.name ?? null;
   }
 
   /**
@@ -413,12 +402,9 @@ export class PluginLinksService {
     }
     if (!links.linksAreManaged) {
       // A dialect plugin's links live in a file this platform does not write.
-      // A plugin of a space kept in its own repository links nothing yet.
-      throw new PluginLinkError(
-        `${trimmed} is read from an external plugin format or from a space kept in its own repository; its links cannot be edited here.`,
-        409,
-        { kind: 'read-only-links' },
-      );
+      throw new PluginLinkError(`${trimmed} is read from an external plugin format; its links cannot be edited here.`, 409, {
+        kind: 'read-only-links',
+      });
     }
     return trimmed;
   }
@@ -430,19 +416,26 @@ export class PluginLinksService {
     return links.folder;
   }
 
-  private async requirePluginWrite(wsId: string, user: AuthUser, plugin: string): Promise<void> {
-    if (!(await this.accessControl.canWrite(wsId, user.email, await this.folderOf(plugin)))) {
+  private async requirePluginWrite(user: AuthUser, plugin: string): Promise<void> {
+    const at = this.places.of(await this.folderOf(plugin));
+    if (!(await this.accessControl.canWrite(at.wsId, user.email, at.path))) {
       // Same answer as an unknown plugin, so probing confirms nothing.
       throw new PluginLinkError('Unknown plugin', 404, { kind: 'unknown-plugin' });
     }
   }
 
-  private async readManifest(
-    wsId: string,
-    plugin: string,
-  ): Promise<{ manifest: Record<string, unknown>; manifestRel: string }> {
+  /** Write the plugin's manifest on its repository's default branch, as `user`. */
+  private async writeManifest(user: AuthUser, at: ManifestAt, manifest: Record<string, unknown>): Promise<void> {
+    await this.workspaceService.writeFile(at.wsId, at.manifestRel, `${JSON.stringify(manifest, null, 2)}\n`);
+    await this.commits.runPendingCommit(at.wsId, at.branch, at.manifestRel, user);
+  }
+
+  /** The plugin's manifest, read on the default branch of the repository that holds the plugin. */
+  private async readManifest(plugin: string): Promise<ManifestAt> {
     const folder = await this.folderOf(plugin);
-    const manifestRel = `${this.kbDirName}/${folder}/${PLUGIN_MANIFEST_FILE}`;
+    const place = this.places.of(folder);
+    const wsId = place.wsId;
+    const manifestRel = `${this.kbDirName}/${place.path}/${PLUGIN_MANIFEST_FILE}`;
     const abs = path.join(await this.workspaceService.getWorkspacePath(wsId), manifestRel);
     let manifest: Record<string, unknown> | null = null;
     let text: string | null = null;
@@ -475,12 +468,26 @@ export class PluginLinksService {
     return {
       manifest: manifest ?? (JSON.parse(renderPluginManifest(path.posix.basename(folder))) as Record<string, unknown>),
       manifestRel,
+      wsId,
+      branch: place.branch,
     };
   }
 
-  private changed(wsId: string): void {
+  private changed(at: ManifestAt): void {
     this.links.invalidate();
     this.onChanged?.();
-    this.events?.emit({ kind: 'fs-tree-changed', workspaceId: wsId, branch: this.kb.defaultBranch });
+    this.events?.emit({ kind: 'fs-tree-changed', workspaceId: at.wsId, branch: at.branch });
+  }
+
+  /** Where a catalogue path is kept. Until told: nowhere. */
+  private places: Pick<ReleasedPlaces, 'of'> = {
+    of: () => {
+      throw new Error('the spaces are not known yet');
+    },
+  };
+
+  /** Say where the Skills & Tools spaces are. The spaces are built after this service. */
+  setSpaces(places: Pick<ReleasedPlaces, 'of'>): void {
+    this.places = places;
   }
 }

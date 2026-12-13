@@ -24,11 +24,11 @@ export interface PluginLinks {
   name: string;
   /** Repo-relative plugin folder. */
   folder: string;
-  /** The roots the manifest declares, normalised. */
+  /** The folders the links name: each linked skill's folder (by its id), or a folder a bundle names. */
   roots: string[];
   /** Skill folders the roots resolve to (released catalog only). */
   linkedSkills: string[];
-  /** Roots that resolve to no released skill — a typo, or a skill not yet merged. */
+  /** Links that name no released skill — a typo, or a skill not yet merged. A skill id, or a bundle's folder. */
   unresolvedRoots: string[];
   /**
    * The declared roots whose OWN access file does not carry this plugin's two
@@ -217,10 +217,14 @@ export class PluginLinkIndex implements IPluginLinkIndex {
       if (owner) add(s.path, { name: owner.name, linked: false, granted: true });
     }
 
+    // A link of this platform's manifest names a skill by its id; the skill's
+    // folder is where its grant goes. A bundle names folders.
+    const pathOfId = new Map(skills.map((s) => [s.name, s.path]));
     for (const plugin of discovered) {
-      const roots = plugin.linkedRoots;
+      const declared = plugin.linkedRoots;
+      const roots = plugin.linksAreManaged ? declared.flatMap((id) => pathOfId.get(id) ?? []) : declared;
       const linkedSkills: string[] = [];
-      const unresolvedRoots: string[] = [];
+      const unresolvedRoots: string[] = plugin.linksAreManaged ? declared.filter((id) => !pathOfId.has(id)) : [];
       /** Which declared roots each linked skill arrives through. */
       const rootsOfSkill = new Map<string, string[]>();
       for (const root of roots) {
