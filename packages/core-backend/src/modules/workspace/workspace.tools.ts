@@ -56,7 +56,6 @@ import {
   isPlatformFolder,
   platformFileCreationRefusal,
   platformFileRefusal,
-  platformFilesByDepth,
   platformFolderRefusal,
   entryExistsMessage,
   PERSONAL_DIR,
@@ -1276,16 +1275,7 @@ export function archiveEntryJudge(
    * does not land, nothing lands. An entry whose name gives it no place is
    * judged by its last segment, which names a rule file at any depth.
    */
-  const isRuleFile = (wsPath: string | null, entryName: string): boolean => {
-    // An `access.md` is left out and said, like any entry that cannot land.
-    if (isAccessFile(wsPath ?? entryName)) return false;
-    if (wsPath === null) {
-      const name = entryName.replace(/\/+$/, '').split('/').pop() ?? '';
-      return platformFilesByDepth(kb.layout).anyDepth.includes(name);
-    }
-    const rel = toKbRelative(wsPath, kb.kbDirName);
-    return rel !== null && isPlatformFile(rel, kb.layout);
-  };
+  const isRuleFile = (wsPath: string | null, entryName: string): boolean => isPlatformFile(wsPath ?? entryName, kb.layout);
   /** Asked when it fails rather than refuses: logged, and named to the caller as unchecked. */
   const unchecked = (what: string, wsPath: string, err: unknown): ToolError => {
     log.warn(`archive: checking ${printable(wsPath)} on ${printable(branch)} failed: ${printable(err instanceof Error ? err.message : String(err))}`);

@@ -57,7 +57,6 @@ import { assertNoGitInternalsSegment } from '../../shared/git-internals.js';
 import { assertInsideRepo } from './repo-path.js';
 import { GitGuardedFilesystem } from './git-guarded-filesystem.js';
 import type { ICreatorAccess } from '../access-model/index.js';
-import type { FolderLocks } from './access-file.js';
 
 /** How many times to retry a contended acquire before giving up. */
 const ACQUIRE_RETRY_ATTEMPTS = 3;
@@ -169,7 +168,7 @@ export class MoveUndoError extends Error {
  * target a different workspace through this filesystem.
  */
 export interface LockingFilesystemContext {
-  versionControl: IVersionControlService & FolderLocks;
+  versionControl: IVersionControlService;
   workspaceId: string;
   branch: string;
   user: AuthUser;

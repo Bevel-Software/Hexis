@@ -354,30 +354,18 @@ export interface IVersionControlService {
    * of the three roots (knowledge, skills, plugins). Nothing is created,
    * changed or removed where its author cannot see it, whatever write rules
    * say; a refusal is an `AccessDeniedError` whose `access.unreadable` names
-   * the place. A write that passed only as a platform-file restore is not
-   * asked — that rescue exists for a destination whose rules deny the admin
-   * making it.
+   * the place.
    *
-   * `opts.platformRestore` CLAIMS that this acquire is the destination side of
-   * an admin putting a misplaced platform file back (`access.md`,
-   * `.bevelignore`), and names the move's `source` — the path the
-   * file is coming FROM, in the same spelling as `path`.
-   *
-   * It is a claim, not an authorisation. The implementation re-asks both
-   * halves of it: that source→path is a restore at all (a misplaced copy
-   * going back under its own name, never the root's own copy coming out —
-   * `isPlatformRestoreShape`), and that the access module
-   * (`canRestorePlatformFile`) lets this caller land this exact path. Only
-   * both yeses let the acquire past the write gate, so a caller that omits or
-   * fakes the source gains nothing: the gate never takes the route's word for
-   * which move this is.
+   * An `access.md` is written by the platform from the access rules, so a
+   * lock on one is refused, except with `opts.withFolder`: the file goes with
+   * its whole folder, in a folder's delete or move.
    */
   acquireLock(
     workspaceId: string,
     branch: string,
     path: string,
     user: AuthUser,
-    opts?: { coordination?: boolean; platformRestore?: { source: string } },
+    opts?: { coordination?: boolean; withFolder?: boolean },
   ): Promise<AcquireLockResult>;
   /** Heartbeat to keep an acquired lock alive past its current TTL. */
   heartbeatLock(workspaceId: string, branch: string, path: string, user: AuthUser): Promise<FileLock>;

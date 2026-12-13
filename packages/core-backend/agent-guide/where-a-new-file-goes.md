@@ -57,7 +57,7 @@ anyone builds more:
 
 One question, one place: a decision goes in `Status.md`, not in a new page
 beside it. A page that outgrows one screen becomes a folder of its own, with a
-`README.md` linking its parts. Give the team's folder an `access.md` when not
-everyone should read or change it (see `for-git-users` for an example). Search
+`README.md` linking its parts. Give the team's folder its own access rules
+(`set_access`) when not everyone should read or change it. Search
 first: when another team already covers a subject, link to its page rather
 than start a rival.

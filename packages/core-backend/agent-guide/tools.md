@@ -46,9 +46,9 @@ disappears, check the person's read access to the file that declares it, then
 server's log: ask an admin.
 
 **Who manages a tool** is whoever may write the file that declares it: the
-`.tool` file itself (its own `write`/`owner` entries or its folder's
-`access.md`), or, for an MCP server, the plugin's `access.md`. Not a platform
-role. To hand a tool to someone, grant them `write` there.
+`.tool` file itself (its own rules or its folder's), or, for an MCP server,
+the plugin's folder. Not a platform role. To hand a tool to someone, grant
+them `write` there with `set_access`.
 
 **Agents never handle secret values.** Never ask for an API key, token or
 client secret in the conversation; there is no tool to set one. Hand the step

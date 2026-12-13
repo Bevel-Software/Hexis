@@ -6,7 +6,7 @@
 │   └── personal/<email part>-<id>/  ← one per person: their private knowledge
 ├── {{skillsDir}}/               ← shared skills, organised by who owns them
 ├── {{pluginsDir}}/              ← one folder per plugin: its tools, and links to skills
-├── access.md             ← the access rules at the root
+├── access.md             ← the access rules of a folder, written by Hexis
 └── Nodes/                ← not files of a branch: roles and groups (`Nodes/role/<id>`, `Nodes/group/<id>`)
 ```
 
@@ -34,8 +34,8 @@ Only those three folders are structural, and `Data/`, `Agents/` and
 `{{knowledgeBaseDir}}/`, subfolders, naming and whether a topic is one file or
 twenty are yours to decide. `{{skillsDir}}/` holds shared skills at any depth:
 the folder that holds a `SKILL.md` is the skill, and the folders above it are
-ownership (`{{skillsDir}}/<scope>/…/<skill>/SKILL.md`, with an `access.md` in
-any scope folder that needs its own rules). `{{pluginsDir}}/` has a layout the
+ownership (`{{skillsDir}}/<scope>/…/<skill>/SKILL.md`, with its own access rules
+on any scope folder that needs them). `{{pluginsDir}}/` has a layout the
 platform reads:
 
 ```text
@@ -43,7 +43,7 @@ platform reads:
 {{pluginsDir}}/<Plugin>/skills/<skill>/SKILL.md      a skill that lives inside the plugin
 {{pluginsDir}}/<Plugin>/mcp.json                     its MCP servers
 {{pluginsDir}}/<Plugin>/software.bevel.hexis/tools/  its `.tool` manuals
-{{pluginsDir}}/<Plugin>/access.md                    who can read and write the plugin
+{{pluginsDir}}/<Plugin>/access.md                    who can read and write the plugin, written by Hexis
 {{pluginsDir}}/personal/<email part>-<id>/…          one per person, their skills and tools: private
 ```
 
@@ -84,10 +84,10 @@ runs on the user's machine through the local `hexis-mcp` server, never on the
 hosted endpoint; it should exit when its standard input closes.
 
 **Make plugins with the tools, not by writing files.** A folder is a plugin
-when it has a `plugin.json` (or the read-only `plugin.bundle.json` format), and
-it is listed only when it also has an `access.md`. Writing files into a new
-name under `{{pluginsDir}}/` makes neither: on a protected branch it is
-refused, and on a draft it makes a folder that is not a plugin. Use:
+when it has a `plugin.json` (or the read-only `plugin.bundle.json` format).
+Writing files into a new name under `{{pluginsDir}}/` does not make one: on a
+protected branch it is refused, and on a draft it makes a folder that is not a
+plugin. Use:
 
 - `my_plugin`: the user's personal plugin, `{{pluginsDir}}/personal/<email part>-<id>/`,
   created on first use. Only its owner can read it, admins included, and it is
@@ -96,7 +96,7 @@ refused, and on a draft it makes a folder that is not a plugin. Use:
   `{{knowledgeBaseDir}}/` instead (see `where-a-new-file-goes`).
 - `create_plugin`: a shared plugin, named, optionally inside a grouping folder
   (`parent`). The caller runs it; others join through the app or are granted
-  in its `access.md`.
+  access with `set_access`.
 
 The app's **New plugin** button does the same. A skill moves from a personal
 plugin to a shared one by moving its folder. Symlinks are ignored anywhere

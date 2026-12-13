@@ -136,7 +136,7 @@ message names it), a destination the viewer may not write, or, when nothing
 landed, the first path's refusal, with its code in `error.code` (`exists`
 under `create`, `missing` under `update`). A zip that one of its entries
 refuses whole has no `error.code` and its message ends with
-`{"kind":"archive-refused","entry":…}`, the entry that decided it: an `access.md` or `.bevelignore` that cannot land.
+`{"kind":"archive-refused","entry":…}`, the entry that decided it: a `.bevelignore` that cannot land.
 A refused upload writes nothing,
 and the bytes it sent are deleted at once. An upload is a writing call: the
 first one shows the card above, and an Allow covers it and every later upload

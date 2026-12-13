@@ -30,7 +30,7 @@ import type { VersionControlEventBus } from '../version-control/index.js';
 import { PathTraversalError, PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
 import { assertWithinDirectory } from '../../shared/path-containment.js';
-import { AccessFileNotEditedError, isAccessFile, normalizeWorkspacePath, type FolderLocks } from '../kb-fs/index.js';
+import { AccessFileNotEditedError, isAccessFile, normalizeWorkspacePath } from '../kb-fs/index.js';
 import { RuledMoveInDraftError, ruledMoveInDraft } from './ruled-move.js';
 import { hasGitInternalsSegment } from '../../shared/git-internals.js';
 import { createGitInternalsRouteGuard } from './git-internals.middleware.js';
@@ -79,7 +79,7 @@ function requestPath(value: unknown): string | null {
 export function createWorkspaceRoutes(
   workspaceService: WorkspaceService,
   authService: AuthService,
-  versionControlService: IVersionControlService & FolderLocks,
+  versionControlService: IVersionControlService,
   eventBus: VersionControlEventBus,
   accessControl: IAccessControl,
   kb: KbContext,

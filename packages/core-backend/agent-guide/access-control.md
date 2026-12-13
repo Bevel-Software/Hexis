@@ -1,34 +1,20 @@
 ## Access control
 
 Who may read and change each path is set by two things. Roles and groups say
-who people are: who holds which role, who is in which group. They belong to the
-whole deployment, not to a branch (see "Roles and groups" below). `access.md`
-files say who may do what, where. A folder everyone may read and the Platform
-Team may change has this `access.md`:
+who people are: who holds which role, who is in which group (see "Roles and
+groups" below). Access rules say who may do what, on a file, a folder, or every
+node of a kind. Both belong to the whole deployment, not to a branch.
 
-```yaml
----
-owner:
-  - role/Admin
----
-read:
-  - everyone
-write:
-  - group/Platform Team
-```
-
-- **An `access.md` has two blocks.** The body, below the closing `---`, holds
-  the rules for the folder the file sits in. The frontmatter above it says who
-  may read and change that `access.md` itself. Keep the body pure YAML, with
-  any explanation in `#` comments: a body that does not parse as YAML naming at
-  least one verb is read in an older format, where the frontmatter carried the
-  folder's rules.
+- **Read access with `get_access`, change it with `set_access`** (or in the
+  app's Share dialog). A change applies at once, on every branch. It is not
+  part of a draft or a change request, and it is recorded. Name no branch: a
+  path that exists only in a draft has no access of its own yet, so publish it
+  first.
+- **`access.md` is written by Hexis.** Each folder with rules has one, for
+  whoever reads the repository. No tool writes, moves or deletes one, and an
+  archive lands without it. Changing it in the repository changes nothing.
 - **Verbs and entries.** The verbs are `read`, `write`, `download` and
-  `owner`. Each verb takes a list, one entry per line, as above: a one-line
-  value such as `write: everyone` does not parse, and the whole file is
-  skipped. Each entry is a grant (a principal) or a denial (the lowercase word
-  `deny`, a space, then the principal). `Deny` with a capital is part of a
-  name, not a denial.
+  `owner`. A rule is a grant, or a denial with `set_access`'s `deny`.
 - **Verbs nest.** `owner` includes `write` and `download`, and each of those
   includes `read`: a grant gives the verbs below it, so a `download` grant
   alone lets a person open a page as well as save a copy.
@@ -37,58 +23,40 @@ write:
   `deny download` never remove `read`.
 - **Principals** are a role (`role/<Name>`), a group
   (`group/<Name>`), a person as
-  `Name <email>`, a plugin token, or **`everyone`**: every signed-in
-  person and their agents. `everyone` under `read` in a folder's body opens the
-  folder to the organisation; in a file's frontmatter it only makes that file
-  visible (a plugin's `access.md` has it there so the plugin can be found and
-  joined, which admits nobody to the plugin). Write roles and groups with
-  their prefix, as the app does: a bare name means the role when one has that
-  name, the group otherwise, in a denial too. A person's
-  personal folders (`{{knowledgeBaseDir}}/personal/<email part>-<id>/` and
-  `{{pluginsDir}}/personal/<email part>-<id>/`) grant their owner access and
-  deny `everyone` outright, so opening a parent folder never opens them.
-- **Plugin tokens.** `plugin/<name>/read`, `plugin/<name>/write` and
-  `plugin/<name>/owner` mean everyone the body of that plugin's own
-  `access.md` grants that verb or a higher one (grants inherited from folders
-  above the plugin, and `deny` lines, do not count). `<name>` is the
-  manifest's `name`, in any spelling. This is how a shared skill reaches a
-  plugin's members: `plugin/gtm/read` under `read` on the skill's folder.
+  `Name <email>`, a plugin's group, or **`everyone`**: every signed-in person
+  and their agents. A bare name means the role when one has that name, the
+  group otherwise. A person's personal folders deny `everyone` outright,
+  Admin included, so opening a parent folder never opens them.
+- **Plugin groups.** `plugin/<name>/read`, `plugin/<name>/write` and
+  `plugin/<name>/owner` mean everyone the plugin's own folder grants that verb
+  or a higher one. This is how a shared skill reaches a plugin's members:
+  grant `plugin/gtm/read` read on the skill's folder.
 - **The nearest rule decides, verb by verb.** For a path and a verb, the
-  platform looks at the file's own rules (below), then its folder's
-  `access.md`, then each folder above, up to the root, and the first one that
-  says anything about you for that verb decides; a nearer `read` rule leaves a
-  `write` grant from a folder above in force. Within
-  one file, a rule naming you beats one for your roles or groups; a grant
-  through one of your roles beats a denial through another; `everyone` comes
-  last. No rule anywhere means no access: a folder no rule opens to you is
-  invisible to you.
-- **Per-file rules** exist for markdown notes (`.md`, lowercase) and `.tool`
-  files: verbs in a note's frontmatter, or in a `.tool`'s YAML, apply to that
-  file alone. Any other file (a PDF, an image, a spreadsheet, a `.markdown` or
-  `.MD` file) takes its folder's rules, and sharing it on its own is refused
-  with `folder-governs-access`, naming the folder. Change the folder's rules,
-  or move the file to a folder whose rules fit.
+  platform looks at the file's own rules, then its folder's, then each folder
+  above, up to the top of the space, and the first that says anything about
+  you for that verb decides. Within one place, a rule naming you beats one for
+  your roles or groups; a grant through one of your roles beats a denial
+  through another; `everyone` comes last. No rule anywhere means no access:
+  a folder no rule opens to you is invisible to you. An Admin may always read
+  and write at the top of a space, never in a personal folder.
 - **You can only change what you can read**, on every branch, drafts
   included, whatever `write` says. Such a write is refused with `write-denied`,
   naming the path (`edit_file` and a copy's or move's source get `read_file`'s
-  refusal), and proposing it is not offered: it would
-  vanish from you the moment it landed. Two exceptions. Anyone may start a new
-  folder directly under `{{knowledgeBaseDir}}/`, `{{skillsDir}}/` or
-  `{{pluginsDir}}/`, and its `access.md` is seeded with the creator's own read
-  grant (a loose file directly at a root is not excepted); on a protected
-  branch you still need write there, so start it on a draft. And an Admin may
-  always change the files at the repository root (`access.md` and the like),
-  so a tree that locks everyone out stays repairable.
-- **Broken rules.** An `access.md` that does not parse is skipped
-  (its folder then follows the folders above it) with no error you can see, so
-  after editing one, check the result with `file_stat` and `explainAccess`.
+  refusal), and proposing it is not offered: it would vanish from you the
+  moment it landed. One exception: anyone may start a new folder at the top
+  of a space, and it gets a read rule for its creator.
+- **On a draft, what has rules of its own is not moved or renamed**, nor a
+  folder holding something that has: move it on `{{defaultBranch}}`. A copy
+  takes the rules of where it lands.
 
 ### Roles and groups
 
 Roles and groups are not files of a branch. Each one is a node kept by the
 platform, the same on every branch and in every repository, and a change to
-one applies at once: there is no draft and no change request for it. Only an
-Admin may read or change them. You use the file tools, with these paths:
+one applies at once: there is no draft and no change request for it. An Admin
+changes them; who may read them follows the rules on `Nodes/role` and
+`Nodes/group` (`get_access` shows them). You use the file tools, with these
+paths:
 
 - `Nodes/role/<id>` is one role, `Nodes/group/<id>` is one group. The id is
   the name in lowercase with hyphens (`Platform Team` is `platform-team`).
@@ -128,11 +96,11 @@ emails only, never another group.
 - **A "new role" is usually a group.** It is when the name says who the
   people are, not a capability the platform has. Make the group (write
   `Nodes/group/<id>` with its `name` and `members`, `mode: create`), then
-  grant it in the `access.md` of the folders it should reach.
-- **Delete a group** with `delete_file`. It is taken off every role too.
-  Grants that name it in `access.md` files stay, and grant nothing.
-- **Rename a group** on the app's Groups page, not here: a rename also
-  rewrites the rules that name the group.
+  grant it access with `set_access` on the folders it should reach.
+- **Delete a group** with `delete_file`. It is taken off every role, and its
+  rules go with it.
+- **Rename a group** on the app's Groups page. Its rules keep working under
+  the new name.
 - **When groups come from the organisation's directory**, they are read-only
   here: a write is refused, and membership is changed in the directory.
 
@@ -142,8 +110,9 @@ the app's Roles and Groups pages.
 ### Before you say or change who has access
 
 Look it up, folder by folder: one folder's rules say nothing about another's.
-`file_stat` on each path that matters, with `explainAccess: true`, lists who
-holds each verb (`roster`, when you may manage the path's access); the group's
+`get_access` on each path that matters lists who holds each verb and where
+it comes from (`file_stat` with `explainAccess: true` says why you hold
+yours); the group's
 node (`Nodes/group/<id>`, for an Admin) says who is in each group, the person
 you are helping included. It does not judge one named person for you. Then name the people: who can do it
 now and, for a move or a rule change, who gains and who loses. When they
@@ -167,8 +136,7 @@ path it leaves.
 - **Check `canWrite` before offering a direct write.** `list_skills` reports
   it for a skill's `SKILL.md`; `get_skill` for every file of the skill (or, with
   `file`, for that file alone); `list_files` and `read_file` per path. It
-  answers for `{{defaultBranch}}` under the rules committed there, whichever
-  branch you read. `false` means use a draft and a change request. A read-only
+  answers for `{{defaultBranch}}`, whichever branch you read. `false` means use a draft and a change request. A read-only
   connection gets `false` everywhere and can do neither. To explain a verdict,
   call `file_stat` on `{{defaultBranch}}` with `explainAccess: true`: it says
   why, and, when you may manage that path's access, who holds each verb. For

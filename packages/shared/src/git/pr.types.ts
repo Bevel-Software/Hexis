@@ -1,8 +1,5 @@
 export type PullRequestState = 'open' | 'merged' | 'closed';
 
-/** The level an access request asks for: Can edit, or Owner. */
-export type AccessRequestLevel = 'write' | 'owner';
-
 export interface PullRequestAuthor {
   login: string;
   name?: string;
@@ -336,16 +333,9 @@ export interface PullRequestDetail extends PullRequestSummary {
   /**
    * The request's description — the whole body, exactly as its author (or a
    * later edit) left it. Hexis writes nothing of its own into it: who must
-   * approve each file is resolved live and answered per file in `approvals`,
-   * and an access request's level and note are `accessRequest`'s.
+   * approve each file is resolved live and answered per file in `approvals`.
    */
   body: string;
-  /**
-   * Set on a request the access-request flow opened: the level the person
-   * asked for, and their note when they wrote one. Absent on every other
-   * request.
-   */
-  accessRequest?: { level: AccessRequestLevel; note?: string };
   headSha: string;
   baseSha: string;
   files: PullRequestFile[];
